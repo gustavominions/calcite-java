@@ -64,3 +64,32 @@ saved two-tick delay is preserved and it runs at 44. Trace SHA-256:
 
 This boundary does not read or write an Anvil file, choose which chunks to
 save, or change native-style partial recovery for damaged save data.
+
+## Weather and sky
+
+For an already prepared Overworld with no sleepers,
+`PreparedOverworldTick.updateEnvironment` follows the level's phase after the
+global clocks and before `tickTime`. A frozen tick or a type without weather
+skips the weather step entirely. With `advance_weather` off, the timers and
+random stream do not move, but visible rain and thunder still fade toward
+their current flags. Clear weather, timer expiry, bounded random draws, and
+the local and global threshold changes use the original order.
+
+The resulting levels feed the existing dimension attribute sampler with the
+already-advanced Overworld clock. Its sky light value is then cast from
+`15.0F - light` as `Dimension.update_sky_brightness` does, even when
+simulation is frozen. The caller supplies the prepared attributes, timeline,
+weather state, and level random source. Weather changes are observations, not
+network operations.
+
+`PreparedOverworldEnvironmentTest` drives 114 ticks across three cases on
+the Java owner. Its 75-line sampled trace is byte-identical to
+`tools/reference/prepared_overworld_weather_fixture.calx`, which runs the
+pinned `world.weather.advance`, `world.environment.Environment`,
+`Clocks`, `TickRate` and `TapedRandom` in memory. It includes the raw random
+state, fractional clock/lighting bits, and ordered weather observations when
+the rain threshold is crossed both ways. Trace SHA-256:
+`5930610d31cfde6ab9db43b767e44f493f5aec94f361e9a80b4139a08bc30387`.
+
+This does not port weather overrides, sleep-driven changes, persisted
+weather, a second clock's sky tracks, or host integration.

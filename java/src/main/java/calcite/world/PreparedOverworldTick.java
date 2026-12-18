@@ -14,6 +14,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.function.Consumer;
+import java.util.function.IntUnaryOperator;
 import java.util.function.LongConsumer;
 import java.util.function.Supplier;
 
@@ -43,6 +44,17 @@ public final class PreparedOverworldTick {
     /** Global phase after the ready/pause gate and tick-rate update, before level work. */
     public void advanceClocks(boolean runsNormally, boolean advanceTime) {
         clocks = clocks.tick(runsNormally, advanceTime);
+    }
+
+    public record EnvironmentTick(PreparedOverworldEnvironment.Sky sky, List<PreparedOverworldEnvironment.Event> changes) {
+        public EnvironmentTick { changes = List.copyOf(changes); }
+    }
+
+    /** After the global clocks and before tickTime in a level with no sleepers. */
+    public EnvironmentTick updateEnvironment(PreparedOverworldEnvironment environment, boolean runsNormally,
+                                             boolean advanceWeather, IntUnaryOperator nextInt) {
+        var changes = environment.advanceWeather(runsNormally, advanceWeather, nextInt);
+        return new EnvironmentTick(environment.sky(clocks), changes);
     }
 
     /** The Overworld's level bumps shared game time even when the clock game rule is off. */

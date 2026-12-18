@@ -1,0 +1,61 @@
+module prepared_overworld_weather_fixture
+
+import nbt.snbt.{parse_compound}
+import nbt.tag.{Tag}
+import random.taped.{TapedRandom}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import server.tick_rate.{TickRate}
+import world.clocks.{Clocks}
+import world.environment.{Environment, sky_light_level}
+import world.weather.{Weather, WeatherLevels, advance, START_RAINING, STOP_RAINING}
+
+fn names() -> List<Identifier> {
+    return [Identifier{namespace:"minecraft",path:"overworld"},Identifier{namespace:"minecraft",path:"the_end"}]
+}
+
+fn clocks() -> Clocks {
+    let Tag.Compound(root) = parse_compound(#"{data:{overworld:{total_ticks:1000L,partial_tick:0.75f,rate:0.5f}}}"#)! else panic("clock fixture")
+    var logs = List<Entry>()
+    let out = Clocks.load(names(),root,mut logs)
+    assert(logs.is_empty())
+    return out
+}
+
+fn sampled(t: i32, last: i32) -> bool {
+    return t <= 4 or t == 19 or t == 20 or t == 21 or t == 22 or (t >= 79 and t <= 83) or t == last
+}
+
+fn run(label: str, first: Weather, weathered: bool, count: i32) {
+    let timeline = parse_compound(#"{clock:"minecraft:overworld",tracks:{"minecraft:gameplay/sky_light_level":{modifier:"override",ease:"linear",keyframes:[{ticks:1000,value:15.0f},{ticks:1100,value:4.0f}]}}}"#)!
+    var env = Environment.build(Tag.End,[timeline],names(),weathered)
+    var clock = clocks()
+    var weather = first
+    var levels = if weathered { WeatherLevels.prepared(first) } else { WeatherLevels() }
+    var random = TapedRandom.new(26041)
+    var rate = TickRate { frozen: true }
+    var time: i64 = 40
+    for t in 1..count+1 {
+        if t == 2 { rate.frozen = false }
+        rate.tick()
+        let time_on = t != 2 and t != 3
+        let weather_on = t != 3
+        if rate.runs { clock.tick(time_on) }
+        env.invalidate()
+        let events = if rate.runs and weathered { advance(mut weather,mut levels,mut random,weather_on) } else { [] }
+        let light = env.number(sky_light_level(),clock,levels.rain_level(),levels.thunder_level())
+        let darken = i32.saturate(f64(15.0f32-light))
+        let before = time
+        if rate.runs { time += 1 }
+        if sampled(t,count) or events.any(|e|e.event == START_RAINING or e.event == STOP_RAINING) {
+            println("{label} {t} {before} {time} {clock.clocks[0].total_ticks} {clock.clocks[0].partial_tick.to_bits()} {clock.dirty} {weather.clear_weather_time} {weather.rain_time} {weather.thunder_time} {weather.raining} {weather.thundering} {weather.dirty} {levels.rain_level().to_bits()} {levels.thunder_level().to_bits()} {light.to_bits()} {darken} {random.raw_seed_if_untaped()!}")
+            for e in events { println("event {e.event} {e.param.to_bits()} {e.everyone}") }
+        }
+    }
+}
+
+pub fn main() {
+    run("fade",Weather{clear_weather_time:1,rain_time:8,thunder_time:9,raining:true,thundering:true},true,86)
+    run("start",Weather{rain_time:1,thunder_time:1},true,24)
+    run("dry",Weather{rain_time:8,thunder_time:9,raining:true,thundering:true},false,4)
+}
