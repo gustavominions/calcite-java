@@ -1,0 +1,28 @@
+gate 1 false false true
+gate 2 true true true
+gate 3 true false true
+global 3 true false 40 1000 1061158912 false
+level 3 40 1000
+due 3 41
+block 3 0 30 41 -2
+fluid 3 0 72 41 0
+fluid 3 0 70 41 -1
+barrier 3 41 2 1
+gate 4 true false false
+global 4 false false 41 1000 1061158912 false
+level 4 41 1000
+barrier 4 41 2 1
+gate 5 true false false
+global 5 true true 41 1001 1048576000 true
+level 5 41 1001
+due 5 42
+block 5 1 32 41 -1
+block 5 0 31 42 -1
+fluid 5 1 71 41 -1
+barrier 5 42 0 0
+gate 6 true false false
+global 6 true true 42 1001 1061158912 true
+level 6 42 1001
+due 6 43
+barrier 6 43 0 0
+complete 4

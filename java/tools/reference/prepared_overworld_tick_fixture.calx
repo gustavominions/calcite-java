@@ -1,0 +1,104 @@
+module prepared_overworld_tick_fixture
+
+import nbt.snbt.{parse_compound}
+import nbt.tag.{Tag}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import server.regions.{Regions, WholeTick}
+import server.tick_rate.{TickRate}
+import storage.chunk.{SavedTick}
+import storage.level.{LevelData}
+import test.support.region_sim.{Bodies}
+import world.clocks.{Clocks}
+import world.pos.{ChunkPos}
+import world.ticks.{ChunkTicks, LevelTicks, ScheduledTick}
+
+const MAX_TICKS: usize = 65536
+
+struct Owner {
+    rate: TickRate = TickRate { frozen: true }
+    clocks: Clocks
+    blocks: LevelTicks
+    fluids: LevelTicks
+    game_time: i64
+    c0: i64
+    c1: i64
+    step: u64 = 0
+}
+
+impl WholeTick for Owner {
+    fn packet_phase(mut self, now: u64) -> bool {
+        self.step = now
+        let ready = now > 1
+        let paused = now == 2
+        println("gate {now} {ready} {paused} {self.rate.stepping()}")
+        if not ready or paused { return false }
+        if now == 5 { self.rate.frozen = false }
+        self.rate.tick()
+        return true
+    }
+
+    fn global_phase(mut self, now: u64) {
+        let advance = now >= 5
+        if self.rate.runs { self.clocks.tick(advance) }
+        let c = self.clocks.clocks[0].copy()
+        println("global {now} {self.rate.runs} {advance} {self.game_time} {c.total_ticks} {c.partial_tick.to_bits()} {self.clocks.dirty}")
+    }
+
+    fn world_phase(mut self, now: u64) {
+        let c = self.clocks.clocks[0].copy()
+        println("level {now} {self.game_time} {c.total_ticks}")
+        if not self.rate.runs { return }
+        self.game_time += 1
+        println("due {now} {self.game_time}")
+        var ticking = OpenHashSet<i64>()
+        ticking.insert(self.c0)
+        if now >= 5 { ticking.insert(self.c1) }
+        for (k, t) in self.blocks.collect_fast_with_owner(self.game_time, MAX_TICKS, ticking.copy()) {
+            println("block {now} {k} {t.kind} {t.trigger} {t.sub}")
+            if t.kind == 30 {
+                _ = self.fluids.schedule(ScheduledTick{kind:72,x:4,y:64,z:0,trigger:self.game_time,priority:-1,sub:0})
+            }
+        }
+        for (k, t) in self.fluids.collect_fast_with_owner(self.game_time, MAX_TICKS, ticking) {
+            println("fluid {now} {k} {t.kind} {t.trigger} {t.sub}")
+        }
+    }
+
+    fn barrier(mut self) {
+        println("barrier {self.step} {self.game_time} {self.blocks.count()} {self.fluids.count()}")
+    }
+}
+
+fn block(kind: u32, x: i32, delay: i32, priority: i32) -> SavedTick {
+    return SavedTick{kind:kind,x:x,y:64,z:0,delay:delay,priority:priority}
+}
+
+pub fn main() {
+    let Tag.Compound(level) = parse_compound(#"{Time:40L}"#)! else panic("level")
+    let time = LevelData.parse(level).time
+    let Tag.Compound(root) = parse_compound(#"{data:{overworld:{total_ticks:1000L,partial_tick:0.75f,rate:0.5f},"minecraft:the_end":{total_ticks:-5L,paused:1b}}}"#)! else panic("clocks")
+    let names: List<Identifier> = [Identifier {namespace:"minecraft",path:"overworld"},Identifier {namespace:"minecraft",path:"the_end"}]
+    var logs = List<Entry>()
+    let clocks = Clocks.load(names,root,mut logs)
+    assert(logs.is_empty())
+    let c0 = ChunkPos {x:0,z:0}.pack()
+    let c1 = ChunkPos {x:1,z:0}.pack()
+    var blocks = LevelTicks()
+    var fluids = LevelTicks()
+    blocks.add_container(c0,ChunkTicks.saved([block(30,3,1,0),block(31,5,2,1)]))
+    blocks.add_container(c1,ChunkTicks.saved([block(32,17,1,-1)]))
+    fluids.add_container(c0,ChunkTicks.saved([block(70,3,1,0)]))
+    fluids.add_container(c1,ChunkTicks.saved([block(71,17,1,0)]))
+    for k in [c0,c1] {
+        blocks.unpack(k,time)
+        fluids.unpack(k,time)
+    }
+    var owner = Owner{clocks:clocks,game_time:time,blocks:blocks,fluids:fluids,c0:c0,c1:c1}
+    _ = owner.rate.step(1)
+    var completed = 0
+    for now in 1u64..7 {
+        if Regions<Bodies,i64>.tick_whole(mut owner,now) { completed += 1 }
+    }
+    println("complete {completed}")
+}
