@@ -165,6 +165,37 @@ public final class SavedLightingWorld {
                 updates, result.drainedEntries()));
     }
 
+    /** Owner-intended ordinary replacement, with its exact expected latest state. */
+    public record Replacement(BlockPos position, int expected, int next) {
+        public Replacement { Objects.requireNonNull(position, "block position"); }
+    }
+
+    /**
+     * Apply two coupled ordinary center edits in their specified order. A stale/unsupported
+     * member refuses both before block or light mutation. Caller still owns game semantics,
+     * recipients and eventual explicit save. There are no callbacks between preflight and edits.
+     */
+    public Optional<List<Edit>> replaceCoupled(Replacement first, Replacement second) {
+        requireOwner();
+        Objects.requireNonNull(first);
+        Objects.requireNonNull(second);
+        if (first.position().equals(second.position()) || !editable(first) || !editable(second)) return Optional.empty();
+        Edit a = replaceBlock(first.position(), first.next()).orElseThrow();
+        Edit b = replaceBlock(second.position(), second.next()).orElseThrow();
+        return Optional.of(List.of(a, b));
+    }
+
+    private boolean editable(Replacement choice) {
+        var p = choice.position();
+        if (!p.chunk().equals(center) || !p.equals(BlockPos.unpack(p.pack()))
+                || p.y() < dimension.minY() || p.y() >= dimension.maxY()
+                || choice.next() < 0 || choice.next() >= LightStates.vanilla26_4_1().stateCount()) return false;
+        int previous = blockState(p);
+        return previous == choice.expected() && previous != choice.next()
+                && !BlockEntityStates.hasBlockEntity(previous) && !BlockEntityStates.hasBlockEntity(choice.next())
+                && !chunks.get(center).entityPositions().contains(p);
+    }
+
     private void recordLayerChanges(Set<Section> sections, Set<ChunkPos> changed) {
         for (var s : sections) {
             var column = new ChunkPos(s.x(), s.z());

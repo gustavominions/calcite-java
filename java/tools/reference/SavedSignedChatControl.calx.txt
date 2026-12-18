@@ -1,0 +1,27 @@
+/// Exact upstream system notices and Play disconnect body used by saved signed chat.
+module saved_signed_chat_control
+
+import chat.component.{Component}
+import protocol.common.{ClientboundDisconnect}
+import protocol.play.{ClientboundSystemChat}
+import protocol.state.{State}
+import protocol.wire.{Writer,write_packet}
+import std.bytes.{hex}
+
+fn send(key: str, red: bool) {
+    let message = Component.translatable(String(key), [])
+    let styled = if red { message.colored("red") } else { message.copy() }
+    var w = Writer.new()
+    write_packet(ClientboundSystemChat { content: styled, overlay: false }, State.Play, mut w)
+    println("{key} {hex(w.into_bytes())}")
+}
+
+pub fn main() {
+    send("chat.disabled.missingProfileKey", true)
+    send("chat.filtered_full", false)
+    send("chat.disabled.invalid_signature", true)
+    var w = Writer.new()
+    let key = "multiplayer.disconnect.invalid_public_key_signature"
+    write_packet(ClientboundDisconnect { reason: Component.translatable(String(key), []) }, State.Play, mut w)
+    println("{key} {hex(w.into_bytes())}")
+}

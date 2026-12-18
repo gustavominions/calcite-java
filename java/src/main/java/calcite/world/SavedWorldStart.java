@@ -46,7 +46,7 @@ public final class SavedWorldStart implements AutoCloseable {
     private final FileLock lock;
     private final LevelData level;
     private final PlayerSaveFiles players;
-    private final boolean poseContinuity;
+    private final boolean poseContinuity,editableContinuity;
     // Separate from the world I/O monitor: an occupied UUID can be refused even while a write blocks.
     private final Map<UUID,PlayerSession> playerSessions=new HashMap<>();
     private static final int MAX_PLAYER_SESSIONS=4096;
@@ -71,15 +71,20 @@ public final class SavedWorldStart implements AutoCloseable {
 
     /** Explicit startup effects: an interoperable session.lock can be created; no saved data is rewritten. */
     public static SavedWorldStart open(Path path)throws IOException {
-        return open(path,false);
+        return open(path,false,false);
     }
 
     /** Explicit opt-in to serialized, verified player pose admission and writeback; still no listener. */
     public static SavedWorldStart openWithPlayerPoseContinuity(Path path)throws IOException {
-        return open(path,true);
+        return open(path,true,false);
     }
 
-    private static SavedWorldStart open(Path path,boolean poseContinuity)throws IOException {
+    /** Fixed-realm composition: admits separately owned saved realms, with no active transfer/respawn authorities. */
+    public static SavedWorldStart openWithEditablePlayerContinuity(Path path)throws IOException{
+        return open(path,true,true);
+    }
+
+    private static SavedWorldStart open(Path path,boolean poseContinuity,boolean editableContinuity)throws IOException {
         Path root=Objects.requireNonNull(path).toAbsolutePath().normalize();
         for(Path p=root;p!=null;p=p.getParent())requireDirectory(p,false);
         var channel=FileChannel.open(root.resolve("session.lock"),StandardOpenOption.CREATE,StandardOpenOption.WRITE,NOFOLLOW_LINKS);
@@ -88,15 +93,15 @@ public final class SavedWorldStart implements AutoCloseable {
             try { held=channel.tryLock(); }
             catch(OverlappingFileLockException other) { throw new IOException("world session.lock is already held",other); }
             if(held==null)throw new IOException("world session.lock is already held");
-            return new SavedWorldStart(root,channel,held,poseContinuity);
+            return new SavedWorldStart(root,channel,held,poseContinuity,editableContinuity);
         } catch(IOException|RuntimeException failed) {
             try { channel.close(); } catch(IOException close) { failed.addSuppressed(close); }
             throw failed;
         }
     }
 
-    private SavedWorldStart(Path root,FileChannel lockFile,FileLock lock,boolean poseContinuity)throws IOException {
-        this.root=root;this.lockFile=lockFile;this.lock=lock;this.poseContinuity=poseContinuity;
+    private SavedWorldStart(Path root,FileChannel lockFile,FileLock lock,boolean poseContinuity,boolean editableContinuity)throws IOException {
+        this.root=root;this.lockFile=lockFile;this.lock=lock;this.poseContinuity=poseContinuity;this.editableContinuity=editableContinuity;
         level=LevelDatFile.readCurrent(root);
         if(!level.initialized())throw new IOException("world is not initialized");
         if(level.features()!=LevelData.VANILLA_FEATURES||level.packs().filter(p->!p.enabled().equals(List.of("vanilla"))).isPresent())
@@ -180,6 +185,7 @@ public final class SavedWorldStart implements AutoCloseable {
             radius=PlayerPlacement.searchRadius(searchRadius,distanceToBorder(realm,x,z));
             if(radius>MAX_SEARCH_RADIUS)throw new IOException("saved spawn search exceeds bounded preload");
         }
+        if(session!=null)session.claimRealm(realm.name());
         admitUnchangedRealm(realm);
         return new Prepared(profile,realm,original,load(realm,x,z,radius,true),savedShapes(),session);
     }
@@ -189,6 +195,14 @@ public final class SavedWorldStart implements AutoCloseable {
      * This does not kick a connection, block an unrelated player, allocate an entity, or perform I/O.
      */
     public PlayerSession reservePlayer(Result verified)throws IOException {
+        return reservePlayer(verified,false);
+    }
+    /** The prepared realm must be exclusive to this owner until its edited stock and terrain are drained. */
+    public PlayerSession reserveEditablePlayer(Result verified)throws IOException{
+        if(!editableContinuity)throw new IOException("saved terrain edit continuity was not enabled");
+        return reservePlayer(verified,true);
+    }
+    private PlayerSession reservePlayer(Result verified,boolean editing)throws IOException{
         Objects.requireNonNull(verified);
         if(!poseContinuity)throw new IOException("verified player continuity was not enabled");
         synchronized(playerSessions){
@@ -196,24 +210,36 @@ public final class SavedWorldStart implements AutoCloseable {
             var id=verified.profile().id();
             if(playerSessions.containsKey(id))throw new IOException("verified player session or pose write is still in progress");
             if(playerSessions.size()>=MAX_PLAYER_SESSIONS)throw new IOException("too many verified player continuity sessions");
-            var session=new PlayerSession(verified);
+            var session=new PlayerSession(verified,editing);
             playerSessions.put(id,session);
             return session;
         }
     }
 
-    private record StockClose(PlayerInventory<Stack> inventory,Stack cursor) {}
+    private record StockClose(PlayerInventory<Stack> inventory,Stack cursor,int selection) {}
 
     private enum PlayerSessionPhase { RESERVED, PREPARING, PREPARED, LIVE, DRAINED, FLUSHING, FAILED, RELEASED }
 
     /** Offline storage preparation, owner close snapshot, then explicit storage-lane pose commit. */
     public final class PlayerSession implements AutoCloseable {
         private final Result verified;
+        private final boolean editing;
+        private String claimedRealm; // playerSessions monitor
         private final AtomicReference<PlayerSessionPhase> phase=new AtomicReference<>(PlayerSessionPhase.RESERVED);
         private Prepared prepared;
         private Optional<PlayerPoseWrite> detached=Optional.empty();
 
-        private PlayerSession(Result verified){this.verified=verified;}
+        private PlayerSession(Result verified,boolean editing){this.verified=verified;this.editing=editing;}
+        private void claimRealm(String dimension)throws IOException{
+            synchronized(playerSessions){
+                if(playerSessions.get(verified.profile().id())!=this)throw new IOException("verified player reservation was cancelled");
+                for(var peer:playerSessions.values()){
+                    if(peer!=this&&dimension.equals(peer.claimedRealm)&&(editing||peer.editing))
+                        throw new IOException("saved realm already has a conflicting edit owner");
+                }
+                claimedRealm=dimension;
+            }
+        }
 
         public Prepared prepare()throws IOException {
             if(!phase.compareAndSet(PlayerSessionPhase.RESERVED,PlayerSessionPhase.PREPARING))
@@ -234,12 +260,24 @@ public final class SavedWorldStart implements AutoCloseable {
         /** Atomically retain owner-backed ordinary stock plus pose. No cursor, crafting grid or equipment is discarded. */
         public void drainedStock(Result authenticated,BoundedPlayTranscript.CloseInfo close,
                                  PlayerInventory<Stack> authoritative,Stack cursor)throws IOException{
-            capture(authenticated,close,new StockClose(Objects.requireNonNull(authoritative),cursor));
+            capture(authenticated,close,new StockClose(Objects.requireNonNull(authoritative),cursor,-1));
+        }
+
+        /** Explicit editable route: selection, stock, pose and owner terrain freeze together after drain. */
+        public void drainedEditedStock(Result authenticated,BoundedPlayTranscript.CloseInfo close,
+                                       PlayerInventory<Stack> authoritative,Stack cursor,int selected)throws IOException{
+            if(selected<0||selected>=PlayerInventory.HOTBAR_SLOTS)throw new IOException("invalid edited stock selection");
+            capture(authenticated,close,new StockClose(Objects.requireNonNull(authoritative),cursor,selected));
         }
 
         private void capture(Result authenticated,BoundedPlayTranscript.CloseInfo close,StockClose stock)throws IOException{
             if(phase.get()!=PlayerSessionPhase.LIVE)throw new IOException("verified player session is not live");
-            detached=prepared.capturePose(authenticated,close,stock);
+            if(editing!=(stock!=null&&stock.selection()>=0))throw new IOException("saved edit owner requires its complete stock/pose close");
+            try{detached=prepared.capturePose(authenticated,close,stock);}
+            catch(IOException|RuntimeException failure){
+                if(editing&&prepared.detached)phase.set(PlayerSessionPhase.FAILED);
+                throw failure;
+            }
             if(!phase.compareAndSet(PlayerSessionPhase.LIVE,PlayerSessionPhase.DRAINED))
                 throw new IllegalStateException("verified player drain changed phase");
         }
@@ -285,7 +323,8 @@ public final class SavedWorldStart implements AutoCloseable {
 
     /** Explicit saved-realm target. This only reads and validates terrain, never signs in or moves a player. */
     public synchronized Landing prepareLanding(Result verified,String dimension,BlockPos feet)throws IOException {
-        active();Objects.requireNonNull(verified);Objects.requireNonNull(feet);
+        active();
+        if(editableContinuity)throw new IOException("editable continuity does not authorize realm handoffs");Objects.requireNonNull(verified);Objects.requireNonNull(feet);
         var target=realm(identifier(dimension)).orElseThrow(()->new IOException("requested saved realm is unavailable"));
         if(Math.abs((long)feet.x())>=WORLD_EDGE||Math.abs((long)feet.z())>=WORLD_EDGE||
                 feet.y()<target.bounds().minY()||feet.y()>=target.bounds().maxY()-1||distanceToBorder(target,feet.x()+.5,feet.z()+.5)<=0)
@@ -299,7 +338,8 @@ public final class SavedWorldStart implements AutoCloseable {
 
     /** Off-owner preparation for bounded default-world or verified saved-block death respawn. No saved pose is reused. */
     public synchronized WorldRespawn prepareWorldRespawn(Result verified)throws IOException{
-        active();Objects.requireNonNull(verified);
+        active();
+        if(editableContinuity)throw new IOException("editable continuity does not authorize realm respawn");Objects.requireNonNull(verified);
         var spawn=level.spawn();var realm=realm(spawn.dimension()).orElseThrow();
         int x=spawn.pos().x(),z=spawn.pos().z();
         var saved=players.load(verified.profile().id()).map(PlayerSaveFiles.Loaded::data);
@@ -639,6 +679,7 @@ public final class SavedWorldStart implements AutoCloseable {
         private final MovementShapeCatalog shapes;
         private boolean detached,collisionGranted;
         private int joinedSelected;
+        private EditableCohort editable;
 
         private Prepared(LoginPackets.Profile owner,Realm realm,Optional<PlayerSaveFiles.Loaded> original,LoadedColumns loaded,
                          MovementShapeCatalog shapes,PlayerSession continuity){
@@ -682,13 +723,27 @@ public final class SavedWorldStart implements AutoCloseable {
             collisionGranted=true;
             return savedCollision(realm,chunks,shapes,this::check);
         }
+        /** Single editable snapshot sharing the exact LoadedChunk terrain already used by collision. */
+        public EditableCohort editable(Result verified,PlayerPlacement.Join joined)throws IOException{
+            requireDistanceJoin(joined);
+            if(continuity==null||!continuity.editing||editable!=null||!owner.equals(verified.profile())||
+                    joined.mode()!=PlayJoinPackets.GameMode.SURVIVAL)
+                throw new ProtocolException("saved edit requires an exclusive verified survival admission");
+            var checked=new HashMap<ChunkPos,SavedChunkFeed.LoadedChunk>();
+            chunks.forEach((p,c)->checked.put(p,c.loaded()));
+            return editable=new EditableCohort(this,SavedLightingWorld.fromLoaded(realm.bounds(),joined.chunk(),checked));
+        }
+
         /** Grant one owner-thread realm capability for this saved player, after placement commits. */
         public PlaySavedRealmTransfer.Anchor realmAnchor(Result verified,PlayerPlacement.Join joined)throws ProtocolException{
             check();
             if(anchor!=null||placement==null||!placement.committed(joined)||!owner.equals(verified.profile())||!owner.id().equals(joined.player())||
                     !realm.name().equals(joined.dimension())||!chunks.containsKey(joined.chunk()))
                 throw new ProtocolException("saved realm cannot bind this placement");
-            if(continuity!=null)continuity.activate();
+            if(continuity!=null){
+                if(continuity.editing&&editable==null)throw new ProtocolException("saved edit owner did not bind its checked cohort");
+                continuity.activate();
+            }
             joinedSelected=joined.selectedSlot();
             return anchor=new PlaySavedRealmTransfer.Anchor(SavedWorldStart.this,realm.name(),joined.entityId());
         }
@@ -704,7 +759,11 @@ public final class SavedWorldStart implements AutoCloseable {
                 throw new ProtocolException("saved pose close does not match this admission");
             detached=true;
             if(close.failure().isPresent()||(close.reason()!=BoundedPlayTranscript.CloseReason.PEER_EOF&&
-                    close.reason()!=BoundedPlayTranscript.CloseReason.OWNER_SHUTDOWN))return Optional.empty();
+                    close.reason()!=BoundedPlayTranscript.CloseReason.OWNER_SHUTDOWN)){
+                if(editable!=null&&!editable.lighting.prepareSave().chunks().isEmpty())
+                    throw new IOException("edited realm cannot discard committed terrain on a failed close");
+                return Optional.empty();
+            }
             if(original.isPresent()&&original.get().from()!=PlayerSaveFiles.From.CURRENT)
                 throw new IOException("pose-only save cannot replace a recovered player file");
             var destination=SavedWorldStart.this.realm(current.dimension()).orElseThrow();
@@ -713,20 +772,22 @@ public final class SavedWorldStart implements AutoCloseable {
                     p.y()>=destination.bounds().maxY()||SavedWorldStart.this.distanceToBorder(destination,p.x(),p.z())<=0||
                     !Float.isFinite(r.yaw())||!Float.isFinite(r.pitch()))throw new IOException("closed player pose is outside the saved realm");
             CompoundTag retained=data;
+            int selected=stock!=null&&stock.selection()>=0?stock.selection():joinedSelected;
             if(stock!=null){
                 if(!anchor.dimension().equals(current.dimension())||
                         close.snapshot().profile().mode()!=AuthoritativeMovement.Mode.SURVIVAL||
                         stock.cursor()!=null)
                     throw new IOException("saved stock requires unchanged survival realm and an empty cursor");
-                retained=StockPlayerSlots.write(data,stock.inventory(),joinedSelected);
+                retained=StockPlayerSlots.write(data,stock.inventory(),selected);
             }
             var pose=PlayerSaveFiles.withPose(retained,current.dimension(),new SavedPlayerPosition.Position(p.x(),p.y(),p.z()),
                     new SavedPlayerPosition.Rotation(r.yaw(),r.pitch()));
             var fields=new LinkedHashMap<>(pose.children());var id=owner.id();
-            if(stock!=null)fields.put("SelectedItemSlot",new IntTag(joinedSelected));
+            if(stock!=null)fields.put("SelectedItemSlot",new IntTag(selected));
             fields.put("UUID",new IntArrayTag(new int[]{(int)(id.getMostSignificantBits()>>>32),(int)id.getMostSignificantBits(),
                     (int)(id.getLeastSignificantBits()>>>32),(int)id.getLeastSignificantBits()}));
-            return Optional.of(new PlayerPoseWrite(id,original.map(PlayerSaveFiles.Loaded::data),new CompoundTag(fields)));
+            var plan=editable==null?null:editable.freeze();
+            return Optional.of(new PlayerPoseWrite(id,original.map(PlayerSaveFiles.Loaded::data),new CompoundTag(fields),realm.name(),plan));
         }
         /** Already verified FULL and entity-safe terrain, detached before giving a view to its reader. */
         public Map<ChunkPos,ChunkPacket> distanceCohort(PlayerPlacement.Join joined)throws ProtocolException{
@@ -790,15 +851,53 @@ public final class SavedWorldStart implements AutoCloseable {
         @Override public void keepSpawnArea(String d,ChunkPos c,int r){square(d,c,r);}
     }
 
-    /** Detached one-shot assignment: no transport, world mutation, inventory/stats writes or autosave. */
+    /** Current owner-only edited projection, never a second terrain model or replacement admission. */
+    public final class EditableCohort {
+        private final Prepared prepared;
+        private final SavedLightingWorld lighting;
+        private final Map<ChunkPos,ChunkPacket> changed=new HashMap<>();
+        private boolean sealed;
+        private EditableCohort(Prepared prepared,SavedLightingWorld lighting){this.prepared=prepared;this.lighting=lighting;}
+        public SavedLightingWorld lighting(){check();return lighting;}
+        public boolean matches(PlaySavedRealmTransfer.Anchor anchor){check();return anchor!=null&&prepared.anchor==anchor;}
+        public ChunkPacket project(ChunkPacket packet){check();return changed.getOrDefault(packet.position(),packet);}
+        public void publish(SavedLightingWorld.Edit edit){
+            check();
+            var dirty=new HashSet<ChunkPos>();
+            dirty.add(BlockPos.unpack(edit.block().packedPosition()).chunk());
+            for(var update:edit.light())dirty.add(update.position());
+            for(var pos:dirty)changed.put(pos,lighting.snapshot(pos).orElseThrow());
+        }
+        private SavedWorldWritePlan freeze()throws IOException{
+            check();
+            var worldWrite=lighting.prepareSave();
+            for(var pos:worldWrite.chunks()){
+                var published=changed.get(pos);
+                if(published==null||!Arrays.equals(published.encode(),lighting.snapshot(pos).orElseThrow().encode()))
+                    throw new IOException("latest saved edit projection was not published to Play");
+            }
+            sealed=true;
+            return worldWrite;
+        }
+        private void check(){
+            prepared.check();
+            var phase=prepared.continuity.phase.get();
+            if(sealed||(phase!=PlayerSessionPhase.PREPARED&&phase!=PlayerSessionPhase.LIVE))
+                throw new IllegalStateException("editable saved cohort is outside its active owner phase");
+        }
+    }
+
+    /** Detached one-shot pose assignment, optionally with scoped stock and explicit terrain; no stats or autosave. */
     public final class PlayerPoseWrite {
         private final UUID id;
         private final Optional<CompoundTag> before;
         private final CompoundTag data;
+        private final String realm;
+        private final SavedWorldWritePlan terrain;
         private boolean used;
 
-        private PlayerPoseWrite(UUID id,Optional<CompoundTag> before,CompoundTag data){
-            this.id=id;this.before=before;this.data=data;
+        private PlayerPoseWrite(UUID id,Optional<CompoundTag> before,CompoundTag data,String realm,SavedWorldWritePlan terrain){
+            this.id=id;this.before=before;this.data=data;this.realm=realm;this.terrain=terrain;
         }
         public void write()throws IOException{
             synchronized(SavedWorldStart.this){
@@ -809,8 +908,30 @@ public final class SavedWorldStart implements AutoCloseable {
                 if((current.isPresent()&&current.get().from()!=PlayerSaveFiles.From.CURRENT)||
                         !before.equals(current.map(PlayerSaveFiles.Loaded::data)))
                     throw new IOException("player data changed after pose preparation");
+                if(terrain!=null&&!terrain.chunks().isEmpty())writeEditedTerrain(realm,terrain);
                 new PlayerSaveFiles(directory("players/data",false),Clock.systemUTC()).save(id,data);
             }
+        }
+    }
+
+    private void writeEditedTerrain(String realm,SavedWorldWritePlan plan)throws IOException{
+        var folder=directory(dimensionPath(realm)+"/region",true);
+        var keys=plan.chunks().stream().map(SavedWorldWritePlan.Region::containing).distinct().toList();
+        long time=Clock.systemUTC().instant().getEpochSecond();
+        if(time<0||time>0xffff_ffffL)throw new IOException("saved edit time is outside Anvil support");
+        writeEditedRegions(folder,keys,0,new HashMap<>(),plan,(int)time);
+    }
+    private static void writeEditedRegions(Path folder,List<SavedWorldWritePlan.Region> keys,int index,
+                                           Map<SavedWorldWritePlan.Region,AnvilRegionFile> regions,SavedWorldWritePlan plan,int timestamp)throws IOException{
+        if(index==keys.size()){
+            plan.writeTo(regions,AnvilCompression.DEFLATE,timestamp);
+            return;
+        }
+        var at=keys.get(index);
+        if(!Files.readAttributes(folder.resolve("r."+at.x()+"."+at.z()+".mca"),BasicFileAttributes.class,NOFOLLOW_LINKS).isRegularFile())
+            throw new IOException("saved edit region is not an existing regular file");
+        try(var file=AnvilRegionFile.open(folder,at.x(),at.z(),true)){
+            regions.put(at,file);writeEditedRegions(folder,keys,index+1,regions,plan,timestamp);
         }
     }
 

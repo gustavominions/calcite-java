@@ -165,7 +165,7 @@ public final class SavedWorldTcpAdmissionTest {
             var source=new SavedChunkViewSource(pos->{
                 if(reader==null)return pos.equals(detached.position())?Optional.of(detached):Optional.empty();
                 if(tickets!=null)tickets.reads.incrementAndGet();
-                return pos.equals(CENTER)||pos.equals(EDGE)?reader.read(pos):Optional.empty();
+                return poseContinuity&&digging!=null||pos.equals(detached.position())||pos.equals(EDGE)?reader.read(pos):Optional.empty();
             },1);
             var view=new PlayerChunkView(source,PlayerChunkView.Rate.vanilla(),PlayerChunkView.DEFAULT_BYTES_PER_TICK);
             var motion=new PlayMotionBinding(player,()->AuthoritativeMovement.Rules.DEFAULT,()->true,onFootInput);

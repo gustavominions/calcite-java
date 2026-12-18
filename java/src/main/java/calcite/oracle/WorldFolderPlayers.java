@@ -1,0 +1,300 @@
+package calcite.oracle;
+
+// Selected historical player rules from pinned MIT Calcite storage/players.calx, datafix/fixes.calx,
+// datafix/older.calx and datafix/util.calx. Copyright (c) 2026 Aaen Studios. See META-INF/LICENSE-CALCITE.txt.
+
+import calcite.data.JsonReader;
+import calcite.wire.MinecraftProtocol;
+import calcite.wire.NbtCodec.*;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+
+/** Bound to detached save migration, not an engine login or schema rewrite service. */
+final class WorldFolderPlayers {
+    record Upgrade(CompoundTag data,List<String> warnings,String logged,String thrown) {}
+    private static final Set<String> TYPED=Set.of("RootVehicle","ender_pearls","Inventory","EnderItems",
+            "ShoulderEntityLeft","ShoulderEntityRight","recipeBook","equipment");
+    private static final List<String> SLOTS=List.of("mainhand","offhand","feet","legs","chest","head","body","saddle");
+    private static final Set<String> PLAIN_ENTITIES=Set.of("minecraft:chicken","minecraft:parrot","minecraft:turtle","minecraft:zombie",
+            "minecraft:pig","minecraft:cow","minecraft:bee","minecraft:donkey","minecraft:mule","minecraft:horse",
+            "minecraft:skeleton_horse","minecraft:zombie_horse","minecraft:ender_pearl","minecraft:frog");
+    private static final Set<String> UNPORTABLE_PLAYER=Set.of("Attributes","attributes","ActiveEffects","CustomPotionEffects","Effects",
+            "recipeBook","SleepingX","SleepingY","SleepingZ","enteredNetherPosition","SpawnAngle");
+    private static final Set<String> UNPORTABLE_ENTITY=Set.of("Attributes","attributes","AttributesModifiers",
+            "Riding","ActiveEffects","CustomPotionEffects","Effects","Armor","Trident","Saddle","BoundingBox");
+
+    private final int version;
+    private final List<String> warnings=new ArrayList<>();
+    private WorldFolderPlayers(int version) { this.version=version; }
+
+    static Upgrade upgrade(CompoundTag data) {
+        if(data==null) return unchanged(null);
+        var fields=data.children();
+        int version=WorldFolderOracle.rawInt(fields.get("DataVersion"),-1);
+        if(version>=MinecraftProtocol.DATA_VERSION) return unchanged(data);
+        if(version>=5023 && fields.keySet().stream().noneMatch(TYPED::contains) && !fields.containsKey("abilities"))
+            return unchanged(data);
+        var converter=new WorldFolderPlayers(Math.max(version,99));
+        try {
+            return new Upgrade(converter.player(data),List.copyOf(converter.warnings),null,null);
+        } catch(OriginalFailure failure) {
+            return new Upgrade(null,List.copyOf(converter.warnings),null,failure.getMessage());
+        }
+    }
+
+    private CompoundTag player(CompoundTag data) {
+        var fields=fresh(data.children());
+        if(version<3818) WorldFolderLegacyItems.readWarnings(fields,warnings,version);
+        if(version<108) WorldFolderLegacyItems.readEntityUuidFields(fields);
+        for(String key:UNPORTABLE_PLAYER) if(fields.containsKey(key)) throw unported("player field "+key);
+        if(version<2514) {
+            if(fields.get("RootVehicle") instanceof CompoundTag vehicle) {
+                var root=fresh(vehicle.children());
+                uuid(root,"Attach","Attach");
+                fields.put("RootVehicle",new CompoundTag(root));
+            }
+            uuid(fields,"UUID","UUID");
+        }
+        if(version<2537 && fields.get("Dimension") instanceof IntTag d) {
+            fields.put("Dimension",new StringTag(d.value()==-1?"minecraft:the_nether":d.value()==1?"minecraft:the_end":"minecraft:overworld"));
+        }
+        if(version<4303 && fields.containsKey("FallDistance")) fields.put("fall_distance",new DoubleTag(flt(fields.remove("FallDistance"))));
+        if(version<4312) {
+            if(fields.containsKey("equipment")) throw unported("pre-existing legacy player equipment");
+            // EquipmentFormatFix guarantees a map when writing the old player schema.
+            rejectLegacyEquipmentSlots(fields);
+            fields.put("equipment",new CompoundTag(Map.of()));
+        }
+        if(version<4314) fields=respawnFields(fields);
+        if(version<4424 && fields.containsKey("locator_bar_icon"))
+            fields=with(fields,"locator_bar_icon",icon(fields.get("locator_bar_icon")));
+        if(version<4548 && fields.get("respawn") instanceof CompoundTag raw) {
+            var respawn=fresh(raw.children());
+            Tag dimension=respawn.get("dimension");
+            respawn=with(respawn,"dimension",dimension instanceof StringTag?dimension:new StringTag("minecraft:overworld"));
+            respawn=with(respawn,"yaw",new FloatTag(flt(respawn.get("angle"))));
+            respawn=with(respawn,"pitch",new FloatTag(0.0f));
+            respawn=with(respawn,"angle",null);
+            fields=with(fields,"respawn",new CompoundTag(respawn));
+        }
+        if(fields.get("RootVehicle") instanceof CompoundTag vehicle && vehicle.children().containsKey("Entity")) {
+            var child=fresh(vehicle.children());
+            child.put("Entity",entity(child.get("Entity"),0));
+            fields.put("RootVehicle",new CompoundTag(child));
+        }
+        for(String side:List.of("ShoulderEntityLeft","ShoulderEntityRight"))
+            if(fields.containsKey(side)) fields.put(side,entity(fields.get(side),0));
+        if(fields.containsKey("ender_pearls"))
+            fields.put("ender_pearls",mapped(fields.get("ender_pearls"),v -> entity(v,0)));
+        for(String slotList:List.of("Inventory","EnderItems"))
+            if(fields.containsKey(slotList)) fields.put(slotList,mapped(fields.get(slotList),v -> item(v,0)));
+        if(version<4888 || fields.keySet().stream().anyMatch(TYPED::contains)) fields=copy(fields);
+        return new CompoundTag(fields);
+    }
+
+    private Tag entity(Tag raw,int depth) {
+        if(depth>16) throw unported("entity tree depth");
+        if(!(raw instanceof CompoundTag entity)) return raw;
+        var m=fresh(entity.children());
+        String id=m.get("id") instanceof StringTag name?name.value():"";
+        if(id.equals("EntityHorse") && version<703) {
+            int type=WorldFolderOracle.rawInt(m.remove("Type"),0);
+            id=switch(type) {
+                case 1 -> "minecraft:donkey"; case 2 -> "minecraft:mule";
+                case 3 -> "minecraft:zombie_horse"; case 4 -> "minecraft:skeleton_horse";
+                default -> "minecraft:horse";
+            };
+        }
+        if(!PLAIN_ENTITIES.contains(id)) throw unported("historical entity "+id);
+        for(String key:UNPORTABLE_ENTITY) if(m.containsKey(key)) throw unported("entity field "+key);
+        m.put("id",new StringTag(id));
+        if(version<=3086 && id.equals("minecraft:frog") && m.containsKey("Variant")) {
+            Tag given=m.get("Variant");
+            if(given instanceof StringTag) m.put("variant",given);
+            else {
+                int n=WorldFolderOracle.rawInt(given,-1);
+                var names=List.of("temperate","warm","cold");
+                if(n<0 || n>=names.size()) throw new OriginalFailure(
+                        "java.lang.NullPointerException: Cannot invoke \"String.isEmpty()\" because \"data\" is null");
+                m.put("variant",new StringTag("minecraft:"+names.get(n)));
+            }
+        }
+        if(version<2514) uuid(m,"UUID","UUID");
+        if(version<4290 && m.get("CustomName") instanceof StringTag custom) {
+            if(custom.value().isEmpty()) m.remove("CustomName");
+            else m.put("CustomName",text(custom,version<1458));
+        }
+        if(version<4312) {
+            var equip=new HashMap<String,Tag>();
+            equipFrom(equip,"mainhand",m.get("HandItems"),0,depth);
+            equipFrom(equip,"offhand",m.get("HandItems"),1,depth);
+            for(int i=0;i<4;i++) equipFrom(equip,SLOTS.get(i+2),m.get("ArmorItems"),i,depth);
+            if(!equip.isEmpty()) m.put("equipment",new CompoundTag(typedRecord(equip,SLOTS)));
+        } else if(m.get("equipment") instanceof CompoundTag gear) {
+            var equip=fresh(gear.children());
+            for(String slot:SLOTS) if(equip.containsKey(slot)) equip.put(slot,item(equip.get(slot),depth+1));
+            m.put("equipment",new CompoundTag(typedRecord(equip,SLOTS)));
+        }
+        if(version<4314 && id.equals("minecraft:turtle")) {
+            for(String k:List.of("TravelPosX","TravelPosY","TravelPosZ")) m.remove(k);
+            m=inlinePosition(m,"HomePosX","HomePosY","HomePosZ","home_pos");
+            Tag egg=m.remove("HasEgg");
+            if(egg!=null) m.put("has_egg",egg);
+        }
+        if(version<4424 && m.containsKey("locator_bar_icon"))
+            m=with(m,"locator_bar_icon",icon(m.get("locator_bar_icon")));
+        if(m.containsKey("Passengers")) m.put("Passengers",mapped(m.get("Passengers"),v -> entity(v,depth+1)));
+        return new CompoundTag(writtenChoice(m,List.of("CustomName","equipment","Passengers")));
+    }
+
+    private Tag item(Tag raw,int depth) {
+        if(depth>16) throw unported("item recursion");
+        if(!(raw instanceof CompoundTag stack) || stack.children().isEmpty()) return raw;
+        if(version<3818) return WorldFolderLegacyItems.componentize(stack,version,depth);
+        var map=fresh(stack.children());
+        if(map.get("components") instanceof CompoundTag patches) {
+            var parts=fresh(patches.children());
+            if(parts.containsKey("minecraft:entity_data"))
+                parts.put("minecraft:entity_data",entity(parts.get("minecraft:entity_data"),depth+1));
+            if(parts.containsKey("minecraft:bees")) parts.put("minecraft:bees",mapped(parts.get("minecraft:bees"),v -> {
+                if(!(v instanceof CompoundTag occupant)) return v;
+                var fields=fresh(occupant.children());
+                if(fields.containsKey("entity_data")) {
+                    fields.put("entity_data",entity(fields.get("entity_data"),depth+1));
+                    fields=copy(fields);
+                }
+                return new CompoundTag(fields);
+            }));
+            if(parts.containsKey("minecraft:block_entity_data"))
+                parts.put("minecraft:block_entity_data",block(parts.get("minecraft:block_entity_data"),depth+1));
+            map.put("components",new CompoundTag(parts));
+        }
+        return new CompoundTag(copy(map));
+    }
+
+    private Tag block(Tag raw,int depth) {
+        if(!(raw instanceof CompoundTag block)) return raw;
+        var fields=fresh(block.children());
+        if(!(fields.get("id") instanceof StringTag id)) throw unported("untyped historical item block entity");
+        if(id.value().equals("minecraft:mob_spawner")) {
+            if(fields.containsKey("SpawnData")) fields.put("SpawnData",spawn(fields.get("SpawnData"),depth+1));
+            if(fields.containsKey("SpawnPotentials")) fields.put("SpawnPotentials",mapped(fields.get("SpawnPotentials"),v -> {
+                if(!(v instanceof CompoundTag r)) return v;
+                var e=fresh(r.children());
+                if(e.containsKey("data")) e.put("data",spawn(e.get("data"),depth+1));
+                return new CompoundTag(copy(e));
+            }));
+        } else if(!Set.of("minecraft:chest","minecraft:shulker_box").contains(id.value()))
+            throw unported("historical typed item block entity "+id.value());
+        return new CompoundTag(writtenChoice(fields,List.of("components")));
+    }
+
+    private Tag spawn(Tag raw,int depth) {
+        if(!(raw instanceof CompoundTag spawn)) return raw;
+        var fields=fresh(spawn.children());
+        if(fields.containsKey("entity")) fields.put("entity",entity(fields.get("entity"),depth+1));
+        return new CompoundTag(copy(fields));
+    }
+
+    private static HashMap<String,Tag> respawnFields(HashMap<String,Tag> map) {
+        if(!(map.get("SpawnX") instanceof IntTag x) || !(map.get("SpawnY") instanceof IntTag y)
+                || !(map.get("SpawnZ") instanceof IntTag z)) return map;
+        var point=new HashMap<String,Tag>();
+        point.put("pos",new IntArrayTag(new int[]{x.value(),y.value(),z.value()}));
+        String[][] translate={{"SpawnAngle","angle"},{"SpawnDimension","dimension"},{"SpawnForced","forced"}};
+        for(String[] row:translate) if(map.containsKey(row[0])) point=with(point,row[1],map.get(row[0]));
+        for(String key:List.of("SpawnX","SpawnY","SpawnZ","SpawnAngle","SpawnDimension","SpawnForced")) map=with(map,key,null);
+        return with(map,"respawn",new CompoundTag(point));
+    }
+
+    private static HashMap<String,Tag> inlinePosition(HashMap<String,Tag> map,String x,String y,String z,String name) {
+        if(!(map.get(x) instanceof IntTag a) || !(map.get(y) instanceof IntTag b) || !(map.get(z) instanceof IntTag c)) return map;
+        map=with(map,x,null);map=with(map,y,null);map=with(map,z,null);
+        return with(map,name,new IntArrayTag(new int[]{a.value(),b.value(),c.value()}));
+    }
+
+    private static void uuid(HashMap<String,Tag> fields,String prefix,String to) {
+        if(fields.get(prefix+"Most") instanceof LongTag a && fields.get(prefix+"Least") instanceof LongTag b
+                && a.value()!=0 && b.value()!=0) {
+            fields.remove(prefix+"Most");fields.remove(prefix+"Least");
+            fields.put(to,uuid(new UUID(a.value(),b.value())));
+        }
+    }
+    private static IntArrayTag uuid(UUID id) {
+        long a=id.getMostSignificantBits(), b=id.getLeastSignificantBits();
+        return new IntArrayTag(new int[]{(int)(a>>>32),(int)a,(int)(b>>>32),(int)b});
+    }
+    private static Tag icon(Tag raw) {
+        return raw instanceof CompoundTag icon?new CompoundTag(with(fresh(icon.children()),"style",new StringTag("minecraft:default"))):raw;
+    }
+    private static Tag text(StringTag raw,boolean legacy) {
+        if(legacy) return new CompoundTag(Map.of("text",raw));
+        Object json;
+        try { json=JsonReader.parseDocument(raw.value()); }
+        catch(IllegalArgumentException notJson) { return raw; }
+        if(json instanceof String content) return new StringTag(content);
+        if(json instanceof Map<?,?> map && map.size()==1 && map.get("text") instanceof String str)
+            return new CompoundTag(Map.of("text",new StringTag(str)));
+        throw new UnsupportedOperationException("historical formatted text outside literal subset");
+    }
+    private static float flt(Tag raw) {
+        return switch(raw) {
+            case FloatTag t -> t.value(); case DoubleTag t -> (float)t.value();
+            case IntTag t -> t.value(); case ByteTag t -> t.value(); case ShortTag t -> t.value();
+            case LongTag t -> t.value(); case null,default -> 0.0f;
+        };
+    }
+    static HashMap<String,Tag> fresh(Map<String,Tag> fields) {
+        var out=new HashMap<String,Tag>();
+        for(var e:fields.entrySet()) out.put(e.getKey(),e.getValue());
+        return out;
+    }
+    static HashMap<String,Tag> copy(Map<String,Tag> previous) { return new HashMap<>(previous); }
+    static HashMap<String,Tag> with(Map<String,Tag> m,String key,Tag value) {
+        var out=copy(m);
+        if(value==null) out.remove(key); else out.put(key,value);
+        return out;
+    }
+    private static HashMap<String,Tag> writtenChoice(Map<String,Tag> fields,List<String> keys) {
+        var m=fresh(fields);
+        return keys.stream().anyMatch(m::containsKey)?copy(m):m;
+    }
+    private static HashMap<String,Tag> typedRecord(Map<String,Tag> fields,List<String> keys) {
+        var out=new HashMap<String,Tag>();
+        for(var e:fields.entrySet()) if(!keys.contains(e.getKey())) out.put(e.getKey(),e.getValue());
+        if(!out.isEmpty()) out=copy(out);
+        for(String key:keys.reversed()) if(fields.containsKey(key)) {
+            if(out.isEmpty()) out.put(key,fields.get(key));
+            else out=with(out,key,fields.get(key));
+        }
+        return out;
+    }
+    private static Tag mapped(Tag raw,java.util.function.UnaryOperator<Tag> transform) {
+        if(!(raw instanceof ListTag list)) return raw;
+        if(list.elements().size()>4096) throw new UnsupportedOperationException("historical player list bound");
+        return new ListTag(list.elementType(),list.elements().stream().map(transform).toList());
+    }
+    private void equipFrom(Map<String,Tag> out,String key,Tag source,int index,int depth) {
+        if(source instanceof ListTag l && index<l.elements().size()
+                && l.elements().get(index) instanceof CompoundTag stack && stack.children().get("id") instanceof StringTag)
+            out.put(key,item(stack,depth+1));
+    }
+    private void rejectLegacyEquipmentSlots(Map<String,Tag> fields) {
+        if(fields.containsKey("SelectedItem") || fields.get("Inventory") instanceof ListTag items &&
+                items.elements().stream().anyMatch(v -> v instanceof CompoundTag k && k.children().get("Slot") instanceof ByteTag b
+                        && (b.value()==-106 || b.value()>=100)))
+            throw unported("legacy player equipped slots");
+    }
+    private UnsupportedOperationException unported(String detail) {
+        return new UnsupportedOperationException(detail+" from version "+version);
+    }
+    private static Upgrade unchanged(CompoundTag data) { return new Upgrade(data,List.of(),null,null); }
+    static final class OriginalFailure extends RuntimeException {
+        private static final long serialVersionUID=1L;
+        OriginalFailure(String message) { super(message); }
+    }
+}

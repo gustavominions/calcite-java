@@ -1,0 +1,251 @@
+// Pinned Wasmtime endpoint and actual Scheduler; a sole embedded guest, no live service.
+module owned_task_wasm_reference
+import java.uuid.{Uuid}
+import plugin.abi_v1.{AbiHandle, CALL_KIND_TASK, CtxToken, HANDLE_PLAYER, HANDLE_TASK, HostV1, Invocation, SCOPE_GLOBAL, SCOPE_REGION}
+import plugin.services.{Follows, Scheduler, TaskBatch}
+import plugin.wasm.{WasmConfig, WasmLimits, WasmPlugin, WasmRuntime}
+import plugin.wasm_bridge.{EndpointCall}
+import server.i18n.{Locale}
+import std.bytes.{from_hex, hex, u64_le}
+
+const OLD: u64 = 0x0100000100000042
+const NEW: u64 = 0x0100000200000042
+const FIRST_ID: u64 = 4294967305
+const COMMITTED: u64 = 4294967318
+const PROVISIONAL: u64 = 8589934614
+const COMMITTED_HANDLE: u64 = 0x0700000200000016
+const PROVISIONAL_HANDLE: u64 = 0x0700000300000016
+struct Lane {
+    scheduler: Scheduler
+    batch: TaskBatch? = none
+    player: Uuid
+    handle: u64
+    region: u32
+    tick: i64
+}
+
+struct Host {
+    at: u64
+    ctx: CtxToken
+    input: List<u8> = []
+    output: List<u8> = []
+    scheduling: bool = false
+}
+
+// Same borrowed-box pattern as the original host, only over this local synthetic Lane.
+unsafe fn state_at(addr: u64) -> Box<Lane> {
+    let cell: [u64; 1] = [addr]
+    return unsafe { cell.as_ptr().cast<*Lane>().read().to_box() }
+}
+
+fn stage(s: mut Lane, owner: u32, key: u64, delay: u32, period: u32, callback: u32, captures: List<u8>) -> (i32, u64) {
+    if owner != 1 { return (-4, 0) }
+    if not (AbiHandle { raw: key }).is(HANDLE_PLAYER) { return (-2, 0) }
+    if key != s.handle { return (-3, 0) }
+    if captures.len() > 65536 { return (-1, 0) }
+    var batch = s.batch.take() ?? TaskBatch {}
+    let result = s.scheduler.stage(mut batch, "task-fixture", Follows.Player(s.player), s.tick,
+        delay, period, callback, captures, some(s.region))
+    s.batch = some(batch)
+    return result
+}
+
+impl HostV1 for Host {
+    fn invocation(self, ctx: CtxToken) -> Invocation? {
+        return if ctx.raw == self.ctx.raw { some(Invocation { token: self.ctx, granted: 0, features: 1 }) } else { none }
+    }
+    fn keep_result(mut self, ctx: CtxToken, data: List<u8>) {}
+    fn take_kept(mut self, ctx: CtxToken) -> List<u8>? { return some(self.output.copy()) }
+    fn invocation_output(mut self, ctx: CtxToken, data: List<u8>) -> i32 {
+        self.output = data.copy()
+        return 0
+    }
+    fn invocation_input(mut self, ctx: CtxToken, out: mut List<u8>) -> i32 {
+        out.extend(self.input)
+        return 0
+    }
+    fn task_schedule(mut self, ctx: CtxToken, owner: u32, key: u64, delay: u32, period: u32, callback: u32, captures: List<u8>, out: mut AbiHandle) -> i32 {
+        if not self.scheduling { return -4 }
+        var state = unsafe { state_at(self.at) }
+        let (status, id) = stage(mut state.value, owner, key, delay, period, callback, captures)
+        unsafe { _ = state.into_ptr() }
+        if status == 0 { out = AbiHandle.make(HANDLE_TASK, u32.wrap(id), u32.wrap(id >> 32) + 1) }
+        return status
+    }
+    fn task_cancel(mut self, ctx: CtxToken, task: AbiHandle) -> i32 {
+        if not self.scheduling { return -4 }
+        var state = unsafe { state_at(self.at) }
+        let id = (u64(task.generation() - 1) << 32) | u64(task.index())
+        let snapshot = (state.value.handle, state.value.player)
+        let region = state.value.region
+        var batch = state.value.batch.take() ?? TaskBatch {}
+        let status = state.value.scheduler.stage_cancel(mut batch,"task-fixture",id,some(region),some(snapshot))
+        state.value.batch = some(batch)
+        unsafe { _ = state.into_ptr() }
+        return if status == -9 { -3 } else { status }
+    }
+}
+
+fn assertion(value: bool, label: String) {
+    if not value { panic("fixture mismatch: {label}") }
+}
+
+
+fn authored() -> List<u8> {
+    var bytes: List<u8> = []
+    for part in [
+        "0061736d01000000012c0660037e7f7f017f60097e7f7e7f7f7f7f7f7f017f60027e7e017f60",
+        "00017f60017e017f60047e7f7e7f017f0272040a63616c636974655f763110696e766f636174",
+        "696f6e5f696e70757400000a63616c636974655f763111696e766f636174696f6e5f6f757470",
+        "757400000a63616c636974655f76310d7461736b5f7363686564756c6500010a63616c636974",
+        "655f76310b7461736b5f63616e63656c0002030403030405050401010101074c04066d656d6f",
+        "727902001563616c636974655f76315f706c7567696e5f61626900041263616c636974655f76",
+        "315f6f6e5f6c6f616400051263616c636974655f76315f6f6e5f63616c6c00060a9601030600",
+        "418180040b040041000b870101017f2001410146200141034672044020002002100321042001",
+        "410346200445710440417f0f0b20040f0b20004110412010001a2001410246047f4108200237",
+        "030020004108200341086a10010520004101200241004100417f411020034108100222044504",
+        "40200141044604402000410829030010030f0b20004108410810011a0b20040b0b0051046e61",
+        "6d6501220400047265616401077075626c69736802087363686564756c65030663616e63656c",
+        "0226010605000363747801046b696e64020674617267657403066c656e677468040673746174",
+        "7573"
+    ] {
+        bytes.extend(from_hex(part)!)
+    }
+    assertion(bytes.len() == 496,"audited bytes")
+    return bytes
+}
+
+fn guest_call(plugin: mut WasmPlugin, h: own Host, kind: u32, target: u64) -> (i32,List<u8>) {
+    let ctx = h.ctx
+    let n = u32.wrap(u64(h.input.len()))
+    var slot: (dyn HostV1)? = some(h)
+    let status = match plugin.on_call(mut slot,EndpointCall { ctx: ctx, kind: kind, target: target, input_len: n }) {
+        ok(s) => s,
+        err(e) => panic(e.alert(Locale.En)),
+    }
+    var returned = slot.take()!
+    return (status,returned.take_kept(ctx)!)
+}
+
+fn lend(s: mut Lane, plugin: mut WasmPlugin, addr: u64, serial: u32, label: String, target: u64,
+        captures: List<u8>, raw_id: u64, expected: i32, enabled: bool) {
+    let ctx = CtxToken.make(SCOPE_REGION,false,serial,1)
+    let (got,output) = guest_call(mut plugin,Host { at: addr, ctx: ctx, input: captures.copy(), scheduling: enabled },0,target)
+    assertion(got == expected,label)
+    if got < 0 {
+        assertion(output.is_empty() and s.batch == none,label)
+        println("{label} status={got} handle=-")
+        return
+    }
+    let bits = u64_le(output,0)
+    assertion(output.len() == 8 and bits == AbiHandle.make(HANDLE_TASK,u32.wrap(raw_id),u32.wrap(raw_id >> 32)+1).raw,label)
+    println("{label} status={got} handle={hex(output)}")
+    s.scheduler.accept(s.batch.take()!,"task-fixture",some(s.region),some(s.handle))
+}
+
+// Selects an authored guest branch. Modes do not create real commands, messages or providers.
+fn edit(s: mut Lane, plugin: mut WasmPlugin, addr: u64, serial: u32, label: String,
+          mode: u32, target: u64, expected: i32, enabled: bool) {
+    let ctx = CtxToken.make(SCOPE_REGION,false,serial,1)
+    let (got,output) = guest_call(mut plugin,Host { at: addr, ctx: ctx, scheduling: enabled },mode,target)
+    assertion(got == expected and output.is_empty(),label)
+    if let batch = s.batch.take() {
+        if got >= 0 { s.scheduler.accept(batch,"task-fixture",some(s.region),some(s.handle)) }
+    }
+    println("{label} status={got}")
+}
+
+fn no_firing(s: mut Lane, label: String, id: u64) {
+    let refused = s.scheduler.take_for_play(105,id,Map<Uuid,u64>()) == none
+    assertion(refused,label)
+    println("{label} fired=0")
+}
+
+fn owner_facts(s: Lane, configuring: bool) -> Map<Uuid, u64> {
+    var waiting = Map<Uuid, u64>()
+    if configuring { waiting.insert(s.player,s.handle) }
+    return waiting
+}
+
+fn ready(s: mut Lane, label: String, tick: i64, configuring: bool, want: String) {
+    let waiting = owner_facts(s, configuring)
+    var ids: List<String> = []
+    for (id, global) in s.scheduler.ready_for_play(tick, waiting) {
+        if global { panic("global row out of regional fixture") }
+        ids.push("{id}")
+    }
+    let values = if ids.is_empty() { String("-") } else { ids.join(",") }
+    assertion(values == want,label)
+    println("{label} ready={values}")
+}
+
+fn barrier(s: mut Lane, label: String) {
+    let rejected = s.scheduler.barrier()
+    assertion(rejected.is_empty(), label)
+    println("{label} rejected={rejected.len()}")
+}
+
+pub fn main() {
+    let rt = match unsafe { WasmRuntime.open(WasmConfig { library: some(String("./libwasmtime.so")), allow_download: false }) } {
+        ok(v) => v,
+        err(e) => panic(e.message(Locale.En)),
+    }
+    var plugin = match rt.load_compiled("task-fixture",rt.compiler().compile(authored())!,0,WasmLimits {}) {
+        ok(v) => v,
+        err(e) => panic(e.message(Locale.En)),
+    }
+    var state = Box(Lane { scheduler: Scheduler.new(4), player: Uuid.new(0,1), handle: OLD, region: 9, tick: 100 })
+    let address = unsafe {
+        let p = state.into_ptr()
+        let addr = u64(p.addr())
+        state = p.to_box()
+        addr
+    }
+    let load_ctx = CtxToken.make(SCOPE_GLOBAL,true,1,0)
+    var slot: (dyn HostV1)? = some(Host { at: address, ctx: load_ctx })
+    let load = match plugin.on_load(mut slot,load_ctx) { ok(s) => s, err(e) => panic(e.alert(Locale.En)) }
+    assertion(load == 0 and plugin.abi_version == 65537,"load")
+    println("abi={plugin.abi_version} load={load}")
+    lend(mut state.value,mut plugin,address,2,"no-loan",OLD,[8],0,-4,false)
+    lend(mut state.value,mut plugin,address,3,"stale-player",NEW,[9],0,-3,true)
+    lend(mut state.value,mut plugin,address,4,"scheduled",OLD,[0,255,66],FIRST_ID,0,true)
+    ready(mut state.value,"before-barrier",101,false,"-")
+    barrier(mut state.value,"barrier")
+    ready(mut state.value,"configuration",101,true,"-")
+    ready(mut state.value,"ready",101,false,"4294967305")
+    state.value.region = 22
+    let firing = state.value.scheduler.take_for_play(101,FIRST_ID,Map<Uuid,u64>())!
+    assertion(firing.follows == Follows.Player(state.value.player) and firing.callback == u32.MAX,"firing")
+    let task_ctx = CtxToken.make(SCOPE_REGION,false,5,1)
+    let (fired,reply) = guest_call(mut plugin,Host { at: address, ctx: task_ctx, input: firing.captures },CALL_KIND_TASK,u64(firing.callback))
+    assertion(fired == 0 and hex(reply) == "ffffffff0000000000ff42","task delivery")
+    let region = state.value.region
+    let session = state.value.handle
+    println("task kind={CALL_KIND_TASK} region={region} session={session} status={fired} reply={hex(reply)}")
+    ready(mut state.value,"once",101,false,"-")
+    edit(mut state.value,mut plugin,address,6,"cancel-no-loan",1,COMMITTED_HANDLE,-4,false)
+    edit(mut state.value,mut plugin,address,7,"cancel-wrong-kind",1,OLD,-2,false)
+    state.value.tick = 104
+    lend(mut state.value,mut plugin,address,8,"cancel-committed-schedule",OLD,[5],COMMITTED,0,true)
+    barrier(mut state.value,"commit")
+    edit(mut state.value,mut plugin,address,9,"cancel-stale",1,0x0700000700000016,-3,true)
+    edit(mut state.value,mut plugin,address,10,"cancel-rollback",3,COMMITTED_HANDLE,-1,true)
+    ready(mut state.value,"rollback-still-ready",105,false,"4294967318")
+    edit(mut state.value,mut plugin,address,11,"cancel-accepted",1,COMMITTED_HANDLE,0,true)
+    edit(mut state.value,mut plugin,address,12,"cancel-duplicate",1,COMMITTED_HANDLE,-3,true)
+    ready(mut state.value,"cancel-still-listed",105,false,"4294967318")
+    no_firing(mut state.value,"cancel-before-barrier",COMMITTED)
+    barrier(mut state.value,"cancel-barrier")
+    ready(mut state.value,"cancel-removed",105,false,"-")
+    no_firing(mut state.value,"cancel-after-barrier",COMMITTED)
+
+    state.value.tick = 104
+    lend(mut state.value,mut plugin,address,13,"cancel-provisional-schedule",OLD,[7],PROVISIONAL,0,true)
+    state.value.region = 9 // Same exact session, different owner region before commit.
+    edit(mut state.value,mut plugin,address,14,"cancel-provisional-after-move",1,PROVISIONAL_HANDLE,0,true)
+    edit(mut state.value,mut plugin,address,15,"cancel-in-same-loan",4,OLD,0,true)
+    barrier(mut state.value,"provisional-barrier")
+    ready(mut state.value,"provisional-removed",105,false,"-")
+    no_firing(mut state.value,"provisional-never-fired",PROVISIONAL)
+
+}

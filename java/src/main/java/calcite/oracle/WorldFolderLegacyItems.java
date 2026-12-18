@@ -1,0 +1,330 @@
+package calcite.oracle;
+
+// Bounded legacy item schema stages from pinned MIT Calcite datafix/early.calx,
+// datafix/fixes.calx, datafix/legacy_tables.calx and datafix/names.calx.
+// Copyright (c) 2026 Aaen Studios. See META-INF/LICENSE-CALCITE.txt.
+
+import calcite.data.JsonReader;
+import calcite.wire.NbtCodec.*;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import static calcite.oracle.WorldFolderPlayers.*;
+
+final class WorldFolderLegacyItems {
+    private static final String M="minecraft:";
+    private static final List<String> COLORS=List.of("white","orange","magenta","light_blue","yellow","lime","pink","gray",
+            "light_gray","cyan","purple","blue","brown","green","red","black");
+    private static final List<String> PATTERNS=List.of(
+            "b:base","bl:square_bottom_left","br:square_bottom_right","tl:square_top_left","tr:square_top_right",
+            "bs:stripe_bottom","ts:stripe_top","ls:stripe_left","rs:stripe_right","cs:stripe_center",
+            "ms:stripe_middle","drs:stripe_downright","dls:stripe_downleft","ss:small_stripes","cr:cross",
+            "sc:straight_cross","bt:triangle_bottom","tt:triangle_top","bts:triangles_bottom","tts:triangles_top",
+            "ld:diagonal_left","rd:diagonal_up_right","lud:diagonal_up_left","rud:diagonal_right","mc:circle",
+            "mr:rhombus","vh:half_vertical","hh:half_horizontal","vhr:half_vertical_right","hhb:half_horizontal_bottom",
+            "bo:border","cbo:curly_border","gra:gradient","gru:gradient_up","bri:bricks","glb:globe",
+            "cre:creeper","sku:skull","flo:flower","moj:mojang","pig:piglin");
+    private static final Map<Integer,String> ENCHANTMENTS=Map.ofEntries(
+            Map.entry(0,"protection"),Map.entry(1,"fire_protection"),Map.entry(2,"feather_falling"),
+            Map.entry(3,"blast_protection"),Map.entry(4,"projectile_protection"),Map.entry(5,"respiration"),
+            Map.entry(6,"aqua_affinity"),Map.entry(7,"thorns"),Map.entry(8,"depth_strider"),Map.entry(9,"frost_walker"),
+            Map.entry(10,"binding_curse"),Map.entry(16,"sharpness"),Map.entry(17,"smite"),Map.entry(18,"bane_of_arthropods"),
+            Map.entry(19,"knockback"),Map.entry(20,"fire_aspect"),Map.entry(21,"looting"),Map.entry(22,"sweeping"),
+            Map.entry(32,"efficiency"),Map.entry(33,"silk_touch"),Map.entry(34,"unbreaking"),Map.entry(35,"fortune"),
+            Map.entry(48,"power"),Map.entry(49,"punch"),Map.entry(50,"flame"),Map.entry(51,"infinity"),
+            Map.entry(61,"luck_of_the_sea"),Map.entry(62,"lure"),Map.entry(65,"loyalty"),Map.entry(66,"impaling"),
+            Map.entry(67,"riptide"),Map.entry(68,"channeling"),Map.entry(70,"mending"),Map.entry(71,"vanishing_curse"));
+    private static final Map<Integer,String> CLASSIC_EGGS=Map.ofEntries(
+            Map.entry(50,"creeper"),Map.entry(51,"skeleton"),Map.entry(52,"spider"),Map.entry(54,"zombie"),
+            Map.entry(55,"slime"),Map.entry(56,"ghast"),Map.entry(58,"enderman"),Map.entry(59,"cave_spider"),
+            Map.entry(60,"silverfish"),Map.entry(61,"blaze"),Map.entry(62,"magma_cube"),Map.entry(65,"bat"),
+            Map.entry(66,"witch"),Map.entry(67,"endermite"),Map.entry(68,"guardian"),Map.entry(69,"shulker"),
+            Map.entry(90,"pig"),Map.entry(91,"sheep"),Map.entry(92,"cow"),Map.entry(93,"chicken"),
+            Map.entry(94,"squid"),Map.entry(95,"wolf"),Map.entry(96,"mooshroom"),Map.entry(98,"ocelot"),
+            Map.entry(100,"horse"),Map.entry(101,"rabbit"),Map.entry(120,"villager"));
+    private static final Set<String> KNOWN_PLAIN=Set.of("stone","stick","firework_rocket","written_book","writable_book",
+            "chest","trapped_chest","shulker_box","banner","air");
+    private static final Set<String> UNSUPPORTED_TAGS=Set.of("CanDestroy","CanPlaceOn","AttributeModifiers","Trim",
+            "BlockStateTag","ChargedProjectiles","CustomModelData","Enchantments");
+    private WorldFolderLegacyItems() {}
+
+    /** The input hook emits its warnings before the first sequential datafix runs. */
+    static void readWarnings(Map<String,Tag> player,List<String> warnings,int version) {
+        for(String field:List.of("Inventory","EnderItems")) if(player.get(field) instanceof ListTag list)
+            for(Tag tag:list.elements()) if(tag instanceof CompoundTag stack)
+                inspect(stack,warnings,version,0);
+    }
+    private static void inspect(CompoundTag stack,List<String> warnings,int version,int depth) {
+        if(depth>16) throw unsupported("legacy warning traversal depth");
+        if(!(stack.children().get("id") instanceof StringTag item) || !(stack.children().get("tag") instanceof CompoundTag tag)) return;
+        String key=whole(item.value());
+        if(tag.children().containsKey("BlockEntityTag") && !key.equals(M+"air")) {
+            boolean resolved=Set.of(M+"chest",M+"trapped_chest",M+"banner").contains(key)
+                    || version>=704 && key.equals(M+"shulker_box");
+            if(!resolved) warnings.add("Unable to resolve BlockEntity for ItemStack: "+key);
+            if(tag.children().get("BlockEntityTag") instanceof CompoundTag e && e.children().get("Items") instanceof ListTag nested)
+                for(Tag t:nested.elements()) if(t instanceof CompoundTag child) inspect(child,warnings,version,depth+1);
+        }
+    }
+
+    // V99's read hook has already visited every item. The 108 UUID pass runs on typed
+    // legacy entities before componentization can touch any stack, even an earlier one.
+    static void readEntityUuidFields(Map<String,Tag> player) {
+        for(String field:List.of("Inventory","EnderItems")) if(player.get(field) instanceof ListTag list)
+            for(Tag value:list.elements()) {
+                if(value instanceof CompoundTag slot && slot.children().get("id") instanceof StringTag id
+                        && whole(id.value()).equals(M+"spawn_egg") && slot.children().get("tag") instanceof CompoundTag tag
+                        && tag.children().get("EntityTag") instanceof CompoundTag entity
+                        && entity.children().get("id") instanceof StringTag type
+                        && CLASSIC_EGGS.containsValue(type.value().toLowerCase(java.util.Locale.ROOT))
+                        && entity.children().get("UUID") instanceof StringTag uuid)
+                    checkedUuid(uuid.value());
+            }
+    }
+    private static void checkedUuid(String value) {
+        try { UUID.fromString(value); }
+        catch(IllegalArgumentException bad) { throw new OriginalFailure("java.lang.IllegalArgumentException: Invalid UUID string: "+value); }
+    }
+
+    static Tag componentize(CompoundTag raw,int version,int depth) {
+        if(depth>16) throw unsupported("legacy item component depth");
+        var fields=fresh(raw.children());
+        if(!(fields.get("id") instanceof StringTag id) || !fields.containsKey("Count"))
+            throw unsupported("missing pre-component item identity/count");
+        String item=whole(id.value());
+        int rawCount=value(fields.get("Count"),1);
+        var stack=new OldStack(fields.get("tag"));
+        int itemDamage=value(fields.get("Damage"),0);
+        if(item.equals(M+"spawn_egg")) {
+            String found=version<105?CLASSIC_EGGS.get(itemDamage&255):null;
+            if(found!=null) {
+                Tag previously=stack.tag.get("EntityTag");
+                if(previously instanceof CompoundTag entity && entity.children().get("id") instanceof StringTag) {
+                    var record=fresh(entity.children());
+                    record.put("id",new StringTag(M+found));
+                    stack.tag=with(stack.tag,"EntityTag",new CompoundTag(record));
+                } else stack.tag=with(stack.tag,"EntityTag",new CompoundTag(Map.of("id",new StringTag(M+found))));
+            }
+            if(stack.take("EntityTag") instanceof CompoundTag entity && entity.children().get("id") instanceof StringTag e) {
+                var body=fresh(entity.children());
+                String name=whole(e.value().toLowerCase(java.util.Locale.ROOT));
+                if(version<108 && body.get("UUID") instanceof StringTag oldUuid) {
+                    checkedUuid(oldUuid.value());
+                    throw unsupported("legacy egg entity UUID conversion");
+                }
+                if(!name.startsWith(M) || !CLASSIC_EGGS.containsValue(name.substring(10)) || body.size()!=1)
+                    throw unsupported("older egg entity payload");
+                item=name+"_spawn_egg";
+                body.put("id",new StringTag(name));
+                stack.put("entity_data",new CompoundTag(body));
+            } else throw unsupported("legacy egg item without a recognized entity type");
+        } else {
+            if(item.equals(M+"fireworks") && version<1452) item=M+"firework_rocket";
+            if(!item.startsWith(M) || !KNOWN_PLAIN.contains(item.substring(10)))
+                throw unsupported("legacy item name "+item);
+            if(itemDamage!=0) throw unsupported("legacy nonzero base item damage");
+            numberComponent(stack,"Damage","damage");
+            numberComponent(stack,"RepairCost","repair_cost");
+            if(stack.tag.containsKey("EntityTag")) throw unsupported("entity tag on a non-egg legacy item");
+            if(stack.tag.containsKey("BlockEntityTag"))
+                item=block(stack,item,version,depth);
+            Tag ench=stack.take("ench");
+            if(ench instanceof ListTag list) {
+                var levels=new HashMap<String,Tag>();
+                for(Tag pair:list.elements()) {
+                    if(!(pair instanceof CompoundTag e)) throw unsupported("legacy enchantment entry");
+                    String key=ENCHANTMENTS.get(value(e.children().get("id"),-1));
+                    if(key==null) throw unsupported("legacy enchantment id");
+                    int level=Math.clamp(value(e.children().get("lvl"),0),0,255);
+                    if(level>0) levels.put(M+key,new IntTag(level));
+                }
+                if(!levels.isEmpty()) stack.put("enchantments",new CompoundTag(levels));
+            } else if(ench!=null) throw unsupported("legacy enchantment list");
+            display(stack,version);
+            if(item.equals(M+"written_book")||item.equals(M+"writable_book")) book(stack,item,version);
+            if(item.equals(M+"firework_rocket")) fireworks(stack);
+        }
+        if(stack.tag.keySet().stream().anyMatch(UNSUPPORTED_TAGS::contains))
+            throw unsupported("unported historical item tag");
+        if(stack.odd!=null) stack.put("custom_data",stack.odd);
+        else if(!stack.tag.isEmpty()) stack.put("custom_data",new CompoundTag(stack.tag));
+        fields=with(fields,"id",null);fields=with(fields,"Count",null);fields=with(fields,"tag",null);
+        if(raw.children().containsKey("Damage")) fields=with(fields,"Damage",null);
+        var write=new HashMap<String,Tag>();
+        write=with(write,"id",new StringTag(item));
+        write=with(write,"count",new IntTag(rawCount));
+        if(!stack.components.isEmpty()) write=with(write,"components",new CompoundTag(stack.components));
+        fields=copy(fields);fields.putAll(write);
+        return new CompoundTag(copy(fields));
+    }
+
+    private static String block(OldStack stack,String item,int version,int depth) {
+        if(!(stack.tag.get("BlockEntityTag") instanceof CompoundTag map))
+            throw unsupported("legacy item block entity is not a map");
+        var e=fresh(map.children());
+        if(item.equals(M+"banner")) {
+            int base=value(e.remove("Base"),0);
+            int dye=version<1452?15-(base&15):base;
+            item=M+color(dye)+"_banner";
+            if(e.remove("Patterns") instanceof ListTag list) {
+                var patterns=new ArrayList<Tag>();
+                for(Tag raw:list.elements()) {
+                    if(!(raw instanceof CompoundTag line)) throw unsupported("legacy banner pattern");
+                    var pattern=fresh(line.children());
+                    if(pattern.get("Pattern") instanceof StringTag code) {
+                        pattern=with(pattern,"Pattern",null);
+                        pattern=with(pattern,"pattern",new StringTag(pattern(code.value())));
+                    }
+                    int old=value(pattern.get("Color"),0);
+                    pattern=with(pattern,"color",new StringTag(color(version<1452?15-(old&15):old)));
+                    pattern=with(pattern,"Color",null);
+                    patterns.add(new CompoundTag(pattern));
+                }
+                stack.put("banner_patterns",tags(patterns));
+            }
+        } else if(item.equals(M+"chest") || item.equals(M+"trapped_chest") || item.equals(M+"shulker_box")) {
+            if(e.remove("Items") instanceof ListTag list) {
+                var kept=new ArrayList<Tag>();
+                for(Tag raw:list.elements()) {
+                    if(!(raw instanceof CompoundTag prior)) throw unsupported("legacy nested item shape");
+                    var itemFields=fresh(prior.children());
+                    int slot=value(itemFields.remove("Slot"),0)&255;
+                    Tag nested=componentize(new CompoundTag(itemFields),version,depth+1);
+                    var slotted=new HashMap<String,Tag>();slotted.put("slot",new IntTag(slot));slotted.put("item",nested);
+                    kept.add(new CompoundTag(slotted));
+                }
+                if(!kept.isEmpty()) stack.put("container",tags(kept));
+            }
+            if(e.remove("Lock") instanceof StringTag lock && !lock.value().isEmpty()) {
+                String escaped=lock.value().replace("\\","\\\\").replace("\"","\\\"");
+                stack.put("lock",new CompoundTag(Map.of("components",
+                        new CompoundTag(Map.of(M+"custom_name",new StringTag("\""+escaped+"\""))))));
+            }
+            if(e.get("CustomName") instanceof StringTag name) e.put("CustomName",text(name,version<1458));
+            if(e.keySet().stream().anyMatch(k -> Set.of("LootTable","LootTableSeed").contains(k)))
+                throw unsupported("legacy item container loot");
+            e.put("id",new StringTag(item.equals(M+"trapped_chest")?M+"chest":item));
+            if(e.size()>1) stack.put("block_entity_data",new CompoundTag(e));
+        } else throw unsupported("legacy item block entity type "+item);
+        stack.take("BlockEntityTag");
+        return item;
+    }
+
+    private static void display(OldStack stack,int version) {
+        Tag raw=stack.tag.get("display");
+        if(raw==null) { stack.take("display");return; }
+        if(!(raw instanceof CompoundTag map)) throw unsupported("legacy display is not a map");
+        var fields=fresh(map.children());
+        if(fields.get("Name") instanceof StringTag name) {
+            stack.put("custom_name",text(name,version<1458));fields=with(fields,"Name",null);
+        }
+        if(fields.get("Lore") instanceof ListTag lore) {
+            var lines=new ArrayList<Tag>();
+            for(Tag line:lore.elements()) {
+                if(!(line instanceof StringTag t)) throw unsupported("legacy display lore shape");
+                lines.add(text(t,version<1458));
+            }
+            stack.put("lore",tags(lines)); fields=with(fields,"Lore",null);
+        }
+        if(fields.get("color") instanceof IntTag color) {
+            stack.put("dyed_color",color); fields=with(fields,"color",null);
+        }
+        stack.tag=with(stack.tag,"display",fields.isEmpty()?null:new CompoundTag(fields));
+    }
+
+    private static void book(OldStack stack,String item,int version) {
+        Tag pages=stack.take("pages");
+        var body=new HashMap<String,Tag>();
+        if(item.equals(M+"written_book")) {
+            var title=stack.take("title");
+            body.put("title",new CompoundTag(Map.of("raw",title instanceof StringTag?title:new StringTag(""))));
+            for(String key:List.of("author","resolved","generation")) {
+                Tag tag=stack.take(key);
+                if(tag!=null) body=with(body,key,tag);
+            }
+        }
+        if(pages instanceof ListTag list) {
+            var values=new ArrayList<Tag>();
+            for(Tag raw:list.elements()) {
+                if(!(raw instanceof StringTag page)) throw unsupported("legacy page shape");
+                Tag pageText=item.equals(M+"written_book")?text(page,version<165):page;
+                values.add(new CompoundTag(Map.of("raw",pageText)));
+            }
+            body.put("pages",tags(values));
+        } else if(pages!=null) throw unsupported("legacy pages list");
+        if(stack.tag.containsKey("filtered_pages")||stack.tag.containsKey("filtered_title"))
+            throw unsupported("legacy filtered book content");
+        if(!body.isEmpty()) stack.put(item.equals(M+"written_book")?"written_book_content":"writable_book_content",new CompoundTag(body));
+    }
+
+    private static void fireworks(OldStack stack) {
+        Tag raw=stack.tag.get("Fireworks");
+        if(raw==null) return;
+        if(!(raw instanceof CompoundTag firework)) throw unsupported("legacy firework record");
+        var left=fresh(firework.children());
+        var converted=new HashMap<String,Tag>();
+        var explosions=new ArrayList<Tag>();
+        if(left.get("Explosions") instanceof ListTag list) for(Tag t:list.elements()) {
+            if(!(t instanceof CompoundTag map)) throw unsupported("legacy firework explosion");
+            var e=fresh(map.children());
+            var shapes=List.of("small_ball","large_ball","star","creeper","burst");
+            int type=value(e.get("Type"),0);
+            e.put("shape",new StringTag(shapes.get(type<0||type>=shapes.size()?0:type)));
+            e.remove("Type");
+            for(String[] key:new String[][]{{"Colors","colors"},{"FadeColors","fade_colors"},{"Trail","has_trail"},{"Flicker","has_twinkle"}})
+                if(e.containsKey(key[0])) e.put(key[1],e.remove(key[0]));
+            explosions.add(new CompoundTag(e));
+        }
+        left=with(left,"Explosions",null);
+        int time=value(left.get("Flight"),0);
+        left=with(left,"Flight",null);
+        converted.put("explosions",tags(explosions));
+        converted.put("flight_duration",new ByteTag((byte)time));
+        stack.put("fireworks",new CompoundTag(converted));
+        stack.tag=with(stack.tag,"Fireworks",left.isEmpty()?null:new CompoundTag(left));
+    }
+
+    private static void numberComponent(OldStack stack,String name,String component) {
+        Tag value=stack.take(name);
+        int n=value(value,0);
+        if(n!=0) stack.put(component,new IntTag(n));
+    }
+    private static Tag text(StringTag raw,boolean primitive) {
+        if(primitive) return new CompoundTag(Map.of("text",raw));
+        Object parsed;
+        try { parsed=JsonReader.parseDocument(raw.value()); }
+        catch(IllegalArgumentException invalid) { return new CompoundTag(Map.of("text",raw)); }
+        if(parsed instanceof String s) return new StringTag(s);
+        if(parsed instanceof Map<?,?> m && m.size()==1 && m.get("text") instanceof String s)
+            return new CompoundTag(Map.of("text",new StringTag(s)));
+        throw unsupported("legacy styled text");
+    }
+    private static int value(Tag value,int fallback) { return WorldFolderOracle.rawInt(value,fallback); }
+    private static String whole(String key) { return key.contains(":")?key:M+key; }
+    private static String color(int index) { return index<0||index>=16?"white":COLORS.get(index); }
+    private static String pattern(String raw) {
+        for(String entry:PATTERNS) if(entry.startsWith(raw+":")) return M+entry.substring(raw.length()+1);
+        return raw;
+    }
+    private static ListTag tags(List<Tag> list) {
+        if(list.isEmpty()) return new ListTag(0,List.of());
+        if(list.stream().anyMatch(v -> v.type()!=list.getFirst().type()))
+            throw unsupported("legacy mixed-type item list");
+        return new ListTag(list.getFirst().type(),list);
+    }
+    private static UnsupportedOperationException unsupported(String reason) { return new UnsupportedOperationException(reason); }
+    private static final class OldStack {
+        HashMap<String,Tag> tag;
+        HashMap<String,Tag> components=new HashMap<>();
+        final Tag odd;
+        OldStack(Tag raw) {
+            if(raw instanceof CompoundTag c) { tag=fresh(c.children());odd=null; }
+            else { tag=new HashMap<>();odd=raw; }
+        }
+        Tag take(String key) { Tag value=tag.get(key);tag=with(tag,key,null);return value; }
+        void put(String key,Tag value) { components=with(components,M+key,value); }
+    }
+}

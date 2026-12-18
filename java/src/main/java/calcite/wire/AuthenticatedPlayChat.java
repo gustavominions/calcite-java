@@ -27,8 +27,9 @@ public final class AuthenticatedPlayChat {
     private static final String TOO_MANY_PENDING = "multiplayer.disconnect.too_many_pending_chats";
     private final ThreadBroker owner = new ThreadBroker();
     private final BooleanSupplier withinPlay;
+    private final LoginConfigurationSession.Result connection;
     private final LoginPackets.Profile profile;
-    private final boolean secure;
+    private final boolean secure, hasTrustedKeys;
     private final SignedChatValidation validator;
     private final SignedChatValidation.LastSeen lastSeen = new SignedChatValidation.LastSeen();
     private final ArrayList<Signature> cache = new ArrayList<>(CACHE_LIMIT);
@@ -40,10 +41,12 @@ public final class AuthenticatedPlayChat {
     // completion of the initial, verifier-bound Play sequence.
     AuthenticatedPlayChat(LoginConfigurationSession.Result result, boolean secure, List<PublicKey> serviceKeys,
                           BooleanSupplier withinPlay) {
+        connection = result;
         profile = result.profile();
         visibility = result.clientInformation().chatVisibility();
         validator = new SignedChatValidation(profile.id(), serviceKeys);
         this.secure = secure;
+        hasTrustedKeys = !serviceKeys.isEmpty();
         this.withinPlay = withinPlay;
     }
 
@@ -100,6 +103,10 @@ public final class AuthenticatedPlayChat {
         check(); this.visibility = Objects.requireNonNull(visibility);
     }
     public UUID authenticatedId() { return profile.id(); }
+    /** Only this exact verified conversation may opt into a secure-only owner route. */
+    public boolean boundToSecureConversation(LoginConfigurationSession.Result result) {
+        return connection==result && secure && hasTrustedKeys && withinPlay.getAsBoolean();
+    }
     /** Dispatch only the three messages this adapter owns. Other Play handlers remain separate. */
     public static boolean supportsPacketId(int id) { return id==CHAT || id==ACK || id==SESSION; }
 

@@ -37,6 +37,13 @@ The explicit eleven-ID allowlist now uses the verified import signatures
 rather than duplicating them. This does not enable any additional imports or
 change the preflight grammar.
 
+The separate [owned task Wasm rehearsal](fixtures/reference/OWNED-TASK-WASM.md)
+requires an explicit test invocation and accepts no guest file or module bytes.
+Its fixed guest schedules a task inside a synthetic regional loan and verifies
+the callback after a detached owner transfer. It also cancels validated
+tasks before dispatch, with separate proposal, acceptance and barrier
+checks. The eleven-import endpoint still rejects that guest in preflight.
+
 The endpoint creates a global-scope token per invocation, grants no capabilities, and verifies the Java owner thread, live invocation, caller instance, and exact token at host-call entry. `has_feature` deliberately returns false even for “core”: a profile of 11/199 imports must not claim the complete core feature. Other flat integer calls delegate to the existing `CalciteV1Core`. Guest pointers use unsigned 32-bit semantics. Only requested ranges are copied; the staging page is reused.
 
 ## Limits and deliberate differences

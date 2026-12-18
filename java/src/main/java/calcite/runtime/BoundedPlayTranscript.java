@@ -2,6 +2,7 @@ package calcite.runtime;
 
 import calcite.game.AuthoritativeMovement;
 import calcite.game.PlayMotionBinding;
+import calcite.wire.AuthenticatedPlayChat;
 import calcite.wire.ConfigurationPackets.ClientInformation;
 import calcite.wire.ConnectionPackets;
 import calcite.wire.LoginConfigurationSession.Result;
@@ -31,6 +32,8 @@ import java.util.concurrent.atomic.AtomicLong;
  */
 public final class BoundedPlayTranscript {
     private record Output(List<byte[]> bodies,long bytes) {}
+    private record Terminal(byte[] body,CloseReason reason) {}
+    private record ChatSetup(AuthenticatedPlayChat adapter,PlaySignedChatAudience audience) {}
     private static final class TickOutput {
         final List<byte[]> bodies=new ArrayList<>();
         private long bytes;
@@ -147,7 +150,10 @@ public final class BoundedPlayTranscript {
             if(radius<1||radius>PlayerChunkView.VANILLA_MAX_VIEW||readBudget<1||readBudget>64)
                 throw new IllegalArgumentException("invalid Play transcript view limits");
             this.radius=radius;this.readBudget=readBudget;
-            if((realm!=null||distance!=null)&&(held!=null||digging!=null||orb!=null))
+            boolean edits=digging!=null&&digging.boundSavedEdit(realm);
+            if(edits&&(inventory==null||held==null||distance==null||respawn!=null||orb!=null))
+                throw new IllegalArgumentException("saved edit requires its fixed stock, held slot and distance owner");
+            if(!edits&&(realm!=null||distance!=null)&&(held!=null||digging!=null||orb!=null))
                 throw new IllegalArgumentException("saved realm/distance requires a clean bounded session");
             if(inventory!=null&&(realm!=null||distance!=null)&&(realm==null||distance==null||respawn!=null))
                 throw new IllegalArgumentException("saved inventory requires a fixed checked realm and distance owner");
@@ -156,6 +162,7 @@ public final class BoundedPlayTranscript {
             if(held!=null&&motion.ownsOnFootInput())throw new IllegalArgumentException("two owner routes for player input");
             this.realm=realm;this.distance=distance;this.respawn=respawn;
             if(distance!=null)saved.restrictTo(distance::eligible);
+            if(edits)digging.bindSavedProjection(saved);
             if(inventory!=null)inventory.attach();
             if(held!=null)held.attach();
             if(digging!=null)digging.attach();
@@ -239,6 +246,7 @@ public final class BoundedPlayTranscript {
         Result authenticated; // only read/replaced on the world owner
         final PacketChannel channel;
         final PlayRegistryResume reload;
+        final ChatSetup chatSetup;
         final BlockingQueue<byte[]> inbound;
         final BlockingQueue<Output> outbound;
         final AtomicLong outboundBytes=new AtomicLong();
@@ -247,16 +255,18 @@ public final class BoundedPlayTranscript {
         volatile boolean eof,finished,transportLeft;
         // Single small owner-selected terminal body; no ordinary traffic can occupy this reservation.
         // Once installed, the writer drains previously published groups then owns the terminal write.
-        volatile byte[] terminal;
+        volatile Terminal terminal;
         Session session;    // owner only
+        PlaySignedChatAudience.Member chat;
         AuthoritativeMovement.Snapshot latest;
         ConnectionKeepAlive liveness;
         SwingViewer viewer;
         boolean closing, reloadRequested, reconfiguring;
         long reconfigurationBegan;
         boolean canTrack(){return !eof&&!closing&&!finished&&terminal==null&&!reloadRequested&&!reconfiguring&&reported.get()==null;}
-        Exchange(Result auth,PacketChannel channel,int in,int out,PlayRegistryResume reload){
-            authenticated=auth;this.channel=channel;this.reload=reload;inbound=new ArrayBlockingQueue<>(in);outbound=new ArrayBlockingQueue<>(out);
+        Exchange(Result auth,PacketChannel channel,int in,int out,PlayRegistryResume reload,ChatSetup chatSetup){
+            authenticated=auth;this.channel=channel;this.reload=reload;this.chatSetup=chatSetup;
+            inbound=new ArrayBlockingQueue<>(in);outbound=new ArrayBlockingQueue<>(out);
         }
         void stopInput(IOException e){
             if(e!=null)reported.compareAndSet(null,e);
@@ -354,8 +364,20 @@ public final class BoundedPlayTranscript {
 
     /** The optional machine must have been bound by this connection's verified reader before handing it off. */
     public void run(Result authenticated,PacketChannel channel,PlayRegistryResume reload)throws IOException {
+        run(authenticated,channel,reload,null);
+    }
+
+    /** Binds only the signed adapter minted by this exact secure, authenticated Play conversation. */
+    public void runWithSignedChat(Result authenticated,PacketChannel channel,AuthenticatedPlayChat adapter,
+                                  PlaySignedChatAudience audience)throws IOException{
+        if(!Objects.requireNonNull(adapter).boundToSecureConversation(authenticated))
+            throw new ProtocolException("signed chat adapter belongs to another or nonsecure conversation");
+        run(authenticated,channel,null,new ChatSetup(adapter,Objects.requireNonNull(audience)));
+    }
+
+    private void run(Result authenticated,PacketChannel channel,PlayRegistryResume reload,ChatSetup chatSetup)throws IOException {
         if(Thread.currentThread()==owner.get())throw new IllegalStateException("world owner cannot run socket I/O");
-        var e=new Exchange(Objects.requireNonNull(authenticated),Objects.requireNonNull(channel),inboundCount,outboundGroups,reload);
+        var e=new Exchange(Objects.requireNonNull(authenticated),Objects.requireNonNull(channel),inboundCount,outboundGroups,reload,chatSetup);
         if(stopped||!lease.compareAndSet(null,e))throw new IOException("Play transcript already stopped or occupied");
         if(stopped){lease.compareAndSet(e,null);throw new IOException("Play transcript stopped");}
         Thread writer=Thread.ofVirtual().name("calcite-play-transcript-writer").start(()->send(e));
@@ -392,7 +414,7 @@ public final class BoundedPlayTranscript {
                 finally{e.outboundBytes.addAndGet(-group.bytes);}
             }
             var terminal=e.terminal;
-            if(terminal!=null)e.channel.send(terminal);
+            if(terminal!=null)e.channel.send(terminal.body());
         }catch(IOException io){e.stopInput(io);}
         catch(InterruptedException stop){Thread.currentThread().interrupt();}
     }
@@ -405,7 +427,7 @@ public final class BoundedPlayTranscript {
     public void tick(long now){
         bindOwner();var e=lease.get();if(e==null||e.finished)return;
         // Original close marks/rejects input this turn. Its next connection pass removes the player.
-        if(e.terminal!=null){finish(e,CloseReason.KEEP_ALIVE_FAILED);return;}
+        if(e.terminal!=null){finish(e,e.terminal.reason());return;}
         if(e.reported.get()!=null){
             finish(e,e.reported.get() instanceof ProtocolException?CloseReason.REJECTED_PACKET:CloseReason.TRANSPORT_FAILURE);
             return;
@@ -421,6 +443,7 @@ public final class BoundedPlayTranscript {
                 // The pre-chunk tail already emitted the initial center field.
                 e.session.view.track(new PlayerChunkView.View(chunk(e.session.initial),e.session.radius),e.session.initial.profile().body().alive());
                 installClientOptions(e);
+                installSignedChat(e);
             }
             if(e.reloadRequested||e.reconfiguring){registryTick(e,now);return;}
             var s=e.session;
@@ -457,8 +480,16 @@ public final class BoundedPlayTranscript {
                         moveView(s,e.latest,outputs);
                         endKeepAlive(e,outputs);return;
                     }
+                }else if(e.chat!=null&&AuthenticatedPlayChat.supportsPacketId(id)){
+                    var step=e.chat.receive(packet);
+                    for(var body:step.packets())outputs.add(body);
+                    if(step.terminal().isPresent()){
+                        endWithTranslation(e,outputs.bodies,step.terminal().orElseThrow(),CloseReason.REJECTED_PACKET);
+                        return;
+                    }
                 }else if(id==CLIENT_INFORMATION&&s.options!=null){
                     var immediately=s.options.accept(packet);
+                    if(e.chat!=null)e.chat.preferences(s.options.information());
                     if(immediately.isPresent()){
                         var body=PlayPlayerListPacket.writeUpdate(immediately.orElseThrow());
                         outputs.add(body);
@@ -517,15 +548,28 @@ public final class BoundedPlayTranscript {
         });
     }
 
+    private static void installSignedChat(Exchange e)throws ProtocolException{
+        if(e.chatSetup==null)return;
+        e.chat=e.chatSetup.audience().join(e.authenticated,e.chatSetup.adapter(),e::canTrack,(body,terminal)->{
+            try{
+                if(terminal.isPresent())endWithTranslation(e,List.of(body),terminal.orElseThrow(),CloseReason.REJECTED_PACKET);
+                else e.emit(List.of(body));
+            }catch(IOException rejected){e.stopInput(rejected);}
+        });
+    }
+
     private static void endKeepAlive(Exchange e,TickOutput preceding)throws IOException {
-        var key=ConnectionKeepAlive.TIMEOUT_TRANSLATION;
+        endWithTranslation(e,preceding.bodies,ConnectionKeepAlive.TIMEOUT_TRANSLATION,CloseReason.KEEP_ALIVE_FAILED);
+    }
+
+    private static void endWithTranslation(Exchange e,List<byte[]> preceding,String key,CloseReason why)throws IOException {
         var reason=new NbtCodec.CompoundTag(Map.of("translate",new NbtCodec.StringTag(key)));
         byte[] body=ConnectionPackets.disconnect(PLAY,reason);
         var failure=new ProtocolException(key);
-        try{e.emit(preceding.bodies);}
+        try{e.emit(preceding);}
         catch(IOException saturated){failure.addSuppressed(saturated);} // Existing queue still drains.
         e.reported.compareAndSet(null,failure);
-        e.terminal=body;
+        e.terminal=new Terminal(body,why);
         e.stopInput(null);
     }
 
@@ -629,6 +673,7 @@ public final class BoundedPlayTranscript {
             if(e.reconfiguring&&e.reload.machine().phase()!=RegistryReconfiguration.Phase.COMPLETE)
                 try{e.reload.machine().abort();}
                 catch(RuntimeException abandoned){e.reported.compareAndSet(null,new IOException("registry resume scope closed",abandoned));}
+            if(e.chat!=null)e.chat.close();
             if(e.session!=null){
                 try{e.session.close();}
                 catch(RuntimeException failure){e.reported.compareAndSet(null,new IOException("Play resource close failed",failure));}
@@ -643,6 +688,6 @@ public final class BoundedPlayTranscript {
     public void shutdownOnCoordinator(){
         bindOwner();stopped=true;
         var e=lease.get();if(e==null||e.finished)return;
-        e.stopInput(null);finish(e,e.terminal!=null?CloseReason.KEEP_ALIVE_FAILED:CloseReason.OWNER_SHUTDOWN);
+        e.stopInput(null);finish(e,e.terminal!=null?e.terminal.reason():CloseReason.OWNER_SHUTDOWN);
     }
 }

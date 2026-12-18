@@ -43,6 +43,7 @@ public final class CalciteV1TaskRehearsalTest {
         consume(lane, "new-session", 105, FRESH_ID, 22, NEW, 25, new byte[]{9, 0});
         defaultsOff();
         expiredLoan();
+        cancelReleasesQuotaOnlyForItsOwnProposal();
     }
 
     private static void lend(CalciteV1TaskRehearsal lane, long tick, String label, long key, int delay, int callback,
@@ -100,6 +101,7 @@ public final class CalciteV1TaskRehearsalTest {
             String bytes = HEX.formatHex(mem, 8, 8 + expected.length);
             equal(HEX.formatHex(expected), bytes);
             equal(CalciteV1.UNSUPPORTED, core.dispatch(90, ctx, mem, 1, handle, 1, 0, 0, 0, 0, 16));
+            equal(CalciteV1.UNSUPPORTED, core.dispatch(91, ctx, mem, taskHandle(id)));
             System.out.printf("%s kind=%d target=%s region=%d session=%s input=%s status=%d%n",
                     label, d.kind(), Long.toUnsignedString(d.target()), d.region(), Long.toUnsignedString(d.sessionHandle()), bytes, read);
             return read;
@@ -111,6 +113,7 @@ public final class CalciteV1TaskRehearsalTest {
         var ctx = CalciteV1.ContextToken.make(CalciteV1.Scope.REGION, false, 1, 1);
         try (var core = new CalciteV1Core(new CalciteV1.Invocation(ctx, 0, 1), "fixture", new byte[0])) {
             equal(CalciteV1.UNSUPPORTED, core.dispatch(90, ctx, new byte[64], 1, OLD, 0, 0, 0, 0, 0, 16));
+            equal(CalciteV1.UNSUPPORTED, core.dispatch(91, ctx, new byte[0], taskHandle(FIRST_ID)));
         }
     }
 
@@ -130,6 +133,36 @@ public final class CalciteV1TaskRehearsalTest {
         });
         equal(CalciteV1.STALE_CONTEXT, saved.get().dispatch(90, tok.get(), new byte[64],
                 1, OLD, 0, 0, 0, 0, 0, 16));
+        equal(CalciteV1.STALE_CONTEXT, saved.get().dispatch(91, tok.get(), new byte[0], taskHandle(FIRST_ID)));
+    }
+
+    private static long taskHandle(long id) {
+        return CalciteV1.Handle.make(7, id, (int) (id >>> 32) + 1).raw();
+    }
+
+    private static void cancelReleasesQuotaOnlyForItsOwnProposal() {
+        var lane = new CalciteV1TaskRehearsal("fixture", new UUID(0, 1), 1);
+        lane.publish(new Binding(OLD, 9));
+        var mem = new byte[8];
+        equal(0, lane.lend(20, (ctx, core) -> core.dispatch(90, ctx, mem, 1, OLD, 0, 0, 8, 0, 0, 0)));
+        equal(List.of(), lane.barrier());
+        long firstHandle = ByteBuffer.wrap(mem).order(ByteOrder.LITTLE_ENDIAN).getLong();
+        equal(taskHandle(FIRST_ID), firstHandle);
+        equal(0, lane.lend(20, (ctx, core) -> {
+            equal(0, core.dispatch(91, ctx, mem, firstHandle));
+            return core.dispatch(90, ctx, mem, 1, OLD, 0, 0, 9, 0, 0, 0);
+        }));
+        long replacement = 8_589_934_601L;
+        equal(taskHandle(replacement), ByteBuffer.wrap(mem).order(ByteOrder.LITTLE_ENDIAN).getLong());
+        // Committed cancellation does not release its slot for other calls before the barrier.
+        equal(-1, lane.lend(20, (ctx, core) -> core.dispatch(90, ctx, mem, 1, OLD, 0, 0, 9, 0, 0, 0)));
+        equal(List.of(FIRST_ID), lane.ready(21, false));
+        equal(Optional.empty(), lane.take(21, FIRST_ID, false, (delivery, ctx, core) -> {
+            throw new AssertionError("cancelled task fired");
+        }));
+        equal(List.of(), lane.barrier());
+        equal(List.of(replacement), lane.ready(21, false));
+        equal(Optional.of(9), lane.take(21, replacement, false, (delivery, ctx, core) -> (int) delivery.target()));
     }
 
     private static void status(String label, int got, int expected) {

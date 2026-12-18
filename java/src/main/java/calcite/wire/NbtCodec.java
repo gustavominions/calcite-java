@@ -149,12 +149,18 @@ public final class NbtCodec {
 
     public static Named readNamed(byte[] payload, Limits limits) throws IOException {
         var reader = new PacketReader(payload);
+        Named result = readNamedPrefix(reader,limits);
+        reader.finish();
+        return result;
+    }
+
+    /** Detached NbtIo-style read: bound this root without requiring EOF after it. */
+    public static Named readNamedPrefix(PacketReader reader, Limits limits) throws IOException {
         var budget = new ReadBudget(reader, limits);
         int type = reader.u8();
         String name = type == 0 ? "" : budget.utf();
         Tag tag = readPayload(budget, type, 0);
         budget.checkBytes(0);
-        reader.finish();
         return new Named(name, tag);
     }
 

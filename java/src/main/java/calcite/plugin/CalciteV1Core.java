@@ -16,7 +16,7 @@ import java.util.Objects;
 import java.util.UUID;
 
 /**
- * Standalone byte-array implementation of thirty-nine calcite_v1 calls.
+ * Standalone byte-array implementation of a calcite_v1 subset.
  * Not an engine, and does not advertise or implement the entire core feature.
  */
 public final class CalciteV1Core implements AutoCloseable {
@@ -32,6 +32,7 @@ public final class CalciteV1Core implements AutoCloseable {
     private static final int LOG_BYTES = 65_536;
     private static final int LOG_LINES = 128;
     private static final int INVENTORY_KIND = 5;
+    private static final int TASK_KIND = 7;
     private static final int SCRATCH_KIND = 8;
     private static final int SCRATCH_BYTES = 8 * 1_048_576;
     private static final long TARGETS = CalciteV1.Handle.make(SCRATCH_KIND, 0, 1).raw();
@@ -94,6 +95,7 @@ public final class CalciteV1Core implements AutoCloseable {
     interface TaskRecords {
         ScheduledTask schedule(int owner, long key, int delay, int period, int callback,
                                byte[] memory, long capturesPointer, long capturesLength);
+        int cancel(CalciteV1.Handle task);
     }
 
     /** A sequence owned by the plugin host, reused across its invocations; seed as a 55-bit word. */
@@ -167,8 +169,8 @@ public final class CalciteV1Core implements AutoCloseable {
                 null, null, false, null, null, sessionRecords);
     }
 
-    static CalciteV1Core taskLoan(CalciteV1.Invocation invocation, String pluginId, TaskRecords taskRecords) {
-        return new CalciteV1Core(invocation, pluginId, new byte[0], new byte[0], null, null, null,
+    static CalciteV1Core taskLoan(CalciteV1.Invocation invocation, String pluginId, byte[] input, TaskRecords taskRecords) {
+        return new CalciteV1Core(invocation, pluginId, input, new byte[0], null, null, null,
                 null, null, false, null, null, null, Objects.requireNonNull(taskRecords));
     }
 
@@ -232,7 +234,7 @@ public final class CalciteV1Core implements AutoCloseable {
         if (id >= 85 && id <= 87 && sessionRecords == null) return CalciteV1.UNSUPPORTED;
         if (id == 90 && taskRecords == null) return CalciteV1.UNSUPPORTED;
         int arity = switch (id) {
-            case 0, 1, 2, 9, 29, 68, 75 -> 1;
+            case 0, 1, 2, 9, 29, 68, 75, 91 -> 1;
             case 76 -> 0;
             case 8, 87 -> 5;
             case 85, 86 -> 7;
@@ -282,6 +284,11 @@ public final class CalciteV1Core implements AutoCloseable {
             case 77 -> eventEdits == null ? CalciteV1.UNSUPPORTED : eventSetField(memory, args[0], args[1], args[2], args[3]);
             case 85, 86, 87 -> sessionRecord(id, memory, args);
             case 90 -> scheduleTask(memory, args);
+            case 91 -> {
+                var task = new CalciteV1.Handle(args[0]);
+                yield !task.isKind(TASK_KIND) ? BAD_HANDLE
+                        : taskRecords == null ? CalciteV1.UNSUPPORTED : taskRecords.cancel(task);
+            }
             case 135 -> take(memory, args[0], args[1]);
             case 170 -> worldOpenState(memory, args[0], args[1]);
             case 196 -> ((EventClock) eventEdits).proposeTime(args[0], (int) args[1]);

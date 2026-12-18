@@ -63,6 +63,7 @@ public final class Main {
         boolean stockItems = false;
         boolean commandParse = false;
         boolean blockEntity = false;
+        boolean worldFolder = false;
         Path registryPath = null;
         Path vanillaBundle = null;
         Path surfacePath = null;
@@ -73,6 +74,7 @@ public final class Main {
             else if (args[i].equals("--items-stock-slice") && !stockItems) stockItems = true;
             else if (args[i].equals("--experimental-command-parse") && !commandParse) commandParse = true;
             else if (args[i].equals("--experimental-block-entity") && !blockEntity) blockEntity = true;
+            else if (args[i].equals("--experimental-world-folder") && !worldFolder) worldFolder = true;
             else if (args[i].equals("--registry-snapshot") && registryPath == null && i + 1 < args.length)
                 registryPath = Path.of(args[++i]);
             else if (args[i].equals("--vanilla-bundle") && vanillaBundle == null && i + 1 < args.length)
@@ -83,10 +85,12 @@ public final class Main {
                 carverPath = Path.of(args[++i]);
             else if (args[i].equals("--structure-assets") && structurePath == null && i + 1 < args.length)
                 structurePath = Path.of(args[++i]);
-            else throw new IllegalArgumentException("usage: java calcite.oracle.Main [--intrinsics] [--items-stock-slice] [--registry-snapshot PATH] [--vanilla-bundle PATH] [--surface-assets PATH] [--carver-assets PATH] [--structure-assets PATH] [--experimental-command-parse] [--experimental-block-entity]");
+            else throw new IllegalArgumentException("usage: java calcite.oracle.Main [--intrinsics] [--items-stock-slice] [--registry-snapshot PATH] [--vanilla-bundle PATH] [--surface-assets PATH] [--carver-assets PATH] [--structure-assets PATH] [--experimental-command-parse] [--experimental-block-entity] [--experimental-world-folder]");
         }
         if (structurePath != null && (surfacePath == null || vanillaBundle == null))
             throw new IllegalArgumentException("--structure-assets requires both --surface-assets and --vanilla-bundle");
+        if (worldFolder && !"Linux".equalsIgnoreCase(System.getProperty("os.name")))
+            throw new IllegalArgumentException("--experimental-world-folder is verified only on Linux");
         if (blockEntity && vanillaBundle == null)
             throw new IllegalArgumentException("--experimental-block-entity requires --vanilla-bundle");
         RegistrySnapshotOracle registry = registryPath == null ? null : RegistrySnapshotOracle.open(registryPath);
@@ -98,7 +102,7 @@ public final class Main {
         Structures structures = structurePath == null ? null
                 : new Structures(StructureAssets.open(structurePath),JigsawPools.openStock(vanillaBundle));
         run(new DataInputStream(new BufferedInputStream(System.in)),
-                new DataOutputStream(new BufferedOutputStream(System.out)), intrinsic, registry, environment, stockItems, commandParse, surface, carvers, structures, blockEntity);
+                new DataOutputStream(new BufferedOutputStream(System.out)), intrinsic, registry, environment, stockItems, commandParse, surface, carvers, structures, blockEntity, worldFolder);
     }
 
     static void run(DataInputStream in, DataOutputStream out, boolean intrinsic) throws IOException {
@@ -106,15 +110,16 @@ public final class Main {
     }
 
     static void run(DataInputStream in, DataOutputStream out, boolean intrinsic, RegistrySnapshotOracle registry, EnvironmentOracle environment) throws IOException {
-        run(in, out, intrinsic, registry, environment, false, false, null, null, null, false);
+        run(in, out, intrinsic, registry, environment, false, false, null, null, null, false, false);
     }
 
     private static void run(DataInputStream in, DataOutputStream out, boolean intrinsic, RegistrySnapshotOracle registry,
-                            EnvironmentOracle environment, boolean stockItems, boolean commandParse, SurfaceAssets surface, CarverAssets carvers, Structures structures, boolean blockEntity) throws IOException {
+                            EnvironmentOracle environment, boolean stockItems, boolean commandParse, SurfaceAssets surface, CarverAssets carvers, Structures structures, boolean blockEntity, boolean worldFolder) throws IOException {
         var configured = new LinkedHashMap<>(PROBES);
         if (stockItems) configured.put("items", 1);
         if (commandParse) configured.put("command_parse", 1);
         if (blockEntity) configured.put("block_entity", 2);
+        if (worldFolder) configured.put("world_folder", 6);
         if (registry != null) configured.put("registries",2);
         if (environment != null) configured.put("environment",1);
         if (surface != null) configured.put("surface",1);
@@ -137,7 +142,7 @@ public final class Main {
                 }
                 case "run" -> {
                     if (!introduced) throw new IOException("hello must precede run");
-                    var result = handle(f, intrinsic, registry, environment, stockItems, commandParse, surface, carvers, structures, blockEntity);
+                    var result = handle(f, intrinsic, registry, environment, stockItems, commandParse, surface, carvers, structures, blockEntity, worldFolder);
                     emit(out, result.header, result.blobs);
                 }
                 case "bye" -> {
@@ -150,7 +155,7 @@ public final class Main {
         }
     }
 
-    private static Frame handle(Frame f, boolean intrinsic, RegistrySnapshotOracle registry, EnvironmentOracle environment, boolean stockItems, boolean commandParse, SurfaceAssets surface, CarverAssets carvers, Structures structures, boolean blockEntity) throws IOException {
+    private static Frame handle(Frame f, boolean intrinsic, RegistrySnapshotOracle registry, EnvironmentOracle environment, boolean stockItems, boolean commandParse, SurfaceAssets surface, CarverAssets carvers, Structures structures, boolean blockEntity, boolean worldFolder) throws IOException {
         var h = new LinkedHashMap<String,Object>();
         h.put("type", "result");
         h.put("id", f.header.get("id"));
@@ -196,6 +201,26 @@ public final class Main {
                         h.put("message",unsupported.getMessage());
                     }
                     yield new Frame(h,List.of());
+                }
+                case "world_folder" -> {
+                    if (!worldFolder) {
+                        h.put("status", "unimplemented");
+                        h.put("message", "world_folder requires the explicit Linux-only detached oracle flag");
+                        yield new Frame(h,List.of());
+                    }
+                    try {
+                        byte[] transcript=WorldFolderOracle.run(input,f.blobs);
+                        h.put("output",Map.of());
+                        yield new Frame(h,List.of(transcript));
+                    } catch (UnsupportedOperationException missing) {
+                        h.put("status","unimplemented");
+                        h.put("message",missing.getMessage());
+                        yield new Frame(h,List.of());
+                    } catch (IOException failure) {
+                        h.put("status","error");
+                        h.put("message",failure.getMessage()==null?failure.getClass().getSimpleName():failure.getMessage());
+                        yield new Frame(h,List.of());
+                    }
                 }
                 case "ping" -> {
                     var echo = new LinkedHashMap<String,Object>();

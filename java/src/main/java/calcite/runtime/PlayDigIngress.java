@@ -10,6 +10,7 @@ import calcite.wire.ProtocolException;
 import calcite.world.BlockPos;
 import calcite.world.ChunkPos;
 import calcite.world.SavedLightingWorld;
+import calcite.world.SavedWorldStart.EditableCohort;
 import java.io.UncheckedIOException;
 import java.util.Objects;
 import java.util.function.Consumer;
@@ -29,6 +30,7 @@ public final class PlayDigIngress {
     private final Thread owner=Thread.currentThread();
     private final PlayDiggingBinding binding;
     private final PlayBlockUseBinding<?,?> use;
+    private final EditableCohort editable;
     private int pendingSequence=-1;
     private boolean attached;
     private Consumer<byte[]> output;
@@ -42,6 +44,17 @@ public final class PlayDigIngress {
     /** Either binding may be absent, but a single route owns their common prediction accumulator. */
     public <S,P> PlayDigIngress(Function<Effects,PlayerDigging> install,
                               Function<Effects,PlayerBlockUse<S,P>> place){
+        this(install,place,null);
+    }
+
+    /** An ordinary placement-only route carrying this exact checked editable owner. */
+    public static <S,P> PlayDigIngress savedPlacement(EditableCohort editable,Function<Effects,PlayerBlockUse<S,P>> place){
+        return new PlayDigIngress(null,Objects.requireNonNull(place),Objects.requireNonNull(editable));
+    }
+
+    private <S,P> PlayDigIngress(Function<Effects,PlayerDigging> install,
+                                 Function<Effects,PlayerBlockUse<S,P>> place,EditableCohort editable){
+        this.editable=editable;
         if(install==null&&place==null)throw new IllegalArgumentException("no block ingress binding");
         var effects=new Effects(){
             public void acknowledge(int sequence){
@@ -55,6 +68,7 @@ public final class PlayDigIngress {
             }
             public void edited(SavedLightingWorld.Edit edit){
                 requireOutput();Objects.requireNonNull(edit);
+                if(editable!=null)editable.publish(edit);
                 if(sent.test(BlockPos.unpack(edit.block().packedPosition()).chunk()))
                     emit(PlayBlockActionPackets.writeResponse(edit.block()));
                 for(var update:edit.light())if(sent.test(update.position())){
@@ -65,6 +79,13 @@ public final class PlayDigIngress {
         binding=install==null?null:new PlayDiggingBinding(install.apply(effects));
         use=place==null?null:new PlayBlockUseBinding<>(place.apply(effects));
     }
+
+    boolean boundSavedEdit(PlaySavedRealmTransfer.Anchor anchor){
+        if(editable==null)return false;
+        if(binding!=null||!editable.matches(anchor))throw new IllegalArgumentException("saved edit does not own this admitted realm");
+        return true;
+    }
+    void bindSavedProjection(SavedChunkViewSource source){source.projectWith(editable::project);}
 
     boolean supports(int id){
         return binding!=null&&PlayDiggingBinding.supports(id)||use!=null&&id==PlayBlockUsePackets.USE_ITEM_ON_PACKET_ID;

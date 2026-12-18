@@ -7,6 +7,7 @@ import java.io.IOException;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.function.Predicate;
+import java.util.function.UnaryOperator;
 
 /** Bounded, per-dimension loading from already persisted FULL/readable Anvil chunks. */
 public final class SavedChunkViewSource implements PlayerChunkView.Chunks, AutoCloseable {
@@ -22,6 +23,7 @@ public final class SavedChunkViewSource implements PlayerChunkView.Chunks, AutoC
     private final HashMap<ChunkPos,Failure> failed=new HashMap<>();
     private boolean closed;
     private Predicate<ChunkPos> ticketed;
+    private UnaryOperator<ChunkPacket> projection;
 
     public SavedChunkViewSource(SavedChunkFeed feed,int slots){this(Objects.requireNonNull(feed)::read,slots);}
     public SavedChunkViewSource(Reader reader,int slots){
@@ -39,7 +41,18 @@ public final class SavedChunkViewSource implements PlayerChunkView.Chunks, AutoC
         ticketed=Objects.requireNonNull(permitted);
     }
     private boolean eligible(ChunkPos p){return ticketed==null||ticketed.test(p);}
-    @Override public Optional<ChunkPacket> ready(ChunkPos c){owner();return eligible(c)?Optional.ofNullable(ready.get(c)):Optional.empty();}
+    void projectWith(UnaryOperator<ChunkPacket> edit){
+        owner();
+        if(closed||projection!=null||!reading.isEmpty()||!ready.isEmpty())
+            throw new IllegalStateException("saved edit must bind its view before chunk reads");
+        projection=Objects.requireNonNull(edit);
+    }
+    @Override public Optional<ChunkPacket> ready(ChunkPos c){
+        owner();
+        if(!eligible(c))return Optional.empty();
+        var original=ready.get(c);
+        return Optional.ofNullable(original==null||projection==null?original:projection.apply(original));
+    }
     public Optional<Failure> failure(ChunkPos c){owner();return Optional.ofNullable(failed.get(c));}
     public int buffered(){owner();return reading.size()+ready.size();}
 

@@ -9,6 +9,7 @@ import calcite.runtime.PlayerChunkView;
 import calcite.runtime.PlayerPlacement;
 import calcite.runtime.PlayerSaveFiles;
 import calcite.runtime.PlayOptionsAudience;
+import calcite.runtime.PlaySignedChatAudience;
 import calcite.runtime.SavedChunkViewSource;
 import calcite.runtime.SavedPlayerPosition.Position;
 import calcite.runtime.SavedPlayerPosition.Rotation;
@@ -22,6 +23,7 @@ import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.file.*;
+import java.security.PublicKey;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.*;
@@ -64,7 +66,10 @@ public final class SavedPlayClientOptionsTcpTest {
         final int entity,forced;
         final boolean optionsEnabled,flightInput;
         final UUID loginSession;
-        final ClientInformation initial;
+        ClientInformation initial;
+        private PlaySignedChatAudience chat;
+        private List<PublicKey> chatKeys;
+        private boolean knowsOther;
         final LoginConfigurationSession login;
         final ConfigSpawnBridge bridge;
         final BoundedPlayTranscript play;
@@ -102,6 +107,18 @@ public final class SavedPlayClientOptionsTcpTest {
             play=new BoundedPlayTranscript(this,24,12,Duration.ofSeconds(4));
         }
 
+        void enableSignedChat(PlaySignedChatAudience chat,List<PublicKey> chatKeys,boolean filtersText,boolean knowsOther){
+            require(checked.get()==0,"signed fixture route must be chosen before authentication");
+            this.chat=chat;this.chatKeys=List.copyOf(chatKeys);this.knowsOther=knowsOther;
+            initial=new ClientInformation(initial.language(),initial.viewDistance(),initial.chatVisibility(),initial.chatColors(),
+                    initial.modelCustomisation(),initial.mainHand(),filtersText,initial.allowsListing(),initial.particleStatus());
+        }
+
+        boolean observedChatVisibility(ConfigurationPackets.ChatVisibility wanted){
+            var snapshot=afterTick.get();
+            return snapshot!=null&&snapshot.settings().chatVisibility()==wanted;
+        }
+
         public PlayerPlacement begin(Result verified)throws IOException{
             equal(verified.profile(),profile);
             return placement=ready.get().begin(verified,()->17);
@@ -127,9 +144,9 @@ public final class SavedPlayClientOptionsTcpTest {
                     new AuthoritativeMovement.Abilities(abilities.flying(),abilities.mayFly(),abilities.flyingSpeed()),
                     AuthoritativeMovement.Posture.ON_FOOT,AuthoritativeMovement.Body.PLAYER));
             var teleport=player.teleport(player.snapshot().position(),player.snapshot().facing());
-            var prefix=ready.get().prefix(registry,verified,placement,20,INITIAL_RADIUS,2,false);
+            var prefix=ready.get().prefix(registry,verified,placement,20,INITIAL_RADIUS,2,chat!=null);
             var self=listed(profile,placement.mode());
-            var known=profile.equals(B)?List.of(listed(other,PlayJoinPackets.GameMode.CREATIVE)):List.<PlayPlayerListPacket.Entry>of();
+            var known=(profile.equals(B)||knowsOther)?List.of(listed(other,PlayJoinPackets.GameMode.CREATIVE)):List.<PlayPlayerListPacket.Entry>of();
             var center=placement.chunk();
             var empty=PlayLevelInfoPackets.Stack.empty();
             tail=new PlayPreChunkJoin(known,self,ready.get().border(verified,placement),world.time(registry),world.worldSpawn(),
@@ -203,11 +220,23 @@ public final class SavedPlayClientOptionsTcpTest {
                         public Optional<PlayPreChunkJoin> preChunkTail(Result current){equal(current.profile(),profile);return Optional.of(tail);}
                         public void close()throws IOException{token.close();}
                     };
-                },(auth,channel)->play.run(auth,new BoundedPlayTranscript.PacketChannel(){
-                    public byte[] receive()throws IOException{return channel.receive();}
-                    public void send(byte[] packet)throws IOException{channel.send(packet);}
-                    public void stopReading()throws IOException{if(!socket.isInputShutdown())socket.shutdownInput();}
-                }));
+                },(auth,channel)->{
+                    var transport=new BoundedPlayTranscript.PacketChannel(){
+                        public byte[] receive()throws IOException{return channel.receive();}
+                        public void send(byte[] packet)throws IOException{channel.send(packet);}
+                        public void stopReading()throws IOException{if(!socket.isInputShutdown())socket.shutdownInput();}
+                    };
+                    if(chat==null)play.run(auth,transport);
+                    else{
+                        var adapter=channel.bindChat(chatKeys);
+                        var copy=new Result(auth.profile(),auth.clientInformation(),auth.clientBrand(),auth.acceptedAllKnownPacks());
+                        try{
+                            play.runWithSignedChat(copy,transport,adapter,chat);
+                            throw new AssertionError("equal copy must not bind another signed conversation");
+                        }catch(ProtocolException expected){require(expected.getMessage().contains("another or nonsecure"),"unrelated trust error");}
+                        play.runWithSignedChat(auth,transport,adapter,chat);
+                    }
+                });
             }
         }
     }

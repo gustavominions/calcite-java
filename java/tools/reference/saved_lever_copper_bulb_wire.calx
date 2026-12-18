@@ -1,0 +1,234 @@
+module rig.saved_lever_copper_bulb_wire
+
+import nbt.tag.{Tag}
+import registry.songs.{JukeboxSong}
+import worldgen.access.{BlockAccess}
+import worldgen.signals.{has_neighbour_signal}
+import protocol.play.{ClientboundBlockChangedAck, ClientboundBlockUpdate, ServerboundSetCarriedItem, ServerboundUseItemOn}
+import protocol.state.{State}
+import protocol.wire.{Packet, Wire, Writer, write_packet}
+import rig.registries.{load_vanilla}
+import std.bytes.{hex}
+import world.chunk.{BlockStates}
+import world.level_writer.{UPDATE_LIMIT}
+import world.pos.{BlockPos}
+import worldgen.facts.{DOWN, Facts, NORTH, UP, connected_direction, opposite, step_x, step_y, step_z}
+import worldgen.interval.{Thrown}
+import worldgen.survive.{facing_of}
+
+enum Used { Done }
+enum Handed { Quiet }
+struct Capture {
+    lever: u32
+    bulb: u32
+    support: u32
+    facts: Facts
+    bulb_sound: String = String()
+    trace: List<String> = List<String>()
+    flags: i32 = 0
+    sound: String = String()
+    volume: f32 = 0.0f32
+    pitch: f32 = 0.0f32
+    event: String = String()
+    notices: List<i64> = List<i64>()
+}
+impl Capture {
+    fn set_block_limited(mut self, x: i32,y: i32,z: i32,state: u32,flags: i32,limit: i32) -> bool {
+        assert((x,y,z) == (-5,64,-3) and limit == UPDATE_LIMIT,"exact inert local lever")
+        self.lever = state
+        self.flags = flags
+        self.trace.push(String("lever"))
+        self.notice_bulb()
+        return true
+    }
+    fn initial_orientation(self, towards: i32?, up: i32?) -> i32? {
+        assert(self.flags == 3, "notice follows native lever state write")
+        assert(towards == some(DOWN) and up == some(NORTH),"attached floor lever direction")
+        return none // No experimental redstone.
+    }
+    fn update_neighbours_oriented_with_notice(mut self, x: i32,y: i32,z: i32,block: u32,o: i32?,notify: i32,origin: i64?) {
+        _ = block
+        _ = notify
+        assert(o == none and self.flags == 3,"normal attached notice after committing flags")
+        assert(origin == (if self.notices.is_empty() { none } else { some(BlockPos { x: -5,y: 64,z: -3 }.pack()) }),"exact origin")
+        self.notices.push(BlockPos { x: x,y: y,z: z }.pack())
+        self.trace.push(if y==64 { String("attached") } else { String("support") })
+        if y==64 { self.notice_bulb() }
+    }
+    fn notice_bulb(mut self) {
+        let f=self.facts.copy()
+        let before=self.bulb
+        bulb_notice(f,mut self,before,-4,64,-3,0)!
+    }
+    fn play_sound(mut self, x: i32,y: i32,z: i32,sound: own String,volume: f32,pitch: f32) {
+        if (x,y,z) == (-4,64,-3) {
+            assert(self.bulb_sound == "-" and self.flags == 3 and volume == 1.0f32 and pitch == 1.0f32,
+                "native bulb sound may only occur once before the bulb replacement")
+            self.bulb_sound = "minecraft:{sound}"
+            self.trace.push(String("bulb-sound"))
+            return
+        }
+        assert((x,y,z) == (-5,64,-3) and self.notices.len() == 2,"click after native notices, audible to everyone")
+        self.trace.push(String("click"))
+        self.sound = sound
+        self.volume = volume
+        self.pitch = pitch
+    }
+    fn set_block_with_notice(mut self,x:i32,y:i32,z:i32,state:u32,flags:i32,limit:i32,notify:i32) -> bool {
+        assert((x,y,z) == (-4,64,-3) and self.flags == 3 and flags == 3 and limit == UPDATE_LIMIT and notify == 0,
+            "exact native bulb flags in its local level")
+        self.bulb=state
+        self.trace.push(String("bulb"))
+        return true
+    }
+}
+
+impl BlockAccess for Capture {
+    fn state(self, facts: Facts, x: i32, y: i32, z: i32) -> u32 ! Thrown {
+        if (x,y,z)==(-5,64,-3) { return self.lever }
+        if (x,y,z)==(-4,64,-3) { return self.bulb }
+        if (x,y,z)==(-5,63,-3) { return self.support }
+        return 0u32
+    }
+    fn schedule_block(mut self,block:u32,x:i32,y:i32,z:i32,delay:i32,priority:i32) { panic("unexpected block tick") }
+    fn hive_fire(mut self,facts: Facts,state:u32,x:i32,y:i32,z:i32) ! Thrown { panic("unexpected hive") }
+    fn schedule_fluid(mut self,fluid:u32,x:i32,y:i32,z:i32) { panic("unexpected fluid tick") }
+    fn has_block_tick(self,block:u32,x:i32,y:i32,z:i32) -> bool { return false }
+    fn block_entity(mut self,facts:Facts,x:i32,y:i32,z:i32) -> String? ! Thrown { return none }
+    fn block_entity_tag(self,x:i32,y:i32,z:i32) -> Tag? { return none }
+    fn raw_brightness(self,sky_light:bool,x:i32,y:i32,z:i32) -> i32 { return 0 }
+    fn jukebox_song(self,record:Tag) -> JukeboxSong? { return none }
+    fn open_count(self,x:i32,y:i32,z:i32) -> i32 { return 0 }
+    fn frame_signal(self,x:i32,y:i32,z:i32,dir:i32) -> i32? { return none }
+    fn detector_output(self,x:i32,y:i32,z:i32) -> i32 { return 0 }
+}
+
+fn post_by_none(f: Facts, level: mut Capture, event: str,x: i32,y: i32,z: i32,state: u32?) ! Thrown {
+    _ = f
+    assert((x,y,z) == (-5,64,-3) and state == none and level.sound != "","actorless event after click")
+    level.event = "minecraft:{event}"
+    level.trace.push(String("event"))
+}
+
+// BEGIN EXACT PINNED ATTACHED NOTICES
+fn attached_neighbours(f: Facts, level: mut Capture, state: u32,x: i32,y: i32,z: i32) ! Thrown {
+    let notify = 0
+    let block = f.block(state)
+    let face = f.get_name(state, "face") ?? String("wall")
+    let facing = try facing_of(f, state)
+    let d = opposite(connected_direction(face, facing))
+    let up = if d == DOWN or d == UP { facing } else { UP }
+    let o = level.initial_orientation(some(d), some(up))
+    level.update_neighbours_oriented_with_notice(x, y, z, block, o, notify, none)
+    level.update_neighbours_oriented_with_notice(x + step_x(d), y + step_y(d), z + step_z(d), block, o, notify, origin: some(BlockPos { x: x, y: y, z: z }.pack()))
+}
+// END EXACT PINNED ATTACHED NOTICES
+
+// BEGIN EXACT PINNED LEVER BRANCH
+fn original_use(f: Facts, level: mut Capture, state: u32,x: i32,y: i32,z: i32, handed: mut List<Handed>) -> Used ! Thrown {
+        // `pull(state, level, pos, null)`: switched with flags 3, the blocks around it and its own
+        // told, its click heard by everyone, the player too, and `BLOCK_ACTIVATE` or
+        // `BLOCK_DEACTIVATE` made by nothing, as `useWithoutItem` pulls it with no player
+        // (CAL-698).
+        let pulled = try f.with_bool(state, "powered", not f.get_bool(state, "powered"))
+        if pulled == state {
+            handed.push(Handed.Quiet)
+            return Used.Done
+        }
+        _ = level.set_block_limited(x, y, z, pulled, 3, UPDATE_LIMIT)
+        try attached_neighbours(f, mut level, pulled, x, y, z)
+        level.play_sound(x, y, z, "block.lever.click", 0.3f32, if f.get_bool(pulled, "powered") { 0.6f32 } else { 0.5f32 })
+        try post_by_none(f, mut level, if f.get_bool(pulled, "powered") { "block_activate" } else { "block_deactivate" }, x, y, z, none)
+        return Used.Done
+}
+// END EXACT PINNED LEVER BRANCH
+
+
+// BEGIN EXACT PINNED COPPER BULB BODY
+fn bulb_notice(f:Facts,level:mut Capture,state:u32,x:i32,y:i32,z:i32,notify:i32) ! Thrown {
+    let powered = try has_neighbour_signal(f, level, x, y, z, true)
+    if powered == f.get_bool(state, "powered") {
+        return
+    }
+    var next = state
+    if not f.get_bool(state, "powered") {
+        let lit = not f.get_bool(state, "lit")
+        next = try f.with_bool(next, "lit", lit)
+        level.play_sound(x, y, z, if lit { "block.copper_bulb.turn_on" } else { "block.copper_bulb.turn_off" }, 1.0f32, 1.0f32)
+    }
+    _ = level.set_block_with_notice(x, y, z, try f.with_bool(next, "powered", powered), 3, UPDATE_LIMIT, notify)
+}
+// END EXACT PINNED COPPER BULB BODY
+
+fn emit<T: Wire + Packet>(label: String,p: T) {
+    var out = Writer.new()
+    write_packet(p,State.Play,mut out)
+    if let why = out.problem() { panic(why) }
+    println("{label}\t{hex(out.into_bytes())}")
+}
+
+fn use(seq: i32,p: BlockPos) {
+    emit("use-{seq}",ServerboundUseItemOn { hand: 0,pos: p,direction: NORTH,cursor_x: 0.5,cursor_y: 0.5,
+        cursor_z: 0.0,inside: false,border: false,sequence: seq })
+}
+
+fn ack(seq: i32) { emit("ack-{seq}",ClientboundBlockChangedAck { sequence: seq }) }
+
+pub fn main() {
+    let regs = load_vanilla()!.registries
+    let blocks = regs.builtin[regs.find_builtin(String("block"))!].copy()
+    let fluids = regs.builtin[regs.find_builtin(String("fluid"))!].copy()
+    let f = Facts.new(blocks,fluids,BlockStates.new([1],[1],1))!
+    let off = f.with_name(f.with_name(f.default_state(f.named_block(String("lever"))!),String("face"),String("floor"))!,
+        String("facing"),String("north"))!
+    let lever = BlockPos { x:-5,y:64,z:-3 }
+    let bulb = BlockPos { x:-4,y:64,z:-3 }
+    let blocked = BlockPos { x:-2,y:64,z:-6 }
+    let bulb_off = f.default_state(f.named_block(String("copper_bulb"))!)
+    var owner = Capture { lever: off, bulb: bulb_off, support: f.default_state(f.named_block(String("stone"))!), facts: f.copy() }
+    emit(String("lever-off"),ClientboundBlockUpdate { pos:lever,state:i32.wrap(off) })
+    emit(String("bulb-off"),ClientboundBlockUpdate { pos:bulb,state:i32.wrap(bulb_off) })
+    emit(String("lever-air"),ClientboundBlockUpdate { pos:BlockPos { x:-5,y:64,z:-4 },state:0 })
+    emit(String("blocked-off"),ClientboundBlockUpdate { pos:blocked,state:i32.wrap(off) })
+    emit(String("blocked-air"),ClientboundBlockUpdate { pos:BlockPos { x:-2,y:64,z:-7 },state:0 })
+    emit(String("select-paper"),ServerboundSetCarriedItem { slot:2i16 })
+    emit(String("select-empty"),ServerboundSetCarriedItem { slot:5i16 })
+    use(98,blocked)
+    ack(98)
+    use(99,lever)
+    ack(99)
+    for seq in 100..103 {
+        owner.notices.clear()
+        owner.trace.clear()
+        owner.sound = String()
+        owner.event = String()
+        owner.bulb_sound = String("-")
+        use(seq,lever)
+        let stage = owner.lever
+        var handed = List<Handed>()
+        _ = original_use(f,mut owner,stage,lever.x,lever.y,lever.z,mut handed)!
+        var ordered = List<str>()
+        ordered.push("lever")
+        if seq!=101 { ordered.push("bulb-sound") }
+        for event in ["bulb","attached","support","click","event"] { ordered.push(event) }
+        assert(handed.is_empty() and owner.notices.len() == 2 and owner.event != "", "exact native attached notices")
+        assert(owner.trace.len() == ordered.len(),"only the expected redstone neighbor effects happen")
+        for i in 0..ordered.len(){ assert(owner.trace[i] == ordered[i],"wrong relative action order") }
+        emit("lever-{seq}",ClientboundBlockUpdate { pos:lever,state:i32.wrap(owner.lever) })
+        emit("bulb-{seq}",ClientboundBlockUpdate { pos:bulb,state:i32.wrap(owner.bulb) })
+        ack(seq)
+        var bytes = Writer.new()
+        bytes.f32(owner.volume)
+        bytes.f32(owner.pitch)
+        bytes.u8(1)
+        println("feedback-{seq}\t{hex(bytes.into_bytes())}")
+        println("sound-{seq}\tminecraft:{owner.sound}")
+        println("event-{seq}\t{owner.event}")
+        var notices = Writer.new()
+        notices.i64(owner.notices[0])
+        notices.i64(owner.notices[1])
+        println("notice-{seq}\t{hex(notices.into_bytes())}")
+        println("bulb-sound-{seq}\t{owner.bulb_sound}")
+        println("emission-{seq}\t{f.light_emission(owner.bulb)}")
+    }
+}

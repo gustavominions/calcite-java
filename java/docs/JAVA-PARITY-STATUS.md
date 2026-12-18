@@ -29,23 +29,27 @@ published legacy inputs that all return no chunk; the
 [corrected supplemental corpus](JAVA-CHUNK-NBT-ORACLE.md) is verified
 separately.
 
-Three experimental **off-by-default** flags enable detached probes.
+Four experimental **off-by-default** flags enable detached probes.
 The [command syntax parser](JAVA-COMMAND-PARSE.md) matches all 74,813 sealed cases
 with its registry and bundle inputs; it does not execute commands. The
 [stock item projection](JAVA-STOCK-ITEMS-ORACLE.md) matches 324 of 1,155 cases
 and does not enable new live inventory actions. The [block entity save
 probe](JAVA-BLOCK-ENTITY-SAVE-SLICE.md) matches all 348 sealed cases with the
 official bundle supplied separately; it does not enable block entity ticking,
-placement, packet dispatch, or actions from saved fields.
+placement, packet dispatch, or actions from saved fields. The
+[world-folder probe](JAVA-WORLD-FOLDER-ORACLE.md) matches all 258 sealed
+Linux cases in an in-memory filesystem; it does not activate host paths,
+real save migrations or Windows compatibility.
 
-With all three experimental flags and all five local inputs, the aggregate is
-**80,556 / 85,976 (93.70%)** against original Calcite and 80,552 against
+With all four experimental flags and all five local inputs, the aggregate is
+**80,814 / 85,976 (94.00% rounded)** against original Calcite and 80,810 against
 published Vanilla. The aggregate combines verified disjoint probe scopes.
-5,039 cases remain unimplemented and 381 Windows cases remain unverified.
-The selected command parser and block entity slices pass both reference
-gates with their assets. The full gates and the selected item slice remain incomplete.
+4,781 cases remain unimplemented and 381 Windows cases remain unverified.
+The selected command parser, block entity and world-folder slices pass both
+reference gates with their applicable assets. The full gates and the selected item slice remain incomplete.
 The corpus heavily weights the syntax parser. These cases do not represent a
-known fraction of server functionality or engineering effort.
+known fraction of server functionality or engineering effort. Without the
+74,813 syntax cases, 6,001 of 11,163 cases (53.76%) match original Calcite.
 
 Run the [full replay inventory](JAVA-ORACLE.md#full-parity-inventory) for the latest
 counts. A result marked not run, unsupported, native error, platform-excluded or
