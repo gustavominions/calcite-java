@@ -1,0 +1,36 @@
+module advance_time_rule_fixture
+
+import nbt.tag.{Tag}
+import world.game_rule_map.{read_rules}
+
+fn sample(name: str, value: Tag?) {
+    var raw = JavaHashMap<String,Tag>()
+    if let tag = value {
+        raw.insert(String("minecraft:advance_time"),tag.copy())
+    }
+    let (decoded, _) = read_rules(raw)
+    // calcite.calx rules_of assigns the accepted BOOL; Rules.advance_time defaults to true.
+    let enabled = if let tag = decoded.find("minecraft:advance_time") { tag.number_bool() ?? true } else { true }
+    println("{name} {enabled}")
+}
+
+pub fn main() {
+    sample("absent",none)
+    sample("byte-zero",some(Tag.Byte(0)))
+    sample("byte-negative",some(Tag.Byte(-1)))
+    sample("short-zero",some(Tag.Short(0)))
+    sample("short-negative",some(Tag.Short(-7)))
+    sample("int-zero",some(Tag.Int(0)))
+    sample("int-positive",some(Tag.Int(257)))
+    sample("long-zero",some(Tag.Long(0)))
+    sample("long-not-int",some(Tag.Long(4294967296)))
+    sample("float-negative-zero",some(Tag.Float(f32.from_bits(0x80000000u32))))
+    sample("float-fraction",some(Tag.Float(0.5f32)))
+    sample("float-nan",some(Tag.Float(f32.from_bits(0x7fc00000u32))))
+    sample("double-zero",some(Tag.Double(0.0)))
+    sample("double-fraction",some(Tag.Double(-0.25)))
+    sample("double-subnormal",some(Tag.Double(f64.from_bits(1u64))))
+    sample("double-infinity",some(Tag.Double(f64.from_bits(0xfff0000000000000u64))))
+    sample("text-fallback",some(Tag.Str(String("false"))))
+    sample("compound-fallback",some(Tag.Compound(JavaHashMap<String,Tag>())))
+}

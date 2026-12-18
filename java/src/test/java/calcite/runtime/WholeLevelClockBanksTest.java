@@ -5,6 +5,7 @@ import calcite.runtime.WholeLevelTicks.Turn;
 import calcite.wire.NbtCodec.CompoundTag;
 import calcite.wire.NbtCodec.FloatTag;
 import calcite.wire.NbtCodec.LongTag;
+import calcite.world.AdvanceTimeRule;
 import calcite.world.SavedWorldClocks;
 import calcite.world.WorldClockBanks;
 import java.nio.charset.StandardCharsets;
@@ -63,7 +64,8 @@ public final class WholeLevelClockBanksTest {
 
         @Override public void global(WholeLevelTicks live, long now) {
             eq(now, stamp);
-            boolean advance = attempt != 4;
+            boolean advance = AdvanceTimeRule.readCanonical(Optional.of(new FloatTag(attempt == 4 ? -0.0f : 0.5f)))
+                    .advanceTime();
             var previous = clocks;
             clocks = clocks.tick(rate.runs(), advance);
             if (!rate.runs() || !advance) eq(clocks, previous);
