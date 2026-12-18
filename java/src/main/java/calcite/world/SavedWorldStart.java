@@ -339,6 +339,11 @@ public final class SavedWorldStart implements AutoCloseable {
             }catch(IOException|RuntimeException failed){phase.set(PlayerSessionPhase.FAILED);throw failed;}
         }
 
+        /** A clean owner close captured a write, rather than only clearing admission. */
+        public boolean hasDetachedWrite() {
+            return phase.get()==PlayerSessionPhase.DRAINED&&detached.isPresent();
+        }
+
         /** Cancel unused/configuring claims. Does not discard a live or unflushed admission. */
         @Override public void close(){
             for(;;){

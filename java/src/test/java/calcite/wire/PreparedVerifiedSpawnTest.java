@@ -179,6 +179,20 @@ public final class PreparedVerifiedSpawnTest {
     }
 
     private static void completePlay(PreparedScope scope,FramedPeer pipe,boolean pinned)throws IOException {
+        completePlay(scope,pipe.input,pipe.output,AFTER,pipe::stopReading,pinned);
+    }
+
+    /** Test-only access to the ordinary post-verifier phase; this never runs login. */
+    public static void runPostVerifierFixture(VerifiedSpawnPreparation setup,Result before,Result after,
+            InputStream input,OutputStream output,LoginConfigurationSession.StopPlayRead stop,boolean pinned)throws IOException {
+        try(var scope=new PreparedScope(setup)) {
+            scope.prepare(before);
+            completePlay(scope,input,output,after,stop,pinned);
+        }
+    }
+
+    private static void completePlay(PreparedScope scope,InputStream input,OutputStream output,Result after,
+            LoginConfigurationSession.StopPlayRead stop,boolean pinned)throws IOException {
         try {
             var session=LoginConfigurationSession.class;
             var channel=Class.forName(session.getName()+"$Channel");
@@ -190,8 +204,7 @@ public final class PreparedVerifiedSpawnTest {
             expect(true,Modifier.isPrivate(channel.getModifiers()));
             constructor.setAccessible(true);
             method.setAccessible(true);
-            method.invoke(scope,constructor.newInstance(pipe.input,pipe.output),AFTER,null,null,
-                    (LoginConfigurationSession.StopPlayRead)pipe::stopReading,true,pinned);
+            method.invoke(scope,constructor.newInstance(input,output),after,null,null,stop,true,pinned);
         }catch(InvocationTargetException failed) {
             if(failed.getCause() instanceof IOException io)throw io;
             throw new AssertionError(failed.getCause());

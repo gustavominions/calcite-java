@@ -137,3 +137,29 @@ vanilla catalog. A live host still needs the actual recipe/book catalog,
 weather and effect owners, as well as gameplay support for the state it
 advertises. This does not load or save weather, advance world time, or
 enable commands or authentication.
+
+## Prepared loopback service
+
+`PreparedLoopbackService.run` is a library composition for one pose-only
+session. It takes an already bound `PreparedLoopbackLauncher`, the existing
+direct verifier, a pinned registry export, and explicit connection, tick
+and presentation policies. The launcher validates the handshake and the
+existing session runs verification. Only its verified preparation receipt
+can schedule the player's storage read and publish the owner. The join
+provider must report the state of the same tick driver. This pose-only
+owner refuses active effects rather than advertising effects it cannot tick.
+
+An orderly owner stop closes the receive direction and waits for the
+connection's writer to drain. Storage writes only a detached clean pose,
+under the original world lock, after successful owner and wire completion.
+Closing the launcher directly aborts the connection instead. No save is
+inferred from an ACK or an early EOF; no data save follows an owner or wire
+failure. The caller owns the supplied verifier and its request deadlines.
+
+With the pinned registry export, `PreparedLoopbackServiceTest` checks the
+public loopback edge ending before login, then uses the existing in-memory
+post-verifier fixture for movement, blocked-writer shutdown, storage commit
+and reopen. It also checks that a failing writer leaves the save unchanged.
+There is no CLI option, edit ingress, official client run, or built-in
+recipe, weather, inventory or effects provider. The stock command tree
+is presentation metadata, not a working command dispatcher on this path.

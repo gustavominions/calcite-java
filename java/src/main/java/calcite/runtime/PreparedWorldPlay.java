@@ -331,6 +331,13 @@ public final class PreparedWorldPlay implements AutoCloseable {
         lease.flush();
     }
 
+    /** A closed configuration or an EOF before owner installation has no pose to persist. */
+    boolean flushVerifiedPose() throws IOException {
+        if (!verifiedPlayDrained || !lease.hasDetachedWrite()) return false;
+        lease.flush();
+        return true;
+    }
+
     private void bindOwner() {
         var here = Thread.currentThread();
         if (!owner.compareAndSet(null, here) && owner.get() != here)

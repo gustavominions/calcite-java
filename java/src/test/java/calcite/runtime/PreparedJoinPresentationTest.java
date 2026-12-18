@@ -148,7 +148,7 @@ public final class PreparedJoinPresentationTest {
         return new WireServer.Status(1,0,"Pátio \"Calx\"",List.of(),Optional.of(StatusIcon.fromPng(prior.icon().orElseThrow())),false,"");
     }
 
-    private static PreparedJoinPresentation.Recipes recipes()throws IOException {
+    public static PreparedJoinPresentation.Recipes recipes()throws IOException {
         var row=new StockRecipeUpdate.Cooking(StockRecipeUpdate.Heat.SMELTING,
                 new PlayRecipeBookPackets.Items(List.of(StockItemData.id("minecraft:raw_iron"))));
         var update=StockRecipeUpdate.project(List.of(row),Map.of());
