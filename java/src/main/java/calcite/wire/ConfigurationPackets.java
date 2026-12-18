@@ -135,21 +135,32 @@ public final class ConfigurationPackets {
         return List.copyOf(features);
     }
 
+    private static final ChatVisibility[] VISIBILITIES = ChatVisibility.values();
+    private static final ParticleStatus[] PARTICLES = ParticleStatus.values();
+
     public static byte[] writeClientInformation(ClientInformation client) {
-        return header(SERVERBOUND, "client_information").string(client.language(), 16)
-                .u8(Byte.toUnsignedInt(client.viewDistance())).varInt(client.chatVisibility().ordinal())
-                .bool(client.chatColors()).u8(client.modelCustomisation()).varInt(client.mainHand().ordinal())
-                .bool(client.textFiltering()).bool(client.allowsListing()).varInt(client.particleStatus().ordinal())
-                .toByteArray();
+        return writeClientInformationFields(header(SERVERBOUND, "client_information"), client).toByteArray();
     }
 
     public static ClientInformation readClientInformation(byte[] packet) throws ProtocolException {
         var r = expect(packet, SERVERBOUND, "client_information");
-        var info = new ClientInformation(r.string(16), (byte) r.u8(), ChatVisibility.values()[Math.floorMod(r.varInt(), 3)],
-                r.bool(), r.u8(), r.varInt() == 1 ? MainHand.RIGHT : MainHand.LEFT, r.bool(), r.bool(),
-                ParticleStatus.values()[Math.floorMod(r.varInt(), 3)]);
+        var info = readClientInformationFields(r);
         r.finish();
         return info;
+    }
+
+    static PacketWriter writeClientInformationFields(PacketWriter output,ClientInformation value){
+        return output.string(value.language(),16)
+                .u8(Byte.toUnsignedInt(value.viewDistance())).varInt(value.chatVisibility().ordinal())
+                .bool(value.chatColors()).u8(value.modelCustomisation()).varInt(value.mainHand().ordinal())
+                .bool(value.textFiltering()).bool(value.allowsListing()).varInt(value.particleStatus().ordinal());
+    }
+
+    static ClientInformation readClientInformationFields(PacketReader input)throws ProtocolException{
+        return new ClientInformation(input.string(16),(byte)input.u8(),
+                VISIBILITIES[Math.floorMod(input.varInt(),VISIBILITIES.length)],input.bool(),input.u8(),
+                input.varInt()==1?MainHand.RIGHT:MainHand.LEFT,input.bool(),input.bool(),
+                PARTICLES[Math.floorMod(input.varInt(),PARTICLES.length)]);
     }
 
     public static byte[] writeBrand(PacketRegistry.Direction direction, String brand) throws ProtocolException {

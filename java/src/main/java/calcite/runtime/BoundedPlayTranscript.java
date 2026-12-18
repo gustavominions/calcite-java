@@ -2,13 +2,16 @@ package calcite.runtime;
 
 import calcite.game.AuthoritativeMovement;
 import calcite.game.PlayMotionBinding;
+import calcite.wire.ConfigurationPackets.ClientInformation;
 import calcite.wire.ConnectionPackets;
 import calcite.wire.LoginConfigurationSession.Result;
 import calcite.wire.MinecraftProtocol;
 import calcite.wire.NbtCodec;
 import calcite.wire.PacketReader;
 import calcite.wire.PacketRegistry;
+import calcite.wire.PlayEntityMetadata;
 import calcite.wire.PlayHeldInputPackets;
+import calcite.wire.PlayPlayerListPacket;
 import calcite.wire.ProtocolException;
 import calcite.wire.RegistryReconfiguration;
 import calcite.world.ChunkPos;
@@ -37,7 +40,7 @@ public final class BoundedPlayTranscript {
         }
     }
     private static final int EGRESS_BYTE_LIMIT=32<<20, PACKET_LIMIT=16<<10, CHUNK_ACK=id("chunk_batch_received"), KEEP_ALIVE=id("keep_alive"), TELEPORT_ACK=id("accept_teleportation"),
-            CLIENT_COMMAND=id("client_command");
+            CLIENT_COMMAND=id("client_command"), CLIENT_INFORMATION=id("client_information");
     private static final MinecraftProtocol.State PLAY=MinecraftProtocol.State.PLAY;
     private static int id(String name){return PacketRegistry.id(MinecraftProtocol.State.PLAY,PacketRegistry.Direction.SERVERBOUND,name);}
 
@@ -68,6 +71,8 @@ public final class BoundedPlayTranscript {
         void accepted(Result authenticated,PlayMotionBinding.Reply reply);
     }
 
+    private record OptionsSetup(Result verified,PlayerPlacement.Join joined,PlayOptionsAudience audience,
+                                int serverView,int forcedView) {}
     public static final class Session implements AutoCloseable {
         private final PlayMotionBinding motion;
         private PlayerChunkView view;
@@ -85,6 +90,9 @@ public final class BoundedPlayTranscript {
         private PlaySavedRealmTransfer.Anchor realm;
         private int awaitingRealmAck=-1;
         private long realmAckBegan=Long.MIN_VALUE;
+        private OptionsSetup optionsSetup;
+        private PlayClientOptions options;
+        private PlayOptionsAudience.Member optionsMember;
 
         /** Actual admitted snapshot and matching motion controller, not packet defaults. */
         public Session(PlayMotionBinding motion,PlayerChunkView view,SavedChunkViewSource saved,
@@ -153,6 +161,35 @@ public final class BoundedPlayTranscript {
             if(orb!=null)orb.attach();
             this.inventory=inventory;this.held=held;this.digging=digging;this.orb=orb;
         }
+        /**
+         * The admitted owner may opt a clean single-realm session into Play options. The scoped
+         * proof is not valid for a fixed-distance graph or a replaceable registry/realm view.
+         */
+        public Session withClientOptions(Result verified,PlayerPlacement placement,PlayerPlacement.Join joined,
+                                         PlayOptionsAudience audience,int serverView,int forcedView){
+            boolean started=view.layout().isPresent(); // Also checks the coordinator bound to this view.
+            Objects.requireNonNull(verified);Objects.requireNonNull(placement);Objects.requireNonNull(joined);Objects.requireNonNull(audience);
+            if(started||optionsSetup!=null||realm!=null||distance!=null||respawn!=null||orb!=null||
+                    inventory!=null||held!=null||digging!=null)
+                throw new IllegalStateException("Play client options require a clean fixed-realm session");
+            if(!placement.committed(joined)||!joined.player().equals(verified.profile().id())||joined.entityId()<0||
+                    joined.position().x()!=initial.position().x()||joined.position().y()!=initial.position().y()||
+                    joined.position().z()!=initial.position().z())
+                throw new IllegalArgumentException("Play client options do not match the admitted placement");
+            if(serverView<2||serverView>PlayerChunkView.VANILLA_MAX_VIEW||
+                    (forcedView!=0&&(forcedView<2||forcedView>PlayerChunkView.VANILLA_MAX_VIEW))||
+                    radius!=PlayerChunkView.negotiatedRadius(verified.clientInformation().viewDistance(),serverView,forcedView))
+                throw new IllegalArgumentException("initial view does not match admitted Play client options");
+            optionsSetup=new OptionsSetup(verified,joined,audience,serverView,forcedView);
+            return this;
+        }
+
+        /** The placed player's current options, available only on this session's owner. */
+        public Optional<ClientInformation> clientOptions(){
+            view.layout();
+            return options==null?Optional.empty():Optional.of(options.information());
+        }
+
         private void reenter(PlayRegistryResume.View next,AuthoritativeMovement.Snapshot snapshot,SavedDistanceOwner.Member arrived){
             reenter(next,snapshot,arrived,false);
         }
@@ -169,7 +206,7 @@ public final class BoundedPlayTranscript {
             }
         }
         @Override public void close(){
-            try{if(orb!=null)orb.close();saved.close();}
+            try{if(optionsMember!=null)optionsMember.close();if(orb!=null)orb.close();saved.close();}
             finally{
                 try{if(distance!=null)distance.close();}
                 finally{if(anchorLive){respawn.target().drainAnchor();anchorLive=false;}}
@@ -381,6 +418,7 @@ public final class BoundedPlayTranscript {
                 e.liveness=new ConnectionKeepAlive(now);
                 // The pre-chunk tail already emitted the initial center field.
                 e.session.view.track(new PlayerChunkView.View(chunk(e.session.initial),e.session.radius),e.session.initial.profile().body().alive());
+                installClientOptions(e);
             }
             if(e.reloadRequested||e.reconfiguring){registryTick(e,now);return;}
             var s=e.session;
@@ -417,6 +455,13 @@ public final class BoundedPlayTranscript {
                         moveView(s,e.latest,outputs);
                         endKeepAlive(e,outputs);return;
                     }
+                }else if(id==CLIENT_INFORMATION&&s.options!=null){
+                    var immediately=s.options.accept(packet);
+                    if(immediately.isPresent()){
+                        var body=PlayPlayerListPacket.writeUpdate(immediately.orElseThrow());
+                        outputs.add(body);
+                        s.optionsMember.hat(body);
+                    }
                 }else if(id==CLIENT_COMMAND&&s.respawn!=null)respawn(e,packet,outputs);
                 else if(PlayMotionBinding.supports(id))apply(e,s.motion.receive(packet),outputs);
                 else if(id==PlayHeldInputPackets.INPUT&&s.motion.ownsOnFootInput())apply(e,s.motion.receiveOnFootInput(packet),outputs);
@@ -431,6 +476,10 @@ public final class BoundedPlayTranscript {
             if(s.inventory!=null)s.inventory.broadcast(outputs::add);
             if(e.eof&&e.inbound.isEmpty()){e.emit(outputs.bodies);finish(e,CloseReason.PEER_EOF);return;}
             moveView(s,end.snapshot(),outputs);
+            if(s.options!=null){
+                var dirty=s.options.takeDirtyMetadata();
+                if(dirty.isPresent())outputs.add(PlayEntityMetadata.write(dirty.orElseThrow()));
+            }
             var alive=e.liveness.tick(now);
             if(alive.kind()==ConnectionKeepAlive.Kind.TIMEOUT){endKeepAlive(e,outputs);return;}
             // The Play listener's liveness follows gameplay outputs and precedes the regional chunk barrier.
@@ -449,6 +498,22 @@ public final class BoundedPlayTranscript {
             finish(e,failed instanceof ProtocolException?CloseReason.REJECTED_PACKET:CloseReason.OWNER_FAILURE);
         }
     }
+    private static void installClientOptions(Exchange e)throws ProtocolException{
+        var setup=e.session.optionsSetup;
+        if(setup==null)return;
+        if(setup.verified()!=e.authenticated||e.reload!=null)
+            throw new ProtocolException("Play client options require this authenticated result and a stable view");
+        var options=e.authenticated.clientInformation();
+        UUID id=e.authenticated.profile().id();
+        e.session.options=new PlayClientOptions(options,setup.joined().entityId(),Optional.of(id),e.session.view,
+                setup.forcedView()>0?options.viewDistance():-1);
+        e.session.optionsMember=setup.audience().join(id,e::canTrack,body->{
+            // Reliable tab projection: if a remote lease is slow, retire it without failing the sender.
+            try{e.emit(List.of(body));}
+            catch(IOException saturated){e.stopInput(saturated);}
+        });
+    }
+
     private static void endKeepAlive(Exchange e,TickOutput preceding)throws IOException {
         var key=ConnectionKeepAlive.TIMEOUT_TRANSLATION;
         var reason=new NbtCodec.CompoundTag(Map.of("translate",new NbtCodec.StringTag(key)));
@@ -548,8 +613,11 @@ public final class BoundedPlayTranscript {
     private static ChunkPos chunk(AuthoritativeMovement.Snapshot pos){return ChunkPos.containing(pos.position().x(),pos.position().z());}
     private static void moveView(Session s,AuthoritativeMovement.Snapshot snapshot,TickOutput outputs)throws IOException{
         if(s.awaitingRealmAck>=0)return;
-        for(var packet:s.view.track(new PlayerChunkView.View(chunk(snapshot),s.radius),snapshot.profile().body().alive()).packets())
-            outputs.add(packet);
+        var policy=s.optionsSetup;
+        var next=s.options==null
+                ?s.view.track(new PlayerChunkView.View(chunk(snapshot),s.radius),snapshot.profile().body().alive())
+                :s.options.trackAtTick(chunk(snapshot),snapshot.profile().body().alive(),policy.serverView(),policy.forcedView()).tracking();
+        for(var packet:next.packets())outputs.add(packet);
     }
     private void finish(Exchange e, CloseReason reason){
         if(e.finished||e.closing)return;

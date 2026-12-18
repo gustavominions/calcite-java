@@ -284,6 +284,20 @@ final class FeatureRegion {
         setBlockEntity(p,"minecraft:mob_spawner",fields);
     }
 
+    void bees(Pos p,int[] occupantTicks) {
+        var bees=new ArrayList<Tag>();
+        for(int ticks:occupantTicks) {
+            var bee=new HashMap<String,Tag>();
+            bee.put("entity_data",new CompoundTag(Map.of("id",new StringTag("minecraft:bee"))));
+            bee.put("ticks_in_hive",new IntTag(ticks));
+            bee.put("min_ticks_in_hive",new IntTag(600));
+            bees.add(new CompoundTag(bee));
+        }
+        var fields=new HashMap<String,Tag>();
+        fields.put("bees",new ListTag(10,bees));
+        setBlockEntity(p,"minecraft:beehive",fields);
+    }
+
     void addEntity(Pos p,Tag nbt) {
         var chunk=resolve(p.x,p.z);
         if(chunk!=null) chunk.entities.add(nbt);
@@ -299,6 +313,8 @@ final class FeatureRegion {
         var c=chunk(at.x,at.z);
         if(c!=null) (fluid?c.fluidsScheduled:c.blocksScheduled).putIfAbsent(new TickKey(kind,at),new Tick(kind,at,priority));
     }
+
+    List<Poi> poiChanges() { return List.copyOf(poi); }
 
     void emit(DataOutputStream out) throws IOException {
         for(var c:chunks) c.emit(out);

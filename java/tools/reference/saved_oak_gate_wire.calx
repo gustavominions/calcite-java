@@ -1,0 +1,134 @@
+// Exact pinned gate branch and sound body with inert owner callbacks.
+module rig.saved_oak_gate_wire
+
+import protocol.play.{ClientboundBlockChangedAck, ClientboundBlockUpdate, ServerboundUseItemOn}
+import protocol.state.{State}
+import protocol.wire.{Packet, Wire, Writer, write_packet}
+import random.legacy.{LegacyRandom}
+import rig.registries.{load_vanilla}
+import std.bytes.{hex}
+import world.chunk.{BlockStates}
+import world.placing.{from_y_rot}
+import world.pos.{BlockPos}
+import worldgen.facts.{Facts, NORTH, direction_name, opposite}
+import worldgen.interval.{Thrown}
+import worldgen.survive.{facing_of}
+import world.level_writer.{UPDATE_LIMIT}
+
+struct GateUser { y_rot: f32, player: i32 }
+enum Used { Done }
+struct Capture {
+    state: u32
+    random: LegacyRandom
+    flags: i32 = 0
+    sound: String = String()
+    event: String = String()
+    volume: f32 = 0.0f32
+    pitch: f32 = 0.0f32
+    audience: i32 = -1
+}
+impl Capture {
+    fn set_block_limited(mut self, x: i32,y: i32,z: i32,state: u32,flags: i32,limit: i32) -> bool {
+        assert((x,y,z) == (-4,64,-4) and limit == UPDATE_LIMIT,"inert original owner location and flags limit")
+        self.state = state
+        self.flags = flags
+        return true
+    }
+    fn next_float(mut self) -> f32 { return self.random.next_float() }
+    fn play_sound_from(mut self, actor: i32,x: i32,y: i32,z: i32,name: own String,volume: f32,pitch: f32) {
+        assert((x,y,z) == (-4,64,-4) and self.flags == 10,"original sound follows committed gate update")
+        self.audience = actor
+        self.sound = name
+        self.volume = volume
+        self.pitch = pitch
+    }
+}
+
+fn post_used(f: Facts, level: mut Capture, event: str,x: i32,y: i32,z: i32,u: GateUser,state: u32?) ! Thrown {
+    _ = f
+    assert((x,y,z) == (-4,64,-4) and state == none and u.player == 91 and level.audience == 91,
+        "original event callback after observer sound, with actual actor")
+    level.event = "minecraft:{event}"
+}
+
+// BEGIN EXACT PINNED GATE BRANCH
+fn original_use(f: Facts, level: mut Capture, state: u32,x: i32,y: i32,z: i32,u: GateUser) -> Used ! Thrown {
+    let block = f.block(state)
+        // Shut if it's open; else opened away from the player, turned to face the way they do
+        // where it faced them; set with flags 10.
+        var swung = try f.with_bool(state, "open", not f.get_bool(state, "open"))
+        if not f.get_bool(state, "open") {
+            let looking = from_y_rot(f64(u.y_rot))
+            if try facing_of(f, state) == opposite(looking) {
+                swung = try f.with_name(swung, "facing", direction_name(looking))
+            }
+        }
+        _ = level.set_block_limited(x, y, z, swung, 10, UPDATE_LIMIT)
+        swing_sound(f, mut level, block, x, y, z, f.get_bool(swung, "open"), u)
+        try post_used(f, mut level, if f.get_bool(swung, "open") { "block_open" } else { "block_close" }, x, y, z, u, none)
+        return Used.Done
+}
+// END EXACT PINNED GATE BRANCH
+
+// BEGIN EXACT PINNED SWING SOUND BODY
+fn swing_sound(f: Facts, level: mut Capture, block: u32,x: i32,y: i32,z: i32,open: bool,u: GateUser) {
+    let pitch = level.next_float() * 0.1f32 + 0.9f32
+    if let sound = f.toggle_sound(block, open) {
+        level.play_sound_from(u.player, x, y, z, sound, 1.0f32, pitch)
+    }
+}
+// END EXACT PINNED SWING SOUND BODY
+
+fn emit<T:Wire+Packet>(label: String, p: T) {
+    var bytes = Writer.new()
+    write_packet(p, State.Play, mut bytes)
+    if let why = bytes.problem() { panic(why) }
+    println("{label}\t{hex(bytes.into_bytes())}")
+}
+
+fn use(seq: i32, p: BlockPos, hand: i32) {
+    emit("use-{seq}",ServerboundUseItemOn { hand: hand,pos: p,direction: NORTH,cursor_x: 0.5,cursor_y: 0.5,
+        cursor_z: 0.0,inside: false,border: false,sequence: seq })
+}
+
+fn ack(seq: i32) { emit("ack-{seq}",ClientboundBlockChangedAck { sequence: seq }) }
+
+pub fn main() {
+    let data = load_vanilla()!
+    let r = data.registries
+    let blocks = r.builtin[r.find_builtin(String("block"))!].copy()
+    let fluids = r.builtin[r.find_builtin(String("fluid"))!].copy()
+    let facts = Facts.new(blocks,fluids,BlockStates.new([1],[1],1))!
+    let target = BlockPos { x: -4,y: 64,z: -4 }
+    let neighbor = BlockPos { x: -4,y: 64,z: -5 }
+    let powered = BlockPos { x: -7,y: 64,z: -4 }
+    let crowded = BlockPos { x: -4,y: 64,z: -8 }
+    let gate = facts.default_state(facts.named_block(String("oak_fence_gate"))!)
+    let base = facts.with_name(gate,String("facing"),String("north"))!
+    var owner = Capture { state: base,random: LegacyRandom.new(79) }
+    emit(String("initial"),ClientboundBlockUpdate { pos: target,state: i32.wrap(base) })
+    emit(String("neighbor"),ClientboundBlockUpdate { pos: neighbor,state: 0 })
+    for i in 0..3 {
+        let seq = i + 70
+        use(seq,target,0)
+        let yaw: f32 = if i == 0 { 0.0 } else if i == 1 { 180.0 } else { 90.0 }
+        let before = owner.state
+        _ = original_use(facts,mut owner,before,target.x,target.y,target.z,GateUser { y_rot: yaw,player: 91 })!
+        emit("edit-{seq}",ClientboundBlockUpdate { pos: target,state: i32.wrap(owner.state) })
+        ack(seq)
+        var bytes = Writer.new()
+        bytes.f32(owner.volume)
+        bytes.f32(owner.pitch)
+        bytes.i32(owner.audience)
+        println("feedback-{seq}\t{hex(bytes.into_bytes())}")
+        println("sound-{seq}\tminecraft:{owner.sound}")
+        println("event-{seq}\t{owner.event}")
+    }
+    emit(String("powered"),ClientboundBlockUpdate { pos: powered,state: i32.wrap(facts.with_bool(base,"powered",true)!) })
+    emit(String("crowded"),ClientboundBlockUpdate { pos: crowded,state: i32.wrap(base) })
+    use(73,target,1)
+    use(74,powered,0)
+    use(75,crowded,0)
+    use(76,target,0)
+    for seq in 73..77 { ack(seq) }
+}

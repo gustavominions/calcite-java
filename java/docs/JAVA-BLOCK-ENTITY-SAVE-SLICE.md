@@ -4,13 +4,19 @@ The library projects supported saved block-entity values through matching
 load/save field codecs and optionally reports the original ordered load
 problems. It does not instantiate a live block entity, open an interface,
 evaluate a lock, roll loot, execute commands or text events, change a block,
-or accept a live packet. It is **not the complete `block_entity` oracle**.
+or accept a live packet. The opt-in `block_entity` v2 oracle reproduces all
+348 sealed 26.4.1 cases byte-for-byte against pinned Calcite and recorded
+Mojang hashes. The same 348 also match a freshly executed original Mojang
+harness. This covers the sealed save-projection suite, not all conceivable
+saved NBT and not live server compatibility. Shapes outside the implemented
+field boundaries explicitly remain unsupported.
 
-There are 257 sealed cases of 348 across 38 supported type groups. The Java
-results match the pinned Calcite executable and recorded Mojang hashes, as
-well as a freshly executed original Mojang harness, in all 257. No other
-sealed cases are credited by this detached library. This does not claim
-arbitrary unsealed input coverage or production server compatibility.
+Enable the isolated framed probe with
+`--experimental-block-entity --vanilla-bundle PATH`. The probe is off even
+if a bundle is supplied without the explicit flag. The experimental flag
+requires a local 26.4.1 bundle; the bytes must match the pinned checksums.
+Named banner patterns and jukebox play durations use the authenticated
+registry names and data, not proprietary resources shipped in the port.
 
 ## Boundary
 
@@ -22,7 +28,12 @@ arbitrary unsealed input coverage or production server compatibility.
   local registry names when supplied. Inline banner records and unmodeled
   profile properties remain unsupported.
 - Typed saves: beehive occupants, moving piston block state and beacon
-  effects. The port does not execute bee, piston or beacon behavior.
+  effects; sculk listeners, candidate vibration, charge cursor data, and
+  test-instance data and error markers. Saves do not execute these systems.
+- Media and state: book data and clamped lectern page; jukebox record item and
+  valid elapsed-song marker; empty copper statue save; mob and trial spawner
+  saved controls and pending data, and vault config, shared and server state.
+  No song playback, mob spawn, world edits, rewards or game tests occur.
 - Containers and related saves: chest, trapped chest, barrel, hopper, shulker,
   dispenser, dropper, crafter, furnace, blast furnace, smoker, campfire, brewing
   stand, shelf, chiseled bookshelf, brushable block and decorated pot.
@@ -37,7 +48,8 @@ arbitrary unsealed input coverage or production server compatibility.
 Raw tick/timer getters and typed item codecs deliberately use different numeric
 conversions. A stack strips effective default component changes; a nested
 template preserves them. Default component presence and rarity come from
-pinned MIT upstream source, not sampled fixture results. Regenerate with:
+pinned MIT upstream source, not sampled fixture results. The same export
+includes the built-in default association of a record item with its song. Regenerate with:
 
 ```sh
 python3 tools/generate-saved-item-defaults.py \

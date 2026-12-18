@@ -343,6 +343,8 @@ def main():
     parser.add_argument("--java", default=str(Path(home) / "bin" / "java") if home else "java")
     parser.add_argument("--probe", action="append", help="A probe to run; remaining cases still appear as not selected")
     parser.add_argument("--experimental-command-parse", action="store_true", help="Explicit incomplete syntax-only command grammar")
+    parser.add_argument("--experimental-block-entity", action="store_true",
+                        help="Opt in to the detached block_entity save oracle; requires --vanilla-bundle")
     parser.add_argument("--items-stock-slice", action="store_true", help="Opt in to measuring the incomplete items probe")
     parser.add_argument("--registry-snapshot", type=Path, help="Explicit authenticated local production 26.4.1 registry export")
     parser.add_argument("--vanilla-bundle", type=Path, help="Explicit checksum-verified 26.4.1 bundle for environment assets")
@@ -363,6 +365,7 @@ def main():
     try:
         require(a.cases_per_session is None or 1 <= a.cases_per_session <= 10000,
                 "cases per session must be between 1 and 10000")
+        require(not a.experimental_block_entity or a.vanilla_bundle, "block_entity requires --vanilla-bundle")
         require(not a.carver_assets or a.surface_assets, "carver assets require a local surface export")
         require(not a.structure_assets or (a.surface_assets and a.vanilla_bundle),
                 "structure assets require both a local surface export and the verified official bundle")
@@ -386,6 +389,8 @@ def main():
                 java_command.extend(("--registry-snapshot", str(a.registry_snapshot.resolve())))
             if a.experimental_command_parse:
                 java_command.append("--experimental-command-parse")
+            if a.experimental_block_entity:
+                java_command.append("--experimental-block-entity")
             if a.items_stock_slice:
                 java_command.append("--items-stock-slice")
             if a.vanilla_bundle is not None:
@@ -431,6 +436,7 @@ def main():
             "selected_native_probes": sorted(selected_native), "platform": platform.platform(),
             "explicit_stock_items_slice": a.items_stock_slice,
             "experimental_command_parse": a.experimental_command_parse,
+            "experimental_block_entity": a.experimental_block_entity,
             "explicit_local_registry_snapshot": a.registry_snapshot is not None,
             "explicit_local_vanilla_bundle": a.vanilla_bundle is not None,
             "explicit_local_surface_assets": a.surface_assets is not None,

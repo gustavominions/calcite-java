@@ -29,14 +29,21 @@ published legacy inputs that all return no chunk; the
 [corrected supplemental corpus](JAVA-CHUNK-NBT-ORACLE.md) is verified
 separately.
 
-Two experimental **off-by-default** flags enable detached probes.
-The [command syntax parser](JAVA-COMMAND-PARSE.md) matches all 74,813 sealed cases with its registry and bundle inputs; it does not execute any commands. The [stock item projection](JAVA-STOCK-ITEMS-ORACLE.md)
-matches 324 of 1,155 cases and does not enable new live inventory actions.
-With both experimental flags and all five local inputs, the aggregate is
-**80,208 / 85,976 (93.29%)** against original Calcite and 80,204 against
+Three experimental **off-by-default** flags enable detached probes.
+The [command syntax parser](JAVA-COMMAND-PARSE.md) matches all 74,813 sealed cases
+with its registry and bundle inputs; it does not execute commands. The
+[stock item projection](JAVA-STOCK-ITEMS-ORACLE.md) matches 324 of 1,155 cases
+and does not enable new live inventory actions. The [block entity save
+probe](JAVA-BLOCK-ENTITY-SAVE-SLICE.md) matches all 348 sealed cases with the
+official bundle supplied separately; it does not enable block entity ticking,
+placement, packet dispatch, or actions from saved fields.
+
+With all three experimental flags and all five local inputs, the aggregate is
+**80,556 / 85,976 (93.70%)** against original Calcite and 80,552 against
 published Vanilla. The aggregate combines verified disjoint probe scopes.
-5,387 cases remain
-unimplemented and 381 Windows cases remain unverified. The selected command parser slice passes both reference gates with its assets. The full gates and the selected item slice remain incomplete.
+5,039 cases remain unimplemented and 381 Windows cases remain unverified.
+The selected command parser and block entity slices pass both reference
+gates with their assets. The full gates and the selected item slice remain incomplete.
 The corpus heavily weights the syntax parser. These cases do not represent a
 known fraction of server functionality or engineering effort.
 

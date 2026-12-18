@@ -30,13 +30,14 @@ final class EnvironmentAssets {
     private static final String DATA = "data/minecraft/";
     private static final Set<String> COMMAND_REGISTRIES = Set.of("worldgen/feature","worldgen/structure",
             "worldgen/template_pool","world_clock","timeline","damage_type","enchantment","dialog",
-             "worldgen/biome","trim_pattern","trim_material","jukebox_song","test_instance","test_environment",
+             "worldgen/biome","trim_pattern","trim_material","jukebox_song","test_instance","test_environment","trial_spawner",
             "cat_variant","cat_sound_variant","wolf_variant","wolf_sound_variant","pig_variant","pig_sound_variant",
             "cow_variant","cow_sound_variant","chicken_variant","chicken_sound_variant","frog_variant",
             "zombie_nautilus_variant","painting_variant","banner_pattern","block_transformer","instrument","decorated_pot_pattern");
 
     record Dimension(Map<?,?> attributes, List<Map<?,?>> timelines) {}
 
+    private final Map<String,Map<?,?>> songs = new HashMap<>();
     private final Map<String,Map<?,?>> dimensions = new HashMap<>();
     private final Map<String,Map<?,?>> timelines = new HashMap<>();
     private final Map<String,Map<?,?>> tags = new HashMap<>();
@@ -68,6 +69,7 @@ final class EnvironmentAssets {
                 if (name.startsWith("world_clock/")) result.clocks.add("minecraft:" + name.substring("world_clock/".length()));
                 else if (name.startsWith("timeline/")) result.read(result.timelines,name,"timeline/",zip);
                 else if (name.startsWith("tags/timeline/")) result.read(result.tags,name,"tags/timeline/",zip);
+                else if (name.startsWith("jukebox_song/")) result.read(result.songs,name,"jukebox_song/",zip);
                 else if (name.startsWith("dimension_type/")) result.read(result.dimensions,name,"dimension_type/",zip);
             }
         }
@@ -79,12 +81,28 @@ final class EnvironmentAssets {
 
     private void addCommandName(String entry) {
         int at=entry.indexOf('/');
+        if(entry.startsWith("tags/item/")) {
+            commandNames.computeIfAbsent("minecraft:item_tag",key -> new HashSet<>())
+                    .add("minecraft:"+entry.substring("tags/item/".length()));
+            return;
+        }
         if (entry.startsWith("worldgen/")) at=entry.indexOf('/',at+1);
         if (at<0) return;
         String registry=entry.substring(0,at);
         if (COMMAND_REGISTRIES.contains(registry))
             commandNames.computeIfAbsent("minecraft:"+registry,key -> new HashSet<>())
                     .add("minecraft:"+entry.substring(at+1));
+    }
+
+    Integer songTicks(String song) {
+        Map<?,?> fields=songs.get(song);
+        if(fields==null) return null;
+        if(!(fields.get("length_in_seconds") instanceof JsonReader.NumberToken duration))
+            throw new IllegalStateException("Missing verified jukebox duration: "+song);
+        float seconds=Float.parseFloat(duration.text());
+        if(!Float.isFinite(seconds) || seconds<=0 || seconds>86_400)
+            throw new IllegalStateException("Invalid verified jukebox duration: "+song);
+        return (int)Math.ceil(seconds*20.0f);
     }
 
     Set<String> entryNames(String registry) { return commandNames.get(registry); }

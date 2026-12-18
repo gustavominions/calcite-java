@@ -1,0 +1,189 @@
+// Pinned ABI dispatch + Scheduler with an inert HostV1 and known byte-array fixture.
+module owned_task_rehearsal_reference
+import java.uuid.{Uuid}
+import plugin.abi_v1.{AbiHandle, CALL_KIND_TASK, CtxToken, HANDLE_PLAYER, HANDLE_TASK, HostV1, Invocation, Memory, SCOPE_REGION, dispatch}
+import plugin.services.{Follows, Scheduler, TaskBatch}
+import std.bytes.{hex, u64_le}
+
+const OLD: u64 = 0x0100000100000042
+const NEW: u64 = 0x0100000200000042
+const FIRST_ID: u64 = 4294967305
+const OLD_LATE_ID: u64 = 4294967318
+const FRESH_ID: u64 = 8589934614
+
+struct Buffer { bytes: List<u8> }
+impl Memory for Buffer {
+    fn fits(self, ptr: u64, len: u64) -> bool {
+        let size = u64(self.bytes.len())
+        return len == 0 or (ptr <= size and len <= size - ptr)
+    }
+    fn read(self, ptr: u64, len: u64) -> List<u8>? {
+        if len == 0 { return some([]) }
+        if not self.fits(ptr, len) { return none }
+        return some(self.bytes[usize.wrap(ptr)..usize.wrap(ptr + len)])
+    }
+    fn write(mut self, ptr: u64, data: List<u8>) -> bool {
+        if not self.fits(ptr, u64(data.len())) { return false }
+        for i in 0..data.len() { self.bytes[usize.wrap(ptr) + i] = data[i] }
+        return true
+    }
+}
+
+struct Lane {
+    scheduler: Scheduler
+    batch: TaskBatch? = none
+    player: Uuid
+    handle: u64
+    region: u32
+    tick: i64
+}
+
+struct Host {
+    at: u64
+    ctx: CtxToken
+    input: List<u8> = []
+    scheduling: bool = false
+}
+
+// Same borrowed-box pattern as the original host, only over this local synthetic Lane.
+unsafe fn state_at(addr: u64) -> Box<Lane> {
+    let cell: [u64; 1] = [addr]
+    return unsafe { cell.as_ptr().cast<*Lane>().read().to_box() }
+}
+
+fn stage(s: mut Lane, owner: u32, key: u64, delay: u32, period: u32, callback: u32, captures: List<u8>) -> (i32, u64) {
+    if owner != 1 { return (-4, 0) }
+    if not (AbiHandle { raw: key }).is(HANDLE_PLAYER) { return (-2, 0) }
+    if key != s.handle { return (-3, 0) }
+    if captures.len() > 65536 { return (-1, 0) }
+    var batch = s.batch.take() ?? TaskBatch {}
+    let result = s.scheduler.stage(mut batch, "task-fixture", Follows.Player(s.player), s.tick,
+        delay, period, callback, captures, some(s.region))
+    s.batch = some(batch)
+    return result
+}
+
+impl HostV1 for Host {
+    fn invocation(self, ctx: CtxToken) -> Invocation? {
+        return if ctx.raw == self.ctx.raw { some(Invocation { token: self.ctx, granted: 0, features: 1 }) } else { none }
+    }
+    fn keep_result(mut self, ctx: CtxToken, data: List<u8>) {}
+    fn take_kept(mut self, ctx: CtxToken) -> List<u8>? { return none }
+    fn invocation_input(mut self, ctx: CtxToken, out: mut List<u8>) -> i32 {
+        out.extend(self.input)
+        return 0
+    }
+    fn task_schedule(mut self, ctx: CtxToken, owner: u32, key: u64, delay: u32, period: u32, callback: u32, captures: List<u8>, out: mut AbiHandle) -> i32 {
+        if not self.scheduling { return -4 }
+        var state = unsafe { state_at(self.at) }
+        let (status, id) = stage(mut state.value, owner, key, delay, period, callback, captures)
+        unsafe { _ = state.into_ptr() }
+        if status == 0 { out = AbiHandle.make(HANDLE_TASK, u32.wrap(id), u32.wrap(id >> 32) + 1) }
+        return status
+    }
+}
+
+fn assertion(value: bool, label: String) {
+    if not value { panic("fixture mismatch: {label}") }
+}
+
+fn expect_status(label: String, got: i32, need: i32) {
+    if got != need { panic("unexpected ABI status: {label} got={got}") }
+    println("{label} status={got}")
+}
+
+fn lend(s: mut Lane, addr: u64, serial: u32, label: String, delay: u32, callback: u32,
+        bytes: List<u8>, raw_id: u64, success: bool, probe: bool) {
+    let ctx = CtxToken.make(SCOPE_REGION, false, serial, 1)
+    var h: dyn HostV1 = Host { at: addr, ctx: ctx, scheduling: true }
+    var m: dyn Memory = Buffer { bytes: [90u8; 64] }
+    _ = m.write(2, bytes)
+    let n = u64(bytes.len())
+    if probe {
+        expect_status("invalid-owner", dispatch(mut h, mut m, 90, ctx, [5,s.handle,0,0,0,2,n,16]), -1)
+        expect_status("unsupported-global-owner", dispatch(mut h, mut m, 90, ctx, [0,0,0,0,0,2,n,16]), -4)
+        expect_status("wrong-kind", dispatch(mut h, mut m, 90, ctx, [1,0,0,0,0,2,n,16]), -2)
+        expect_status("stale-owner", dispatch(mut h, mut m, 90, ctx, [1,if s.handle == OLD { NEW } else { OLD },0,0,0,2,n,16]), -3)
+        expect_status("bad-output", dispatch(mut h, mut m, 90, ctx, [1,s.handle,0,0,0,2,n,60]), -1)
+        expect_status("bad-captures", dispatch(mut h, mut m, 90, ctx, [1,s.handle,0,0,0,63,3,16]), -1)
+        assertion(m.read(16,8)! == [90u8; 8], "refused writeback")
+    }
+    let got = dispatch(mut h, mut m, 90, ctx, [1,s.handle,u64(delay),0,u64(callback),2,n,16])
+    let bits = u64_le(m.read(16,8)!,0)
+    assertion(got == 0 and bits == AbiHandle.make(HANDLE_TASK,u32.wrap(raw_id),u32.wrap(raw_id >> 32) + 1).raw, label)
+    println("{label} staged={got} handle={bits} committed={if success { 1 } else { 0 }}")
+    let batch = s.batch.take()!
+    if success { s.scheduler.accept(batch,"task-fixture",some(s.region),some(s.handle)) }
+}
+
+fn owner_facts(s: Lane, configuring: bool) -> Map<Uuid, u64> {
+    var waiting = Map<Uuid, u64>()
+    if configuring { waiting.insert(s.player,s.handle) }
+    return waiting
+}
+
+fn ready(s: mut Lane, label: String, tick: i64, configuring: bool, want: String) {
+    let waiting = owner_facts(s, configuring)
+    var ids: List<String> = []
+    for (id, global) in s.scheduler.ready_for_play(tick, waiting) {
+        if global { panic("global row out of regional fixture") }
+        ids.push("{id}")
+    }
+    let values = if ids.is_empty() { String("-") } else { ids.join(",") }
+    assertion(values == want,label)
+    println("{label} ready={values}")
+}
+
+fn barrier(s: mut Lane, label: String) {
+    let rejected = s.scheduler.barrier()
+    assertion(rejected.is_empty(), label)
+    println("{label} rejected={rejected.len()}")
+}
+
+fn consume(s: mut Lane, addr: u64, serial: u32, label: String, tick: i64, id: u64, callback: u32, bytes: List<u8>) {
+    let firing = s.scheduler.take_for_play(tick,id,Map<Uuid,u64>())!
+    assertion(firing.follows == Follows.Player(s.player) and firing.callback == callback,label)
+    let ctx = CtxToken.make(SCOPE_REGION,false,serial,1)
+    var h: dyn HostV1 = Host { at: addr, ctx: ctx, input: firing.captures.copy() }
+    var m: dyn Memory = Buffer { bytes: [90u8; 64] }
+    let read = dispatch(mut h,mut m,6,ctx,[8,16])
+    assertion(read == i32.wrap(u64(bytes.len())) and m.read(8,u64(bytes.len()))! == bytes,label)
+    let raw = hex(m.read(8,u64(bytes.len()))!)
+    println("{label} kind={CALL_KIND_TASK} target={firing.callback} region={s.region} session={s.handle} input={raw} status={read}")
+}
+
+pub fn main() {
+    var state = Box(Lane { scheduler: Scheduler.new(4), player: Uuid.new(0,1), handle: OLD, region: 9, tick: 100 })
+    let address = unsafe {
+        let p = state.into_ptr()
+        let addr = u64(p.addr())
+        state = p.to_box()
+        addr
+    }
+    lend(mut state.value,address,1,"first",0,u32.MAX,[0,255,66],FIRST_ID,true,true)
+    lend(mut state.value,address,2,"rollback",0,23,[5],8589934601,false,false)
+    ready(mut state.value,"before-barrier",101,false,"-")
+    barrier(mut state.value,"first-barrier")
+    ready(mut state.value,"early",100,false,"-")
+    ready(mut state.value,"configuring",101,true,"-")
+    ready(mut state.value,"first-play",101,false,"4294967305")
+    // The chosen synthetic owner moves regions but keeps exactly the same handle.
+    state.value.region = 22
+    consume(mut state.value,address,3,"moved",101,FIRST_ID,u32.MAX,[0,255,66])
+    ready(mut state.value,"once",101,false,"-")
+
+    state.value.tick = 102
+    lend(mut state.value,address,4,"old-late",1,24,[8],OLD_LATE_ID,true,false)
+    barrier(mut state.value,"old-barrier")
+    // Source-derived Loader session replacement: the same UUID, a genuinely different handle.
+    state.value.scheduler.drop_owner(Follows.Player(state.value.player))
+    state.value.handle = NEW
+    ready(mut state.value,"after-reconnect",103,false,"-")
+    state.value.tick = 104
+    lend(mut state.value,address,5,"fresh",0,25,[9,0],FRESH_ID,true,false)
+    barrier(mut state.value,"fresh-barrier")
+    // Old-handle finish_quit cannot invalidate the replacement's tasks.
+    if state.value.handle == OLD { state.value.scheduler.drop_owner(Follows.Player(state.value.player)) }
+    ready(mut state.value,"late-old-quit",105,false,"8589934614")
+    consume(mut state.value,address,6,"new-session",105,FRESH_ID,25,[9,0])
+}

@@ -84,6 +84,8 @@ final class PlacedBlockFeature {
             case "minecraft:spring_feature" -> spring(m);
             case "minecraft:freeze_top_layer" -> (w,r,p)->freezeTop(w,p);
             case "minecraft:underwater_magma" -> OverworldDecoration.Magma.read(m)::place;
+            case "minecraft:fallen_tree" -> new FallenTreeDecoration(m,providers,facts)::place;
+            case "minecraft:tree" -> new TreeDecoration(m,providers,predicates,facts)::place;
             case "minecraft:monster_room" -> DungeonDecoration::place;
             case "minecraft:geode" -> new GeodeDecoration(m,providers,facts)::place;
             case "minecraft:lake" -> OverworldDecoration.Lake.read(m,providers,predicates)::place;

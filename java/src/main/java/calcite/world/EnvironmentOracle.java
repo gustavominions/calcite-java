@@ -21,6 +21,8 @@ public final class EnvironmentOracle {
     /** Registry names read from the same checksum-verified local bundle as environment assets. */
     public java.util.Set<String> entryNames(String registry) { return assets.entryNames(registry); }
 
+    public Integer songTicks(String song) { return assets.songTicks(song); }
+
     public byte[] run(Map<String,Object> input,List<byte[]> blobs) {
         if (!(input.get("weather") instanceof Boolean weather)) throw new IllegalArgumentException("`weather` must be a boolean");
         if (!(input.get("read") instanceof List<?> read) || read.size()>4096)

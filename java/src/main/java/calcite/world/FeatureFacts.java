@@ -20,8 +20,8 @@ import java.util.zip.GZIPInputStream;
 
 /** Versioned local static predicates and registry holder tags for detached features. */
 final class FeatureFacts {
-    private static final String FILE_SHA="ce9cac41fe76031ac78bb26ca6ecebd77b74381f61b44289b9eed3ddd62a340c";
-    private static final String PAYLOAD_SHA="78bf4211771f7a0a32cd42afc1d13d124f4b3d780782a6e9d560845dcd84a7df";
+    private static final String FILE_SHA="7a35cb49b25da20239b9e54be7543bdf9cd90c3071ed205f8654cc082690bfe4";
+    private static final String PAYLOAD_SHA="53a645d5c8147f9e74b8c0c705148348831f7354616b36d190211a4f69a83da5";
     private static final int LIMIT=1024*1024,STATE_COUNT=37840;
     private static final VanillaWorldRegistries REGISTRY=VanillaWorldRegistries.v26_4_1();
     private final int[] flags=new int[STATE_COUNT];
@@ -61,6 +61,7 @@ final class FeatureFacts {
     }
     boolean precipitates(String biome) { return Boolean.TRUE.equals(SurfaceAssets.map(tags.get("precipitation")).get(biome)); }
     boolean liquid(int state) { return (flags[state]&16)!=0; }
+    String shape(int state) { return SurfaceAssets.text(ClimateRouter.list(tags.get("shape_classes")).get(blockId(state))); }
     String survive(int state) { return SurfaceAssets.text(ClimateRouter.list(tags.get("survive_classes")).get(blockId(state))); }
     String mayPlaceOn(int state) { return SurfaceAssets.text(ClimateRouter.list(tags.get("place_on_classes")).get(blockId(state))); }
     boolean solidRender(int state) { return (entity[state]&128)!=0; }

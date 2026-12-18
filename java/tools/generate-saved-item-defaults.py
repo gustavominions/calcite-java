@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Derive saved component presence and rarity from pinned MIT Calcite item_defaults.calx."""
+"""Derive saved component presence, rarity and jukebox songs from pinned MIT Calcite item_defaults.calx."""
 import argparse
 import json
 import re
@@ -21,7 +21,7 @@ def generate(source, output):
     if len(patches) != 1686:
         raise ValueError('Wrong 26.4.1 item count')
     lines = ['# Saved component presence; upstream Calcite MIT, pinned 26.4.1; item-ID order.',
-             '# P<TAB>profile id<TAB>rarity or -<TAB>sorted component paths present',
+             '# P<TAB>profile id<TAB>rarity or -<TAB>jukebox song or -<TAB>sorted component paths present',
              '# I<TAB>ordered profile ids, one per stock item id']
     profiles = {}
     indices = []
@@ -36,7 +36,7 @@ def generate(source, output):
         active.update({'minecraft:item_model': True, 'minecraft:item_name': True})
         if any(not name.startswith('minecraft:') for name in active):
             raise ValueError('Unexpected non-stock component')
-        key = (active.get('minecraft:rarity', '-'), ','.join(sorted(name[10:] for name in active)))
+        key = (active.get('minecraft:rarity', '-'), active.get('minecraft:jukebox_playable', '-'), ','.join(sorted(name[10:] for name in active)))
         if key not in profiles:
             profiles[key] = len(profiles)
             lines.append('\t'.join(('P', str(profiles[key]), *key)))

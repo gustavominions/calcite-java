@@ -69,7 +69,7 @@ def main():
     raw_names = fact.split("pub fn class_names()", 1)[1].split("\n}", 1)[0]
     names = [json.loads(q) for q in re.findall(r'"[^"]+"', raw_names)]
     tables = {}
-    for field in ("survive_classes", "place_on_classes"):
+    for field in ("survive_classes", "place_on_classes", "shape_classes"):
         source_table = fact.split(f"pub fn {field}()",1)[1].split("\n}",1)[0]
         tables[field] = [names[i] if i<len(names) else "" for i in array(source_table, "classes")]
     tags = dict(tables)

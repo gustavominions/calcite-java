@@ -128,6 +128,11 @@ final class FeaturePredicates {
         if("BlockBehaviour".equals(behavior)) return true;
         return switch(behavior) {
             case "VegetationBlock" -> plantSoil(w,pos,state);
+            case "DoublePlantBlock" -> {
+                int below=w.state(pos.move(0,-1,0));
+                if(FeatureFacts.property(state,"half","upper")!=state) yield plantSoil(w,pos,state);
+                yield FeatureFacts.blockId(below)==FeatureFacts.blockId(state)&&FeatureFacts.property(below,"half","lower")==below;
+            }
             case "CandleBlock" -> facts.sturdyCenter(w.state(pos.move(0,-1,0)),1);
             case "CactusBlock" -> {
                 for(var side:HORIZONTAL) {
@@ -151,6 +156,18 @@ final class FeaturePredicates {
                 yield supports;
             }
             case "MushroomBlock" -> facts.sturdyCenter(w.state(pos.move(0,-1,0)),1);
+            case "SugarCaneBlock" -> {
+                var below=pos.move(0,-1,0);
+                int support=w.state(below);
+                if(FeatureFacts.blockId(state)==FeatureFacts.blockId(support)) yield true;
+                if(!member(support,"minecraft:supports_sugar_cane")) yield false;
+                boolean wet=false;
+                for(var side:HORIZONTAL) {
+                    int neighbor=w.state(below.move(side[0],0,side[2]));
+                    if(facts.fluid(neighbor)==1||member(neighbor,"minecraft:supports_sugar_cane_adjacently")) { wet=true; break; }
+                }
+                yield wet;
+            }
             default -> throw new UnsupportedOperationException("feature block survival not yet ported: "+behavior);
         };
     }

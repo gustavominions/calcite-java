@@ -37,10 +37,10 @@ public final class BlockEntitySaveOracleTest {
             assert expected.getMessage().contains("food component");
         }
         try {
-            load("vault","{}");
+            load("unsupported_type","{}");
             throw new AssertionError("guessed an unsupported type");
         } catch (UnsupportedOperationException expected) {
-            assert expected.getMessage().contains("minecraft:vault");
+            assert expected.getMessage().contains("minecraft:unsupported_type");
         }
     }
     private static Map<String,Object> load(String kind,String data) {

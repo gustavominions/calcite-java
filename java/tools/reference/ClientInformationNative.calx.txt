@@ -1,0 +1,163 @@
+/// Detached native client-option fixture. The builder appends the pinned update_options verbatim.
+module client_information_fixture
+
+import java.uuid.{Uuid}
+import protocol.common.{ChatVisibility, ClientInformation, HumanoidArm, ParticleStatus, ServerboundClientInformation}
+import protocol.play.{ClientboundForgetLevelChunk, ClientboundPlayerInfoUpdate, ClientboundSetEntityData, PlayerEntry, PlayerInfo, UPDATE_HAT}
+import protocol.state.{State}
+import protocol.wire.{Reader, Writer, write_packet}
+import server.chunks.{in_view, in_view_all}
+import std.bytes.{hex}
+import world.entity_data.{EntityData, MAIN_HAND, MODE_CUSTOMISATION, Value, player_data}
+import world.pos.{ChunkPos}
+
+fn emit(w: own Writer, kind: str, label: str) {
+    if let e = w.problem() { panic(e) }
+    println("{kind} {label} {hex(w.into_bytes())}")
+}
+
+fn bytes(info: ClientInformation, state: State) -> List<u8> {
+    var w = Writer.new()
+    write_packet(ServerboundClientInformation { information: info.copy() }, state, mut w)
+    return w.into_bytes()
+}
+
+fn read(data: List<u8>, state: State) -> ClientInformation {
+    var r = Reader.new(data.copy())
+    assert(r.varint()! == ServerboundClientInformation.id(state))
+    let p = ServerboundClientInformation.read(mut r)!
+    assert(r.left() == 0usize)
+    return p.information
+}
+
+fn receive(now: mut ClientInformation, data: mut EntityData, next: ClientInformation, label: str, profile: Uuid?) {
+    let packet = bytes(next, State.Play)
+    println("r {label} {hex(packet)}")
+    let hat_was = now.model_customisation & 64 != 0
+    now = read(packet, State.Play)
+    update_options(mut data, now.copy())
+    let hat = now.model_customisation & 64 != 0
+    if hat != hat_was {
+        if let id = profile {
+            var w = Writer.new()
+            write_packet(ClientboundPlayerInfoUpdate { info: PlayerInfo { actions: UPDATE_HAT,
+                entries: [PlayerEntry { id: id, show_hat: hat }] } }, State.Play, mut w)
+            emit(w, "h", label)
+            return
+        }
+    }
+    println("h {label} -")
+}
+
+fn dirty(data: mut EntityData, label: str) {
+    if let packed = data.pack_dirty() {
+        var w = Writer.new()
+        write_packet(ClientboundSetEntityData { entity_id: 301, items: packed }, State.Play, mut w)
+        emit(w, "m", label)
+    } else {
+        println("m {label} -")
+    }
+}
+
+fn track(previous: i32, now: ClientInformation, radius: i32, forced: i32, last: i32, label: str) -> i32 {
+    let asked = i32(now.view_distance)
+    let view = if forced > 0 { forced } else { clamp(asked, 2, radius) }
+    let note = if forced > 0 and asked != last { "{asked}" } else { String("-") }
+    let center = ChunkPos { x: 0, z: 0 }
+    let lost = in_view_all(center, previous).filter(|p: ChunkPos| not in_view(center, view, p.x, p.z))
+    println("v {label} {previous} {view} {note} {lost.len()}")
+    for p in lost {
+        var w = Writer.new()
+        write_packet(ClientboundForgetLevelChunk { pos: p }, State.Play, mut w)
+        emit(w, "f", label)
+    }
+    return view
+}
+
+pub fn main() {
+    let id = Uuid.parse("01234567-89ab-cdef-fedc-ba9876543210")!
+    var now = ClientInformation { language: "en_us", view_distance: 12,
+        chat_visibility: ChatVisibility.Full, chat_colors: true, model_customisation: 127,
+        main_hand: HumanoidArm.Right, text_filtering_enabled: false, allows_listing: true,
+        particle_status: ParticleStatus.All }
+    let initial = now.copy()
+    var data = player_data()
+    update_options(mut data, now.copy())
+    _ = data.pack_dirty()
+    println("c initial {hex(bytes(now, State.Configuration))}")
+
+    var near = now.copy()
+    near.view_distance = 4
+    near.model_customisation = 63
+    near.main_hand = HumanoidArm.Left
+    receive(mut now, mut data, near, "near", some(id))
+    let radius = track(10, now, 10, 0, -1, "near")
+    dirty(mut data, "near")
+
+    var cosmetic = now.copy()
+    cosmetic.language = "abcdefghijklmž🧭"
+    cosmetic.view_distance = -128i8
+    cosmetic.model_customisation = 191u8
+    cosmetic.chat_visibility = ChatVisibility.Hidden
+    cosmetic.chat_colors = false
+    cosmetic.allows_listing = false
+    cosmetic.text_filtering_enabled = true
+    cosmetic.particle_status = ParticleStatus.Minimal
+    println("c cosmetic {hex(bytes(cosmetic, State.Configuration))}")
+    receive(mut now, mut data, cosmetic, "cosmetic", some(id))
+    let low = track(radius, now, 10, 0, -1, "cosmetic")
+    dirty(mut data, "cosmetic")
+
+    var more = now.copy()
+    more.view_distance = 127i8
+    more.main_hand = HumanoidArm.Right
+    more.model_customisation = 255u8
+    receive(mut now, mut data, more, "revert_a", some(id))
+    var restore = cosmetic.copy()
+    restore.view_distance = 127i8
+    receive(mut now, mut data, restore, "revert_b", some(id))
+    let high = track(low, now, 10, 0, -1, "revert_b")
+    dirty(mut data, "revert_b")
+
+    var same = now.copy()
+    same.language = "pt_br"
+    same.chat_colors = true
+    same.allows_listing = true
+    receive(mut now, mut data, same, "cosmetic_only", some(id))
+    assert(track(high, now, 10, 0, -1, "cosmetic_only") == high)
+    dirty(mut data, "cosmetic_only")
+
+    var forced = initial.copy()
+    var forced_data = player_data()
+    update_options(mut forced_data, forced.copy())
+    _ = forced_data.pack_dirty()
+    var requested = forced.copy()
+    requested.view_distance = -4i8
+    receive(mut forced, mut forced_data, requested, "forced", some(id))
+    assert(track(16, forced, 10, 16, 12, "forced") == 16)
+    assert(track(16, forced, 10, 16, -4, "forced_repeat") == 16)
+    dirty(mut forced_data, "forced")
+
+    var anonymous = initial.copy()
+    var anonymous_data = player_data()
+    update_options(mut anonymous_data, anonymous.copy())
+    _ = anonymous_data.pack_dirty()
+    receive(mut anonymous, mut anonymous_data, near, "no_profile", none)
+    dirty(mut anonymous_data, "no_profile")
+
+    // Use the real enum readers on out-of-range IDs and a noncanonical true byte.
+    var unusual = Writer.new()
+    unusual.varint(ServerboundClientInformation.id(State.Play))
+    unusual.string("pt_br", 16)
+    unusual.u8(255u8)
+    unusual.varint(-4)
+    unusual.u8(2u8)
+    unusual.u8(255u8)
+    unusual.varint(42)
+    unusual.bool(false)
+    unusual.bool(true)
+    unusual.varint(2147483647)
+    let raw = unusual.into_bytes()
+    let normalized = read(raw, State.Play)
+    println("e unusual {hex(raw)} {hex(bytes(normalized, State.Play))}")
+}

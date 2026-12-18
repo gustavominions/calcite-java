@@ -23,14 +23,21 @@ import static calcite.world.BlockEntitySaveOracle.*;
 
 final class BlockSavedItems {
     record Decoded(Tag value,String error) {}
-    private record Defaults(String rarity,Set<String> names) {}
+    private record Defaults(String rarity,String song,Set<String> names) {}
     private enum Kind { STACK, SLOTTED, TEMPLATE }
     private static final String M="minecraft:";
     private static final CompoundTag EMPTY=new CompoundTag(Map.of());
     private static final Set<String> TRANSIENT=Set.of(M+"creative_slot_lock",M+"additional_trade_cost",M+"map_post_processing");
     private static final Set<String> RARITIES=Set.of("common","uncommon","rare","epic");
     private static final List<Defaults> DEFAULTS=loadDefaults();
+    private static final Set<String> SONGS=DEFAULTS.stream().map(Defaults::song).filter(s -> !s.equals("-"))
+            .collect(java.util.stream.Collectors.toUnmodifiableSet());
     private BlockSavedItems() {}
+
+    static String defaultSong(String id) {
+        String song=DEFAULTS.get(StockItemData.id(id)).song;
+        return song.equals("-")?null:song;
+    }
 
     static Decoded stack(Tag value) { return stack(value,Kind.STACK,0); }
     static Decoded slotted(Tag value) { return stack(value,Kind.SLOTTED,0); }
@@ -150,6 +157,9 @@ final class BlockSavedItems {
                 yield n==null ? bad("Not a number") : ok(flag(n.doubleValue()!=0));
             }
             case "enchantments","stored_enchantments" -> enchantments(value);
+            case "jukebox_playable" -> namedSong(value);
+            case "written_book_content" -> BlockSavedMedia.book(value,true);
+            case "writable_book_content" -> BlockSavedMedia.book(value,false);
             case "container" -> templates(value,true,depth);
             case "bundle_contents" -> templates(value,false,depth);
             case "custom_data" -> value instanceof CompoundTag ? ok(value) : bad(notMap(value));
@@ -159,6 +169,18 @@ final class BlockSavedItems {
             }
             default -> throw new UnsupportedOperationException("saved item component codec "+key);
         };
+    }
+
+    private static Decoded namedSong(Tag raw) {
+        if(!(raw instanceof StringTag name)) {
+            if(raw instanceof CompoundTag)
+                throw new UnsupportedOperationException("inline saved jukebox song codec");
+            return bad("Not a string");
+        }
+        var id=parseId(name.value());
+        if(id.error()!=null) return bad(identifierError(name.value(),id));
+        if(!SONGS.contains(id.id())) return bad("Failed to get element "+id.id()+" from registry minecraft:jukebox_song");
+        return ok(new StringTag(id.id()));
     }
 
     private static Decoded enchantments(Tag raw) {
@@ -291,6 +313,8 @@ final class BlockSavedItems {
         var defaults=DEFAULTS.get(index);
         if(key.startsWith("!")) return !defaults.names.contains(key.substring(11));
         if(key.equals(M+"rarity")) return value instanceof StringTag s && s.value().equals(defaults.rarity);
+        if(key.equals(M+"jukebox_playable")) return value instanceof StringTag s && s.value().equals(defaults.song);
+        if(key.equals(M+"writable_book_content")) return defaults.names.contains("writable_book_content") && value.equals(EMPTY);
         var facts=ScalarItemStacks.builtin().item(index).defaults();
         for(var e:facts.entrySet()) if(e.getKey().key().equals(key)) {
             return switch(e.getValue()) {
@@ -315,8 +339,8 @@ final class BlockSavedItems {
             for (String line;(line=reader.readLine())!=null;) {
                 if(line.startsWith("#")) continue;
                 var fields=line.split("\\t",-1);
-                if(fields.length==4 && fields[0].equals("P") && Integer.parseInt(fields[1])==profiles.size())
-                    profiles.add(new Defaults(fields[2],Set.of(fields[3].split(","))));
+                if(fields.length==5 && fields[0].equals("P") && Integer.parseInt(fields[1])==profiles.size())
+                    profiles.add(new Defaults(fields[2],fields[3],Set.of(fields[4].split(","))));
                 else if(fields.length==2 && fields[0].equals("I"))
                     for(String id:fields[1].split(",")) byItem.add(profiles.get(Integer.parseInt(id)));
                 else throw new IllegalStateException("Invalid saved-item component facts");

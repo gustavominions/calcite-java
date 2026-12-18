@@ -282,6 +282,12 @@ Use a separate process or a metered runtime before accepting untrusted plugins.
   handle does not end the replacement owner. Ended owners and stopped
   plugins filter only supplied task descriptions, including provisional
   ones. See [original task invalidation fixture](../optional/chicory/fixtures/reference/TASK-INVALIDATION.md).
+- One package-local task rehearsal exercises ABI 90 in an explicit
+  trusted regional loan, then a detached barrier, Configuration/Play,
+  owner transfer and replacement-session cleanup. A trusted synthetic
+  callback reads captured bytes through ABI 6. The ordinary Core and
+  Wasm profile do not enable this scheduling path. See
+  [original owned-task fixture](../optional/chicory/fixtures/reference/OWNED-TASK-REHEARSAL.md).
 - `calcite.plugin.PluginHostTest` builds and loads real fixture JARs with a full
   JDK. `LegacyBundleTest` exercises metadata validation and path rejection
   without extraction. `CalciteV1CoreTest` checks wire golden vectors and
