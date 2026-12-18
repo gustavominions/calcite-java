@@ -1,0 +1,128 @@
+/// Original stock property-set section or complete stock UpdateRecipes packet.
+module stock_recipe_properties_reference
+
+import json.tree.{Json, Member, as_string, get, parse}
+import pack.vanilla.{vanilla_jar, vanilla_only}
+import protocol.play.{ClientboundUpdateRecipes, ItemSet}
+import protocol.state.{State}
+import protocol.wire.{Writer, write_packet}
+import registry.codec.{Codecs, Refs}
+import registry.components.{component_patch}
+import registry.recipes.{recipe}
+import registry.registries.{Registries, builtin_registries}
+import registry.registry.{Registry}
+import registry.streams.{Streams}
+import registry.tags.{load_tags}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import std.bytes.{hex}
+import std.env.{args}
+import world.recipes.{Recipes}
+import world.states.{StateCodec}
+
+fn ingredient(value: Json) -> String {
+    match value {
+        Json.Str(name) => return name.copy(),
+        Json.Array(list) => {
+            var ids = List<String>()
+            for id in list { ids.push(as_string(id)!) }
+            return ids.join(",")
+        },
+        _ => panic("unexpected stock ingredient"),
+    }
+}
+
+fn named(row: List<Member>, key: str) -> String {
+    return ingredient(get(row, String(key))!)
+}
+
+fn optional(row: List<Member>, key: str) -> String {
+    let value = get(row, String(key)) else return String("-")
+    return ingredient(value)
+}
+
+fn potion(row: List<Member>, key: str) -> String {
+    let Json.Object(item) = get(row, String(key))! else panic("unexpected brewing input")
+    return named(item, "item")
+}
+
+pub fn main() {
+    let given = args()
+    let complete = given.len() == 2 and given[1] == "--update"
+    assert(given.len() == 1 or complete, "supply the exact local bundle, optionally followed by --update")
+    let resources = vanilla_only(vanilla_jar(given[0].copy())!)
+    var logs = List<Entry>()
+    let files = resources.list("recipe", ".json", mut logs)!
+    assert(files.len() == 2107 and logs.is_empty(), "stock recipe directory changed")
+    var r = Registries { synced: [], builtin: builtin_registries() }
+    let item = r.find_builtin("item")!
+    let absent = load_tags(resources, mut r.builtin[item], mut logs)!
+    assert(absent.is_empty() and logs.is_empty(), "stock item tag registry changed")
+    // The smithing codec verifies direct trim-pattern references. Only their original names
+    // are needed for decoding these recipe records, not the display patterns' own values.
+    var patterns = Registry.new(Identifier.parse("minecraft:trim_pattern")!, true)
+    for f in resources.list("trim_pattern", ".json", mut logs)! {
+        let path = f.id.path[13..f.id.path.len() - 5]
+        patterns.add(Identifier { namespace: f.id.namespace.copy(), path: path }, none)
+    }
+    r.synced.push(patterns)
+
+    var registry = Registry.new(Identifier.parse("minecraft:recipe")!, false)
+    var codecs = Codecs.new()
+    codecs.frozen = true
+    codecs.states = some(StateCodec.new(r.builtin[r.find_builtin("block")!]))
+    _ = component_patch(mut codecs)
+    let codec = recipe(mut codecs)
+    var refs = Refs.new()
+    for f in files {
+        let json = parse(String.from_utf8(resources.read(f)!)!)!
+        let Json.Object(row) = json else panic("recipe must be an object")
+        let full = as_string(get(row, "type")!)!
+        let kind = full[10..]
+        var inputs = List<String>()
+        if kind == "smelting" or kind == "blasting" or kind == "smoking" or kind == "campfire_cooking" {
+            inputs.push(named(row, "ingredient"))
+        } else if kind == "smithing_transform" or kind == "smithing_trim" {
+            inputs.push(named(row, "base"))
+            inputs.push(optional(row, "template"))
+            inputs.push(optional(row, "addition"))
+        } else if kind == "brewing" {
+            inputs.push(potion(row, "input"))
+            inputs.push(potion(row, "reagent"))
+        } else if not complete {
+            continue
+        }
+        let label = Identifier { namespace: f.id.namespace.copy(), path: f.id.path[7..f.id.path.len() - 5] }
+        var decoded = codecs.read(codec, json, r, mut refs)
+        if let e = decoded.error.take() { panic(e) }
+        if let e = decoded.thrown.take() { panic(e) }
+        var wire = List<u8>()
+        decoded.value.take()!.write_any(mut wire)!
+        if not complete {
+            let fields = inputs.join("\t")
+            println("{label.to_string()}\t{kind}\t{fields}")
+        }
+        registry.add(label, none)
+        registry.contents.push(wire)
+    }
+    let count: usize = if complete { 2107 } else { 438 }
+    assert(registry.entries.len() == count, "stock recipe count changed")
+    r.reloadable.push(registry)
+    let recipes = Recipes.of(r, Streams.new(), mut logs)
+    assert(recipes.item_sets.len() == 9 and logs.is_empty(), "stock properties changed")
+    var sets = List<ItemSet>()
+    for (key, values) in recipes.item_sets {
+        sets.push(ItemSet { key: key.copy(), items: values.copy() })
+    }
+    var out = Writer.new()
+    if complete {
+        assert(recipes.cutting.len() == 382, "stock stonecutter count changed")
+        write_packet(ClientboundUpdateRecipes { item_sets: sets, stonecutter: recipes.stonecutter },
+            State.Play, mut out)
+    } else {
+        out.varint(i32.wrap(sets.len()))
+        for set in sets { set.write(mut out) }
+    }
+    if let e = out.problem() { panic(e) }
+    println("wire\t{hex(out.into_bytes())}")
+}

@@ -45,6 +45,19 @@ public final class StockRecipeUpdate {
      */
     public static PlayRecipePackets.Update project(List<Row> ordered, Map<String, List<Integer>> itemTags)
             throws ProtocolException {
+        var projection = collect(ordered, itemTags);
+        return new PlayRecipePackets.Update(projection.properties(), stonecutterEntries(projection.cuts()));
+    }
+
+    static List<PlayRecipePackets.ItemSet> propertySets(List<Row> ordered, Map<String, List<Integer>> itemTags)
+            throws ProtocolException {
+        return collect(ordered, itemTags).properties();
+    }
+
+    private record Projection(List<PlayRecipePackets.ItemSet> properties, List<Stonecutting> cuts) {}
+
+    private static Projection collect(List<Row> ordered, Map<String, List<Integer>> itemTags)
+            throws ProtocolException {
         if (ordered.size() > MAX_ENTRIES) throw new ProtocolException("too many stock recipe rows");
         Objects.requireNonNull(itemTags);
         var sets = new EnumMap<Key, TreeSet<Integer>>(Key.class);
@@ -80,7 +93,7 @@ public final class StockRecipeUpdate {
         }
         var properties = new ArrayList<PlayRecipePackets.ItemSet>();
         for (Key key : Key.values()) properties.add(new PlayRecipePackets.ItemSet(key.id(), List.copyOf(sets.get(key))));
-        return new PlayRecipePackets.Update(properties, stonecutterEntries(cuts));
+        return new Projection(List.copyOf(properties), cuts);
     }
 
     private static List<Integer> resolve(Ingredient input, Map<String, List<Integer>> tags) throws ProtocolException {

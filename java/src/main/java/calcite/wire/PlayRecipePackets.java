@@ -47,17 +47,22 @@ public final class PlayRecipePackets {
     }
 
     public static byte[] writeUpdate(Update v) throws ProtocolException {
-        if (v.itemSets().size() > MAX_ENTRIES) throw new ProtocolException("too many item sets");
-        var w = new PacketWriter().varInt(UPDATE).varInt(v.itemSets().size());
-        for (ItemSet itemSet : v.itemSets()) {
+        var w = new PacketWriter().varInt(UPDATE);
+        writeItemSets(w, v.itemSets());
+        v.stonecutter().writeTo(w);
+        return finish(w);
+    }
+
+    static void writeItemSets(PacketWriter w, List<ItemSet> itemSets) throws ProtocolException {
+        if (itemSets.size() > MAX_ENTRIES) throw new ProtocolException("too many item sets");
+        w.varInt(itemSets.size());
+        for (ItemSet itemSet : itemSets) {
             String key = ConfigurationPackets.id(itemSet.key());
             if (key.length() > MAX_STRING || itemSet.itemIds().size() > MAX_ENTRIES) throw new ProtocolException("item set exceeds wire budget");
             w.string(key,MAX_STRING).varInt(itemSet.itemIds().size());
             for (int n : itemSet.itemIds()) w.varInt(n);
             if (w.size() > MAX_PAYLOAD) throw new ProtocolException("recipe property sets exceed wire budget");
         }
-        v.stonecutter().writeTo(w);
-        return finish(w);
     }
     public static Update readUpdate(byte[] body) throws ProtocolException {
         var r = expect(body,UPDATE);
