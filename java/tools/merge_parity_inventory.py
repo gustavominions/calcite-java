@@ -33,6 +33,7 @@ PROGRESS_DATAFIX = "explicit_progress_datafix_slice"
 LEGACY_PROGRESS_DATAFIX = "explicit_legacy_progress_datafix_slice"
 SCOREBOARD_DATAFIX = "explicit_scoreboard_datafix_slice"
 LEGACY_WORLDGEN_DATAFIX = "explicit_legacy_worldgen_datafix_slice"
+NOISE_WORLDGEN_DATAFIX = "explicit_noise_worldgen_datafix_slice"
 ASSETS = {"registry_snapshot", "vanilla_bundle", "surface_assets", "carver_assets", "structure_assets", "feature_facts"}
 
 
@@ -64,6 +65,7 @@ def report_profile(report, reference):
     flags[LEGACY_PROGRESS_DATAFIX] = report.get(LEGACY_PROGRESS_DATAFIX, False)
     flags[SCOREBOARD_DATAFIX] = report.get(SCOREBOARD_DATAFIX, False)
     flags[LEGACY_WORLDGEN_DATAFIX] = report.get(LEGACY_WORLDGEN_DATAFIX, False)
+    flags[NOISE_WORLDGEN_DATAFIX] = report.get(NOISE_WORLDGEN_DATAFIX, False)
     require(all(type(flag) is bool for flag in flags.values()), "invalid replay flags")
     return system, (inputs["java_tree_sha256"], assets, flags,
                     report["native_local_game_data"])

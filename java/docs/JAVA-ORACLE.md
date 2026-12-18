@@ -187,6 +187,26 @@ bundle. The post-2832 flat settings flag still matches its same 24 inputs;
 with all seven datafix flags, 211 of 1,701 cases match and 1,490 remain
 unimplemented.
 
+### Typed noise world settings slice
+
+`--datafix-noise-worldgen-slice` upgrades typed noise settings saved at
+data versions 2558–4540. It ports historical biome names, the layered
+Overworld conversion, stock multi-noise presets, and the supported
+inline noise settings' block/structure fields. All dimensions must be
+stock, fully readable noise generators. Unknown dimension/source types,
+mixed flat/noise settings, inline multi-noise biome lists and unchanged
+results stay unimplemented. It does not generate terrain or write saves.
+
+```sh
+python3 tools/parity_inventory.py --upstream "$PINNED_UPSTREAM" \
+  --native-adapter "$NATIVE_ADAPTER" --native-receipt "$NATIVE_RECEIPT" \
+  --datafix-noise-worldgen-slice --probe datafix --gate observe --report target/datafix-noise-worldgen.json
+```
+
+Both references match 23 additional changed world settings cases without
+the local game bundle. All eight datafix flags together match 234 of 1,701
+cases, with 1,467 still unimplemented.
+
 ### Historical structure palette slice
 
 `--datafix-structure-palette-slice` upgrades typed SNBT structure palettes

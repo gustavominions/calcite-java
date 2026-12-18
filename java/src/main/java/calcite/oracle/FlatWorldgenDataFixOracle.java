@@ -85,7 +85,7 @@ final class FlatWorldgenDataFixOracle {
                 with(stem, "generator", with(generator, "settings", new CompoundTag(changed))))));
     }
 
-    private static CompoundTag flatten(Tag old) {
+    static CompoundTag flatten(Tag old) {
         if (!(old instanceof CompoundTag wrapper) || !Set.of("structures", "stronghold").containsAll(wrapper.children().keySet()))
             throw outside();
         var placements = new LinkedHashMap<String, Tag>();
@@ -101,13 +101,13 @@ final class FlatWorldgenDataFixOracle {
         return new CompoundTag(placements);
     }
 
-    private static CompoundTag with(CompoundTag owner, String key, Tag child) {
+    static CompoundTag with(CompoundTag owner, String key, Tag child) {
         var fields = new LinkedHashMap<>(owner.children());
         fields.put(key, child);
         return new CompoundTag(fields);
     }
 
-    private static String id(Tag value) {
+    static String id(Tag value) {
         if (!(value instanceof StringTag text) || !ID.matcher(text.value()).matches()) throw outside();
         return qualified(text.value());
     }
