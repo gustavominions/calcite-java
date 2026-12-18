@@ -170,12 +170,18 @@ public final class SavedWorldStart implements AutoCloseable {
             return SavedWorldStart.this==source&&!closed&&lock.isValid()&&profile.equals(verified.profile());
         }
         public String dimension(){active();return realm.name();}
+        public String dimensionType(){active();return realm.type();}
         public Vec3 position(){active();return new Vec3(feet.x()+.5,feet.y(),feet.z()+.5);}
         public List<PinnedJoinWire.NamedDimension> catalogue(){
             active();
             return realms.stream().map(r->new PinnedJoinWire.NamedDimension(r.name(),r.type(),r.seaLevel(),difficulty,r.flat(),false)).toList();
         }
         public boolean difficultyLocked(){active();return level.difficulty().locked();}
+        /** Prevalidated saved-only input to a distinct target distance graph. */
+        public Map<ChunkPos,ChunkPacket> distanceCohort(){
+            active();return detachedPackets(columns);
+        }
+
         public PlayRegistryResume.View view(int radius){
             active();
             return new PlayRegistryResume.View(p->{
@@ -316,10 +322,14 @@ public final class SavedWorldStart implements AutoCloseable {
         }
         /** Already verified FULL and entity-safe terrain, detached before giving a view to its reader. */
         public Map<ChunkPos,ChunkPacket> distanceCohort(PlayerPlacement.Join joined)throws ProtocolException{
+            requireDistanceJoin(joined);return detachedPackets(chunks);
+        }
+        public String distanceDimensionType(PlayerPlacement.Join joined)throws ProtocolException{
+            requireDistanceJoin(joined);return realm.type();
+        }
+        public void requireDistanceRealm(PlayerPlacement.Join joined,PlaySavedRealmTransfer.Anchor expected)throws ProtocolException{
             requireDistanceJoin(joined);
-            var packets=new HashMap<ChunkPos,ChunkPacket>();
-            for(var e:chunks.entrySet())packets.put(e.getKey(),e.getValue().packet());
-            return Map.copyOf(packets);
+            if(anchor==null||anchor!=expected)throw new ProtocolException("saved distance source does not match its exact realm admission");
         }
         /** Admit another committed player only under the same live lock and exact detached terrain. */
         public void requireSharedDistanceCohort(Prepared other,PlayerPlacement.Join joined)throws ProtocolException{
@@ -387,6 +397,12 @@ public final class SavedWorldStart implements AutoCloseable {
                 new PlayerSaveFiles(directory("players/data",false),Clock.systemUTC()).save(id,data);
             }
         }
+    }
+
+    private static Map<ChunkPos,ChunkPacket> detachedPackets(Map<ChunkPos,Column> columns){
+        var packets=new HashMap<ChunkPos,ChunkPacket>();
+        for(var e:columns.entrySet())packets.put(e.getKey(),e.getValue().packet());
+        return Map.copyOf(packets);
     }
 
     private Optional<Realm> realm(String id){return realms.stream().filter(d->d.name().equals(id)).findFirst();}

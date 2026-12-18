@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import static calcite.wire.MinecraftProtocol.State.CONFIGURATION;
@@ -44,6 +45,7 @@ public final class RegistryReconfiguration {
     private final byte[] offer,tags;
     private final List<byte[]> compact, full;
     private final boolean packRequired;
+    private final PinnedVanillaRegistrySnapshot unchangedVanilla;
     private volatile Phase phase=Phase.NEW;
     private Resume committed;
     private ConfigurationPackets.ClientInformation information;
@@ -54,8 +56,13 @@ public final class RegistryReconfiguration {
     RegistryReconfiguration(LoginConfigurationSession.Result original,List<ConfigurationPackets.KnownPack> knownPacks,
                             byte[] offer,List<byte[]> compact,List<byte[]> full,byte[] tags,boolean packRequired,
                             BooleanSupplier alive) {
+        this(original,knownPacks,offer,compact,full,tags,packRequired,alive,null);
+    }
+    RegistryReconfiguration(LoginConfigurationSession.Result original,List<ConfigurationPackets.KnownPack> knownPacks,
+                            byte[] offer,List<byte[]> compact,List<byte[]> full,byte[] tags,boolean packRequired,
+                            BooleanSupplier alive,PinnedVanillaRegistrySnapshot unchangedVanilla) {
         this.original=original; this.knownPacks=knownPacks; this.offer=offer; this.compact=compact;
-        this.full=full; this.tags=tags; this.packRequired=packRequired; this.alive=alive;
+        this.full=full; this.tags=tags; this.packRequired=packRequired;this.alive=alive;this.unchangedVanilla=unchangedVanilla;
         this.information=original.clientInformation(); this.brand=original.clientBrand();
     }
 
@@ -66,6 +73,13 @@ public final class RegistryReconfiguration {
     public static void readAck(byte[] p) throws ProtocolException { PlayPacketSupport.expect(p,ACK).finish(); }
 
     public Phase phase() { return phase; }
+    /** No registry index changed, and this ticket belongs to this exact active Play admission object. */
+    public boolean preservesSavedVanilla(LoginConfigurationSession.Result admitted){
+        return unchangedVanilla!=null&&original==admitted&&alive.getAsBoolean();
+    }
+    public OptionalInt savedVanillaDimensionType(String type){
+        return unchangedVanilla==null?OptionalInt.empty():unchangedVanilla.networkId("minecraft:dimension_type",type);
+    }
     LoginConfigurationSession.Result completedConnection() {
         if(phase!=Phase.COMPLETE) throw new IllegalStateException("registry reload has not completed");
         return committed.connection();

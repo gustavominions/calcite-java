@@ -1,0 +1,130 @@
+// Read-only witness to the original saved-distance graph across a pure listener restart.
+// Scope: the scoped owner/dispatcher handoff, not a native network transcript.
+module distance_registry_resume
+
+import world.distance.{DistanceManager, Ticking}
+import world.pos.{ChunkPos}
+import world.tickets.{TicketStorage}
+// server.level.PLAYER_LOADS at the pinned revision.
+const PLAYER_LOADS: usize = 256
+
+fn key(x: i32,z: i32) -> i64 {
+    return ChunkPos { x: x, z: z }.pack()
+}
+
+fn cohort_full(dm: DistanceManager,x: i32,z: i32) -> bool {
+    for a in x-2..x+3 {
+        for b in z-2..z+3 {
+            if a < -4 or a > 2 or b < -4 or b > 2 or dm.chunk_level(key(a,b),false) > 33 {
+                return false
+            }
+        }
+    }
+    return true
+}
+
+fn pump(dm: mut DistanceManager, waiting: mut List<i64>) {
+    for _ in 0..10000 {
+        var progress = dm.run_all_updates()
+        for k in dm.take_changed() {
+            if let h = dm.holder(k) {
+                if h.ticking == Ticking.Waiting and not waiting.contains(k) {
+                    waiting.push(k)
+                }
+            }
+        }
+        while dm.run_dispatcher() { progress = true }
+        if dm.run_main() { progress = true }
+        var outstanding = List<i64>()
+        for k in waiting {
+            if let h = dm.holder(k) {
+                if h.ticking == Ticking.Waiting {
+                    if cohort_full(dm,i32.wrap(k),i32.wrap(k>>32)) {
+                        let readied = dm.entity_ticking_ready_at_once(k)
+                        assert(readied,"holder disappeared")
+                        progress = true
+                    } else { outstanding.push(k) }
+                }
+            }
+        }
+        waiting.clear()
+        for k in outstanding { waiting.push(k) }
+        if not progress {
+            _ = dm.promote()
+            return
+        }
+    }
+    panic("distance fixture did not settle")
+}
+
+fn expect(dm: DistanceManager,k: i64,loaded: i32,simulated: i32,wanted: Ticking?) {
+    let a = dm.chunk_level(k,false)
+    let b = dm.chunk_level(k,true)
+    let h = dm.holder(k)
+    assert(a==loaded and b==simulated,"graph mismatch at {k}: {a}/{b}")
+    if let state = wanted {
+        let found = h else { panic("missing holder") }
+        assert(found.ticking==state,"entity future mismatch")
+    } else { assert(h==none,"unexpected holder") }
+    println("{a}/{b}")
+}
+
+pub fn main() {
+    var dm = DistanceManager.new(TicketStorage.new())
+    dm.set_most_in_execution(PLAYER_LOADS)
+    dm.update_player_tickets(2)
+    dm.update_simulation_distance(2)
+    let a = key(-1,-1)
+    let b = key(0,-1)
+    let edge = key(2,-1)
+    var waiting = List<i64>()
+
+    dm.add_player(a,301)
+    expect(dm,a,45,33,none)
+    pump(mut dm,mut waiting)
+    expect(dm,a,31,29,some(Ticking.Ready))
+    expect(dm,b,31,30,some(Ticking.Ready))
+    expect(dm,edge,32,32,some(Ticking.Unloaded))
+
+    let serial = dm.holder(a)!.serial
+    let held = dm.holder_chunks().len()
+    dm.add_player(a,302)
+    pump(mut dm,mut waiting)
+    expect(dm,a,31,29,some(Ticking.Ready))
+    assert(dm.holder(a)!.serial == serial and dm.holder_chunks().len()==held,"second same-chunk member replaced its holder")
+    // network.calx::start_registry_configuration and ::resume_registry_play do not leave
+    // the level or add new tickets; only the client listener/window is recreated.
+    pump(mut dm,mut waiting)
+    expect(dm,a,31,29,some(Ticking.Ready))
+    expect(dm,b,31,30,some(Ticking.Ready))
+    assert(dm.holder(a)!.serial==serial and dm.holder_chunks().len()==held,"registry Configuration lost held state")
+    pump(mut dm,mut waiting)
+    expect(dm,a,31,29,some(Ticking.Ready))
+    expect(dm,b,31,30,some(Ticking.Ready))
+    assert(dm.holder(a)!.serial==serial and dm.holder_chunks().len()==held,"resumed listener recreated the graph")
+
+    dm.remove_player(a,301)
+    pump(mut dm,mut waiting)
+    expect(dm,a,31,29,some(Ticking.Ready))
+    expect(dm,b,31,30,some(Ticking.Ready))
+    expect(dm,edge,32,32,some(Ticking.Unloaded))
+    assert(dm.holder(a)!.serial == serial and dm.holder_chunks().len()==held,"first departure released the other member")
+    dm.remove_player(a,302)
+    dm.add_player(b,302)
+    expect(dm,a,31,29,some(Ticking.Ready))
+    expect(dm,b,31,30,some(Ticking.Ready))
+    pump(mut dm,mut waiting)
+    expect(dm,a,31,30,some(Ticking.Ready))
+    expect(dm,b,31,29,some(Ticking.Ready))
+    expect(dm,edge,31,31,some(Ticking.Waiting))
+
+    assert(dm.holder(a)!.serial == serial,"last same-chunk departure replaced the nearby holder")
+    dm.remove_player(b,302)
+    pump(mut dm,mut waiting)
+    _ = dm.drop_unloaded()
+    while dm.unload_next() {}
+    expect(dm,a,45,33,none)
+    expect(dm,b,45,33,none)
+    expect(dm,edge,45,33,none)
+    assert(dm.holder_chunks().is_empty(),"leaked saved cohort holders")
+}

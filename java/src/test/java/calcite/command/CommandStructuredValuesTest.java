@@ -20,7 +20,7 @@ public final class CommandStructuredValuesTest {
             CommandParser.parse(enchant,4);
             throw new AssertionError("missing enchantment registry silently guessed");
         } catch (CommandParser.UnsupportedArgument expected) {
-            assert expected.getMessage().contains("enchantments");
+            assert expected.getMessage().contains("enchantment registry");
         }
         var accepted=CommandParser.parse(enchant,4,name -> name.equals("minecraft:enchantment") ?
                 Set.of("minecraft:unbreaking") : null);

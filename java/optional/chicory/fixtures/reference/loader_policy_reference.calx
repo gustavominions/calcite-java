@@ -1,0 +1,81 @@
+// Pinned original manifest and capability policy, metadata only. No backend is opened.
+module loader_policy_reference
+import plugin.abi_v1.{ABI_MAJOR, CtxToken, Invocation, SCOPE_GLOBAL, SCOPE_NET, check_call}
+import plugin.capabilities.{Budgets, Grant, Policy, capability_names}
+import plugin.manifest.{Manifest, reserved_namespace}
+
+const PROTOCOL: i64 = 779
+const CORE_AND_RAW: u64 = 129
+
+fn manifest(id: String, api: String, protocol: String, caps: String) -> Manifest {
+    let text = "id = \"{id}\"\nversion = \"1.2.3\"\napi_version = \"{api}\"\ncapabilities = {caps}\n{protocol}"
+    return Manifest.parse(text)!
+}
+
+fn eval_masks() {
+    let every = capability_names(0xfffff)
+    let expected: List<u64> = [511,0,1048575,786431,786431,786431,1048575,786431]
+    for i in 0usize..8usize {
+        let trusted: List<String> = if i & 4 != 0 { [String("fixture")] } else { [] }
+        let grant: List<String> = if i & 2 != 0 { every.copy() } else { [] }
+        let deny: List<String> = if i & 1 != 0 { every.copy() } else { [] }
+        let policy = Policy { trusted: trusted, grants: [(String("fixture"),Grant { grant: grant, deny: deny })] }
+        let decision = policy.decide("fixture",every)
+        let bits = decision.granted
+        if bits != expected[i] or not decision.unknown.is_empty() { panic("capability matrix case {i}: {bits}") }
+        println("matrix {i} {bits}")
+    }
+}
+
+fn check_policy() {
+    let text = "[plugins.limited]\ngrant = [\"files\", \"console\", \"providers\", \"session_op\"]\ndeny = [\"events\", \"files\", \"sqlite\", \"providers\", \"session_op\"]\ntick-budget-ms = 60000\nworldgen-budget-ms = 600000\nheap-mb = 1024\n[plugins.explicit]\ngrant = [\"session_op\", \"console\"]\ntick-budget-ms = 25\n"
+    let p = Policy.parse(text,[String("trusted")],Budgets {})!
+    let plain = manifest("plain","1.9","","[\"events\",\"files\",\"console\",\"session_op\",\"bogus\",\"events\",\"raw_packets\",\"missing\" ]")
+    if plain.api_problem() != none or plain.api_minor != 9 or plain.capabilities.len() != 7 { panic("manifest API or request deduplication") }
+    let dc = p.decide(plain.id,plain.capabilities)
+    if dc.granted != 129 or dc.denied != [String("console"),String("session_op"),String("raw_packets")] or
+        dc.unknown != [String("bogus"),String("missing")] { panic("default and diagnostic order") }
+    let counts = p.budgets("plain")
+    if counts.tick_ms != 10 or counts.worldgen_ms != 500 or counts.heap_mb != 256 { panic("default budgets") }
+
+    let req: List<String> = [String("events"),String("files"),String("sqlite"),String("providers"),String("console"),String("session_op")]
+    let limited = p.decide("limited",req)
+    if limited.granted != 5248 or limited.denied != [String("events"),String("sqlite"),String("session_op")] { panic("grant/deny precedence") }
+    let max = p.budgets("limited")
+    if max.tick_ms != 60000 or max.worldgen_ms != 600000 or max.heap_mb != 1024 { panic("operator bounds") }
+    let explicit = p.decide("explicit",[String("session_op")])
+    if explicit.granted != 262144 or not explicit.denied.is_empty() { panic("unrequested explicit console grant") }
+    let limited_only = p.budgets("explicit")
+    if limited_only.tick_ms != 25 or limited_only.worldgen_ms != 500 or limited_only.heap_mb != 256 { panic("partial budget override") }
+
+    let trusted = p.decide("trusted",[String("events"),String("raw_packets"),String("session_op")])
+    if trusted.granted != 32769 or trusted.denied != [String("session_op")] { panic("trusted session_op exception") }
+    let mismatched = manifest("wrongmajor","2.0","","[]")
+    if mismatched.api_problem() != some((2u32,0u32)) { panic("wrong major accepted") }
+    if not reserved_namespace("calcite") or not reserved_namespace("minecraft") or reserved_namespace("plain") { panic("reserved IDs") }
+
+    // load_one uses the raw-packet bit only when the manifest carries an accepted pin;
+    // exercise that mask through the real ABI checker, never the packet function.
+    let pinned = manifest("trusted","1.1","protocol = [778, 779]","[\"raw_packets\"]")
+    if pinned.api_major != ABI_MAJOR or not pinned.protocol.contains(PROTOCOL) { panic("protocol metadata") }
+    let net = CtxToken.make(SCOPE_NET,false,1,0)
+    let g = p.decide(pinned.id,pinned.capabilities).granted
+    let missing_raw = check_call(123,net,Invocation { token: net, granted: g, features: CORE_AND_RAW & ~128u64 })
+    let can_check_raw = check_call(123,net,Invocation { token: net, granted: g, features: CORE_AND_RAW })
+    let missing_grant = check_call(123,net,Invocation { token: net, granted: 0, features: CORE_AND_RAW })
+    let global = CtxToken.make(SCOPE_GLOBAL,false,2,0)
+    let persistence_grant = check_call(85,global,Invocation { token: global, granted: dc.granted, features: 1 })
+    if missing_raw != -4 or can_check_raw != 0 or missing_grant != -7 or persistence_grant != -7 { panic("ABI checker order") }
+    for row in ["tick-budget-ms = 0","tick-budget-ms = 60001","worldgen-budget-ms = 600001","heap-mb = 1025","grant = [\"invalid\"]"] {
+        if let ok(_) = Policy.parse("[plugins.bad]\n{row}\n",[],Budgets {}) { panic("bad operator input accepted") }
+    }
+    let denied = dc.denied.join(",")
+    let unknown = dc.unknown.join(",")
+    println("plain {denied} {unknown}")
+    println("original loader metadata: requested-only grant order, budgets, protocol feature and ABI gates")
+}
+
+pub fn main() {
+    eval_masks()
+    check_policy()
+}

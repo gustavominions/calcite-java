@@ -8,7 +8,7 @@ The detached items v1 adapter exposes JSON and SNBT/stock stack conversions to N
 
 ## Verification and gates
 
-The 26.4.1 sealed items corpus has 1,155 cases. The initial scalar checkpoint matched 230 cases with the stock slice explicitly enabled. With the later [enchantment](JAVA-STOCK-ENCHANTMENT-PROJECTION.md) and [bundle](JAVA-STOCK-BUNDLE-PROJECTION.md) projections, 274 cases match both original Calcite and published Vanilla hashes, 881 report unimplemented, and no cases mismatch or error. These counts are scoped to this probe. The original was built at 2246d8100a78d9ab7784a3907e5d95fb0e051c80 using Calx 34c6db6258fa2dc92ddef2946e2702d3eb702c76, and the native binary receipt was verified. The live JVM server mode is not involved.
+The 26.4.1 sealed items corpus has 1,155 cases. The initial scalar checkpoint matched 230 cases with the stock slice explicitly enabled. With the subsequent stock projections, including [literal labels and lore](JAVA-STOCK-LITERAL-ITEM-TEXT.md), 324 cases match both original Calcite and published Vanilla hashes, 831 report unimplemented, and no cases mismatch or error. These counts are scoped to this probe. The original was built at 2246d8100a78d9ab7784a3907e5d95fb0e051c80 using Calx 34c6db6258fa2dc92ddef2946e2702d3eb702c76, and the native binary receipt was verified. The live JVM server mode is not involved.
 
 The ordinary rig does not advertise or handle items by default. The harness's --items-stock-slice selects the Java oracle's identically named opt-in flag. The explicit measurement still makes the opted-in slice gate incomplete; it neither passes a full gate nor changes default gate behavior. The sealed fixtures and expected digests are unchanged.
 

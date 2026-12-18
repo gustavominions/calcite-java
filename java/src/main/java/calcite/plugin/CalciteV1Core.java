@@ -16,7 +16,7 @@ import java.util.Objects;
 import java.util.UUID;
 
 /**
- * Standalone byte-array implementation of thirty-five calcite_v1 calls.
+ * Standalone byte-array implementation of thirty-eight calcite_v1 calls.
  * Not an engine, and does not advertise or implement the entire core feature.
  */
 public final class CalciteV1Core implements AutoCloseable {
@@ -47,6 +47,7 @@ public final class CalciteV1Core implements AutoCloseable {
     private final CalciteV1AdmissionView admission;
     private final boolean joinQuitEvent;
     private final EventState eventEdits;
+    private final SessionRecords sessionRecords;
     private final CalciteV1EventRegistration.Stage registration;
     private final ScratchSequence scratchSequence;
     private final Map<Long, byte[]> scratch;
@@ -78,6 +79,13 @@ public final class CalciteV1Core implements AutoCloseable {
     /** Local stage only: no world clock or other world service is installed in the default core. */
     interface EventClock extends EventState {
         int proposeTime(long world, int ticks);
+    }
+
+    record SessionRead(int status, byte[] bytes) {}
+    interface SessionRecords {
+        SessionRead read(long owner, long key, long lifetime, String name);
+        int write(long owner, long key, long lifetime, String name, byte[] memory, long pointer, long count);
+        int remove(long owner, long key, long lifetime, String name);
     }
 
     /** A sequence owned by the plugin host, reused across its invocations; seed as a 55-bit word. */
@@ -142,6 +150,19 @@ public final class CalciteV1Core implements AutoCloseable {
                   CalciteV1ChunkView chunkView, ScratchSequence scratchSequence, CalciteV1WorldView worldView,
                   CalciteV1PlayerView playerView, CalciteV1AdmissionView admission, boolean joinQuitEvent,
                   EventState eventEdits, CalciteV1EventRegistration.Stage registration) {
+        this(invocation, pluginId, input, targets, chunkView, scratchSequence, worldView, playerView,
+                admission, joinQuitEvent, eventEdits, registration, null);
+    }
+
+    CalciteV1Core(CalciteV1.Invocation invocation, String pluginId, SessionRecords sessionRecords) {
+        this(invocation, pluginId, new byte[0], new byte[0], null, null, null,
+                null, null, false, null, null, sessionRecords);
+    }
+
+    private CalciteV1Core(CalciteV1.Invocation invocation, String pluginId, byte[] input, byte[] targets,
+                  CalciteV1ChunkView chunkView, ScratchSequence scratchSequence, CalciteV1WorldView worldView,
+                  CalciteV1PlayerView playerView, CalciteV1AdmissionView admission, boolean joinQuitEvent,
+                  EventState eventEdits, CalciteV1EventRegistration.Stage registration, SessionRecords sessionRecords) {
         this.invocation = Objects.requireNonNull(invocation, "invocation");
         if (invocation.token().raw() == 0) throw new IllegalArgumentException("invocation token is null");
         this.pluginId = utf8(pluginId);
@@ -153,6 +174,7 @@ public final class CalciteV1Core implements AutoCloseable {
         this.admission = admission;
         this.joinQuitEvent = joinQuitEvent;
         this.eventEdits = eventEdits;
+        this.sessionRecords = sessionRecords;
         this.registration = registration;
         this.scratchSequence = chunkView == null ? null : Objects.requireNonNull(scratchSequence, "scratch sequence");
         scratch = chunkView == null ? null : new HashMap<>();
@@ -184,10 +206,12 @@ public final class CalciteV1Core implements AutoCloseable {
         if (status != CalciteV1.OK) return status;
         if (id >= 68 && id <= 70 && !(eventEdits instanceof EventInventory)) return CalciteV1.UNSUPPORTED;
         if (id == 196 && !(eventEdits instanceof EventClock)) return CalciteV1.UNSUPPORTED;
+        if (id >= 85 && id <= 87 && sessionRecords == null) return CalciteV1.UNSUPPORTED;
         int arity = switch (id) {
             case 0, 1, 2, 9, 29, 68, 75 -> 1;
             case 76 -> 0;
-            case 8 -> 5;
+            case 8, 87 -> 5;
+            case 85, 86 -> 7;
             case 3, 5, 6, 7, 12, 33, 38, 67, 135, 170, 174, 196 -> 2;
             case 4, 25, 26, 27, 28, 31, 36, 51, 52, 74 -> 3;
             case 66, 69, 70, 77 -> 4;
@@ -231,6 +255,7 @@ public final class CalciteV1Core implements AutoCloseable {
             case 76 -> eventEdits != null ? eventEdits.cancelled()
                     : joinQuitEvent ? 0 : CalciteV1.WRONG_PHASE;
             case 77 -> eventEdits == null ? CalciteV1.UNSUPPORTED : eventSetField(memory, args[0], args[1], args[2], args[3]);
+            case 85, 86, 87 -> sessionRecord(id, memory, args);
             case 135 -> take(memory, args[0], args[1]);
             case 170 -> worldOpenState(memory, args[0], args[1]);
             case 196 -> ((EventClock) eventEdits).proposeTime(args[0], (int) args[1]);
@@ -301,6 +326,22 @@ public final class CalciteV1Core implements AutoCloseable {
         var view = (EventInventory) eventEdits;
         // A borrowed event inventory cannot be written, regardless of slot or item bytes.
         return raw == view.snapshot() ? DENIED : STALE_HANDLE;
+    }
+
+    private int sessionRecord(int id, byte[] memory, long[] args) {
+        long owner = args[0], key = args[1], life = args[2];
+        if (owner < 0 || owner > 4 || (life != 0 && life != 1) || !fits(memory, args[3], args[4])) return BAD_ARGUMENT;
+        final String name;
+        try {
+            name = decodeUtf8(memory, args[3], args[4]);
+        } catch (CharacterCodingException e) {
+            return BAD_UTF8;
+        }
+        if (id == 87) return sessionRecords.remove(owner, key, life, name);
+        if (!fits(memory, args[5], args[6])) return BAD_ARGUMENT;
+        if (id == 86) return sessionRecords.write(owner, key, life, name, memory, args[5], args[6]);
+        SessionRead result = sessionRecords.read(owner, key, life, name);
+        return result.status() < 0 ? result.status() : give(memory, args[5], args[6], result.bytes());
     }
 
     private int eventSubscribe(byte[] memory, long event, long priority, long outputPtr) {

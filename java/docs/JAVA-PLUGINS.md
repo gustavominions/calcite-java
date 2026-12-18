@@ -84,7 +84,7 @@ Use a separate process or a metered runtime before accepting untrusted plugins.
   capability and feature bits, and five lifecycle export declarations.
   `CalciteV1` ports wire bit layouts and call-gate ordering. A passed gate
   indicates admissibility only, not a Java implementation. `CalciteV1Core`
-  additionally ports thirty-five calls (IDs 0–9, 12, 25–29, 31, 33, 36, 38, 51–52, 66–70, 74–77, 135, 170, 174 and 196) in a standalone
+  additionally ports thirty-eight calls (IDs 0–9, 12, 25–29, 31, 33, 36, 38, 51–52, 66–70, 74–77, 85–87, 135, 170, 174 and 196) in a standalone
   byte-array adapter: ABI version/capability queries, invocation I/O, strict
   UTF-8 and log quotas, a reserved read-only scratch target map, and stable
   retained-result retry. This is not an
@@ -207,6 +207,25 @@ Use a separate process or a metered runtime before accepting untrusted plugins.
   Failed calls discard proposals. No time is changed, no packet is sent
   and no scheduler hook is registered. See
   [original HostBox fixture](../optional/chicory/fixtures/reference/TICK-CLOCK.md).
+- Detached global plugin-session data rehearsal covers the capability-gated
+  ABI 85–87 for one explicit namespace and bounded flat records. Reads see
+  staged writes/removals and support retained-result retry. Successful calls
+  return coalesced proposals; failed calls return none. No data is persisted
+  by this adapter, and no saved data, other owners, or region forwarding is
+  supplied. See [original HostBox and ServiceHost fixture](../optional/chicory/fixtures/reference/SESSION-DATA.md).
+- The loader metadata preview reports what the pinned policy would decide
+  for an already parsed manifest and trusted operator facts. It matches the
+  original requested-only capability rules (including explicit deny winning
+  for `session_op` even under trusted policy), diagnostic order, per-plugin
+  budgets, major/protocol checks and no-pin raw-feature masking. It does not
+  open an artifact, authorize a backend, install a grant or invoke a guest.
+  See [original policy fixture](../optional/chicory/fixtures/reference/LOADER-POLICY.md).
+- The resource metadata preview accepts bounded typed headers without I/O.
+  It distinguishes source `main` syntax from portable bundle names, finds
+  exact/case/file-folder conflicts, and reports declaration sizes and
+  description/translation references against exact header names. It
+  does not validate an archive, trust a source path, or load a resource.
+  See [original metadata fixture](../optional/chicory/fixtures/reference/RESOURCE-METADATA.md).
 - `calcite.plugin.PluginHostTest` builds and loads real fixture JARs with a full
   JDK. `LegacyBundleTest` exercises metadata validation and path rejection
   without extraction. `CalciteV1CoreTest` checks wire golden vectors and

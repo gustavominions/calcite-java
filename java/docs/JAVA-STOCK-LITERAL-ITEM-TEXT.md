@@ -1,0 +1,9 @@
+# Stock literal item labels and lore
+
+The existing opt-in stock items v1 probe adds bounded literal text for custom_name (official network ID 6) and lore (ID 11). The 26.4.1 official registry fixture confirms all stock prototypes have empty lore and no custom name. Literal label and lore lines use their real unnamed NBT string representation on the wire; lore is a VarInt count followed by those line values. The saved lore is an ordered NBT string list and its prediction hash preserves the line order.
+
+Plain string input or a record with only its text field is supported. Each literal has at most 128 UTF-16 units, no control characters or unpaired surrogates, and each lore list has at most 16 lines. A larger or styled value, component lists, translations, decorations, events and commands are unsupported, never ignored to produce a stripped accepted item. No capability enables opening a URL, sending a message, running a command or taking an inventory action. The previous projection and creative codecs still refuse these newly authored patches.
+
+StockLiteralItemTextTest independently authors six stacks and verifies exact local official wire bytes, saved NBT and HashOps prediction hashes. It also checks finite limits, style/translation/children/hover rejection and unchanged old capabilities. The synthetic source tools/StockLiteralItemTextVectors.java uses the pinned official server implementation and its bundled libraries plus calcite.rig.vanilla.RegistriesProbe. Supply output paths for the item registry and fixture TSV. This starts no game server and contains only literal local sample strings.
+
+With the existing explicit items-stock-slice flag, 324/1,155 sealed cases now match both original Calcite and published vanilla, ten more than the display profile projection. The other 831 are unimplemented, without mismatches or errors. No default oracle support, game listener, approval path or sealed fixture data changes.

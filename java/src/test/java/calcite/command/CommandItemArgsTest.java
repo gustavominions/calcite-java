@@ -24,7 +24,7 @@ public final class CommandItemArgsTest {
             CommandParser.parse("give @s shears[enchantments={\"minecraft:unbreaking\":3}]",4);
             throw new AssertionError("unported component validator was guessed");
         } catch (CommandParser.UnsupportedArgument expected) {
-            assert expected.getMessage().contains("minecraft:enchantments");
+            assert expected.getMessage().contains("enchantment registry");
         }
     }
 

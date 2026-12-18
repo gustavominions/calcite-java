@@ -19,6 +19,12 @@ public record PlayPreChunkJoin(List<PlayPlayerListPacket.Entry> others, PlayPlay
     }
 
     public List<byte[]> encode(LoginPackets.Profile authenticated) throws IOException {
+        return encode(authenticated, null);
+    }
+
+    /** Explicit trusted stock inventory replacing only the last pre-chunk body. */
+    List<byte[]> encode(LoginPackets.Profile authenticated,
+                        PlayContainerPackets.ContentUpdate<ScalarItemStacks.Stack> stock) throws IOException {
         if(!self.id().equals(authenticated.id()) || !self.name().equals(authenticated.name())
                 || !self.properties().equals(authenticated.properties()))
             throw new ProtocolException("tab-list entry does not match the authenticated profile");
@@ -37,7 +43,15 @@ public record PlayPreChunkJoin(List<PlayPlayerListPacket.Entry> others, PlayPlay
         body.add(PlayLevelInfoPackets.writeTickingStep(steps));
         body.add(PlayWorldPackets.writeChunkCenter(view));
         body.add(PlayLevelInfoPackets.writePostEffects(postEffects));
-        body.add(PlayLevelInfoPackets.writeContent(inventory));
+        if (stock == null) body.add(PlayLevelInfoPackets.writeContent(inventory));
+        else {
+            if (stock.container() != 0 || stock.state() != inventory.state() || stock.slots().size() != 46
+                    || stock.cursor() != null || inventory.carried().count() != 0 || inventory.slots().size() != 46
+                    || inventory.slots().stream().anyMatch(slot -> slot.count() != 0)) {
+                throw new ProtocolException("trusted pre-chunk stock inventory does not match an empty vanilla menu envelope");
+            }
+            body.add(PlayContainerPackets.writeContent(stock, ScalarItemStacks.builtin().stockLiteralCodec()));
+        }
         return List.copyOf(body);
     }
 }

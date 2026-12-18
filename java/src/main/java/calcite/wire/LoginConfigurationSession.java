@@ -101,6 +101,7 @@ public final class LoginConfigurationSession {
         private final List<Conduct> conduct;
         private final boolean resourcePackRequired;
         private final byte[] resourcePack;
+        private final PinnedVanillaRegistrySnapshot checkedVanilla;
 
         public Configuration(String brand, List<String> features, List<ConfigurationPackets.KnownPack> offeredPacks,
                              List<Registry> registries, List<ConfigurationPackets.RegistryTags> tags) throws IOException {
@@ -116,6 +117,7 @@ public final class LoginConfigurationSession {
         public Configuration(String brand,List<String> features,List<ConfigurationPackets.KnownPack> offeredPacks,
                              List<Registry> registries,List<ConfigurationPackets.RegistryTags> tags,List<Conduct> conduct,
                              Optional<ConfigurationPackets.ResourcePackOffer> resourcePack) throws IOException {
+            this.checkedVanilla=null;
             this.resourcePackRequired=resourcePack.isPresent() && resourcePack.get().required();
             this.resourcePack=resourcePack.isPresent()?ConfigurationPackets.writeResourcePackOffer(resourcePack.get()):null;
             this.conduct = List.copyOf(conduct);
@@ -161,6 +163,7 @@ public final class LoginConfigurationSession {
         }
 
         private Configuration(PinnedVanillaRegistrySnapshot snapshot,String brand) throws IOException {
+            checkedVanilla=snapshot.verifiedExport()?snapshot:null;
             offeredPacks=snapshot.knownPacks();
             opening=List.of(ConfigurationPackets.writeBrand(CLIENTBOUND,brand),
                     ConfigurationPackets.writeEnabledFeatures(List.of("minecraft:vanilla")),snapshot.offerPacket());
@@ -172,9 +175,9 @@ public final class LoginConfigurationSession {
             resourcePack=null;
         }
 
-        private RegistryReconfiguration reload(Result original,java.util.function.BooleanSupplier alive) {
+        private RegistryReconfiguration reload(Result original,boolean previousPinned,java.util.function.BooleanSupplier alive) {
             return new RegistryReconfiguration(original,offeredPacks,opening.getLast(),knownRegistryPackets,
-                    fullRegistryPackets,tags,resourcePackRequired,alive);
+                    fullRegistryPackets,tags,resourcePackRequired,alive,previousPinned?checkedVanilla:null);
         }
     }
 
@@ -225,6 +228,9 @@ public final class LoginConfigurationSession {
         PlayJoinBootstrap.Bootstrap admit(Result authenticated) throws IOException;
         /** Optional next part of a fresh join through inventory, still excluding chunk delivery. */
         default Optional<PlayPreChunkJoin> preChunkTail(Result authenticated) throws IOException { return Optional.empty(); }
+        /** Optional stock inventory selected by the authenticated, already-admitted world owner. */
+        default Optional<PlayContainerPackets.ContentUpdate<ScalarItemStacks.Stack>> preChunkStockInventory(Result authenticated)
+                throws IOException { return Optional.empty(); }
         /** Release an unadmitted reservation or transient resources. Called after both success and failure. */
         @Override void close() throws IOException;
     }
@@ -273,9 +279,9 @@ public final class LoginConfigurationSession {
         private final Result authenticated;
         private final boolean secureChat;
         private RegistryReconfiguration reload;
-        private boolean chatBound;
-        private ScopedPlayChannel(Channel channel,Result authenticated,boolean secureChat) {
-            this.channel=channel; this.authenticated=authenticated; this.secureChat=secureChat;
+        private boolean chatBound,pinned;
+        private ScopedPlayChannel(Channel channel,Result authenticated,boolean secureChat,boolean verifiedVanilla) {
+            this.channel=channel;this.authenticated=authenticated;this.secureChat=secureChat;this.pinned=verifiedVanilla;
         }
         @Override public AuthenticatedPlayChat bindChat(List<PublicKey> trustedCertificateKeys) {
             if (Thread.currentThread()!=reader || ended || chatBound) {
@@ -290,7 +296,8 @@ public final class LoginConfigurationSession {
                     reload!=null && reload.phase()!=RegistryReconfiguration.Phase.COMPLETE)
                 throw new IllegalStateException("registry reload already pending or outside authenticated Play");
             Result previous=reload==null?authenticated:reload.completedConnection();
-            reload=Objects.requireNonNull(updated).reload(previous,()->!ended);
+            reload=Objects.requireNonNull(updated).reload(previous,pinned,()->!ended);
+            pinned=updated.checkedVanilla!=null;
             return reload;
         }
         @Override public byte[] receive() throws IOException {
@@ -370,10 +377,12 @@ public final class LoginConfigurationSession {
                 secureChat = bootstrap.prefix().login().enforcesSecureChat();
                 bodies = bootstrap.encode();
                 var tail = Objects.requireNonNull(prepared.spawn.preChunkTail(result));
+                var stock = Objects.requireNonNull(prepared.spawn.preChunkStockInventory(result));
+                if (tail.isEmpty() && stock.isPresent()) throw new ProtocolException("stock inventory requires a complete pre-chunk tail");
                 if (play!=null && tail.isEmpty()) throw new ProtocolException("active Play requires the complete pre-chunk tail");
                 if (tail.isPresent()) {
                     var all = new ArrayList<>(bodies);
-                    all.addAll(tail.get().encode(result.profile()));
+                    all.addAll(tail.get().encode(result.profile(), stock.orElse(null)));
                     bodies = List.copyOf(all);
                 }
             } else if (source != null) {
@@ -383,7 +392,7 @@ public final class LoginConfigurationSession {
             }
             for (byte[] packet : bodies) channel.send(packet);
             if (play!=null) {
-                var scoped = new ScopedPlayChannel(channel,result,secureChat);
+                var scoped = new ScopedPlayChannel(channel,result,secureChat,configuration.checkedVanilla!=null);
                 try { play.run(result,scoped); }
                 finally { scoped.ended=true; }
             }

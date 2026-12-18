@@ -10,6 +10,7 @@ import calcite.game.Vec3;
 import calcite.runtime.BoundedPlayTranscript;
 import calcite.runtime.ConfigSpawnBridge;
 import calcite.runtime.PlayerChunkView;
+import calcite.runtime.PlayInventoryIngress;
 import calcite.runtime.PlayerPlacement;
 import calcite.runtime.PlayerSaveFiles;
 import calcite.runtime.SavedChunkViewSource;
@@ -57,12 +58,14 @@ public final class SavedWorldTcpAdmissionTest {
         final LoginPackets.Profile profile;
         final AtomicInteger allocated=new AtomicInteger(),opens=new AtomicInteger();
         final AtomicReference<Ready> ready=new AtomicReference<>();
+        final AtomicReference<AuthoritativeMovement.Snapshot> latest=new AtomicReference<>();
         final AtomicReference<AuthoritativeMovement.Result> movement=new AtomicReference<>();
         final AtomicReference<BoundedPlayTranscript.CloseInfo> closed=new AtomicReference<>();
         private Thread owner;
         private AuthoritativeMovement player;
         private PlayerPlacement.Join join;
         volatile PlayPreChunkJoin tail;
+        PlayJoinBootstrap.Bootstrap boot;
         final TicketProbe tickets;
         final DistanceEnrolment shared;
         final int entity;
@@ -105,13 +108,20 @@ public final class SavedWorldTcpAdmissionTest {
                     new PlayLevelInfoPackets.Content(0,0,Collections.nCopies(46,PlayLevelInfoPackets.Stack.empty()),PlayLevelInfoPackets.Stack.empty()));
             var tab=new PlayRecipePackets.BookTab(false,false);
             var command=new CommandTreePacket.Node(new CommandTreePacket.Root(),false,false,List.of(),OptionalInt.empty());
-            return new PlayJoinBootstrap.Bootstrap(prefix,new PlayRecipePackets.Update(List.of(),PlayRecipePackets.RegistryEntries.empty()),
+            return boot=new PlayJoinBootstrap.Bootstrap(prefix,new PlayRecipePackets.Update(List.of(),PlayRecipePackets.RegistryEntries.empty()),
                     new PlayJoinBootstrap.EntityEvent(joined.entityId(),(byte)24),new CommandTreePacket.Tree(List.of(command),0),
                     new PlayRecipePackets.BookSettings(tab,tab,tab,tab),new PlayRecipePackets.BookAdd(PlayRecipePackets.RegistryEntries.empty(),true),
                     PlayJoinBootstrap.readPosition(PlayMotionBinding.encodeTeleport(warp)),
                     new PlayJoinBootstrap.ServerData(new StringTag(world.metadata().name()),Optional.empty()));
         }
         public BoundedPlayTranscript.Session open(Result authenticated)throws IOException{
+            return open(authenticated, null);
+        }
+        boolean inventoryReady(){
+            checkOwner();
+            return player.snapshot().loaded() && !player.snapshot().awaitingTeleport();
+        }
+        BoundedPlayTranscript.Session open(Result authenticated,PlayInventoryIngress inventory)throws IOException{
             checkOwner();equal(authenticated.profile(),profile);equal(opens.incrementAndGet(),1);
             // Prepared.packet belongs to the coordinator. Only its detached cached packet crosses to the worker.
             var detached=ready.get().prepared().packet(join.chunk()).orElseThrow();
@@ -128,10 +138,10 @@ public final class SavedWorldTcpAdmissionTest {
             var view=new PlayerChunkView(source,PlayerChunkView.Rate.vanilla(),PlayerChunkView.DEFAULT_BYTES_PER_TICK);
             return new BoundedPlayTranscript.Session(new PlayMotionBinding(player,()->AuthoritativeMovement.Rules.DEFAULT,()->true),
                     view,source,2,1,player.snapshot(),(result,reply)->{
-                checkOwner();equal(result.profile(),profile);
+                checkOwner();equal(result.profile(),profile);latest.set(reply.snapshot());
                 if(reply.result()!=null&&(reply.result().outcome()==AuthoritativeMovement.Outcome.BLOCKED
                         ||reply.result().acted()))movement.set(reply.result());
-            },null,null,null,null,null,member);
+            },inventory,null,null,null,null,member);
         }
         void betweenTicks(){
             checkOwner();

@@ -20,10 +20,6 @@ public final class CommandParser {
     private static final int MAX_INPUT=4096, MAX_DEPTH=128, STEPS=10000;
     private static final Set<String> COLORS=Set.of("black","dark_blue","dark_green","dark_aqua","dark_red",
             "dark_purple","gold","gray","dark_gray","blue","green","aqua","red","light_purple","yellow","white");
-    private static final Set<String> PARTICLE_OPTIONS=Set.of("block","block_marker","falling_dust","dust_pillar",
-            "block_crumble","geyser","geyser_plume","geyser_base","geyser_poof","dragon_breath","dust",
-            "dust_color_transition","effect","instant_effect","entity_effect","tinted_leaves","flash","item",
-            "vibration","trail","shriek","sculk_charge","current_down","bubble_column_up");
     public record Result(Map<String,Object> output,List<byte[]> blobs) {}
     public static final class UnsupportedArgument extends RuntimeException {
         private static final long serialVersionUID=1L;
@@ -183,9 +179,9 @@ public final class CommandParser {
             case "time" -> time(r,node.properties());
             case "template_mirror" -> enumeration(r,"argument.enum.invalid","none","left_right","front_back");
             case "item_stack" -> CommandItemArgument.stack(r,grammar,snapshotNames);
-            case "component" -> CommandComponentArgument.require(r.snbt(false));
+            case "component" -> CommandComponentArgument.require(r.snbt(false),grammar.entities);
             case "objective_criteria" -> CommandCriteriaArgument.parse(r,grammar,COLORS);
-            case "item_predicate" -> CommandItemArgument.predicate(r,grammar);
+            case "item_predicate" -> CommandItemPredicateArgument.parse(r,grammar,snapshotNames);
             case "loot_modifier" -> CommandSlotArgument.reloadableValidation(r,"minecraft:item_modifier");
             case "resource_selector" -> r.wildcardIdentifier();
             case "template_rotation" -> enumeration(r,"argument.enum.invalid","none","clockwise_90","180","counterclockwise_90");
@@ -257,7 +253,7 @@ public final class CommandParser {
             case "gamemode" -> enumeration(r,"argument.gamemode.invalid","survival","creative","adventure","spectator");
             case "swing_animation" -> enumeration(r,"argument.swing_animation.invalid","none","whack","stab");
             case "feature" -> feature(r);
-            case "particle" -> particle(r);
+            case "particle" -> CommandParticleArgument.parse(r,grammar);
             case "team_color" -> {
                 String name=r.word();
                 if (!COLORS.contains(name)) throw r.error("argument.color.invalid",name);
@@ -305,15 +301,6 @@ public final class CommandParser {
         if (supplied instanceof NbtCodec.CompoundTag) throw new UnsupportedArgument("inline feature codec");
         throw r.error("argument.resource_or_id.failed_to_parse","Not a map: "+
                 calcite.world.CommandSnbtPrefix.print(supplied));
-    }
-
-    private void particle(CommandReader r) {
-        String id=r.identifier();
-        if (!grammar.registries.get("minecraft:particle_type").contains(id))
-            throw r.error("particle.notFound",id);
-        if (id.startsWith("minecraft:") && PARTICLE_OPTIONS.contains(id.substring(10)))
-            throw new UnsupportedArgument("particle option codec for "+id);
-        if (r.peek()=='{') r.snbt(true);
     }
 
     private static String toSpace(CommandReader r) {

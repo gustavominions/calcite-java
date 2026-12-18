@@ -99,6 +99,22 @@ public final class StockItemData {
                 if (value instanceof CompoundTag || value instanceof Map<?, ?>) {
                     if (!remove) typed = UnitValue.INSTANCE;
                 } else why = (nbt ? "Not a map: " : "Not a JSON object: ") + display(value, nbt);
+            } else if (type == Component.CUSTOM_NAME) {
+                String text = literal(value);
+                if (text == null) return Read.unsupported("only bounded plain stock item labels are supported");
+                typed = new ItemLiteral(text);
+            } else if (type == Component.LORE) {
+                List<?> entries = value instanceof ListTag tag ? tag.elements() : value instanceof List<?> list ? list : null;
+                if (entries == null || entries.size() > ScalarItemStacks.ITEM_LORE_LINES) {
+                    return Read.unsupported("only bounded lists of plain stock item lore are supported");
+                }
+                var lines = new ArrayList<String>(entries.size());
+                for (Object lineValue : entries) {
+                    String text = literal(lineValue);
+                    if (text == null) return Read.unsupported("lore line outside the plain literal subset");
+                    lines.add(text);
+                }
+                typed = new ItemLore(lines);
             } else if (type == Component.PROFILE) {
                 var profile = parseDisplayProfile(value, nbt);
                 if (profile == null) return Read.unsupported("only stock item display name and UUID are supported");
@@ -218,6 +234,12 @@ public final class StockItemData {
                         }
                         yield new ListTag(entries.isEmpty() ? 0 : 10, entries);
                     }
+                    case ItemLiteral text -> new StringTag(text.text());
+                    case ItemLore lore -> {
+                        var entries = new ArrayList<Tag>(lore.lines().size());
+                        for (String line : lore.lines()) entries.add(new StringTag(line));
+                        yield new ListTag(entries.isEmpty() ? 0 : 8, entries);
+                    }
                     case DisplayProfile profile -> {
                         var fields = new HashMap<String, Tag>();
                         if (profile.name() != null) fields.put("name", new StringTag(profile.name()));
@@ -255,12 +277,12 @@ public final class StockItemData {
 
     public static byte[] toClientboundStack(Stack stack) throws ProtocolException {
         var w = new PacketWriter();
-        REGISTRY.stockDisplayCodec().write(w, stack);
+        REGISTRY.stockLiteralCodec().write(w, stack);
         return w.toByteArray();
     }
 
     public static Stack fromClientboundStack(PacketReader r) throws ProtocolException {
-        return REGISTRY.stockDisplayCodec().read(r);
+        return REGISTRY.stockLiteralCodec().read(r);
     }
 
     private static Stack normalize(Stack raw) throws ProtocolException {
@@ -311,6 +333,12 @@ public final class StockItemData {
                 }
                 h.update(5);
             }
+            case ItemLiteral text -> { return hashString(text.text()); }
+            case ItemLore lore -> {
+                h.update(4);
+                for (String line : lore.lines()) littleInt(h, hashString(line));
+                h.update(5);
+            }
             case DisplayProfile profile -> {
                 var fields = new ArrayList<HashEntry>();
                 if (profile.name() != null) fields.add(new HashEntry(hashString("name"), hashString(profile.name())));
@@ -325,6 +353,16 @@ public final class StockItemData {
             }
         }
         return (int) h.getValue();
+    }
+
+    private static String literal(Object value) {
+        String text = string(value);
+        if (text == null) {
+            Map<?, ?> fields = value instanceof CompoundTag tag ? tag.children() : value instanceof Map<?, ?> map ? map : null;
+            if (fields == null || fields.size() != 1) return null;
+            text = string(fields.get("text"));
+        }
+        return text != null && ScalarItemStacks.itemLiteralAllowed(text) ? text : null;
     }
 
     private static DisplayProfile parseDisplayProfile(Object value, boolean nbt) {

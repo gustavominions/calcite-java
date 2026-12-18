@@ -1,0 +1,145 @@
+// Actual HostBox and ServiceHost global-session ABI witness, in no-disk replay mode.
+module session_data_reference
+import plugin.abi_v1.{CtxToken, HostV1, Memory, SCOPE_GLOBAL, dispatch}
+import plugin.host.{Bindings, HostBox}
+import plugin.service_host.{ServiceHost, Snapshot}
+import std.bytes.{hex}
+
+struct Buffer { bytes: List<u8> }
+impl Memory for Buffer {
+    fn fits(self, ptr: u64, len: u64) -> bool {
+        let size = u64(self.bytes.len())
+        return len == 0 or (ptr <= size and len <= size - ptr)
+    }
+    fn read(self, ptr: u64, len: u64) -> List<u8>? {
+        if len == 0 { return some([]) }
+        if not self.fits(ptr, len) { return none }
+        return some(self.bytes[usize.wrap(ptr)..usize.wrap(ptr + len)])
+    }
+    fn write(mut self, ptr: u64, data: List<u8>) -> bool {
+        if not self.fits(ptr, u64(data.len())) { return false }
+        for i in 0..data.len() { self.bytes[usize.wrap(ptr) + i] = data[i] }
+        return true
+    }
+}
+
+fn same(actual: i32, expected: i32) {
+    if actual != expected { panic("expected {expected}, got {actual}") }
+}
+
+fn record(n: u8) -> List<u8> {
+    return [10u8,3u8,0u8,1u8,110u8,0u8,0u8,0u8,n,0u8]
+}
+
+fn put(h: mut dyn HostV1, m: mut dyn Memory, ctx: CtxToken, key: String, bytes: List<u8>) -> i32 {
+    if not m.write(0,key.to_bytes()) or not m.write(64,bytes) { panic("fixture write range") }
+    return dispatch(mut h, mut m, 86, ctx, [0,0,1,0,u64(key.len()),64,u64(bytes.len())])
+}
+fn get(h: mut dyn HostV1, m: mut dyn Memory, ctx: CtxToken, key: String, cap: u64) -> i32 {
+    if not m.write(0,key.to_bytes()) { panic("fixture read name") }
+    return dispatch(mut h, mut m, 85, ctx, [0,0,1,0,u64(key.len()),160,cap])
+}
+fn remove(h: mut dyn HostV1, m: mut dyn Memory, ctx: CtxToken, key: String) -> i32 {
+    if not m.write(0,key.to_bytes()) { panic("fixture remove name") }
+    return dispatch(mut h, mut m, 87, ctx, [0,0,1,0,u64(key.len())])
+}
+fn expect(h: mut dyn HostV1, m: mut dyn Memory, ctx: CtxToken, key: String, bytes: List<u8>) {
+    same(get(mut h,mut m,ctx,key,48),i32.wrap(u64(bytes.len())))
+    if not bytes.is_empty() and m.read(160,u64(bytes.len()))! != bytes { panic("session record bytes") }
+}
+
+fn visit(services: mut ServiceHost, address: u64, plugin: String, granted: u64, mode: i32) {
+    let call = services.begin(plugin.copy(), SCOPE_GLOBAL, none, false, [])
+    var bindings = Bindings.empty(none)
+    bindings.services = address
+    bindings.service_ctx = call.raw
+    var host = HostBox.new(plugin.copy(), granted, 1)
+    _ = host.attach(bindings)
+    let ctx = host.begin(SCOPE_GLOBAL, false, [])
+    var h = host.wasm_host()
+    var m: dyn Memory = Buffer { bytes: [90u8; 256] }
+
+    if mode == 0 {
+        expect(mut h,mut m,ctx,String("count"),[])
+        same(put(mut h,mut m,ctx,String("count"),record(1)),0)
+        expect(mut h,mut m,ctx,String("count"),record(1))
+    } else if mode == 1 {
+        expect(mut h,mut m,ctx,String("count"),record(1))
+        same(put(mut h,mut m,ctx,String(""),record(1)),-1)
+        same(put(mut h,mut m,ctx,String("count"),[3u8,0u8,0u8,0u8,2u8]),-14)
+        same(put(mut h,mut m,ctx,String("count"),[10u8,0u8,0u8]),-14)
+        same(remove(mut h,mut m,ctx,String("missing")),-9)
+        _ = m.write(80,[255u8])
+        same(dispatch(mut h,mut m,86,ctx,[0,0,1,80,1,64,0]),-13)
+        same(dispatch(mut h,mut m,86,ctx,[0x100000000,0,1,80,1,64,0]),-1)
+        same(dispatch(mut h,mut m,86,ctx,[0,0,0x100000001,80,1,64,0]),-1)
+        _ = m.write(0,"count".to_bytes())
+        same(dispatch(mut h,mut m,85,ctx,[0,1,1,0,5,160,48]),-1)
+        same(dispatch(mut h,mut m,85,ctx,[0,0,1,0,5,260,1]),-1)
+        same(dispatch(mut h,mut m,86,ctx,[0,0,1,0,5,260,1]),-1)
+        expect(mut h,mut m,ctx,String("count"),record(1))
+
+        same(put(mut h,mut m,ctx,String("count"),record(2)),0)
+        same(put(mut h,mut m,ctx,String("flag"),[10u8,0u8]),0)
+        _ = m.write(160,[90u8])
+        same(get(mut h,mut m,ctx,String("count"),1),10)
+        if m.read(160,1)! != [90u8] { panic("short read clobbered memory") }
+        same(dispatch(mut h,mut m,135,ctx,[160,1]),10)
+        same(dispatch(mut h,mut m,135,ctx,[160,48]),10)
+        if m.read(160,10)! != record(2) { panic("retained session bytes") }
+        same(dispatch(mut h,mut m,135,ctx,[160,48]),-9)
+        expect(mut h,mut m,ctx,String("flag"),[10u8,0u8])
+    } else if mode == 2 {
+        expect(mut h,mut m,ctx,String("count"),record(2))
+        same(put(mut h,mut m,ctx,String("count"),record(3)),0)
+        same(remove(mut h,mut m,ctx,String("flag")),0)
+        expect(mut h,mut m,ctx,String("count"),record(3))
+        expect(mut h,mut m,ctx,String("flag"),[])
+        same(remove(mut h,mut m,ctx,String("flag")),-9)
+    } else if mode == 3 {
+        expect(mut h,mut m,ctx,String("count"),record(2))
+        expect(mut h,mut m,ctx,String("flag"),[10u8,0u8])
+        same(remove(mut h,mut m,ctx,String("count")),0)
+        same(remove(mut h,mut m,ctx,String("count")),-9)
+        expect(mut h,mut m,ctx,String("count"),[])
+    } else if mode == 4 {
+        expect(mut h,mut m,ctx,String("count"),[])
+        expect(mut h,mut m,ctx,String("flag"),[10u8,0u8])
+    } else if mode == 5 {
+        expect(mut h,mut m,ctx,String("count"),[])
+        expect(mut h,mut m,ctx,String("flag"),[])
+        same(put(mut h,mut m,ctx,String("count"),record(6)),0)
+        expect(mut h,mut m,ctx,String("count"),record(6))
+    } else {
+        same(get(mut h,mut m,ctx,String("count"),48),-7)
+        same(put(mut h,mut m,ctx,String("count"),record(5)),-7)
+        same(remove(mut h,mut m,ctx,String("count")),-7)
+    }
+    host.end()
+    if mode == 2 { services.abort(call) }
+    else { _ = services.end(call) }
+}
+
+pub fn main() {
+    var services = Box(ServiceHost.new(String("unused-session-world"),String("unused-session-plugins"),7,true,Snapshot {}))
+    if services.value.add_plugin("alpha","unused-alpha",16) != none { panic("synthetic alpha registration") }
+    if services.value.add_plugin("beta","unused-beta",16) != none { panic("synthetic beta registration") }
+    if services.value.add_plugin("restrained","unused-restrained",0) != none { panic("synthetic no-cap registration") }
+    let address = unsafe {
+        let p = services.into_ptr()
+        let raw = u64(p.addr())
+        services = p.to_box()
+        raw
+    }
+    visit(mut services.value,address,String("alpha"),16,0)
+    visit(mut services.value,address,String("alpha"),16,1)
+    visit(mut services.value,address,String("beta"),16,5)
+    visit(mut services.value,address,String("alpha"),16,2)
+    visit(mut services.value,address,String("alpha"),16,3)
+    visit(mut services.value,address,String("alpha"),16,4)
+    visit(mut services.value,address,String("restrained"),0,6)
+    services.value.stop()
+    let data = hex(record(2))
+    println("committed record {data}")
+    println("original global session ABI: cap, namespace, read/stage/write/remove, retained bytes and abort")
+}

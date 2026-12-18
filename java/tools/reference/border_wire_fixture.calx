@@ -1,0 +1,95 @@
+/// Original border state and the Network's five setter-to-packet projections.
+module border_wire_fixture
+
+import protocol.play.{ClientboundSetBorderCenter,ClientboundSetBorderLerpSize,ClientboundSetBorderSize,ClientboundSetBorderWarningDelay,ClientboundSetBorderWarningDistance}
+import protocol.state.{State}
+import protocol.wire.{Writer,write_packet}
+import std.bytes.{hex}
+import world.border.{Border,BorderSettings}
+
+fn emit(w:own Writer){
+    if let e=w.problem(){panic(e)}
+    let out=hex(w.into_bytes())
+    println(out)
+}
+fn new_center(b:mut Border,x:f64,z:f64){
+    b.center_x=x
+    b.center_z=z
+    b.dirty=true
+    var w=Writer.new()
+    write_packet(ClientboundSetBorderCenter{center_x:b.center_x,center_z:b.center_z},State.Play,mut w)
+    emit(w)
+}
+fn set_size(b:mut Border,diameter:f64,ticks:i64,game_time:i64){
+    if ticks>0 {
+        let current=b.size
+        b.lerp(current,diameter,ticks,game_time)
+    } else {
+        b.moving=false
+        b.size=diameter
+        b.dirty=true
+    }
+    var w=Writer.new()
+    if ticks>0 and b.moving {
+        write_packet(ClientboundSetBorderLerpSize{old_size:b.size,new_size:b.lerp_target(),lerp_time:b.lerp_time()},State.Play,mut w)
+    } else {
+        write_packet(ClientboundSetBorderSize{size:b.lerp_target()},State.Play,mut w)
+    }
+    emit(w)
+}
+fn delay(b:mut Border,value:i32){
+    b.warning_time=value
+    b.dirty=true
+    var w=Writer.new()
+    write_packet(ClientboundSetBorderWarningDelay{warning_delay:b.warning_time},State.Play,mut w)
+    emit(w)
+}
+fn distance(b:mut Border,value:i32){
+    b.warning_blocks=value
+    b.dirty=true
+    var w=Writer.new()
+    write_packet(ClientboundSetBorderWarningDistance{warning_blocks:b.warning_blocks},State.Play,mut w)
+    emit(w)
+}
+pub fn main(){
+    var defaults=BorderSettings.default()
+    defaults.size=512.0
+    var border=Border.new(defaults,1000,29999984)
+    var initial=Writer.new()
+    write_packet(border.packet(),State.Play,mut initial)
+    emit(initial)
+
+    new_center(mut border,f64.from_bits(0x8000000000000000u64),19.5)
+    delay(mut border,128)
+    distance(mut border,2000000)
+    set_size(mut border,400.0,0,1000)
+    assert(not border.moving and border.size==400.0)
+    set_size(mut border,80.0,8,1000)
+    border.tick()
+    border.tick()
+    assert(border.moving and border.size==320.0 and border.lerp_time()==6)
+    set_size(mut border,960.0,4294967313,1002)
+    assert(border.size==320.0 and border.lerp_time()==4294967313)
+    set_size(mut border,320.0,64,1002)
+    assert(not border.moving and border.lerp_time()==0)
+    set_size(mut border,64.0,0,1002)
+    set_size(mut border,32.0,4,1002)
+    new_center(mut border,-123.5,0.125)
+    for _ in 0..4 {border.tick()}
+    assert(not border.moving and border.size==32.0 and border.lerp_time()==0)
+    set_size(mut border,32.0,0,1006)
+
+    // Direct raw writer vectors outside command or simulation scope.
+    var raw=Writer.new()
+    write_packet(ClientboundSetBorderSize{size:f64.from_bits(0x7ff800000000125au64)},State.Play,mut raw)
+    emit(raw)
+    var d=Writer.new()
+    write_packet(ClientboundSetBorderWarningDelay{warning_delay:-1},State.Play,mut d)
+    emit(d)
+    var m=Writer.new()
+    write_packet(ClientboundSetBorderWarningDistance{warning_blocks:-2147483648},State.Play,mut m)
+    emit(m)
+    var time=Writer.new()
+    write_packet(ClientboundSetBorderLerpSize{old_size:1.0,new_size:2.0,lerp_time:-9223372036854775808},State.Play,mut time)
+    emit(time)
+}

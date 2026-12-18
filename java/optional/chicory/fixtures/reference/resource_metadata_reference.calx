@@ -1,0 +1,92 @@
+// Pinned loader/listing path checks over synthetic text only. No file or archive is opened.
+module resource_metadata_reference
+import plugin.bundle.{NameClash, NameFault, entry_max, find_clash, name_fault, BUNDLE_MAX}
+import plugin.directory_listing.{TRANSLATIONS_MAX, description_size_problem, read_listing}
+import plugin.manifest.{Manifest, main_problem}
+
+fn check(condition: bool, what: String) {
+    if not condition { panic(what) }
+}
+
+fn tag(name: String) -> String {
+    let fault = name_fault(name) else return String("OK")
+    return match fault {
+        NameFault.Empty => String("EMPTY"),
+        NameFault.Long => String("LONG"),
+        NameFault.EmptyPart => String("EMPTY_PART"),
+        NameFault.LongPart => String("LONG_PART"),
+        NameFault.Character => String("CHARACTER"),
+        NameFault.Dot => String("DOT"),
+        NameFault.Device(_) => String("DEVICE"),
+    }
+}
+
+fn omitted_main() {
+    let m = Manifest.parse("id = 'preview'\nversion = '1.0.0'\napi_version = '1.1'\n")!
+    check(m.main.is_empty(), "omitted main metadata")
+    let n = Manifest.parse("id = 'preview'\nversion = '1.0.0'\napi_version = '1.1'\nmain = './src/main.calx'\n")!
+    check(n.main == "./src/main.calx", "relative source main metadata")
+}
+
+fn paths() {
+    let long = String("a").repeat(201)
+    let part = "assets/{String("b").repeat(101)}"
+    let names: List<String> = ["",long,"assets//view.md",part,"assets/é.md","assets/.view.md","assets/com0.txt",
+        "assets/LPT9.meta","assets/","plugin.toml","native/linux-x64.so","assets/desc.MD"]
+    let expected: List<String> = ["EMPTY","LONG","EMPTY_PART","LONG_PART","CHARACTER","DOT","DEVICE","DEVICE","OK","OK","OK","OK"]
+    for i in 0..names.len() {
+        let category = tag(names[i].copy())
+        check(category == expected[i],"portable name category {i}")
+        println("name {i} {category}")
+    }
+    let source_only = String(".\\src\\main.calx")
+    check(main_problem(source_only.copy()) == none and name_fault(source_only) != none, "source versus archive syntax")
+    check(main_problem("") != none and main_problem("-entry.calx") != none, "empty or option-like main")
+    check(main_problem("/entry.calx") != none and main_problem("X:entry.calx") != none, "relative source main")
+    check(main_problem("src/../entry.calx") != none and main_problem("src//entry.calx") != none, "source component rules")
+    check(main_problem("src/entry.CALX") != none and main_problem("./src/entry.calx") == none, "source suffix")
+    omitted_main()
+}
+
+fn clashes() {
+    let NameClash.Case(c) = find_clash(["assets/README.md","assets/readme.md"])! else panic("duplicate case")
+    check(c == "assets/readme.md", "duplicate case detail")
+    let NameClash.FolderCase(f) = find_clash(["Assets/one.md","assets/two.md"])! else panic("folder case")
+    check(f == "assets/", "folder case detail")
+    let NameClash.FileAsFolder(d) = find_clash(["assets/readme/icon.png","assets/readme"])! else panic("file as folder")
+    check(d == "assets/readme", "file as folder detail")
+    check(find_clash(["assets/","assets/readme.md"]) == none, "explicit folder is fine")
+    let NameClash.Case(e) = find_clash(["assets/readme","assets/readme/icon.png","ASSETS/README"])! else panic("clash precedence")
+    check(e == "ASSETS/README", "case before deferred file-as-folder check")
+}
+
+fn listing(extra: String) -> String {
+    return "[directory]\nsummary = 'Synthetic local fixture'\ncategory = 'utility'\n{extra}\n[[directory.compatibility]]\nmc_version = '26.4.1'\nprotocol = 779\ncalcite_version = '0.1.0'\nplayers = 'no_client_install'\n"
+}
+
+fn listing_refs() {
+    let (valid, problems) = read_listing(listing("description_file = 'assets/Description.md'\ntranslations_file = 'assets/l10n/text.json'"))
+    check(problems.is_empty(),"valid resource references")
+    let complete = valid!
+    check(complete.description_file == some(String("assets/Description.md")), "description case retained")
+    check(complete.translations_file == some(String("assets/l10n/text.json")), "translation path retained")
+    for bad in ["description_file = 'README.md'","description_file = 'assets/Description.MD'",
+                "description_file = 'assets//doc.md'","description_file = 7",
+                "translations_file = 'data/strings.json'","translations_file = 'assets/text.JSON'",
+                "translations_file = 'assets/'","translations_file = 1"] {
+        let (entry, issues) = read_listing(listing(bad))
+        check(entry == none and issues.len() == 1, "bad listing reference {bad}")
+    }
+    check(description_size_problem(80000) == none and description_size_problem(80001) != none, "description byte threshold")
+    check(TRANSLATIONS_MAX == 450000, "translation byte ceiling")
+    check(entry_max("plugin.toml") == 1048576 and entry_max("assets/icon.png") == 134217728 and BUNDLE_MAX == 536870912,
+          "bundle header limits")
+    println("resources description=assets/Description.md translations=assets/l10n/text.json caps=80000,450000")
+}
+
+pub fn main() {
+    paths()
+    clashes()
+    listing_refs()
+    println("original resource metadata: source main, portable entry names/collisions and listing references")
+}

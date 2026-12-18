@@ -21,6 +21,9 @@ import java.util.UUID;
 public final class ScalarItemStacks {
     private static final int PATCH_BUDGET = 16;
     public static final int BUNDLE_DEPTH = 2, BUNDLE_ENTRIES = 16, STOCK_TREE_NODES = 64, CONTAINER_WIDTH = 256;
+    public static final int ITEM_LITERAL_UNITS = 128, ITEM_LORE_LINES = 16;
+    private static final NbtCodec.Limits ITEM_LITERAL_READ = new NbtCodec.Limits(1, 1, 3 + 3 * ITEM_LITERAL_UNITS, 1);
+    private static final String STOCK_LITERAL = "/calcite/wire/stock-literal-item-text-26.4.1.tsv";
     private static final String RESOURCE = "/calcite/wire/scalar-item-defaults-26.4.1.tsv";
     private static final String STOCK_LIMITS = "/calcite/wire/extended-stock-item-defaults-26.4.1.tsv";
 
@@ -29,17 +32,18 @@ public final class ScalarItemStacks {
         GLINT_OVERRIDE("enchantment_glint_override", false),
         MAX_STACK_SIZE("max_stack_size", true), MAX_DAMAGE("max_damage", true), WAXED("waxed", true),
         ENCHANTMENTS("enchantments", true), STORED_ENCHANTMENTS("stored_enchantments", true),
-        BUNDLE_CONTENTS("bundle_contents", true), CONTAINER("container", true), PROFILE("profile", true);
+        BUNDLE_CONTENTS("bundle_contents", true), CONTAINER("container", true), PROFILE("profile", true),
+        CUSTOM_NAME("custom_name", true), LORE("lore", true);
 
         private final String key;
         private final boolean extendedOnly;
         Component(String key, boolean extendedOnly) { this.key = "minecraft:" + key; this.extendedOnly = extendedOnly; }
         public String key() { return key; }
         public boolean enchantments() { return this == ENCHANTMENTS || this == STORED_ENCHANTMENTS; }
-        private boolean structured() { return enchantments() || this == BUNDLE_CONTENTS || this == CONTAINER || this == PROFILE; }
+        private boolean structured() { return enchantments() || this == BUNDLE_CONTENTS || this == CONTAINER || this == PROFILE || this == CUSTOM_NAME || this == LORE; }
     }
 
-    private enum View { BASIC, SCALAR_LIMITS, STOCK_ENCHANTMENT, STOCK_BUNDLE, STOCK_CONTAINER, STOCK_DISPLAY }
+    private enum View { BASIC, SCALAR_LIMITS, STOCK_ENCHANTMENT, STOCK_BUNDLE, STOCK_CONTAINER, STOCK_DISPLAY, STOCK_LITERAL }
 
     private static final class StockTree {
         private int nodes;
@@ -48,7 +52,7 @@ public final class ScalarItemStacks {
         }
     }
 
-    public sealed interface Value permits NumberValue, FlagValue, UnitValue, EnchantmentValue, BundleValue, ContainerValue, DisplayProfile {}
+    public sealed interface Value permits NumberValue, FlagValue, UnitValue, EnchantmentValue, BundleValue, ContainerValue, DisplayProfile, ItemLiteral, ItemLore {}
     /** The stock projection supports empty or a single stock entry; larger maps remain unsupported. */
     public record EnchantmentValue(int index, int level) implements Value {
         public static final EnchantmentValue EMPTY = new EnchantmentValue(-1, 0);
@@ -79,6 +83,13 @@ public final class ScalarItemStacks {
     }
     /** Detached display metadata, not an account reference or authentication credential. */
     public record DisplayProfile(String name, UUID id, boolean fullWireForm) implements Value {}
+    public record ItemLiteral(String text) implements Value {
+        public ItemLiteral { Objects.requireNonNull(text); }
+    }
+    public record ItemLore(List<String> lines) implements Value {
+        public static final ItemLore EMPTY = new ItemLore(List.of());
+        public ItemLore { lines = List.copyOf(lines); }
+    }
     public record NumberValue(int value) implements Value {}
     public record FlagValue(boolean value) implements Value {}
     public enum UnitValue implements Value { INSTANCE }
@@ -160,6 +171,9 @@ public final class ScalarItemStacks {
 
     /** Opt-in detached names/UUIDs only; profile properties and skin locations are not supported. */
     public PlayContainerPackets.StackCodec<Stack> stockDisplayCodec() { return slotCodec(View.STOCK_DISPLAY); }
+
+    /** Detached plain text only, never bridges styles/commands/events or creative authority. */
+    public PlayContainerPackets.StackCodec<Stack> stockLiteralCodec() { return slotCodec(View.STOCK_LITERAL); }
 
     private PlayContainerPackets.StackCodec<Stack> slotCodec(View view) {
         return new PlayContainerPackets.StackCodec<>() {
@@ -246,7 +260,7 @@ public final class ScalarItemStacks {
                     case DAMAGE, REPAIR_COST, MAX_STACK_SIZE, MAX_DAMAGE -> 5;
                     case UNBREAKABLE, WAXED -> 0;
                     case GLINT_OVERRIDE -> 1;
-                    case ENCHANTMENTS, STORED_ENCHANTMENTS, BUNDLE_CONTENTS, CONTAINER, PROFILE ->
+                    case ENCHANTMENTS, STORED_ENCHANTMENTS, BUNDLE_CONTENTS, CONTAINER, PROFILE, CUSTOM_NAME, LORE ->
                             throw new ProtocolException("structured projection not allowed in creative frames");
                 };
                 var field = new PacketReader(r.bytes(r.count(maximum)));
@@ -283,7 +297,32 @@ public final class ScalarItemStacks {
                 yield new ContainerValue(width, occupied);
             }
             case PROFILE -> readDisplayProfile(r);
+            case CUSTOM_NAME -> new ItemLiteral(readItemLiteral(r));
+            case LORE -> {
+                int count = r.count(ITEM_LORE_LINES);
+                var lines = new ArrayList<String>(count);
+                for (int i = 0; i < count; i++) lines.add(readItemLiteral(r));
+                yield new ItemLore(lines);
+            }
         };
+    }
+
+    private static String readItemLiteral(PacketReader reader) throws ProtocolException {
+        try {
+            var tag = NbtCodec.readNetwork(reader, ITEM_LITERAL_READ);
+            if (tag instanceof NbtCodec.StringTag text && itemLiteralAllowed(text.value())) return text.value();
+        } catch (IOException unsupported) {
+            throw new ProtocolException("NBT display component outside the stock literal subset");
+        }
+        throw new ProtocolException("only a stock literal string component is supported");
+    }
+
+    private static void writeItemLiteral(PacketWriter writer, String text) throws ProtocolException {
+        try {
+            writer.raw(NbtCodec.writeNetwork(new NbtCodec.StringTag(text)));
+        } catch (IOException unsupported) {
+            throw new ProtocolException("cannot write stock literal NBT");
+        }
     }
 
     private static DisplayProfile readDisplayProfile(PacketReader reader) throws ProtocolException {
@@ -381,6 +420,11 @@ public final class ScalarItemStacks {
                 }
             }
             case DisplayProfile profile -> writeDisplayProfile(w, profile);
+            case ItemLiteral text -> writeItemLiteral(w, text.text());
+            case ItemLore lore -> {
+                w.varInt(lore.lines().size());
+                for (String line : lore.lines()) writeItemLiteral(w, line);
+            }
         }
     }
 
@@ -403,12 +447,19 @@ public final class ScalarItemStacks {
             case BUNDLE_CONTENTS -> v instanceof BundleValue;
             case CONTAINER -> v instanceof ContainerValue;
             case PROFILE -> v instanceof DisplayProfile p && displayProfileAllowed(p);
+            case CUSTOM_NAME -> v instanceof ItemLiteral p && itemLiteralAllowed(p.text());
+            case LORE -> v instanceof ItemLore p && p.lines().size() <= ITEM_LORE_LINES && p.lines().stream().allMatch(ScalarItemStacks::itemLiteralAllowed);
         };
     }
 
     public static boolean displayProfileAllowed(DisplayProfile p) {
         if ((p.fullWireForm() && (p.name() == null || p.id() == null)) || (p.name() == null && p.id() == null)) return false;
         return p.name() == null || p.name().length() <= 16 && p.name().chars().allMatch(c -> c >= 33 && c <= 126);
+    }
+
+    public static boolean itemLiteralAllowed(String value) {
+        return value.length() <= ITEM_LITERAL_UNITS
+                && value.codePoints().allMatch(p -> !Character.isISOControl(p) && (p < 0xd800 || p > 0xdfff));
     }
 
     private ItemFacts knownItem(int item) throws ProtocolException {
@@ -424,11 +475,13 @@ public final class ScalarItemStacks {
     }
 
     private static boolean allowed(Component c, View view) {
-        if (c == Component.PROFILE) return view == View.STOCK_DISPLAY;
-        if (c == Component.CONTAINER) return view == View.STOCK_CONTAINER || view == View.STOCK_DISPLAY;
-        if (c == Component.BUNDLE_CONTENTS) return view == View.STOCK_BUNDLE || view == View.STOCK_CONTAINER || view == View.STOCK_DISPLAY;
+        if (c == Component.CUSTOM_NAME || c == Component.LORE) return view == View.STOCK_LITERAL;
+        if (c == Component.PROFILE) return view == View.STOCK_DISPLAY || view == View.STOCK_LITERAL;
+        if (c == Component.CONTAINER) return view == View.STOCK_CONTAINER || view == View.STOCK_DISPLAY || view == View.STOCK_LITERAL;
+        if (c == Component.BUNDLE_CONTENTS) return view == View.STOCK_BUNDLE || view == View.STOCK_CONTAINER
+                || view == View.STOCK_DISPLAY || view == View.STOCK_LITERAL;
         if (c.enchantments()) return view == View.STOCK_ENCHANTMENT || view == View.STOCK_BUNDLE
-                || view == View.STOCK_CONTAINER || view == View.STOCK_DISPLAY;
+                || view == View.STOCK_CONTAINER || view == View.STOCK_DISPLAY || view == View.STOCK_LITERAL;
         return !c.extendedOnly || view != View.BASIC;
     }
 
@@ -468,6 +521,7 @@ public final class ScalarItemStacks {
             require(byId[profile] == null, "unique stock display profile component ID");
             byId[profile] = Component.PROFILE;
             ids.put(Component.PROFILE, profile);
+            boolean[] loreDefaults = readLiteralDefaults(count, typeCount, byId, ids);
             for (int i = 0; i < count; i++) {
                 var row = fields(in.readLine(), 9);
                 require(row[0].equals("I") && Integer.parseInt(row[1]) == i, "dense item network IDs");
@@ -489,6 +543,7 @@ public final class ScalarItemStacks {
                 if (enchantments.hasDefault(i, true)) defaults.put(Component.STORED_ENCHANTMENTS, EnchantmentValue.EMPTY);
                 if (bundles.hasDefault(i, row[2])) defaults.put(Component.BUNDLE_CONTENTS, BundleValue.EMPTY);
                 if (containers.hasDefault(i, row[2])) defaults.put(Component.CONTAINER, ContainerValue.EMPTY);
+                if (loreDefaults[i]) defaults.put(Component.LORE, ItemLore.EMPTY);
                 items[i] = new ItemFacts(row[2], maxStack, maxDamage, defaults);
             }
             require(items[air].key().equals("minecraft:air") && in.readLine() == null, "item fixture end");
@@ -534,6 +589,27 @@ public final class ScalarItemStacks {
         }
     }
 
+    private static boolean[] readLiteralDefaults(int items, int typeCount, Component[] byId, Map<Component, Integer> ids)
+            throws IOException {
+        var stream = ScalarItemStacks.class.getResourceAsStream(STOCK_LITERAL);
+        try (var in = new BufferedReader(new InputStreamReader(Objects.requireNonNull(stream, STOCK_LITERAL), StandardCharsets.UTF_8))) {
+            var header = fields(in.readLine(), 4);
+            require(header[0].equals("R") && header[1].equals("26.4.1") && Integer.parseInt(header[2]) == items
+                    && Integer.parseInt(header[3]) == typeCount, "stock literal item registry counts");
+            readComponent(in, Component.CUSTOM_NAME, typeCount, byId, ids);
+            readComponent(in, Component.LORE, typeCount, byId, ids);
+            var lore = new boolean[items];
+            java.util.Arrays.fill(lore, true);
+            for (String row; (row = in.readLine()) != null;) {
+                var markers = fields(row, 2);
+                int id = Integer.parseInt(markers[1]);
+                require(markers[0].equals("N") && id >= 0 && id < items && lore[id], "stock absent lore prototype");
+                lore[id] = false;
+            }
+            return lore;
+        }
+    }
+
     private static Value readDefault(Component c, String s) {
         if (s.equals("-")) return null;
         return switch (c) {
@@ -546,7 +622,7 @@ public final class ScalarItemStacks {
                 require(s.equals("true") || s.equals("false"), "boolean item default");
                 yield new FlagValue(Boolean.parseBoolean(s));
             }
-            case ENCHANTMENTS, STORED_ENCHANTMENTS, BUNDLE_CONTENTS, CONTAINER, PROFILE -> throw new IllegalArgumentException("not a scalar default column");
+            case ENCHANTMENTS, STORED_ENCHANTMENTS, BUNDLE_CONTENTS, CONTAINER, PROFILE, CUSTOM_NAME, LORE -> throw new IllegalArgumentException("not a scalar default column");
         };
     }
 

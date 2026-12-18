@@ -36,13 +36,14 @@ public final class PinnedVanillaRegistrySnapshot {
     ).stream().map(n->"minecraft:"+n).toList();
 
     private final byte[] offer,tags;
+    private final boolean verified;
     private final List<byte[]> compact,complete;
     private final Map<String,Map<String,Integer>> index;
 
     private PinnedVanillaRegistrySnapshot(byte[] offer,byte[] tags,List<byte[]> compact,List<byte[]> complete,
-                                         Map<String,Map<String,Integer>> index) {
+                                         Map<String,Map<String,Integer>> index,boolean verified) {
         this.offer=offer; this.tags=tags; this.compact=List.copyOf(compact); this.complete=List.copyOf(complete);
-        this.index=Map.copyOf(index);
+        this.index=Map.copyOf(index);this.verified=verified;
     }
 
     public static PinnedVanillaRegistrySnapshot load(Path local) throws IOException {
@@ -53,7 +54,7 @@ public final class PinnedVanillaRegistrySnapshot {
         byte[] bytes=source.readNBytes(MAX_BYTES+1);
         if(bytes.length>MAX_BYTES) throw new ProtocolException("registry snapshot exceeds 8 MiB");
         if(!sha256(bytes).equals(SHA256)) throw new ProtocolException("registry snapshot SHA-256 differs from pinned vanilla 26.4.1 data");
-        return decode(bytes);
+        return decode(bytes,true);
     }
 
     public OptionalInt networkId(String registry,String entry) {
@@ -64,6 +65,7 @@ public final class PinnedVanillaRegistrySnapshot {
         var ids=index.get(registry); if(ids==null) throw new IllegalArgumentException("unknown synchronized registry");
         return ids.size();
     }
+    boolean verifiedExport(){return verified;}
     List<ConfigurationPackets.KnownPack> knownPacks() { return CORE; }
     byte[] offerPacket() { return offer.clone(); }
     byte[] tagPacket() { return tags.clone(); }
@@ -73,6 +75,9 @@ public final class PinnedVanillaRegistrySnapshot {
     // Also tested directly with deliberately invalid and synthetic bytes; load() authenticates the
     // export first and foreign/custom pack data is not admitted through the pinned public factory.
     static PinnedVanillaRegistrySnapshot decode(byte[] data) throws IOException {
+        return decode(data,false);
+    }
+    private static PinnedVanillaRegistrySnapshot decode(byte[] data,boolean verified) throws IOException {
         if(data.length>MAX_BYTES) throw new ProtocolException("registry snapshot exceeds 8 MiB");
         var r=new PacketReader(data);
         if(r.i32()!=MAGIC || r.i32()!=MinecraftProtocol.PROTOCOL_VERSION)
@@ -116,7 +121,7 @@ public final class PinnedVanillaRegistrySnapshot {
                     throw new ProtocolException("tag refers to an out-of-range synchronized registry ID");
             }
         }
-        return new PinnedVanillaRegistrySnapshot(offer,tags,compact,complete,indexes);
+        return new PinnedVanillaRegistrySnapshot(offer,tags,compact,complete,indexes,verified);
     }
     static String sha256(byte[] bytes) {
         try { return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)); }

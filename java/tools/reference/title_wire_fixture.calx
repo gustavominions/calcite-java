@@ -1,0 +1,119 @@
+/// Original HostBox title effects projected in the order of Network's PlayerChange handlers.
+module title_wire_fixture
+
+import chat.component.{Component,Style,TextColor}
+import plugin.abi_v1.{CtxToken,HostV1,Memory,PlayerInfo,SCOPE_REGION,dispatch}
+import plugin.host.{Bindings,HostBox,OnlinePlayer,PlayerChange,collect_effects}
+import protocol.play.{ClientboundClearTitles,ClientboundSetActionBarText,ClientboundSetSubtitleText,ClientboundSetTitleText,ClientboundSetTitlesAnimation}
+import protocol.state.{State}
+import protocol.wire.{Reader,Writer,write_packet}
+import registry.components.{ItemCodecs}
+import registry.registries.{Registries}
+import std.bytes.{hex}
+
+const PLAYER:u64=0x0100000300000008
+const WORLD:u64=0x0300000100000002
+struct Buffer { bytes:List<u8> }
+impl Memory for Buffer {
+    fn fits(self,ptr:u64,len:u64)->bool {
+        let size=u64(self.bytes.len())
+        return len==0 or (ptr<=size and len<=size-ptr)
+    }
+    fn read(self,ptr:u64,len:u64)->List<u8>? {
+        if len==0 { return some([]) }
+        if not self.fits(ptr,len) { return none }
+        return some(self.bytes[usize.wrap(ptr)..usize.wrap(ptr+len)])
+    }
+    fn write(mut self,ptr:u64,data:List<u8>)->bool {
+        if not self.fits(ptr,u64(data.len())) { return false }
+        for i in 0..data.len() { self.bytes[usize.wrap(ptr)+i]=data[i] }
+        return true
+    }
+}
+
+fn encoded(c:Component)->List<u8> {
+    var w=Writer.new()
+    c.write(mut w)
+    if let p=w.problem(){panic(p)}
+    return w.into_bytes()
+}
+fn emit(w:own Writer) {
+    if let p=w.problem(){panic(p)}
+    let body=hex(w.into_bytes())
+    println(body)
+}
+fn animation(a:i32,b:i32,c:i32) {
+    var w=Writer.new()
+    write_packet(ClientboundSetTitlesAnimation{fade_in:a,stay:b,fade_out:c},State.Play,mut w)
+    emit(w)
+}
+fn effects(ch:List<PlayerChange>) {
+    for event in ch {
+        match event {
+            PlayerChange.Title(raw,title,sub,fade,stay,out) => {
+                assert(raw==PLAYER)
+                animation(fade,stay,out)
+                if not sub.is_empty() {
+                    var r=Reader.new(sub.copy())
+                    let text=Component.read(mut r)!
+                    var w=Writer.new()
+                    write_packet(ClientboundSetSubtitleText{text:text},State.Play,mut w)
+                    emit(w)
+                }
+                if not title.is_empty() {
+                    var r=Reader.new(title.copy())
+                    let text=Component.read(mut r)!
+                    var w=Writer.new()
+                    write_packet(ClientboundSetTitleText{text:text},State.Play,mut w)
+                    emit(w)
+                }
+            },
+            PlayerChange.ClearTitle(raw,reset) => {
+                assert(raw==PLAYER)
+                var w=Writer.new()
+                write_packet(ClientboundClearTitles{reset:reset},State.Play,mut w)
+                emit(w)
+            },
+            _ => panic("unexpected host player change"),
+        }
+    }
+}
+fn queue(h:mut dyn HostV1,mem:mut dyn Memory,ctx:CtxToken,title:List<u8>,sub:List<u8>,a:u64,b:u64,c:u64)->i32 {
+    assert(mem.write(0,title))
+    assert(mem.write(256,sub))
+    return dispatch(mut h,mut mem,185,ctx,[PLAYER,0,u64(title.len()),256,u64(sub.len()),a,b,c])
+}
+pub fn main() {
+    var host=HostBox.new("title-fixture",1,1)
+    let ctx=host.begin(SCOPE_REGION,false,[])
+    var b=Bindings.empty(none)
+    b.region=1
+    b.region_world=WORLD
+    b.online=some(Shared([OnlinePlayer{info:PlayerInfo{player:PLAYER,world:WORLD},name:"Fixture",region:1}]))
+    b.items=some(Shared(ItemCodecs.new(Shared(Registries{synced:[],builtin:[]}))))
+    _=host.attach(b)
+    var h=host.wasm_host()
+    var mem:dyn Memory=Buffer{bytes:[0u8;512]}
+    let title=encoded(Component.literal("Trial complete").styled(Style{color:TextColor.named("gold"),bold:some(true)}))
+    let sub=encoded(Component.literal("Nørth 🧭"))
+    let empty_text=encoded(Component.empty())
+    assert(queue(mut h,mut mem,ctx,title.copy(),sub.copy(),10,70,20)==0)
+    assert(queue(mut h,mut mem,ctx,title.copy(),[],1,3,7)==0)
+    assert(queue(mut h,mut mem,ctx,[],empty_text,0,0,0)==0)
+    assert(queue(mut h,mut mem,ctx,[],[],0,2147483647,0)==0)
+    assert(queue(mut h,mut mem,ctx,title.copy(),sub.copy(),2147483647,1,0)<0)
+    assert(queue(mut h,mut mem,ctx,title.copy(),[],0xffffffff,0,0)<0)
+    assert(dispatch(mut h,mut mem,186,ctx,[PLAYER,0])==0)
+    assert(dispatch(mut h,mut mem,186,ctx,[PLAYER,1])==0)
+    let captured=collect_effects(host.state_addr(),true)
+    assert(captured.players.len()==6)
+    effects(captured.players)
+    host.end()
+
+    // Action bar and signed extreme timings use the original packet codec, outside the
+    // nonnegative (and bounded-sum) plugin API. No actual client or game server runs here.
+    var w=Writer.new()
+    write_packet(ClientboundSetActionBarText{text:Component.translatable("fixture.toast",[Component.literal("2/3")])},State.Play,mut w)
+    emit(w)
+    animation(-1,-2147483648,2147483647)
+}

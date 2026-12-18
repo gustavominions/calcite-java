@@ -56,46 +56,21 @@ final class CommandItemArgument {
         expect(r,']');
     }
 
-    static void predicate(CommandReader r,CommandGrammar grammar) {
-        space(r);
-        if (r.peek()=='*') r.at++;
-        else if (r.peek()=='#') {
-            r.at++;
-            space(r);
-            int start=r.at;
-            r.identifier();
-            if (start==r.at) throw r.error("argument.id.invalid");
-        } else {
-            int start=r.at;
-            String name=r.identifier();
-            if (start==r.at) throw r.error("argument.id.invalid");
-            if (!grammar.registries.get("minecraft:item").contains(name)) throw r.error("argument.item.id.invalid",name);
-        }
-        int end=r.at;
-        space(r);
-        if (r.peek()!='[') { r.at=end; return; }
-        r.at++;
-        space(r);
-        if (r.peek()==']') { r.at++; return; }
-        throw new CommandParser.UnsupportedArgument("item predicate terms");
-    }
-
-    private static void validate(CommandReader r,String component,Tag value,int at,
+    static void validate(CommandReader r,String component,Tag value,int at,
                                  CommandGrammar grammar,Function<String,Set<String>> snapshot) {
         if (component.equals("minecraft:custom_name") || component.equals("minecraft:item_name")) {
-            CommandComponentArgument.require(value);
+            CommandComponentArgument.require(value,grammar.entities);
             return;
         }
-        if (component.equals("minecraft:entity_data") && value instanceof CompoundTag data &&
-                data.children().get("id") instanceof StringTag type &&
-                grammar.entities.contains(qualified(type.value()))) return;
-        if ((component.equals("minecraft:enchantments") || component.equals("minecraft:stored_enchantments")) &&
-                value instanceof CompoundTag levels) {
-            if (levels.children().isEmpty()) return;
-            var names=snapshot.apply("minecraft:enchantment");
-            if (names!=null && levels.children().entrySet().stream().allMatch(entry ->
-                    names.contains(qualified(entry.getKey())) && entry.getValue() instanceof IntTag amount &&
-                    amount.value()>=1 && amount.value()<=255)) return;
+        if (CommandItemValueCodecs.handles(component) || CommandItemMetadata.handles(component)) {
+            String error=CommandItemValueCodecs.handles(component)
+                    ? CommandItemValueCodecs.error(component,value,grammar,snapshot)
+                    : CommandItemMetadata.error(component,value,grammar,snapshot);
+            if (error!=null) {
+                r.at=at;
+                throw r.error(PREFIX+"malformed",component,error);
+            }
+            return;
         }
         if (UNIT.contains(component) ||
                 component.equals("minecraft:custom_data") && value instanceof CompoundTag ||

@@ -17,6 +17,7 @@ import java.util.concurrent.*;
 import java.util.concurrent.atomic.*;
 import static calcite.wire.MinecraftProtocol.State.*;
 import static calcite.wire.PacketRegistry.Direction.CLIENTBOUND;
+import static calcite.wire.PacketRegistry.Direction.SERVERBOUND;
 import static calcite.world.SavedWorldTcpAdmissionTest.*;
 
 public final class SharedSavedWorldDistanceTest {
@@ -52,6 +53,7 @@ public final class SharedSavedWorldDistanceTest {
                     distances.levels(NEW_CENTER),distances.levels(PROBE)));
         }
     }
+    private enum Reload { OFF, PINNED, CUSTOM, WRONG_REALM }
     private record Connection(Result auth) {}
     private static final class Peer {
         final Headless host;
@@ -61,13 +63,22 @@ public final class SharedSavedWorldDistanceTest {
         final LoginConfigurationSession session;
         final Profile profile;
         final UUID nonce;
+        final LoginConfigurationSession.Configuration reloadConfig;
+        final Reload reload;
+        final AtomicBoolean reloadRequested=new AtomicBoolean();
+        final AtomicReference<Boolean> reloadAccepted=new AtomicReference<>();
+        final AtomicReference<Result> changedOptions=new AtomicReference<>();
+        final AtomicReference<PlayJoinBootstrap.PlayerPosition> originalWarp=new AtomicReference<>();
         final AtomicInteger authenticates=new AtomicInteger();
 
-        Peer(SavedWorldStart world,PinnedVanillaRegistrySnapshot registry,WorldOwner owner,Profile profile)throws IOException{
-            saved=world;this.profile=profile;nonce=new UUID(222,profile.entity());
+        Peer(SavedWorldStart world,PinnedVanillaRegistrySnapshot registry,WorldOwner owner,Profile profile,Reload reload)throws IOException{
+            saved=world;this.profile=profile;this.reload=reload;nonce=new UUID(222,profile.entity());
             host=new Headless(saved,registry,profile.verified(),null,owner::enter,profile.entity(),profile.origin());
             bridge=new ConfigSpawnBridge(host,1,Duration.ofSeconds(8));
             play=new BoundedPlayTranscript(host,24,4,Duration.ofSeconds(4));
+            reloadConfig=reload==Reload.OFF?null:reload==Reload.CUSTOM?
+                    new LoginConfigurationSession.Configuration("custom",List.of("minecraft:vanilla"),List.of(),List.of(),List.of()):
+                    saved.configuration(registry,"distance-registry-reentry-fixture");
             session=new LoginConfigurationSession((name,digest,ip)->{
                 require(name.equals(profile.verified().name())&&digest.matches("[0-9A-V]{40}")&&ip.isLoopbackAddress(),"fixture verifier");
                 authenticates.incrementAndGet();return Optional.of(profile.verified());
@@ -94,9 +105,36 @@ public final class SharedSavedWorldDistanceTest {
                     public byte[] receive()throws IOException{return channel.receive();}
                     public void send(byte[] frame)throws IOException{channel.send(frame);}
                     public void stopReading()throws IOException{if(!peer.isInputShutdown())peer.shutdownInput();}
-                }));
+                },plan(channel,r)));
                 return new Connection(result);
             }
+        }
+        private PlayRegistryResume plan(LoginConfigurationSession.ActivePlayChannel channel,Result admitted){
+            if(reloadConfig==null)return null;
+            var machine=channel.bindRegistryReload(reloadConfig);
+            equal(machine.preservesSavedVanilla(admitted),reload!=Reload.CUSTOM);
+            var equalLooking=new Result(admitted.profile(),admitted.clientInformation(),admitted.clientBrand(),admitted.acceptedAllKnownPacks());
+            require(equalLooking.equals(admitted)&&!machine.preservesSavedVanilla(equalLooking),"same details are not this active admission object");
+            return new PlayRegistryResume(machine,profile.entity(),this::state);
+        }
+        private PlayRegistryResume.State state(Result retained,calcite.game.AuthoritativeMovement.Snapshot self){
+            changedOptions.set(retained);
+            var boot=host.boot;var tail=host.tail;
+            var wanted=ChunkPos.containing(self.position().x(),self.position().z());
+            var level=new PlayPreChunkJoin(tail.others(),tail.self(),tail.border(),tail.time(),tail.spawn(),tail.weather(),
+                    tail.ticking(),tail.steps(),new PlayWorldPackets.ChunkCenter(wanted.x(),wanted.z()),tail.postEffects(),tail.inventory());
+            var prefix=boot.prefix();
+            if(reload==Reload.WRONG_REALM){
+                var a=prefix.login();var p=a.spawn();
+                var moved=new PlayJoinPackets.SpawnInfo(0,"minecraft:overworld",p.mode(),p.previousMode(),p.flat(),
+                        p.lastDeath(),p.portalCooldown(),p.seaLevel());
+                prefix=new PlayJoinPackets.Prefix(new PlayJoinPackets.Login(a.entityId(),a.hardcore(),a.dimensions(),a.maxPlayers(),
+                        a.chunkRadius(),a.simulationDistance(),a.reducedDebug(),a.showDeathScreen(),a.limitedCrafting(),
+                        moved,a.onlineMode(),a.enforcesSecureChat()),prefix.difficulty(),prefix.abilities(),prefix.heldSlot());
+            }
+            return new PlayRegistryResume.State(prefix,boot.recipes(),boot.permissions(),boot.commands(),boot.bookSettings(),boot.book(),
+                    level,new PlayRegistryResume.View(c->{throw new AssertionError("resume tried an unproved replacement chunk reader");},
+                    PlayerChunkView.Rate.vanilla(),2,1,1,PlayerChunkView.DEFAULT_BYTES_PER_TICK));
         }
         Client start(Socket socket,ServerSocket listener,byte[] initial)throws Exception{
             socket.connect(listener.getLocalSocketAddress(),6000);socket.setSoTimeout(12000);
@@ -105,6 +143,7 @@ public final class SharedSavedWorldDistanceTest {
             require(Arrays.equals(client.read(),ConfigurationPackets.finish()),"before-ACK admission gate");
             equal(host.allocated.get(),0);client.send(ConfigurationPackets.acceptedFinish());
             var join=readJoin(client,profile.verified(),profile.entity(),profile.origin());
+            originalWarp.set(join);
             PlayWorldPackets.readBatchStart(client.read());
             require(Arrays.equals(client.read(),initial),"different shared source chunk");
             equal(PlayWorldPackets.readBatchFinish(client.read()),1);
@@ -122,7 +161,7 @@ public final class SharedSavedWorldDistanceTest {
             var positive=Files.createDirectory(root.resolve("positive"));
             SavedWorldStartTest.setUp(positive);addTerrain(positive);seedSecond(positive);
             var before=bytesByRelativePath(positive);
-            run(positive,registry);
+            run(positive,registry,Reload.OFF);
             checkSavedBytes(positive,before);
             rejectUnequalCohort(Files.createDirectory(root.resolve("negative")));
             System.out.println("Shared saved distance: two independently verified encrypted peers, identical holder serial after same-chunk leave, remaining movement and complete final drain");
@@ -164,18 +203,34 @@ public final class SharedSavedWorldDistanceTest {
         }
     }
 
-    private static void run(Path root,PinnedVanillaRegistrySnapshot registry)throws Exception{
+    static void withRegistryResume(PinnedVanillaRegistrySnapshot registry)throws Exception{
+        var root=Files.createTempDirectory("calcite-saved-distance-registry-");
+        try{
+            SavedWorldStartTest.setUp(root);addTerrain(root);seedSecond(root);
+            var before=bytesByRelativePath(root);
+            run(root,registry,Reload.PINNED);
+            run(root,registry,Reload.WRONG_REALM);
+            checkSavedBytes(root,before);
+        }finally{
+            try(var files=Files.walk(root)){for(var p:files.sorted(Comparator.reverseOrder()).toList())Files.delete(p);}
+        }
+    }
+    private static void run(Path root,PinnedVanillaRegistrySnapshot registry,Reload reload)throws Exception{
         byte[] source=feed(root).read(CENTER).orElseThrow().encode(), frontier=feed(root).read(PROBE).orElseThrow().encode();
         var worldOwner=new WorldOwner();var stopping=new AtomicBoolean();
         try(var saved=SavedWorldStart.open(root);var listener=new ServerSocket();var aSocket=new Socket();var bSocket=new Socket();
             var network=Executors.newVirtualThreadPerTaskExecutor();var storage=Executors.newSingleThreadExecutor();var tick=Executors.newSingleThreadExecutor()){
-            var a=new Peer(saved,registry,worldOwner,A);var b=new Peer(saved,registry,worldOwner,B);var peers=List.of(a,b);
+            var a=new Peer(saved,registry,worldOwner,A,reload);var b=new Peer(saved,registry,worldOwner,B,reload==Reload.OFF?Reload.OFF:Reload.CUSTOM);var peers=List.of(a,b);
             listener.bind(new InetSocketAddress(InetAddress.getLoopbackAddress(),0));listener.setSoTimeout(10000);
             var coordinator=tick.submit(()->{
                 try{
                     while(!stopping.get()){
                         long now=System.nanoTime()/1_000_000;
-                        for(var p:peers){p.bridge.tick();p.play.tick(now);}
+                        for(var p:peers){
+                            p.bridge.tick();
+                            if(p.reloadRequested.compareAndSet(true,false))p.reloadAccepted.set(p.play.requestRegistryReload());
+                            p.play.tick(now);
+                        }
                         worldOwner.settle();
                         Thread.sleep(2);
                     }
@@ -187,7 +242,7 @@ public final class SharedSavedWorldDistanceTest {
             });
             try{
                 var watchingA=network.submit(()->a.accept(listener,storage,root));
-                a.start(aSocket,listener,source);
+                var clientA=a.start(aSocket,listener,source);
                 until(()->worldOwner.snapshot.get()!=null&&worldOwner.snapshot.get().players()==1);
                 var alone=worldOwner.snapshot.get();
                 equal(alone.source().simulation(),29);equal(alone.source().holder().orElseThrow().readiness(),EntityReadiness.READY);
@@ -198,8 +253,15 @@ public final class SharedSavedWorldDistanceTest {
                 equal(shared.source(),alone.source());equal(shared.next(),alone.next());equal(shared.frontier(),alone.frontier());
                 equal(shared.holders(),alone.holders());equal(worldOwner.duplicateDenied.get(),1);
 
-                aSocket.shutdownOutput();
-                equal(watchingA.get(8,TimeUnit.SECONDS).auth().profile(),A.verified());
+                if(reload!=Reload.OFF)reconfigure(a,b,clientA,clientB,aSocket,worldOwner,source,shared);
+                if(reload==Reload.WRONG_REALM){
+                    try{watchingA.get(8,TimeUnit.SECONDS);throw new AssertionError("wrong realm resumed");}
+                    catch(ExecutionException expected){require(expected.getCause() instanceof calcite.wire.ProtocolException p&&
+                            p.getMessage().contains("admitted saved realm"),"wrong reentry denial "+expected.getCause());}
+                }else{
+                    aSocket.shutdownOutput();
+                    equal(watchingA.get(8,TimeUnit.SECONDS).auth().profile(),A.verified());
+                }
                 until(()->worldOwner.snapshot.get().players()==1);
                 equal(worldOwner.snapshot.get(),alone); // includes original holder serial, simulation and total holders
                 require(b.play.connected()&&b.host.closed.get()==null,"A released B's connection");
@@ -225,7 +287,8 @@ public final class SharedSavedWorldDistanceTest {
                 equal(watchingB.get(8,TimeUnit.SECONDS).auth().profile(),B.verified());
                 until(()->worldOwner.snapshot.get().players()==0&&worldOwner.snapshot.get().holders()==0);
                 equal(worldOwner.snapshot.get().source().loading(),45);equal(worldOwner.snapshot.get().source().simulation(),33);
-                equal(a.host.closed.get().reason(),BoundedPlayTranscript.CloseReason.PEER_EOF);
+                equal(a.host.closed.get().reason(),reload==Reload.WRONG_REALM?BoundedPlayTranscript.CloseReason.REJECTED_PACKET:
+                        BoundedPlayTranscript.CloseReason.PEER_EOF);
                 equal(b.host.closed.get().snapshot().position(),B_MOVED);
                 for(var peer:peers){
                     equal(peer.authenticates.get(),1);equal(peer.host.opens.get(),1);equal(peer.host.allocated.get(),1);
@@ -234,4 +297,77 @@ public final class SharedSavedWorldDistanceTest {
             }finally{stopping.set(true);coordinator.get(8,TimeUnit.SECONDS);}
         }
     }
+
+    private static final List<String> RESUME_ORDER=List.of(
+            "login","change_difficulty","player_abilities","set_held_slot","update_recipes","entity_event","commands",
+            "recipe_book_settings","recipe_book_add","player_info_update","player_position","initialize_border","set_time",
+            "set_default_spawn_position","game_event","ticking_state","ticking_step","set_chunk_cache_center","post_effects","container_set_content");
+
+    private static void reconfigure(Peer a,Peer b,Client clientA,Client clientB,Socket socketA,WorldOwner coordinator,
+                                    byte[] source,Trace shared)throws Exception{
+        until(()->a.host.latest.get()!=null&&a.host.latest.get().loaded()&&!a.host.latest.get().awaitingTeleport()&&
+                b.host.latest.get()!=null&&b.host.latest.get().loaded()&&!b.host.latest.get().awaitingTeleport());
+        a.reloadRequested.set(true);
+        until(()->a.reloadAccepted.get()!=null);equal(a.reloadAccepted.get(),true);
+        RegistryReconfiguration.readStart(clientA.read());
+        equal(coordinator.snapshot.get(),shared);
+
+        b.reloadRequested.set(true);
+        until(()->b.reloadAccepted.get()!=null);equal(b.reloadAccepted.get(),false);
+        clientB.send(PlayMovementPackets.write(new PlayMovementPackets.Rotation(11,3,1)));
+        clientB.send(PlayMovementPackets.write(new PlayMovementPackets.TickEnd()));
+        until(()->b.host.latest.get().facing().yaw()==11);
+        // Same open source membership during the old-listener packet drain; this old move would cross x==0.
+        move(clientA,new Vec3(.5,64,-.5),92,7);
+        equal(coordinator.snapshot.get(),shared);
+        clientA.send(RegistryReconfiguration.ackPacket());
+        var known=ConfigurationPackets.readKnownPacks(CLIENTBOUND,clientA.read());
+        equal(known,List.of(new ConfigurationPackets.KnownPack("minecraft","core","26.4.1")));
+        var options=new ConfigurationPackets.ClientInformation("pt_br",(byte)7,ConfigurationPackets.ChatVisibility.FULL,true,127,
+                ConfigurationPackets.MainHand.RIGHT,false,true,ConfigurationPackets.ParticleStatus.ALL);
+        clientA.send(ConfigurationPackets.writeClientInformation(options));
+        clientA.send(ConfigurationPackets.writeKnownPacks(SERVERBOUND,List.of()));
+        int entries=0;
+        for(var expected:PinnedVanillaRegistrySnapshot.REGISTRY_ORDER){
+            var packet=ConfigurationPackets.readRegistry(clientA.read());equal(packet.id(),expected);
+            require(packet.entries().stream().allMatch(entry->entry.data()!=null),"expected full official registry");
+            entries+=packet.entries().size();
+        }
+        equal(entries,601);
+        require(!ConfigurationPackets.readTags(clientA.read()).isEmpty(),"missing official tags");
+        require(Arrays.equals(clientA.read(),ConfigurationPackets.finish()),"duplicate initial spawn task on registry reentry");
+        equal(coordinator.snapshot.get(),shared);equal(a.host.latest.get().position(),A.origin());
+        clientA.send(ConfigurationPackets.acceptedFinish());
+        if(a.reload==Reload.WRONG_REALM){
+            equal(clientA.next(),null); // bad-world owner plan emitted no new Play bootstrap or chunk body
+            return;
+        }
+
+        PlayJoinBootstrap.PlayerPosition reteleport=null;
+        for(String expected:RESUME_ORDER){
+            var body=clientA.read();
+            equal(PacketRegistry.name(PLAY,CLIENTBOUND,new PacketReader(body).varInt()),expected);
+            switch(expected){
+                case "login" -> {var login=PlayJoinPackets.readLogin(body);
+                    equal(login.entityId(),A.entity());equal(login.spawn().dimension(),"fixture:deep");equal(login.spawn().dimensionType(),3);}
+                case "player_position" -> {reteleport=PlayJoinBootstrap.readPosition(body);
+                    equal(reteleport.teleportId(),a.originalWarp.get().teleportId()+1);
+                    equal(new Vec3(reteleport.x(),reteleport.y(),reteleport.z()),A.origin());equal(reteleport.yaw(),-45F);}
+                case "set_chunk_cache_center" -> equal(PlayWorldPackets.readChunkCenter(body),new PlayWorldPackets.ChunkCenter(-1,-1));
+                default -> {}
+            }
+        }
+        equal(a.changedOptions.get().profile(),A.verified());equal(a.changedOptions.get().clientInformation(),options);
+        equal(coordinator.snapshot.get(),shared);
+        PlayWorldPackets.readBatchStart(clientA.read());
+        require(Arrays.equals(clientA.read(),source),"resumed listener did not reuse its checked saved Anvil projection");
+        equal(PlayWorldPackets.readBatchFinish(clientA.read()),1);
+        ack(clientA,Objects.requireNonNull(reteleport));
+        clientA.send(PlayMovementPackets.write(new PlayMovementPackets.Rotation(19,4,1)));
+        clientA.send(PlayMovementPackets.write(new PlayMovementPackets.TickEnd()));
+        until(()->a.host.latest.get().facing().yaw()==19);
+        equal(b.host.latest.get().facing().yaw(),11F);
+        equal(coordinator.snapshot.get(),shared);
+    }
+
 }

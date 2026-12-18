@@ -1,0 +1,121 @@
+// Handoff between two original managers with independently prepared saved 7x7 cohorts.
+// Scope: the scoped owner/dispatcher handoff, not a native network transcript.
+module distance_realm_handoff
+
+import world.distance.{DistanceManager, Ticking}
+import world.pos.{ChunkPos}
+import world.tickets.{TicketStorage}
+// server.level.PLAYER_LOADS at the pinned revision.
+const PLAYER_LOADS: usize = 256
+
+fn key(x: i32,z: i32) -> i64 {
+    return ChunkPos { x: x, z: z }.pack()
+}
+
+fn cohort_full(dm: DistanceManager,x: i32,z: i32,middle: i32) -> bool {
+    for a in x-2..x+3 {
+        for b in z-2..z+3 {
+            if a < middle-3 or a > middle+3 or b < middle-3 or b > middle+3 or dm.chunk_level(key(a,b),false) > 33 {
+                return false
+            }
+        }
+    }
+    return true
+}
+
+fn pump(dm: mut DistanceManager, waiting: mut List<i64>,middle: i32) {
+    for _ in 0..10000 {
+        var progress = dm.run_all_updates()
+        for k in dm.take_changed() {
+            if let h = dm.holder(k) {
+                if h.ticking == Ticking.Waiting and not waiting.contains(k) {
+                    waiting.push(k)
+                }
+            }
+        }
+        while dm.run_dispatcher() { progress = true }
+        if dm.run_main() { progress = true }
+        var outstanding = List<i64>()
+        for k in waiting {
+            if let h = dm.holder(k) {
+                if h.ticking == Ticking.Waiting {
+                    if cohort_full(dm,i32.wrap(k),i32.wrap(k>>32),middle) {
+                        let readied = dm.entity_ticking_ready_at_once(k)
+                        assert(readied,"holder disappeared")
+                        progress = true
+                    } else { outstanding.push(k) }
+                }
+            }
+        }
+        waiting.clear()
+        for k in outstanding { waiting.push(k) }
+        if not progress {
+            _ = dm.promote()
+            return
+        }
+    }
+    panic("distance fixture did not settle")
+}
+
+fn expect(dm: DistanceManager,k: i64,loaded: i32,simulated: i32,wanted: Ticking?) {
+    let a = dm.chunk_level(k,false)
+    let b = dm.chunk_level(k,true)
+    let h = dm.holder(k)
+    assert(a==loaded and b==simulated,"graph mismatch at {k}: {a}/{b}")
+    if let state = wanted {
+        let found = h else { panic("missing holder") }
+        assert(found.ticking==state,"entity future mismatch")
+    } else { assert(h==none,"unexpected holder") }
+    println("{a}/{b}")
+}
+
+fn fresh() -> DistanceManager {
+    var dm = DistanceManager.new(TicketStorage.new())
+    dm.set_most_in_execution(PLAYER_LOADS)
+    dm.update_player_tickets(2)
+    dm.update_simulation_distance(2)
+    return dm
+}
+
+fn reclaim(dm: mut DistanceManager) {
+    _ = dm.drop_unloaded()
+    while dm.unload_next() {}
+    _ = dm.promote()
+}
+
+pub fn main() {
+    var origin = fresh()
+    var target = fresh()
+    var wait_origin = List<i64>()
+    var wait_target = List<i64>()
+    let from = key(-1,-1)
+    let toward = key(0,0)
+    let entity = 555
+
+    origin.add_player(from,entity)
+    pump(mut origin,mut wait_origin,-1)
+    pump(mut target,mut wait_target,0)
+    expect(origin,from,31,29,some(Ticking.Ready))
+    expect(target,toward,45,33,none)
+    assert(target.holder_chunks().is_empty(),"target did not begin empty")
+
+    // As in network.calx's transfer: remove the player's old level ticket, add that same
+    // player at the new level/section; neither level settles during the entity move.
+    origin.remove_player(from,entity)
+    target.add_player(toward,entity)
+    expect(origin,from,31,29,some(Ticking.Ready))
+    expect(target,toward,45,33,none)
+    pump(mut origin,mut wait_origin,-1)
+    pump(mut target,mut wait_target,0)
+    reclaim(mut origin)
+    expect(origin,from,45,33,none)
+    expect(target,toward,31,29,some(Ticking.Ready))
+    assert(origin.holder_chunks().is_empty(),"source retained a retired holder set")
+
+    target.remove_player(toward,entity)
+    pump(mut target,mut wait_target,0)
+    reclaim(mut target)
+    expect(origin,from,45,33,none)
+    expect(target,toward,45,33,none)
+    assert(target.holder_chunks().is_empty(),"destination retained a retired holder set")
+}

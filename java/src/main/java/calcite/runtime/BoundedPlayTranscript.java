@@ -75,7 +75,7 @@ public final class BoundedPlayTranscript {
         private final PlayHeldIngress held;
         private final PlayDigIngress digging;
         private final PlayOrbTracking orb;
-        private final SavedDistanceOwner.Member distance;
+        private SavedDistanceOwner.Member distance;
         private PlaySavedRealmTransfer.Anchor realm;
         private int awaitingRealmAck=-1;
         private long realmAckBegan=Long.MIN_VALUE;
@@ -115,7 +115,7 @@ public final class BoundedPlayTranscript {
                        PlaySavedRealmTransfer.Anchor realm){
             this(motion,view,saved,radius,readBudget,initial,observed,inventory,held,digging,orb,realm,null);
         }
-        /** Optional fixed-realm saved distance actor; it never changes the default listener or unbound transcript. */
+        /** Optional saved distance actor; explicit realm transfers require their own checked target graph. */
         public Session(PlayMotionBinding motion,PlayerChunkView view,SavedChunkViewSource saved,
                        int radius,int readBudget,AuthoritativeMovement.Snapshot initial,OwnerObservation observed,
                        PlayInventoryIngress inventory,PlayHeldIngress held,PlayDigIngress digging,PlayOrbTracking orb,
@@ -128,8 +128,8 @@ public final class BoundedPlayTranscript {
             this.radius=radius;this.readBudget=readBudget;
             if(realm!=null&&(inventory!=null||held!=null||digging!=null||orb!=null))
                 throw new IllegalArgumentException("realm move requires a clean bounded session");
-            if(distance!=null&&(realm!=null||inventory!=null||held!=null||digging!=null||orb!=null))
-                throw new IllegalArgumentException("saved distance requires a clean fixed-realm session");
+            if(distance!=null&&(inventory!=null||held!=null||digging!=null||orb!=null))
+                throw new IllegalArgumentException("saved distance requires a clean bounded session");
             this.realm=realm;this.distance=distance;
             if(distance!=null)saved.restrictTo(distance::eligible);
             if(inventory!=null)inventory.attach();
@@ -138,9 +138,10 @@ public final class BoundedPlayTranscript {
             if(orb!=null)orb.attach();
             this.inventory=inventory;this.held=held;this.digging=digging;this.orb=orb;
         }
-        private void reenter(PlayRegistryResume.View next,AuthoritativeMovement.Snapshot snapshot){
+        private void reenter(PlayRegistryResume.View next,AuthoritativeMovement.Snapshot snapshot,SavedDistanceOwner.Member arrived){
             var source=new SavedChunkViewSource(next.chunks(),next.slots());
             try {
+                if(arrived!=null)source.restrictTo(arrived::eligible);
                 var replacement=new PlayerChunkView(source,next.rate(),next.bytesPerTick());
                 replacement.track(new PlayerChunkView.View(chunk(snapshot),next.radius()),snapshot.profile().body().alive());
                 saved.close();view=replacement;saved=source;radius=next.radius();readBudget=next.requestsPerTick();
@@ -229,8 +230,9 @@ public final class BoundedPlayTranscript {
     public boolean requestRegistryReload(){
         if(Thread.currentThread()!=owner.get())throw new IllegalStateException("registry reload is owner only");
         var e=lease.get();
-        if(e==null||!e.canTrack()||e.session==null||e.session.distance!=null||e.session.awaitingRealmAck>=0||e.reload==null||
+        if(e==null||!e.canTrack()||e.session==null||e.session.awaitingRealmAck>=0||e.reload==null||
                 e.reload.machine().phase()!=RegistryReconfiguration.Phase.NEW)return false;
+        if(e.session.distance!=null&&!e.session.distance.mayResume(e.authenticated,e.reload,e.session.motion.snapshot()))return false;
         e.reloadRequested=true;return true;
     }
 
@@ -257,16 +259,25 @@ public final class BoundedPlayTranscript {
         var output=requested.plan(e.authenticated,s.realm,nextId);
         // Precompute packets and validate identity before claiming any destination state.
         var nextView=requested.landing().view(requested.viewRadius());
+        var nextRealm=s.realm.arrive(requested.landing().dimension());
+        if((s.distance==null)!=(requested.targetDistance()==null))
+            throw new ProtocolException("distance-enabled transfer needs both checked realm graphs");
+        var arrived=s.distance==null?null:requested.targetDistance().arrival(s.distance,e.authenticated,requested,nextRealm);
         try {
             var teleport=s.motion.changeRealm(requested.landing().collision(),requested.landing().position(),requested.facing());
             if(teleport.id()!=nextId)throw new IllegalStateException("saved realm teleport ID changed");
             e.latest=s.motion.snapshot();
-            s.reenter(nextView,e.latest);
-            s.realm=s.realm.arrive(requested.landing().dimension());
+            s.reenter(nextView,e.latest,arrived);
+            if(arrived!=null){
+                s.distance.close();s.distance=arrived;
+                s.distance.enter(e.latest);
+            }
+            s.realm=nextRealm;
             s.awaitingRealmAck=nextId;s.realmAckBegan=Long.MIN_VALUE;
             e.emit(output.packets());
             return true;
         }catch(IOException|RuntimeException failed){
+            if(arrived!=null&&s.distance!=arrived)arrived.close();
             var io=failed instanceof IOException f?f:new IOException("could not publish saved realm transfer",failed);
             e.stopInput(io);finish(e,CloseReason.OWNER_FAILURE);throw io;
         }
@@ -336,7 +347,7 @@ public final class BoundedPlayTranscript {
                 if(e.eof&&e.inbound.isEmpty()){finish(e,CloseReason.PEER_EOF);return;}
                 e.session=Objects.requireNonNull(host.open(e.authenticated));
                 e.latest=e.session.initial;
-                if(e.session.distance!=null)e.session.distance.enter(e.latest);
+                if(e.session.distance!=null)e.session.distance.enterInitial(e.latest,e.session.realm);
                 e.viewer=new SwingViewer(e,Thread.currentThread());
                 e.liveness=new ConnectionKeepAlive(now);
                 // The pre-chunk tail already emitted the initial center field.
@@ -402,6 +413,8 @@ public final class BoundedPlayTranscript {
         var plan=e.reload;var machine=plan.machine();
         if(e.reloadRequested){
             e.reloadRequested=false;e.reconfiguring=true;e.reconfigurationBegan=now;
+            // The old client sender and its reads retire; membership and its world graph do not.
+            if(e.session.distance!=null)e.session.saved.close();
             e.liveness.reconfigure(now);e.emit(machine.begin().packets());
         }
         if(now-e.reconfigurationBegan>=ConnectionKeepAlive.PERIOD_MILLIS)throw new ProtocolException(ConnectionKeepAlive.TIMEOUT_TRANSLATION);
@@ -416,12 +429,14 @@ public final class BoundedPlayTranscript {
             var resumed=step.resume().orElseThrow().connection();
             if(!e.authenticated.profile().equals(resumed.profile()))throw new ProtocolException("registry resume changed identity");
             var s=e.session;
-            var state=Objects.requireNonNull(plan.world().snapshot(resumed,s.motion.snapshot()));
+            var retained=s.motion.snapshot();
+            var state=Objects.requireNonNull(plan.world().snapshot(resumed,retained));
+            var next=s.distance==null?state.view():s.distance.resumeView(e.authenticated,plan,state,retained);
             byte[] inventory=s.inventory==null?null:s.inventory.cleanRegistryContent();
             byte[] teleport=s.motion.resynchronizeRegistry();
             e.latest=s.motion.snapshot();
             var output=plan.packets(resumed,state,e.latest,teleport,inventory);
-            s.reenter(state.view(),e.latest);
+            s.reenter(next,e.latest,s.distance);
             var pairs=s.orb==null?List.<byte[]>of():s.orb.resume(e.latest,s.view);
             e.emit(output.withPairings(pairs));
             e.authenticated=resumed;e.liveness.openListener(now);e.reconfiguring=false;

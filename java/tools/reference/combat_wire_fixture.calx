@@ -1,0 +1,83 @@
+/// Exact native combat tracker transitions and the original Play packet writer.
+module combat_wire_fixture
+
+import chat.component.{Component}
+import protocol.play.{ClientboundDamageEvent,ClientboundHurtAnimation,ClientboundPlayerCombatEnd,ClientboundPlayerCombatEnter,ClientboundPlayerCombatKill,Point}
+import protocol.state.{State}
+import protocol.wire.{Writer,write_packet}
+import std.bytes.{hex}
+import world.combat.{CombatEntry,CombatTracker}
+import world.damage.{DamageTypes}
+
+const PLAYER:i32=16384
+
+fn emit(w:own Writer) {
+    if let p=w.problem(){panic(p)}
+    let line=hex(w.into_bytes())
+    println(line)
+}
+fn damage(kind:i32,cause:i32,direct:i32,at:Point?) {
+    var w=Writer.new()
+    write_packet(ClientboundDamageEvent{entity_id:PLAYER,source_type:kind,source_cause:cause+1,
+        source_direct:direct+1,source_position:at},State.Play,mut w)
+    emit(w)
+}
+fn hurt(angle:f32) {
+    var w=Writer.new()
+    write_packet(ClientboundHurtAnimation{entity_id:PLAYER,yaw:angle},State.Play,mut w)
+    emit(w)
+}
+fn notice(left:i32?,entered:bool) {
+    if let duration=left {
+        var w=Writer.new()
+        write_packet(ClientboundPlayerCombatEnd{duration:duration},State.Play,mut w)
+        emit(w)
+    }
+    if entered {
+        var w=Writer.new()
+        write_packet(ClientboundPlayerCombatEnter{},State.Play,mut w)
+        emit(w)
+    }
+}
+fn death(text:Component) {
+    var w=Writer.new()
+    write_packet(ClientboundPlayerCombatKill{player_id:PLAYER,message:text.copy()},State.Play,mut w)
+    emit(w)
+}
+pub fn main() {
+    let types=DamageTypes.vanilla()
+    let generic=types.id("generic")
+    let arrow=types.id("arrow")
+    let attack=types.id("player_attack")
+    var tracker=CombatTracker()
+    damage(generic,-1,-1,none)
+    let (environmental,started)=tracker.record(CombatEntry{kind:generic,damage:1.0f32,fall_distance:0.0f32},2,true,false)
+    assert(environmental==none and not started)
+    damage(arrow,0,300,some(Point{x:-10.25,y:f64.from_bits(0x8000000000000000u64),z:72.125}))
+    let arrow_entry=CombatEntry{kind:arrow,cause:0,direct:300,damage:1.25f32,fall_distance:0.0f32,
+        cause_name:some(Component.literal("Archer"))}
+    let (old,enter)=tracker.record(arrow_entry.copy(),20,true,true)
+    assert(old==none and enter)
+    notice(old,enter)
+    hurt(f32.from_bits(0x80000000u32))
+    damage(arrow,-1,300,none)
+    let (continued,again)=tracker.record(arrow_entry.copy(),37,true,true)
+    assert(continued==none and not again)
+    hurt(f32.from_bits(0x7fc12345u32))
+    assert(not tracker.recheck(337,true))
+    let (ended,restart)=tracker.record(CombatEntry{kind:attack,cause:5,direct:5,damage:4.0f32,
+        fall_distance:0.0f32,cause_name:some(Component.literal("Knight"))},338,true,true)
+    assert(ended==some(318) and restart)
+    notice(ended,restart)
+    var notes=List<String>()
+    let message=tracker.death_message(types,Component.literal("Nørth 🧭"),none,mut notes)
+    assert(notes.is_empty())
+    death(message)
+    death(Component.empty())
+    assert(tracker.recheck(340,false))
+    let final_duration=tracker.duration(340)
+    assert(final_duration==2)
+    notice(some(final_duration),false)
+    hurt(-179.75f32)
+    damage(attack,2147483646,0,some(Point{x:0.25,y:-84.0,z:-99.0}))
+}

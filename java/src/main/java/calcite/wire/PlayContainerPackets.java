@@ -1,8 +1,10 @@
 package calcite.wire;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -14,6 +16,7 @@ import static calcite.wire.PlayPacketSupport.*;
 public final class PlayContainerPackets {
     public static final int CLICK_ID = id(SERVERBOUND, "container_click");
     public static final int CLOSE_ID = id(SERVERBOUND, "container_close");
+    private static final int CONTENT = id(CLIENTBOUND, "container_set_content");
     private static final int SLOT = id(CLIENTBOUND, "container_set_slot");
     private static final int CURSOR = id(CLIENTBOUND, "set_cursor_item");
     private static final int MAX_SLOTS = 128, MAX_COMPONENTS = 256;
@@ -64,6 +67,36 @@ public final class PlayContainerPackets {
         void write(PacketWriter writer, S value) throws ProtocolException;
     }
     public record SlotUpdate<S>(int container, int state, short slot, S stack) {}
+
+    /** Complete server-owned content; null denotes an empty stack. */
+    public record ContentUpdate<S>(int container, int state, List<S> slots, S cursor) {
+        public ContentUpdate { slots = Collections.unmodifiableList(new ArrayList<>(slots)); }
+    }
+
+    public static <S> ContentUpdate<S> readContent(byte[] body, StackCodec<S> stacks) throws ProtocolException {
+        var r = expect(body, CONTENT);
+        int container = r.varInt(), state = r.varInt();
+        int count = r.count(MAX_SLOTS);
+        if (state < 0 || state > 0x7fff) throw new ProtocolException("container state outside 15-bit range");
+        var slots = new ArrayList<S>(count);
+        for (int i = 0; i < count; i++) slots.add(stacks.read(r));
+        var out = new ContentUpdate<>(container, state, slots, stacks.read(r));
+        r.finish();
+        return out;
+    }
+
+    public static <S> byte[] writeContent(ContentUpdate<S> content, StackCodec<S> stacks) throws ProtocolException {
+        if (content.slots().size() > MAX_SLOTS || content.state() < 0 || content.state() > 0x7fff) {
+            throw new ProtocolException("container content outside bounds");
+        }
+        var w = new PacketWriter().varInt(CONTENT).varInt(content.container()).varInt(content.state()).varInt(content.slots().size());
+        for (S stack : content.slots()) {
+            stacks.write(w, stack);
+            if (w.size() > MAX_PAYLOAD) throw new ProtocolException("container content exceeds wire budget");
+        }
+        stacks.write(w, content.cursor());
+        return finish(w);
+    }
 
     public static Incoming readHeader(byte[] body) throws ProtocolException {
         var r = expect(body, CLICK_ID);

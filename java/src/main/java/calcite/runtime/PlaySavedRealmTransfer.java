@@ -11,7 +11,13 @@ import java.util.Objects;
 /** Explicit owner authorization for one clean transfer to a prevalidated saved destination. */
 public record PlaySavedRealmTransfer(PinnedVanillaRegistrySnapshot registry, SavedWorldStart.Landing landing,
                                      PlayDimensionTransition.Player actor, PlayDimensionTransition.View level,
-                                     Angles facing,int viewRadius,Anchor source) {
+                                     Angles facing,int viewRadius,Anchor source,SavedDistanceOwner targetDistance) {
+    public PlaySavedRealmTransfer(PinnedVanillaRegistrySnapshot registry,SavedWorldStart.Landing landing,
+                                  PlayDimensionTransition.Player actor,PlayDimensionTransition.View level,
+                                  Angles facing,int viewRadius,Anchor source){
+        this(registry,landing,actor,level,facing,viewRadius,source,null);
+    }
+
     /** Owner credential for one admitted player and their current realm under one world lock. */
     public static final class Anchor {
         private final SavedWorldStart world;

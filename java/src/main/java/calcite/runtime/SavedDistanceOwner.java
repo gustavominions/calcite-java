@@ -1,6 +1,8 @@
 package calcite.runtime;
 
 import calcite.game.AuthoritativeMovement;
+import calcite.game.Vec3;
+import calcite.wire.LoginConfigurationSession.Result;
 import calcite.game.ChunkDistanceManager;
 import calcite.wire.ProtocolException;
 import calcite.world.ChunkPacket;
@@ -10,6 +12,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.UUID;
 
 /**
  * Explicit saved-only owner phase: one fixed realm and bounded admitted peers, already proven FULL
@@ -22,36 +25,77 @@ public final class SavedDistanceOwner {
     private final ChunkDistanceManager graph=new ChunkDistanceManager();
     private final Map<ChunkPos,ChunkPacket> ready;
     private final SavedWorldStart.Prepared initialCohort;
+    private final SavedWorldStart.Landing approvedLanding;
     private final boolean spectatorsGenerateChunks;
-    private final Member first;
+    private final int viewRange,simulationRange;
+    private Member first;
     private final Map<Integer,Member> members=new LinkedHashMap<>();
     private boolean dirty=true;
 
     public SavedDistanceOwner(SavedWorldStart.Prepared terrain,PlayerPlacement.Join joined,
                               int viewRange,int simulationRange,boolean spectatorsGenerateChunks)throws ProtocolException{
-        if(viewRange<1||viewRange>3||simulationRange<1||simulationRange>3)
-            throw new IllegalArgumentException("distance cohort only supports fixed ranges 1..3");
-        initialCohort=Objects.requireNonNull(terrain);
-        ready=terrain.distanceCohort(Objects.requireNonNull(joined));
-        if(ready.isEmpty()||ready.size()>81)throw new IllegalArgumentException("invalid bounded distance cohort");
-        this.spectatorsGenerateChunks=spectatorsGenerateChunks;
-        graph.maxExecuting(PLAYER_LOADS); // pinned Calcite Level.PLAYER_LOADS; not the detached Oracle default
-        graph.viewDistance(viewRange);
-        graph.simulationDistance(simulationRange);
-        first=issue(joined);
+        this(Objects.requireNonNull(terrain).distanceCohort(Objects.requireNonNull(joined)),terrain,null,
+                viewRange,simulationRange,spectatorsGenerateChunks);
+        first=issue(visit(terrain,joined),terrain,joined,null);
     }
 
-    public Member member(){check();return first;}
+    /** A distinct, initially empty owner graph for this one previously validated saved landing. */
+    public SavedDistanceOwner(SavedWorldStart.Landing landing,int viewRange,int simulationRange,boolean spectatorsGenerateChunks){
+        this(Objects.requireNonNull(landing).distanceCohort(),null,landing,viewRange,simulationRange,spectatorsGenerateChunks);
+    }
+    private SavedDistanceOwner(Map<ChunkPos,ChunkPacket> ready,SavedWorldStart.Prepared terrain,SavedWorldStart.Landing landing,
+                               int viewRange,int simulationRange,boolean spectatorsGenerateChunks){
+        if(viewRange<1||viewRange>3||simulationRange<1||simulationRange>3)
+            throw new IllegalArgumentException("distance cohort only supports fixed ranges 1..3");
+        if(ready.isEmpty()||ready.size()>81)throw new IllegalArgumentException("invalid bounded distance cohort");
+        this.ready=ready;this.initialCohort=terrain;this.approvedLanding=landing;
+        this.spectatorsGenerateChunks=spectatorsGenerateChunks;
+        this.viewRange=viewRange;this.simulationRange=simulationRange;
+        graph.maxExecuting(PLAYER_LOADS); // pinned Calcite Level.PLAYER_LOADS; not the detached Oracle default
+        graph.viewDistance(viewRange);graph.simulationDistance(simulationRange);
+    }
+
+    public Member member(){
+        check();
+        if(first==null)throw new IllegalStateException("saved landing has no initial Config admission");
+        return first;
+    }
     /** Attach a distinct verified placement to the *same* locked and decoded terrain, never another realm. */
     public Member member(SavedWorldStart.Prepared prepared,PlayerPlacement.Join joined)throws ProtocolException{
-        check();initialCohort.requireSharedDistanceCohort(prepared,joined);
-        if(members.size()==MAX_MEMBERS||members.containsKey(joined.entityId())||
-                members.values().stream().anyMatch(p->p.placement.player().equals(joined.player())))
-            throw new ProtocolException("saved distance member is duplicate or above the bounded limit");
-        return issue(joined);
+        check();
+        if(initialCohort==null)throw new ProtocolException("target distance expects an owner-authorized arrival");
+        initialCohort.requireSharedDistanceCohort(prepared,joined);
+        var visit=visit(prepared,joined);
+        vacant(visit);
+        return issue(visit,prepared,joined,null);
     }
-    private Member issue(PlayerPlacement.Join joined){
-        var selected=new Member(joined);members.put(joined.entityId(),selected);return selected;
+    private static Vec3 loadedPoint(PlayerPlacement.Join joined){
+        var p=joined.position();return new Vec3(p.x(),p.y(),p.z());
+    }
+    private static Visit visit(SavedWorldStart.Prepared prepared,PlayerPlacement.Join joined)throws ProtocolException{
+        return new Visit(joined.player(),joined.entityId(),loadedPoint(joined),joined.mode().name(),joined.dimension(),
+                prepared.distanceDimensionType(joined));
+    }
+    private record Visit(UUID player,int entity,Vec3 position,String mode,String dimension,String dimensionType){}
+    private void vacant(Visit who)throws ProtocolException{
+        if(members.size()==MAX_MEMBERS||members.containsKey(who.entity())||
+                members.values().stream().anyMatch(p->p.visit.player().equals(who.player())))
+            throw new ProtocolException("saved distance member is duplicate or above the bounded limit");
+    }
+    private Member issue(Visit who,SavedWorldStart.Prepared admission,PlayerPlacement.Join placement,PlaySavedRealmTransfer.Anchor realm){
+        var selected=new Member(who,admission,placement,realm);
+        members.put(who.entity(),selected);return selected;
+    }
+    Member arrival(Member leaving,Result verified,PlaySavedRealmTransfer requested,PlaySavedRealmTransfer.Anchor into)throws ProtocolException{
+        check();leaving.checkRealm(verified,requested.source());
+        var old=leaving.graphOwner();
+        if(old==this||requested.landing()!=approvedLanding||old.viewRange!=viewRange||old.simulationRange!=simulationRange||
+                old.spectatorsGenerateChunks!=spectatorsGenerateChunks||requested.viewRadius()!=viewRange||!requested.source().sameAdmission(into))
+            throw new ProtocolException("distance handoff target must be the exact prepared landing and owner ranges");
+        var visit=new Visit(verified.profile().id(),into.entity(),approvedLanding.position(),requested.actor().mode().name(),into.dimension(),
+                approvedLanding.dimensionType());
+        vacant(visit);
+        return issue(visit,null,null,into);
     }
     public int members(){check();return members.size();}
     /** Immutable packet handoff; the storage worker cannot mutate membership or advertise new readiness. */
@@ -104,15 +148,46 @@ public final class SavedDistanceOwner {
 
     /** One per admitted player; changes are queued until the shared owner settles between ticks. */
     public final class Member {
+        private final Visit visit;
+        private final SavedWorldStart.Prepared admission;
         private final PlayerPlacement.Join placement;
+        private PlaySavedRealmTransfer.Anchor realm;
         private ChunkPos section;
         private boolean holds,entered,ended;
-        private Member(PlayerPlacement.Join placement){this.placement=placement;}
+        private Member(Visit visit,SavedWorldStart.Prepared admission,PlayerPlacement.Join placement,PlaySavedRealmTransfer.Anchor realm){
+            this.visit=visit;this.admission=admission;this.placement=placement;this.realm=realm;
+        }
+        private SavedDistanceOwner graphOwner(){return SavedDistanceOwner.this;}
+        private void checkRealm(Result verified,PlaySavedRealmTransfer.Anchor wanted)throws ProtocolException{
+            check();
+            if(!entered||ended||realm==null||realm!=wanted||wanted.entity()!=visit.entity()||!verified.profile().id().equals(visit.player()))
+                throw new ProtocolException("distance source membership is stale or belongs to another admission");
+        }
+        boolean mayResume(Result active,PlayRegistryResume plan,AuthoritativeMovement.Snapshot position){
+            check();
+            return entered&&!ended&&members.get(visit.entity())==this&&visit.player().equals(active.profile().id())&&
+                    plan.entityId()==visit.entity()&&position.loaded()&&!position.awaitingTeleport()&&position.profile().body().alive()&&
+                    !position.profile().posture().changingDimension()&&plan.machine().preservesSavedVanilla(active);
+        }
+        PlayRegistryResume.View resumeView(Result active,PlayRegistryResume plan,PlayRegistryResume.State state,
+                                           AuthoritativeMovement.Snapshot position)throws ProtocolException{
+            var view=state.view();var login=state.prefix().login();
+            if(!mayResume(active,plan,position)||!login.onlineMode()||login.entityId()!=visit.entity()||
+                    !login.spawn().dimension().equals(visit.dimension())||
+                    plan.machine().savedVanillaDimensionType(visit.dimensionType()).orElse(-1)!=login.spawn().dimensionType()||
+                    login.chunkRadius()!=viewRange||login.simulationDistance()!=simulationRange||view.radius()!=viewRange)
+                throw new ProtocolException("registry resume disagrees with the admitted saved realm, type or ticket ranges");
+            return new PlayRegistryResume.View(reader(),view.rate(),view.radius(),view.slots(),view.requestsPerTick(),view.bytesPerTick());
+        }
+        void enterInitial(AuthoritativeMovement.Snapshot who,PlaySavedRealmTransfer.Anchor current)throws ProtocolException{
+            if(admission==null)throw new ProtocolException("a saved landing cannot substitute for an initial admission");
+            if(current!=null){admission.requireDistanceRealm(placement,current);realm=current;}
+            enter(who);
+        }
         void enter(AuthoritativeMovement.Snapshot who){
             check();
-            var exact=placement.position();var live=who.position();
-            if(entered||ended||members.get(placement.entityId())!=this||exact.x()!=live.x()||exact.y()!=live.y()||exact.z()!=live.z()||
-                    !placement.chunk().equals(chunk(who))||!placement.mode().name().equals(who.profile().mode().name()))
+            if(entered||ended||members.get(visit.entity())!=this||!visit.position().equals(who.position())||
+                    !visit.mode().equals(who.profile().mode().name()))
                 throw new IllegalStateException("saved distance entry does not match admitted player");
             entered=true;moved(who);
         }
@@ -123,10 +198,10 @@ public final class SavedDistanceOwner {
             if(!ready.containsKey(next))throw new IllegalStateException("player left the prepared distance cohort");
             boolean shouldHold=who.profile().mode()!=AuthoritativeMovement.Mode.SPECTATOR||spectatorsGenerateChunks;
             if(holds&&(!shouldHold||!next.equals(section))){
-                graph.removePlayer(section.pack(),placement.entityId());dirty=true;
+                graph.removePlayer(section.pack(),visit.entity());dirty=true;
             }
             if(shouldHold&&(!holds||!next.equals(section))){
-                graph.addPlayer(next.pack(),placement.entityId());dirty=true;
+                graph.addPlayer(next.pack(),visit.entity());dirty=true;
             }
             holds=shouldHold;section=next;
         }
@@ -140,8 +215,8 @@ public final class SavedDistanceOwner {
             check();
             if(!ended){
                 ended=true;
-                if(holds){holds=false;graph.removePlayer(section.pack(),placement.entityId());dirty=true;}
-                members.remove(placement.entityId(),this);
+                if(holds){holds=false;graph.removePlayer(section.pack(),visit.entity());dirty=true;}
+                members.remove(visit.entity(),this);
             }
         }
     }
