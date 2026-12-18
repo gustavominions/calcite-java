@@ -34,3 +34,20 @@ block-state transforms, replacing plants or fluids, waterlogging, block
 entities, plugin cancellation, neighbor gameplay updates, persistent player
 inventory, or default/public authentication. The original dispatcher
 behavior and native UseItemOn packet vectors have their own tests.
+
+### Headless editable owner
+
+`PreparedWorldEdit` takes a supplied local admission and an explicit placement
+site policy, and loads the exclusive editable owner over already FULL/lit
+Anvil terrain. The supported item path is ordinary Survival main-hand
+glowstone against a stone support in the prepared center column. It uses the
+same placement dispatcher, light publisher, next-tick block acknowledgement,
+and stock/pose drain. It does not open a connection, establish profile
+authority, route menus, mine blocks, or generate terrain.
+
+`PreparedWorldEditTest` moves and places once on a temporary saved Overworld.
+The owner debits one held item, then a storage flush under the world lease
+saves the block, light, selected stock and resulting pose. The reopened stock
+row and prediction acknowledgement match records from the pinned Calx
+fixture. A second run aborts after the in-memory edit: the failed scope stays
+fenced, and neither the inventory file nor the Anvil region changes.

@@ -31,7 +31,7 @@ public final class SavedChunkFeed {
                 throw new IllegalArgumentException("invalid dimension range");
         }
         int minSection() { return minY >> 4; }
-        int maxY() { return minY + 16 * sections; }
+        public int maxY() { return minY + 16 * sections; }
     }
 
     /** The session/world decides the entity's public update tag; raw save NBT is never sent. */
