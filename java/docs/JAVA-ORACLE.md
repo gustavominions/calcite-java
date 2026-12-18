@@ -120,6 +120,27 @@ python3 tools/parity_inventory.py --upstream "$PINNED_UPSTREAM" \
 Java's slice needs no game assets. For native comparison, the pinned
 reference checkout needs the verified local server bundle as described above.
 
+### Saved-data migration slice
+
+`--datafix-saved-slice` enables detached `datafix` v2 for SNBT compounds in
+five already ported saved-data types. It preserves the payload's `DataVersion`
+and applies the historical rules using that version or an explicit override.
+Neither adapter needs a game bundle for these requests.
+
+```sh
+python3 tools/parity_inventory.py --upstream "$PINNED_UPSTREAM" \
+  --native-adapter "$NATIVE_ADAPTER" --native-receipt "$NATIVE_RECEIPT" \
+  --datafix-saved-slice --probe datafix --gate observe --report target/datafix-slice.json
+```
+
+All 40 accepted cases match both references: 14 forced-chunk ticket cases,
+11 raids, 7 borders, 5 random-sequence files and 3 map indexes. Of those,
+21 change the canonical SNBT and 19 test cases where nothing changes.
+The other 1,661 remain unimplemented. The largest missing families are
+structure templates (661), world-generation settings (288), and terrain
+chunks (229). This excludes compressed binary input, file-layout fixes,
+and any live world migration.
+
 
 The build checks the exact source revision, tracked cleanliness, and the
 compiler's version; the receipt binds the released adapter target to a

@@ -3,7 +3,7 @@ import sys
 import unittest
 
 sys.dont_write_bytecode = True
-from merge_parity_inventory import ASSETS, AXES, DIRECT_DENSITY, FLAGS, LITERAL_TEXT, SYSTEMS, merge
+from merge_parity_inventory import ASSETS, AXES, DIRECT_DENSITY, FLAGS, LITERAL_TEXT, SAVED_DATAFIX, SYSTEMS, merge
 from parity_inventory import Axis, VERSION
 
 
@@ -64,7 +64,7 @@ class MergeInventoryTest(unittest.TestCase):
             self.merged(linux)
 
     def test_new_opt_in_options_do_not_merge_with_legacy_default_off(self):
-        for flag in (LITERAL_TEXT, DIRECT_DENSITY):
+        for flag in (LITERAL_TEXT, DIRECT_DENSITY, SAVED_DATAFIX):
             with self.subTest(flag=flag):
                 linux, windows = self.report("linux"), self.report("windows")
                 windows[flag] = False

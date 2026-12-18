@@ -381,6 +381,7 @@ def main():
     parser.add_argument("--items-stock-slice", action="store_true", help="Opt in to measuring the incomplete items probe")
     parser.add_argument("--text-literal-slice", action="store_true", help="Opt in to detached literal text replay")
     parser.add_argument("--density-direct-slice", action="store_true", help="Opt in to detached direct gradient and distance replay")
+    parser.add_argument("--datafix-saved-slice", action="store_true", help="Opt in to detached saved-data migration replay")
     parser.add_argument("--registry-snapshot", type=Path, help="Explicit authenticated local production 26.4.1 registry export")
     parser.add_argument("--vanilla-bundle", type=Path, help="Explicit checksum-verified 26.4.1 bundle for environment assets")
     parser.add_argument("--surface-assets", type=Path, help="Explicit checksum-verified generated 26.4.1 material export")
@@ -442,6 +443,8 @@ def main():
                 java_command.append("--text-literal-slice")
             if a.density_direct_slice:
                 java_command.append("--density-direct-slice")
+            if a.datafix_saved_slice:
+                java_command.append("--datafix-saved-slice")
             if a.vanilla_bundle is not None:
                 java_command.extend(("--vanilla-bundle", str(a.vanilla_bundle.resolve())))
             if a.surface_assets is not None:
@@ -507,6 +510,8 @@ def main():
             result["explicit_literal_text_slice"] = True
         if a.density_direct_slice:
             result["explicit_direct_density_slice"] = True
+        if a.datafix_saved_slice:
+            result["explicit_saved_datafix_slice"] = True
         if inputs is not None:
             result["replay_inputs"] = inputs
         a.report.write_text(json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8")

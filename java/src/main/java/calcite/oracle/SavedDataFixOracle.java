@@ -1,0 +1,48 @@
+package calcite.oracle;
+
+import calcite.wire.MinecraftProtocol;
+import calcite.wire.NbtCodec.CompoundTag;
+import calcite.world.CommandSnbtPrefix;
+import calcite.world.SavedDataMigration;
+
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/** Replays the five historical saved-data migrations, without reading or writing world files. */
+final class SavedDataFixOracle {
+    private static final String PREFIX = "saved_data_";
+    private static final Set<String> KINDS = Set.of("raids", "forced_chunks", "random_sequences", "world_border", "map_index");
+    private static final Set<String> INPUT = Set.of("type", "snbt", "version");
+
+    private SavedDataFixOracle() {}
+
+    static Map<String, Object> run(Map<String, Object> input, List<byte[]> blobs) {
+        if (!INPUT.containsAll(input.keySet()) || !(input.get("type") instanceof String type) || !type.startsWith(PREFIX)
+                || !KINDS.contains(type.substring(PREFIX.length())) || !input.containsKey("snbt"))
+            throw new UnsupportedOperationException("outside the SNBT saved-data migration slice");
+        if (!blobs.isEmpty()) throw new IllegalArgumentException("saved-data SNBT takes no blobs");
+        if (!(input.get("snbt") instanceof String text)) throw new IllegalArgumentException("`snbt` must be a string");
+        if (text.length() > 65_536) throw new IllegalArgumentException("saved-data SNBT exceeds slice bounds");
+
+        var parsed = CommandSnbtPrefix.read(text, 0)
+                .orElseThrow(() -> new IllegalArgumentException("`snbt` doesn't parse"));
+        if (parsed.value() == null || !text.substring(parsed.end()).isBlank())
+            throw new IllegalArgumentException("`snbt` doesn't parse");
+        if (!(parsed.value() instanceof CompoundTag root))
+            throw new IllegalArgumentException("`snbt` must be a compound");
+
+        int version = SavedDataMigration.version(root);
+        if (input.containsKey("version")) {
+            if (!(input.get("version") instanceof String value)) throw new IllegalArgumentException("`version` must be a string");
+            try {
+                if (!value.matches("[+-]?[0-9]+")) throw new NumberFormatException();
+                version = (int) Long.parseLong(value);
+            } catch (NumberFormatException invalid) {
+                throw new IllegalArgumentException("`version` must be a decimal 64-bit integer");
+            }
+        }
+        var fixed = SavedDataMigration.upgrade(type.substring(PREFIX.length()), root, version, MinecraftProtocol.DATA_VERSION);
+        return Map.of("snbt", CommandSnbtPrefix.print(fixed.data()));
+    }
+}
