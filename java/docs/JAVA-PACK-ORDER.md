@@ -40,3 +40,54 @@ calx build src/pack_selection_fixture.calx -o /tmp/calcite-pack-selection-refere
 /tmp/calcite-pack-order-reference > pack-order-native.tsv
 /tmp/calcite-pack-selection-reference > pack-selection-native.tsv
 ```
+
+## Format compatibility
+
+`PackFormat` validates already decoded pack and overlay declarations against
+the pinned data pack format (129.0). It reports the resolved lower and upper
+bounds or the original diagnostic, and classifies a valid range as too old,
+too new, compatible, or unknown. The JSON codecs, fallback descriptions,
+feature metadata and filter parsing are separate.
+
+`PackFormatTest` matches 32 exact bounds, compatibility values and errors
+from pinned `pack.meta`. To reproduce, append
+`java/tools/reference/pack_format_cases.calx` to `src/pack/meta.calx` in the
+disposable pinned source checkout. The appended fixture calls the original
+validator with in-memory values and doesn't change it.
+
+```sh
+calx build src/pack/meta.calx -o /tmp/calcite-pack-format-reference
+/tmp/calcite-pack-format-reference > pack-format-native.tsv
+```
+
+## In-memory metadata decoder
+
+`PackMetadata.decode` reads the first JSON value from supplied text. It
+decodes format declarations, identifies known feature flags, selects overlays
+for the current format in declaration order, and preserves the warning
+order. If the format declaration fails but the supported description is
+readable, the pack keeps that description and reports unknown compatibility.
+
+Descriptions are restricted to literal strings, literal or translated
+objects, and lists of those components. String fallback text, component
+translation arguments, siblings, font, insertion text, color, and boolean
+presentation flags are supported in those objects. Other description
+variants are explicitly unsupported, not failed-format fallbacks. This
+module does not evaluate components, decode raw text bytes from storage,
+read filter metadata, or open or discover packs.
+
+`PackMetadataTest` compares 40 rows against unchanged pinned Calcite
+`read_meta`, including descriptions, flags, overlays and full diagnostics.
+In the disposable pinned source checkout, copy
+`java/tools/reference/pack_metadata_fixture.calx` to `src/`, then run:
+
+```sh
+calx build src/pack_metadata_fixture.calx -o /tmp/calcite-pack-metadata-reference
+/tmp/calcite-pack-metadata-reference > pack-metadata-native.tsv
+```
+
+The sealed packs probe still cannot run solely on in-memory descriptors.
+Every `pick` performs discovery (including bundled metadata) and emits its
+diagnostics. The three cases without explicit file setup also perform either
+resource listing or registry loading. The component-level comparison above
+does not change the end-to-end score.

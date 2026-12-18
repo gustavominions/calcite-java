@@ -1,0 +1,97 @@
+/// In-memory pack metadata examples. No pack is loaded or discovered.
+module pack_metadata_fixture
+
+import pack.meta.{Compatibility, read_meta}
+import server.log.{Entry, Level}
+
+fn hex(text: String) -> String {
+    let digits = "0123456789abcdef"
+    var out = String()
+    for i in 0..text.len() {
+        let b = text.byte_at(i)
+        out.push(rune(digits.byte_at(usize(b / 16))))
+        out.push(rune(digits.byte_at(usize(b % 16))))
+    }
+    return out
+}
+
+fn emit(label: String, input: String?) {
+    var logs = List<Entry>()
+    let bytes: List<u8>? = if let text = input { some(text.to_bytes()) } else { none }
+    let in_text = if let text = input { hex(text) } else { String("-") }
+    let meta = read_meta(String("file/p"), bytes, mut logs)
+    var lines = List<String>()
+    for line in logs {
+        let level = match line.level {
+            Level.Warn => "WARN",
+            Level.Info => "INFO",
+            Level.Error => "ERROR",
+        }
+        lines.push("{level}: {line.message}")
+    }
+    let diagnostic = if lines.is_empty() { String("-") } else { hex(lines.join("\u{1F}")) }
+    if let m = meta {
+        let c = match m.compatibility {
+            Compatibility.Compatible => "COMPATIBLE",
+            Compatibility.TooOld => "TOO_OLD",
+            Compatibility.TooNew => "TOO_NEW",
+            Compatibility.Unknown => "UNKNOWN",
+        }
+        let overlays = if m.overlays.is_empty() { String("-") } else { hex(m.overlays.join(",")) }
+        println("{label}\t{in_text}\t{c}\t{m.features}\t{overlays}\t{hex(m.description.to_json())}\t{diagnostic}")
+    } else {
+        println("{label}\t{in_text}\t-\t-\t-\t-\t{diagnostic}")
+    }
+}
+
+fn pack(label: String, fields: String) {
+    emit(label, some(#"{"pack":#{fields}}"#))
+}
+
+fn sections(label: String, fields: String) {
+    emit(label, some(#"{"pack":{"description":"fixture","min_format":129,"max_format":129},#{fields}}"#))
+}
+
+pub fn main() {
+    emit("missing", none)
+    emit("no-pack", some(#"{}"#))
+    emit("explicit-null", some(#"{"pack":null}"#))
+    emit("blank", some(""))
+    emit("space-and-bom", some("\u{FEFF} \n  "))
+    emit("array", some("[]"))
+    emit("root-null", some("null"))
+    emit("not-keyword", some("trueValue"))
+    emit("not-number", some("123suffix"))
+    emit("malformed", some(#"{pack:1}"#))
+    pack("plain", #"{"description":"plain","min_format":129,"max_format":129}"#)
+    pack("empty-description", #"{"description":"","min_format":[129],"max_format":[129,0]}"#)
+    pack("object-collapse", #"{"description":{"text":"plain"},"min_format":[129,0,5],"max_format":[129,0,7]}"#)
+    pack("styled", #"{"description":{"font":"uniform","text":"red","color":"red","bold":true,"italic":false},"min_format":129,"max_format":129}"#)
+    pack("list", #"{"description":[{"text":"a","extra":["b"]},{"text":"c","italic":true}],"min_format":129,"max_format":129}"#)
+    pack("translated", #"{"description":{"translate":"dataPack.vanilla.description"},"min_format":129,"max_format":129}"#)
+    pack("translated-args", #"{"description":{"fallback":"Default","translate":"example.test","with":["a",{"text":"b","bold":false}]},"min_format":129,"max_format":129}"#)
+    pack("escape-description", #"{"description":"a\tb\nc\u2028d","min_format":129,"max_format":129}"#)
+    let followed = #"{"pack":{"description":"hi","min_format":129,"max_format":129}} unused"#
+    emit("first-value", some("\u{FEFF}{followed}"))
+    pack("last-key-wins", #"{"description":"old","min_format":128,"description":"new","min_format":129,"max_format":129}"#)
+    pack("legacy-range", #"{"description":"legacy","pack_format":21.9,"supported_formats":{"min_inclusive":18,"max_inclusive":81}}"#)
+    pack("legacy-number", #"{"description":"legacy","pack_format":18,"supported_formats":18}"#)
+    pack("legacy-boolean", #"{"description":"legacy","pack_format":true}"#)
+    pack("invalid-legacy-range", #"{"description":"legacy","pack_format":18,"supported_formats":[20,18]}"#)
+    pack("bad-integer", #"{"description":"fixture","min_format":[129,"0"],"max_format":129}"#)
+    pack("bad-list", #"{"description":"fixture","min_format":[],"max_format":129}"#)
+    pack("older", #"{"description":"fixture","min_format":82,"max_format":[128,9]}"#)
+    pack("newer", #"{"description":"fixture","min_format":[129,1],"max_format":[129,7]}"#)
+    pack("missing-description", #"{"min_format":129,"max_format":129}"#)
+    pack("not-description", #"{"description":true,"min_format":129,"max_format":129}"#)
+    emit("fallback-keeps-sections", some(#"{"pack":{"description":"fixture","pack_format":129},"features":{"enabled":["trade_rebalance"]},"overlays":{"entries":[{"min_format":129,"max_format":129,"directory":"layer"}]}}"#))
+    sections("flags-all", #""features":{"enabled":[":vanilla","redstone_experiments","minecraft:trade_rebalance","minecart_improvements",":vanilla"]}"#)
+    sections("flags-unknown-order", #""features":{"enabled":["minecraft:bundle","a:b","a:b","vanilla"]}"#)
+    sections("flags-invalid", #""features":{"enabled":["Bad"]}"#)
+    sections("flags-null", #""features":null"#)
+    sections("flags-missing-enabled", #""features":{}"#)
+    sections("overlay-order", #""overlays":{"entries":[{"min_format":129,"max_format":129,"directory":"first"},{"min_format":128,"max_format":[128,1],"directory":"old"},{"directory":"none"},{"min_format":[129,0],"max_format":[129,0],"directory":"last"}]}"#)
+    sections("overlay-requires-legacy", #""overlays":{"entries":[{"formats":[70,81],"directory":"legacy"},{"min_format":129,"max_format":129,"directory":"new"}]}"#)
+    sections("overlay-legacy-bridge", #""overlays":{"entries":[{"formats":[70,81],"directory":"legacy"},{"min_format":70,"max_format":129,"formats":[70,81],"directory":"both"}]}"#)
+    sections("overlay-missing-entries", #""overlays":{}"#)
+}

@@ -1,0 +1,32 @@
+modern-major	pack	129.0	129.*	-	-	129.0/129.*/COMPATIBLE
+modern-exact	pack	129.0	129.0	-	-	129.0/129.0/COMPATIBLE
+modern-future-minor	pack	129.1	129.*	-	-	129.1/129.*/TOO_NEW
+modern-too-old	pack	82.0	128.9	-	-	82.0/128.9/TOO_OLD
+modern-sentinel	pack	2147483647.0	2147483647.0	-	-	2147483647.0/2147483647.0/UNKNOWN
+modern-only-min	pack	129.0	-	-	-	Pack missing field, must declare both min_format and max_format
+modern-only-max	pack	-	129.*	-	-	Pack missing field, must declare both min_format and max_format
+modern-reversed-minor	pack	129.1	129.0	-	-	Pack min_format (129.1) is greater than max_format (129.0)
+modern-reversed-major	pack	129.0	128.9	-	-	Pack min_format (129.0) is greater than max_format (128.9)
+modern-with-old	pack	129.0	129.*	-	129,129	Pack key supported_formats is deprecated starting from pack format 82. Remove supported_formats from your pack.mcmeta.
+modern-main-within	pack	82.0	129.*	100	-	82.0/129.*/COMPATIBLE
+modern-main-outside	pack	82.0	129.*	139	-	Pack declared support for versions 82 to 129 but declared main format is 139
+legacy-one	pack	-	-	81	-	81.0/81.0/TOO_OLD
+legacy-range	pack	-	-	18	18,81	18.0/81.0/TOO_OLD
+legacy-too-high	pack	-	-	82	-	Pack declares support for version newer than 81, but is missing mandatory fields min_format and max_format
+legacy-range-too-high	pack	-	-	81	81,82	Pack declares support for version newer than 81, but is missing mandatory fields min_format and max_format
+legacy-range-missing-main	pack	-	-	-	18,81	Pack declares support for formats up to 81, but game versions supporting formats 15 to 81 require a pack_format field. Add "pack_format": 18 or require a version greater or equal to 82.0.
+legacy-range-main-too-small	pack	-	-	14	14,15	Multi-version packs cannot support minimum version of less than 15, since this will leave versions in range unable to load pack.
+legacy-missing	pack	-	-	-	-	Pack could not be parsed, missing format version information
+bridge	pack	18.0	129.*	81	18,81	18.0/129.*/COMPATIBLE
+bridge-same-top	pack	18.0	129.*	81	18,129	18.0/129.*/COMPATIBLE
+bridge-missing-old	pack	18.0	129.*	18	-	Pack declares support for format 18, but game versions supporting formats 15 to 81 require a supported_formats field. Add "supported_formats": [18, 81] or require a version greater or equal to 82.0.
+bridge-min-mismatch	pack	18.0	129.*	18	19,81	Pack version declaration mismatch between supported_formats (from 19) and min_format (18.0)
+bridge-max-mismatch	pack	18.0	129.*	18	18,80	Pack version declaration mismatch between supported_formats (up to 80) and max_format (129.*)
+bridge-missing-main	pack	18.0	129.*	-	18,81	Pack declares support for formats up to 81, but game versions supporting formats 15 to 81 require a pack_format field. Add "pack_format": 18 or require a version greater or equal to 82.0.
+bridge-main-outside	pack	18.0	129.*	17	18,81	Pack declared support for versions 18 to 129 but declared main format is 17
+overlay-modern	overlay	129.0	129.*	-	-	129.0/129.*/COMPATIBLE
+overlay-legacy	overlay	-	-	-	18,81	18.0/81.0/TOO_OLD
+overlay-legacy-required	required	129.0	129.*	-	-	Overlay "layer" missing required field formats, must be present in all overlays for any overlays to work across game versions
+overlay-legacy-bridge	required	81.0	129.*	-	81,81	81.0/129.*/COMPATIBLE
+overlay-legacy-mismatch	required	81.0	129.*	-	81,128	Overlay "layer" version declaration mismatch between formats (up to 128) and max_format (129.*)
+overlay-only-min	required	129.0	-	-	81,81	Overlay "layer" missing field, must declare both min_format and max_format

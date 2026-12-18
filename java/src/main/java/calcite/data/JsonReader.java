@@ -3,6 +3,7 @@ package calcite.data;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.Optional;
 
 /** Strict lexical JSON with separate frame and persisted-document profiles. */
 public final class JsonReader {
@@ -26,6 +27,23 @@ public final class JsonReader {
      * An empty file is null; a leading BOM and Gson's top-level null early return are supported.
      */
     public static Object parseDocument(String text) { return new JsonReader(text, true).parse(); }
+
+    /** The first strict in-memory document value; empty input and a JSON null are distinct. */
+    public record FirstValue(Object value) {}
+
+    /** Pack metadata reads its first value and leaves any trailing text untouched. */
+    public static Optional<FirstValue> parseFirstDocument(String text) {
+        var reader = new JsonReader(text, true);
+        if (!text.isEmpty() && text.charAt(0) == '\ufeff') reader.cursor++;
+        reader.white();
+        if (reader.cursor == text.length()) return Optional.empty();
+        Object value = reader.value(0);
+        if ((value == null || value instanceof Boolean || value instanceof NumberToken)
+                && reader.cursor < text.length() && "{}[]:, \t\f\r\n".indexOf(text.charAt(reader.cursor)) < 0) {
+            throw reader.error("invalid literal");
+        }
+        return Optional.of(new FirstValue(value));
+    }
 
     private Object parse() {
         if (document && !text.isEmpty() && text.charAt(0) == '\ufeff') cursor++;

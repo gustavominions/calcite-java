@@ -1,0 +1,73 @@
+
+// Append to src/pack/meta.calx in a disposable checkout to call its private validator.
+
+fn fixture_format(major: i32, minor: i32) -> Format {
+    return Format { major: major, minor: minor }
+}
+
+fn fixture_validate(label: String, min: Format?, max: Format?, main_format: i32?, old: (i32, i32)?, overlay: bool = false, legacy_required: bool = false) {
+    let context = if overlay { String("Overlay \"layer\"") } else { String("Pack") }
+    let legacy_field = if overlay { String("formats") } else { String("supported_formats") }
+    let result = match validate(min, max, main_format, old, not overlay, legacy_required, context, legacy_field) {
+        ok(bounds) => {
+            let status = match compatibility(bounds.0, bounds.1) {
+                Compatibility.Compatible => "COMPATIBLE",
+                Compatibility.TooOld => "TOO_OLD",
+                Compatibility.TooNew => "TOO_NEW",
+                Compatibility.Unknown => "UNKNOWN",
+            }
+            "{bounds.0.to_string()}/{bounds.1.to_string()}/{status}"
+        },
+        err(Fault.Codec(message)) => message.copy(),
+        err(Fault.Thrown(message)) => message.copy(),
+    }
+    let from = if let f = min { f.to_string() } else { String("-") }
+    let to = if let f = max { f.to_string() } else { String("-") }
+    let primary = if let n = main_format { "{n}" } else { String("-") }
+    let supported = if let pair = old { "{pair.0},{pair.1}" } else { String("-") }
+    let mode = if legacy_required { "required" } else if overlay { "overlay" } else { "pack" }
+    println("{label}\t{mode}\t{from}\t{to}\t{primary}\t{supported}\t{result}")
+}
+
+pub fn main() {
+    let now = fixture_format(129, 0)
+    let major_top = fixture_format(129, i32.MAX)
+    let future = fixture_format(129, 1)
+    let old = fixture_format(128, 9)
+    let early = fixture_format(18, 0)
+    let pre_minor = fixture_format(81, 0)
+    let no_legacy = fixture_format(82, 0)
+    let sentinel = fixture_format(i32.MAX, 0)
+    fixture_validate("modern-major", some(now), some(major_top), none, none)
+    fixture_validate("modern-exact", some(now), some(now), none, none)
+    fixture_validate("modern-future-minor", some(future), some(major_top), none, none)
+    fixture_validate("modern-too-old", some(no_legacy), some(old), none, none)
+    fixture_validate("modern-sentinel", some(sentinel), some(sentinel), none, none)
+    fixture_validate("modern-only-min", some(now), none, none, none)
+    fixture_validate("modern-only-max", none, some(major_top), none, none)
+    fixture_validate("modern-reversed-minor", some(future), some(now), none, none)
+    fixture_validate("modern-reversed-major", some(now), some(old), none, none)
+    fixture_validate("modern-with-old", some(now), some(major_top), none, some((129, 129)))
+    fixture_validate("modern-main-within", some(no_legacy), some(major_top), some(100), none)
+    fixture_validate("modern-main-outside", some(no_legacy), some(major_top), some(139), none)
+    fixture_validate("legacy-one", none, none, some(81), none)
+    fixture_validate("legacy-range", none, none, some(18), some((18, 81)))
+    fixture_validate("legacy-too-high", none, none, some(82), none)
+    fixture_validate("legacy-range-too-high", none, none, some(81), some((81, 82)))
+    fixture_validate("legacy-range-missing-main", none, none, none, some((18, 81)))
+    fixture_validate("legacy-range-main-too-small", none, none, some(14), some((14, 15)))
+    fixture_validate("legacy-missing", none, none, none, none)
+    fixture_validate("bridge", some(early), some(major_top), some(81), some((18, 81)))
+    fixture_validate("bridge-same-top", some(early), some(major_top), some(81), some((18, 129)))
+    fixture_validate("bridge-missing-old", some(early), some(major_top), some(18), none)
+    fixture_validate("bridge-min-mismatch", some(early), some(major_top), some(18), some((19, 81)))
+    fixture_validate("bridge-max-mismatch", some(early), some(major_top), some(18), some((18, 80)))
+    fixture_validate("bridge-missing-main", some(early), some(major_top), none, some((18, 81)))
+    fixture_validate("bridge-main-outside", some(early), some(major_top), some(17), some((18, 81)))
+    fixture_validate("overlay-modern", some(now), some(major_top), none, none, true)
+    fixture_validate("overlay-legacy", none, none, none, some((18, 81)), true)
+    fixture_validate("overlay-legacy-required", some(now), some(major_top), none, none, true, true)
+    fixture_validate("overlay-legacy-bridge", some(pre_minor), some(major_top), none, some((81, 81)), true, true)
+    fixture_validate("overlay-legacy-mismatch", some(pre_minor), some(major_top), none, some((81, 128)), true, true)
+    fixture_validate("overlay-only-min", some(now), none, none, some((81, 81)), true, true)
+}

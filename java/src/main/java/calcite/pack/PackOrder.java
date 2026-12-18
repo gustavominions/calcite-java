@@ -7,9 +7,6 @@ import java.util.List;
 
 /** Selection order for packs that have already been discovered, not discovery itself. */
 public final class PackOrder {
-    private static final List<String> FEATURES = List.of(
-            "vanilla", "trade_rebalance", "redstone_experiments", "minecart_improvements");
-
     private PackOrder() {}
 
     public enum Source { BUILT_IN, FEATURE, WORLD, PLUGIN }
@@ -78,7 +75,7 @@ public final class PackOrder {
     /** Chooses startup packs from descriptors already in repository order. */
     public static Selection select(List<Found> found, BootOptions options) {
         int forced = options.initial() ? 0 : options.features();
-        int allowed = options.initial() ? (1 << FEATURES.size()) - 1 : options.features();
+        int allowed = options.initial() ? PackFeatures.ALL : options.features();
         var logs = new ArrayList<Line>();
         if (options.safe()) return selection(found, List.of("vanilla"), forced, false, logs);
 
@@ -93,7 +90,7 @@ public final class PackOrder {
             int missing = pack.features() & ~allowed;
             if (selected.contains(id)) {
                 if (missing != 0) {
-                    logs.add(new Line(Level.WARN, "Pack " + id + " requires features " + featureNames(missing)
+                    logs.add(new Line(Level.WARN, "Pack " + id + " requires features " + PackFeatures.names(missing)
                             + " that are not enabled for this world, disabling pack."));
                     selected.remove(id);
                 }
@@ -103,7 +100,7 @@ public final class PackOrder {
                     selected.add(id);
                 } else {
                     logs.add(new Line(Level.INFO, "Found new data pack " + id
-                            + ", but can't load it due to missing features " + featureNames(missing)));
+                            + ", but can't load it due to missing features " + PackFeatures.names(missing)));
                 }
             }
         }
@@ -162,17 +159,5 @@ public final class PackOrder {
             if (found.get(i).id().equals(id)) return i;
         }
         return -1;
-    }
-
-    private record FeatureId(String name) {
-        @Override public int hashCode() { return 31 * "minecraft".hashCode() + name.hashCode(); }
-    }
-
-    private static String featureNames(int bits) {
-        var names = new HashSet<FeatureId>();
-        for (int i = 0; i < FEATURES.size(); i++) {
-            if ((bits & (1 << i)) != 0) names.add(new FeatureId(FEATURES.get(i)));
-        }
-        return String.join(", ", names.stream().map(id -> "minecraft:" + id.name()).toList());
     }
 }
