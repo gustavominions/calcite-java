@@ -77,6 +77,7 @@ final class PlacedBlockFeature {
             }
             case "minecraft:huge_brown_mushroom","minecraft:huge_red_mushroom" ->
                     HugeMushroomDecoration.read(m,providers,predicates,facts)::place;
+            case "minecraft:block_blob" -> blockBlob(SurfaceAssets.state(m.get("state")),predicates.read(m.get("can_place_on")));
             case "minecraft:block_pile" -> blockPile(providers.read(m.get("state_provider")));
             case "minecraft:block_column" -> blockColumn(m);
             case "minecraft:disk" -> disk(m);
@@ -230,6 +231,23 @@ final class PlacedBlockFeature {
 
     private static final ChunkProperties PROPERTIES=ChunkProperties.vanilla26_4_1();
     private static final int[][] OFFSETS={{0,-1,0},{0,1,0},{0,0,-1},{0,0,1},{-1,0,0},{1,0,0}};
+
+    private static Builder blockBlob(int state,FeaturePredicates.Test canPlaceOn) {
+        return (w,r,p)->{
+            int floor=w.level().minY()+3;
+            while(p.y()>floor&&!canPlaceOn.at(w,p.move(0,-1,0))) p=p.move(0,-1,0);
+            if(p.y()<=floor) return false;
+            for(int i=0;i<3;i++) {
+                int xr=r.nextInt(2),yr=r.nextInt(2),zr=r.nextInt(2);
+                float radius=(xr+yr+zr)*.333f+.5f;
+                float limit=radius*radius;
+                for(int z=-zr;z<=zr;z++) for(int y=-yr;y<=yr;y++) for(int x=-xr;x<=xr;x++)
+                    if(x*x+y*y+z*z<=limit) w.set(p.move(x,y,z),state,3);
+                p=p.move(-1+r.nextInt(2),-r.nextInt(2),-1+r.nextInt(2));
+            }
+            return true;
+        };
+    }
 
     private static Builder blockPile(FeatureProviders.Provider provider) {
         return (w,r,p)->{
