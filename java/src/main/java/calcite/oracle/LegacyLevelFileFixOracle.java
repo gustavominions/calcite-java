@@ -1,0 +1,48 @@
+package calcite.oracle;
+
+import calcite.wire.NbtCodec.*;
+import calcite.world.CommandSnbtPrefix;
+import calcite.world.LegacyLevelMetadataPacking;
+import calcite.world.SplitLevelMetadataFileFix;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/** Adds the supported boss label and stock worldgen datafixes before the metadata split. */
+final class LegacyLevelFileFixOracle {
+    private LegacyLevelFileFixOracle() {}
+
+    record Result(SplitLevelMetadataFileFix.Plan plan, List<String> diagnostics) {}
+
+    static Result pack(CompoundTag file) {
+        int from = LegacyLevelMetadataPacking.version(file);
+        var packed = LegacyLevelMetadataPacking.pack(file);
+        var data = new LinkedHashMap<>(((CompoundTag)packed.children().get("Data")).children());
+        if (data.get("CustomBossEvents") instanceof CompoundTag events) {
+            var fixed = new LinkedHashMap<String, Tag>();
+            events.children().forEach((key, event) -> fixed.put(key, boss(event, from)));
+            data.put("CustomBossEvents", new CompoundTag(fixed));
+        }
+        var diagnostics = new ArrayList<String>();
+        String settings = data.containsKey("WorldGenSettings") ? "WorldGenSettings" : "world_gen_settings";
+        if (from < 4541 && data.containsKey(settings)) {
+            var raw = data.get(settings);
+            if (raw instanceof CompoundTag compound) data.put(settings, NoiseWorldgenDataFixOracle.upgrade(compound, from));
+            else diagnostics.add("ERROR Not a map: " + CommandSnbtPrefix.print(raw));
+        }
+        return new Result(SplitLevelMetadataFileFix.plan(new CompoundTag(Map.of("Data", new CompoundTag(data))), 0),
+                List.copyOf(diagnostics));
+    }
+
+    private static Tag boss(Tag tag, int from) {
+        if (!(tag instanceof CompoundTag boss) || !boss.children().containsKey("Name")) return tag;
+        var name = boss.children().get("Name");
+        if (!(name instanceof StringTag || from >= 4290 && (name instanceof CompoundTag || name instanceof ListTag)))
+            throw new UnsupportedOperationException("outside the legacy literal boss label slice");
+        var fields = new LinkedHashMap<>(boss.children());
+        fields.put("Name", ScoreboardLabelFix.upgrade(name, from, false));
+        return new CompoundTag(fields);
+    }
+}

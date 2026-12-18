@@ -87,3 +87,25 @@ settings. With both metadata flags, 13 of 175 filefix cases match.
 The split rejects stamp-only cases, embedded players, pre-existing
 sidecars, other layouts and all region files. It produces only a virtual
 tree and does not open, stage or change an actual world.
+
+### Virtual legacy level metadata
+
+`--filefix-legacy-level-slice` takes metadata-only 4189–4769 worlds
+through the version-gated locator flag, border, spawn, game rule and
+clock fixes, then uses the later typed metadata split. It also handles
+literal boss labels, stock noise world generation settings and the
+typed `level.dat_old` fallback when the primary file is missing.
+A raw world generation tag is preserved, with its original read
+diagnostic when the historical codec attempted to read it as a map.
+Custom or incomplete dimension maps, embedded players, auxiliary files
+and region conversion are outside this profile.
+
+```sh
+python3 tools/parity_inventory.py --upstream "$PINNED_UPSTREAM" \
+  --native-adapter "$NATIVE_ADAPTER" --native-receipt "$NATIVE_RECEIPT" \
+  --filefix-legacy-level-slice --probe filefix --gate observe --report target/filefix-legacy-level.json
+```
+
+Six more sealed cases match both full references: `bare-4189`, `little-4189`,
+`only-old-4189` and three raw 4189 world generation settings. With all
+three virtual metadata profiles, 19 of 175 filefix cases match.

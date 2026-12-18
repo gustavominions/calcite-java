@@ -57,7 +57,7 @@ final class NoiseWorldgenDataFixOracle {
         return Map.of("snbt", CommandSnbtPrefix.print(changed));
     }
 
-    private static CompoundTag upgrade(CompoundTag root, int from) {
+    static CompoundTag upgrade(CompoundTag root, int from) {
         if (from < 2558 || from >= 4541 || !noiseOnly(root)) throw outside();
         var dimensions = (CompoundTag)root.children().get("dimensions");
         var known = new LinkedHashMap<String, Tag>();

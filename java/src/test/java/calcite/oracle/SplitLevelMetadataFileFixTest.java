@@ -34,7 +34,7 @@ public final class SplitLevelMetadataFileFixTest {
 
         var withBackup = Map.<String, Object>of("files", List.of(file("level.dat", LEVEL),
                 file("level.dat_old", "{Data:{DataVersion:4771,LevelName:\"discarded\"}}")));
-        var result = PostLayoutFileFixOracle.run(withBackup, List.of(), true, true);
+        var result = PostLayoutFileFixOracle.run(withBackup, List.of(), true, true, false);
         var tree = ((List<?>)result.get("tree")).stream().map(row -> (Map<?, ?>)row)
                 .collect(Collectors.toMap(row -> row.get("path"), row -> row));
         equal(false, tree.containsKey("world/level.dat_old"));
@@ -57,7 +57,7 @@ public final class SplitLevelMetadataFileFixTest {
 
         var alreadyPrepared = Map.<String, Object>of("files", List.of(
                 file("level.dat", "{Data:{DataVersion:4771,world_gen_settings:[1,2]}}")));
-        var moved = PostLayoutFileFixOracle.run(alreadyPrepared, List.of(), false, true);
+        var moved = PostLayoutFileFixOracle.run(alreadyPrepared, List.of(), false, true, false);
         var saved = Map.of("path", "world/data/minecraft/world_gen_settings.dat",
                 "snbt", "{DataVersion:4772,data:[1,2]}");
         equal(true, ((List<?>)moved.get("tree")).contains(saved));
@@ -80,7 +80,7 @@ public final class SplitLevelMetadataFileFixTest {
 
     private static void refuse(Map<String, Object> input, boolean postLayout, boolean splitLevel) {
         try {
-            PostLayoutFileFixOracle.run(input, List.of(), postLayout, splitLevel);
+            PostLayoutFileFixOracle.run(input, List.of(), postLayout, splitLevel, false);
             throw new AssertionError("accepted outside the metadata split scope");
         } catch (UnsupportedOperationException expected) { }
     }

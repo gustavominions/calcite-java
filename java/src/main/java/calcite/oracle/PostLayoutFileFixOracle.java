@@ -16,9 +16,10 @@ import java.util.TreeMap;
 /** Virtual Linux hard-link transcript for a metadata-only post-4772 world. */
 final class PostLayoutFileFixOracle {
     private static final String LEVEL = "level.dat";
+    private static final String BACKUP = "level.dat_old";
     private static final String RULES = SavedGameRulesFileFix.PATH;
-    private static final Set<String> LEVEL_FILES = Set.of(LEVEL, "level.dat_old");
-    private static final Set<String> POST_LAYOUT_FILES = Set.of(LEVEL, "level.dat_old", RULES);
+    private static final Set<String> LEVEL_FILES = Set.of(LEVEL, BACKUP);
+    private static final Set<String> POST_LAYOUT_FILES = Set.of(LEVEL, BACKUP, RULES);
     private static final Set<String> DIRS = Set.of("data", "data/minecraft");
     private static final List<String> VIRTUAL_SWAP = List.of(
             "INFO File system capabilities: FileSystemCapabilities[atomicMove=true, hardLinks=true]",
@@ -32,7 +33,12 @@ final class PostLayoutFileFixOracle {
 
     private PostLayoutFileFixOracle() {}
 
-    static Map<String, Object> run(Map<String, Object> input, List<byte[]> blobs, boolean postLayout, boolean splitLevel) {
+    static Map<String, Object> run(Map<String, Object> input, List<byte[]> blobs, boolean postLayout, boolean splitLevel, boolean legacy) {
+        if (legacy) try {
+            return legacy(input, blobs);
+        } catch (UnsupportedOperationException unsupported) {
+            if (!postLayout && !splitLevel) throw unsupported;
+        }
         if (splitLevel) try {
             return split(input, blobs);
         } catch (UnsupportedOperationException unsupported) {
@@ -43,22 +49,33 @@ final class PostLayoutFileFixOracle {
     }
 
     static Map<String, Object> run(Map<String, Object> input, List<byte[]> blobs) {
-        var fixture = read(input, blobs, POST_LAYOUT_FILES);
+        var fixture = read(input, blobs, POST_LAYOUT_FILES, false);
         var plan = PostLayoutWorldFileFix.plan(fixture.files.get(LEVEL), Optional.ofNullable(fixture.files.get(RULES)), 0);
         plan.gameRules().ifPresent(rules -> put(fixture.tree, RULES, rules));
         return upgrade(fixture.tree, plan.level(), plan.info());
     }
 
     static Map<String, Object> split(Map<String, Object> input, List<byte[]> blobs) {
-        var fixture = read(input, blobs, LEVEL_FILES);
+        var fixture = read(input, blobs, LEVEL_FILES, false);
         var plan = SplitLevelMetadataFileFix.plan(fixture.files.get(LEVEL), 0);
         plan.savedData().forEach((name, tag) -> put(fixture.tree, name, tag));
         return upgrade(fixture.tree, plan.level(), plan.info());
     }
 
+    private static Map<String, Object> legacy(Map<String, Object> input, List<byte[]> blobs) {
+        var fixture = read(input, blobs, LEVEL_FILES, true);
+        boolean backup = !fixture.files.containsKey(LEVEL);
+        var packed = LegacyLevelFileFixOracle.pack(fixture.files.get(backup ? BACKUP : LEVEL));
+        var plan = packed.plan();
+        plan.savedData().forEach((name, tag) -> put(fixture.tree, name, tag));
+        var startup = backup ? List.of("WARN Failed to load world data from world/level.dat",
+                "INFO Attempting to use fallback world/level.dat_old") : List.<String>of();
+        return upgrade(fixture.tree, plan.level(), plan.info(), startup, packed.diagnostics());
+    }
+
     private record Fixture(Map<String, CompoundTag> files, TreeMap<String, Map<String, Object>> tree) {}
 
-    private static Fixture read(Map<String, Object> input, List<byte[]> blobs, Set<String> names) {
+    private static Fixture read(Map<String, Object> input, List<byte[]> blobs, Set<String> names, boolean fallback) {
         if (!blobs.isEmpty() || !Set.of("files", "dirs").containsAll(input.keySet())
                 || !(input.get("files") instanceof List<?> files) || files.isEmpty() || files.size() > names.size()) throw outside();
         var tree = new TreeMap<String, Map<String, Object>>();
@@ -79,7 +96,7 @@ final class PostLayoutFileFixOracle {
                     || parsed.containsKey(path)) throw outside();
             parsed.put(path, compound(text));
         }
-        if (!parsed.containsKey(LEVEL)) throw outside();
+        if (!parsed.containsKey(LEVEL) && !(fallback && parsed.containsKey(BACKUP))) throw outside();
         return new Fixture(parsed, tree);
     }
 
@@ -90,10 +107,16 @@ final class PostLayoutFileFixOracle {
     }
 
     private static Map<String, Object> upgrade(TreeMap<String, Map<String, Object>> tree, CompoundTag level, List<String> info) {
+        return upgrade(tree, level, info, List.of(), List.of());
+    }
+
+    private static Map<String, Object> upgrade(TreeMap<String, Map<String, Object>> tree, CompoundTag level, List<String> info,
+                                                List<String> startup, List<String> diagnostics) {
         put(tree, LEVEL, new CompoundTag(Map.of("Data", level)));
         tree.put("world/session.lock", Map.of("path", "world/session.lock", "text", "☃"));
-        var lines = new ArrayList<String>();
+        var lines = new ArrayList<>(startup);
         lines.add("INFO Starting upgrade for world \"world\"");
+        lines.addAll(diagnostics);
         for (String line : info) lines.add("INFO " + line);
         lines.addAll(VIRTUAL_SWAP);
         return Map.of("level", CommandSnbtPrefix.print(level), "lines", lines, "tree", List.copyOf(tree.values()));
