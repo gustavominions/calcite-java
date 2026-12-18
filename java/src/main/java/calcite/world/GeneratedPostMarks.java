@@ -1,12 +1,13 @@
 package calcite.world;
 
 import calcite.game.BlockPos;
+import calcite.game.FlowingFluid;
 
 import java.util.Objects;
 import java.util.Optional;
 
-/** Owner-confined post-light pass for marked, enclosed stock water sources. */
-final class GeneratedWaterMarks {
+/** Owner-confined post-light pass for the supported stock mark slices. */
+final class GeneratedPostMarks {
     private static final int WATER = SurfaceAssets.state("minecraft:water"), AIR = SurfaceAssets.state("minecraft:air");
     private static final int STONE = SurfaceAssets.state("minecraft:stone"), DEEPSLATE = SurfaceAssets.state("minecraft:deepslate");
     private static final int MAGMA = SurfaceAssets.state("minecraft:magma_block"), SOUL_SAND = SurfaceAssets.state("minecraft:soul_sand");
@@ -14,13 +15,16 @@ final class GeneratedWaterMarks {
     private final FeatureRegion.Decorated generated;
     private final WorldLighting light;
     private final StockWaterPostProcess.World owner;
+    private final FeatureFacts facts;
     private int section, next;
     private boolean taken;
 
-    GeneratedWaterMarks(FeatureRegion.Decorated generated, WorldLighting light, StockWaterPostProcess.World owner) {
+    GeneratedPostMarks(FeatureRegion.Decorated generated, WorldLighting light, StockWaterPostProcess.World owner,
+                       FeatureFacts facts) {
         this.generated = Objects.requireNonNull(generated);
         this.light = Objects.requireNonNull(light);
         this.owner = Objects.requireNonNull(owner);
+        this.facts = Objects.requireNonNull(facts);
     }
 
     /** The owner reads this column and routes its writes through the same light service. */
@@ -37,10 +41,7 @@ final class GeneratedWaterMarks {
                 var pos = new BlockPos((at.x() << 4) + (packed & 15),
                         terrain.column().minY() + (section << 4) + ((packed >> 4) & 15),
                         (at.z() << 4) + ((packed >> 8) & 15));
-                int expected = enclosedBubble(pos);
-                var column = terrain.column();
-                if (expected < 0 || state(column, pos) != WATER || !StockWaterPostProcess.apply(owner, pos)
-                        || state(column, pos) != expected) return Optional.empty();
+                if (!apply(terrain.column(), pos)) return Optional.empty();
                 next++;
             }
             section++;
@@ -49,6 +50,25 @@ final class GeneratedWaterMarks {
         if (!light.settledFreshCenter(terrain)) return Optional.empty();
         taken = true;
         return Optional.of(generated.ticks());
+    }
+
+    private boolean apply(WorldChunk column, BlockPos pos) {
+        int before = state(column, pos);
+        if (owner.state(pos) != before) return false;
+        if (StockMushroomPostProcess.isMushroom(before)) {
+            var support = pos.offset(0, -1, 0);
+            int below = state(column, support);
+            if (owner.state(support) != below) return false;
+            int after = StockMushroomPostProcess.after(facts, before, below);
+            if (after < 0) return false;
+            if (before != after
+                    && !owner.write(pos, after, StockMushroomPostProcess.FLAGS, FlowingFluid.UPDATE_LIMIT))
+                return false;
+            return state(column, pos) == after;
+        }
+        int expected = enclosedBubble(pos);
+        return expected >= 0 && before == WATER && StockWaterPostProcess.apply(owner, pos)
+                && state(column, pos) == expected;
     }
 
     private int enclosedBubble(BlockPos pos) {

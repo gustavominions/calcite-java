@@ -61,9 +61,15 @@ public final class GeneratedFeatureHandoffTest {
         var marked = new PlacedBlockFeature(markedSequence(), facts, bounds);
         place(marked, water, new Pos(-24, -55, 54), 1);
         place(marked, water, new Pos(-28, -54, 52), 2);
-        checkPostLight(water, biome, false);
-        checkPostLight(water, biome, true);
+        checkPostLight(water, biome, facts, false);
+        checkPostLight(water, biome, facts, true);
         System.out.println("Generated water marks: settled fresh light, native mark order, deferred owner ticks and incomplete unknown mark");
+
+        var mushrooms = region(bases, facts, biome, surface, shape);
+        place(new PlacedBlockFeature(mushroomSequence(), facts, bounds), mushrooms, new Pos(-24, -55, 54), 1);
+        checkMushrooms(mushrooms, biome, facts, false);
+        checkMushrooms(mushrooms, biome, facts, true);
+        System.out.println("Generated mushroom marks: firm support stays, no support clears, unknown support withholds ticks");
     }
 
     private static FeatureRegion region(List<NoiseTerrain.Chunk> bases, FeatureFacts facts, ClimateBiomeSource.Resolver biome,
@@ -92,6 +98,16 @@ public final class GeneratedFeatureHandoffTest {
         return placement(Map.of("type", "minecraft:sequence", "features", features), List.of());
     }
 
+    private static Map<String, Object> mushroomSequence() {
+        var features = List.of(placement(simple("grass_block", false), offset(0L, -1L)),
+                placement(simple("red_mushroom", false), List.of()),
+                placement(simple("stone", false), offset(2L, -1L)),
+                placement(simple("brown_mushroom", false), offset(2L)),
+                placement(simple("air", false), offset(2L, -1L)),
+                placement(simple("granite", true), offset(4L)));
+        return placement(Map.of("type", "minecraft:sequence", "features", features), List.of());
+    }
+
     private static Map<String, Object> spring() {
         return Map.of("type", "minecraft:spring_feature", "state", Map.of("id", "minecraft:water"),
                 "valid_blocks", List.of("minecraft:bedrock", "minecraft:stone", "minecraft:deepslate"),
@@ -103,7 +119,11 @@ public final class GeneratedFeatureHandoffTest {
                 "schedule_tick", tick);
     }
 
-    private static List<?> offset(long x) { return List.of(Map.of("type", "minecraft:offset", "x", x, "y", 0L, "z", 0L)); }
+    private static List<?> offset(long x) { return offset(x, 0); }
+
+    private static List<?> offset(long x, long y) {
+        return List.of(Map.of("type", "minecraft:offset", "x", x, "y", y, "z", 0L));
+    }
 
     private static Map<String, Object> placement(Map<?, ?> feature, List<?> placement) {
         return Map.of("feature", feature, "placement", placement);
@@ -159,7 +179,7 @@ public final class GeneratedFeatureHandoffTest {
         hash("5b00041ff12f5ba8d569d06ba6951718bfb0918d0971ed624ab024c366e607d9", bytes.toByteArray());
     }
 
-    private static void checkPostLight(FeatureRegion generated, ClimateBiomeSource.Resolver biome, boolean unknown) throws Exception {
+    private static void checkPostLight(FeatureRegion generated, ClimateBiomeSource.Resolver biome, FeatureFacts facts, boolean unknown) throws Exception {
         var center = generated.handoff(CENTER, quartNeighborhood(biome, CENTER));
         hash("5130ef594b47021c386f5600a556982653d2726c51fd288a788756cbe48ec1d5", observe(center));
         var first = new calcite.game.BlockPos(-24, -54, 54);
@@ -170,11 +190,11 @@ public final class GeneratedFeatureHandoffTest {
         var columns = columns(generated, biome, center);
         var light = WorldLighting.initializeFreshNeighborhood(CENTER, columns, true);
         var owner = new StockWaterPostProcessTest.ChunkWaterOwner(CENTER, centerColumn, light);
-        var pass = new GeneratedWaterMarks(center, light, owner);
+        var pass = new GeneratedPostMarks(center, light, owner, facts);
         require(pass.takeAfterMarks().isEmpty() && owner.edits.isEmpty(), "initialized is not lit");
         var onlyEnabled = WorldLighting.initializeFreshNeighborhood(CENTER, columns, true);
         onlyEnabled.setLightEnabled(CENTER, true);
-        var notPropagated = new GeneratedWaterMarks(center, onlyEnabled, owner);
+        var notPropagated = new GeneratedPostMarks(center, onlyEnabled, owner, facts);
         require(notPropagated.takeAfterMarks().isEmpty() && owner.edits.isEmpty(), "manually enabled is not propagated");
 
         light.propagateChunk(CENTER);
@@ -183,7 +203,7 @@ public final class GeneratedFeatureHandoffTest {
 
         var otherColumn = generated.handoff(CENTER, quartNeighborhood(biome, CENTER)).terrain().column();
         var wrongOwner = new StockWaterPostProcessTest.ChunkWaterOwner(CENTER, otherColumn, null);
-        require(new GeneratedWaterMarks(center, light, wrongOwner).takeAfterMarks().isEmpty()
+        require(new GeneratedPostMarks(center, light, wrongOwner, facts).takeAfterMarks().isEmpty()
                 && owner.state(first) == SurfaceAssets.state("minecraft:water"), "a different column's write yielded ticks");
 
         var queues = pass.takeAfterMarks();
@@ -203,6 +223,47 @@ public final class GeneratedFeatureHandoffTest {
         replayTicks(known.blocks(), "76d2383c0dc31bea98e39b9e0fb5b2edafb6839846b8fc3a14a73b6338b5956c");
         replayTicks(known.fluids(), "aadb9f55d771bb134f9fe2a78688ea00ac9b8312bfeaf0152b71005f5163a85c");
         verifyTickOwner(known);
+    }
+
+    private static void checkMushrooms(FeatureRegion generated, ClimateBiomeSource.Resolver biome, FeatureFacts facts,
+                                       boolean unknown) throws Exception {
+        var center = generated.handoff(CENTER, quartNeighborhood(biome, CENTER));
+        hash("44c150cf6b0f466a62e54022c2e0b006a9fd9c7eb3447647152b3b9d98411d60", observe(center));
+        var dryRed = new calcite.game.BlockPos(-24, -55, 54);
+        var dryBrown = new calcite.game.BlockPos(-22, -55, 54);
+        var column = center.terrain().column();
+        int red = SurfaceAssets.state("minecraft:red_mushroom"), brown = SurfaceAssets.state("minecraft:brown_mushroom");
+        for (int state : new int[]{red, brown}) {
+            require(facts.fluid(state) == 0 && facts.shape(state).equals("VegetationBlock")
+                    && facts.survive(state).equals("MushroomBlock"), "pinned dry mushroom facts");
+        }
+        require(StockMushroomPostProcess.after(facts, red, red) == 0, "another mushroom is not native center support");
+        if (unknown) {
+            column.setBlock(dryRed.x() & 15, dryRed.y() - 1, dryRed.z() & 15, 0);
+            column.setBlock(dryBrown.x() & 15, dryBrown.y() - 1, dryBrown.z() & 15, SurfaceAssets.state("minecraft:oak_planks"));
+        }
+
+        var light = WorldLighting.initializeFreshNeighborhood(CENTER, columns(generated, biome, center), true);
+        var owner = new StockWaterPostProcessTest.ChunkWaterOwner(CENTER, column, light);
+        var pass = new GeneratedPostMarks(center, light, owner, facts);
+        light.propagateChunk(CENTER);
+        light.runLightUpdates();
+        var queues = pass.takeAfterMarks();
+        light.runLightUpdates();
+        if (queues.isEmpty()) queues = pass.takeAfterMarks();
+        if (unknown) {
+            require(queues.isEmpty() && owner.state(dryBrown) == brown
+                    && owner.edits.equals(List.of(new StockWaterPostProcessTest.Edit(dryRed, 0, 276))),
+                    "unknown support did not stop at the completed prefix");
+        } else {
+            require(owner.state(dryRed) == red, "firm static support must preserve red mushroom");
+            require(queues.orElseThrow().equals(center.ticks()) && center.ticks().blocks().size() == 1,
+                    "fully processed mushrooms did not release the original queue");
+            require(owner.edits.equals(List.of(new StockWaterPostProcessTest.Edit(dryBrown, 0, 276))) && owner.state(dryBrown) == 0,
+                    "unsupported mushroom must clear to air once with native post flags");
+        }
+        require(pass.takeAfterMarks().isEmpty() && owner.edits.size() == 1,
+                "mushroom path yielded ticks twice or repeated the completed prefix");
     }
 
     private static void verifyTickOwner(SavedChunkTicks.Queues pending) {
