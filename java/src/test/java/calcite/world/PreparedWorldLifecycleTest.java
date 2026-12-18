@@ -1,6 +1,7 @@
 package calcite.world;
 
 import calcite.game.AuthoritativeMovement;
+import calcite.game.PlayerPose;
 import calcite.game.Vec3;
 import calcite.runtime.JoinWirePrefix;
 import calcite.runtime.PlayerPlacement;
@@ -21,6 +22,7 @@ import calcite.wire.PacketReader;
 import calcite.wire.PacketRegistry;
 import calcite.wire.PlayBlockUsePackets;
 import calcite.wire.PlayContainerPackets;
+import calcite.wire.PlayHeldInputPackets;
 import calcite.wire.PlayJoinBootstrap;
 import calcite.wire.PlayJoinPackets;
 import calcite.wire.PlayLevelInfoPackets;
@@ -178,7 +180,7 @@ public final class PreparedWorldLifecycleTest {
             try (var play = storage.submit(() -> editable
                     ? PreparedWorldPlay.prepareEditable(world, ADMITTED, () -> 17, entities, presentation, (hit, to, box) ->
                             hit.hit().pos().pack() == PreparedWorldEditTest.SUPPORT.pack() && to.equals(PreparedWorldEditTest.TARGET))
-                    : PreparedWorldPlay.prepare(world, ADMITTED, () -> 17, entities, presentation)).get(10, TimeUnit.SECONDS)) {
+                    : PreparedWorldPlay.prepareDryWalking(world, ADMITTED, () -> 17, entities, presentation)).get(10, TimeUnit.SECONDS)) {
                 if (editable) {
                     try (var duplicate = world.reserveEditablePlayer(ADMITTED)) {
                         throw new AssertionError("prepared join did not hold the editable reservation");
@@ -207,6 +209,7 @@ public final class PreparedWorldLifecycleTest {
                     equal(ORIGINAL, new Position(warp.x(), warp.y(), warp.z()));
                     channel.beginPlay.countDown();
                     channel.reading();
+                    if (!editable) channel.keys(33);
                     play.tick(0);
                     equal(true, play.snapshot().orElseThrow().awaitingTeleport());
                     channel.offer(new PlayMovementPackets.TeleportAccepted(warp.teleportId(), warp.x(), warp.y(), warp.z(), warp.yaw(), warp.pitch()),
@@ -216,14 +219,21 @@ public final class PreparedWorldLifecycleTest {
                     equal(true, loaded.loaded());
                     equal(false, loaded.awaitingTeleport());
                     equal(new Vec3(ORIGINAL.x(), ORIGINAL.y(), ORIGINAL.z()), loaded.position());
+                    equal(PlayerPose.STANDING, loaded.profile().body().pose());
+                    if (!editable) channel.keys(33);
                     channel.offer(new PlayMovementPackets.PositionRotation(MOVED.x(), MOVED.y(), MOVED.z(), LOOK.yaw(), LOOK.pitch(), 1),
                             new PlayMovementPackets.TickEnd());
                     if (editable) play.placeOnNextTick(new PlayBlockUsePackets.UseItemOn(0,
                             PreparedWorldEditTest.SUPPORT.pack(), 1, .5f, 1, .5f, false, false, 23));
                     play.tick(100);
+                    if (!editable) {
+                        equal(PlayerPose.CROUCHING, play.snapshot().orElseThrow().profile().body().pose());
+                        channel.keys(0);
+                    }
                     play.tick(150);
                     var last = play.snapshot().orElseThrow();
                     equal(4, last.tick());
+                    equal(PlayerPose.STANDING, last.profile().body().pose());
                     equal(new Vec3(MOVED.x(), MOVED.y(), MOVED.z()), last.position());
                     equal(new AuthoritativeMovement.Angles(LOOK.yaw(), LOOK.pitch()), last.facing());
                 } finally {
@@ -368,6 +378,10 @@ public final class PreparedWorldLifecycleTest {
                 script.add(PlayMovementPackets.write(body));
                 reading();
             }
+        }
+        void keys(int flags) throws InterruptedException {
+            script.add(PlayHeldInputPackets.write(new PlayHeldInputPackets.Input(flags)));
+            reading();
         }
     }
 

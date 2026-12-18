@@ -105,6 +105,15 @@ lease after the connection drains. A launcher close aborts socket I/O; for
 an orderly shutdown first stop the owner. This is not a gameplay CLI flag
 or an official client session.
 
+`PreparedWorldPlay.prepareDryWalking` explicitly enables the existing
+on-foot input binding on the same pose-only owner and save lease. The
+caller owns the dry area; it does not cover swimming or vehicles. The
+original `handlePlayerInput` retains flags before the loaded packet but
+does not crouch until a new loaded input. The prepared-world fixture
+checks that order, crouching while walking, release to standing, and
+the resulting saved pose. The ordinary and editable preparation defaults
+and the packaged launcher are not changed.
+
 ## Fresh join presentation
 
 `PreparedJoinDisplay.freshSolo` supplies `server_data` and the tab entries

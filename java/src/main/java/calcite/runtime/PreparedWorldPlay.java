@@ -63,6 +63,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
     private final SavedWorldStart.PlayerSession lease;
     private final SavedWorldStart.Prepared prepared;
     private final PreparedWorldEdit editable;
+    private final boolean dryWalking;
     private final ConfigSpawnBridge spawn;
     private final BoundedPlayTranscript play;
     private final AtomicBoolean peerUsed = new AtomicBoolean();
@@ -75,31 +76,39 @@ public final class PreparedWorldPlay implements AutoCloseable {
     /** Reserve and decode on the caller's storage lane, before starting any owner or peer work. */
     public static PreparedWorldPlay prepare(SavedWorldStart world, Result admitted, LongSupplier random,
                                             IntSupplier entityIds, JoinPackets packets) throws IOException {
-        return prepare(world, admitted, random, entityIds, packets, null);
+        return prepare(world, admitted, random, entityIds, packets, null, false);
+    }
+
+    /** The caller owns a dry on-foot area for this prepared pose-only session. */
+    public static PreparedWorldPlay prepareDryWalking(SavedWorldStart world, Result admitted, LongSupplier random,
+                                                       IntSupplier entityIds, JoinPackets packets) throws IOException {
+        return prepare(world, admitted, random, entityIds, packets, null, true);
     }
 
     /** One headless lease owns both join and editing. The caller supplies an empty inventory envelope with state 1. */
     public static PreparedWorldPlay prepareEditable(SavedWorldStart world, Result admitted, LongSupplier random,
                                                     IntSupplier entityIds, JoinPackets packets,
                                                     SavedOrdinaryPlacement.Site approvedSite) throws IOException {
-        return prepare(world, admitted, random, entityIds, packets, Objects.requireNonNull(approvedSite));
+        return prepare(world, admitted, random, entityIds, packets, Objects.requireNonNull(approvedSite), false);
     }
 
     private static PreparedWorldPlay prepare(SavedWorldStart world, Result admitted, LongSupplier random,
                                              IntSupplier entityIds, JoinPackets packets,
-                                             SavedOrdinaryPlacement.Site approvedSite) throws IOException {
+                                             SavedOrdinaryPlacement.Site approvedSite, boolean dryWalking) throws IOException {
         Objects.requireNonNull(random); Objects.requireNonNull(entityIds); Objects.requireNonNull(packets);
         var lease = approvedSite == null ? world.reservePlayer(admitted) : world.reserveEditablePlayer(admitted);
-        try { return new PreparedWorldPlay(world, admitted, lease, lease.prepare(), random, entityIds, packets, approvedSite); }
+        try { return new PreparedWorldPlay(world, admitted, lease, lease.prepare(), random, entityIds, packets, approvedSite, dryWalking); }
         catch (IOException | RuntimeException e) { lease.close(); throw e; }
     }
 
     private PreparedWorldPlay(SavedWorldStart world, Result admitted, SavedWorldStart.PlayerSession lease, SavedWorldStart.Prepared prepared,
-                              LongSupplier random, IntSupplier entityIds, JoinPackets packets, SavedOrdinaryPlacement.Site approvedSite) {
+                              LongSupplier random, IntSupplier entityIds, JoinPackets packets, SavedOrdinaryPlacement.Site approvedSite,
+                              boolean dryWalking) {
         this.world = world;
         this.admitted = admitted;
         this.lease = lease;
         this.prepared = prepared;
+        this.dryWalking = dryWalking;
         editable = approvedSite == null ? null : new PreparedWorldEdit(world, admitted, lease, prepared, approvedSite);
         spawn = new ConfigSpawnBridge(new ConfigSpawnBridge.Host() {
             @Override public PlayerPlacement begin(Result source) throws IOException { return prepared.begin(source, random); }
@@ -196,7 +205,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
         try {
             var view = new PlayerChunkView(chunks, PlayerChunkView.Rate.vanilla(), PlayerChunkView.DEFAULT_BYTES_PER_TICK);
             var anchor = editable == null ? prepared.realmAnchor(source, joined) : editable.activate(joined);
-            var binding = editable == null ? new PlayMotionBinding(motion, () -> AuthoritativeMovement.Rules.DEFAULT, () -> true)
+            var binding = editable == null ? new PlayMotionBinding(motion, () -> AuthoritativeMovement.Rules.DEFAULT, () -> true, dryWalking)
                     : editable.movement();
             var session = new BoundedPlayTranscript.Session(binding, view, chunks, VIEW_RADIUS, 1, motion.snapshot(),
                     (ignored, reply) -> {}, null, null, null, null, anchor);
