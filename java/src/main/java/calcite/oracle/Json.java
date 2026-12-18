@@ -51,6 +51,8 @@ final class Json {
                 }
             }
             out.append('"');
+        } else if (value instanceof Double d && Double.doubleToRawLongBits(d) == Long.MIN_VALUE) {
+            out.append("-0.0");
         } else if (value == null || value instanceof Boolean || value instanceof Long || value instanceof Integer || value instanceof BigDecimal) {
             out.append(value);
         } else if (value instanceof Map<?, ?> map) {

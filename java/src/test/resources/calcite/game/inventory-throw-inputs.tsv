@@ -1,0 +1,22 @@
+# name	input	slot	button	slot20	slot36	slot45	cursor
+throw-one	T	20	0	5	0	0	0
+throw-whole	T	20	1	-5	0	0	0
+throw-last	T	20	0	1	0	0	0
+throw-component	T	36	0	0	7n	0	0
+throw-other-button	T	36	9	0	8	0	0
+throw-negative-button	T	36	-9	0	5	0	0
+offhand-partial	T	45	0	0	0	9	0
+offhand-whole	T	45	1	0	0	9n	0
+offhand-last	T	45	0	0	0	1	0
+empty-source	T	21	0	-4	0	0	0
+negative-source	T	-1	0	0	6	0	0
+outside-throw-ignored	T	-999	1	0	0	6	0
+occupied-cursor	T	20	0	7	0	0	4
+occupied-cursor-whole	T	45	1	0	0	7	6n
+cursor-outside-left	P	-999	0	7	0	0	4
+cursor-outside-right	P	-999	1	0	0	7	6n
+cursor-outside-shift-left	M	-999	0	0	0	7	-5
+cursor-outside-shift-right	M	-999	1	2	0	0	-5
+cursor-outside-unknown-button	P	-999	5	0	0	0	2
+cursor-outside-empty	P	-999	1	0	-4	6	0
+throw-oversize-whole	T	20	1	100	0	0	0

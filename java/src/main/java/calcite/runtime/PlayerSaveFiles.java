@@ -31,6 +31,7 @@ public final class PlayerSaveFiles {
     private static final DateTimeFormatter BACKUP=DateTimeFormatter.ofPattern("uuuu-MM-dd_HH-mm-ss",Locale.ROOT);
     private final Path folder;
     private final Clock time;
+    private final boolean readOnly;
 
     public enum From { CURRENT, PREVIOUS }
     public record Loaded(CompoundTag data,From from,Optional<IOException> currentWarning){}
@@ -40,10 +41,22 @@ public final class PlayerSaveFiles {
     }
 
     public PlayerSaveFiles(Path folder,Clock time)throws IOException {
+        this(folder,time,false);
+    }
+    /** Bootstrap reader: no player folder creation, corruption backup, upgrade or save. */
+    public static PlayerSaveFiles readOnly(Path folder)throws IOException {
+        return new PlayerSaveFiles(folder,Clock.systemUTC(),true);
+    }
+    private PlayerSaveFiles(Path folder,Clock time,boolean readOnly)throws IOException {
         this.folder=Objects.requireNonNull(folder).toAbsolutePath().normalize();
-        this.time=Objects.requireNonNull(time);
-        Files.createDirectories(this.folder);
-        if(!Files.isDirectory(this.folder,NOFOLLOW_LINKS))throw new IOException("player data folder is not a directory");
+        this.time=Objects.requireNonNull(time);this.readOnly=readOnly;
+        if(!readOnly)Files.createDirectories(this.folder);
+        try {
+            if(!Files.readAttributes(this.folder,BasicFileAttributes.class,NOFOLLOW_LINKS).isDirectory())
+                throw new IOException("player data folder is not a directory");
+        } catch(NoSuchFileException missing) {
+            if(!readOnly)throw missing;
+        }
     }
     private Path file(UUID player,String suffix){return folder.resolve(Objects.requireNonNull(player)+suffix);}
     private static void regularIfPresent(Path p)throws IOException {
@@ -67,7 +80,7 @@ public final class PlayerSaveFiles {
         catch(VersionMismatch wrong){throw wrong;}
         catch(IOException bad){
             broken=bad;
-            try{preserve(primary,file(player,"_corrupted_"+BACKUP.format(LocalDateTime.now(time))+".dat"));}
+            if(!readOnly)try{preserve(primary,file(player,"_corrupted_"+BACKUP.format(LocalDateTime.now(time))+".dat"));}
             catch(IOException backupFailed){bad.addSuppressed(backupFailed);}
         }
         regularIfPresent(old);
@@ -77,6 +90,7 @@ public final class PlayerSaveFiles {
     }
 
     public synchronized void save(UUID player,CompoundTag data)throws IOException {
+        if(readOnly)throw new IOException("player saves were opened read-only");
         requireVersion(Objects.requireNonNull(data));
         byte[] compressed=gzip(data);
         Path primary=file(player,".dat"),old=file(player,".dat_old");

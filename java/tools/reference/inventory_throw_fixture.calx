@@ -1,0 +1,65 @@
+module rig.inventory_throw_fixture
+
+import nbt.tag.{Tag}
+import registry.components.{ItemCodecs}
+import registry.registries.{Registries, builtin_registries}
+import std.env.{args}
+import std.fs.{read_text}
+import world.inventory.{Inventory}
+import world.menu.{Clicker, count_of, Effect, Menu, PICKUP, QUICK_MOVE, Slots, THROW}
+
+fn item(text: String) -> Tag? {
+    let named = text.ends_with("n")
+    let number = i32.parse(if named { text[..text.len() - 1] } else { text.copy() })!
+    if number == 0 { return none }
+    let name = if number < 0 { "minecraft:dirt" } else { "minecraft:stone" }
+    var m = JavaHashMap<String, Tag>()
+    m.insert(String("id"), Tag.Str(String(name)))
+    m.insert(String("count"), Tag.Int(number.abs()))
+    if named {
+        var patch = JavaHashMap<String, Tag>()
+        patch.insert(String("minecraft:custom_name"), Tag.Str(String("marker")))
+        m.insert(String("components"), Tag.Compound(patch))
+    }
+    return some(Tag.Compound(m))
+}
+
+fn show(stack: Tag?) -> String {
+    let s = stack else return String("0")
+    let n = count_of(some(s.copy()))
+    let Tag.Compound(m) = s else panic("non-stack")
+    let id = match m["id"] { Tag.Str(val) => val.copy(), _ => String() }
+    let sign = if id == "minecraft:dirt" { "-" } else { "" }
+    let tail = if m.contains("components") { "n" } else { "" }
+    return "{sign}{n}{tail}"
+}
+
+pub fn main() {
+    let argv = args()
+    let input = read_text(argv[0].copy())!!
+    let items = ItemCodecs.new(Shared(Registries { synced: [], builtin: builtin_registries() }))
+    for line in input.split("\n") {
+        if line == "" or line.starts_with("#") { continue }
+        let fields = line.split("\t")
+        var slots = Slots { inv: Inventory.empty() }
+        slots.inv.set_menu_slot(20, item(fields[4].copy()))
+        slots.inv.set_menu_slot(36, item(fields[5].copy()))
+        slots.inv.set_menu_slot(45, item(fields[6].copy()))
+        var menu = Menu()
+        menu.carried = item(fields[7].copy())
+        var effects = List<Effect>()
+        let action = if fields[1] == "T" { THROW } else if fields[1] == "P" { PICKUP } else { QUICK_MOVE }
+        let done = menu.click(mut slots, items, Clicker { infinite: false, creative: false, selected: 0 },
+                i32.parse(fields[2].copy())!, i32.parse(fields[3].copy())!, action, mut effects)
+        assert(done)
+        var shown = List<String>()
+        for effect in effects {
+            match effect {
+                Effect.Thrown(stack) => shown.push("drop={show(some(stack.copy()))}"),
+                Effect.Equip(slot, old, now) => shown.push("{slot}={show(old.copy())}>{show(now.copy())}"),
+                _ => panic("unexpected ordinary inventory effect"),
+            }
+        }
+        println("{fields[0]}\t{show(menu.carried)}:{show(slots.inv.menu_slot(20))}:{show(slots.inv.menu_slot(36))}:{show(slots.inv.menu_slot(45))}:{shown.join(",")}")
+    }
+}

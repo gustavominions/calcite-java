@@ -1,0 +1,309 @@
+package calcite.world;
+
+import calcite.data.JsonReader;
+import calcite.wire.NbtCodec.StringTag;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.zip.GZIPInputStream;
+
+import static calcite.world.ClimateRouter.integer;
+import static calcite.world.ClimateRouter.list;
+import static calcite.world.ClimateRouter.qualified;
+
+/** Biome codec, exact parameter tree and quart section layout for the pinned base pack. */
+public final class ClimateBiomeSource {
+    enum Kind { FIXED, CHECKERBOARD, END, MULTI_NOISE }
+    private static final String[] AXES={"temperature","humidity","continentalness","erosion","depth","weirdness"};
+    private static final int CHILDREN=19;
+    private static final int MAX_WRITTEN=8192;
+    private final Kind kind;
+    private final int shift;
+    private final List<String> names;
+    private final List<Point> points;
+    private final Node tree;
+
+    record Point(long[] lo,long[] hi,String biome) {}
+
+    private ClimateBiomeSource(Kind kind,int shift,List<String> names,List<Point> points) {
+        this.kind=kind; this.shift=shift; this.names=List.copyOf(names); this.points=List.copyOf(points);
+        if (points.isEmpty()) tree=null;
+        else tree=build(this.points.stream().map(p->new Node(p.lo,p.hi,List.of(),p.biome)).toList());
+    }
+
+    /** Keeps the last leaf just as an original climate parameter list does on each thread. */
+    public final class Resolver {
+        private final ClimateRouter climate;
+        private final ClimateRouter.Context context;
+        private Node last;
+        private Resolver(ClimateRouter climate) {
+            this.climate=Objects.requireNonNull(climate,"climate");
+            context=climate.context();
+        }
+
+        public String biomeAtQuart(int qx,int qy,int qz) {
+            return switch(kind) {
+                case FIXED -> names.getFirst();
+                case CHECKERBOARD -> names.get(Math.floorMod((qx>>shift)+(qz>>shift),names.size()));
+                case END -> end(qx,qy,qz);
+                case MULTI_NOISE -> find(climate.atQuart(context,qx,qy,qz));
+            };
+        }
+
+        public ClimateRouter.Target climateAtQuart(int x,int y,int z) { return climate.atQuart(context,x,y,z); }
+
+        public String find(ClimateRouter.Target target) {
+            if (tree==null) throw new IllegalStateException("not a multi-noise biome source");
+            if (tree.children.isEmpty()) { last=tree; return tree.biome; }
+            var search=new Closest(last,last==null?Long.MAX_VALUE:last.distance(target));
+            tree.search(target,search);
+            last=search.node;
+            if (last==null) throw new NullPointerException("Cannot read field \"value\" because \"leaf\" is null");
+            return last.biome;
+        }
+
+        /** Section order, with local Z fastest, then Y, then X. */
+        public List<String> chunk(ChunkPos chunk,int minY,int height) {
+            if ((minY&15)!=0 || (height&15)!=0 || height<16 || minY< -2032 || (long)minY+height>2032)
+                throw new IllegalArgumentException("a biome chunk must span complete world sections");
+            var out=new ArrayList<String>(height*4);
+            int qx=(chunk.x()*16)>>2,qz=(chunk.z()*16)>>2,qy=minY>>2;
+            for(int s=0;s<height/16;s++) for(int x=0;x<4;x++) for(int y=0;y<4;y++) for(int z=0;z<4;z++)
+                out.add(biomeAtQuart(qx+x,qy+4*s+y,qz+z));
+            return List.copyOf(out);
+        }
+
+        /** Packs the selected 4³ noise-biome values per section without per-block upscaling. */
+        public List<RuntimePalette> quartPalettes(ChunkPos position,int minY,int height) {
+            var resolved=chunk(position,minY,height);
+            var registry=VanillaWorldRegistries.v26_4_1().biomes();
+            var sections=new ArrayList<RuntimePalette>(height/16);
+            int a=0;
+            for(int i=0;i<height/16;i++) {
+                var section=new RuntimePalette(RuntimePalette.Kind.NOISE_BIOMES,registry.size(),
+                        registry.decode(new StringTag(resolved.get(a))));
+                for(int x=0;x<4;x++) for(int y=0;y<4;y++) for(int z=0;z<4;z++)
+                    section.set(x,y,z,registry.decode(new StringTag(resolved.get(a++))));
+                sections.add(section);
+            }
+            return List.copyOf(sections);
+        }
+
+        private String end(int x,int y,int z) {
+            int cx=(x<<2)>>4,cz=(z<<2)>>4;
+            if ((long)cx*cx+(long)cz*cz<=4096) return names.getFirst();
+            float erosion=climate.erosionAtBlock(context,(cx*2+1)*8,y<<2,(cz*2+1)*8);
+            return names.get(erosion>.25f?1:erosion>=-.0625f?2:erosion<-.21875f?3:4);
+        }
+    }
+
+    public Resolver resolver(ClimateRouter climate) { return new Resolver(climate); }
+    public List<String> possibleBiomes() { return List.copyOf(new LinkedHashSet<>(names)); }
+    boolean multiNoise() { return kind==Kind.MULTI_NOISE; }
+    List<Point> points() { return points; }
+
+    public static ClimateBiomeSource read(Object value) {
+        var fields=fields(value);
+        String type=qualified(string(fields.get("type")));
+        return switch(type) {
+            case "minecraft:fixed" -> new ClimateBiomeSource(Kind.FIXED,0,List.of(biome(fields.get("biome"))),List.of());
+            case "minecraft:checkerboard" -> {
+                var names=holderSet(fields.get("biomes"));
+                int scale=fields.containsKey("scale")?integer(fields.get("scale")):2;
+                if(scale<0 || scale>62) throw new IllegalArgumentException("checkerboard scale");
+                yield new ClimateBiomeSource(Kind.CHECKERBOARD,scale+2,names,List.of());
+            }
+            case "minecraft:the_end" -> new ClimateBiomeSource(Kind.END,0,List.of("minecraft:the_end","minecraft:end_highlands",
+                    "minecraft:end_midlands","minecraft:small_end_islands","minecraft:end_barrens"),List.of());
+            case "minecraft:multi_noise" -> {
+                List<Point> points=null;
+                if (fields.containsKey("biomes")) {
+                    try { points=written(list(fields.get("biomes"))); }
+                    catch (IllegalArgumentException e) { if (!fields.containsKey("preset")) throw e; }
+                }
+                if (points==null) {
+                    Object preset=fields.get("preset");
+                    String name=qualified(preset instanceof String t?t:string(fields(preset).get("preset")));
+                    points=Presets.LISTS.get(name);
+                    if (points==null) throw new IllegalArgumentException("unknown climate preset");
+                }
+                yield new ClimateBiomeSource(Kind.MULTI_NOISE,0,points.stream().map(Point::biome).toList(),points);
+            }
+            default -> throw new IllegalArgumentException("unknown biome source "+type);
+        };
+    }
+
+    private static final class Presets {
+        static final Map<String,List<Point>> LISTS=load();
+        private static Map<String,List<Point>> load() {
+            try (var resource=ClimateBiomeSource.class.getResourceAsStream("biome-presets-26.4.1.json.gz");
+                 var gzip=new GZIPInputStream(Objects.requireNonNull(resource,"26.4.1 climate presets"))) {
+                byte[] data=gzip.readNBytes(4*1024*1024+1);
+                if(data.length>4*1024*1024) throw new IOException("biome presets exceed size limit");
+                var map=fields(JsonReader.parseFrame(new String(data, StandardCharsets.UTF_8)));
+                return Map.of("minecraft:nether",quantized(list(map.get("minecraft:nether"))),
+                        "minecraft:overworld",quantized(list(map.get("minecraft:overworld"))));
+            } catch (IOException e) {
+                throw new IllegalStateException("reading pinned biome presets",e);
+            }
+        }
+        private static List<Point> quantized(List<?> list) {
+            var out=new ArrayList<Point>(list.size());
+            for(var item:list) {
+                var p=ClimateRouter.list(item);
+                long[] lo=new long[7],hi=new long[7];
+                for(int i=0;i<6;i++) { lo[i]=(Long)p.get(i*2); hi[i]=(Long)p.get(i*2+1); }
+                lo[6]=hi[6]=(Long)p.get(12);
+                out.add(new Point(lo,hi,biome(p.get(13))));
+            }
+            return List.copyOf(out);
+        }
+    }
+
+    private static List<Point> written(List<?> elements) {
+        if(elements.isEmpty() || elements.size()>MAX_WRITTEN) throw new IllegalArgumentException("invalid climate parameter list size");
+        var points=new ArrayList<Point>();
+        for(var item:elements) {
+            var e=fields(item);
+            var p=fields(e.get("parameters"));
+            long[] lo=new long[7],hi=new long[7];
+            for(int i=0;i<6;i++) {
+                var a=p.get(AXES[i]);
+                float l,h;
+                if(a instanceof Map<?,?> v) { l=ranged(v.get("min"),-2,2); h=ranged(v.get("max"),-2,2); }
+                else if(a instanceof List<?> v && v.size()==2) { l=ranged(v.get(0),-2,2); h=ranged(v.get(1),-2,2); }
+                else l=h=ranged(a,-2,2);
+                if(Float.compare(l,h)>0) throw new IllegalArgumentException("inverted climate range");
+                lo[i]=ClimateRouter.quantize(l); hi[i]=ClimateRouter.quantize(h);
+            }
+            lo[6]=hi[6]=ClimateRouter.quantize(ranged(p.get("offset"),0,1));
+            points.add(new Point(lo,hi,biome(e.get("biome"))));
+        }
+        for(int i=0;i<points.size();i++) for(int j=i+1;j<points.size();j++) {
+            var a=points.get(i);var b=points.get(j);
+            if (a.biome.equals(b.biome) || a.lo[6]!=b.lo[6]) continue;
+            boolean all=true;
+            for(int k=0;k<6;k++) {
+                if (!(a.lo[k]==b.lo[k] && a.hi[k]==b.hi[k])
+                        && Math.max(a.lo[k],b.lo[k])>=Math.min(a.hi[k],b.hi[k])) { all=false;break; }
+            }
+            if(all) throw new IllegalArgumentException("overlapping climate points for different biomes");
+        }
+        return List.copyOf(points);
+    }
+
+    private static List<String> holderSet(Object value) {
+        if(value instanceof String id) return id.startsWith("#")?ClimateRouter.biomeTag(id.substring(1)):List.of(biome(id));
+        return list(value).stream().map(ClimateBiomeSource::biome).toList();
+    }
+
+    private static String biome(Object item) {
+        String id=qualified(string(item));
+        VanillaWorldRegistries.v26_4_1().biomes().decode(new StringTag(id));
+        return id;
+    }
+
+    private static float ranged(Object value,float min,float max) {
+        if (!(value instanceof Number n)) throw new IllegalArgumentException("expected numeric climate coordinate");
+        float f=n.floatValue();
+        if(Float.compare(f,min)<0 || Float.compare(f,max)>0) throw new IllegalArgumentException("climate coordinate outside bounds");
+        return f;
+    }
+
+    private static String string(Object o) {
+        if(o instanceof String s) return s;
+        throw new IllegalArgumentException("expected biome string");
+    }
+
+    private static Map<?,?> fields(Object o) {
+        if(o instanceof Map<?,?> m) return m;
+        throw new IllegalArgumentException("expected biome object");
+    }
+
+    private record Node(long[] lo,long[] hi,List<Node> children,String biome) {
+        long center(int axis) { return (lo[axis]+hi[axis])/2; }
+        long magnitude() {
+            long sum=0;
+            for(int i=0;i<7;i++) sum+=Math.abs(center(i));
+            return sum;
+        }
+        long cost() {
+            long sum=0;
+            for(int i=0;i<7;i++) sum+=Math.abs(hi[i]-lo[i]);
+            return sum;
+        }
+        long distance(ClimateRouter.Target t) {
+            long sum=0;
+            for(int i=0;i<7;i++) {
+                long v=t.coordinate(i), above=v-hi[i]+1, below=lo[i]-v;
+                long away=above>0?above:below>0?below:0;
+                sum+=away*away;
+            }
+            return sum;
+        }
+        void search(ClimateRouter.Target target,Closest best) {
+            for(var child:children) {
+                long dist=child.distance(target);
+                if(dist>=best.distance) continue;
+                if(child.children.isEmpty()) {
+                    best.node=child;best.distance=dist;
+                } else child.search(target,best);
+            }
+        }
+    }
+
+    private static final class Closest {
+        private Node node;
+        private long distance;
+        Closest(Node node,long distance) { this.node=node;this.distance=distance; }
+    }
+
+    private static Node build(List<Node> children) {
+        if(children.size()==1) return children.getFirst();
+        if(children.size()<=CHILDREN) return branch(children.stream().sorted(Comparator.comparingLong(Node::magnitude)).toList());
+        int capacity=1;
+        while (capacity*CHILDREN<children.size()) capacity*=CHILDREN;
+        long least=Long.MAX_VALUE;
+        List<Node> chosen=null;
+        int axis=0;
+        for(int i=0;i<7;i++) {
+            var sorted=children.stream().sorted(byCenter(i,false)).toList();
+            var groups=new ArrayList<Node>();
+            long total=0;
+            for(int low=0;low<sorted.size();low+=capacity) {
+                var b=branch(sorted.subList(low,Math.min(low+capacity,sorted.size())));
+                total+=b.cost();
+                groups.add(b);
+            }
+            if(total<least) { least=total;chosen=groups;axis=i; }
+        }
+        return branch(Objects.requireNonNull(chosen).stream().sorted(byCenter(axis,true)).map(k->build(k.children)).toList());
+    }
+
+    private static Comparator<Node> byCenter(int start,boolean absolute) {
+        return (a,b)->{
+            for(int i=0;i<7;i++) {
+                int d=(start+i)%7;
+                long x=a.center(d),y=b.center(d);
+                int result=Long.compare(absolute?Math.abs(x):x,absolute?Math.abs(y):y);
+                if(result!=0) return result;
+            }
+            return 0;
+        };
+    }
+
+    private static Node branch(List<Node> nodes) {
+        long[] lo=new long[7],hi=new long[7];
+        for(int i=0;i<7;i++) {
+            lo[i]=Long.MAX_VALUE;hi[i]=Long.MIN_VALUE;
+            for(var n:nodes) { lo[i]=Math.min(lo[i],n.lo[i]);hi[i]=Math.max(hi[i],n.hi[i]); }
+        }
+        return new Node(lo,hi,nodes,null);
+    }
+}

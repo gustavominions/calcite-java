@@ -108,7 +108,13 @@ public final class JsonReader {
             return new NumberToken(token);
         }
         try {
-            if (decimal) return new BigDecimal(token);
+            if (decimal) {
+                var canonical = new BigDecimal(token);
+                // Float-based codecs distinguish positive and negative zero. Keep ordinary
+                // decimal precision; BigDecimal alone does not preserve the sign of zero.
+                if (canonical.signum() == 0 && token.startsWith("-")) return -0.0d;
+                return canonical;
+            }
             return Long.parseLong(token);
         } catch (NumberFormatException ex) { throw error("invalid or out-of-range number"); }
     }

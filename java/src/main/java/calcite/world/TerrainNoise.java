@@ -77,6 +77,10 @@ public final class TerrainNoise {
     public static TerrainNoise smeared(RandomKind random, long seed, double fudge) { return new TerrainNoise(Mode.SMEARED, random.source(seed), false, fudge); }
     public static TerrainNoise simplex(RandomKind random, long seed, boolean discardOffset) { return new TerrainNoise(Mode.SIMPLEX, random.source(seed), discardOffset, 0.0); }
 
+    static TerrainNoise simplex(WorldgenRandomBits random, boolean discardOffset) {
+        return new TerrainNoise(Mode.SIMPLEX, random, discardOffset, 0.0);
+    }
+
     public static TerrainNoise fbm(RandomKind randomKind, long seed, int firstOctave, double smear, double valueFactor) {
         if (firstOctave > 0) throw new IllegalArgumentException("firstOctave>0");
         if (firstOctave < -1023) throw new IllegalArgumentException("too many noise octaves");
@@ -93,7 +97,10 @@ public final class TerrainNoise {
     }
 
     public static TerrainNoise normal(RandomKind randomKind, long seed, NormalParameters params, boolean legacyNether) {
-        var random = randomKind.source(seed);
+        return normal(randomKind.source(seed), params, legacyNether);
+    }
+
+    static TerrainNoise normal(WorldgenRandomBits random, NormalParameters params, boolean legacyNether) {
         var octaves = new ArrayList<Octave>();
         double frequency = pow2(params.firstOctave), amp = params.amplitude;
         if (params.normalization != Normalization.DISABLED)

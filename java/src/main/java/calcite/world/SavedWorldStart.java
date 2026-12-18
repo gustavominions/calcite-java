@@ -1,0 +1,359 @@
+package calcite.world;
+
+import calcite.runtime.JoinWirePrefix;
+import calcite.runtime.PinnedJoinWire;
+import calcite.runtime.PlayerPlacement;
+import calcite.runtime.PlayerSaveFiles;
+import calcite.runtime.SavedPlayerPosition;
+import calcite.wire.*;
+import calcite.wire.LoginConfigurationSession.Result;
+import calcite.wire.NbtCodec.*;
+import java.io.IOException;
+import java.io.PushbackInputStream;
+import java.nio.channels.FileChannel;
+import java.nio.channels.FileLock;
+import java.nio.channels.OverlappingFileLockException;
+import java.nio.file.*;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.util.*;
+import java.util.function.LongSupplier;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.zip.GZIPInputStream;
+import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
+
+/**
+ * Bounded startup of an existing, current-version vanilla saved world. Call open/prepare on a
+ * storage lane, then use the detached player's placement and metadata on the world coordinator.
+ * Does not generate chunks, instantiate entities, write saves or start a listener.
+ */
+public final class SavedWorldStart implements AutoCloseable {
+    private static final String OVERWORLD="minecraft:overworld", NETHER="minecraft:the_nether", END="minecraft:the_end";
+    private static final int WORLD_EDGE=29_999_984, MAX_SEARCH_RADIUS=16, MAX_PREPARED_WIRE_BYTES=32<<20;
+    private static final List<String> VANILLA_DIMS=List.of(OVERWORLD,NETHER,END);
+    private static final List<String> CLOCKS=List.of(OVERWORLD,END);
+    private final Path root;
+    private final FileChannel lockFile;
+    private final FileLock lock;
+    private final LevelData level;
+    private final PlayerSaveFiles players;
+    private final List<Realm> realms;
+    private final PlayJoinPackets.Difficulty difficulty;
+    private final List<PinnedJoinWire.NamedClock> clocks;
+    private final PlayLevelInfoPackets.Border border;
+    private final int searchRadius;
+    private final boolean reducedDebug, immediateRespawn, limitedCrafting;
+    private volatile boolean closed;
+
+    public record Realm(String name,String type,SavedChunkFeed.Dimension bounds,boolean ceiling,boolean flat,int seaLevel) {}
+    private record Column(WorldChunk terrain,ChunkPacket packet) {}
+
+    /** Explicit startup effects: an interoperable session.lock can be created; no saved data is rewritten. */
+    public static SavedWorldStart open(Path path)throws IOException {
+        Path root=Objects.requireNonNull(path).toAbsolutePath().normalize();
+        for(Path p=root;p!=null;p=p.getParent())requireDirectory(p,false);
+        var channel=FileChannel.open(root.resolve("session.lock"),StandardOpenOption.CREATE,StandardOpenOption.WRITE,NOFOLLOW_LINKS);
+        try {
+            FileLock held;
+            try { held=channel.tryLock(); }
+            catch(OverlappingFileLockException other) { throw new IOException("world session.lock is already held",other); }
+            if(held==null)throw new IOException("world session.lock is already held");
+            return new SavedWorldStart(root,channel,held);
+        } catch(IOException|RuntimeException failed) {
+            try { channel.close(); } catch(IOException close) { failed.addSuppressed(close); }
+            throw failed;
+        }
+    }
+
+    private SavedWorldStart(Path root,FileChannel lockFile,FileLock lock)throws IOException {
+        this.root=root;this.lockFile=lockFile;this.lock=lock;
+        level=LevelDatFile.readCurrent(root);
+        if(!level.initialized())throw new IOException("world is not initialized");
+        if(level.features()!=LevelData.VANILLA_FEATURES||level.packs().filter(p->!p.enabled().equals(List.of("vanilla"))).isPresent())
+            throw new IOException("bootstrap requires unmodified vanilla registries and packs");
+        var storage=directory("data/minecraft",true);
+        realms=dimensionSettings(readData(storage.resolve("world_gen_settings.dat"),true));
+        if(realm(level.spawn().dimension()).isEmpty())throw new IOException("saved world spawn dimension is not loaded");
+        var rules=readData(storage.resolve("game_rules.dat"),false);
+        clocks=readClocks(readData(storage.resolve("world_clocks.dat"),false),flag(rule(rules,"advance_time"),true));
+        border=readBorder(readData(storage.resolve("world_border.dat"),false));
+        searchRadius=integer(rule(rules,"respawn_radius"),10);
+        if(searchRadius<0)throw new IOException("invalid persisted respawn radius");
+        reducedDebug=flag(rule(rules,"reduced_debug_info"),false);
+        immediateRespawn=flag(rule(rules,"immediate_respawn"),false);
+        limitedCrafting=flag(rule(rules,"limited_crafting"),false);
+        difficulty=PlayJoinPackets.Difficulty.valueOf(level.difficulty().name().toUpperCase(Locale.ROOT));
+        players=PlayerSaveFiles.readOnly(directory("players/data",false));
+    }
+
+    public LevelData metadata(){return level;}
+    public List<Realm> realms(){return realms;}
+    public List<PinnedJoinWire.NamedClock> clocks(){return clocks;}
+    public PlayLevelInfoPackets.Border border(){return border;}
+    public PlayLevelInfoPackets.Spawn worldSpawn(){
+        var spawn=level.spawn();
+        return new PlayLevelInfoPackets.Spawn(new PlayJoinPackets.GlobalPos(spawn.dimension(),spawn.pos()),spawn.yaw(),spawn.pitch());
+    }
+    public LoginConfigurationSession.Configuration configuration(PinnedVanillaRegistrySnapshot registry,String brand)throws IOException {
+        active();
+        for(var realm:realms)if(registry.networkId("minecraft:dimension_type",realm.type()).isEmpty())
+            throw new ProtocolException("dimension type missing from pinned registry");
+        PinnedJoinWire.time(registry,level.time(),clocks);
+        return LoginConfigurationSession.Configuration.fromPinnedVanilla(registry,brand);
+    }
+    public PlayLevelInfoPackets.Time time(PinnedVanillaRegistrySnapshot registry)throws ProtocolException{
+        active();return PinnedJoinWire.time(registry,level.time(),clocks);
+    }
+
+    /** All disk reads happen here, prior to asking ConfigSpawnBridge to prepare the player. */
+    public synchronized Prepared prepare(Result verified)throws IOException {
+        active();
+        var profile=Objects.requireNonNull(verified).profile();
+        var data=players.load(profile.id()).map(PlayerSaveFiles.Loaded::data).orElse(null);
+        var saved=SavedPlayerPosition.read(data);
+        var spawn=level.spawn();
+        var realm=saved.dimension().flatMap(this::realm).orElseGet(()->realm(spawn.dimension()).orElseThrow());
+        var found=saved.position();
+        int x,z,radius;
+        if(found.isPresent()){
+            var p=found.get();
+            if(!Double.isFinite(p.x())||!Double.isFinite(p.y())||!Double.isFinite(p.z())||
+                    Math.abs(p.x())>WORLD_EDGE||Math.abs(p.z())>WORLD_EDGE||p.y()<realm.bounds().minY()||p.y()>=realm.bounds().maxY()||
+                    distanceToBorder(p.x(),p.z())<=0)throw new IOException("saved position is outside the bounded world");
+            x=(int)Math.floor(p.x());z=(int)Math.floor(p.z());radius=0;
+        } else {
+            x=spawn.pos().x();z=spawn.pos().z();
+            if(realm.ceiling())throw new IOException("initial spawn search in ceiling terrain is unsupported");
+            if(spawn.pos().y()<realm.bounds().minY()||spawn.pos().y()>=realm.bounds().maxY()||distanceToBorder(x,z)<=0)
+                throw new IOException("saved spawn is outside the bounded world");
+            radius=PlayerPlacement.searchRadius(searchRadius,distanceToBorder(x,z));
+            if(radius>MAX_SEARCH_RADIUS)throw new IOException("saved spawn search exceeds bounded preload");
+        }
+        var folder=dimensionPath(realm.name());
+        var region=directory(folder+"/region",true);
+        var entityDir=directory(folder+"/entities",false);
+        var feed=SavedChunkFeed.vanilla(region,realm.bounds(),(c,n)->Optional.empty());
+        var chunks=new HashMap<ChunkPos,Column>();
+        long wireBytes=0;
+        int area=PlayerPlacement.SPAWN_RADIUS;
+        for(int cx=((x-radius)>>4)-area;cx<=((x+radius)>>4)+area;cx++)
+            for(int cz=((z-radius)>>4)-area;cz<=((z+radius)>>4)+area;cz++){
+                var p=new ChunkPos(cx,cz);
+                var loaded=feed.readLoaded(p).orElseThrow(()->new IOException("missing required FULL Anvil chunk "+p));
+                if(!loaded.entityPositions().isEmpty())throw new IOException("block entities are not activated by the saved bootstrap");
+                requireNoSavedEntities(entityDir,p);
+                var packet=loaded.packet();
+                wireBytes+=packet.encode().length;
+                if(wireBytes>MAX_PREPARED_WIRE_BYTES)throw new IOException("saved spawn exceeds prepared chunk packet budget");
+                chunks.put(p,new Column(loaded.world(),packet));
+            }
+        return new Prepared(profile,realm,Objects.requireNonNullElseGet(data,()->new CompoundTag(Map.of())),Map.copyOf(chunks));
+    }
+
+    public final class Prepared implements PlayerPlacement.LevelAccess {
+        private final LoginPackets.Profile owner;
+        private final Realm realm;
+        private final CompoundTag data;
+        private final Map<ChunkPos,Column> chunks;
+        private final SpawnTerrain terrain;
+        private final AtomicReference<Thread> coordinator=new AtomicReference<>();
+
+        private Prepared(LoginPackets.Profile owner,Realm realm,CompoundTag data,Map<ChunkPos,Column> chunks){
+            this.owner=owner;this.realm=realm;this.data=data;this.chunks=chunks;
+            terrain=new SpawnTerrain((x,z)->{
+                var c=chunks.get(new ChunkPos(x,z));
+                return c==null?null:c.terrain();
+            });
+        }
+        public PlayerPlacement begin(Result authenticated,LongSupplier random)throws IOException{
+            active();
+            if(!authenticated.profile().equals(owner))throw new IOException("prepared save does not belong to the authenticated profile");
+            if(!coordinator.compareAndSet(null,Thread.currentThread()))throw new IOException("player bootstrap already used");
+            return PlayerPlacement.begin(owner.id(),new PlayerPlacement.Settings(PlayJoinPackets.GameMode.values()[level.gameType()],
+                    false,searchRadius),this,id->{check();if(!id.equals(owner.id()))throw new IOException("other player save");return data;},random);
+        }
+        public PlayJoinPackets.Prefix prefix(PinnedVanillaRegistrySnapshot registry,Result verified,PlayerPlacement.Join joined,
+                                          int maxPlayers,int viewDistance,int simulationDistance,boolean secureChat)throws ProtocolException{
+            check();
+            if(!owner.equals(verified.profile())||!joined.dimension().equals(realm.name())||!chunks.containsKey(joined.chunk()))
+                throw new ProtocolException("joined player is outside the prepared world cohort");
+            var dimensions=realms.stream().map(r->new PinnedJoinWire.NamedDimension(r.name(),r.type(),r.seaLevel(),
+                    difficulty,r.flat(),false)).toList();
+            return PinnedJoinWire.prefix(registry,verified,joined,dimensions,new JoinWirePrefix.Settings(level.difficulty().hardcore(),
+                    maxPlayers,viewDistance,simulationDistance,reducedDebug,immediateRespawn,limitedCrafting,secureChat,level.difficulty().locked()));
+        }
+        public Optional<ChunkPacket> packet(ChunkPos chunk){
+            check();return Optional.ofNullable(chunks.get(chunk)).map(Column::packet);
+        }
+        private void check(){
+            active();if(coordinator.get()!=Thread.currentThread())throw new IllegalStateException("saved spawn is coordinator-owned");
+        }
+        private void need(String dimension,ChunkPos chunk){
+            if(!full(dimension,chunk))throw new IllegalStateException("outside preloaded saved terrain: "+chunk);
+        }
+        private void square(String d,ChunkPos center,int radius){
+            for(int x=-radius;x<=radius;x++)for(int z=-radius;z<=radius;z++)
+                need(d,new ChunkPos(center.x()+x,center.z()+z));
+        }
+        @Override public List<String> dimensions(){check();return realms.stream().map(Realm::name).toList();}
+        @Override public PlayerPlacement.Spawn worldSpawn(){
+            check();var s=level.spawn();return new PlayerPlacement.Spawn(s.dimension(),s.pos(),new SavedPlayerPosition.Rotation(s.yaw(),s.pitch()));
+        }
+        @Override public boolean worldSpawnPending(){check();return false;}
+        @Override public double distanceToBorder(String d,int x,int z){check();return SavedWorldStart.this.distanceToBorder(x,z);}
+        @Override public void requestSearchChunk(String d,ChunkPos c){need(d,c);}
+        @Override public void touchSearchChunk(String d,ChunkPos c){need(d,c);}
+        @Override public boolean full(String d,ChunkPos c){check();return realm.name().equals(d)&&chunks.containsKey(c);}
+        @Override public OptionalInt safeColumnY(String d,int x,int z){need(d,new ChunkPos(x>>4,z>>4));return terrain.safeColumnY(x,z);}
+        @Override public int fixupHeight(String d,BlockPos p){need(d,p.chunk());return terrain.fixupHeight(p.x(),p.y(),p.z(),realm.bounds().minY(),realm.bounds().maxY()-1);}
+        @Override public void requestSpawnArea(String d,ChunkPos c,int r){square(d,c,r);}
+        @Override public int loadingLevel(String d,ChunkPos c){return full(d,c)?PlayerPlacement.FULL_LEVEL:PlayerPlacement.FULL_LEVEL+1;}
+        @Override public void updateEntities(String d,ChunkPos c,int r){square(d,c,r);}
+        @Override public boolean entitiesLoaded(String d,ChunkPos c){return full(d,c);}
+        @Override public void keepSpawnArea(String d,ChunkPos c,int r){square(d,c,r);}
+    }
+
+    private Optional<Realm> realm(String id){return realms.stream().filter(d->d.name().equals(id)).findFirst();}
+    private double distanceToBorder(double x,double z){
+        double h=border.oldSize()/2;
+        return Math.min(Math.min(x-Math.max(-WORLD_EDGE,border.x()-h),Math.min(WORLD_EDGE,border.x()+h)-x),
+                Math.min(z-Math.max(-WORLD_EDGE,border.z()-h),Math.min(WORLD_EDGE,border.z()+h)-z));
+    }
+    private void active(){if(closed||!lock.isValid())throw new IllegalStateException("saved world lease is closed");}
+    @Override public synchronized void close()throws IOException {
+        if(!closed){closed=true;try{lock.release();}finally{lockFile.close();}}
+    }
+
+    private Path directory(String relative,boolean exists)throws IOException {
+        Path out=root;
+        for(String component:relative.split("/")){out=out.resolve(component);requireDirectory(out,exists);}
+        return out;
+    }
+    private static void requireDirectory(Path path,boolean exists)throws IOException {
+        try {
+            if(!Files.readAttributes(path,BasicFileAttributes.class,NOFOLLOW_LINKS).isDirectory())
+                throw new IOException("expected a real directory: "+path);
+        }catch(NoSuchFileException missing){if(exists)throw missing;}
+    }
+    private static String dimensionPath(String id){return "dimensions/"+id.replace(':','/');}
+
+    private static CompoundTag readData(Path path,boolean required)throws IOException {
+        int max=NbtCodec.DEFAULT_LIMITS.bytes();
+        try(var raw=Files.newInputStream(path,NOFOLLOW_LINKS);var probe=new PushbackInputStream(raw,2)){
+            byte[] magic=probe.readNBytes(2);probe.unread(magic);
+            var body=magic.length==2&&(magic[0]&255)==31&&(magic[1]&255)==139?new GZIPInputStream(probe):probe;
+            byte[] bytes;
+            try(body){bytes=body.readNBytes(max+1);}
+            if(bytes.length>max)throw new IOException("saved data exceeds NBT limit: "+path.getFileName());
+            var top=compound(NbtCodec.readNamed(bytes,NbtCodec.DEFAULT_LIMITS).tag());
+            if(integer(top.children().get("DataVersion"),-1)!=MinecraftProtocol.DATA_VERSION)
+                throw new IOException("saved data needs explicit migration: "+path.getFileName());
+            return compound(top.children().get("data"));
+        }catch(NoSuchFileException missing){if(required)throw missing;return new CompoundTag(Map.of());}
+    }
+    private static void requireNoSavedEntities(Path folder,ChunkPos p)throws IOException {
+        AnvilRegionFile file;
+        try{file=AnvilRegionFile.openReadOnly(folder,p.regionX(),p.regionZ());}
+        catch(NoSuchFileException absent){return;}
+        try(var region=file){
+            if(!region.diagnostics().isEmpty())throw new IOException("unsafe entity region at "+p);
+            var content=region.read(p);
+            if(content.isEmpty())return;
+            var decoded=EntityChunkData.readCurrent(p,compound(NbtCodec.readNamed(content.get(),NbtCodec.DEFAULT_LIMITS).tag()));
+            if(decoded.placement()!=EntityChunkData.Placement.RIGHT||!decoded.diagnostics().isEmpty()||!decoded.entities().isEmpty())
+                throw new IOException("unloaded or invalid entities at "+p);
+        }catch(IllegalArgumentException bad){throw new IOException("incompatible entity chunk "+p,bad);}
+    }
+
+    private static List<Realm> dimensionSettings(CompoundTag data)throws IOException {
+        longValue(data.children().get("seed"),true);
+        var dimensions=compound(data.children().get("dimensions"));
+        if(dimensions.children().size()>64)throw new IOException("too many prepared dimensions");
+        var catalogue=new TreeMap<String,Realm>();
+        for(var e:dimensions.children().entrySet()){
+            var id=identifier(e.getKey());var stem=compound(e.getValue());
+            String type=identifier(text(stem.children().get("type")));
+            var bounds=switch(type){
+                case OVERWORLD,"minecraft:overworld_caves" -> new SavedChunkFeed.Dimension(-64,24,true);
+                case NETHER -> new SavedChunkFeed.Dimension(0,16,false);
+                case END -> new SavedChunkFeed.Dimension(0,16,true);
+                default -> throw new IOException("unsupported saved dimension type "+type);
+            };
+            var generator=compound(stem.children().get("generator"));
+            String gen=identifier(text(generator.children().get("type")));
+            int sea=switch(gen){
+                case "minecraft:flat" -> -63;
+                case "minecraft:debug" -> 63;
+                case "minecraft:noise" -> switch(identifier(text(generator.children().get("settings")))){
+                    case "minecraft:nether","minecraft:caves" -> 32;
+                    case "minecraft:end" -> 0;
+                    case "minecraft:floating_islands" -> -64;
+                    case OVERWORLD,"minecraft:amplified","minecraft:large_biomes" -> 63;
+                    default -> throw new IOException("unsupported saved noise settings");
+                };
+                default -> throw new IOException("unsupported dimension generator "+gen);
+            };
+            if(catalogue.putIfAbsent(id,new Realm(id,type,bounds,type.equals(NETHER)||type.equals("minecraft:overworld_caves"),
+                    gen.equals("minecraft:flat"),sea))!=null)throw new IOException("duplicate saved dimension "+id);
+        }
+        if(!catalogue.containsKey(OVERWORLD))throw new IOException("saved world is missing the Overworld");
+        var ordered=new ArrayList<Realm>();
+        for(var dim:VANILLA_DIMS)if(catalogue.containsKey(dim))ordered.add(catalogue.remove(dim));
+        ordered.addAll(catalogue.values());return List.copyOf(ordered);
+    }
+    private static List<PinnedJoinWire.NamedClock> readClocks(CompoundTag data,boolean advance)throws IOException {
+        var values=new HashMap<String,CompoundTag>();
+        for(var e:data.children().entrySet()){
+            String id=identifier(e.getKey());
+            if(!CLOCKS.contains(id)||values.putIfAbsent(id,compound(e.getValue()))!=null)throw new IOException("unsupported or duplicate saved clock "+id);
+        }
+        var out=new ArrayList<PinnedJoinWire.NamedClock>();
+        for(var name:CLOCKS){
+            var clock=values.get(name);
+            if(clock==null){out.add(new PinnedJoinWire.NamedClock(name,0,0,advance?1:0));continue;}
+            var f=clock.children();
+            long total=longValue(f.get("total_ticks"),true);
+            float partial=(float)finite(f.get("partial_tick"),0);
+            float rate=(float)finite(f.get("rate"),1);
+            if(!Float.isFinite(partial)||!Float.isFinite(rate)||rate<=0)throw new IOException("invalid saved clock value");
+            out.add(new PinnedJoinWire.NamedClock(name,total,partial,!advance||flag(f.get("paused"),false)?0:rate));
+        }
+        return List.copyOf(out);
+    }
+    private static PlayLevelInfoPackets.Border readBorder(CompoundTag data)throws IOException {
+        var f=data.children();double x=finite(f.get("center_x"),0),z=finite(f.get("center_z"),0),size=finite(f.get("size"),59999968);
+        if(size<=0||size>59999968||longValue(f.get("lerp_time"),false)!=0)throw new IOException("unsupported saved world border");
+        return new PlayLevelInfoPackets.Border(x,z,size,size,0,WORLD_EDGE,integer(f.get("warning_blocks"),5),integer(f.get("warning_time"),300));
+    }
+    private static Tag rule(CompoundTag c,String key)throws IOException {
+        var bare=c.children().get(key);var namespaced=c.children().get("minecraft:"+key);
+        if(bare!=null&&namespaced!=null)throw new IOException("duplicate saved rule "+key);
+        return namespaced==null?bare:namespaced;
+    }
+    private static String identifier(String id)throws IOException{
+        String key=id.startsWith(":")?"minecraft"+id:id.indexOf(':')<0?"minecraft:"+id:id;
+        if(!key.matches("[a-z0-9_.-]+:[a-z0-9_./-]+")||key.substring(0,key.indexOf(':')).equals(".."))
+            throw new IOException("invalid saved identifier "+id);
+        for(String part:key.substring(key.indexOf(':')+1).split("/",-1))
+            if(part.isEmpty()||part.equals(".")||part.equals(".."))throw new IOException("unsafe saved identifier path "+id);
+        return key;
+    }
+    private static CompoundTag compound(Tag t)throws IOException{if(t instanceof CompoundTag c)return c;throw new IOException("expected saved compound");}
+    private static String text(Tag t)throws IOException{if(t instanceof StringTag s)return s.value();throw new IOException("expected saved string");}
+    private static long longValue(Tag t,boolean required)throws IOException{
+        return switch(t){
+            case LongTag v -> v.value();case IntTag v -> v.value();case ShortTag v -> v.value();case ByteTag v -> v.value();
+            case null -> {if(required)throw new IOException("missing saved integer");yield 0;}
+            default -> throw new IOException("expected saved integer");
+        };
+    }
+    private static int integer(Tag t,int fallback)throws IOException {
+        if(t==null)return fallback;long value=longValue(t,true);
+        if(value<Integer.MIN_VALUE||value>Integer.MAX_VALUE)throw new IOException("out-of-range saved integer");
+        return (int)value;
+    }
+    private static boolean flag(Tag t,boolean fallback)throws IOException {return t==null?fallback:longValue(t,true)!=0;}
+    private static double finite(Tag t,double fallback)throws IOException{
+        double n=switch(t){case null -> fallback;case DoubleTag v -> v.value();case FloatTag v -> v.value();default -> longValue(t,true);};
+        if(!Double.isFinite(n))throw new IOException("nonfinite saved number");return n;
+    }
+}

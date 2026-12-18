@@ -1,0 +1,46 @@
+# Opening an existing saved world without launching a listener
+
+`SavedWorldStart` opens one existing 26.4.1 vanilla world under an explicit
+`session.lock` lease. It reads current `level.dat`,
+`data/minecraft/world_gen_settings.dat`, world clocks, and the supported
+static world border and game rules. Dimension paths follow the current
+`dimensions/<namespace>/<path>/region` layout. Geometry and skylight follow
+the verified vanilla 26.4.1 dimension types, with the pinned generator's sea
+level and dimension order. Paused or frozen clocks report zero sync rate.
+Only the session lock file may be created by opening the world; no saved
+content or world directories are written.
+
+Call `prepare(verifiedResult)` on a storage lane before invoking the
+configuration spawn bridge. It resolves only the verified UUID under
+`players/data` with a non-writing player save reader, including
+`.dat_old` fallback without creating corruption copies. It preloads a
+bounded FULL, lit Anvil cohort for the saved location, or the supported
+first-spawn search area. Up to 81 columns and 32 MiB of encoded chunk bodies
+are accepted per prepared player. Clock, metadata, terrain, and player data
+come from the same exclusively leased save. The detached owner consumes a
+prepared snapshot once, uses the existing `PlayerPlacement` readiness and
+commit phases without any owner disk I/O, and can project the committed
+prefix, clock packet, and real chunk packet. Use the same verified local
+`PinnedVanillaRegistrySnapshot` with `configuration`, `time` and `prefix`.
+Close an opened lease after the owner and its requests are drained.
+
+This path rejects missing terrain, malformed files, uninitialized or custom
+registries, prior data versions, unsupported moving borders, incompatible
+paths, nonempty or malformed live-entity sidecars, and block entities in the
+prepared cohort. It does not generate chunks, follow symlinked directories,
+load custom packs, instantiate entities, tick clocks/weather, open network
+listeners, perform Mojang verification, or migrate saves. Current
+`level.dat` must be readable; the bootstrap does not promote the backup.
+A first search with an effective radius above 16 or with ceiling terrain
+is deliberately unsupported. This is a saved-world admission seam, not
+a general production launch or live world owner.
+
+`calcite.world.SavedWorldStartTest` writes its own temporary gzip level
+metadata, raw/gzip sidecars, and two actual 7×7 Anvil cohorts. It proves
+locking, saved pose/mode/slot, a separate first-spawn search, corrupted-file
+fallback without mutation, exact terrain packet projection and refusal to
+pretend persisted entities are active. With
+`CALCITE_TEST_REGISTRY_SNAPSHOT` set to the verified locally generated
+registry file, the test also executes a genuine ConfigSpawnBridge owner
+reservation/ack sequence, checking that no entity ID exists before the ACK,
+and verifies the actual dimension type and world-clock wire values.
