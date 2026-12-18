@@ -186,7 +186,7 @@ public final class CalciteV1EventRegistration {
             return new Subscription(CalciteV1.OK, CalciteV1.Handle.make(14, next++, 1).raw());
         }
 
-        private Plan plan() { return new Plan(plugin, eventMasks, next); }
+        Plan plan() { return new Plan(plugin, eventMasks, next); }
         private static Subscription error(int status) { return new Subscription(status, 0); }
     }
 }

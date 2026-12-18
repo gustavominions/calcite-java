@@ -1,0 +1,131 @@
+package calcite.plugin;
+
+import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
+
+/** In-memory global lifecycle for trusted hooks, not a runtime, loader or world binding. */
+public final class CalciteV1EndpointSession implements AutoCloseable {
+    private static final int MAX_INPUT = 65_536;
+    private static final byte[] EMPTY = new byte[0];
+
+    public enum State { NEW, LOADED, CLOSED }
+    public enum Phase { LOAD, CALL, UNLOAD }
+
+    public record Invocation(Phase phase, CalciteV1.ContextToken token, int kind, long target, int inputLength) {}
+
+    @FunctionalInterface
+    public interface Hook {
+        int invoke(Invocation invocation, CalciteV1Core core);
+    }
+
+    public record Hooks(Hook load, Hook call, Optional<Hook> unload) {
+        public Hooks {
+            Objects.requireNonNull(load);
+            Objects.requireNonNull(call);
+            Objects.requireNonNull(unload);
+        }
+    }
+
+    /** The output is publishable data only; a negative status keeps logs but drops staged output. */
+    public record Result(int status, byte[] output, List<CalciteV1Core.Log> logs) {
+        public Result { output = output.clone(); logs = List.copyOf(logs); }
+        @Override public byte[] output() { return output.clone(); }
+    }
+
+    private final Thread owner = Thread.currentThread();
+    private final String plugin;
+    private final long granted, features;
+    private final CalciteV1EventRegistration.Binding registration;
+    private final Hooks hooks;
+    private State state = State.NEW;
+    private byte[] targets = EMPTY;
+    private CalciteV1EventRegistration.Plan plan;
+    private int serial;
+    private boolean inCall;
+
+    public CalciteV1EndpointSession(String plugin, long granted, long features,
+                                    CalciteV1EventRegistration.Binding registration, Hooks hooks) {
+        this.plugin = Objects.requireNonNull(plugin);
+        this.granted = granted;
+        this.features = features;
+        this.registration = Objects.requireNonNull(registration);
+        this.hooks = Objects.requireNonNull(hooks);
+    }
+
+    public State state() { checkOwner(); return state; }
+    public byte[] targets() { checkOwner(); return targets.clone(); }
+    public Optional<CalciteV1EventRegistration.Plan> registrations() { checkOwner(); return Optional.ofNullable(plan); }
+
+    public Result load() {
+        require(State.NEW);
+        var staged = new CalciteV1EventRegistration.Stage(plugin, registration);
+        Result result = run(Phase.LOAD, 0, 0, EMPTY, hooks.load(), staged);
+        if (result.status() >= 0) {
+            plan = staged.plan();
+            targets = result.output();
+            state = State.LOADED;
+        } else retire();
+        return result;
+    }
+
+    public Result call(int kind, long target, byte[] input) {
+        require(State.LOADED);
+        if (input.length > MAX_INPUT) throw new IllegalArgumentException("fixture endpoint input too large");
+        return run(Phase.CALL, kind, target, input, hooks.call(), null);
+    }
+
+    public Result unload() {
+        require(State.LOADED);
+        try {
+            return hooks.unload().isEmpty() ? new Result(CalciteV1.OK, EMPTY, List.of())
+                    : run(Phase.UNLOAD, 0, 0, EMPTY, hooks.unload().orElseThrow(), null);
+        } finally {
+            retire();
+        }
+    }
+
+    private Result run(Phase phase, int kind, long target, byte[] input, Hook hook,
+                       CalciteV1EventRegistration.Stage staged) {
+        if (serial == 0xff_ffff) {
+            retire();
+            throw new IllegalStateException("fixture endpoint token budget exhausted");
+        }
+        var token = CalciteV1.ContextToken.make(CalciteV1.Scope.GLOBAL, phase == Phase.LOAD, ++serial, 0);
+        var invocation = new CalciteV1.Invocation(token, granted, features);
+        inCall = true;
+        try (var core = new CalciteV1Core(invocation, plugin, input, targets, null, null, null, null, null,
+                false, null, staged)) {
+            int status = hook.invoke(new Invocation(phase, token, kind, target, input.length), core);
+            if (phase == Phase.UNLOAD && status == CalciteV1.UNSUPPORTED) status = CalciteV1.OK;
+            return new Result(status, status >= 0 ? core.output() : EMPTY, core.logs());
+        } catch (RuntimeException | Error stopped) {
+            retire();
+            throw stopped;
+        } finally {
+            inCall = false;
+        }
+    }
+
+    private void checkOwner() {
+        if (Thread.currentThread() != owner) throw new IllegalStateException("fixture endpoint has another owner");
+    }
+
+    private void require(State expected) {
+        checkOwner();
+        if (state != expected || inCall) throw new IllegalStateException("invalid fixture endpoint phase or re-entry");
+    }
+
+    private void retire() {
+        state = State.CLOSED;
+        plan = null;
+        targets = EMPTY;
+    }
+
+    /** Revokes the session without calling a hook. Use unload for graceful retirement. */
+    @Override public void close() {
+        checkOwner();
+        if (inCall) throw new IllegalStateException("cannot revoke from a running hook");
+        retire();
+    }
+}
