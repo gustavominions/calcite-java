@@ -1,0 +1,88 @@
+package calcite.runtime;
+
+import calcite.command.StockCommandTree;
+import calcite.game.PlayerInventory;
+import calcite.wire.LoginConfigurationSession.Result;
+import calcite.wire.PinnedVanillaRegistrySnapshot;
+import calcite.wire.PlayJoinBootstrap;
+import calcite.wire.PlayLevelInfoPackets;
+import calcite.wire.PlayPreChunkJoin;
+import calcite.wire.PlayRecipePackets;
+import calcite.wire.PlayWorldPackets;
+import calcite.wire.PlayerEffectPresentation;
+import calcite.wire.ProtocolException;
+import calcite.wire.WireServer;
+import calcite.world.PreparedOverworldEnvironment;
+import calcite.world.SavedWorldStart;
+import java.io.IOException;
+import java.util.List;
+import java.util.Objects;
+
+/** Composes a bounded fresh join from this saved world and its owner's explicit presentation state. */
+public final class PreparedJoinPresentation implements PreparedWorldPlay.JoinPackets {
+    public record Recipes(PlayRecipePackets.Update update,PlayRecipePackets.BookSettings settings,
+                          PlayRecipePackets.BookAdd book) {
+        public Recipes {
+            Objects.requireNonNull(update);Objects.requireNonNull(settings);Objects.requireNonNull(book);
+            if(!book.replace())throw new IllegalArgumentException("initial recipe book must replace the previous book");
+        }
+    }
+
+    public record OwnerView(WireServer.Status advertised,int permissionLevel,int simulationDistance,int latencyMillis,
+                            TickRate.Snapshot ticking,Recipes recipes,PlayerEffectPresentation.Snapshot effects,
+                            PreparedOverworldEnvironment.Levels weather,PlayLevelInfoPackets.Content inventory) {
+        public OwnerView {
+            Objects.requireNonNull(advertised,"advertised status");Objects.requireNonNull(ticking,"owner tick snapshot");
+            Objects.requireNonNull(recipes,"owner recipe snapshot");Objects.requireNonNull(effects,"owner effect snapshot");
+            Objects.requireNonNull(weather,"owner weather levels");Objects.requireNonNull(inventory,"owner inventory");
+            if(inventory.container()!=0||inventory.slots().size()!=PlayerInventory.MENU_SLOTS||inventory.state()<0)
+                throw new IllegalArgumentException("initial inventory must describe container 0 with 46 slots");
+        }
+    }
+
+    @FunctionalInterface public interface OwnerSource {
+        /** Capture the supplied services on the same owner turn; no recipe, effect or weather fallback. */
+        OwnerView capture(Result acknowledged,PlayerPlacement.Join placed)throws IOException;
+    }
+
+    private final PinnedVanillaRegistrySnapshot registries;
+    private final OwnerSource source;
+
+    public PreparedJoinPresentation(PinnedVanillaRegistrySnapshot registries,OwnerSource source) {
+        this.registries=Objects.requireNonNull(registries);
+        this.source=Objects.requireNonNull(source);
+    }
+
+    @Override public PreparedWorldPlay.Presentation snapshot(Result acknowledged,SavedWorldStart.Prepared saved,
+            PlayerPlacement.Join placed,PlayJoinBootstrap.PlayerPosition position)throws IOException {
+        var p=placed.position();
+        var facing=placed.rotation();
+        if(position.x()!=p.x()||position.y()!=p.y()||position.z()!=p.z()||position.yaw()!=facing.yaw()||
+                position.pitch()!=facing.pitch()||position.relativeFlags()!=0)
+            throw new ProtocolException("prepared join position differs from placement");
+        var level=saved.joinLevelInfo(registries,acknowledged,placed);
+        var owner=Objects.requireNonNull(source.capture(acknowledged,placed));
+        if(owner.advertised().enforcesSecureChat())throw new ProtocolException("prepared presentation has no signed-chat owner");
+        var prefix=saved.prefix(registries,acknowledged,placed,owner.advertised().maxPlayers(),
+                PreparedWorldPlay.VIEW_RADIUS,owner.simulationDistance(),false);
+        var display=PreparedJoinDisplay.freshSolo(owner.advertised(),acknowledged,placed,owner.latencyMillis());
+        var commands=StockCommandTree.ordinary(owner.permissionLevel());
+        var permission=new PlayJoinBootstrap.EntityEvent(placed.entityId(),(byte)(24+owner.permissionLevel()));
+        var recipes=owner.recipes();
+        var bootstrap=new PlayJoinBootstrap.Bootstrap(prefix,recipes.update(),permission,commands,
+                recipes.settings(),recipes.book(),position,display.serverData());
+        var tick=owner.ticking();
+        var center=placed.chunk();
+        var tail=new PlayPreChunkJoin(display.others(),display.self(),level.border(),level.time(),
+                level.defaultSpawn(),joiningWeather(owner.weather()),new PlayLevelInfoPackets.TickingState(tick.rate(),tick.frozen()),
+                tick.stepsRemaining(),new PlayWorldPackets.ChunkCenter(center.x(),center.z()),owner.effects().active(),
+                owner.effects().post(),owner.inventory());
+        return new PreparedWorldPlay.Presentation(bootstrap,tail);
+    }
+
+    static List<PlayLevelInfoPackets.GameEvent> joiningWeather(PreparedOverworldEnvironment.Levels weather) {
+        if(!weather.raining())return List.of();
+        return List.of(new PlayLevelInfoPackets.GameEvent(1,0),new PlayLevelInfoPackets.GameEvent(7,weather.rainLevel()),
+                new PlayLevelInfoPackets.GameEvent(8,weather.thunderLevel()));
+    }
+}

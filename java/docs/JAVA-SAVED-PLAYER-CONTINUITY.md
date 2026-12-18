@@ -117,3 +117,23 @@ recipes, commands, weather or the rest of the join.
 `PreparedJoinDisplayTest` compares four packet bodies emitted by pinned
 Calcite in `tools/reference/prepared_join_display_fixture.calx` with a
 nonempty literal, a PNG, an initial empty others list and both hat states.
+
+`PreparedJoinPresentation` composes the existing detached `JoinPackets`
+interface with the committed placement and its own saved-world border,
+spawn and initial clock state. The owner supplies an exact tick snapshot,
+advertised status, measured initial latency, an ordinary permission level
+and snapshots for recipes, effects, weather and inventory. The initial
+recipe book has to be a replacing book; its contents and the recipe update
+remain the recipe owner's responsibility. There is no default catalog,
+effect state, weather or inventory. This does not attach to the launcher.
+
+Weather joins use the supplied Overworld levels: dry sends no weather
+bodies; rain sends start, rain level and thunder under rain before the
+chunk-loading event. `prepared_join_weather_fixture.calx` verifies those
+bytes, including the original threshold. The test's complete supplied
+presentation uses the local pinned registry export and compares selected
+native packet bodies; its recipe inputs are representative, not a complete
+vanilla catalog. A live host still needs the actual recipe/book catalog,
+weather and effect owners, as well as gameplay support for the state it
+advertises. This does not load or save weather, advance world time, or
+enable commands or authentication.

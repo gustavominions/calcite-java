@@ -755,6 +755,16 @@ public final class SavedWorldStart implements AutoCloseable {
             if(!owner.equals(verified.profile()))throw new ProtocolException("saved border belongs to another profile");
             return SavedWorldStart.this.border(realm.name());
         }
+
+        public record JoinLevelInfo(PlayLevelInfoPackets.Border border,PlayLevelInfoPackets.Time time,
+                                    PlayLevelInfoPackets.Spawn defaultSpawn){}
+
+        /** The bounded placement's own level view and stored time, not a different save or live clock. */
+        public JoinLevelInfo joinLevelInfo(PinnedVanillaRegistrySnapshot registry,Result verified,PlayerPlacement.Join joined)
+                throws ProtocolException {
+            return new JoinLevelInfo(border(verified,joined),SavedWorldStart.this.time(registry),SavedWorldStart.this.worldSpawn());
+        }
+
         /** Give the committed player's owner its one read-only collision view of the actual saved realm. */
         public AuthoritativeMovement.World collision(Result verified,PlayerPlacement.Join joined)throws ProtocolException{
             requireDistanceJoin(joined);
