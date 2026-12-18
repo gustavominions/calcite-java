@@ -1,0 +1,102 @@
+module fresh_light_ack_fixture
+
+import server.light_service.{LightAsk, LightBody, LightDone, LightService}
+import world.chunk.{BlockStates, Chunk}
+import world.flat.{FlatBlocks, FlatWorld}
+import world.light.{LightStates, SkySources}
+import world.pos.{ChunkPos}
+
+struct Owner {
+    light_sent: u64 = 0
+    came_at: OpenHashMap<i64, u64> = OpenHashMap<i64, u64>()
+    asks: Deque<LightAsk> = Deque<LightAsk>()
+    lighting: bool = true
+}
+
+// came and current are the unmodified methods from pinned server/level.calx.
+// This owner models only their inputs. LightDone comes from the original service.
+impl Owner {
+    fn came(mut self, k: i64, shape: own LightBody, sky: own List<List<u8>?>, block: own List<List<u8>?>, lighted: bool) {
+        if not self.lighting {
+            return
+        }
+        self.send_light(LightAsk.Came { k: k, body: shape, sky: sky, block: block, lighted: lighted })
+        self.came_at.insert(k, self.light_sent)
+    }
+
+    fn current(self, k: i64, covered: u64) -> bool {
+        let at = self.came_at.get(k) else return false
+        return at <= covered
+    }
+
+    fn send_light(mut self, ask: own LightAsk) {
+        self.asks.push_last(ask)
+        self.light_sent += 1
+    }
+
+    fn went(mut self, k: i64) {
+        _ = self.came_at.remove(k)
+        self.send_light(LightAsk.Went { k: k, save: false })
+    }
+}
+
+fn body(table: BlockStates, states: LightStates, block: u32) -> LightBody {
+    var c = Chunk.new(table, 0, 1, 0)
+    _ = c.set_block(table, 7, 8, 9, block)
+    var sources = SkySources.new(0)
+    sources.fill_from(c, states)
+    return LightBody.Saved(c.into_shared(), sources)
+}
+
+fn keys(values: List<i64>) -> String {
+    var parts = List<String>()
+    for k in values { parts.push("{i32.wrap(k)}:{i32.wrap(k >> 32)}") }
+    return if parts.is_empty() { String("-") } else { parts.join(",") }
+}
+
+fn report(owner: Owner, label: str, result: LightDone) {
+    var initialized = List<i64>()
+    var lit = List<i64>()
+    for k in result.initialized {
+        if owner.current(k, result.covered) { initialized.push(k) }
+    }
+    for k in result.lit {
+        if owner.current(k, result.covered) { lit.push(k) }
+    }
+    println("{label} {result.covered} {keys(result.initialized)} {keys(result.lit)} -> {keys(initialized)} {keys(lit)}")
+}
+
+fn main() {
+    let table = BlockStates.new([1], [1], 1)
+    let states = LightStates.new()
+    var fw = FlatWorld.new(FlatBlocks { bedrock: 88, dirt: 10, grass_block: 9, biome: 0 }, table)
+    let flat = fw.take_chunk() else panic("no flat light lookup")
+    var service = LightService.new(0, 1, true, flat)
+    var owner = Owner {}
+    let center = ChunkPos { x: 0, z: 0 }.pack()
+    for x in -1..2 {
+        for z in -1..2 {
+            owner.came(ChunkPos { x: x, z: z }.pack(), body(table, states, 1), [], [], false)
+        }
+    }
+    let init = service.step(mut owner.asks, 9)!
+    report(owner, "init", init)
+    owner.came(center, body(table, states, 88), [], [], false)
+    report(owner, "replace-old-init", init)
+    let new_init = service.step(mut owner.asks, 1)!
+    report(owner, "replace-init", new_init)
+    owner.send_light(LightAsk.Full { k: center, full: true })
+    let lit = service.step(mut owner.asks, 1)!
+    report(owner, "lit", lit)
+    owner.went(center)
+    report(owner, "went-old-lit", lit)
+    _ = service.step(mut owner.asks, 1)!
+    owner.came(center, body(table, states, 1), [], [], false)
+    report(owner, "reenter-old-lit", lit)
+    let again = service.step(mut owner.asks, 1)!
+    report(owner, "reenter-init", again)
+    owner.send_light(LightAsk.Full { k: center, full: true })
+    let new_lit = service.step(mut owner.asks, 1)!
+    report(owner, "reenter-lit", new_lit)
+    assert(service.step(mut owner.asks, 0) == none, "unexpected extra light completion")
+}

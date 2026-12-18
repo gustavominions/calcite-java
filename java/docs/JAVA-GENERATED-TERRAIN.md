@@ -63,3 +63,16 @@ off unmarked pending ticks; a separate fixture refuses that path for
 actual marked blocks. The two queues are empty in this stock case and
 match native `ticks` before unpack or any tick callback. This does not
 light neighboring centers or make any chunk ready, admitted, or saved.
+
+`CurrentLightAcks` is a detached owner-side filter on typed terrain bodies,
+not a new light scheduler or a readiness signal. The caller provides the
+send count from an actual `Came`; a reply attaches to that body only when
+the reply covers its arrival and the chunk has not gone. Initialized and
+lit lists are kept separate and retain service order. A `SwapDiff` is not
+a new `Came`. The bounded native fixture uses real `LightService.step`
+messages and the unmodified arrival/current methods from `Level`; it
+does not run the full Level. The eight-line transcript
+(`37f2de96d24a8e16d9e689b4acdd9aceda3b12e1bd582c6977ab0f7920022760`)
+checks two init-only replies, replacement, unload and reentry. In the
+last case the held holder's request lets initialization and lighting
+arrive together; neither makes a Java chunk FULL or entity-ready.
