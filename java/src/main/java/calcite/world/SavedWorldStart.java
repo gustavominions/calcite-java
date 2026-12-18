@@ -53,8 +53,13 @@ public final class SavedWorldStart implements AutoCloseable {
     private volatile boolean closed;
 
     public record Realm(String name,String type,SavedChunkFeed.Dimension bounds,boolean ceiling,boolean flat,int seaLevel) {}
-    private record Column(WorldChunk terrain,ChunkPacket packet) {}
-    private record LoadedColumns(Map<ChunkPos,Column> columns,byte[] packetDigest) {}
+    private record Column(SavedChunkFeed.LoadedChunk loaded,ChunkPacket packet) {
+        WorldChunk terrain(){return loaded.world();}
+    }
+    private enum AnchorStage { FRESH, RAW_LEASE, LIVE, DRAINED, WRITTEN }
+    private record AnchorLease(AnchorStage stage,WorldRespawn installed) {}
+    private final AtomicReference<AnchorLease> netherAnchor=new AtomicReference<>(new AnchorLease(AnchorStage.FRESH,null));
+    private record LoadedColumns(Map<ChunkPos,Column> columns,byte[] packetDigest,long wireBytes) {}
 
     /** Explicit startup effects: an interoperable session.lock can be created; no saved data is rewritten. */
     public static SavedWorldStart open(Path path)throws IOException {
@@ -139,6 +144,7 @@ public final class SavedWorldStart implements AutoCloseable {
             radius=PlayerPlacement.searchRadius(searchRadius,distanceToBorder(x,z));
             if(radius>MAX_SEARCH_RADIUS)throw new IOException("saved spawn search exceeds bounded preload");
         }
+        admitUnchangedRealm(realm);
         return new Prepared(profile,realm,original,load(realm,x,z,radius,true));
     }
 
@@ -149,6 +155,7 @@ public final class SavedWorldStart implements AutoCloseable {
         if(Math.abs((long)feet.x())>=WORLD_EDGE||Math.abs((long)feet.z())>=WORLD_EDGE||
                 feet.y()<target.bounds().minY()||feet.y()>=target.bounds().maxY()-1||distanceToBorder(feet.x()+.5,feet.z()+.5)<=0)
             throw new IOException("landing is outside the saved realm");
+        admitUnchangedRealm(target);
         var columns=load(target,feet.x(),feet.z(),0,false).columns();
         var terrain=new SpawnTerrain((x,z)->columns.get(new ChunkPos(x,z)).terrain());
         if(!terrain.fits(feet.x(),feet.y(),feet.z()))throw new IOException("saved realm landing is obstructed");
@@ -179,34 +186,45 @@ public final class SavedWorldStart implements AutoCloseable {
         if(flag(weather.children().get("raining"),false)||flag(weather.children().get("thundering"),false))
             throw new IOException("saved respawn requires clear weather");
         boolean missing=false;LoadedColumns destination=null;
-        Optional<BedSpawn> configured=saved.flatMap(d->parsedBedSpawn(d.children().get("respawn")));
+        Optional<BlockSpawn> configured=saved.flatMap(d->parsedBlockSpawn(d.children().get("respawn")));
         if(configured.isPresent()){
-            var bed=configured.get();
-            if(bed.forced())throw new IOException("forced saved spawn and anchor consumption are not supported");
-            var realmForBed=realm(bed.dimension()).orElse(null);
-            if(realmForBed!=null){
-                if(!realmForBed.name().equals(OVERWORLD)||!realmForBed.type().equals(OVERWORLD))
-                    throw new IOException("saved bed rule is verified only for the vanilla Overworld");
-                var p=bed.pos();
+            var block=configured.orElseThrow();
+            if(block.forced())throw new IOException("forced saved spawn is not supported");
+            var configuredRealm=realm(block.dimension()).orElse(null);
+            if(configuredRealm!=null){
+                var p=block.pos();
+                boolean nether=isPinnedNether(configuredRealm);
                 if(Math.abs((long)p.x())>=WORLD_EDGE-4||Math.abs((long)p.z())>=WORLD_EDGE-4||
-                        p.y()<realmForBed.bounds().minY()+2||p.y()>=realmForBed.bounds().maxY()-4)
-                    throw new IOException("saved bed is outside the supported terrain bounds");
-                var bedCohort=load(realmForBed,p.x(),p.z(),0,true);
-                var here=bedCohort.columns().get(p.chunk()).terrain();
-                if(here.biome(p.x()&15,p.y(),p.z()&15)!=ChunkProperties.vanilla26_4_1().plainsBiome())
-                    throw new IOException("saved bed rule is verified only for the vanilla plains biome");
+                        p.y()<configuredRealm.bounds().minY()+(nether?3:2)||p.y()>=configuredRealm.bounds().maxY()-4)
+                    throw new IOException("recorded respawn block is outside the supported terrain bounds");
+                if(!nether&&(!configuredRealm.name().equals(OVERWORLD)||!configuredRealm.type().equals(OVERWORLD)))
+                    throw new IOException("saved respawn block requires the vanilla Overworld or Nether");
+                if(nether&&netherAnchor.get().stage()!=AnchorStage.FRESH)
+                    throw new IOException("saved anchor requires an unused Nether realm for this world lease");
+                var cohort=load(configuredRealm,p.x(),p.z(),0,true);
+                var here=cohort.columns().get(p.chunk()).terrain();
+                int requiredBiome=nether?VanillaWorldRegistries.v26_4_1().biomes().decode(new StringTag("minecraft:nether_wastes")):
+                        ChunkProperties.vanilla26_4_1().plainsBiome();
+                if(requiredBiome<0||here.biome(p.x()&15,p.y(),p.z()&15)!=requiredBiome)
+                    throw new IOException("saved respawn requires the verified plain Overworld or Nether Wastes biome");
                 double half=border.oldSize()/2;
                 var bounds=new SavedBedDismount.Border(Math.max(-WORLD_EDGE,border.x()-half),Math.max(-WORLD_EDGE,border.z()-half),
                         Math.min(WORLD_EDGE,border.x()+half),Math.min(WORLD_EDGE,border.z()+half));
-                var stand=SavedBedDismount.select((bx,by,bz)->bedCohort.columns().get(new ChunkPos(bx>>4,bz>>4))
-                        .terrain().block(bx&15,by,bz&15),MovementShapeCatalog.builtin(),bounds,p,bed.yaw());
-                if(stand.isPresent()){
-                    var found=stand.get();
-                    return new WorldRespawn(new Landing(verified.profile(),realmForBed,found.point(),bedCohort.columns(),bedCohort.packetDigest()),
-                            new AuthoritativeMovement.Angles(found.yaw(),0F),false);
+                SavedBedDismount.States states=(bx,by,bz)->cohort.columns().get(new ChunkPos(bx>>4,bz>>4)).terrain().block(bx&15,by,bz&15);
+                var shapes=MovementShapeCatalog.builtin();
+                if(nether){
+                    var anchor=SavedAnchorDismount.select(states,shapes,bounds,p);
+                    if(anchor.isPresent())return prepareAnchorCharge(verified,configuredRealm,cohort,p,anchor.orElseThrow());
+                }else{
+                    var stand=SavedBedDismount.select(states,shapes,bounds,p,block.yaw());
+                    if(stand.isPresent()){
+                        var found=stand.orElseThrow();
+                        return new WorldRespawn(new Landing(verified.profile(),configuredRealm,found.point(),cohort.columns(),cohort.packetDigest()),
+                                new AuthoritativeMovement.Angles(found.yaw(),0F),false);
+                    }
                 }
                 missing=true;
-                if(realmForBed.equals(realm)&&p.chunk().equals(spawn.pos().chunk()))destination=bedCohort;
+                if(configuredRealm.equals(realm)&&p.chunk().equals(spawn.pos().chunk()))destination=cohort;
             }
         }
         if(destination==null)destination=load(realm,x,z,0,true);
@@ -219,8 +237,61 @@ public final class SavedWorldStart implements AutoCloseable {
                 new AuthoritativeMovement.Angles(spawn.yaw(),spawn.pitch()),missing);
     }
 
-    private record BedSpawn(String dimension,BlockPos pos,float yaw,boolean forced){}
-    private static Optional<BedSpawn> parsedBedSpawn(Tag raw){
+    private static boolean isPinnedNether(Realm realm){return NETHER.equals(realm.name())&&NETHER.equals(realm.type())&&!realm.bounds().hasSky();}
+
+    private void admitUnchangedRealm(Realm realm)throws IOException {
+        if(!isPinnedNether(realm))return;
+        for(;;){
+            var lease=netherAnchor.get();
+            if(lease.stage()==AnchorStage.RAW_LEASE)return;
+            if(lease.stage()!=AnchorStage.FRESH)throw new IOException("anchor charge owns this bounded Nether realm until restart");
+            if(netherAnchor.compareAndSet(lease,new AnchorLease(AnchorStage.RAW_LEASE,null)))return;
+        }
+    }
+    private WorldRespawn prepareAnchorCharge(Result verified,Realm realm,LoadedColumns cohort,BlockPos anchor,
+                                             SavedAnchorDismount.Stand selected)throws IOException {
+        var exact=new HashMap<ChunkPos,SavedChunkFeed.LoadedChunk>();
+        cohort.columns().forEach((p,column)->exact.put(p,column.loaded()));
+        // This is a disposable off-owner edit rehearsal. Nothing installed or on disk changes here.
+        var replacement=SavedLightingWorld.fromLoaded(realm.bounds(),anchor.chunk(),exact);
+        var changed=replacement.replaceBlock(anchor,selected.after()).orElseThrow(()->new IOException("anchor charge did not change"));
+        if(changed.previousState()!=selected.before())throw new IOException("rehearsed anchor source mismatch");
+        var write=replacement.prepareSave();
+        if(!write.chunks().equals(List.of(anchor.chunk())))
+            throw new IOException("anchor requires a charge whose block/light change stays inside one saved chunk");
+        var packet=replacement.snapshot(anchor.chunk()).orElseThrow();
+        if(cohort.wireBytes()-cohort.columns().get(anchor.chunk()).packet().encode().length
+                +packet.encode().length>MAX_PREPARED_WIRE_BYTES)
+            throw new IOException("rehearsed anchor body exceeds saved preload budget");
+        var after=new HashMap<>(cohort.columns());
+        after.put(anchor.chunk(),new Column(exact.get(anchor.chunk()),packet));
+        var found=selected.landing();
+        return new WorldRespawn(new Landing(verified.profile(),realm,found.point(),Map.copyOf(after),null),
+                new AuthoritativeMovement.Angles(found.yaw(),0F),false,anchor,write);
+    }
+
+    /**
+     * Explicit post-drain persistence under this exact open world lock. This limited path writes one
+     * existing Anvil slot; it does not save new player data or reopen/refresh another realm cohort.
+     */
+    public synchronized void writeAnchorCharge(int timestamp)throws IOException {
+        active();
+        var lease=netherAnchor.get();
+        if(lease.stage()!=AnchorStage.DRAINED)throw new ProtocolException("committed anchor charge is not ready for one-shot save");
+        var target=lease.installed();
+        var at=target.anchor.chunk();var region=SavedWorldWritePlan.Region.containing(at);
+        var folder=directory(dimensionPath(NETHER)+"/region",true);
+        // Confirm an existing regular data file before requesting the writable handle.
+        if(!Files.readAttributes(folder.resolve("r."+region.x()+"."+region.z()+".mca"),BasicFileAttributes.class,NOFOLLOW_LINKS).isRegularFile())
+            throw new IOException("anchor save region is not an existing regular file");
+        try(var file=AnvilRegionFile.open(folder,region.x(),region.z(),true)){
+            target.anchorWrite.writeTo(Map.of(region,file),AnvilCompression.DEFLATE,timestamp);
+            netherAnchor.set(new AnchorLease(AnchorStage.WRITTEN,target));
+        }
+    }
+
+    private record BlockSpawn(String dimension,BlockPos pos,float yaw,boolean forced){}
+    private static Optional<BlockSpawn> parsedBlockSpawn(Tag raw){
         try{
             var tag=compound(raw).children();
             var id=identifier(text(tag.get("dimension")));
@@ -228,7 +299,7 @@ public final class SavedWorldStart implements AutoCloseable {
             float yaw=(float)finite(tag.get("yaw"),Double.NaN),pitch=(float)finite(tag.get("pitch"),Double.NaN);
             if(!(yaw>=-180&&yaw<=180&&pitch>=-90&&pitch<=90))return Optional.empty();
             int[] xyz=pos.value();
-            return Optional.of(new BedSpawn(id,new BlockPos(xyz[0],xyz[1],xyz[2]),yaw,flag(tag.get("forced"),false)));
+            return Optional.of(new BlockSpawn(id,new BlockPos(xyz[0],xyz[1],xyz[2]),yaw,flag(tag.get("forced"),false)));
         }catch(IOException invalid){return Optional.empty();}
     }
 
@@ -237,8 +308,31 @@ public final class SavedWorldStart implements AutoCloseable {
         private final Landing landing;
         private final AuthoritativeMovement.Angles facing;
         private final boolean missing;
+        private final BlockPos anchor;
+        private final SavedWorldWritePlan anchorWrite;
+        private Thread anchorOwner;
         private WorldRespawn(Landing landing,AuthoritativeMovement.Angles facing,boolean missing){
-            this.landing=landing;this.facing=facing;this.missing=missing;
+            this(landing,facing,missing,null,null);
+        }
+        private WorldRespawn(Landing landing,AuthoritativeMovement.Angles facing,boolean missing,BlockPos anchor,SavedWorldWritePlan anchorWrite){
+            this.landing=landing;this.facing=facing;this.missing=missing;this.anchor=anchor;this.anchorWrite=anchorWrite;
+        }
+        public Optional<BlockPos> anchor(){active();return Optional.ofNullable(anchor);}
+        /** The exact authenticated respawn on its world actor is the sole mutating publication point. */
+        public void commitAnchor(Result verified)throws IOException {
+            active();
+            if(anchor==null||!landing.matches(verified,SavedWorldStart.this))throw new ProtocolException("invalid anchor charge authority");
+            var lease=netherAnchor.get();
+            if(lease.stage()!=AnchorStage.FRESH||!netherAnchor.compareAndSet(lease,new AnchorLease(AnchorStage.LIVE,this)))
+                throw new ProtocolException("anchor charge is stale or already committed");
+            anchorOwner=Thread.currentThread();
+        }
+        public void drainAnchor(){
+            active();
+            var lease=netherAnchor.get();
+            if(anchorOwner!=Thread.currentThread()||lease.stage()!=AnchorStage.LIVE||lease.installed()!=this||
+                    !netherAnchor.compareAndSet(lease,new AnchorLease(AnchorStage.DRAINED,this)))
+                throw new IllegalStateException("anchor charge can only drain on its live owner");
         }
         public Landing landing(){active();return landing;}
         public AuthoritativeMovement.Angles facing(){active();return facing;}
@@ -349,9 +443,9 @@ public final class SavedWorldStart implements AutoCloseable {
                     digest.update((byte)(n>>>24));digest.update((byte)(n>>>16));
                     digest.update((byte)(n>>>8));digest.update((byte)n);digest.update(body);
                 }
-                chunks.put(p,new Column(loaded.world(),packet));
+                chunks.put(p,new Column(loaded,packet));
             }
-        return new LoadedColumns(Map.copyOf(chunks),digest==null?null:digest.digest());
+        return new LoadedColumns(Map.copyOf(chunks),digest==null?null:digest.digest(),wireBytes);
     }
 
     public final class Prepared implements PlayerPlacement.LevelAccess {

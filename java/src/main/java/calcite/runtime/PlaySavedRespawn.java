@@ -9,15 +9,33 @@ import calcite.world.SavedWorldStart;
 import java.io.IOException;
 import java.util.*;
 import java.util.function.IntSupplier;
+import java.util.function.LongSupplier;
 
 /** Narrow original saved-world survival respawn. Combat/loot and optional gameplay adapters are external. */
 public record PlaySavedRespawn(SavedWorldStart.WorldRespawn target,PinnedVanillaRegistrySnapshot registry,
                                Optional<PlayJoinPackets.GameMode> previous,CommandTreePacket.Tree commands,
-                               int permission,int viewRadius,IntSupplier reserveConstructionEntity,SavedDistanceOwner targetDistance) {
+                               int permission,int viewRadius,IntSupplier reserveConstructionEntity,SavedDistanceOwner targetDistance,LongSupplier levelRandom) {
+    // Pinned original Registry.sound_event order, independently witnessed from builtin_entries.
+    private static final int ANCHOR_DEPLETE=981;
+    public PlaySavedRespawn(SavedWorldStart.WorldRespawn target,PinnedVanillaRegistrySnapshot registry,
+                            Optional<PlayJoinPackets.GameMode> previous,CommandTreePacket.Tree commands,
+                            int permission,int viewRadius,IntSupplier reserveConstructionEntity,SavedDistanceOwner targetDistance){
+        this(target,registry,previous,commands,permission,viewRadius,reserveConstructionEntity,targetDistance,null);
+    }
     public PlaySavedRespawn {
         Objects.requireNonNull(target);Objects.requireNonNull(registry);Objects.requireNonNull(previous);
         Objects.requireNonNull(commands);Objects.requireNonNull(reserveConstructionEntity);
+        if(target.anchor().isPresent()&&(levelRandom==null||targetDistance==null))
+            throw new IllegalArgumentException("anchor respawn requires an explicit exclusive destination graph and owner random");
         if(permission<0||permission>4||viewRadius<1||viewRadius>3)throw new IllegalArgumentException("invalid bounded respawn settings");
+    }
+
+    Optional<byte[]> depleteSound()throws ProtocolException{
+        var anchor=target.anchor();
+        if(anchor.isEmpty())return Optional.empty();
+        var p=anchor.orElseThrow();
+        return Optional.of(new PlaySoundPackets.At(new PlaySoundPackets.Registered(ANCHOR_DEPLETE),PlaySoundPackets.Source.BLOCKS,
+                PlaySoundPackets.Position.fromBlocks(p.x(),p.y(),p.z()),1F,1F,levelRandom.getAsLong()).encode());
     }
 
     List<byte[]> packets(Result verified,PlaySavedRealmTransfer.Anchor from,AuthoritativeMovement.Snapshot deceased,int id)

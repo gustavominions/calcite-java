@@ -352,7 +352,7 @@ public final class StockInventoryTcpTest {
         bytes(Files.readAllBytes(otherPath), otherBefore, "quick-transfer never rewrote a claimed UUID's file");
     }
 
-    private static CompoundTag player(CompoundTag inventory, String marker) {
+    static CompoundTag player(CompoundTag inventory, String marker) {
         var fields = new LinkedHashMap<>(inventory.children());
         fields.put("SelectedItemSlot", new IntTag(5));
         fields.put("playerGameType", new IntTag(0));
@@ -361,7 +361,7 @@ public final class StockInventoryTcpTest {
                 new SavedPlayerPosition.Position(ORIGIN.x(), ORIGIN.y(), ORIGIN.z()), new SavedPlayerPosition.Rotation(-45, 12));
     }
 
-    private static final class Peer implements ConfigSpawnBridge.Host, BoundedPlayTranscript.Host {
+    static final class Peer implements ConfigSpawnBridge.Host, BoundedPlayTranscript.Host {
         final Path root;
         final SavedWorldStart world;
         final PlayerSaveFiles files;
@@ -396,6 +396,9 @@ public final class StockInventoryTcpTest {
             spawn = new ConfigSpawnBridge(this, 1, Duration.ofSeconds(8));
             play = new BoundedPlayTranscript(this, 16, 4, Duration.ofSeconds(4));
         }
+
+        int inventoryActions() { return stock.actions.get(); }
+        int failedInventoryActions() { return stock.actionErrors.get(); }
 
         @Override public PlayerPlacement begin(Result authenticated) throws IOException { return base.begin(authenticated); }
         @Override public void recheckAdmission(Result authenticated) { base.recheckAdmission(authenticated); }
@@ -470,7 +473,7 @@ public final class StockInventoryTcpTest {
         }
     }
 
-    private static final class Client implements AutoCloseable {
+    static final class Client implements AutoCloseable {
         final Socket socket = new Socket();
         final SavedWorldTcpAdmissionTest.Client wire;
         final Future<Result> result;
@@ -513,6 +516,7 @@ public final class StockInventoryTcpTest {
         final boolean stockCloseOutputs;
         final InventoryMenu<Stack> menu;
         final AtomicInteger actions = new AtomicInteger();
+        final AtomicInteger actionErrors = new AtomicInteger();
         final PlayContainerPackets.ContentUpdate<Stack> initial;
         private PlayContainerPackets.ContentUpdate<Stack> bootstrap;
         private Stack held;
@@ -532,6 +536,11 @@ public final class StockInventoryTcpTest {
         private void owner() { equal(Thread.currentThread(), owner); }
         public boolean ready() { owner(); return ready.getAsBoolean(); }
         public void acted() { owner(); actions.incrementAndGet(); }
+        @Override public void suppressClickError(PlayContainerPackets.Header h, PlayContainerPackets.Predictions ignored) {
+            owner();
+            require(h.input() == PlayContainerPackets.Input.QUICK_CRAFT && h.slot() == -1, "unexpected stock menu action error");
+            actionErrors.incrementAndGet();
+        }
         public Stack slot(int n) { owner(); return items.menuSlot(n); }
         public Stack carried() { owner(); return held; }
         public void setSlot(int n, Stack stack) { owner(); items.setMenuSlot(n, stack); }
@@ -604,7 +613,7 @@ public final class StockInventoryTcpTest {
         return values;
     }
 
-    private static void bytes(byte[] actual, byte[] expected, String reason) {
+    static void bytes(byte[] actual, byte[] expected, String reason) {
         if (!Arrays.equals(actual, expected)) {
             throw new AssertionError(reason + "\nactual " + HexFormat.of().formatHex(actual)
                     + "\nexpected " + HexFormat.of().formatHex(expected));

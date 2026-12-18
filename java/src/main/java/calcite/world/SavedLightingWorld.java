@@ -60,6 +60,15 @@ public final class SavedLightingWorld {
         return Optional.of(new SavedLightingWorld(center, feed.dimension(), chunks));
     }
 
+    /** Input consumed exclusively from an already-checked saved startup cohort. */
+    static SavedLightingWorld fromLoaded(SavedChunkFeed.Dimension dimension,ChunkPos center,Map<ChunkPos,LoadedChunk> checked){
+        var columns=new LinkedHashMap<ChunkPos,LoadedChunk>();
+        for(int x=center.x()-1;x<=center.x()+1;x++)for(int z=center.z()-1;z<=center.z()+1;z++){
+            var p=new ChunkPos(x,z);columns.put(p,Objects.requireNonNull(checked.get(p)));
+        }
+        return new SavedLightingWorld(center,dimension,columns);
+    }
+
     private SavedLightingWorld(ChunkPos center, SavedChunkFeed.Dimension dimension, Map<ChunkPos, LoadedChunk> chunks) {
         this.center = center;
         this.dimension = dimension;

@@ -66,26 +66,31 @@ final class SavedBedDismount {
                 {-sx-fx,-sz-fz},{-sx,-sz},{-sx+fx,-sz+fz},{fx,fz},{sx+fx,sz+fz},{0,0},{-fx,-fz}};
         for(var offset:offsets){
             int x=head.x()+offset[0],y=head.y(),z=head.z()+offset[1];
-            double floor=top(shapes,states.at(x,y,z));
-            if(floor==Double.NEGATIVE_INFINITY){
-                double below=top(shapes,states.at(x,y-1,z));
-                if(below<1)continue;
-                floor=below-1;
-            }
-            if(floor>=1)continue;
-            double px=x+.5,py=y+floor,pz=z+.5;
-            var volume=new Aabb(px-HALF,py,pz-HALF,px+HALF,py+HEIGHT,pz+HALF);
-            if(!border.inside(volume.minX(),volume.minZ())||!border.inside(volume.maxX()-BORDER_EPS,volume.maxZ()-BORDER_EPS)||
-                    collision(shapes,states,volume))continue;
-            var point=new Vec3(px,py,pz);
-            return Optional.of(new Stand(point,bedYaw(head,point)));
+            var stand=safe(states,shapes,border,head,x,y,z);
+            if(stand.isPresent())return stand;
         }
         return Optional.empty();
     }
+    static Optional<Stand> safe(States states,MovementShapeCatalog shapes,Border border,BlockPos origin,int x,int y,int z){
+        double floor=top(shapes,states.at(x,y,z));
+        if(floor==Double.NEGATIVE_INFINITY){
+            double below=top(shapes,states.at(x,y-1,z));
+            if(below<1)return Optional.empty();
+            floor=below-1;
+        }
+        if(floor>=1)return Optional.empty();
+        double px=x+.5,py=y+floor,pz=z+.5;
+        var volume=new Aabb(px-HALF,py,pz-HALF,px+HALF,py+HEIGHT,pz+HALF);
+        if(!border.inside(volume.minX(),volume.minZ())||!border.inside(volume.maxX()-BORDER_EPS,volume.maxZ()-BORDER_EPS)||
+                collision(shapes,states,volume))return Optional.empty();
+        var point=new Vec3(px,py,pz);
+        return Optional.of(new Stand(point,bedYaw(origin,point)));
+    }
+    static boolean dryStatic(String id){return STATIC.contains(id);}
     private static boolean regularBed(String id){
         return id.startsWith("minecraft:")&&id.endsWith("_bed")&&DYES.contains(id.substring(10,id.length()-4));
     }
-    private static String property(VanillaWorldRegistries.Block block,int id,String key)throws IOException{
+    static String property(VanillaWorldRegistries.Block block,int id,String key)throws IOException{
         int[] indexes=block.indices(id-block.first());
         for(int i=0;i<indexes.length;i++){
             var p=block.props()[i];

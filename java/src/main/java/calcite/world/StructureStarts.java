@@ -53,6 +53,7 @@ final class StructureStarts {
     private final StructureAssets assets;
     private final SurfaceAssets surfaces;
     private final StructurePlacements placement;
+    private final JigsawPools jigsawPools;
     private final long seed;
     private final NoiseTerrain.Level level;
     private final int sea,noiseBottom;
@@ -64,7 +65,13 @@ final class StructureStarts {
 
     StructureStarts(SurfaceAssets surfaces,StructureAssets assets,StructurePlacements placement,long seed,String settings,
                     NoiseTerrain.Level level,ClimateBiomeSource source) {
+        this(surfaces,assets,placement,seed,settings,level,source,null);
+    }
+
+    StructureStarts(SurfaceAssets surfaces,StructureAssets assets,StructurePlacements placement,long seed,String settings,
+                    NoiseTerrain.Level level,ClimateBiomeSource source,JigsawPools jigsawPools) {
         this.assets=assets; this.surfaces=surfaces; this.placement=placement; this.seed=seed; this.level=level;
+        this.jigsawPools=jigsawPools;
         possibleBiomes=Set.copyOf(source.possibleBiomes());
         var dimension=surfaces.readSettings(settings);
         sea=dimension.sea();
@@ -142,6 +149,13 @@ final class StructureStarts {
             case "minecraft:stronghold" -> StrongholdStarts.generate(cx,cz,seed,rng,this,allowed);
             case "minecraft:end_city" -> EndCityStarts.generate(x,z,rng,this,allowed);
             case "minecraft:woodland_mansion" -> MansionStarts.generate(x,z,rng,this,allowed);
+            case "minecraft:jigsaw" -> jigsawPools!=null && choice.name().startsWith("minecraft:abandoned_camp_")
+                    ? JigsawPlacement.generate(jigsawPools,new JigsawPlacement.Context() {
+                        public int bottom() { return level.minY(); }
+                        public int top() { return level.topExclusive()-1; }
+                        public int surfaceHeight(int a,int b) { return first(a,b,false)+1; }
+                        public boolean validBiome(int a,int y,int b) { return valid(a,y,b,allowed); }
+                    },JigsawPlacement.Config.camp(definition),x,z,rng) : null;
             default -> null;
         };
         if(templates!=null) return templates.isEmpty()?null:new Start(choice.name(),cx,cz,templates);

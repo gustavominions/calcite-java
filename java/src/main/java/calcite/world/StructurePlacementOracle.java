@@ -13,6 +13,11 @@ public final class StructurePlacementOracle {
     private record Step(String kind,int x,int z,int size) {}
 
     public static TerrainOracle.Result run(Map<?,?> input,List<byte[]> blobs,StructureAssets assets,SurfaceAssets surfaces) throws IOException {
+        return run(input,blobs,assets,surfaces,null);
+    }
+
+    public static TerrainOracle.Result run(Map<?,?> input,List<byte[]> blobs,StructureAssets assets,SurfaceAssets surfaces,
+                                          JigsawPools jigsawPools) throws IOException {
         if(!blobs.isEmpty()) throw new IllegalArgumentException("`structures` takes no blobs");
         long seed=Long.parseLong(SurfaceAssets.text(input.get("seed")));
         String settings=SurfaceAssets.text(input.get("settings"));
@@ -61,7 +66,7 @@ public final class StructurePlacementOracle {
                 case "rings" -> writeRings(out,placement);
                 case "placement" -> writePlacement(out,placement,step);
                 case "starts","bearded","ring_starts","ring_bearded" -> {
-                    if(starts==null) starts=new StructureStarts(surfaces,assets,placement,seed,settings,level,source);
+                    if(starts==null) starts=new StructureStarts(surfaces,assets,placement,seed,settings,level,source,jigsawPools);
                     switch(step.kind) {
                         case "starts" -> out.write(starts.serialized(step.x,step.z));
                         case "bearded" -> starts.bearded(step.x,step.z,out);

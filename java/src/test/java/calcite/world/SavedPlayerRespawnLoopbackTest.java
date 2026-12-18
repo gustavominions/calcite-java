@@ -29,7 +29,12 @@ public final class SavedPlayerRespawnLoopbackTest {
     private static final List<String> ORDER=List.of("player_abilities","respawn","player_position","set_default_spawn_position",
             "change_difficulty","set_experience","post_effects","initialize_border","set_time","set_default_spawn_position",
             "game_event","ticking_state","ticking_step","entity_event","commands","set_chunk_cache_center","container_set_content","set_health");
-    private enum Bed { NONE, OPEN_SECOND_OFFSET, BLOCKED }
+    private static final String NETHER="minecraft:the_nether";
+    private static final BlockPos ANCHOR=new BlockPos(10,64,10);
+    private enum Bed { NONE, OPEN_SECOND_OFFSET, BLOCKED, ANCHOR_OPEN, ANCHOR_BLOCKED;
+        boolean anchor(){return this==ANCHOR_OPEN||this==ANCHOR_BLOCKED;}
+        boolean missing(){return this==BLOCKED||this==ANCHOR_BLOCKED;}
+    }
     private record Actor(LoginPackets.Profile profile,int id,Vec3 origin,boolean canRespawn,String realm,BlockPos feet){}
     private static final Actor A=new Actor(new LoginPackets.Profile(new UUID(501,1),"LoadedPlayer",List.of()),551,A_OLD,true,DEEP,OLD_FEET);
     private static final Actor B=new Actor(new LoginPackets.Profile(new UUID(501,72),"SecondPlayer",List.of()),552,B_OLD,false,DEEP,OLD_FEET);
@@ -42,7 +47,8 @@ public final class SavedPlayerRespawnLoopbackTest {
         SavedDistanceOwner deep,surface;
         final ChunkPos source;
         Coordinator(ChunkPos source){this.source=source;}
-        final AtomicInteger constructionDraws=new AtomicInteger();
+        final AtomicInteger constructionDraws=new AtomicInteger(), soundDraws=new AtomicInteger();
+        final WorldgenRandom.Legacy netherRandom=new WorldgenRandom.Legacy(8866);
         final AtomicReference<Graphs> latest=new AtomicReference<>();
         void settle(){
             if(deep==null)return;
@@ -116,7 +122,9 @@ public final class SavedPlayerRespawnLoopbackTest {
             if(actor.canRespawn()){
                 owner.surface=actor.realm().equals(SURFACE)?owner.deep:new SavedDistanceOwner(prep.respawn().landing(),2,2,true);
                 route=new PlaySavedRespawn(prep.respawn(),registry,joined.previousMode(),commands(),0,2,
-                        ()->{check();return 811+owner.constructionDraws.incrementAndGet();},owner.surface);
+                        ()->{check();return 811+owner.constructionDraws.incrementAndGet();},owner.surface,()->{
+                            check();owner.soundDraws.incrementAndGet();return owner.netherRandom.nextLong();
+                        });
             }
             return new BoundedPlayTranscript.Session(new PlayMotionBinding(motion,()->AuthoritativeMovement.Rules.DEFAULT,()->true),
                     view,source,2,1,motion.snapshot(),(verified,response)->{
@@ -212,12 +220,20 @@ public final class SavedPlayerRespawnLoopbackTest {
         fixture(registry,A,B,false,Bed.OPEN_SECOND_OFFSET);
         fixture(registry,A,B,false,Bed.BLOCKED);
     }
+    static void anchorFixtures(PinnedVanillaRegistrySnapshot registry)throws Exception{
+        fixture(registry,A,B,false,Bed.ANCHOR_OPEN);
+        fixture(registry,A,B,false,Bed.ANCHOR_BLOCKED);
+    }
+    private static Result fixtureResult(Actor who){
+        return new Result(who.profile(),ConfigurationPackets.ClientInformation.defaults(),Optional.empty(),true);
+    }
     private static void fixture(PinnedVanillaRegistrySnapshot registry,Actor first,Actor other,boolean earlyCredit,Bed bed)throws Exception{
         var root=Files.createTempDirectory("calcite-saved-respawn-");
         try{
             SavedWorldStartTest.setUp(root);plantWall(root);supportSurvivalPlayers(root);
             if(first.realm().equals(SURFACE))supportLocalPeer(root);
-            if(bed!=Bed.NONE)prepareBed(root,bed==Bed.BLOCKED);
+            if(bed.anchor())prepareNetherAnchor(root,bed.missing());
+            else if(bed!=Bed.NONE)prepareBed(root,bed.missing());
             var level=LevelDatFile.readCurrent(root);
             LevelDatFile.saveCurrent(root,new LevelData(level.name(),0,new LevelData.Difficulty("hard",false,true),false,level.time(),level.spawn(),
                     level.initialized(),level.brands(),level.modded(),level.removedFeatures(),level.versionHistory(),level.player(),level.packs(),level.features()),20001);
@@ -225,7 +241,7 @@ public final class SavedPlayerRespawnLoopbackTest {
             for(var actor:List.of(first,other)){
                 var tags=new LinkedHashMap<String,NbtCodec.Tag>(Map.of("playerGameType",new NbtCodec.IntTag(0),
                         "SelectedItemSlot",new NbtCodec.IntTag(5),"PortalCooldown",new NbtCodec.IntTag(9)));
-                if(actor==first&&bed!=Bed.NONE)tags.put("respawn",savedBed(false));
+                if(actor==first&&bed!=Bed.NONE)tags.put("respawn",bed.anchor()?savedAnchor():savedBed(false));
                 saves.save(actor.profile().id(),PlayerSaveFiles.withPose(new NbtCodec.CompoundTag(tags),actor.realm(),
                         new Position(actor.origin().x(),actor.origin().y(),actor.origin().z()),new Rotation(-45,12)));
             }
@@ -242,8 +258,28 @@ public final class SavedPlayerRespawnLoopbackTest {
                 try{locked.prepareWorldRespawn(r);throw new AssertionError("unsupported stocked respawn accepted");}
                 catch(IOException refused){require(refused.getMessage().contains("discard nonempty gameplay data"),"unrelated stocked denial");}
             }
+            if(bed==Bed.ANCHOR_OPEN){
+                try(var raw=SavedWorldStart.open(root)){
+                    raw.prepareLanding(fixtureResult(first),NETHER,new BlockPos(9,64,10));
+                    try{raw.prepareWorldRespawn(fixtureResult(first));throw new AssertionError("anchor with preexisting immutable Nether reader accepted");}
+                    catch(IOException expected){require(expected.getMessage().contains("unused Nether"),"unrelated anchor lease failure");}
+                }
+            }
             run(root,registry,first,other,earlyCredit,bed);
-            checkSavedBytes(root,before);
+            if(bed==Bed.ANCHOR_OPEN){
+                var after=bytesByRelativePath(root);
+                var rel=Path.of("dimensions/minecraft/the_nether/region/r.0.0.mca");
+                require(!Arrays.equals(before.get(rel),after.get(rel)),"explicit anchor write did not mutate its sole region");
+                var untouched=new LinkedHashMap<>(before);untouched.put(rel,after.get(rel));checkSavedBytes(root,untouched);
+                var persisted=feed(root,NETHER).readLoaded(ANCHOR.chunk()).orElseThrow();
+                equal(persisted.world().block(10,64,10),anchorState(0));
+                require(persisted.block().stream().allMatch(layer->layer==null||!layer.hasLight()),"persisted exhausted anchor retained block light");
+                try(var restarted=SavedWorldStart.open(root)){
+                    var empty=restarted.prepareWorldRespawn(fixtureResult(first));
+                    require(empty.missing()&&empty.anchor().isEmpty(),"reopened exhausted anchor still admits or charges");
+                    equal(empty.landing().dimension(),SURFACE);
+                }
+            }else checkSavedBytes(root,before);
         }finally{try(var files=Files.walk(root)){for(var p:files.sorted(Comparator.reverseOrder()).toList())Files.delete(p);}}
     }
     private static void supportSurvivalPlayers(Path root)throws IOException{
@@ -276,6 +312,59 @@ public final class SavedPlayerRespawnLoopbackTest {
         return new NbtCodec.CompoundTag(Map.of("dimension",new NbtCodec.StringTag(SURFACE),"pos",new NbtCodec.IntArrayTag(new int[]{10,64,10}),
                 "yaw",new NbtCodec.FloatTag(0),"pitch",new NbtCodec.FloatTag(0),"forced",new NbtCodec.ByteTag((byte)(forced?1:0))));
     }
+    private static NbtCodec.CompoundTag savedAnchor(){
+        return new NbtCodec.CompoundTag(Map.of("dimension",new NbtCodec.StringTag(NETHER),
+                "pos",new NbtCodec.IntArrayTag(new int[]{ANCHOR.x(),ANCHOR.y(),ANCHOR.z()}),
+                "yaw",new NbtCodec.FloatTag(71),"pitch",new NbtCodec.FloatTag(3),"forced",new NbtCodec.ByteTag((byte)0)));
+    }
+    private static int anchorState(int charges){
+        return VanillaWorldRegistries.v26_4_1().blockStates().decode(new NbtCodec.CompoundTag(Map.of(
+                "id",new NbtCodec.StringTag("minecraft:respawn_anchor"),"properties",new NbtCodec.CompoundTag(Map.of(
+                "charges",new NbtCodec.StringTag(Integer.toString(charges)))))));
+    }
+    private static void prepareNetherAnchor(Path root,boolean blocked)throws Exception{
+        Path settings=root.resolve("data/minecraft/world_gen_settings.dat");
+        NbtCodec.CompoundTag raw;
+        try(var in=new java.util.zip.GZIPInputStream(Files.newInputStream(settings))){
+            raw=(NbtCodec.CompoundTag)NbtCodec.readNamed(in.readAllBytes(),NbtCodec.DEFAULT_LIMITS).tag();
+        }
+        var outer=new LinkedHashMap<>(raw.children());
+        var inner=new LinkedHashMap<>(((NbtCodec.CompoundTag)outer.get("data")).children());
+        var dimensions=new LinkedHashMap<>(((NbtCodec.CompoundTag)inner.get("dimensions")).children());
+        dimensions.put(NETHER,dimensions.get(DEEP));inner.put("dimensions",new NbtCodec.CompoundTag(dimensions));
+        outer.put("data",new NbtCodec.CompoundTag(inner));
+        Files.write(settings,NbtCodec.writeNamed(new NbtCodec.Named("",new NbtCodec.CompoundTag(outer))));
+        equal(anchorState(1),26008);equal(anchorState(0),26007);
+        var path=root.resolve("dimensions/minecraft/the_nether/region");
+        var registries=VanillaWorldRegistries.v26_4_1();
+        var br=registries.blockStates();var bi=registries.biomes();
+        var biome=new RuntimePalette(RuntimePalette.Kind.BIOMES,bi.size(),bi.decode(new NbtCodec.StringTag("minecraft:nether_wastes")));
+        var floor=new RuntimePalette(RuntimePalette.Kind.BLOCK_STATES,br.size(),1);
+        var room=new RuntimePalette(RuntimePalette.Kind.BLOCK_STATES,br.size(),0);
+        // Compel second (west) offset instead of the first (north). Enclosed variant permits none.
+        room.set(10,0,9,1);room.set(10,1,9,1);
+        if(blocked)for(int x=9;x<=11;x++)for(int z=9;z<=11;z++)for(int y=0;y<=3;y++)room.set(x,y,z,1);
+        room.set(10,0,10,anchorState(0));
+        for(int x=-3;x<=3;x++)for(int z=-3;z<=3;z++){
+            var c=new ChunkPos(x,z);
+            var section=ChunkSectionNbt.create(3).withPalette(RuntimePalette.Kind.BLOCK_STATES,br,floor);
+            var head=ChunkSectionNbt.create(4).withPalette(RuntimePalette.Kind.BIOMES,bi,biome);
+            if(c.equals(ANCHOR.chunk()))head=head.withPalette(RuntimePalette.Kind.BLOCK_STATES,br,room);
+            var doc=ChunkNbtDocument.createFull(c,0).withSection(section).withSection(head);
+            var tags=new LinkedHashMap<>(doc.tag().children());tags.put("isLightOn",new NbtCodec.ByteTag((byte)1));
+            try(var f=AnvilRegionFile.open(path,c.regionX(),c.regionZ(),false)){
+                doc.withTag(new NbtCodec.CompoundTag(tags)).writeTo(f,AnvilCompression.DEFLATE,171);
+            }
+        }
+        // Start from an actual correctly lit saved charge, not an artificial Anvil palette/image mismatch.
+        var world=SavedLightingWorld.open(feed(root,NETHER),ANCHOR.chunk()).orElseThrow();
+        world.replaceBlock(ANCHOR,anchorState(1)).orElseThrow();
+        require(world.lightValue(false,ANCHOR)>0,"electrified fixture had no light");
+        var plan=world.prepareSave();equal(plan.chunks(),List.of(ANCHOR.chunk()));
+        try(var f=AnvilRegionFile.open(path,0,0,false)){
+            plan.writeTo(Map.of(new SavedWorldWritePlan.Region(0,0),f),AnvilCompression.DEFLATE,172);
+        }
+    }
     private static void prepareBed(Path root,boolean blocked)throws IOException{
         var at=NEW_FEET.chunk();var registry=VanillaWorldRegistries.v26_4_1();var states=registry.blockStates();
         int head=BlockStateSyntax.parse(registry,"minecraft:red_bed[facing=north,part=head,occupied=false]",false).state();
@@ -297,16 +386,53 @@ public final class SavedPlayerRespawnLoopbackTest {
                     .withSection(above.withPalette(RuntimePalette.Kind.BLOCK_STATES,states,map)).writeTo(region,AnvilCompression.DEFLATE,79);
         }
     }
+    private static void equivalentTerrain(ChunkPacket live,ChunkPacket saved)throws IOException{
+        equal(live.position(),saved.position());equal(live.blockEntities(),saved.blockEntities());
+        equal(live.heightmaps().size(),saved.heightmaps().size());
+        for(int i=0;i<live.heightmaps().size();i++){
+            var a=live.heightmaps().get(i);var b=saved.heightmaps().get(i);
+            equal(a.kind(),b.kind());require(Arrays.equals(a.words(),b.words()),"drained heightmap differs");
+        }
+        // Chunk saves compact unused palette entries; live packets keep the pre-edit palette and indices.
+        var l=new PacketReader(live.sections());var r=new PacketReader(saved.sections());
+        for(int section=0;section<16;section++){
+            equal(l.u16(),r.u16());equal(l.u16(),r.u16());
+            var liveBlocks=values(l,RuntimePalette.Kind.BLOCK_STATES);var savedBlocks=values(r,RuntimePalette.Kind.BLOCK_STATES);
+            require(Arrays.equals(liveBlocks,savedBlocks),"persistent block values differ in section "+section);
+            if(section==ANCHOR.sectionY())equal(liveBlocks[NibbleLayer.index(10,0,10)],anchorState(0));
+            require(Arrays.equals(values(l,RuntimePalette.Kind.BIOMES),values(r,RuntimePalette.Kind.BIOMES)),
+                    "persistent biome values differ in section "+section);
+        }
+        l.finish();r.finish();
+    }
+    private static int[] values(PacketReader r,RuntimePalette.Kind kind)throws IOException{
+        int bits=r.u8(),count=kind.entries();var out=new int[count];
+        if(bits==0){Arrays.fill(out,r.varInt());return out;}
+        int[] palette=null;
+        if(bits<=kind.localMaxBits){
+            palette=new int[r.count(1<<bits)];for(int i=0;i<palette.length;i++)palette[i]=r.varInt();
+        }
+        int per=64/bits;var words=new long[(count+per-1)/per];
+        for(int i=0;i<words.length;i++)words[i]=r.i64();
+        var packed=new BitStorage(bits,count,words);
+        for(int i=0;i<count;i++)out[i]=palette==null?packed.get(i):palette[packed.get(i)];
+        return out;
+    }
     private static void run(Path root,PinnedVanillaRegistrySnapshot registry,Actor first,Actor other,boolean earlyCredit,Bed bed)throws Exception{
         boolean same=first.realm().equals(SURFACE);
-        var landing=bed==Bed.OPEN_SECOND_OFFSET?new Vec3(11.5,64,11.5):NEW;
-        var walked=bed==Bed.OPEN_SECOND_OFFSET?new Vec3(11.5,64,11.625):MOVED;
+        boolean anchor=bed==Bed.ANCHOR_OPEN;
+        String destination=anchor?NETHER:SURFACE;
+        var landing=anchor?new Vec3(9.5,64,10.5):bed==Bed.OPEN_SECOND_OFFSET?new Vec3(11.5,64,11.5):NEW;
+        var walked=anchor?new Vec3(9.5,64,10.625):bed==Bed.OPEN_SECOND_OFFSET?new Vec3(11.5,64,11.625):MOVED;
         var order=new ArrayList<>(ORDER);
-        if(bed==Bed.BLOCKED)order.add(1,"game_event");
+        if(bed.missing())order.add(1,"game_event");
+        if(anchor)order.add(order.size()-1,"sound");
         List<String> nativeBodies;
         String resource=switch(bed){
             case OPEN_SECOND_OFFSET -> "/saved-respawn-bed-779.hex";
             case BLOCKED -> "/saved-respawn-bed-blocked-779.hex";
+            case ANCHOR_OPEN -> "/saved-respawn-anchor-779.hex";
+            case ANCHOR_BLOCKED -> "/saved-respawn-anchor-blocked-779.hex";
             case NONE -> same?"/saved-respawn-same-779.hex":"/saved-respawn-779.hex";
         };
         try(var in=Objects.requireNonNull(SavedPlayerRespawnLoopbackTest.class.getResourceAsStream(resource))){
@@ -314,7 +440,14 @@ public final class SavedPlayerRespawnLoopbackTest {
         }
         equal(nativeBodies.size(),order.size());
         var before=feed(root,first.realm()).read(first.feet().chunk()).orElseThrow().encode();
-        var dest=feed(root,SURFACE).read(NEW_FEET.chunk()).orElseThrow().encode();
+        var rawDestination=feed(root,destination).read(NEW_FEET.chunk()).orElseThrow().encode();
+        byte[] dest;
+        if(anchor)try(var staged=SavedWorldStart.open(root)){
+            var proposed=staged.prepareWorldRespawn(fixtureResult(first));
+            equal(proposed.anchor(),Optional.of(ANCHOR));
+            dest=proposed.landing().distanceCohort().get(ANCHOR.chunk()).encode();
+            require(!Arrays.equals(dest,rawDestination),"preparation did not project exhausted anchor lighting");
+        }else dest=rawDestination;
         var state=new Coordinator(first.feet().chunk());var stop=new AtomicBoolean();
         try(var world=SavedWorldStart.open(root);var listener=new ServerSocket();var socketA=new Socket();var socketB=new Socket();
             var reader=Executors.newVirtualThreadPerTaskExecutor();var storage=Executors.newSingleThreadExecutor();var tick=Executors.newSingleThreadExecutor()){
@@ -356,13 +489,15 @@ public final class SavedPlayerRespawnLoopbackTest {
                     switch(name){
                         case "respawn" -> {
                             var m=PlayRespawnPackets.readRespawn(p);
-                            equal(m.dataToKeep(),0);equal(m.spawn().dimension(),SURFACE);equal(m.spawn().dimensionType(),0);
+                            equal(m.dataToKeep(),0);equal(m.spawn().dimension(),destination);
+                            equal(m.spawn().dimensionType(),registry.networkId("minecraft:dimension_type",destination).orElseThrow());
                             equal(m.spawn().portalCooldown(),0);equal(m.spawn().lastDeath(),Optional.of(new PlayJoinPackets.GlobalPos(first.realm(),first.feet())));
                         }
                         case "player_position" -> {
                             arrival=PlayJoinBootstrap.readPosition(p);
                             equal(pos(arrival),landing);equal(arrival.teleportId(),clientA.warp().teleportId()+1);
-                            if(bed==Bed.OPEN_SECOND_OFFSET){
+                            if(anchor){equal(arrival.yaw(),-90F);equal(arrival.pitch(),0F);}
+                            else if(bed==Bed.OPEN_SECOND_OFFSET){
                                 require(Math.abs(arrival.yaw()-135F)<.01,"bed angle did not turn toward the head");equal(arrival.pitch(),0F);
                             }else {equal(arrival.yaw(),91F);equal(arrival.pitch(),2F);}
                             equal(arrival.relativeFlags(),0);
@@ -373,11 +508,24 @@ public final class SavedPlayerRespawnLoopbackTest {
                             var content=PlayLevelInfoPackets.readContent(p);equal(content.state(),1);
                             require(content.slots().stream().allMatch(PlayLevelInfoPackets.Stack.empty()::equals),"death menu contains old inventory");
                         }
+                        case "sound" -> {
+                            var sound=(PlaySoundPackets.At)PlaySoundPackets.decode(p);
+                            equal(sound.holder(),new PlaySoundPackets.Registered(981));equal(sound.source(),PlaySoundPackets.Source.BLOCKS);
+                            equal(sound.position(),new PlaySoundPackets.Position(80,512,80));
+                        }
                         case "set_health" -> equal(PlayRespawnPackets.readHealth(p),new PlayRespawnPackets.Health(20,20,5));
                         default -> { }
                     }
                 }
                 require(arrival!=null,"fresh respawn teleport absent");
+                equal(state.soundDraws.get(),anchor?1:0);
+                if(anchor){
+                    try{world.writeAnchorCharge(301);throw new AssertionError("saved anchor written before owner drain");}
+                    catch(calcite.wire.ProtocolException frozen){require(frozen.getMessage().contains("one-shot"),"unrelated early save refusal");}
+                    try{world.prepareWorldRespawn(fixtureResult(first));throw new AssertionError("stale live anchor prepared");}
+                    catch(IOException frozen){require(frozen.getMessage().contains("unused Nether"),"unrelated stale preparation refusal");}
+                    require(Arrays.equals(feed(root,NETHER).read(ANCHOR.chunk()).orElseThrow().encode(),rawDestination),"owner admission before explicit save mutated Anvil");
+                }
                 waitFor(()->state.latest.get().surfaceMembers()==(same?2:1)&&state.latest.get().surface().loading()==31);
                 equal(state.latest.get().deepMembers(),same?2:1);
                 if(same)equal(state.latest.get(),initial);
@@ -410,12 +558,26 @@ public final class SavedPlayerRespawnLoopbackTest {
                 waitFor(()->same?state.latest.get().surfaceMembers()==1:state.latest.get().surfaceHolders()==0);
                 equal(state.latest.get().deep(),initial.deep());equal(state.latest.get().deepMembers(),1);
                 var after=a.host.closed.get().savedRealm().orElseThrow();
-                equal(after.dimension(),SURFACE);
+                equal(after.dimension(),destination);
                 require(after!=a.host.initialRealm&&after.sameAdmission(a.host.initialRealm),"old life anchor did not retire");
                 require(b.play.connected()&&b.host.closed.get()==null,"other authenticated peer was closed");
                 equal(state.constructionDraws.get(),1);
                 socketB.shutdownOutput();equal(acceptingB.get(10,TimeUnit.SECONDS).profile(),other.profile());
                 waitFor(()->state.latest.get().deepHolders()==0);
+                if(anchor){
+                    world.writeAnchorCharge(301);
+                    var reopened=feed(root,NETHER).read(ANCHOR.chunk()).orElseThrow();
+                    var live=ChunkPacket.decode(dest);
+                    // The wire distinguishes explicit zero arrays, empty bits, and absent layers.
+                    // Savings can omit empty bits, but actual present data and values stay identical.
+                    require(live.light().emptyBlockMask().length>0&&Arrays.equals(live.light().blockMask(),reopened.light().blockMask())&&
+                            live.light().block().stream().allMatch(bits->!NibbleLayer.fromBytes(bits).hasLight())&&
+                            reopened.light().block().stream().allMatch(bits->!NibbleLayer.fromBytes(bits).hasLight()),
+                            "anchor light publication or persisted zero light differs");
+                    equivalentTerrain(live,reopened);
+                    try{world.writeAnchorCharge(302);throw new AssertionError("anchor charge saved twice");}
+                    catch(calcite.wire.ProtocolException frozen){require(frozen.getMessage().contains("one-shot"),"unrelated repeated save refusal");}
+                }
                 for(var peer:peers){equal(peer.auths.get(),1);equal(peer.host.opens.get(),1);equal(peer.host.admissions.get(),1);}
             }finally{stop.set(true);coordinator.get(8,TimeUnit.SECONDS);}
         }

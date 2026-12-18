@@ -1,0 +1,374 @@
+package calcite.world;
+
+// Port of the pinned MIT Calcite worldgen/jigsaw.calx pool and template connector readers.
+// Copyright (c) 2026 Aaen Studios. See META-INF/LICENSE-CALCITE.txt.
+
+import calcite.data.JsonReader;
+import calcite.wire.NbtCodec;
+import calcite.wire.NbtCodec.*;
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Map;
+import java.util.zip.GZIPInputStream;
+import java.util.zip.ZipInputStream;
+
+/** Read-only pool and connector projection for authenticated 26.4.1 abandoned camps. */
+public final class JigsawPools {
+    private static final int BUNDLE_BYTES=64_187_408, INNER_LIMIT=32<<20, ENTRY_LIMIT=1<<20;
+    private static final String BUNDLE_SHA="ca9ff6a1b27e603d4abb3660eb00884019675471f8cfe99a4f4659d2c79ffa96";
+    private static final String INNER_SHA="806f583879ef42ce53b9f2bc27d4af5334168e1d1a6ce39112cfa5c9421aca5f";
+    private static final String SERVER="META-INF/versions/26.4.1/server-26.4.1.jar";
+    private static final String POOLS="data/minecraft/worldgen/template_pool/";
+    private static final String TEMPLATES="data/minecraft/structure/";
+    static final String EMPTY="minecraft:empty";
+
+    record Point(int x,int y,int z) {
+        Point plus(Point other) { return new Point(x+other.x,y+other.y,z+other.z); }
+        Point minus(Point other) { return new Point(x-other.x,y-other.y,z-other.z); }
+        Point rotate(int turn) {
+            return switch (turn) {
+                case 0 -> this;
+                case 1 -> new Point(-z,y,x);
+                case 2 -> new Point(-x,y,-z);
+                case 3 -> new Point(z,y,-x);
+                default -> throw new IllegalArgumentException("invalid jigsaw rotation");
+            };
+        }
+    }
+
+    enum Direction {
+        DOWN(0,-1,0), UP(0,1,0), NORTH(0,0,-1), SOUTH(0,0,1), WEST(-1,0,0), EAST(1,0,0);
+        final Point step;
+        Direction(int x,int y,int z) { step=new Point(x,y,z); }
+        Direction rotate(int rotation) {
+            var transformed=step.rotate(rotation);
+            for (Direction option:values()) if (option.step.equals(transformed)) return option;
+            throw new AssertionError();
+        }
+        boolean vertical() { return this==UP || this==DOWN; }
+        Direction opposite() { return values()[ordinal()^1]; }
+        static Direction read(String name) {
+            return switch(name) {
+                case "down" -> DOWN; case "up" -> UP; case "north" -> NORTH; case "south" -> SOUTH;
+                case "west" -> WEST; case "east" -> EAST;
+                default -> throw new IllegalArgumentException("unrecognized template connector rotation");
+            };
+        }
+    }
+
+    record Connector(Point pos,Direction front,Direction top,boolean rollable,
+                     String name,String pool,String target,int placement,int selection) {
+        Connector at(Point origin,int rotation) {
+            return new Connector(origin.plus(pos.rotate(rotation)),front.rotate(rotation),top.rotate(rotation),
+                    rollable,name,pool,target,placement,selection);
+        }
+        boolean attaches(Connector candidate) {
+            return front==candidate.front.opposite() && (rollable || top==candidate.top)
+                    && (candidate.name==null || target.equals(candidate.name));
+        }
+    }
+    enum Kind { EMPTY,SINGLE,LEGACY,FEATURE,LIST }
+    record Element(Kind kind,String location,Tag processors,boolean rigid,String liquid,List<Element> children) {
+        Element {
+            children=List.copyOf(children);
+        }
+        Element projected(boolean projection) {
+            return new Element(kind,location,processors,projection,liquid,children.stream().map(e -> e.projected(projection)).toList());
+        }
+        Tag save() {
+            var result=new HashMap<String,Tag>();
+            var projection=new StringTag(rigid?"rigid":"terrain_matching");
+            switch(kind) {
+                case SINGLE,LEGACY -> {
+                    result.put("location",new StringTag(location));
+                    result.put("processors",processors);
+                    result.put("projection",projection);
+                    if (liquid!=null) result.put("override_liquid_settings",new StringTag(liquid));
+                }
+                case FEATURE -> {
+                    result.put("feature",new StringTag(location));
+                    result.put("projection",projection);
+                }
+                case LIST -> {
+                    result.put("elements",new ListTag(10,children.stream().map(Element::save).toList()));
+                    result.put("projection",projection);
+                }
+                case EMPTY -> { }
+            }
+            String type=switch(kind) {
+                case SINGLE -> "single"; case LEGACY -> "legacy_single"; case FEATURE -> "feature";
+                case LIST -> "list"; case EMPTY -> "empty";
+            };
+            result.put("element_type",new StringTag("minecraft:"+type+"_pool_element"));
+            return new CompoundTag(result);
+        }
+    }
+
+    record Pool(String id,String fallback,List<Element> weighted) {
+        Pool { weighted=List.copyOf(weighted); }
+    }
+    private record Template(Point size,List<List<Connector>> palettes) {}
+    private final Map<String,Pool> pools;
+    private final Map<String,Template> templates;
+    private JigsawPools(Map<String,Pool> pools,Map<String,Template> templates) {
+        this.pools=Map.copyOf(pools);
+        this.templates=Map.copyOf(templates);
+    }
+
+    /** Accepts only the authenticated official bundle; no extraction to arbitrary filesystem paths. */
+    public static JigsawPools openAbandonedCamps(Path localBundle) throws IOException {
+        byte[] outer;
+        try (var input=Files.newInputStream(localBundle)) { outer=input.readNBytes(BUNDLE_BYTES+1); }
+        if (outer.length!=BUNDLE_BYTES || !BUNDLE_SHA.equals(sha(outer)))
+            throw new IOException("jigsaw assets require the pinned official 26.4.1 bundle");
+        byte[] inner=null;
+        try (var zip=new ZipInputStream(new ByteArrayInputStream(outer))) {
+            for (var entry=zip.getNextEntry();entry!=null;entry=zip.getNextEntry()) {
+                if (entry.getName().equals(SERVER)) { inner=bounded(zip,INNER_LIMIT);break; }
+            }
+        }
+        if (inner==null || !INNER_SHA.equals(sha(inner))) throw new IOException("nested jigsaw asset archive fingerprint differs");
+        var pools=new HashMap<String,Pool>();
+        var templates=new HashMap<String,Template>();
+        try (var zip=new ZipInputStream(new ByteArrayInputStream(inner))) {
+            for (var entry=zip.getNextEntry();entry!=null;entry=zip.getNextEntry()) {
+                String path=entry.getName();
+                if (path.startsWith(POOLS) && path.endsWith(".json")) {
+                    String name=path.substring(POOLS.length(),path.length()-5);
+                    if (!name.startsWith("abandoned_camp/") && !name.equals("empty")) continue;
+                    String id="minecraft:"+name;
+                    byte[] payload=bounded(zip,ENTRY_LIMIT);
+                    if (pools.putIfAbsent(id,pool(id,JsonReader.parseFrame(new String(payload,StandardCharsets.UTF_8))))!=null)
+                        throw new IOException("duplicate jigsaw pool");
+                } else if (path.startsWith(TEMPLATES+"abandoned_camp/") && path.endsWith(".nbt")) {
+                    String id="minecraft:"+path.substring(TEMPLATES.length(),path.length()-4);
+                    byte[] payload=bounded(zip,ENTRY_LIMIT);
+                    if (templates.putIfAbsent(id,readTemplate(payload))!=null) throw new IOException("duplicate jigsaw template");
+                }
+            }
+        } catch (IllegalArgumentException malformed) { throw new IOException("unsupported pinned pool or template content",malformed); }
+        if (pools.size()!=58 || templates.size()!=297 || !pools.containsKey(EMPTY))
+            throw new IOException("incomplete authenticated abandoned camp jigsaw asset projection");
+        var catalog=new JigsawPools(pools,templates);
+        for (Pool pool:pools.values()) {
+            catalog.pool(pool.fallback);
+            for (Element e:pool.weighted) catalog.verify(e);
+        }
+        for (Template template:templates.values()) for (var palette:template.palettes)
+            for (Connector connector:palette) catalog.pool(connector.pool);
+        return catalog;
+    }
+
+    private void verify(Element element) {
+        if (element.kind==Kind.SINGLE || element.kind==Kind.LEGACY) template(element.location);
+        if (element.kind==Kind.LIST) for (Element child:element.children) verify(child);
+    }
+    Pool pool(String key) {
+        Pool pool=pools.get(key);
+        if (pool==null) throw new IllegalArgumentException("unavailable verified jigsaw pool: "+key);
+        return pool;
+    }
+    private Template template(String key) {
+        Template resolved=templates.get(key);
+        if (resolved==null) throw new IllegalArgumentException("unavailable verified jigsaw template: "+key);
+        return resolved;
+    }
+
+    List<Connector> at(Element e,Point origin,int turn,WorldgenRandom random) {
+        return switch(e.kind) {
+            case EMPTY -> List.of();
+            case FEATURE -> List.of(new Connector(origin,Direction.DOWN,Direction.SOUTH,true,null,EMPTY,EMPTY,0,0));
+            case LIST -> at(e.children.getFirst(),origin,turn,random);
+            case SINGLE,LEGACY -> {
+                Template t=template(e.location);
+                if (t.palettes.isEmpty()) yield List.of();
+                int index=WorldgenRandom.legacy(WorldgenRandom.positionSeed(origin.x,origin.y,origin.z)).nextInt(t.palettes.size());
+                var connectors=shuffled(t.palettes.get(index).stream().map(c -> c.at(origin,turn)).toList(),random);
+                connectors.sort(Comparator.comparingInt(Connector::selection).reversed());
+                yield connectors;
+            }
+        };
+    }
+
+    StructureStarts.Box bounds(Element e,Point origin,int turn) {
+        return switch(e.kind) {
+            case EMPTY -> throw new IllegalArgumentException("empty element has no bounding box");
+            case FEATURE -> bounds(origin,origin);
+            case LIST -> {
+                StructureStarts.Box result=null;
+                for (Element child:e.children) {
+                    if (child.kind==Kind.EMPTY) continue;
+                    var next=bounds(child,origin,turn);
+                    result=result==null ? next : new StructureStarts.Box(Math.min(result.minX(),next.minX()),
+                            Math.min(result.minY(),next.minY()),Math.min(result.minZ(),next.minZ()),
+                            Math.max(result.maxX(),next.maxX()),Math.max(result.maxY(),next.maxY()),Math.max(result.maxZ(),next.maxZ()));
+                }
+                if (result==null) throw new IllegalArgumentException("list pool element is empty");
+                yield result;
+            }
+            case SINGLE,LEGACY -> {
+                var p=template(e.location).size;
+                yield bounds(origin,origin.plus(new Point(p.x-1,p.y-1,p.z-1).rotate(turn)));
+            }
+        };
+    }
+    static StructureStarts.Box bounds(Point a,Point b) {
+        return new StructureStarts.Box(Math.min(a.x,b.x),Math.min(a.y,b.y),Math.min(a.z,b.z),
+                Math.max(a.x,b.x),Math.max(a.y,b.y),Math.max(a.z,b.z));
+    }
+    static <T> ArrayList<T> shuffled(List<T> source,WorldgenRandom rng) {
+        var copy=new ArrayList<>(source);
+        for(int i=copy.size();i>1;i--) Collections.swap(copy,i-1,rng.nextInt(i));
+        return copy;
+    }
+
+    private static Pool pool(String id,Object object) {
+        var map=map(object);
+        String fallback=id(map.get("fallback"));
+        var candidates=new ArrayList<Element>();
+        for (Object row:list(map.get("elements"))) {
+            var entry=map(row);
+            int weight=integer(entry.get("weight"));
+            if (weight<1 || weight>150 || candidates.size()+weight>32768) throw new IllegalArgumentException("pool weight bound");
+            Element element=element(entry.get("element"));
+            for (int i=0;i<weight;i++) candidates.add(element);
+        }
+        return new Pool(id,fallback,candidates);
+    }
+    private static Element element(Object data) {
+        var map=map(data);
+        Kind kind=switch(id(map.get("element_type"))) {
+            case "minecraft:empty_pool_element" -> Kind.EMPTY;
+            case "minecraft:single_pool_element" -> Kind.SINGLE;
+            case "minecraft:legacy_single_pool_element" -> Kind.LEGACY;
+            case "minecraft:feature_pool_element" -> Kind.FEATURE;
+            case "minecraft:list_pool_element" -> Kind.LIST;
+            default -> throw new IllegalArgumentException("unrecognized pool element");
+        };
+        if (kind==Kind.EMPTY) return new Element(kind,null,End.INSTANCE,false,null,List.of());
+        boolean rigid=switch(text(map.get("projection"))) {
+            case "rigid" -> true;
+            case "terrain_matching" -> false;
+            default -> throw new IllegalArgumentException("pool projection");
+        };
+        if (map.containsKey("corner_constraint")) throw new IllegalArgumentException("corner constraints outside abandoned camp scope");
+        if (kind==Kind.FEATURE) return new Element(kind,id(map.get("feature")),End.INSTANCE,rigid,null,List.of());
+        if (kind==Kind.LIST) {
+            List<Element> children=list(map.get("elements")).stream().map(JigsawPools::element).map(child -> child.projected(rigid)).toList();
+            if (children.isEmpty()) throw new IllegalArgumentException("empty list element");
+            return new Element(kind,null,End.INSTANCE,rigid,null,children);
+        }
+        String liquid=map.containsKey("override_liquid_settings") ? text(map.get("override_liquid_settings")) : null;
+        if (liquid!=null && !liquid.equals("ignore_waterlogging") && !liquid.equals("apply_waterlogging"))
+            throw new IllegalArgumentException("invalid liquid settings");
+        Object raw=map.get("processors");
+        Tag processors;
+        if (raw instanceof String) processors=new StringTag(id(raw));
+        else if (list(map(raw).get("processors")).isEmpty()) processors=new CompoundTag(Map.of("processors",new ListTag(0,List.of())));
+        else throw new IllegalArgumentException("inline processors outside abandoned camp scope");
+        return new Element(kind,id(map.get("location")),processors,rigid,liquid,List.of());
+    }
+
+    private static Template readTemplate(byte[] raw) throws IOException {
+        byte[] payload;
+        try (var gzip=new GZIPInputStream(new ByteArrayInputStream(raw))) { payload=bounded(gzip,ENTRY_LIMIT); }
+        var template=compound(NbtCodec.readNamed(payload,new Limits(32,32768,ENTRY_LIMIT,8192)).tag());
+        Point size=point(template.get("size"));
+        if (size.x<1 || size.y<1 || size.z<1 || Math.max(size.x,Math.max(size.y,size.z))>128)
+            throw new IOException("invalid jigsaw template dimensions");
+        List<Tag> blocks=tags(template.get("blocks"));
+        List<Tag> palettes=template.containsKey("palettes") ? tags(template.get("palettes")) : List.of(template.get("palette"));
+        var result=new ArrayList<List<Connector>>();
+        for (Tag palette:palettes) {
+            var states=tags(palette);
+            var connectors=new ArrayList<Connector>();
+            for (Tag entry:blocks) {
+                var block=compound(entry);
+                int state=integer(block.get("state"));
+                if (state<0 || state>=states.size()) throw new IOException("invalid template palette index");
+                var properties=compound(states.get(state));
+                if (!new StringTag("minecraft:jigsaw").equals(properties.get("id"))) continue;
+                var dimensions=compound(properties.get("properties"));
+                String facing=string(dimensions.get("orientation"));
+                int separator=facing.indexOf('_');
+                if (separator<1) throw new IOException("invalid jigsaw orientation");
+                Direction front=Direction.read(facing.substring(0,separator)), top=Direction.read(facing.substring(separator+1));
+                var data=compound(block.get("nbt"));
+                String joint=data.containsKey("joint") ? string(data.get("joint")) : front.vertical()?"rollable":"aligned";
+                boolean rollable=switch(joint) {
+                    case "rollable" -> true; case "aligned" -> false; default -> throw new IllegalArgumentException("jigsaw joint");
+                };
+                connectors.add(new Connector(point(block.get("pos")),front,top,rollable,
+                        id(string(data.get("name"))),id(string(data.get("pool"))),id(string(data.get("target"))),
+                        defaultInt(data.get("placement_priority")),defaultInt(data.get("selection_priority"))));
+            }
+            connectors.sort(Comparator.comparingInt((Connector c) -> c.pos.y)
+                    .thenComparingInt(c -> c.pos.x).thenComparingInt(c -> c.pos.z));
+            result.add(List.copyOf(connectors));
+        }
+        return new Template(size,List.copyOf(result));
+    }
+
+    private static Map<String,Tag> compound(Tag tag) {
+        if (!(tag instanceof CompoundTag compound)) throw new IllegalArgumentException("template compound");
+        return compound.children();
+    }
+    private static List<Tag> tags(Tag tag) {
+        if (!(tag instanceof ListTag list)) throw new IllegalArgumentException("template list");
+        return list.elements();
+    }
+    private static Point point(Tag tag) {
+        var p=tags(tag);
+        if (p.size()!=3) throw new IllegalArgumentException("template position");
+        return new Point(integer(p.get(0)),integer(p.get(1)),integer(p.get(2)));
+    }
+    private static String string(Tag tag) {
+        if (!(tag instanceof StringTag text)) throw new IllegalArgumentException("template string");
+        return text.value();
+    }
+    private static int defaultInt(Tag tag) { return tag==null ? 0 : integer(tag); }
+    private static int integer(Object value) {
+        if (value instanceof Number n) return Math.toIntExact(n.longValue());
+        if (value instanceof IntTag n) return n.value();
+        throw new IllegalArgumentException("jigsaw integer");
+    }
+    private static Map<?,?> map(Object value) {
+        if (!(value instanceof Map<?,?> map)) throw new IllegalArgumentException("jigsaw object");
+        return map;
+    }
+    private static List<?> list(Object value) {
+        if (!(value instanceof List<?> list)) throw new IllegalArgumentException("jigsaw list");
+        return list;
+    }
+    private static String text(Object value) {
+        if (!(value instanceof String text)) throw new IllegalArgumentException("jigsaw text");
+        return text;
+    }
+    private static String id(Object value) {
+        String s=text(value);
+        if (!s.contains(":")) s="minecraft:"+s;
+        if (!s.matches("[a-z0-9_.-]+:[a-z0-9/._-]+")) throw new IllegalArgumentException("jigsaw asset identifier");
+        return s;
+    }
+    private static byte[] bounded(InputStream input,int limit) throws IOException {
+        byte[] result=input.readNBytes(limit+1);
+        if (result.length>limit) throw new IOException("jigsaw asset exceeds verified bound");
+        return result;
+    }
+    private static String sha(byte[] content) {
+        try { return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(content)); }
+        catch (NoSuchAlgorithmException impossible) { throw new AssertionError(impossible); }
+    }
+}

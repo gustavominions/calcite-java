@@ -1,0 +1,99 @@
+/// Actual original tree, progress and advancement stream with synthetic local data.
+module advancement_wire_fixture
+import nbt.tag.{Tag}
+import protocol.play.{ClientboundSelectAdvancementsTab,ClientboundUpdateAdvancements,ServerboundSeenAdvancements}
+import protocol.state.{State}
+import protocol.wire.{Writer,write_packet}
+import registry.registries.{Registries,builtin_registries}
+import registry.streams.{Streams}
+import server.log.{Entry}
+import world.advancements.{Advancement,Advancements,Criterion,DisplayInfo,PlayerAdvancements,SentAdvancements}
+import std.bytes.{hex}
+
+fn crit(name:str)->Criterion{
+    return Criterion{name:String(name),trigger:"minecraft:impossible",conditions_nbt:Shared(List<u8>())}
+}
+fn icon(key:str,count:i32)->Tag{
+    var fields=JavaHashMap<String,Tag>()
+    fields.insert("id",Tag.Str(String(key)))
+    fields.insert("count",Tag.Int(count))
+    return Tag.Compound(fields)
+}
+fn display(title:str,description:str,item:str,count:i32,frame:i32,hidden:bool,toast:bool,background:own String?)->DisplayInfo{
+    return DisplayInfo{title:Tag.Str(String(title)),description:Tag.Str(String(description)),icon:icon(item,count),
+        frame:frame,hidden:hidden,show_toast:toast,background:background}
+}
+fn send(sent:own SentAdvancements,label:str){
+    var w=Writer.new()
+    write_packet(ClientboundUpdateAdvancements{update:sent},State.Play,mut w)
+    if let e=w.problem(){panic(e)}
+    println("a {label} {hex(w.into_bytes())}")
+}
+fn seen(a:Advancements,p:mut PlayerAdvancements,label:str, tab:String?){
+    var extra=Writer.new()
+    if let name=tab {extra.string(name.copy(),32767)}
+    let request=ServerboundSeenAdvancements{action:if tab==none {1} else {0},rest:extra.into_bytes()}
+    var w=Writer.new()
+    write_packet(request.copy(),State.Play,mut w)
+    if let e=w.problem(){panic(e)}
+    println("s {label} {hex(w.into_bytes())}")
+    // Detached exact state selection from Network.seen_advancements.
+    let opened=request.tab()! else return
+    let id=opened.to_string()
+    let i=a.find(id.copy()) else return
+    let adv=a.all[i].copy()
+    let chosen:String?=if adv.parent==none and adv.display!=none {some(id)} else {none}
+    if chosen==p.last_tab{return}
+    p.last_tab=chosen.copy()
+    var out=Writer.new()
+    write_packet(ClientboundSelectAdvancementsTab{tab:chosen},State.Play,mut out)
+    if let e=out.problem(){panic(e)}
+    println("t {label} {hex(out.into_bytes())}")
+}
+pub fn main(){
+    let r=Registries{synced:[],builtin:builtin_registries()}
+    let stream=Streams.new()
+    let root="test:root"
+    let branch="test:branch"
+    let hidden="test:hidden"
+    let technical="test:technical"
+    let other="test:moon"
+    var logs=List<Entry>()
+    let a=Advancements.made([
+      Advancement{id:String(root),display:some(display("Root","Start here","minecraft:stone",2,0,false,false,
+          some(String("minecraft:gui/advancements/backgrounds/stone")))),criteria:[crit("root")],requirements:[["root"]]},
+      Advancement{id:String(branch),parent:some(String(root)),display:some(display("Challenge","Choose α or β","minecraft:diamond",1,
+          1,false,true,none)),criteria:[crit("alpha"),crit("beta"),crit("gamma")],
+          requirements:[["alpha","beta"],["gamma"]],telemetry:true},
+      Advancement{id:String(hidden),parent:some(String(branch)),display:some(display("Hidden","Optional goal","minecraft:paper",1,
+          2,true,true,none)),criteria:[crit("listen")],requirements:[["listen"]]},
+      Advancement{id:String(technical),criteria:[crit("meta")],requirements:[["meta"]]},
+      Advancement{id:String(other),display:some(display("Moon","Second tab","minecraft:map",1,0,false,true,none)),
+          criteria:[crit("look")],requirements:[["look"]]}
+    ],mut logs)
+    var empty=PlayerAdvancements.fresh(a)
+    assert(empty.flush(a,true,stream,r)==none)
+    var p=PlayerAdvancements.fresh(a)
+    assert(p.award(a,1,"alpha",-1234).granted)
+    assert(p.award(a,1,"gamma",1700000000000i64).finished)
+    send(p.flush(a,true,stream,r)!,"initial")
+    assert(p.flush(a,true,stream,r)==none)
+    assert(p.award(a,1,"beta",1700000000500i64).granted)
+    send(p.flush(a,false,stream,r)!,"progress")
+    assert(p.revoke(a,1,"gamma"))
+    send(p.flush(a,true,stream,r)!,"remove")
+    assert(p.award(a,1,"gamma",0).finished)
+    assert(p.award(a,2,"listen",1).finished)
+    send(p.flush(a,false,stream,r)!,"restore_hidden")
+    // Explicit first reset with a non-present technical advancement; also exercise a no-display add.
+    send(SentAdvancements.of(a,true,[3],[],[],false,stream,r),"unshown_reset")
+    send(SentAdvancements.of(a,true,[],[],[],false,stream,r),"empty_reset")
+    seen(a,mut p,"open_root",some(String(root)))
+    seen(a,mut p,"same_root",some(String(root)))
+    seen(a,mut p,"unknown",some(String("test:no_such_tab")))
+    seen(a,mut p,"close",none)
+    seen(a,mut p,"child",some(String(branch)))
+    seen(a,mut p,"technical",some(String(technical)))
+    seen(a,mut p,"other",some(String(other)))
+    seen(a,mut p,"technical_clear",some(String(technical)))
+}

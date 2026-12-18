@@ -78,7 +78,7 @@ public final class BoundedPlayTranscript {
         private final PlayOrbTracking orb;
         private SavedDistanceOwner.Member distance;
         private final PlaySavedRespawn respawn;
-        private boolean didRespawn,sameRealmRespawnPending;
+        private boolean didRespawn,sameRealmRespawnPending,anchorLive;
         private PlaySavedRealmTransfer.Anchor realm;
         private int awaitingRealmAck=-1;
         private long realmAckBegan=Long.MIN_VALUE;
@@ -166,7 +166,10 @@ public final class BoundedPlayTranscript {
         }
         @Override public void close(){
             try{if(orb!=null)orb.close();saved.close();}
-            finally{if(distance!=null)distance.close();}
+            finally{
+                try{if(distance!=null)distance.close();}
+                finally{if(anchorLive){respawn.target().drainAnchor();anchorLive=false;}}
+            }
         }
     }
 
@@ -440,6 +443,9 @@ public final class BoundedPlayTranscript {
         var request=s.respawn;var landing=request.target().landing();var warp=s.motion.nextTeleportId();
         var packets=request.packets(e.authenticated,s.realm,before,warp);
         boolean same=s.realm.dimension().equals(landing.dimension());
+        boolean anchor=request.target().anchor().isPresent();
+        if(anchor&&(same||s.distance==null||request.targetDistance().members()!=0))
+            throw new ProtocolException("anchor respawn requires an exclusive cross-world saved owner");
         if(same&&s.distance==null)throw new ProtocolException("same-realm saved respawn requires the existing checked distance graph");
         var next=s.realm.arrive(landing.dimension());var nextView=landing.view(request.viewRadius());
         var arrived=s.distance==null?null:same?
@@ -450,15 +456,18 @@ public final class BoundedPlayTranscript {
             // Original PlayerList consumes a construction ID for the new entity but publishes its former ID.
             int drawn=request.reserveConstructionEntity().getAsInt();
             if(drawn<0||drawn==s.realm.entity())throw new IllegalStateException("invalid reserved respawn construction ID");
-            var placed=s.motion.respawn(landing.collision(),landing.position(),request.target().facing());
+            var collision=landing.collision();
+            if(anchor){request.target().commitAnchor(e.authenticated);s.anchorLive=true;}
+            var placed=s.motion.respawn(collision,landing.position(),request.target().facing());
             if(placed.id()!=warp)throw new IllegalStateException("saved respawn teleport ID changed");
             e.latest=s.motion.snapshot();
             s.reenter(nextView,e.latest,arrived,same);
             if(arrived!=null){s.distance.close();s.distance=arrived;s.distance.enter(e.latest);}
             s.realm=next;s.didRespawn=true;s.sameRealmRespawnPending=same;s.awaitingRealmAck=warp;s.realmAckBegan=Long.MIN_VALUE;
             for(var p:packets)outputs.add(p);
+            if(anchor)outputs.add(request.depleteSound().orElseThrow());
             outputs.add(calcite.wire.PlayRespawnPackets.writeHealth(new calcite.wire.PlayRespawnPackets.Health(20,20,5)));
-        }catch(RuntimeException failed){
+        }catch(IOException|RuntimeException failed){
             if(arrived!=null&&s.distance!=arrived)arrived.close();
             throw failed;
         }
