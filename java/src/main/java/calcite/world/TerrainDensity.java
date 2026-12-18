@@ -3,6 +3,7 @@ package calcite.world;
 /** The built-in fresh-world density and preliminary surface fields, before aquifers and material selection. */
 public final class TerrainDensity {
     private static final int FINAL=6, SURFACE=7;
+    static final int BARRIER=8, FLOODEDNESS=9, SPREAD=10, LAVA=11, EXCLUSION=12, AQUIFER_SURFACE=13;
     private final ClimateRouter graph;
 
     public TerrainDensity(String settings,long seed) { graph=new ClimateRouter(settings,seed,true); }
@@ -30,10 +31,29 @@ public final class TerrainDensity {
         return volume(context,volume,SURFACE);
     }
 
+    float aquiferPoint(ClimateRouter.Context context,int field,int x,int y,int z) {
+        return graph.terrainValue(context,field,x,y,z,false);
+    }
+
+    // Internal queries may look at neighboring quarts outside the world border.
+    float aquiferVolumePoint(ClimateRouter.Context context,int field,int x,int z) {
+        return graph.terrainValue(context,field,x,0,z,true);
+    }
+
     private float[] volume(ClimateRouter.Context context,TerrainNoise.Volume v,int field) {
         requireAxis(v.x(),v.width(),v.stepX());
         requireAxis(v.y(),v.height(),v.stepY());
         requireAxis(v.z(),v.depth(),v.stepZ());
+        return volumeUnchecked(context,v,field);
+    }
+
+    float[] densityForBaseTerrain(ClimateRouter.Context context,TerrainNoise.Volume v) {
+        // Native generation accepts some whole packed-int coordinates beyond the public sampling border.
+        // The caller has already checked the bounded aquifer grid, and Volume caps the sample count.
+        return volumeUnchecked(context,v,FINAL);
+    }
+
+    private float[] volumeUnchecked(ClimateRouter.Context context,TerrainNoise.Volume v,int field) {
         float[] out=new float[v.size()];
         int at=0;
         for(int x=0;x<v.width();x++) for(int z=0;z<v.depth();z++) for(int y=0;y<v.height();y++)

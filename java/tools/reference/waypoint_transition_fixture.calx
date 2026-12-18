@@ -1,0 +1,65 @@
+/// Native ordered UUID locator-bar track/update/untrack witness.
+module waypoint_transition_fixture
+
+import protocol.play.{ClientboundWaypoint}
+import protocol.state.{State}
+import protocol.wire.{Writer,write_packet}
+import server.waypoints.{Beacon,Told,Waypoints}
+
+fn emit_all(records: List<Told>) {
+    let digits:[rune;16]=['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f']
+    for p in records {
+        if p.receiver!=1 { panic("unexpected foreign recipient") }
+        var w=Writer.new()
+        write_packet(ClientboundWaypoint {operation:p.operation,body:p.body.copy()},State.Play,mut w)
+        if let problem=w.problem() { panic(problem) }
+        var line=String()
+        for b in w.into_bytes() { line.push(digits[usize(b/16)]);line.push(digits[usize(b&15)]) }
+        println(line)
+    }
+}
+
+fn source(id:i32,x:f64,y:f64,z:f64,style:String,color:i32?)->Beacon {
+    return Beacon {id:id,uuid:(1,i64(id)),x:x,y:y,z:z,center_x:0,center_z:0,
+        view:2,spectator:false,first_tick:false,transmit:1024.0,receive:0.0,style:style.copy(),color:color}
+}
+
+pub fn main() {
+    let receiver=Beacon {id:1,uuid:(1,1),x:0.0,y:64.0,z:0.0,center_x:0,center_z:0,
+        view:2,spectator:false,first_tick:false,transmit:0.0,receive:1024.0,
+        style:"minecraft:default",color:none}
+    var block=source(17,-0.25,64.25,3.5,"minecraft:default",none)
+    var chunk=source(18,100.5,70.0,-65.25,"fixture:signal",some(0x00ffaa))
+    var far=source(19,500.0,64.0,0.0,"minecraft:default",some(0))
+    var waypoints=Waypoints()
+    var out=List<Told>()
+    for id in [17,18,19] {
+        waypoints.track(id,[receiver.copy(),block.copy(),chunk.copy(),far.copy()],true,mut out)
+    }
+    if not out.is_empty() { panic("new source without receiver") }
+
+    waypoints.add_player(1,[receiver.copy(),block.copy(),chunk.copy(),far.copy()],true,mut out)
+    if out.len()!=3 { panic("expected 3 ordered initial tracking links") }
+    emit_all(out.copy())
+    out.clear()
+
+    block.x=-2.5
+    chunk.x=117.5
+    far.x=-500.0
+    for id in [17,18,19] {
+        waypoints.update_waypoint(id,[receiver.copy(),block.copy(),chunk.copy(),far.copy()],true,mut out)
+    }
+    if out.len()!=3 { panic("expected 3 ordered tracking updates") }
+    emit_all(out.copy())
+    out.clear()
+
+    block.x=-3.5
+    waypoints.update_waypoint(17,[receiver.copy(),block.copy(),chunk.copy(),far.copy()],true,mut out)
+    if out.len()!=1 { panic("expected one single-block update") }
+    emit_all(out.copy())
+    out.clear()
+
+    waypoints.remove_player(1,mut out)
+    if out.len()!=3 { panic("expected 3 ordered old-view removals") }
+    emit_all(out)
+}

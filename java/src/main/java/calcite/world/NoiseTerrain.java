@@ -2,24 +2,30 @@ package calcite.world;
 
 import calcite.wire.NbtCodec.StringTag;
 
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Objects;
 
-/** Fresh pre-surface blocks for pinned built-in settings with the global (disabled) aquifer. */
+/** Fresh pre-surface blocks and aquifer marks for pinned built-in settings. */
 public final class NoiseTerrain {
     private enum Setting {
         NETHER("nether",0,128,32,"lava"), END("end",0,128,0,"air"),
-        CAVES("caves",-64,192,32,"water"), FLOATING_ISLANDS("floating_islands",0,256,-64,"water");
+        CAVES("caves",-64,192,32,"water"), FLOATING_ISLANDS("floating_islands",0,256,-64,"water"),
+        OVERWORLD("overworld",-64,384,63,"water",true), AMPLIFIED("amplified",-64,384,63,"water",true),
+        LARGE_BIOMES("large_biomes",-64,384,63,"water",true);
 
         final String id, fluid;
         final int minY, height, sea;
-        Setting(String id,int minY,int height,int sea,String fluid) {
-            this.id=id; this.minY=minY; this.height=height; this.sea=sea; this.fluid=fluid;
+        final boolean localAquifer;
+        Setting(String id,int minY,int height,int sea,String fluid) { this(id,minY,height,sea,fluid,false); }
+        Setting(String id,int minY,int height,int sea,String fluid,boolean localAquifer) {
+            this.id=id; this.minY=minY; this.height=height; this.sea=sea; this.fluid=fluid; this.localAquifer=localAquifer;
         }
 
         static Setting from(String name) {
             for (var s:values()) if (name.equals(s.id)||name.equals("minecraft:"+s.id)) return s;
-            throw new IllegalArgumentException("base terrain requires a pinned setting with no local aquifers");
+            throw new IllegalArgumentException("base terrain requires a pinned noise setting");
         }
     }
 
@@ -36,14 +42,18 @@ public final class NoiseTerrain {
     public static final class Chunk {
         private final Level level;
         private final int[] states, oceanFloor, worldSurface;
-        private Chunk(Level level,int[] states,int[] oceanFloor,int[] worldSurface) {
+        private final List<List<Integer>> marks;
+        private Chunk(Level level,int[] states,int[] oceanFloor,int[] worldSurface,List<List<Integer>> marks) {
             this.level=level; this.states=states; this.oceanFloor=oceanFloor; this.worldSurface=worldSurface;
+            this.marks=marks;
         }
 
         public Level level() { return level; }
         public int state(int x,int y,int z) { return states[(Objects.checkIndex(y-level.minY,level.height)<<8)|horizontal(x,z)]; }
         public int worldSurface(int x,int z) { return worldSurface[horizontal(x,z)]; }
         public int oceanFloor(int x,int z) { return oceanFloor[horizontal(x,z)]; }
+        /** Section-local fluid offsets in X, then Z, then descending block Y order. */
+        public List<Integer> fluidUpdates(int sectionY) { return marks.get(sectionY-(level.minY>>4)); }
         public PackedPalette section(int sectionY) {
             int at=Objects.checkIndex(sectionY-(level.minY>>4),level.height>>4)*4096;
             return PackedPalette.blocks(Arrays.copyOfRange(states,at,at+4096));
@@ -69,36 +79,51 @@ public final class NoiseTerrain {
     private static final int AIR=stateId("air"), STONE=stateId("stone"), LAVA=stateId("lava");
     private final Setting settings;
     private final TerrainDensity density;
+    private final long seed;
     private final int fluid;
 
     public NoiseTerrain(String noiseSettings,long seed) {
         settings=Setting.from(noiseSettings);
+        this.seed=seed;
         density=new TerrainDensity(settings.id,seed);
         fluid=stateId(settings.fluid);
     }
 
     public Chunk chunk(int chunkX,int chunkZ,Level level) {
-        int bx=Math.multiplyExact(chunkX,16), bz=Math.multiplyExact(chunkZ,16);
+        int bx=chunkX<<4, bz=chunkZ<<4;
         int[] blocks=new int[level.height*256];
         if (AIR!=0) Arrays.fill(blocks,AIR);
         int[] floor=new int[256], surface=new int[256];
         Arrays.fill(floor,level.minY); Arrays.fill(surface,level.minY);
         int low=Math.max(level.minY,settings.minY);
         int high=Math.min(level.topExclusive(),settings.minY+settings.height);
+        List<List<Integer>> marks=new ArrayList<>();
+        for(int i=0;i<level.height>>4;i++) marks.add(new ArrayList<>());
         if (high>low) {
-            float[] sample=density.densityVolume(density.context(),new TerrainNoise.Volume(16,high-low,16,bx,low,bz,1,1,1));
-            int ai=0;
+            TerrainAquifer aquatic=settings.localAquifer?aquifer(bx,low,bz,bx+15,high-1,bz+15):null;
+            final int segmentHeight=192; // keep the public volume bound; split only at full interpolation cells
+            int h=high-low, parts=(h+segmentHeight-1)/segmentHeight;
+            var context=density.context();
+            float[][] samples=new float[parts][];
+            for(int part=0;part<parts;part++) {
+                int start=part*segmentHeight, size=Math.min(segmentHeight,h-start);
+                samples[part]=density.densityForBaseTerrain(context,new TerrainNoise.Volume(16,size,16,bx,low+start,bz,1,1,1));
+            }
             for(int x=0;x<16;x++) for(int z=0;z<16;z++) {
                 int c=horizontal(x,z);
-                for(int y=low;y<high;y++) {
-                    int id=material(y,sample[ai++]);
+                for(int y=high-1;y>=low;y--) {
+                    int part=(y-low)/segmentHeight, local=(y-low)%segmentHeight;
+                    float d=samples[part][(x*16+z)*Math.min(segmentHeight,h-part*segmentHeight)+local];
+                    int id=aquatic==null?material(y,d):aquatic.substance(bx+x,y,bz+z,d);
                     blocks[((y-level.minY)<<8)|c]=id;
-                    if(id!=AIR) surface[c]=y+1;
-                    if(id==STONE) floor[c]=y+1;
+                    if(id!=AIR) surface[c]=Math.max(surface[c],y+1);
+                    if(id==STONE) floor[c]=Math.max(floor[c],y+1);
+                    if(aquatic!=null&&aquatic.marksFluid())
+                        marks.get((y-level.minY)>>4).add(x|((y&15)<<4)|(z<<8));
                 }
             }
         }
-        return new Chunk(level,blocks,floor,surface);
+        return new Chunk(level,blocks,floor,surface,marks.stream().map(List::copyOf).toList());
     }
 
     public Column column(int blockX,int blockZ,Level level) {
@@ -107,15 +132,20 @@ public final class NoiseTerrain {
         int floor=low, surface=low;
         int[] blocks=new int[Math.max(0,high-low)];
         if (high>low) {
-            float[] samples=density.densityVolume(density.context(),new TerrainNoise.Volume(1,high-low,1,blockX,low,blockZ,1,1,1));
+            TerrainAquifer aquatic=settings.localAquifer?aquifer(blockX,low,blockZ,blockX,high-1,blockZ):null;
+            float[] samples=density.densityForBaseTerrain(density.context(),new TerrainNoise.Volume(1,high-low,1,blockX,low,blockZ,1,1,1));
             for(int y=low;y<high;y++) {
-                int id=material(y,samples[y-low]);
+                int id=aquatic==null?material(y,samples[y-low]):aquatic.substance(blockX,y,blockZ,samples[y-low]);
                 blocks[y-low]=id;
                 if(id!=AIR) surface=y+1;
                 if(id==STONE) floor=y+1;
             }
         }
         return new Column(low,blocks,floor,surface);
+    }
+
+    private TerrainAquifer aquifer(int minX,int minY,int minZ,int maxX,int maxY,int maxZ) {
+        return new TerrainAquifer(density,seed,settings.sea,AIR,fluid,LAVA,STONE,minX,minY,minZ,maxX,maxY,maxZ);
     }
 
     private int material(int y,float d) {

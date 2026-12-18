@@ -70,13 +70,21 @@ If you already have the exact unmodified bundle, it may be placed in the
 detached reference checkout at `oracle/jars/server-26.4.1.jar`. The inventory
 checks the pinned SHA-256 before passing the local path to the native adapter.
 Do not use an unpacked inner JAR or distribute the game bundle with the port.
-On Linux, both slices match 3,281 cases with the read-only bundle present.
-That includes 379 lexical symlink allowlist results, 270 ordered chunk-level
-propagation results, 104 block-state registry, command and palette SNBT results,
-21 spawn terrain cases, and 128 world metadata read/write cases. The 381
-Windows-only cases remain platform-excluded, not passed; 82,314 others
-remain unimplemented. Without the local bundle the native axis reports
-13 chunk-native errors.
+The native adapter's local data path does not opt the Java adapter into using
+the game bundle. Pass the two optional inputs explicitly to expand Java replay:
+
+```sh
+python3 tools/parity_inventory.py --upstream /tmp/calcite-oracle \
+  --native-adapter /tmp/calcite-native-rig --native-receipt /tmp/calcite-native-rig.json \
+  --registry-snapshot "$LOCAL_REGISTRY_EXPORT" --vanilla-bundle "$LOCAL_VANILLA_BUNDLE" \
+  --gate native-full --report target/parity-inventory-assets.json
+```
+
+The [registry export](JAVA-REGISTRIES-ORACLE.md) and
+[game bundle](JAVA-ENVIRONMENT-ORACLE.md) may be supplied independently. With
+an input omitted, its probe is unadvertised and its cases are still in the
+denominator. The [parity status matrix](JAVA-PARITY-STATUS.md) lists outcomes
+for each option. Windows-only cases remain unverified on Linux.
 
 The build checks the exact source revision, tracked cleanliness, and the
 compiler's version; the receipt binds the released adapter target to a

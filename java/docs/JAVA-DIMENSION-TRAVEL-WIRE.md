@@ -24,9 +24,11 @@ and the effective default spawn) may name another dimension.
 
 The owner supplies the movement, chunk/view reset, authoritative state and
 transport ordering. This bounded path excludes relative teleports,
-death/credits, open menus, dimension hooks, waypoints/boss bars, visible
+death/credits, open menus, dimension hooks, boss bars, visible
 entities pairing on entry, and command-provider timing. It doesn't
-substitute blank data for those paths. The PlayMobEffectPackets
+substitute blank data for those paths. An optional [locator-bar packet
+boundary](JAVA-WAYPOINT-WIRE.md) accepts already selected links without
+creating any tracking state. The PlayMobEffectPackets
 codec independently handles effect updates/removals with raw flags and
 duration fields; a real world supplies valid effect registry IDs.
 

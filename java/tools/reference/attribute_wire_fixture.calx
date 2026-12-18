@@ -1,0 +1,75 @@
+module attribute_wire_fixture
+
+import plugin.abi_v1.{REGISTRY_ATTRIBUTE}
+import plugin.net_hooks.{ConnHooks,NetHooks}
+import protocol.play.{ClientboundUpdateAttributes,SentAttribute,SentModifier}
+import protocol.state.{State}
+import protocol.wire.{Writer,write_packet}
+import resources.identifier.{Identifier}
+import server.client_ids.{client_packet}
+import world.attributes.{Attributes,Modifier,Snapshot,attribute_id,ADD_VALUE,ADD_MULTIPLIED_BASE,ADD_MULTIPLIED_TOTAL}
+
+fn wire(entity:i32, snapshots:List<Snapshot>)->List<u8> {
+    var sent=List<SentAttribute>()
+    for s in snapshots {
+        var modifiers=List<SentModifier>()
+        for m in s.modifiers { modifiers.push(SentModifier {id:m.id.copy(),amount:m.amount,operation:m.operation}) }
+        sent.push(SentAttribute {attribute:i32.wrap(s.attribute),base:s.base,modifiers:modifiers})
+    }
+    var w=Writer.new()
+    write_packet(ClientboundUpdateAttributes {entity_id:entity,attributes:sent},State.Play,mut w)
+    if let problem=w.problem(){panic(problem)}
+    return w.into_bytes()
+}
+fn emit(bytes:List<u8>) {
+    let digits:[rune;16]=['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f']
+    var line=String()
+    for b in bytes {line.push(digits[usize(b/16)]);line.push(digits[usize(b&15)])}
+    println(line)
+}
+fn mod_if(id:str,amount:f64,op:i32)->Modifier {
+    return Modifier {id:Identifier.parse(String(id))!,amount:amount,operation:op}
+}
+fn swap(a:u32,b:u32)->List<u8> {
+    var bytes=List<u8>()
+    for v in [a,b,b,a] {
+        for shift in [0u32,8,16,24] { bytes.push(u8.wrap(v>>shift)) }
+    }
+    return bytes
+}
+
+pub fn main() {
+    var a=Attributes()
+    let speed=attribute_id("movement_speed")!
+    let health=attribute_id("max_health")!
+    let gravity=attribute_id("gravity")!
+    a.set_base(speed,0.125)
+    a.set_base(attribute_id("waypoint_transmit_range")!,332.0) // not a synced attribute
+    a.set_base(health,28.0)
+    a.add_permanent(speed,mod_if("fixture:boots",-0.125,ADD_MULTIPLIED_TOTAL))
+    a.update(speed,mod_if("minecraft:sprint",0.03125,ADD_VALUE))
+    a.update(speed,mod_if("fixture:boots",-0.25,ADD_MULTIPLIED_TOTAL))
+    a.add_permanent(speed,mod_if("fixture:tide",0.0625,ADD_MULTIPLIED_BASE))
+    a.add_permanent(health,mod_if("fixture:charm",4.0,ADD_VALUE))
+    a.set_base(gravity,-0.0)
+    emit(wire(217,a.syncable()))
+    _=a.take_synced()
+
+    a.set_base(health,24.0)
+    _=a.remove_modifier(speed,Identifier.parse("minecraft:sprint")!)
+    a.replace(speed,mod_if("fixture:boots",-0.125,ADD_MULTIPLIED_TOTAL))
+    emit(wire(217,a.take_synced()))
+    _=a.remove_modifier(speed,Identifier.parse("fixture:tide")!)
+    _=a.remove_modifier(speed,Identifier.parse("fixture:boots")!)
+    emit(wire(217,a.take_synced()))
+    emit(wire(300,[]))
+
+    let base=wire(5,[Snapshot {attribute:5,base:12.5,modifiers:[mod_if("fixture:bonus",-0.125,ADD_MULTIPLIED_TOTAL)]},
+        Snapshot {attribute:9,base:3.0,modifiers:[]}])
+    emit(base.copy())
+    for target in [9u32,200u32] {
+        var c=ConnHooks()
+        if c.remap.set(REGISTRY_ATTRIBUTE,swap(5,target))!=0 { panic("invalid fixture remap") }
+        emit(client_packet(c,NetHooks(),State.Play,base.copy(),none,none)!)
+    }
+}

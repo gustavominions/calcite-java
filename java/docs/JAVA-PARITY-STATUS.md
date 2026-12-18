@@ -11,12 +11,12 @@ inputs are supplied explicitly and never shipped in the JAR.
 
 | Inputs | Original Calcite | Published Vanilla |
 | --- | ---: | ---: |
-| No local assets | 4,065 / 85,976 (4.73%) | 4,061 / 85,976 |
-| [Registry export](JAVA-REGISTRIES-ORACLE.md) only | 4,232 / 85,976 (4.92%) | 4,228 / 85,976 |
-| [Official bundle](JAVA-ENVIRONMENT-ORACLE.md) only | 4,157 / 85,976 (4.84%) | 4,153 / 85,976 |
-| Both | 4,324 / 85,976 (5.03%) | 4,320 / 85,976 |
+| No local assets | 4,250 / 85,976 (4.94%) | 4,246 / 85,976 |
+| [Registry export](JAVA-REGISTRIES-ORACLE.md) only | 4,417 / 85,976 (5.14%) | 4,413 / 85,976 |
+| [Official bundle](JAVA-ENVIRONMENT-ORACLE.md) only | 4,342 / 85,976 (5.05%) | 4,338 / 85,976 |
+| Both | 4,509 / 85,976 (5.24%) | 4,505 / 85,976 |
 
-With both local inputs, 81,271 cases are unimplemented and 381 Windows
+With both local inputs, 81,086 cases are unimplemented and 381 Windows
 cases are unverified on Linux. There are four documented deep SNBT differences
 in the published Vanilla comparison, while the same cases match original
 Calcite. The count includes 265 published legacy inputs that all return no chunk;
@@ -32,9 +32,9 @@ unimplemented does not count as a match, even if the implemented slice passes.
 
 | Release gate | Status |
 | --- | --- |
-| Authenticated client can join, remain in Play and disconnect cleanly | Initial encrypted transcripts and bounded Play handoff are verified in isolation. A loopback test covers the first persisted chunk, movement into a new chunk, view changes and owner-side cleanup. A separate loopback test persists and reconnects one player while another stays active. An encrypted fixture also admits a saved player in the correct Anvil-backed realm. Both generated vanilla registry variants install in the official loader, which also decodes the 22 initial Play packets against the actual registry IDs. A separate encrypted, same-connection fixture changes saved realms and waits for the correct target teleport acknowledgment before streaming. The default server does not admit players. |
-| Server streams its world, tracks normal play and persists/reopens equivalent state | Independent Anvil reads, recorded chunk batches, movements and digging pass. Two separate Java processes also reproduce saved pose, block and light under the explicit loopback fixture. General live-world sessions and complete simulation/persistence are unverified. |
-| World generation, dimensions, light and saves agree across a pinned seed/edit/restart corpus | All 210 published biome and climate cases match both references; all 35 original block-light and skylight fixtures pass both references. Controlled Play tests break and place ordinary blocks, then reopen an Anvil fixture including neighboring light and an explicit save plan; this is not a live-world save test. Detached final density and preliminary surface for seven built-in generators match both references across 142,590 sampled values; see [terrain density coverage](JAVA-TERRAIN-DENSITY.md). Detached base terrain also matches 21 cases for Nether, End, Caves and Floating Islands; see [base terrain coverage](JAVA-BASE-TERRAIN.md). Full procedural generation, live scheduling and complete saves are unverified. |
+| Authenticated client can join, remain in Play and disconnect cleanly | Initial encrypted transcripts and bounded Play handoff are verified in isolation. A loopback test covers the first persisted chunk, movement into a new chunk, view changes and owner-side cleanup. A separate loopback test persists and reconnects one player while another stays active. An encrypted fixture also admits a saved player in the correct Anvil-backed realm. Both generated vanilla registry variants install in the official loader, which also decodes the 22 initial Play packets against the actual registry IDs. A separate encrypted, same-connection fixture changes saved realms and waits for the correct target teleport acknowledgment before streaming. Two fixture peers can also change saved realms simultaneously with independent acknowledgements. The default server does not admit players. |
+| Server streams its world, tracks normal play and persists/reopens equivalent state | Independent Anvil reads, recorded chunk batches, movements and digging pass. Two separate Java processes also reproduce saved pose, block and light under the explicit loopback fixture. All 102 [detached chunk distance cases](JAVA-DISTANCE-ORACLE.md) match original and Vanilla, including player-ticket dispatch and pending unloads. General live-world sessions and complete simulation/persistence are unverified. |
+| World generation, dimensions, light and saves agree across a pinned seed/edit/restart corpus | All 210 published biome and climate cases match both references; all 35 original block-light and skylight fixtures pass both references. Controlled Play tests break and place ordinary blocks, then reopen an Anvil fixture including neighboring light and an explicit save plan; this is not a live-world save test. Detached final density and preliminary surface for seven built-in generators match both references across 142,590 sampled values; see [terrain density coverage](JAVA-TERRAIN-DENSITY.md). All 83 [pre-surface terrain cases](JAVA-NOISE-TERRAIN.md) match all seven built-in settings, including local aquifers, edge rejection and fluid updates. Full procedural generation, live scheduling and complete saves are unverified. |
 | Supported Calcite plugins run with equivalent state and callbacks on the real server | Selected ABI paths have exact fixtures. Direct native/Wasm parity and live server dispatch are unverified. |
 | Full recorded oracle gate passes on required platforms | Incomplete; see the denominator above. This gate alone would not certify a live server. |
 | Equivalent functional builds meet or exceed original throughput and tail latency | Deferred until the functional gates pass. |

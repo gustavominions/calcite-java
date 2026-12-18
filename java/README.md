@@ -34,16 +34,18 @@ status and ping only; it does not enable playable login.
 - The [controlled Play save test](docs/JAVA-PLAY-DIG-SAVE.md) edits and reopens an actual fixture chunk. [Ordinary placement](docs/JAVA-PLAY-PLACE-SAVE.md) is verified over the same opt-in Play path. The JDK-only build passes, including a packaged-JAR TCP smoke test for
   status, exact pong, refused login and 80-tick shutdown.
 - The test suite includes 841 exact binary64 movement-fixture comparisons.
-- The independent oracle scorer matched 4,065 of 85,976 cases against the
-  compiled original Calcite, including 210 biome and climate cases and 265 legacy chunk-NBT absence cases. Separate corrected chunk fixtures match both references on actual data and errors.
-  4,061 also match the published Vanilla hashes; four deep SNBT outcomes
-  differ in the references (see [NBT inspection](docs/JAVA-NBT-INSPECTION.md)). On Linux, 381 Windows-only
-  fixtures are excluded rather than passed. Using the optional [locally generated registry export](docs/JAVA-REGISTRIES-ORACLE.md), 167 more cases match both references: 4,232 match original Calcite and 4,228 match published Vanilla hashes. The generated export is not included. Both [full replay gates](docs/JAVA-ORACLE.md#full-parity-inventory) fail.
+- The baseline oracle replay matches 4,250 of 85,976 sealed cases against the
+  compiled original Calcite. Local optional assets expand the replay: the
+  [registry export](docs/JAVA-REGISTRIES-ORACLE.md) adds 167 cases and the
+  [verified official bundle](docs/JAVA-ENVIRONMENT-ORACLE.md) adds 92
+  environment cases. See the [parity matrix](docs/JAVA-PARITY-STATUS.md) for
+  the current count, Linux exclusions, and upstream divergences. Neither
+  asset is bundled. Both full replay gates remain incomplete.
 - The optional login transcript reaches the first 22 Play packets in a verified
   clean join, with spawn preparation before FinishConfiguration and admission
   checked after the client acknowledgement. [Pinned vanilla registries](docs/JAVA-VANILLA-REGISTRIES.md) can be generated locally and loaded on both known-pack paths.
   It also tests the optional code-of-conduct and resource-pack tasks. It does
-  not open login on the development listener. The [isolated Play test](docs/JAVA-LOOPBACK-PLAY.md) crosses a saved chunk boundary. A [two-peer reconnect test](docs/JAVA-PLAYER-RECONNECT.md) persists and restores one player without blocking the other. [Inventory ingress](docs/JAVA-INVENTORY-LOOPBACK.md) is tested on the same owner.
+  not open login on the development listener. The [isolated Play test](docs/JAVA-LOOPBACK-PLAY.md) crosses a saved chunk boundary. A [two-peer reconnect test](docs/JAVA-PLAYER-RECONNECT.md) persists and restores one player without blocking the other. [Inventory ingress](docs/JAVA-INVENTORY-LOOPBACK.md) is tested on the same owner. [Concurrent saved-world transfers](docs/JAVA-CONCURRENT-SAVED-REALMS.md) keep teleport acknowledgements, held slots and terrain independent across two encrypted fixture clients.
 - [Saved chunk streaming](docs/JAVA-WORLD.md#chunk-data-for-authenticated-play-sessions)
   can encode already-lit 26.4.1 Anvil chunks. The incremental
   [direct sky-source tracker](docs/JAVA-SKY-SOURCES.md), [dynamic light propagation](docs/JAVA-LIGHT-PROPAGATION.md), [saved chunk owner lighting](docs/JAVA-SAVED-LIGHTING-OWNER.md), player movement and

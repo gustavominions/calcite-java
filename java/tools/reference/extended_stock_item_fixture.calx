@@ -1,0 +1,53 @@
+module rig.extended_stock_item_fixture
+
+import nbt.tag.{Tag}
+import rig.registries.{load_vanilla}
+import std.env.{args}
+import std.fs.{read_text}
+import world.strict_stack.{strict_error}
+
+pub fn main() {
+    let argv = args()
+    let input = read_text(argv[0].copy())!!
+    let loaded = load_vanilla()!
+    let items = loaded.items.value.copy()
+    for line in input.split("\n") {
+        if line == "" or line.starts_with("#") or line.starts_with("unsupported-") { continue }
+        let f = line.split("\t")
+        let count = i32.parse(f[2].copy())!
+        if count == 0 {
+            println("{f[0]}\t1\tfalse\tfalse\t0\t0\tvalid")
+            continue
+        }
+        var map = JavaHashMap<String, Tag>()
+        map.insert(String("id"), Tag.Str("minecraft:{f[1]}"))
+        map.insert(String("count"), Tag.Int(count))
+        if f[3] != "-" {
+            var patch = JavaHashMap<String, Tag>()
+            for raw in f[3].split(",") {
+                let eq = raw.split("=")
+                let key = "minecraft:{eq[0]}"
+                if eq[1] == "-" {
+                    patch.insert("!{key}", Tag.Compound(JavaHashMap<String, Tag>()))
+                } else if eq[1] == "unit" {
+                    patch.insert(key, Tag.Compound(JavaHashMap<String, Tag>()))
+                } else if eq[1] == "true" or eq[1] == "false" {
+                    patch.insert(key, Tag.Byte(if eq[1] == "true" { 1 } else { 0 }))
+                } else {
+                    patch.insert(key, Tag.Int(i32.parse(eq[1].copy())!))
+                }
+            }
+            map.insert(String("components"), Tag.Compound(patch))
+        }
+        let stack = Tag.Compound(map)
+        let max_stack = items.max_stack_size(stack.copy())
+        let has_stack = items.component(stack.copy(), String("minecraft:max_stack_size")) != none
+        let durability = items.component(stack.copy(), String("minecraft:max_damage"))
+        let has_durability = durability != none
+        let max_damage = if let Tag.Int(n) = durability ?? Tag.End { n } else { 0 }
+        let damage = if let Tag.Int(n) = items.component(stack.copy(), String("minecraft:damage")) ?? Tag.End { n } else { 0 }
+        let clamped = damage.max(0).min(max_damage)
+        let result = strict_error(items, stack) ?? String("valid")
+        println("{f[0]}\t{max_stack}\t{has_stack}\t{has_durability}\t{max_damage}\t{clamped}\t{result}")
+    }
+}

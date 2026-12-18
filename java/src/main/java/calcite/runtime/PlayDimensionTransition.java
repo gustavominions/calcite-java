@@ -10,6 +10,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.UUID;
 
 /**
  * Pure same-connection Play packet plan for the ordinary, owner-authorized absolute dimension
@@ -76,6 +77,15 @@ public final class PlayDimensionTransition {
                 throw new IllegalArgumentException("ordinary dimension transition needs closed, committed container-zero contents");
         }
     }
+    /** Already selected locator-bar links for the travelling player only, in the owner's order. */
+    public record WaypointBoundary(List<UUID> oldLinks,List<PlayWaypointPackets.Waypoint> newLinks) {
+        public static final WaypointBoundary NONE=new WaypointBoundary(List.of(),List.of());
+        public WaypointBoundary {
+            oldLinks=List.copyOf(oldLinks);newLinks=List.copyOf(newLinks);
+            if(oldLinks.size()>65536||newLinks.size()>65536)throw new IllegalArgumentException("too many waypoint links");
+        }
+    }
+
     /** Owner-specific detach/attach and placement side effects belong between these frame groups. */
     public record Plan(List<byte[]> beforeTeleport,List<byte[]> fromTeleport) {
         public Plan {
@@ -94,12 +104,24 @@ public final class PlayDimensionTransition {
 
     public static Plan pinned(PinnedVanillaRegistrySnapshot snapshot,List<PinnedJoinWire.NamedDimension> catalogue,
                               String from,String to,boolean locked,Player actor,Teleport teleport,View view)throws IOException {
-        return ordinary(PinnedJoinWire.dimensions(snapshot,catalogue),from,to,locked,actor,teleport,view);
+        return pinned(snapshot,catalogue,from,to,locked,actor,teleport,view,WaypointBoundary.NONE);
+    }
+
+    public static Plan pinned(PinnedVanillaRegistrySnapshot snapshot,List<PinnedJoinWire.NamedDimension> catalogue,
+                              String from,String to,boolean locked,Player actor,Teleport teleport,View view,
+                              WaypointBoundary waypoints)throws IOException {
+        return ordinary(PinnedJoinWire.dimensions(snapshot,catalogue),from,to,locked,actor,teleport,view,waypoints);
     }
 
     /** The caller supplies an authoritative catalogue of dimension instances and their pre-resolved type IDs. */
     public static Plan ordinary(List<JoinWirePrefix.Dimension> catalogue,String from,String to,boolean locked,
                                 Player actor,Teleport teleport,View view)throws IOException {
+        return ordinary(catalogue,from,to,locked,actor,teleport,view,WaypointBoundary.NONE);
+    }
+
+    public static Plan ordinary(List<JoinWirePrefix.Dimension> catalogue,String from,String to,boolean locked,
+                                Player actor,Teleport teleport,View view,WaypointBoundary waypoints)throws IOException {
+        Objects.requireNonNull(waypoints);
         from=SavedPlayerPosition.dimensionId(from);to=SavedPlayerPosition.dimensionId(to);
         if(from.equals(to))throw new ProtocolException("same dimension requires teleport-only plan");
         var names=new HashMap<String,JoinWirePrefix.Dimension>();
@@ -112,7 +134,7 @@ public final class PlayDimensionTransition {
         var spawn=new PlayJoinPackets.SpawnInfo(target.typeId(),to,actor.mode(),actor.previousMode(),
                 overworld!=null&&overworld.flat(),actor.lastDeath(),actor.portalCooldown(),target.seaLevel());
 
-        var before=new ArrayList<byte[]>(4+view.oldTracked().size());
+        var before=new ArrayList<byte[]>(4+view.oldTracked().size()+waypoints.oldLinks().size());
         before.add(PlayRespawnPackets.writeRespawn(PlayRespawnPackets.Respawn.changeDimension(spawn)));
         before.add(PlayJoinPackets.writeDifficulty(new PlayJoinPackets.DifficultyChange(target.difficulty(),locked)));
         before.add(PlayJoinBootstrap.writeEntityEvent(new PlayJoinBootstrap.EntityEvent(actor.entity(),(byte)(24+actor.permissionLevel()))));
@@ -123,12 +145,23 @@ public final class PlayDimensionTransition {
                 throw new ProtocolException("invalid old-level tracking removal for entity "+entity);
             before.add(PlayEntityPackets.write(new PlayEntityPackets.Remove(List.of(entity))));
         }
+        var links=new HashSet<UUID>();
+        for(var id:waypoints.oldLinks()){
+            if(!links.add(id))throw new ProtocolException("duplicate old-level waypoint");
+            before.add(PlayWaypointPackets.write(PlayWaypointPackets.Waypoint.untrack(id)));
+        }
 
         var level=view.target();
-        var after=new ArrayList<byte[]>(15+view.effects().size());
+        var after=new ArrayList<byte[]>(15+view.effects().size()+waypoints.newLinks().size());
         after.add(teleport.packet());
         var center=ChunkPos.containing(teleport.x(),teleport.z());
         after.add(PlayWorldPackets.writeChunkCenter(new PlayWorldPackets.ChunkCenter(center.x(),center.z())));
+        links.clear();
+        for(var link:waypoints.newLinks()){
+            if(link.operation()!=PlayWaypointPackets.Operation.TRACK||!links.add(link.source()))
+                throw new ProtocolException("new-level waypoint must be a distinct track");
+            after.add(PlayWaypointPackets.write(link));
+        }
         after.add(PlayJoinPackets.writeAbilities(actor.abilities()));
         after.add(PlayLevelInfoPackets.writeBorder(level.border()));
         after.add(PlayLevelInfoPackets.writeTime(level.time()));

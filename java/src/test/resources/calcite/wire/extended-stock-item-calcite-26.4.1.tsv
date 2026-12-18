@@ -1,0 +1,28 @@
+empty	1	false	false	0	0	valid
+unmodified-stone	64	true	false	0	0	valid
+unmodified-sword	1	true	true	1561	0	valid
+unmodified-waxable	16	true	false	0	0	valid
+stack-size-one	1	true	false	0	0	valid
+stack-size-native-default	64	true	false	0	0	valid
+stack-size-upper-limit	99	true	false	0	0	valid
+stack-size-less-than-count	7	true	false	0	0	Item stack with stack size of 10 was larger than maximum: 7
+stack-size-removal-fallback	1	false	false	0	0	valid
+removed-size-too-many	1	false	false	0	0	Item stack with stack size of 2 was larger than maximum: 1
+remove-absent-durability	64	true	false	0	0	valid
+sword-default-elisions	1	true	true	1561	0	valid
+sword-durability-lowered	1	true	true	127	126	valid
+sword-durability-upper-int	1	true	true	2147483647	255	valid
+sword-durability-removed	1	true	false	0	0	valid
+sword-now-stackable	3	true	false	0	0	valid
+sword-conflicting-size	2	true	true	1561	0	Item cannot be both damageable and stackable
+stone-both-conflict-first	64	true	true	9	0	Item cannot be both damageable and stackable
+stone-with-durability	1	true	true	200	199	valid
+stone-durability-no-damage-value	1	true	true	7	0	valid
+sword-broken	1	true	true	9	9	Item stack damage 9 was equal to or greater than maximum: 9
+sword-overbroken-clamped	1	true	true	9	9	Item stack damage 9 was equal to or greater than maximum: 9
+sword-count-before-damage	1	true	true	1	1	Item stack with stack size of 2 was larger than maximum: 1
+sword-unbreakable-at-limit	1	true	true	1	1	valid
+sword-remove-damage-value	1	true	true	7	0	valid
+waxed-with-mixed-order	8	true	false	0	0	valid
+empty-waxed-removal	16	true	false	0	0	valid
+seven-component-order	1	false	true	200	199	valid

@@ -113,6 +113,23 @@ public final class PlayDimensionTransitionTest {
         denied(()->ordinary(RESOLVED,OVERWORLD,DEEP,true,ACTOR,MOVE,resolvedView(Optional.empty(),List.of(217),EFFECTS)));
         denied(()->ordinary(RESOLVED,OVERWORLD,DEEP,true,ACTOR,MOVE,resolvedView(Optional.empty(),List.of(),List.of(EFFECTS.getFirst(),EFFECTS.getFirst()))));
 
+        var boundary=new WaypointBoundary(PlayWaypointPacketsTest.removedLinks(),PlayWaypointPacketsTest.ownedLinks());
+        var extended=ordinary(RESOLVED,OVERWORLD,DEEP,true,ACTOR,MOVE,
+                resolvedView(Optional.empty(),List.of(404,300),EFFECTS),boundary);
+        var waypointBytes=PlayWaypointPacketsTest.fixture();
+        eq(extended.beforeTeleport().size(),9);eq(extended.fromTeleport().size(),17);
+        for(int i=0;i<3;i++){
+            check(Arrays.equals(extended.beforeTeleport().get(6+i),waypointBytes.get(7+i)),"old waypoint removal follows old entities");
+            check(Arrays.equals(extended.fromTeleport().get(2+i),waypointBytes.get(i)),"new waypoint track follows cache center");
+        }
+        eq(name(extended.beforeTeleport().get(5)),"remove_entities");
+        eq(name(extended.fromTeleport().get(0)),"player_position");eq(name(extended.fromTeleport().get(1)),"set_chunk_cache_center");
+        eq(name(extended.fromTeleport().get(5)),"player_abilities");
+        var badNew=new WaypointBoundary(List.of(),List.of(PlayWaypointPackets.Waypoint.untrack(boundary.oldLinks().getFirst())));
+        denied(()->ordinary(RESOLVED,OVERWORLD,DEEP,true,ACTOR,MOVE,view,badNew));
+        var badOld=new WaypointBoundary(List.of(boundary.oldLinks().getFirst(),boundary.oldLinks().getFirst()),List.of());
+        denied(()->ordinary(RESOLVED,OVERWORLD,DEEP,true,ACTOR,MOVE,view,badOld));
+
         String local=System.getenv("CALCITE_TEST_REGISTRY_SNAPSHOT");
         if(local!=null){
             var actual=PinnedVanillaRegistrySnapshot.load(Path.of(local));

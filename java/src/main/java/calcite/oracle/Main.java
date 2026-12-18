@@ -1,5 +1,7 @@
 package calcite.oracle;
 
+import calcite.game.DistanceOracle;
+
 import calcite.runtime.TicketsOracle;
 import calcite.wire.RegistrySnapshotOracle;
 import calcite.runtime.TicksOracle;
@@ -18,6 +20,7 @@ import calcite.world.PaletteOracle;
 import calcite.world.RngOracle;
 import calcite.world.RegionOracle;
 import calcite.world.SpawnOracle;
+import calcite.world.TerrainOracle;
 
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
@@ -41,7 +44,7 @@ public final class Main {
     private static final Map<String, Integer> PROBES = Map.ofEntries(
             Map.entry("ping", 1), Map.entry("math", 2), Map.entry("strictmath", 2), Map.entry("mth", 2),
             Map.entry("rng", 1), Map.entry("ticks", 1), Map.entry("tickets", 1), Map.entry("palette", 1),
-            Map.entry("collections", 1), Map.entry("allow_list", 1), Map.entry("levels", 1), Map.entry("block_state", 1), Map.entry("noise", 1), Map.entry("chunk", 1), Map.entry("chunk_nbt", 1), Map.entry("biomes", 1), Map.entry("nbt", 1), Map.entry("light", 1), Map.entry("level_data", 1), Map.entry("spawn", 1), Map.entry("stats", 1), Map.entry("region", 1), Map.entry("entities_poi", 1));
+            Map.entry("collections", 1), Map.entry("allow_list", 1), Map.entry("levels", 1), Map.entry("distance", 1), Map.entry("block_state", 1), Map.entry("noise", 1), Map.entry("chunk", 1), Map.entry("chunk_nbt", 1), Map.entry("terrain", 1), Map.entry("biomes", 1), Map.entry("nbt", 1), Map.entry("light", 1), Map.entry("level_data", 1), Map.entry("spawn", 1), Map.entry("stats", 1), Map.entry("region", 1), Map.entry("entities_poi", 1));
     private Main() {}
 
     public static void main(String[] args) throws IOException {
@@ -171,6 +174,11 @@ public final class Main {
                     h.put("output", result.output());
                     yield new Frame(h, result.blobs());
                 }
+                case "terrain" -> {
+                    var result = TerrainOracle.run(input, f.blobs);
+                    h.put("output", result.output());
+                    yield new Frame(h, result.blobs());
+                }
                 case "chunk" -> {
                     if (!f.blobs.isEmpty()) throw new IllegalArgumentException("chunk takes no blobs");
                     h.put("output", Map.of());
@@ -184,6 +192,11 @@ public final class Main {
                 case "allow_list" -> {
                     h.put("output", Map.of());
                     yield new Frame(h, List.of(AllowListOracle.run(input, f.blobs)));
+                }
+                case "distance" -> {
+                    if (!f.blobs.isEmpty()) throw new IllegalArgumentException("`distance` takes no blobs");
+                    h.put("output", Map.of());
+                    yield new Frame(h, List.of(DistanceOracle.run(input)));
                 }
                 case "levels" -> {
                     if (!f.blobs.isEmpty()) throw new IllegalArgumentException("levels takes no blobs");

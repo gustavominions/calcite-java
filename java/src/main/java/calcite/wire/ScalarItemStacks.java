@@ -14,17 +14,22 @@ import java.util.Map;
 import java.util.Objects;
 
 /**
- * Four registry-backed scalar item components for the pinned 26.4.1 protocols.
+ * Registry-backed scalar item components for the pinned 26.4.1 protocols.
  * Unknown or nested components never become empty items or opaque pass-through bytes.
  */
 public final class ScalarItemStacks {
     private static final int PATCH_BUDGET = 16;
     private static final String RESOURCE = "/calcite/wire/scalar-item-defaults-26.4.1.tsv";
+    private static final String STOCK_LIMITS = "/calcite/wire/extended-stock-item-defaults-26.4.1.tsv";
 
     public enum Component {
-        DAMAGE("damage"), REPAIR_COST("repair_cost"), UNBREAKABLE("unbreakable"), GLINT_OVERRIDE("enchantment_glint_override");
+        DAMAGE("damage", false), REPAIR_COST("repair_cost", false), UNBREAKABLE("unbreakable", false),
+        GLINT_OVERRIDE("enchantment_glint_override", false),
+        MAX_STACK_SIZE("max_stack_size", true), MAX_DAMAGE("max_damage", true), WAXED("waxed", true);
+
         private final String key;
-        Component(String key) { this.key = "minecraft:" + key; }
+        private final boolean extendedOnly;
+        Component(String key, boolean extendedOnly) { this.key = "minecraft:" + key; this.extendedOnly = extendedOnly; }
         public String key() { return key; }
     }
 
@@ -91,40 +96,75 @@ public final class ScalarItemStacks {
     }
 
     /** Untrusted creative input uses a length for every added value. */
-    public StackDecoder<Stack> creativeDecoder() { return r -> readStack(r, true); }
+    public StackDecoder<Stack> creativeDecoder() { return r -> readStack(r, true, false); }
 
     /** Ordinary slot/cursor contents use the undelimited component patch format. */
-    public PlayContainerPackets.StackCodec<Stack> slotCodec() {
+    public PlayContainerPackets.StackCodec<Stack> slotCodec() { return slotCodec(false); }
+
+    /** Explicitly opt in to the extended clientbound subset. This is not creative ingress or authorization. */
+    public PlayContainerPackets.StackCodec<Stack> extendedClientboundCodec() { return slotCodec(true); }
+
+    private PlayContainerPackets.StackCodec<Stack> slotCodec(boolean extended) {
         return new PlayContainerPackets.StackCodec<>() {
             @Override public Stack read(PacketReader reader) throws ProtocolException {
                 try {
-                    return readStack(reader, false);
+                    return readStack(reader, false, extended);
                 } catch (UnsupportedStack e) {
                     throw new ProtocolException(e.getMessage());
                 }
             }
             @Override public void write(PacketWriter writer, Stack value) throws ProtocolException {
-                writeStack(writer, value, false);
+                writeStack(writer, value, false, extended);
             }
         };
     }
 
     public byte[] writeCreative(short slot, Stack stack) throws ProtocolException {
         var w = new PacketWriter().varInt(PlayCreativeSlotPackets.CREATIVE_SLOT).i16(slot);
-        writeStack(w, stack, true);
+        writeStack(w, stack, true, false);
         return PlayPacketSupport.finish(w);
     }
 
     /** Apply the actual vanilla item defaults; update values preserve first-seen component order. */
-    public Stack normalize(Stack stack) throws ProtocolException {
+    public Stack normalize(Stack stack) throws ProtocolException { return normalize(stack, false); }
+
+    private Stack normalize(Stack stack, boolean extended) throws ProtocolException {
         if (stack == null) return null;
         ItemFacts defaults = knownItem(stack.item());
         var changes = new LinkedHashMap<Component, Value>();
-        for (Change c : stack.patch()) changes.put(c.component(), c.value());
+        for (Change c : stack.patch()) {
+            if (!extended && c.component().extendedOnly) throw new ProtocolException("extended item component is clientbound only");
+            if (extended) checkValue(c.component(), c.value());
+            changes.put(c.component(), c.value());
+        }
         return normalize(stack.item(), stack.count(), defaults, changes);
     }
 
-    private Stack readStack(PacketReader r, boolean delimited) throws ProtocolException, UnsupportedStack {
+    /**
+     * The scalar branches of Calcite's strict stack check, with the native order and error text.
+     * Does not inspect nested/container components, confer item creation rights, or alter wire acceptance.
+     * Returns null when none of these checks fails.
+     */
+    public String scalarLimitError(Stack input) throws ProtocolException {
+        Stack stack = normalize(input, true);
+        if (stack == null) return null;
+        int maximumStack = effective(stack, Component.MAX_STACK_SIZE) instanceof NumberValue n ? n.value() : 1;
+        Value maxDamage = effective(stack, Component.MAX_DAMAGE);
+        if (maxDamage != null && maximumStack > 1) return "Item cannot be both damageable and stackable";
+        if (stack.count() > maximumStack) {
+            return "Item stack with stack size of " + stack.count() + " was larger than maximum: " + maximumStack;
+        }
+        if (maxDamage instanceof NumberValue max && effective(stack, Component.UNBREAKABLE) == null
+                && effective(stack, Component.DAMAGE) instanceof NumberValue damage) {
+            int clamped = Math.min(damage.value(), max.value()); // damage is already nonnegative
+            if (clamped == max.value()) {
+                return "Item stack damage " + clamped + " was equal to or greater than maximum: " + max.value();
+            }
+        }
+        return null;
+    }
+
+    private Stack readStack(PacketReader r, boolean delimited, boolean extended) throws ProtocolException, UnsupportedStack {
         int count = r.varInt();
         if (count <= 0) return null;
         int item = r.varInt();
@@ -133,28 +173,29 @@ public final class ScalarItemStacks {
         if (adding + removing > PATCH_BUDGET) throw new ProtocolException("scalar component patch exceeds bound");
         var changes = new LinkedHashMap<Component, Value>();
         for (int n = 0; n < adding; n++) {
-            Component type = knownComponent(r.varInt());
+            Component type = knownComponent(r.varInt(), extended);
             Value value;
             if (delimited) {
                 int maximum = switch (type) {
-                    case DAMAGE, REPAIR_COST -> 5;
-                    case UNBREAKABLE -> 0;
+                    case DAMAGE, REPAIR_COST, MAX_STACK_SIZE, MAX_DAMAGE -> 5;
+                    case UNBREAKABLE, WAXED -> 0;
                     case GLINT_OVERRIDE -> 1;
                 };
                 var field = new PacketReader(r.bytes(r.count(maximum)));
                 value = readValue(field, type);
                 field.finish(); // the declared scalar value must be fully consumed
             } else value = readValue(r, type);
+            if (extended) checkValue(type, value);
             changes.put(type, value);
         }
-        for (int n = 0; n < removing; n++) changes.put(knownComponent(r.varInt()), null);
+        for (int n = 0; n < removing; n++) changes.put(knownComponent(r.varInt(), extended), null);
         return normalize(item, count, defaults, changes);
     }
 
     private static Value readValue(PacketReader r, Component key) throws ProtocolException {
         return switch (key) {
-            case DAMAGE, REPAIR_COST -> new NumberValue(r.varInt());
-            case UNBREAKABLE -> UnitValue.INSTANCE;
+            case DAMAGE, REPAIR_COST, MAX_STACK_SIZE, MAX_DAMAGE -> new NumberValue(r.varInt());
+            case UNBREAKABLE, WAXED -> UnitValue.INSTANCE;
             case GLINT_OVERRIDE -> new FlagValue(r.bool());
         };
     }
@@ -166,14 +207,14 @@ public final class ScalarItemStacks {
         for (var e : changes.entrySet()) {
             Component type = e.getKey();
             Value v = e.getValue();
-            if (v != null && !valid(type, v)) throw new ProtocolException("scalar component value outside codec bounds: " + type.key());
+            checkValue(type, v);
             if (!Objects.equals(v, facts.defaults().get(type))) patch.add(new Change(type, v));
         }
         return new Stack(item, count, patch);
     }
 
-    private void writeStack(PacketWriter w, Stack input, boolean delimited) throws ProtocolException {
-        Stack stack = normalize(input);
+    private void writeStack(PacketWriter w, Stack input, boolean delimited, boolean extended) throws ProtocolException {
+        Stack stack = normalize(input, extended);
         if (stack == null) {
             w.varInt(0);
             return;
@@ -201,10 +242,18 @@ public final class ScalarItemStacks {
         }
     }
 
+    private static void checkValue(Component type, Value value) throws ProtocolException {
+        if (value != null && !valid(type, value)) {
+            throw new ProtocolException("scalar component value outside codec bounds: " + type.key());
+        }
+    }
+
     private static boolean valid(Component type, Value v) {
         return switch (type) {
             case DAMAGE, REPAIR_COST -> v instanceof NumberValue n && n.value() >= 0;
-            case UNBREAKABLE -> v == UnitValue.INSTANCE;
+            case MAX_STACK_SIZE -> v instanceof NumberValue n && n.value() >= 1 && n.value() <= 99;
+            case MAX_DAMAGE -> v instanceof NumberValue n && n.value() >= 1;
+            case UNBREAKABLE, WAXED -> v == UnitValue.INSTANCE;
             case GLINT_OVERRIDE -> v instanceof FlagValue;
         };
     }
@@ -214,10 +263,10 @@ public final class ScalarItemStacks {
         return items[item];
     }
 
-    private Component knownComponent(int id) throws ProtocolException, UnsupportedStack {
+    private Component knownComponent(int id, boolean extended) throws ProtocolException, UnsupportedStack {
         if (id < 0 || id >= componentsById.length) throw new ProtocolException("unknown item component registry ID");
         var c = componentsById[id];
-        if (c == null) throw new UnsupportedStack("item component outside the scalar subset");
+        if (c == null || (c.extendedOnly && !extended)) throw new UnsupportedStack("item component outside the scalar subset");
         return c;
     }
 
@@ -231,29 +280,31 @@ public final class ScalarItemStacks {
             var items = new ItemFacts[count];
             var byId = new Component[typeCount];
             var ids = new EnumMap<Component, Integer>(Component.class);
-            for (int i = 0; i < Component.values().length; i++) {
-                var row = fields(in.readLine(), 3);
-                require(row[0].equals("C"), "item component fixture marker");
-                int id = Integer.parseInt(row[1]);
-                Component key = null;
-                for (Component c : Component.values()) if (c.key().equals(row[2])) key = c;
-                require(id >= 0 && id < typeCount && byId[id] == null && key != null && !ids.containsKey(key), "unique scalar component ID");
-                byId[id] = key;
-                ids.put(key, id);
+            for (var c : Component.values()) {
+                if (!c.extendedOnly) readComponent(in, c, typeCount, byId, ids);
             }
+            var hasStackDefault = new boolean[count];
+            java.util.Arrays.fill(hasStackDefault, true);
+            var waxed = new boolean[count];
+            readExtendedDefaults(typeCount, byId, ids, hasStackDefault, waxed);
             for (int i = 0; i < count; i++) {
                 var row = fields(in.readLine(), 9);
                 require(row[0].equals("I") && Integer.parseInt(row[1]) == i, "dense item network IDs");
                 var defaults = new EnumMap<Component, Value>(Component.class);
                 for (var c : Component.values()) {
+                    if (c.extendedOnly) continue;
                     var v = readDefault(c, row[5 + c.ordinal()]);
                     if (v != null) {
                         require(valid(c, v), "typed item default");
                         defaults.put(c, v);
                     }
                 }
+                int maxStack = Integer.parseInt(row[3]);
                 int maxDamage = row[4].equals("-") ? 0 : Integer.parseInt(row[4]);
-                items[i] = new ItemFacts(row[2], Integer.parseInt(row[3]), maxDamage, defaults);
+                if (hasStackDefault[i]) defaults.put(Component.MAX_STACK_SIZE, new NumberValue(maxStack));
+                if (maxDamage != 0) defaults.put(Component.MAX_DAMAGE, new NumberValue(maxDamage));
+                if (waxed[i]) defaults.put(Component.WAXED, UnitValue.INSTANCE);
+                items[i] = new ItemFacts(row[2], maxStack, maxDamage, defaults);
             }
             require(items[air].key().equals("minecraft:air") && in.readLine() == null, "item fixture end");
             return new ScalarItemStacks(items, byId, ids, air);
@@ -262,11 +313,47 @@ public final class ScalarItemStacks {
         }
     }
 
+    private static void readComponent(BufferedReader in, Component expected, int typeCount, Component[] byId,
+                                      Map<Component, Integer> ids) throws IOException {
+        var row = fields(in.readLine(), 3);
+        require(row[0].equals("C") && row[2].equals(expected.key()), "pinned item component key");
+        int id = Integer.parseInt(row[1]);
+        require(id >= 0 && id < typeCount && byId[id] == null && !ids.containsKey(expected), "unique scalar component ID");
+        byId[id] = expected;
+        ids.put(expected, id);
+    }
+
+    private static void readExtendedDefaults(int typeCount, Component[] byId, Map<Component, Integer> ids,
+                                             boolean[] hasStackDefault, boolean[] waxed) throws IOException {
+        var input = ScalarItemStacks.class.getResourceAsStream(STOCK_LIMITS);
+        try (var in = new BufferedReader(new InputStreamReader(Objects.requireNonNull(input, STOCK_LIMITS), StandardCharsets.UTF_8))) {
+            var header = fields(in.readLine(), 4);
+            require(header[0].equals("R") && header[1].equals("26.4.1")
+                    && Integer.parseInt(header[2]) == waxed.length
+                    && Integer.parseInt(header[3]) == typeCount, "extended stock item fixture version");
+            for (var c : Component.values()) {
+                if (c.extendedOnly) readComponent(in, c, typeCount, byId, ids);
+            }
+            for (String row; (row = in.readLine()) != null;) {
+                var field = fields(row, 2);
+                int item = Integer.parseInt(field[1]);
+                require(item >= 0 && item < waxed.length, "extended item prototype ID");
+                if (field[0].equals("N")) {
+                    require(hasStackDefault[item], "unique absent stack size prototype");
+                    hasStackDefault[item] = false;
+                } else {
+                    require(field[0].equals("W") && !waxed[item], "unique waxed prototype");
+                    waxed[item] = true;
+                }
+            }
+        }
+    }
+
     private static Value readDefault(Component c, String s) {
         if (s.equals("-")) return null;
         return switch (c) {
-            case DAMAGE, REPAIR_COST -> new NumberValue(Integer.parseInt(s));
-            case UNBREAKABLE -> {
+            case DAMAGE, REPAIR_COST, MAX_STACK_SIZE, MAX_DAMAGE -> new NumberValue(Integer.parseInt(s));
+            case UNBREAKABLE, WAXED -> {
                 require(s.equals("unit"), "unit item default");
                 yield UnitValue.INSTANCE;
             }

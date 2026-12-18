@@ -1,5 +1,7 @@
 # Base noise terrain without local aquifers
 
+This is the earlier four-setting checkpoint. See the [current seven-setting terrain probe](JAVA-NOISE-TERRAIN.md) for aquifers and the complete replay.
+
 `NoiseTerrain` fills detached fresh chunks and base columns for the four
 pinned 26.4.1 settings with no local aquifer: Nether, End, Caves and
 Floating Islands. It uses the actual final-density field, the vanilla

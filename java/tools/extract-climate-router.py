@@ -117,7 +117,10 @@ def compile_archive(server, terrain=False):
             key = 'minecraft:'+path[len(root+'noise_settings/'):-5]
             d = load(path)
             fields=FIELDS+('final_density','chunk_surface_level') if terrain else FIELDS
-            settings[key]=[d.get('legacy_random_source',False),*[node(d['noise_router'][f]) for f in fields]]
+            config=d.get('aquifers') if terrain else None
+            aquifers=('barrier','fluid_level_floodedness','fluid_level_spread','lava','exclusion','surface_level')
+            settings[key]=[d.get('legacy_random_source',False),*[node(d['noise_router'][f]) for f in fields],
+                           *([node(config[k]) for k in aquifers] if config is not None else [])]
 
     tags = {}
     def tag(name):

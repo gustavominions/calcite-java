@@ -87,7 +87,7 @@ public final class ScalarItemStacksTest {
         equal(r[2], Integer.toString(incoming == null ? 0 : incoming.count()), r[0] + " native count");
         var patch = new ArrayList<String>();
         var effective = new ArrayList<String>();
-        for (Component c : Component.values()) {
+        for (Component c : List.of(DAMAGE, REPAIR_COST, UNBREAKABLE, GLINT_OVERRIDE)) {
             if (incoming != null) {
                 for (Change change : incoming.patch()) {
                     if (change.component() == c) patch.add(c.key().substring("minecraft:".length()) + "=" + show(change.value()));

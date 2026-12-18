@@ -28,10 +28,16 @@ public final class SavedRealmTransferTest {
             "set_chunk_cache_center","player_abilities","initialize_border","set_time","set_default_spawn_position",
             "game_event","game_event","game_event","game_event","ticking_state","ticking_step","container_set_content","set_held_slot","post_effects");
 
-    private record Ready(SavedWorldStart.Prepared spawn,SavedWorldStart.Landing source,SavedWorldStart.Landing target){}
-    private static final class Owner implements ConfigSpawnBridge.Host,BoundedPlayTranscript.Host {
+    record Ready(SavedWorldStart.Prepared spawn,SavedWorldStart.Landing source,SavedWorldStart.Landing target){}
+    record Subject(LoginPackets.Profile profile,int entity,String from,String to,BlockPos sourceFeet,BlockPos targetFeet,
+                   AuthoritativeMovement.Angles arrival,boolean weathered){
+        Vec3 origin(){return new Vec3(sourceFeet.x()+.5,sourceFeet.y(),sourceFeet.z()+.5);}
+        Vec3 destination(){return new Vec3(targetFeet.x()+.5,targetFeet.y(),targetFeet.z()+.5);}
+    }
+    static final class Owner implements ConfigSpawnBridge.Host,BoundedPlayTranscript.Host {
         final SavedWorldStart world;
         final PinnedVanillaRegistrySnapshot registry;
+        final Subject who;
         final AtomicReference<Ready> ready=new AtomicReference<>();
         final AtomicReference<AuthoritativeMovement.Snapshot> latest=new AtomicReference<>();
         final AtomicReference<AuthoritativeMovement.Outcome> latestMove=new AtomicReference<>();
@@ -45,17 +51,22 @@ public final class SavedRealmTransferTest {
         private PlayDimensionTransition.View level;
         volatile PlayPreChunkJoin tail;
 
-        Owner(SavedWorldStart world,PinnedVanillaRegistrySnapshot registry){this.world=world;this.registry=registry;}
+        Owner(SavedWorldStart world,PinnedVanillaRegistrySnapshot registry){
+            this(world,registry,new Subject(PROFILE,ENTITY,FROM,TO,SOURCE_FEET,TARGET_FEET,LOOK,true));
+        }
+        Owner(SavedWorldStart world,PinnedVanillaRegistrySnapshot registry,Subject who){
+            this.world=world;this.registry=registry;this.who=who;
+        }
         private void check(){
             if(owner==null)owner=Thread.currentThread();
             equal(Thread.currentThread(),owner);
         }
-        public PlayerPlacement begin(Result r)throws IOException{check();equal(r.profile(),PROFILE);return ready.get().spawn().begin(r,()->17);}
-        public void recheckAdmission(Result r){check();equal(r.profile(),PROFILE);}
-        public int nextEntityId(){check();equal(allocations.incrementAndGet(),1);return ENTITY;}
+        public PlayerPlacement begin(Result r)throws IOException{check();equal(r.profile(),who.profile());return ready.get().spawn().begin(r,()->17);}
+        public void recheckAdmission(Result r){check();equal(r.profile(),who.profile());}
+        public int nextEntityId(){check();equal(allocations.incrementAndGet(),1);return who.entity();}
         public PlayJoinBootstrap.Bootstrap bootstrap(Result r,PlayerPlacement.Join p)throws IOException{
-            check();equal(p.dimension(),FROM);equal(p.player(),PROFILE.id());joined=p;
-            var position=new Vec3(p.position().x(),p.position().y(),p.position().z());equal(position,SOURCE);
+            check();equal(p.dimension(),who.from());equal(p.player(),who.profile().id());joined=p;
+            var position=new Vec3(p.position().x(),p.position().y(),p.position().z());equal(position,who.origin());
             var facing=new AuthoritativeMovement.Angles(p.rotation().yaw(),p.rotation().pitch());
             player=new AuthoritativeMovement(ready.get().source().collision(),position,facing);
             player.profile(new AuthoritativeMovement.Profile(AuthoritativeMovement.Mode.CREATIVE,
@@ -63,7 +74,7 @@ public final class SavedRealmTransferTest {
                     AuthoritativeMovement.Posture.ON_FOOT,AuthoritativeMovement.Body.PLAYER));
             var warp=player.teleport(position,facing);
             prefix=ready.get().spawn().prefix(registry,r,p,20,2,2,false);
-            var me=new PlayPlayerListPacket.Entry(PROFILE.id(),PROFILE.name(),PROFILE.properties(),Optional.empty(),p.mode(),
+            var me=new PlayPlayerListPacket.Entry(who.profile().id(),who.profile().name(),who.profile().properties(),Optional.empty(),p.mode(),
                     true,0,Optional.empty(),0,true);
             var command=new CommandTreePacket.Tree(List.of(new CommandTreePacket.Node(new CommandTreePacket.Root(),false,false,List.of(),OptionalInt.empty())),0);
             var inv=new PlayLevelInfoPackets.Content(0,1,Collections.nCopies(46,PlayLevelInfoPackets.Stack.empty()),PlayLevelInfoPackets.Stack.empty());
@@ -72,44 +83,44 @@ public final class SavedRealmTransferTest {
             tail=new PlayPreChunkJoin(List.of(),me,border,time,spawn,List.of(),tick,0,
                     new PlayWorldPackets.ChunkCenter(p.chunk().x(),p.chunk().z()),List.of(),inv);
             level=new PlayDimensionTransition.View(command,List.of(),new PlayDimensionTransition.Level(border,time,spawn,
-                    Optional.of(new PlayDimensionTransition.Rain(0,0)),tick,0),
+                    who.weathered()?Optional.of(new PlayDimensionTransition.Rain(0,0)):Optional.empty(),tick,0),
                     new PlayLevelInfoPackets.Content(0,2,inv.slots(),inv.carried()),List.of(),List.of());
             var tab=new PlayRecipePackets.BookTab(false,false);
             return new PlayJoinBootstrap.Bootstrap(prefix,new PlayRecipePackets.Update(List.of(),PlayRecipePackets.RegistryEntries.empty()),
-                    new PlayJoinBootstrap.EntityEvent(ENTITY,(byte)24),command,
+                    new PlayJoinBootstrap.EntityEvent(who.entity(),(byte)24),command,
                     new PlayRecipePackets.BookSettings(tab,tab,tab,tab),new PlayRecipePackets.BookAdd(PlayRecipePackets.RegistryEntries.empty(),true),
                     PlayJoinBootstrap.readPosition(PlayMotionBinding.encodeTeleport(warp)),new PlayJoinBootstrap.ServerData(new NbtCodec.StringTag(world.metadata().name()),Optional.empty()));
         }
         public BoundedPlayTranscript.Session open(Result r){
-            check();equal(r.profile(),PROFILE);equal(opens.incrementAndGet(),1);
+            check();equal(r.profile(),who.profile());equal(opens.incrementAndGet(),1);
             var center=ready.get().spawn().packet(joined.chunk()).orElseThrow();
             var source=new SavedChunkViewSource(p->p.equals(center.position())?Optional.of(center):Optional.empty(),1);
             var view=new PlayerChunkView(source,PlayerChunkView.Rate.vanilla(),PlayerChunkView.DEFAULT_BYTES_PER_TICK);
             return new BoundedPlayTranscript.Session(new PlayMotionBinding(player,()->AuthoritativeMovement.Rules.DEFAULT,()->true),view,source,
                     2,1,player.snapshot(),(auth,move)->{
-                        check();equal(auth.profile(),PROFILE);latest.set(move.snapshot());
+                        check();equal(auth.profile(),who.profile());latest.set(move.snapshot());
                         if(move.result()!=null&&(move.result().outcome()==AuthoritativeMovement.Outcome.BLOCKED||move.result().acted()))
                             latestMove.set(move.result().outcome());
                     },null,null,null,null,new PlaySavedRealmTransfer.Anchor(joined.dimension(),joined.entityId()));
         }
         public void closed(Result r,BoundedPlayTranscript.CloseInfo close){
-            check();equal(r.profile(),PROFILE);require(ended.compareAndSet(null,close),"owner closed more than once");
+            check();equal(r.profile(),who.profile());require(ended.compareAndSet(null,close),"owner closed more than once");
         }
         private PlaySavedRealmTransfer transfer(int id){
             var spawn=prefix.login().spawn();
             var actor=new PlayDimensionTransition.Player(id,spawn.mode(),spawn.previousMode(),spawn.lastDeath(),spawn.portalCooldown(),
                     0,prefix.abilities(),prefix.heldSlot());
-            return new PlaySavedRealmTransfer(registry,ready.get().target(),actor,level,LOOK,2);
+            return new PlaySavedRealmTransfer(registry,ready.get().target(),actor,level,who.arrival(),2);
         }
         void transitions(BoundedPlayTranscript play)throws IOException{
             if(!signal.compareAndSet(true,false))return;
-            check();equal(play.currentSavedRealm(),Optional.of(new PlaySavedRealmTransfer.Anchor(FROM,ENTITY)));
-            try{play.transferSavedRealm(transfer(ENTITY+1));throw new AssertionError("cross-player target applied");}
+            check();equal(play.currentSavedRealm(),Optional.of(new PlaySavedRealmTransfer.Anchor(who.from(),who.entity())));
+            try{play.transferSavedRealm(transfer(who.entity()+1));throw new AssertionError("cross-player target applied");}
             catch(calcite.wire.ProtocolException expected){require(expected.getMessage().contains("active player"),"unexpected transfer rejection");}
-            equal(player.snapshot().position(),SOURCE);
-            require(play.transferSavedRealm(transfer(ENTITY)),"entitled saved realm transfer did not commit");
-            equal(play.currentSavedRealm(),Optional.of(new PlaySavedRealmTransfer.Anchor(TO,ENTITY)));
-            require(!play.transferSavedRealm(transfer(ENTITY)),"second transfer admitted while target teleport pending");
+            equal(player.snapshot().position(),who.origin());
+            require(play.transferSavedRealm(transfer(who.entity())),"entitled saved realm transfer did not commit");
+            equal(play.currentSavedRealm(),Optional.of(new PlaySavedRealmTransfer.Anchor(who.to(),who.entity())));
+            require(!play.transferSavedRealm(transfer(who.entity())),"second transfer admitted while target teleport pending");
             moved.set(true);
         }
     }
@@ -248,7 +259,7 @@ public final class SavedRealmTransferTest {
             }finally{stop.set(true);sim.get(8,TimeUnit.SECONDS);equal(bridge.pending(),0);}
         }
     }
-    private static int verifyBatch(SavedWorldTcpAdmissionTest.Client c,byte[] expected)throws IOException{
+    static int verifyBatch(SavedWorldTcpAdmissionTest.Client c,byte[] expected)throws IOException{
         PlayWorldPackets.readBatchStart(c.read());
         require(Arrays.equals(c.read(),expected),"destination center not exact saved packet");
         int chunks=1;
@@ -259,12 +270,12 @@ public final class SavedRealmTransferTest {
         }
         throw new IOException("bounded target batch did not finish");
     }
-    private static String packetName(byte[] data)throws IOException{return PacketRegistry.name(PLAY,CLIENTBOUND,new PacketReader(data).varInt());}
-    private static Vec3 pos(PlayJoinBootstrap.PlayerPosition p){return new Vec3(p.x(),p.y(),p.z());}
-    private static void ack(SavedWorldTcpAdmissionTest.Client c,PlayJoinBootstrap.PlayerPosition p)throws IOException{
+    static String packetName(byte[] data)throws IOException{return PacketRegistry.name(PLAY,CLIENTBOUND,new PacketReader(data).varInt());}
+    static Vec3 pos(PlayJoinBootstrap.PlayerPosition p){return new Vec3(p.x(),p.y(),p.z());}
+    static void ack(SavedWorldTcpAdmissionTest.Client c,PlayJoinBootstrap.PlayerPosition p)throws IOException{
         c.send(PlayMovementPackets.write(new PlayMovementPackets.TeleportAccepted(p.teleportId(),p.x(),p.y(),p.z(),p.yaw(),p.pitch())));
     }
-    private static void move(SavedWorldTcpAdmissionTest.Client c,Vec3 v,float yaw,float pitch)throws IOException{
+    static void move(SavedWorldTcpAdmissionTest.Client c,Vec3 v,float yaw,float pitch)throws IOException{
         c.send(PlayMovementPackets.write(new PlayMovementPackets.PositionRotation(v.x(),v.y(),v.z(),yaw,pitch,1)));
         c.send(PlayMovementPackets.write(new PlayMovementPackets.TickEnd()));
     }
@@ -274,11 +285,11 @@ public final class SavedRealmTransferTest {
                 feed(path,TO).read(TARGET_FEET.chunk()).orElseThrow().encode(),
                 Files.readAllBytes(path.resolve("players/data/"+PROFILE.id()+".dat")));
     }
-    private static SavedChunkFeed feed(Path path,String realm){
+    static SavedChunkFeed feed(Path path,String realm){
         var dims=realm.equals(TO)?new SavedChunkFeed.Dimension(-64,24,true):new SavedChunkFeed.Dimension(0,16,false);
         return SavedChunkFeed.vanilla(path.resolve("dimensions/"+realm.replace(':','/')+"/region"),dims,(p,n)->Optional.empty());
     }
-    private static void plantWall(Path root)throws Exception{
+    static void plantWall(Path root)throws Exception{
         var c=TARGET_FEET.chunk();
         try(var f=AnvilRegionFile.open(root.resolve("dimensions/minecraft/overworld/region"),c.regionX(),c.regionZ(),false)){
             var doc=ChunkNbtDocument.readFrom(f,c).orElseThrow();
@@ -288,11 +299,11 @@ public final class SavedRealmTransferTest {
             doc.withSection(ChunkSectionNbt.create(4).withPalette(RuntimePalette.Kind.BLOCK_STATES,reg,palette)).writeTo(f,AnvilCompression.DEFLATE,76);
         }
     }
-    private static void waitFor(java.util.function.BooleanSupplier c)throws Exception{
+    static void waitFor(java.util.function.BooleanSupplier c)throws Exception{
         long until=System.nanoTime()+TimeUnit.SECONDS.toNanos(6);
         while(!c.getAsBoolean()&&System.nanoTime()<until)Thread.sleep(2);
         require(c.getAsBoolean(),"expected owner state did not arrive");
     }
-    private static void equal(Object a,Object b){require(Objects.equals(a,b),a+" != "+b);}
-    private static void require(boolean value,String why){if(!value)throw new AssertionError(why);}
+    static void equal(Object a,Object b){require(Objects.equals(a,b),a+" != "+b);}
+    static void require(boolean value,String why){if(!value)throw new AssertionError(why);}
 }
