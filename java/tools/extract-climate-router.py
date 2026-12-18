@@ -143,6 +143,10 @@ def compile_archive(server, terrain=False):
     for path in sorted(values):
         if path.startswith(tag_root) and path.endswith('.json'):
             tag('minecraft:'+path[len(tag_root):-5])
+    if terrain:
+        # These stock noise inputs are not referenced by the built-in routers.
+        for key in ('minecraft:gravel_layer', 'minecraft:packed_ice', 'minecraft:patch'):
+            noise_id(key)
     return [settings, nodes, noise, tags]
 
 

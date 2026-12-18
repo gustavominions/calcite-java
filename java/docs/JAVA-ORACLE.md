@@ -98,6 +98,7 @@ the world folder option is Linux-only. Unported cases remain in the denominator.
 These flags are for the framed oracle, not the server.
 `--density-direct-slice` opts in to the separate
 [single-root gradient and distance replay](JAVA-TERRAIN-DENSITY.md#framed-direct-density-slice).
+`--density-unary-slice` opts in to [stock unary replay](JAVA-TERRAIN-DENSITY.md#unary-density-slice).
 
 ### Literal and object text slice
 

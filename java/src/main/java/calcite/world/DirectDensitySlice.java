@@ -2,11 +2,13 @@ package calcite.world;
 
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HexFormat;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/** Common point and volume framing for a single, explicitly selected density subtype. */
+/** Common point and volume framing for a single, explicitly selected density profile. */
 final class DirectDensitySlice {
     private static final int MAX_VALUES = 1_048_576;
     private DirectDensitySlice() {}
@@ -16,7 +18,10 @@ final class DirectDensitySlice {
     @FunctionalInterface
     interface Decode { Root read(Map<?,?> function); }
     @FunctionalInterface
-    interface Sampler { float sample(int x, int y, int z); }
+    interface Sampler {
+        float sample(int x, int y, int z);
+        default float inVolume(int x, int y, int z) { return sample(x, y, z); }
+    }
 
     private record Op(Sampler sampler, int points, TerrainNoise.Volume volume) {
         int size() { return volume == null ? points : volume.size(); }
@@ -39,7 +44,10 @@ final class DirectDensitySlice {
             var decoded = decoder.read(function);
             samplers.add(decoded.sampler());
             var range = decoded.range();
-            about.add(Map.of("axes", decoded.axes(), "range", List.of(bits(range.min()), bits(range.max()))));
+            var info = new LinkedHashMap<String, Object>();
+            info.put("axes", decoded.axes());
+            info.put("range", range == null ? null : List.of(bits(range.min()), bits(range.max())));
+            about.add(Collections.unmodifiableMap(info));
         }
         long points = 0, values = 0;
         var operations = new ArrayList<Op>();
@@ -72,10 +80,11 @@ final class DirectDensitySlice {
         for (var op : operations) {
             var v = op.volume;
             if (v == null) {
-                for (int i = 0; i < op.points; i++) sample(out, op.sampler, src.getInt(), src.getInt(), src.getInt());
+                for (int i = 0; i < op.points; i++) out.putInt(Float.floatToIntBits(op.sampler.sample(src.getInt(), src.getInt(), src.getInt())));
             } else {
                 for (int x = 0; x < v.width(); x++) for (int z = 0; z < v.depth(); z++) for (int y = 0; y < v.height(); y++)
-                    sample(out, op.sampler, v.x() + x * v.stepX(), v.y() + y * v.stepY(), v.z() + z * v.stepZ());
+                    out.putInt(Float.floatToIntBits(op.sampler.inVolume(v.x() + x * v.stepX(),
+                            v.y() + y * v.stepY(), v.z() + z * v.stepZ())));
             }
         }
         return new Result(Map.of("functions", List.copyOf(about)), List.of(out.array()));
@@ -88,7 +97,4 @@ final class DirectDensitySlice {
     }
 
     private static String bits(float n) { return HexFormat.of().toHexDigits(Float.floatToIntBits(n)); }
-    private static void sample(ByteBuffer out, Sampler g, int x, int y, int z) {
-        out.putInt(Float.floatToIntBits(g.sample(x, y, z)));
-    }
 }

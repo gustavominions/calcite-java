@@ -381,6 +381,7 @@ def main():
     parser.add_argument("--items-stock-slice", action="store_true", help="Opt in to measuring the incomplete items probe")
     parser.add_argument("--text-literal-slice", action="store_true", help="Opt in to detached literal text replay")
     parser.add_argument("--density-direct-slice", action="store_true", help="Opt in to detached direct gradient and distance replay")
+    parser.add_argument("--density-unary-slice", action="store_true", help="Opt in to detached stock unary density replay")
     parser.add_argument("--datafix-saved-slice", action="store_true", help="Opt in to detached saved-data migration replay")
     parser.add_argument("--registry-snapshot", type=Path, help="Explicit authenticated local production 26.4.1 registry export")
     parser.add_argument("--vanilla-bundle", type=Path, help="Explicit checksum-verified 26.4.1 bundle for environment assets")
@@ -443,6 +444,8 @@ def main():
                 java_command.append("--text-literal-slice")
             if a.density_direct_slice:
                 java_command.append("--density-direct-slice")
+            if a.density_unary_slice:
+                java_command.append("--density-unary-slice")
             if a.datafix_saved_slice:
                 java_command.append("--datafix-saved-slice")
             if a.vanilla_bundle is not None:
@@ -510,6 +513,8 @@ def main():
             result["explicit_literal_text_slice"] = True
         if a.density_direct_slice:
             result["explicit_direct_density_slice"] = True
+        if a.density_unary_slice:
+            result["explicit_unary_density_slice"] = True
         if a.datafix_saved_slice:
             result["explicit_saved_datafix_slice"] = True
         if inputs is not None:

@@ -206,7 +206,6 @@ public final class ClimateRouter {
                     default -> (c,x,y,z)->Math.max(c.call(a,x,y,z),c.call(b,x,y,z));
                 };
             }
-            case "abs" -> { int src=integer(n.get(1)); yield (c,x,y,z)->Math.abs(c.call(src,x,y,z)); }
             case "clamp" -> {
                 int src=integer(n.get(1)); float low=floating(n,2), high=floating(n,3);
                 yield (c,x,y,z)->Math.clamp(c.call(src,x,y,z),low,high);
@@ -227,21 +226,10 @@ public final class ClimateRouter {
                 }
                 yield (c,x,y,z)->endIslands(endNoise,x/8,z/8);
             }
-            case "squeeze","cube","square","half_negative","quarter_negative" -> {
+            case "abs","squeeze","cube","square","half_negative","quarter_negative" -> {
                 int src=integer(n.get(1));
-                yield (c,x,y,z)->{
-                    float v=c.call(src,x,y,z);
-                    return switch(op) {
-                        case "squeeze" -> {
-                            float clamped=Math.clamp(v,-1f,1f);
-                            yield clamped/2f-clamped*clamped*clamped/24f;
-                        }
-                        case "cube" -> v*v*v;
-                        case "square" -> v*v;
-                        case "half_negative" -> v>0f?v:v*.5f;
-                        default -> v>0f?v:v*.25f;
-                    };
-                };
+                var transform=DensityUnary.named(op);
+                yield (c,x,y,z)->transform.sample(c.call(src,x,y,z));
             }
             case "range" -> {
                 int src=integer(n.get(1)), inside=integer(n.get(4)), outside=integer(n.get(5));
@@ -398,20 +386,45 @@ public final class ClimateRouter {
         return mod==0?end:end+size-mod;
     }
 
+    static TerrainNoise stockNoise(String key, long seed, boolean legacy) {
+        key = qualified(key);
+        for (var row : TerrainTables.DATA.noise) {
+            var raw = list(row);
+            if (!key.equals(raw.getFirst())) continue;
+            boolean nether = legacyNether(key);
+            var random = nether ? netherRandom(key, seed)
+                    : legacy ? new WorldgenRandom.Legacy(seed).forkPositional().fromHashOf(key)
+                    : new WorldgenRandom.Xoroshiro(seed).forkPositional().fromHashOf(key);
+            return createNoise(raw, random, nether);
+        }
+        throw new UnsupportedOperationException("no pinned stock normal noise " + key);
+    }
+
     private TerrainNoise noise(int index) {
         if (noises[index]!=null) return noises[index];
         var raw=list(data.noise.get(index));
         String key=(String)raw.getFirst();
-        boolean nether=key.equals("minecraft:nether/temperature") || key.equals("minecraft:nether/vegetation");
-        WorldgenRandomBits random=nether?new WorldgenRandom.Legacy(seed+(key.endsWith("vegetation")?1:0))
+        boolean nether=legacyNether(key);
+        WorldgenRandomBits random=nether?netherRandom(key,seed)
                 :legacy?previous.fromHashOf(key):modern.fromHashOf(key);
+        return noises[index]=createNoise(raw,random,nether);
+    }
+
+    private static boolean legacyNether(String key) {
+        return key.equals("minecraft:nether/temperature") || key.equals("minecraft:nether/vegetation");
+    }
+
+    private static WorldgenRandom.Legacy netherRandom(String key, long seed) {
+        return new WorldgenRandom.Legacy(seed + (key.endsWith("vegetation") ? 1 : 0));
+    }
+
+    private static TerrainNoise createNoise(List<?> raw, WorldgenRandomBits random, boolean nether) {
         List<Double> modifiers=new ArrayList<>();
         for (var d:list(raw.get(5))) modifiers.add(((Number)d).doubleValue());
         var p=new TerrainNoise.NormalParameters(decimal(raw,1),integer(raw.get(2)),integer(raw.get(3)),
                 TerrainNoise.Normalization.values()[integer(raw.get(4))],modifiers);
-        return noises[index]=TerrainNoise.normal(random,p,nether);
+        return TerrainNoise.normal(random,p,nether);
     }
-
 
     private static float endIslands(TerrainNoise noise,int x,int z) {
         int cx=x/2,cz=z/2,sx=x%2,sz=z%2;

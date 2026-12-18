@@ -42,7 +42,7 @@ final class DirectDensityOracle {
         };
     }
 
-    private static boolean gradient(Map<?, ?> function) {
+    static boolean gradient(Map<?, ?> function) {
         return function.keySet().containsAll(GRADIENT_FIELDS)
                 && function.size() == GRADIENT_FIELDS.size() + (function.containsKey("tiling") ? 1 : 0)
                 && function.get("axis") instanceof String axis && AXES.contains(axis)
@@ -51,7 +51,7 @@ final class DirectDensityOracle {
                 && coordinate(function.get("from_coordinate"), axis) && coordinate(function.get("to_coordinate"), axis);
     }
 
-    private static boolean distance(Map<?, ?> function) {
+    static boolean distance(Map<?, ?> function) {
         return function.keySet().equals(DISTANCE_FIELDS) && function.get("metric") instanceof String metric
                 && METRICS.contains(metric) && function.get("point") instanceof List<?> point && point.size() == 3
                 && point.stream().allMatch(Long.class::isInstance);

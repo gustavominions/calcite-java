@@ -90,7 +90,7 @@ batches across signed coordinate limits.
 one direct distance-to-point root using the default anchor context. Custom
 settings, unknown tiling or distance modes, nested expressions, router
 roots, other subtypes and multi-root requests are unimplemented. Without
-this flag the adapter does not advertise `density`.
+an explicit density slice the adapter does not advertise `density`.
 
 ```sh
 python3 tools/parity_inventory.py --upstream "$PINNED_UPSTREAM" \
@@ -105,3 +105,36 @@ function is a direct leaf. Java needs no local game data for this replay;
 the original adapter needs the verified local bundle in its
 [reference checkout](JAVA-ORACLE.md#full-parity-inventory). This does not
 close a density gate or enable live terrain generation.
+
+## Unary density slice
+
+`DensityUnarySlice` reads the stock absolute value, square, cube, square
+root, half/quarter negative, reciprocal, negate, squeeze, logarithm and
+sign transforms. It accepts nested transforms over literals, gradients,
+distance (including distance minus a literal), the context-free beardifier,
+and known stock normal noise with literal shifts. It keeps the original
+point and volume arithmetic, signed zeros, canonical NaN samples and null
+ranges for NaI. The built-in router shares the scalar transform kernel.
+
+The standalone test matches all 121 generated unary cases (294,041
+samples) against the recorded strict-math Vanilla hashes, also reproduced
+by the receipt-verified pinned native adapter. Two further pinned-native
+fixtures check nested intervals, signed zeros, and shifted/unshifted
+noise across point and volume samples. No custom settings, density registry
+references, inline noises, or other expression shapes are enabled.
+
+`--density-unary-slice` exposes this bounded evaluator for one unary root in
+the default context. Nested transforms stay within the same supported
+input shapes and depth limit. It does not activate the direct-leaf flag.
+
+```sh
+python3 tools/parity_inventory.py --upstream "$PINNED_UPSTREAM" \
+  --native-adapter "$NATIVE_ADAPTER" --native-receipt "$NATIVE_RECEIPT" \
+  --density-unary-slice --probe density --gate observe --report target/density-unary.json
+```
+
+The full selected density sweep matches 127 of 842 cases on both references:
+121 dedicated unary cases, five generated trees with supported shapes, and
+one reciprocal-zero case. The remaining 715 are unimplemented. Using both
+density flags gives 195 of 842 matches, with 647 unimplemented; the direct
+flag by itself remains at 68. Neither result closes a density gate.
