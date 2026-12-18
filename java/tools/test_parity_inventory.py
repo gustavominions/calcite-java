@@ -155,6 +155,19 @@ class InventoryTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             axis.report(3)
 
+    def test_explicit_slice_cannot_skip_a_requested_probe(self):
+        axis = Axis()
+        axis.add("demo", "a", "match")
+        axis.add("missing", "b", "java_unimplemented")
+        report = axis.report(2)
+        expected = {"demo": {"probe_version": 1, "hashes": {"a": "digest"}},
+                    "missing": {"probe_version": 2, "hashes": {"b": "digest"}}}
+        for hello in ({"demo": 1}, {"demo": 1, "missing": 1}):
+            with self.subTest(hello=hello):
+                self.assertTrue(slice_match(report, hello, set(expected), expected))
+                self.assertFalse(slice_match(report, hello, set(expected), expected, explicit=True))
+                self.assertTrue(slice_match(report, hello, {"demo"}, expected, explicit=True))
+
     def test_platform_exclusion_only_changes_slice_not_full_denominator(self):
         axis = Axis()
         axis.add("allow_list", "linux", "match")

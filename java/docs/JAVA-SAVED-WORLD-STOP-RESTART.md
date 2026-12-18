@@ -35,3 +35,20 @@ the expected ownership marker. No real-world folder, production auth, server
 command interface, autosave, live/default listener or same-socket hot-restart
 handoff is involved. This test skips unless
 `CALCITE_TEST_REGISTRY_SNAPSHOT` names the hash-checked local export.
+
+## Original Calcite region read
+
+Run the optional re-read after building the production and test classes:
+
+```sh
+python3 tools/reference/verify-stop-restart.py --upstream "$PINNED_UPSTREAM" \
+  --native-adapter "$NATIVE_ADAPTER" --native-receipt "$NATIVE_RECEIPT" \
+  --classes target/jdk-build/classes --classes target/jdk-build/test-classes \
+  --registry-snapshot "$LOCAL_REGISTRY_EXPORT"
+```
+
+The same locked restart fixture exports two temporary regions after the
+second JVM exits. The original and Java `region` probes read the center
+chunk and the cross-region neighbor without diagnostics and agree on the
+uncompressed NBT bytes. The check does not run Play on the original server,
+compare independently generated saves, or normalize the chunk's NBT.

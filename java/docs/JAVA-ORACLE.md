@@ -89,10 +89,13 @@ an input omitted, its probe is unadvertised and its cases are still in the
 denominator. The [parity status matrix](JAVA-PARITY-STATUS.md) lists outcomes
 for each option. Windows-only cases remain unverified on Linux.
 
-Add `--experimental-command-parse` and/or `--items-stock-slice` only when
-measuring deliberately incomplete detached probes. Unported cases remain
-in the denominator and prevent both the full gate and the opted-in slice gate
-from passing. These flags are for the framed oracle, not the server.
+Use `--experimental-command-parse`, `--experimental-block-entity`,
+`--experimental-world-folder`, `--items-stock-slice` and
+`--features-stock-slice "$LOCAL_FEATURE_FACTS"` to measure those detached
+probes. The [feature slice](JAVA-PLACED-FEATURES.md) also requires the surface
+and carver exports, the block entity probe requires the official bundle, and
+the world folder option is Linux-only. Unported cases remain in the denominator.
+These flags are for the framed oracle, not the server.
 
 
 The build checks the exact source revision, tracked cleanliness, and the
@@ -112,6 +115,10 @@ sealed case to match, not merely the implemented cases. A filtered
 `--probe collections` pass therefore **cannot pass a full gate**. To inspect
 a partial implementation use `--gate observe`, or opt into a deliberately
 partial `vanilla-slice` or `native-slice` CI check (the latter requires a receipt).
+Without an explicit probe selection, slice gates cover the probes Java
+advertises at the pinned versions. With `--probe`, each requested probe must
+be implemented for its slice gate to pass; `--native-probe` can explicitly
+narrow the native gate only.
 Platform-specific exclusions are omitted only from the local slice gate;
 they still block the complete gate.
 Use `--progress` for classified-case counts on stderr during long local replays; it does not influence matching or check results. Report object keys are sorted

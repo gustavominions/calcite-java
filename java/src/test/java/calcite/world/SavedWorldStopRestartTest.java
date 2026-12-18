@@ -173,7 +173,8 @@ public final class SavedWorldStopRestartTest {
             System.out.println("Saved-world stop/restart fixture skipped: requires the local official registry export");
             return;
         }
-        if(args.length!=0){
+        Path export=args.length==2&&args[0].equals("--emit-regions")?Path.of(args[1]).toRealPath():null;
+        if(args.length!=0&&export==null){
             if(args.length!=3||!args[0].equals("--controlled-child"))throw new IllegalArgumentException("expected controlled fixture child");
             Path root=Path.of(args[2]).toAbsolutePath().normalize();
             requireControlled(root);
@@ -203,6 +204,12 @@ public final class SavedWorldStopRestartTest {
             require(Arrays.equals(claimedBefore,Files.readAllBytes(claimed)),"client-claimed UUID save changed");
             require(Arrays.equals(retained,Files.readAllBytes(root.resolve("level.dat"))),"level metadata changed unexpectedly");
             try(var reacquired=SavedWorldStart.open(root)){equal(reacquired.metadata().name(),"Earlier world");}
+            if(export!=null){
+                for(var position:List.of(CENTER,EAST_LIGHT.chunk())){
+                    var file="r."+position.regionX()+"."+position.regionZ()+".mca";
+                    Files.copy(regionPath(root).resolve(file),export.resolve(file));
+                }
+            }
             System.out.println("Saved-world stop/restart: two independent JVMs and encrypted joins, drain-before-save with old lock held, retained verified player pose and exact reopened chunk/light");
         }finally{
             try(var paths=Files.walk(root)){for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.delete(p);}

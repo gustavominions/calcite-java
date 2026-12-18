@@ -144,8 +144,10 @@ class Axis:
                 "full_match": counts.get("match", 0) == denominator}
 
 
-def slice_match(axis, advertised, selected, expected):
+def slice_match(axis, advertised, selected, expected, *, explicit=False):
     comparable = {p for p in selected if advertised.get(p) == expected[p]["probe_version"]}
+    if explicit and comparable != selected:
+        return False
     seen = 0
     for probe in comparable:
         row = axis["by_probe"].get(probe, {})
@@ -430,8 +432,9 @@ def main():
         gv = gold.report(denominator)
         nv = original.report(denominator)
         differences = annotate_divergences(gv, nv, json.loads(DIVERGENCES.read_text()), native_verified)
-        for axis, axis_selected in ((gv, selected), (nv, selected_native)):
-            axis["slice_match"] = slice_match(axis, j_hello["probes"], axis_selected, expected)
+        gv["slice_match"] = slice_match(gv, j_hello["probes"], selected, expected, explicit=a.probe is not None)
+        nv["slice_match"] = slice_match(nv, j_hello["probes"], selected_native, expected,
+                                        explicit=a.probe is not None or a.native_probe is not None)
         nv["full_match"] = nv["full_match"] and native_verified
         nv["slice_match"] = nv["slice_match"] and native_verified
         gates = {"vanilla-full": gv["full_match"], "native-full": nv["full_match"],
