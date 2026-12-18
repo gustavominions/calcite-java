@@ -90,9 +90,9 @@ stage or change an actual world.
 
 ### Virtual legacy level metadata
 
-`--filefix-legacy-level-slice` takes metadata-only 4189–4769 worlds
-through the version-gated locator flag, border, spawn, game rule and
-clock fixes, then uses the later typed metadata split. It also handles
+`--filefix-legacy-level-slice` takes metadata-only 2730–4769 worlds
+through the version-gated feature flag, End fight, border, spawn, game
+rule and clock fixes, then uses the later typed metadata split. It also handles
 literal boss labels, stock noise world generation settings and the
 typed `level.dat_old` fallback when the primary file is missing.
 A raw world generation tag is preserved, with its original read
@@ -120,10 +120,10 @@ each file's existing NBT and data version. Nonmatching map or command
 storage names stay in place. Dimension data, regions, and other
 auxiliary paths are not accepted by this path slice.
 
-Nine more sealed cases match both full references: `bare-4189`, `little-4189`,
+Ten more sealed cases match both full references: `bare-2730`, `bare-4189`, `little-4189`,
 `only-old-4189`, three raw 4189 world generation settings, `hardcore-4189`,
 `player-unversioned-4189` and `names-4189`. With all three virtual
-metadata profiles, 22 of 175 filefix cases match.
+metadata profiles, 23 of 175 filefix cases match.
 
 ### Generated template directory rename
 

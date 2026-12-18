@@ -8,23 +8,28 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Map;
 
-/** Packs the 4189–4769 level scalars into their 4770 fields before the saved-data split. */
+/** Packs the 2730–4769 level scalars into their 4770 fields before the saved-data split. */
 public final class LegacyLevelMetadataPacking {
     private LegacyLevelMetadataPacking() {}
 
     public static int version(CompoundTag levelFile) {
         if (levelFile.children().get("Data") instanceof CompoundTag data) {
             int version = ChunkSidecarNbt.version(data, -1);
-            if (version >= 4189 && version < 4770) return version;
+            if (version >= 2730 && version < 4770) return version;
         }
-        throw new UnsupportedOperationException("outside the 4189–4769 metadata packing slice");
+        throw new UnsupportedOperationException("outside the 2730–4769 metadata packing slice");
     }
 
     /** Leaves boss labels, world generation data and embedded players to their own typed fixers. */
     public static CompoundTag pack(CompoundTag levelFile) {
         int from = version(levelFile);
         var level = new HashMap<>(((CompoundTag)levelFile.children().get("Data")).children());
-        if (from < 4424) removeLocatorFlag(level);
+        if (from < 3440) removeFlag(level, "minecraft:update_1_20");
+        if (from < 3459 && !level.containsKey("DragonFight")) level.put("DragonFight", legacyDragonFight(level));
+        if (from < 3939) removeFlag(level, "minecraft:update_1_21");
+        if (from < 4067) removeFlag(level, "minecraft:bundle");
+        if (from < 4180) removeFlag(level, "minecraft:winter_drop");
+        if (from < 4424) removeFlag(level, "minecraft:locator_bar");
         if (from < 4544) level.put("world_border", legacyBorder(level));
         if (from < 4548) level.put("spawn", legacySpawn(level));
         if (from < 4658) {
@@ -64,8 +69,24 @@ public final class LegacyLevelMetadataPacking {
                 "yaw", new FloatTag(yaw), "pitch", new FloatTag(0)));
     }
 
-    private static void removeLocatorFlag(Map<String, Tag> level) {
-        var flag = new StringTag("minecraft:locator_bar");
+    private static Tag legacyDragonFight(Map<String, Tag> level) {
+        if (!(level.get("DimensionData") instanceof CompoundTag dimensions)
+                || !(dimensions.children().get("1") instanceof CompoundTag end)
+                || !end.children().containsKey("DragonFight")) return new CompoundTag(Map.of());
+        var old = end.children().get("DragonFight");
+        if (!(old instanceof CompoundTag fight)
+                || !(fight.children().get("ExitPortalLocation") instanceof CompoundTag location)) return old;
+        var x = ChunkSidecarNbt.number(location.children().get("X"));
+        var y = ChunkSidecarNbt.number(location.children().get("Y"));
+        var z = ChunkSidecarNbt.number(location.children().get("Z"));
+        if (x == null || y == null || z == null) return old;
+        var fields = new HashMap<>(fight.children());
+        fields.put("ExitPortalLocation", new IntArrayTag(new int[]{x.intValue(), y.intValue(), z.intValue()}));
+        return new CompoundTag(fields);
+    }
+
+    private static void removeFlag(Map<String, Tag> level, String name) {
+        var flag = new StringTag(name);
         var removed = new ArrayList<Tag>();
         var oldRemoved = ChunkSidecarNbt.elements(level.get("removed_features"));
         if (oldRemoved != null) removed.addAll(oldRemoved);
