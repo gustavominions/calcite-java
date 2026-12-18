@@ -8,6 +8,22 @@ Unstarted or cancelled configuration releases its lease without saving. The opt-
 
 ## Evidence
 
+`PreparedWorldPlay` lets a headless caller compose the placement bridge and
+the Play tick on one owner, with a separate local peer and storage lane.
+It accepts one supplied admission to an ordinary survival Overworld. The
+caller supplies the bootstrap data; the owner assigns the position and streams
+only the already prepared terrain. The adapter does not open a listener, run
+authentication or Configuration exchange, or take over saving world data.
+
+`calcite.world.PreparedWorldLifecycleTest` runs without sockets, authentication,
+or a required registry export. A cancelled local ACK allocates no entity and
+releases its claim. A successful ACK publishes the prepared Overworld's first
+Anvil column; movement then runs on four fixed Play ticks. The owner drains
+before the storage lane writes.
+Reopening restores the pose under a fresh entity ID and checks the preserved
+slot and unrelated player data, the old player backup, and unchanged level
+and terrain bytes.
+
 Pinned original `2246d8100a78d9ab7784a3907e5d95fb0e051c80`: `src/server/network.calx`'s `verify` waits for an in-world duplicate's departure; `finish_kicked_session` finishes a listed-out player's pending quit before another one reads their save at join where the hook applies. `take_out` passes the live verified profile to `save_player_as`, `player_saves`, `saved_player`, and `player_tag`. The original saves more than this projection and has a wider login policy. The scoped Java fence preserves the relevant invariant that readmission cannot read an earlier verified player's pose before that departure's store settles. It does not emulate the network kick, journal service or full quit ordering.
 
 With `CALCITE_TEST_REGISTRY_SNAPSHOT` pointing to the locally generated official 26.4.1 registry export, run `calcite.world.SavedPlayerPoseContinuityTest`. The fixture uses real X25519/AES loopback, compressed Login → Configuration → Play, simulated local profile authority and real Anvil files copied into a disposable world. It does not contact authentication servers. After one player moves and closes the socket, another encrypted attempt with that verified UUID cannot reach Finish Configuration, allocate an entity or enter Play until the explicit storage flush. Meanwhile an independently verified second player retains the original holder, crosses the chunk boundary and receives the genuine frontier Anvil packet. The first player then rejoins at the saved coordinates and angles with a fresh entity ID. Bad later closes do not rewrite saves; tickets drain to zero. An additional isolated case tests stale-save rejection, the per-UUID failure fence, wrong owner and opt-in API bypass. All unrelated files are checked byte-for-byte.

@@ -33,6 +33,11 @@ public final class SavedChunkViewSource implements PlayerChunkView.Chunks, AutoC
         loader=new ThreadPoolExecutor(1,1,0L,TimeUnit.MILLISECONDS,new ArrayBlockingQueue<>(slots),
                 Thread.ofVirtual().name("calcite-anvil-view-",0).factory(),new ThreadPoolExecutor.AbortPolicy());
     }
+    /** A detached admission column is already readable before the view asks for its first batch. */
+    SavedChunkViewSource(Reader reader,int slots,ChunkPacket admitted){
+        this(reader,slots);
+        ready.put(admitted.position(),admitted);
+    }
     private void owner(){if(Thread.currentThread()!=owner)throw new IllegalStateException("saved view source is coordinator-owned");}
     void restrictTo(Predicate<ChunkPos> permitted){
         owner();
