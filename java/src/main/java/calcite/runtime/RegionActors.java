@@ -46,12 +46,16 @@ public final class RegionActors<C extends RegionActors.Contents<I>,I,M> implemen
     private final Supplier<? extends C> empty;
     // Structurally immutable while workers run; sorted by monotonically allocated actor IDs.
     private NavigableMap<Long,State<C,I>> actors=new TreeMap<>();
+    private volatile RegionLayout.Snapshot published;
+    private boolean laid;
     public RegionActors(int parallelism,Supplier<? extends C> empty){
         this.empty=Objects.requireNonNull(empty);
         actors.put(RegionLayout.GLOBAL,new State<>(empty.get()));
         scheduler=new RegionScheduler<>(parallelism);
+        published=scheduler.layout();
     }
-    public RegionLayout.Snapshot layout(){return scheduler.layout();}
+    /** Last complete layout; concurrent readers never see a region before its contents arrive. */
+    public RegionLayout.Snapshot layout(){return published;}
     public void tick(Work<C,I,M> work){
         Objects.requireNonNull(work);
         scheduler.tick(new RegionScheduler.Work<>(){
@@ -68,24 +72,28 @@ public final class RegionActors<C extends RegionActors.Contents<I>,I,M> implemen
                 return placement;
             }
             public void migrated(RegionLayout.Snapshot before,RegionLayout.Snapshot after){
-                if(before==after)return;
+                if(laid&&before==after)return;
                 var old=actors;
                 var live=new TreeMap<Long,State<C,I>>();
                 live.put(RegionLayout.GLOBAL,old.get(RegionLayout.GLOBAL));
                 for(var r:after.regions()){
                     var kept=old.get(r.id());live.put(r.id(),kept!=null?kept:new State<>(empty.get()));
                 }
-                // Migrating directly during extraction can make a later sender see a just-adopted
-                // item. First extract every sender's strays, then deliver all of them in ID order.
+                // extract live actors first, then retired ones; deliver by sender ID
                 var moves=new TreeMap<Long,List<Handoff<I>>>();
-                for(var entry:old.entrySet()){
-                    var leaving=entry.getValue().contents.strays(entry.getKey(),after);
-                    if(!leaving.isEmpty())moves.put(entry.getKey(),List.copyOf(leaving));
-                }
+                for(var entry:live.entrySet())collect(entry,after,moves);
+                for(var entry:old.entrySet())if(!live.containsKey(entry.getKey()))collect(entry,after,moves);
                 for(var m:moves.entrySet())for(var t:m.getValue())deliver(live,m.getKey(),t);
                 actors=live;
+                laid=true;
+                published=after;
             }
         });
+    }
+    private void collect(Map.Entry<Long,State<C,I>> entry,RegionLayout.Snapshot after,
+                         Map<Long,List<Handoff<I>>> moves){
+        var leaving=entry.getValue().contents.strays(entry.getKey(),after);
+        if(!leaving.isEmpty())moves.put(entry.getKey(),List.copyOf(leaving));
     }
     private void deliver(Map<Long,State<C,I>> live,long from,Handoff<I> handoff){
         var dest=live.getOrDefault(handoff.to,live.get(RegionLayout.GLOBAL));dest.contents.adopt(handoff.item,from);
