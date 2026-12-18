@@ -1,5 +1,6 @@
 package calcite.world;
 
+import calcite.game.ScheduledBlockTicks.Saved;
 import calcite.wire.NbtCodec;
 import calcite.wire.NbtCodec.CompoundTag;
 import calcite.wire.NbtCodec.ByteTag;
@@ -32,6 +33,7 @@ final class FeatureRegion {
     }
     record Poi(Pos pos,int before,int after) {}
     record Tick(int kind,Pos pos,int priority) {}
+    record Decorated(TerrainHandoff.Unlit terrain, SavedChunkTicks.Queues ticks) {}
     private record TickKey(int kind,Pos pos) {}
     private record BlockEntity(Tag data,boolean real) {}
     private static final ChunkProperties PROPERTIES=ChunkProperties.vanilla26_4_1();
@@ -312,6 +314,24 @@ final class FeatureRegion {
     void schedule(boolean fluid,int kind,Pos at,int priority) {
         var c=chunk(at.x,at.z);
         if(c!=null) (fluid?c.fluidsScheduled:c.blocksScheduled).putIfAbsent(new TickKey(kind,at),new Tick(kind,at,priority));
+    }
+
+    /** Materializes an unstructured column after all contributing feature passes, without ticking it. */
+    Decorated handoff(ChunkPos pos, Map<ChunkPos, List<RuntimePalette>> quartNeighborhood) {
+        var chunk = chunk(Math.multiplyExact(pos.x(), 16), Math.multiplyExact(pos.z(), 16));
+        if (chunk == null) throw new IllegalArgumentException("feature column outside the region");
+        if (!chunk.blockEntities.isEmpty() || !chunk.entities.isEmpty())
+            throw new UnsupportedOperationException("feature handoff with entities is not yet supported");
+        var filled = new NoiseTerrain.Chunk(chunk.level, chunk.blocks, chunk.baseFloor, chunk.baseSurface, chunk.post);
+        var terrain = TerrainHandoff.assemble(pos, filled, seed, quartNeighborhood);
+        return new Decorated(terrain, new SavedChunkTicks.Queues(
+                protoTicks(chunk.blocksScheduled), protoTicks(chunk.fluidsScheduled)));
+    }
+
+    private static List<Saved> protoTicks(Map<TickKey, Tick> ticks) {
+        // ProtoChunkTicks has deduped these in placement order. Its saved delay is always zero.
+        return ticks.values().stream().map(t -> new Saved(t.kind,
+                new calcite.game.BlockPos(t.pos.x, t.pos.y, t.pos.z), 0, t.priority)).toList();
     }
 
     List<Poi> poiChanges() { return List.copyOf(poi); }

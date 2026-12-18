@@ -67,7 +67,7 @@ public final class TerrainHandoffTest {
             bytes.putInt(ordinary.block(x, y, z));
         for (var kind : List.of(OCEAN_FLOOR_WG, WORLD_SURFACE_WG))
             for (int z = 0; z < 16; z++) for (int x = 0; x < 16; x++) bytes.putInt(ordinary.height(kind, x, z));
-        for (var section : stage.fluidPostProcessing()) {
+        for (var section : stage.postProcessing()) {
             bytes.putInt(section.size());
             for (int v : section) bytes.putInt(v);
         }

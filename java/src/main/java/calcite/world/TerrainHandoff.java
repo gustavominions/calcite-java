@@ -9,7 +9,7 @@ import java.util.Set;
 
 import static calcite.world.WorldChunk.Heightmap.*;
 
-/** Materializes a terrain stage as ordinary sections, before decoration and lighting. */
+/** Materializes generated blocks as ordinary sections, before lighting. */
 public final class TerrainHandoff {
     private static final int WORLD_CHUNKS = 30_000_000 >> 4;
     private static final int AIR = 0;
@@ -20,19 +20,19 @@ public final class TerrainHandoff {
         private final ChunkPos pos;
         private final WorldChunk column;
         private final List<RuntimePalette.DiskData> quarts;
-        private final List<List<Integer>> fluid;
+        private final List<List<Integer>> post;
 
-        private Unlit(ChunkPos pos, WorldChunk column, List<RuntimePalette.DiskData> quarts, List<List<Integer>> fluid) {
+        private Unlit(ChunkPos pos, WorldChunk column, List<RuntimePalette.DiskData> quarts, List<List<Integer>> post) {
             this.pos = pos;
             this.column = column;
             this.quarts = List.copyOf(quarts);
-            this.fluid = List.copyOf(fluid);
+            this.post = List.copyOf(post);
         }
 
         public ChunkPos position() { return pos; }
         public WorldChunk column() { return column; }
         public List<RuntimePalette.DiskData> noiseBiomes() { return quarts; }
-        public List<List<Integer>> fluidPostProcessing() { return fluid; }
+        public List<List<Integer>> postProcessing() { return post; }
     }
 
     /**
@@ -85,9 +85,9 @@ public final class TerrainHandoff {
                 biomes.set(x, dy, z, zoom.biome(source, minX + x, y + dy, minZ + z));
             }
             owner.restoreSection(y, blocks, biomes);
-            var fluid = terrain.fluidUpdates(sy);
-            for (int off : fluid) if (off < 0 || off >= 4096) throw new IllegalArgumentException("invalid fluid update offset");
-            pending.add(List.copyOf(fluid));
+            var marks = terrain.fluidUpdates(sy);
+            for (int off : marks) if (off < 0 || off >= 4096) throw new IllegalArgumentException("invalid post-processing offset");
+            pending.add(List.copyOf(marks));
         }
 
         int bits = Integer.SIZE - Integer.numberOfLeadingZeros(level.height());
