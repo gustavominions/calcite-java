@@ -43,3 +43,23 @@ python3 java/tools/check-filefix-game-rules.py --upstream /path/to/pinned/calcit
 ```
 
 The native fixture worlds are disposable. The checker verifies the original adapter's full outputs against the sealed strict-math Vanilla hashes, then compares only Java's typed game-rule output and missing-file message. This is not full `filefix` probe parity.
+
+### Virtual post-layout filefix
+
+`--filefix-post-layout-slice` compares complete `filefix` v3 output for
+already-moved 4772–4898 worlds containing only typed level metadata and
+optional game rules. It uses the same typed spectator-rule fix, stamps
+the level's version, and produces the virtual Linux hard-link transcript
+and final file tree. The optional old level backup is omitted as in the
+original. Java does not open, write, move, or lock any world files.
+
+```sh
+python3 tools/parity_inventory.py --upstream "$PINNED_UPSTREAM" \
+  --native-adapter "$NATIVE_ADAPTER" --native-receipt "$NATIVE_RECEIPT" \
+  --filefix-post-layout-slice --probe filefix --gate observe --report target/filefix-post-layout.json
+```
+
+Nine of 175 sealed cases match the complete output from both references:
+all nine replace level metadata and six replace the rules file.
+Older layouts, already-current filefix versions, nonmetadata files,
+region files and interrupted filefixes remain unimplemented.
