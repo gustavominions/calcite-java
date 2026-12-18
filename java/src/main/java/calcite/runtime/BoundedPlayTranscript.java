@@ -90,6 +90,7 @@ public final class BoundedPlayTranscript {
         private final PlayOrbTracking orb;
         private SavedDistanceOwner.Member distance;
         private final PlaySavedRespawn respawn;
+        private PlayPlayerStatus vitals;
         private boolean didRespawn,sameRealmRespawnPending,anchorLive;
         private PlaySavedRealmTransfer.Anchor realm;
         private int awaitingRealmAck=-1;
@@ -177,7 +178,7 @@ public final class BoundedPlayTranscript {
                                          PlayOptionsAudience audience,int serverView,int forcedView){
             boolean started=view.layout().isPresent(); // Also checks the coordinator bound to this view.
             Objects.requireNonNull(verified);Objects.requireNonNull(placement);Objects.requireNonNull(joined);Objects.requireNonNull(audience);
-            if(started||optionsSetup!=null||realm!=null||distance!=null||respawn!=null||orb!=null||
+            if(started||optionsSetup!=null||vitals!=null||realm!=null||distance!=null||respawn!=null||orb!=null||
                     inventory!=null||held!=null||digging!=null)
                 throw new IllegalStateException("Play client options require a clean fixed-realm session");
             if(!placement.committed(joined)||!joined.player().equals(verified.profile().id())||joined.entityId()<0||
@@ -189,6 +190,16 @@ public final class BoundedPlayTranscript {
                     radius!=PlayerChunkView.negotiatedRadius(verified.clientInformation().viewDistance(),serverView,forcedView))
                 throw new IllegalArgumentException("initial view does not match admitted Play client options");
             optionsSetup=new OptionsSetup(verified,joined,audience,serverView,forcedView);
+            return this;
+        }
+
+        /** opt an admitted stationary peaceful saved player into the original food and vitals tick */
+        public Session withPlayerStatus(PlayPlayerStatus status)throws ProtocolException{
+            if(view.layout().isPresent()||vitals!=null||realm==null||optionsSetup!=null||inventory!=null||
+                    held!=null||digging!=null||orb!=null||respawn!=null)
+                throw new ProtocolException("saved peaceful vitals require a clean fixed-realm Play owner");
+            Objects.requireNonNull(status).attach(realm,initial);
+            vitals=status;
             return this;
         }
 
@@ -303,7 +314,7 @@ public final class BoundedPlayTranscript {
     public boolean requestRegistryReload(){
         if(Thread.currentThread()!=owner.get())throw new IllegalStateException("registry reload is owner only");
         var e=lease.get();
-        if(e==null||!e.canTrack()||e.session==null||e.session.awaitingRealmAck>=0||e.reload==null||
+        if(e==null||!e.canTrack()||e.session==null||e.session.awaitingRealmAck>=0||e.session.vitals!=null||e.reload==null||
                 e.reload.machine().phase()!=RegistryReconfiguration.Phase.NEW)return false;
         if(e.session.distance!=null&&e.session.inventory!=null)return false; // Fixed saved inventory has no replacement-view proof.
         if(e.session.distance!=null&&!e.session.distance.mayResume(e.authenticated,e.reload,e.session.motion.snapshot()))return false;
@@ -322,7 +333,7 @@ public final class BoundedPlayTranscript {
         if(Thread.currentThread()!=owner.get())throw new IllegalStateException("saved realm transfer is owner only");
         Objects.requireNonNull(requested);
         var e=lease.get();
-        if(e==null||!e.canTrack()||e.session==null||e.session.realm==null||e.session.inventory!=null||e.session.awaitingRealmAck>=0)return false;
+        if(e==null||!e.canTrack()||e.session==null||e.session.realm==null||e.session.inventory!=null||e.session.vitals!=null||e.session.awaitingRealmAck>=0)return false;
         var s=e.session;var current=s.motion.snapshot();
         var prior=current.profile().abilities();var onto=requested.actor().abilities();var posture=current.profile().posture();
         if(!current.loaded()||current.awaitingTeleport()||!current.profile().body().alive()||
@@ -508,6 +519,7 @@ public final class BoundedPlayTranscript {
             if(s.digging!=null)s.digging.tickGameMode(outputs::add,s.view::sent);
             var end=s.motion.endOwnerTick(true);apply(e,end,outputs);
             if(s.inventory!=null)s.inventory.broadcast(outputs::add);
+            if(s.vitals!=null)s.vitals.tick(end.snapshot(),outputs::add);
             if(e.eof&&e.inbound.isEmpty()){e.emit(outputs.bodies);finish(e,CloseReason.PEER_EOF);return;}
             moveView(s,end.snapshot(),outputs);
             if(s.options!=null){
@@ -651,6 +663,7 @@ public final class BoundedPlayTranscript {
     }
 
     private static void apply(Exchange e,PlayMotionBinding.Reply reply,TickOutput outputs)throws IOException{
+        if(e.session.vitals!=null)e.session.vitals.checkPose(reply.snapshot());
         e.latest=reply.snapshot();
         if(e.session.distance!=null)e.session.distance.moved(e.latest);
         e.session.observed.accepted(e.authenticated,reply);

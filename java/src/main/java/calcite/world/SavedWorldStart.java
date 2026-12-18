@@ -5,6 +5,7 @@ import calcite.runtime.BoundedPlayTranscript;
 import calcite.runtime.JoinWirePrefix;
 import calcite.runtime.PinnedJoinWire;
 import calcite.runtime.PlayerPlacement;
+import calcite.runtime.PlayPlayerStatus;
 import calcite.runtime.PlaySavedRealmTransfer;
 import calcite.runtime.PlayerChunkView;
 import calcite.runtime.PlayRegistryResume;
@@ -45,6 +46,7 @@ public final class SavedWorldStart implements AutoCloseable {
     private final FileChannel lockFile;
     private final FileLock lock;
     private final LevelData level;
+    private final CompoundTag rules;
     private final PlayerSaveFiles players;
     private final boolean poseContinuity,editableContinuity;
     // Separate from the world I/O monitor: an occupied UUID can be refused even while a write blocks.
@@ -109,7 +111,7 @@ public final class SavedWorldStart implements AutoCloseable {
         var storage=directory("data/minecraft",true);
         realms=dimensionSettings(readData(storage.resolve("world_gen_settings.dat"),true));
         if(realm(level.spawn().dimension()).isEmpty())throw new IOException("saved world spawn dimension is not loaded");
-        var rules=readData(storage.resolve("game_rules.dat"),false);
+        rules=readData(storage.resolve("game_rules.dat"),false);
         clocks=readClocks(readData(storage.resolve("world_clocks.dat"),false),flag(rule(rules,"advance_time"),true));
         borders=readRealmBorders(storage);
         var edges=new HashMap<String,BlockRaycast.Border>();
@@ -680,6 +682,7 @@ public final class SavedWorldStart implements AutoCloseable {
         private boolean detached,collisionGranted;
         private int joinedSelected;
         private EditableCohort editable;
+        private PlayPlayerStatus vitals;
 
         private Prepared(LoginPackets.Profile owner,Realm realm,Optional<PlayerSaveFiles.Loaded> original,LoadedColumns loaded,
                          MovementShapeCatalog shapes,PlayerSession continuity){
@@ -736,17 +739,62 @@ public final class SavedWorldStart implements AutoCloseable {
 
         /** Grant one owner-thread realm capability for this saved player, after placement commits. */
         public PlaySavedRealmTransfer.Anchor realmAnchor(Result verified,PlayerPlacement.Join joined)throws ProtocolException{
+            checkAnchor(verified,joined);
+            return activateAnchor(joined,new PlaySavedRealmTransfer.Anchor(SavedWorldStart.this,realm.name(),joined.entityId()));
+        }
+
+        private void checkAnchor(Result verified,PlayerPlacement.Join joined)throws ProtocolException{
             check();
             if(anchor!=null||placement==null||!placement.committed(joined)||!owner.equals(verified.profile())||!owner.id().equals(joined.player())||
                     !realm.name().equals(joined.dimension())||!chunks.containsKey(joined.chunk()))
                 throw new ProtocolException("saved realm cannot bind this placement");
-            if(continuity!=null){
-                if(continuity.editing&&editable==null)throw new ProtocolException("saved edit owner did not bind its checked cohort");
-                continuity.activate();
-            }
-            joinedSelected=joined.selectedSlot();
-            return anchor=new PlaySavedRealmTransfer.Anchor(SavedWorldStart.this,realm.name(),joined.entityId());
+            if(continuity!=null&&continuity.editing&&editable==null)
+                throw new ProtocolException("saved edit owner did not bind its checked cohort");
         }
+
+        private PlaySavedRealmTransfer.Anchor activateAnchor(PlayerPlacement.Join joined,PlaySavedRealmTransfer.Anchor checked)throws ProtocolException{
+            if(continuity!=null)continuity.activate();
+            joinedSelected=joined.selectedSlot();
+            return anchor=checked;
+        }
+
+        public record StatusAdmission(PlaySavedRealmTransfer.Anchor anchor,PlayPlayerStatus status){}
+
+        /** Bind a persisted vitals snapshot to the checked idle peaceful owner before activating its lease. */
+        public StatusAdmission realmAnchorWithPlayerStatus(Result verified,PlayerPlacement.Join joined)throws IOException{
+            checkAnchor(verified,joined);
+            if(continuity==null||continuity.editing||!owner.equals(verified.profile())||
+                    joined.mode()!=PlayJoinPackets.GameMode.SURVIVAL||level.difficulty().hardcore()||
+                    difficulty!=PlayJoinPackets.Difficulty.PEACEFUL||!realm.name().equals(OVERWORLD)||!realm.flat())
+                throw new ProtocolException("saved vitals require a verified peaceful flat survival admission");
+            var fields=data.children();
+            for(String key:List.of("Inventory","equipment","attributes","Attributes","active_effects","post_effects",
+                    "RootVehicle","EnderItems","SelectedItem","ShoulderEntityLeft","ShoulderEntityRight")){
+                Tag value=fields.get(key);
+                if(value!=null&&!(value instanceof ListTag ls&&ls.elements().isEmpty())&&
+                        !(value instanceof CompoundTag cp&&cp.children().isEmpty()))
+                    throw new ProtocolException("saved vitals cannot ignore player state: "+key);
+            }
+            if(integer(fields.get("Fire"),0)>0||finite(fields.get("FallDistance"),0)>0||
+                    finite(fields.get("fall_distance"),0)>0)
+                throw new ProtocolException("saved vitals cannot ignore pending environmental damage");
+            var p=joined.position();
+            int x=(int)Math.floor(p.x()),y=(int)Math.floor(p.y()),z=(int)Math.floor(p.z());
+            var column=chunks.get(joined.chunk()).terrain();
+            var stock=VanillaWorldRegistries.v26_4_1().blockStates();
+            int stone=stock.decode(new StringTag("minecraft:stone")),air=stock.decode(new StringTag("minecraft:air"));
+            if(p.x()!=x+.5||p.y()!=y||p.z()!=z+.5||
+                    column.block(x&15,y-1,z&15)!=stone||column.block(x&15,y,z&15)!=air||
+                    column.block(x&15,y+1,z&15)!=air)
+                throw new ProtocolException("saved vitals require idle feet over a clear stone floor");
+            var checked=new PlaySavedRealmTransfer.Anchor(SavedWorldStart.this,realm.name(),joined.entityId());
+            var status=new PlayPlayerStatus(checked,new Vec3(p.x(),p.y(),p.z()),data,
+                    flag(rule(rules,"natural_health_regeneration"),true));
+            activateAnchor(joined,checked);
+            vitals=status;
+            return new StatusAdmission(checked,status);
+        }
+
         /** Freeze the coordinator's clean close pose. Call write() later on the serialized storage lane. */
         public Optional<PlayerPoseWrite> detachPose(Result verified,BoundedPlayTranscript.CloseInfo close)throws IOException{
             if(continuity!=null)throw new IOException("continuity world requires the verified player's drain path");
@@ -771,7 +819,7 @@ public final class SavedWorldStart implements AutoCloseable {
             if(!Double.isFinite(p.x())||!Double.isFinite(p.y())||!Double.isFinite(p.z())||p.y()<destination.bounds().minY()||
                     p.y()>=destination.bounds().maxY()||SavedWorldStart.this.distanceToBorder(destination,p.x(),p.z())<=0||
                     !Float.isFinite(r.yaw())||!Float.isFinite(r.pitch()))throw new IOException("closed player pose is outside the saved realm");
-            CompoundTag retained=data;
+            CompoundTag retained=vitals==null?data:vitals.saved(current,data);
             int selected=stock!=null&&stock.selection()>=0?stock.selection():joinedSelected;
             if(stock!=null){
                 if(!anchor.dimension().equals(current.dimension())||

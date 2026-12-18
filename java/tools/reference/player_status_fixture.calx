@@ -1,0 +1,117 @@
+module rig.player_status_fixture
+
+import nbt.snbt.{parse}
+import nbt.tag.{Tag}
+import protocol.play.{ClientboundSetExperience, ClientboundSetHealth}
+import protocol.state.{State}
+import protocol.wire.{Packet, Wire, Writer, write_packet}
+import world.entity_data.{EntityData, HEALTH, Value, player_data}
+import world.player_status.{Status, read_status, tick_food, tick_regeneration, write_status}
+
+fn hex(bytes: List<u8>) -> String {
+    let digits: [rune; 16] = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f']
+    var out = String()
+    for b in bytes {
+        out.push(digits[usize(u32(b) >> 4)])
+        out.push(digits[usize(b & 15)])
+    }
+    return out
+}
+
+fn snapshot(key: str, s: Status, d: EntityData, count: i32) {
+    let health = d.float(HEALTH).to_bits()
+    let sat = s.saturation.to_bits()
+    let exhaust = s.exhaustion.to_bits()
+    println("tick\t{key}\t{health}\t{s.food}\t{sat}\t{exhaust}\t{s.food_timer}\t{count}")
+}
+
+fn run(key: str, d: mut EntityData, s: mut Status, ticks: i32, difficulty: i32, naturally: bool) {
+    var count = 0
+    for _ in 0..ticks {
+        if tick_food(mut s, mut d, difficulty, naturally, 20.0f32) {
+            count += 1
+        }
+    }
+    snapshot(key, s, d, count)
+}
+
+fn packet<T: Wire + Packet>(key: str, p: T) {
+    var out = Writer.new()
+    write_packet(p, State.Play, mut out)
+    if let problem = out.problem() { panic(problem) }
+    let encoded = hex(out.into_bytes())
+    println("packet\t{key}\t{encoded}")
+}
+
+fn save(key: str, input: str, max_health: f32) {
+    let Tag.Compound(fields) = parse(String(input))! else panic("status fixture must be a compound")
+    var d = player_data()
+    let s = read_status(some(fields.copy()), mut d, max_health)
+    var result = fields.copy()
+    write_status(s, d, mut result)
+    var bytes = List<u8>()
+    Tag.Compound(result).write_any(mut bytes)!
+    let encoded = hex(bytes)
+    println("saved\t{key}\t{encoded}")
+}
+
+pub fn main() {
+    var d = player_data()
+    var s = Status { food: 10, saturation: 19.5f32 }
+    d.set(HEALTH, Value.Float(19.5f32))
+    tick_regeneration(mut s, mut d, 20, false, true, 20.0f32)
+    tick_regeneration(mut s, mut d, 20, true, false, 20.0f32)
+    snapshot("no_peaceful", s, d, 0)
+    tick_regeneration(mut s, mut d, 20, true, true, 20.0f32)
+    snapshot("peaceful20", s, d, 0)
+    tick_regeneration(mut s, mut d, 30, true, true, 20.0f32)
+    snapshot("peaceful30", s, d, 0)
+
+    var t = Status { saturation: 0.5f32, exhaustion: 4.0f32 }
+    run("exact_threshold", mut d, mut t, 1, 2, true)
+    t.exhaust(0.5f32)
+    run("saturation_spent", mut d, mut t, 1, 2, true)
+    t.exhaust(4.0f32)
+    run("peaceful_food_kept", mut d, mut t, 1, 0, true)
+    t.exhaust(4.0f32)
+    run("normal_food_spent", mut d, mut t, 1, 2, true)
+    t.exhaust(100.0f32)
+    run("only_one_exhaustion_step", mut d, mut t, 1, 2, true)
+
+    d.set(HEALTH, Value.Float(10.0f32))
+    var fast = Status { saturation: 3.25f32 }
+    run("fast_9", mut d, mut fast, 9, 2, true)
+    run("fast_10", mut d, mut fast, 1, 2, true)
+    var slow = Status { food: 18, saturation: 0.0f32 }
+    run("slow_79", mut d, mut slow, 79, 2, true)
+    run("slow_80", mut d, mut slow, 1, 2, true)
+    run("slow_disabled", mut d, mut slow, 80, 2, false)
+
+    d.set(HEALTH, Value.Float(10.0f32))
+    var hard = Status { food: 0, saturation: 0.0f32 }
+    run("starve_hard", mut d, mut hard, 160, 3, true)
+    var easy = Status { food: 0, saturation: 0.0f32 }
+    run("starve_easy", mut d, mut easy, 80, 1, true)
+    d.set(HEALTH, Value.Float(1.0f32))
+    var normal = Status { food: 0, saturation: 0.0f32 }
+    run("starve_normal_floor", mut d, mut normal, 80, 2, false)
+    d.set(HEALTH, Value.Float(1.5f32))
+    run("starve_normal_above", mut d, mut normal, 80, 2, false)
+
+    var eat = Status { food: 8, saturation: 0.0f32 }
+    eat.eat(3, 0.6f32)
+    snapshot("eat", eat, d, 0)
+    eat.add(-99, -10.0f32)
+    snapshot("add_clamped", eat, d, 0)
+
+    save("ordinary", "\{Health:30.0f,AbsorptionAmount:4.0f,Air:200s,XpLevel:3,XpP:0.5f,XpTotal:20,XpSeed:7,Score:9,foodLevel:15b,foodTickTimer:4,foodSaturationLevel:2.5d,foodExhaustionLevel:1.0f,Other:'kept'\}", 20.0f32)
+    save("folding", "\{Air:-0.5d,TicksFrozen:2.5f,XpLevel:-1.5d,XpTotal:-0.25f,XpSeed:-2.5f,Score:-0.5d,foodLevel:-0.5f,foodTickTimer:-3.5d,foodSaturationLevel:1152921573326323713L\}", 20.0f32)
+    save("defaults", "\{Health:'bad',TicksFrozen:-1,AbsorptionAmount:-0.0f,XpP:-0.0f,foodExhaustionLevel:-0.0f\}", 24.0f32)
+
+    packet("fresh_health", ClientboundSetHealth { health:20.0f32, food:20, saturation:5.0f32 })
+    packet("forced_health", ClientboundSetHealth { health:20.0f32, food:20, saturation:6.0f32 })
+    packet("zero_saturation", ClientboundSetHealth { health:20.0f32, food:20, saturation:0.0f32 })
+    packet("health_and_food", ClientboundSetHealth { health:17.25f32, food:18, saturation:1.25f32 })
+    packet("fresh_xp", ClientboundSetExperience { progress:0.0f32, level:0, total:0 })
+    packet("new_xp", ClientboundSetExperience { progress:0.125f32, level:17, total:1009 })
+}

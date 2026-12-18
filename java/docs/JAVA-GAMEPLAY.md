@@ -18,6 +18,7 @@ Upstream revision: `2246d8100a78d9ab7784a3907e5d95fb0e051c80`; data version: Min
 | `Mining` | `world/digging.calx`, `world/block_facts.calx` | Built-in block hardness/tool rules and ported digging speed/progress and scaled reach checks |
 | `MobPathSearch`, `WalkNodeEvaluator`, `VanillaPathTerrain` | `world/path_finder.calx`, `world/paths.calx`, `world/entity_facts.calx` | 37,840 built-in path types, direct-mapped block path cache, 14 upstream hazard cases, floors/doors/rails, and upstream straight/step/drop path, debug, target-order and thin-fence probes. The wired level, data-pack classification and flying/swimming evaluators are not ported. |
 | `MobEffects`, `PotionContents`, `ConsumeEffects`, `PlayerEffects` | `world/effects.calx`, `world/consume_effects.calx`, `world/player_effects.calx` | 41 effects in registry order, 3,157 tick decisions, 48 stock potion definitions and colors, exact saved NBT and detached player lifecycle tests |
+| `PlayerStatus` | `world/player_status.calx`, status sync in `server/network.calx` | 19 native float-bit food and regeneration traces, 3 typed NBT projections and 6 exact Play health/XP packets |
 | `CombatRules` | `world/living.calx` | Upstream cases for armor, resistance, protection, hit cooldown and in-game knockback vectors |
 | `FlowingFluid` | `world/flowing.calx` | In-memory tests for downward and sideways water, slopes, source conversion, lava contact, delayed rescheduling, plugin veto, and waterlogged fire extinguishing |
 
@@ -51,3 +52,38 @@ refreshes, but the model is not yet wired to a live player owner. Item
 consumable and death-protection actions are decoded; executing them against
 a level, totem handling, and the full living-entity effect tick are separate
 work. This slice does not change the sealed replay percentages.
+
+
+## Player vitals and food
+
+`PlayerStatus` preserves the original save-field defaults and numeric
+coercion, including deferred absorption clamping. It tracks peaceful
+regeneration, the two food-based healing rates and the starvation timer;
+the owner's combat path still handles a requested point of starvation
+damage. The existing health and experience codecs receive the original
+health, saturation-zero and total-XP update decisions.
+
+`PlayerStatusTest` consumes `src/test/resources/calcite/game/player-status-native-26.4.1.tsv`.
+To regenerate it, copy `tools/reference/player_status_fixture.calx` into
+`src/rig/` of the pinned original checkout and run it with `calx run`.
+The Java tests compare exact float bits and packet bodies, and compare
+NBT field values and types without requiring compound key order.
+The explicit saved-world pose route can opt into these vitals with
+`realmAnchorWithPlayerStatus` and `Session.withPlayerStatus`. Only a
+stationary, ordinary survival player in a peaceful flat Overworld, over
+a clear stone floor, with no active effects, equipment or special owner
+routes can use it. It sends health/XP through the existing Play
+transcript, advances food and healing on the admitted owner tick even before the
+motion acknowledgements, and
+saves the authoritative status with the pose on a clean drain and flush.
+Unsupported admission is rejected before the lease goes live; an
+out-of-scope pose must not be saved as a successful continuation. The
+default listener and ordinary saved-pose route remain unchanged.
+
+`SavedPlayerStatusContinuityTest` exercises real Anvil admission, the
+Play read/own/write lanes, admitted tick timing before and after motion acknowledgements, health/XP packets,
+two separate save/reopen cycles and the saved natural regeneration
+gamerule. Its channel is an in-memory fixture, not a separate TCP/login
+check. Active effects, damage, exhaustion caused by movement, non-idle
+gameplay and player metadata replication to other clients are outside
+this scope.
