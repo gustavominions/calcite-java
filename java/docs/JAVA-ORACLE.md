@@ -138,7 +138,7 @@ The upstream session bot writes a binary `SCENARIO.bin` capture. Each record
 has a state byte, a signed big-endian 32-bit length, and that many bytes of
 clientbound packet body (including the VarInt ID). State 255 represents a UTF-8
 step or event marker instead. Compare two captures from the same scenario,
-seed, configuration and build revision:
+seed and configuration, keeping each side's build revision with the capture:
 
 ```sh
 python3 tools/test_replay_session.py
