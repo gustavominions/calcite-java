@@ -107,12 +107,19 @@ or an official client session.
 
 `PreparedWorldPlay.prepareDryWalking` explicitly enables the existing
 on-foot input binding on the same pose-only owner and save lease. The
-caller owns the dry area; it does not cover swimming or vehicles. The
+fixed FULL/lit collision cohort must have zero nonempty fluid states,
+including waterlogged blocks. The counts come from the decoded Anvil
+palettes and pinned 26.4.1 block fluid predicates, not a caller flag.
+The initial standing box must be clear and have support immediately
+below it in the same collision view. This does not prove every path in
+the terrain is traversable or cover swimming, hazards or vehicles. The
 original `handlePlayerInput` retains flags before the loaded packet but
 does not crouch until a new loaded input. The prepared-world fixture
 checks that order, crouching while walking, release to standing, and
-the resulting saved pose. The ordinary and editable preparation defaults
-and the packaged launcher are not changed.
+the resulting saved pose. `PreparedDryWalkingTest` rejects saved water
+and waterlogged stairs away from the spawn column and an unsupported
+starting pose. The ordinary and editable preparation defaults and the
+packaged launcher are not changed.
 
 ## Fresh join presentation
 

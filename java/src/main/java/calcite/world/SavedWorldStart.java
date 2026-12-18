@@ -754,6 +754,21 @@ public final class SavedWorldStart implements AutoCloseable {
             return PinnedJoinWire.prefix(registry,verified,joined,dimensions,new JoinWirePrefix.Settings(level.difficulty().hardcore(),
                     maxPlayers,viewDistance,simulationDistance,reducedDebug,immediateRespawn,limitedCrafting,secureChat,level.difficulty().locked()));
         }
+
+        /** Before a dry pose-only owner starts, check the whole fixed collision cohort, not just spawn. */
+        public void requireDryWalkingCohort() throws IOException {
+            active();
+            if(continuity==null||continuity.editing||coordinator.get()!=null||
+                    !realm.name().equals(OVERWORLD)||!realm.type().equals(OVERWORLD))
+                throw new IOException("dry walking requires an unopened stock Overworld pose owner");
+            for(var column:chunks.values()) {
+                var terrain=column.terrain();
+                for(int section=0;section<terrain.sectionCount();section++) {
+                    if(terrain.counts(section).fluid()!=0)throw new IOException("dry walking cohort contains fluid");
+                }
+            }
+        }
+
         /** The initialized border for this exact verified admission, not the default spawn realm's. */
         public PlayLevelInfoPackets.Border border(Result verified,PlayerPlacement.Join joined)throws ProtocolException{
             requireDistanceJoin(joined);

@@ -79,7 +79,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
         return prepare(world, admitted, random, entityIds, packets, null, false);
     }
 
-    /** The caller owns a dry on-foot area for this prepared pose-only session. */
+    /** Check the fixed cohort before admitting dry on-foot input for this pose-only session. */
     public static PreparedWorldPlay prepareDryWalking(SavedWorldStart world, Result admitted, LongSupplier random,
                                                        IntSupplier entityIds, JoinPackets packets) throws IOException {
         return prepare(world, admitted, random, entityIds, packets, null, true);
@@ -97,7 +97,11 @@ public final class PreparedWorldPlay implements AutoCloseable {
                                              SavedOrdinaryPlacement.Site approvedSite, boolean dryWalking) throws IOException {
         Objects.requireNonNull(random); Objects.requireNonNull(entityIds); Objects.requireNonNull(packets);
         var lease = approvedSite == null ? world.reservePlayer(admitted) : world.reserveEditablePlayer(admitted);
-        try { return new PreparedWorldPlay(world, admitted, lease, lease.prepare(), random, entityIds, packets, approvedSite, dryWalking); }
+        try {
+            var prepared=lease.prepare();
+            if(dryWalking)prepared.requireDryWalkingCohort();
+            return new PreparedWorldPlay(world, admitted, lease, prepared, random, entityIds, packets, approvedSite, dryWalking);
+        }
         catch (IOException | RuntimeException e) { lease.close(); throw e; }
     }
 
@@ -139,7 +143,14 @@ public final class PreparedWorldPlay implements AutoCloseable {
         var p = joined.position();
         var pos = new Vec3(p.x(), p.y(), p.z());
         var rotation = new AuthoritativeMovement.Angles(joined.rotation().yaw(), joined.rotation().pitch());
-        var motion = new AuthoritativeMovement(prepared.collision(source, joined), pos, rotation);
+        var collision = prepared.collision(source, joined);
+        var motion = new AuthoritativeMovement(collision, pos, rotation);
+        if(dryWalking) {
+            var at=motion.snapshot();
+            var standing=at.box().deflate(1.0e-7);
+            if(!collision.boxFree(at,standing)||collision.boxFree(at,standing.move(0,-1.0e-5,0)))
+                throw new IOException("dry walking requires a clear supported standing position");
+        }
         var teleport = motion.teleport(pos, rotation);
         var position = PlayJoinBootstrap.readPosition(PlayMotionBinding.encodeTeleport(teleport));
         var presentation = Objects.requireNonNull(packets.snapshot(source, prepared, joined, position));
