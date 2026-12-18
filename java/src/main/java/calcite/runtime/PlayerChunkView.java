@@ -98,6 +98,15 @@ public final class PlayerChunkView {
     public boolean pending(ChunkPos c){owner();return pending.has(c.pack());}
     public List<ChunkPos> tracked(){owner();return tracked;}
     public Optional<View> layout(){owner();return Optional.ofNullable(view);}
+
+    /** Already committed snapshots from this view's level, in the producer's update order. */
+    public Optional<byte[]> biomeUpdate(List<PlayWorldPackets.BiomeData> changed)throws IOException{
+        owner();
+        var received=new ArrayList<PlayWorldPackets.BiomeData>();
+        for(var chunk:changed)if(seen.contains(chunk.position()))received.add(chunk);
+        return received.isEmpty()?Optional.empty():Optional.of(PlayWorldPackets.writeBiomes(received));
+    }
+
     public static int negotiatedRadius(int requested,int serverView,int forced){
         int chosen=forced>0?forced:Math.clamp(requested,2,serverView);
         if(chosen>VANILLA_MAX_VIEW)throw new IllegalArgumentException("wide Calcite views need the far-chunk sender");

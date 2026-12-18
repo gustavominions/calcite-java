@@ -177,6 +177,13 @@ public final class WorldChunk {
     /** Section encoding used by Calcite when sending a full chunk packet. */
     public byte[] writePacketSections() { return writeSections(true); }
 
+    /** Only the biome palettes, from the bottom section up. */
+    public byte[] writeBiomeSections() {
+        var data=new ByteArrayOutputStream();
+        for(Section s:sections) data.writeBytes(s.biomes.wire());
+        return data.toByteArray();
+    }
+
     private byte[] writeSections(boolean alignedBlocks) {
         try {
             var data=new ByteArrayOutputStream();
