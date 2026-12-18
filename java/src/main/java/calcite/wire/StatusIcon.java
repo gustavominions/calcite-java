@@ -71,6 +71,7 @@ public final class StatusIcon {
 
     private static ProtocolException failure(String reason) { return new ProtocolException(ERROR + reason); }
     String base64() { return base64; }
+    byte[] png() { return Base64.getDecoder().decode(base64); }
 
     @Override public boolean equals(Object other) {
         return other instanceof StatusIcon icon && base64.equals(icon.base64);

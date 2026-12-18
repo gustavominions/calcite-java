@@ -1,0 +1,56 @@
+/// Pinned Recipes.of and UpdateRecipes on selected ordinary 26.4.1 data entries.
+module stock_recipe_update_fixture
+
+import nbt.snbt.{parse as snbt}
+import protocol.play.{ClientboundUpdateRecipes, ItemSet}
+import protocol.state.{State}
+import protocol.wire.{Writer, write_packet}
+import registry.registries.{Registries, builtin_registries}
+import registry.registry.{Registry, Tag}
+import registry.streams.{Streams}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import std.bytes.{hex}
+import world.recipes.{Recipes}
+
+fn put(reg: mut Registry, key: str, data: str) {
+    reg.add(Identifier.parse(String(key))!, none)
+    var wire = List<u8>()
+    snbt(String(data))!.write_any(mut wire)!
+    reg.contents.push(wire)
+}
+
+fn emit(reg: Registry, has_tag: bool, label: str) {
+    var r = Registries { synced: [], builtin: builtin_registries(), reloadable: [reg.copy()] }
+    if has_tag {
+        let at = r.find_builtin("item")!
+        let ingot = r.builtin[at].id(Identifier.parse("minecraft:netherite_ingot")!)!
+        r.builtin[at].tags.push(Tag { name: Identifier.parse("minecraft:netherite_tool_materials")!, values: [ingot] })
+    }
+    var logs = List<Entry>()
+    let recipes = Recipes.of(r, Streams.new(), mut logs)
+    assert(recipes.cutting.len() == 2)
+    assert(logs.len() == (if has_tag { 0 } else { 1 }))
+    var sets = List<ItemSet>()
+    for (key, items) in recipes.item_sets { sets.push(ItemSet { key: key.copy(), items: items.copy() }) }
+    var out = Writer.new()
+    write_packet(ClientboundUpdateRecipes { item_sets: sets, stonecutter: recipes.stonecutter }, State.Play, mut out)
+    if let e = out.problem() { panic(e) }
+    println("{label}\t{hex(out.into_bytes())}")
+}
+
+pub fn main() {
+    var reg = Registry.new(Identifier.parse("minecraft:recipe")!, false)
+    put(mut reg, "minecraft:stone_slab_from_stone_stonecutting", "\{type:'minecraft:stonecutting',ingredient:'minecraft:stone',result:\{id:'minecraft:stone_slab',count:2\}\}")
+    put(mut reg, "minecraft:iron_ingot_from_smelting_raw_iron", "\{type:'minecraft:smelting',group:'iron_ingot',ingredient:'minecraft:raw_iron',result:\{id:'minecraft:iron_ingot'\},cookingtime:200,experience:0.7f\}")
+    put(mut reg, "minecraft:copper_ingot_from_smelting_copper_ore", "\{type:'minecraft:smelting',group:'copper_ingot',ingredient:'minecraft:copper_ore',result:\{id:'minecraft:copper_ingot'\},cookingtime:200,experience:0.7f\}")
+    put(mut reg, "minecraft:iron_ingot_from_blasting_raw_iron", "\{type:'minecraft:blasting',group:'iron_ingot',ingredient:'minecraft:raw_iron',result:\{id:'minecraft:iron_ingot'\},cookingtime:200,experience:0.7f\}")
+    put(mut reg, "minecraft:cooked_cod_from_smoking", "\{type:'minecraft:smoking',category:'food',ingredient:'minecraft:cod',result:\{id:'minecraft:cooked_cod'\},cookingtime:200,experience:0.35f\}")
+    put(mut reg, "minecraft:cooked_cod_from_campfire_cooking", "\{type:'minecraft:campfire_cooking',category:'food',ingredient:'minecraft:cod',result:\{id:'minecraft:cooked_cod'\},cookingtime:600,experience:0.35f\}")
+    put(mut reg, "minecraft:netherite_pickaxe_smithing", "\{type:'minecraft:smithing_transform',base:'minecraft:diamond_pickaxe',template:'minecraft:netherite_upgrade_smithing_template',addition:'#minecraft:netherite_tool_materials',result:\{id:'minecraft:netherite_pickaxe'\}\}")
+    // For brewing the packet projects the two item ingredients, not the potion output.
+    put(mut reg, "minecraft:brewing/lingering_potion_awkward_blaze_powder", "\{type:'minecraft:brewing',input:\{item:'minecraft:lingering_potion'\},reagent:\{item:'minecraft:blaze_powder'\}\}")
+    put(mut reg, "minecraft:cobblestone_slab_from_stone_stonecutting", "\{type:'minecraft:stonecutting',ingredient:'minecraft:stone',result:\{id:'minecraft:cobblestone_slab',count:2\}\}")
+    emit(reg, true, "selected-stock")
+    emit(reg, false, "missing-smithing-tag")
+}

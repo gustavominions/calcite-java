@@ -44,10 +44,29 @@ def builtin_entries(source: str, index: int) -> list[str]:
     return decode_list(match.group(1))
 
 
+def write_ordinary_wire(path: Path, parents: list, facts: list, arg_types: list) -> None:
+    eligible = set()
+    lines = ["# MIT Calcite ordinary command wire metadata; pinned source: " + REVISION,
+             "# node name parser suggestion (-1 = none)"]
+    for i, (parent, fact) in enumerate(zip(parents, facts, strict=True)):
+        if i != 0 and (parent not in eligible or (fact >> 3) & 7 > 1):
+            continue
+        eligible.add(i)
+        if fact & 3 == 2:
+            parser = fact >> 16
+            suggestion = ((fact >> 6) & 7) - 1
+            if suggestion not in (-1, 0):
+                raise ValueError("unsupported ordinary wire suggestion")
+            lines.append(f"{i}\t{arg_types[parser]}\t{parser}\t{suggestion}")
+    assert len(eligible) == 26 and len(lines) == 12
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--upstream",required=True,type=Path)
     parser.add_argument("--output",required=True,type=Path)
+    parser.add_argument("--ordinary-wire-output",type=Path)
     args = parser.parse_args()
     tree = frozen_text(args.upstream,"src/command/tree.calx")
     builtin = frozen_text(args.upstream,"src/registry/builtin.calx")
@@ -93,6 +112,8 @@ def main() -> None:
         for name in names:
             lines.append("entry\tminecraft:"+registry+"\tminecraft:"+name)
     args.output.write_text("\n".join(lines)+"\n",encoding="utf-8")
+    if args.ordinary_wire_output is not None:
+        write_ordinary_wire(args.ordinary_wire_output, parents, facts, arg_types)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,56 @@
+module tick_rate_snapshot_fixture
+
+import server.regions.{Regions, WholeTick}
+import server.tick_rate.{TickRate}
+import test.support.region_sim.{Bodies}
+
+// Network.level_info reads exactly this rate, freeze flag and counter.
+fn row(label: String, live: TickRate) {
+    println("{label} {live.rate.to_bits()} {live.frozen} {live.to_run} {live.runs}")
+}
+
+struct Owner {
+    rate: TickRate
+}
+
+impl WholeTick for Owner {
+    fn packet_phase(mut self, now: u64) -> bool {
+        row("gate {now}",self.rate)
+        if now == 1 { return false }
+        self.rate.tick()
+        return true
+    }
+
+    fn global_phase(mut self, now: u64) { row("accepted {now}",self.rate) }
+
+    fn world_phase(mut self, now: u64) { _ = now }
+
+    fn barrier(mut self) {}
+}
+
+pub fn main() {
+    var owner = Owner{rate:TickRate()}
+    row("default",owner.rate)
+    owner.rate.set_rate(0.5f32)
+    row("clamp",owner.rate)
+    owner.rate.set_rate(47.125f32)
+    owner.rate.frozen = true
+    assert(owner.rate.step(3))
+    var done = 0
+    for t in 1u64..6 {
+        if Regions<Bodies,i64>.tick_whole(mut owner,t) { done += 1 }
+    }
+    println("complete {done}")
+    assert(owner.rate.step(2))
+    owner.rate.frozen = false
+    row("thawed",owner.rate)
+    owner.rate.tick()
+    row("thawed tick",owner.rate)
+    owner.rate.frozen = true
+    assert(not owner.rate.sprint(3))
+    row("sprint",owner.rate)
+    _ = owner.rate.finish_sprint()
+    row("sprint done",owner.rate)
+    assert(owner.rate.stop_stepping())
+    row("steps stopped",owner.rate)
+}

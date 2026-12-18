@@ -16,7 +16,8 @@ public final class PlayRecipeBookPackets {
     private static final int CHANGE = id(SERVERBOUND, "recipe_book_change_settings"), SEEN = id(SERVERBOUND, "recipe_book_seen_recipe"),
             ADD = id(CLIENTBOUND, "recipe_book_add"), REMOVE = id(CLIENTBOUND, "recipe_book_remove");
     static final int MAX_ENTRIES = 8192;
-    private static final int MAX_SLOTS = 128, MAX_HOLDERS = 8192, MAX_NESTING = 8;
+    static final int MAX_HOLDERS = 8192;
+    private static final int MAX_SLOTS = 128, MAX_NESTING = 8;
     private PlayRecipeBookPackets() {}
 
     public enum Tab { CRAFTING, FURNACE, BLAST_FURNACE, SMOKER;
@@ -248,6 +249,19 @@ public final class PlayRecipeBookPackets {
             case 10 -> new Composite(readSlots(r,budget,depth+1));
             default -> throw new ProtocolException("Unsupported stock recipe slot display kind");
         };
+    }
+
+    static PlayRecipePackets.RegistryEntries stonecutterEntries(List<StockRecipeUpdate.Stonecutting> cuts)
+            throws ProtocolException {
+        var out = new PacketWriter();
+        var budget = new EntryBudget();
+        for (var cut : cuts) {
+            if (cut.result().itemId() <= 0) throw new ProtocolException("stock stonecutter result must not be air");
+            writeIngredient(out, cut.input(), budget);
+            writeSlot(out, cut.result(), budget, 0);
+            if (out.size() > MAX_PAYLOAD) throw new ProtocolException("stonecutter recipes exceed wire budget");
+        }
+        return new PlayRecipePackets.RegistryEntries(cuts.size(), out.toByteArray());
     }
 
     private static void writeIngredient(PacketWriter w, Ingredient ingredient, EntryBudget budget) throws ProtocolException {

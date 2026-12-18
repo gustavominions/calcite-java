@@ -1,0 +1,37 @@
+module prepared_join_display_fixture
+
+import auth.profile.{ProfileProperty}
+import chat.component.{Component}
+import java.base64.{decode}
+import java.uuid.{Uuid}
+import protocol.play.{ClientboundPlayerInfoUpdate, ClientboundServerData, PlayerEntry, PlayerInfo}
+import protocol.state.{State}
+import protocol.wire.{Packet, Wire, Writer, write_packet}
+import server.status.{ServerStatus, check_icon}
+import world.modes.{GameType}
+
+fn emit<T: Wire + Packet>(packet:T) {
+    var writer=Writer.new()
+    write_packet(packet,State.Play,mut writer)
+    if let problem=writer.problem() { panic(problem) }
+    let digits: [rune;16]=['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f']
+    var line=String()
+    for byte in writer.into_bytes() {
+        line.push(digits[usize(byte / 16)])
+        line.push(digits[usize(byte & 15)])
+    }
+    println(line)
+}
+
+pub fn main() {
+    let png=decode("iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAAZUlEQVR42u3QQREAAAQAMGGEE0tTcjh7rMAiq+ezECBAgAABAgQIECBAgAABAgQIECBAgAABAgQIECBAgAABAgQIECBAgAABAgQIECBAgAABAgQIECBAgAABAgQIECBAgAABAu5bRc+x/6haMUUAAAAASUVORK5CYII=")!
+    let status=ServerStatus.starting(Component.literal("Pátio \"Calx\""),1,some(check_icon(png)!))
+    emit(ClientboundServerData {motd:status.description.copy(),icon:status.favicon.copy()})
+    emit(ClientboundPlayerInfoUpdate {info:PlayerInfo.initializing([])})
+    let id=Uuid.parse("00000000-0000-01f5-0000-00000000033b")!
+    let properties:List<ProfileProperty>=[ProfileProperty {name:"textures",value:"fixture",signature:some("sample")}]
+    for mask in [64,2] {
+        emit(ClientboundPlayerInfoUpdate {info:PlayerInfo.initializing([PlayerEntry {id:id,name:"PreparedPlayer",
+            properties:properties.copy(),game_type:GameType.Survival,listed:true,latency:37,show_hat:mask & 64 != 0}])})
+    }
+}

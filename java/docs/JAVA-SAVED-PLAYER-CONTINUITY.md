@@ -104,3 +104,16 @@ preparation, drives the same owner and handles storage under the same save
 lease after the connection drains. A launcher close aborts socket I/O; for
 an orderly shutdown first stop the owner. This is not a gameplay CLI flag
 or an official client session.
+
+## Fresh join presentation
+
+`PreparedJoinDisplay.freshSolo` supplies `server_data` and the tab entries
+for a caller-owned fresh solo join. It projects the actual advertised
+description and validated PNG without reencoding the image, and it checks
+the placed UUID against the final configuration result. The tab keeps the
+verified profile's properties, placed game mode, owner's initial latency and
+the final client hat bit. This is presentation only, not admission, chat,
+recipes, commands, weather or the rest of the join.
+`PreparedJoinDisplayTest` compares four packet bodies emitted by pinned
+Calcite in `tools/reference/prepared_join_display_fixture.calx` with a
+nonempty literal, a PNG, an initial empty others list and both hat states.

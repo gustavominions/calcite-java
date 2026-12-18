@@ -6,6 +6,7 @@ import java.util.Locale;
 public final class TickRate {
     public enum Sprinting { NOW, WAITS, DONE }
     public record Report(int ticksPerSecond, String millisecondsPerTick) {}
+    public record Snapshot(float rate, boolean frozen, int stepsRemaining) {}
     private float rate = 20;
     private long nanos = 50_000_000;
     private boolean frozen, frozenBefore, runs = true;
@@ -16,6 +17,8 @@ public final class TickRate {
         rate = value > 1f ? value : 1f;
         nanos = (long)(1_000_000_000.0 / rate);
     }
+    /** Capture the target rate, freeze flag and remaining steps from one owner state. */
+    public synchronized Snapshot snapshot() { return new Snapshot(rate, frozen, toRun); }
     public synchronized float rate() { return rate; }
     public synchronized long nanos() { return nanos; }
     public synchronized float millisPerTick() { return (float)nanos / 1_000_000f; }

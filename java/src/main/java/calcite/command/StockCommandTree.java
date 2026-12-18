@@ -1,0 +1,103 @@
+package calcite.command;
+
+// Projection of upstream MIT Calcite command/dispatcher.calx and server/commands.calx.
+// Copyright (c) 2026 Aaen Studios. See META-INF/LICENSE-CALCITE.txt.
+
+import calcite.wire.CommandTreePacket;
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.OptionalInt;
+
+/** Stock, plugin-free command eligibility only. This does not install command handlers. */
+public final class StockCommandTree {
+    private record ArgumentWire(String name,int parser,int suggestion) {}
+    private record Visible(List<Integer> children,OptionalInt redirect) {}
+    private static final class Pinned {
+        static final CommandGrammar GRAMMAR=CommandGrammar.load();
+        static final Map<Integer,ArgumentWire> WIRE=readWire();
+    }
+
+    private StockCommandTree() {}
+
+    /** The native vanilla-feature tree for an already selected permission level 0 or 1. */
+    public static CommandTreePacket.Tree ordinary(int permissionLevel) {
+        if(permissionLevel<0||permissionLevel>1)throw new IllegalArgumentException("ordinary command tree requires permission level 0 or 1");
+        var copied=new HashMap<Integer,Visible>();
+        copy(0,permissionLevel,copied);
+        var pending=new ArrayDeque<Integer>();
+        pending.add(0);
+        var numbered=new HashMap<Integer,Integer>();
+        var order=new ArrayList<Integer>();
+        while(!pending.isEmpty()) {
+            int id=pending.removeFirst();
+            if(numbered.putIfAbsent(id,order.size())!=null)continue;
+            order.add(id);
+            var visible=copied.get(id);
+            pending.addAll(visible.children());
+            visible.redirect().ifPresent(pending::addLast);
+        }
+        var nodes=new ArrayList<CommandTreePacket.Node>(order.size());
+        for(int id:order) {
+            var node=Pinned.GRAMMAR.nodes.get(id);
+            var visible=copied.get(id);
+            OptionalInt redirect=visible.redirect().isPresent()
+                    ?OptionalInt.of(numbered.get(visible.redirect().getAsInt())):OptionalInt.empty();
+            nodes.add(new CommandTreePacket.Node(kind(id,node),node.executable(),node.level()>0,
+                    visible.children().stream().map(numbered::get).toList(),redirect));
+        }
+        return new CommandTreePacket.Tree(nodes,0);
+    }
+
+    private static void copy(int id,int permission,Map<Integer,Visible> copied) {
+        var node=Pinned.GRAMMAR.nodes.get(id);
+        var children=new ArrayList<Integer>();
+        // The original only redirects to copies already made in the depth-first walk.
+        OptionalInt target=copied.containsKey(node.redirect())?OptionalInt.of(node.redirect()):OptionalInt.empty();
+        copied.put(id,new Visible(children,target));
+        for(int child:node.children()) {
+            if(Pinned.GRAMMAR.nodes.get(child).level()>permission)continue;
+            children.add(child);
+            copy(child,permission,copied);
+        }
+    }
+
+    private static CommandTreePacket.Kind kind(int id,CommandGrammar.Node node) {
+        return switch(node.kind()) {
+            case 0 -> new CommandTreePacket.Root();
+            case 1 -> new CommandTreePacket.Literal(node.name());
+            case 2 -> {
+                var wire=Pinned.WIRE.get(id);
+                if(wire==null||!wire.name().equals(node.parser()))throw new IllegalStateException("ordinary command argument wire metadata differs");
+                Optional<CommandTreePacket.Suggestion> ask=wire.suggestion()<0?Optional.empty()
+                        :Optional.of(new CommandTreePacket.Suggestion(wire.suggestion(),List.of()));
+                yield new CommandTreePacket.Argument(node.name(),wire.parser(),node.properties(),ask);
+            }
+            default -> throw new IllegalStateException("unknown pinned command node kind");
+        };
+    }
+
+    private static Map<Integer,ArgumentWire> readWire() {
+        var resource=StockCommandTree.class.getResourceAsStream("/calcite/command/ordinary-wire-26.4.1.tsv");
+        if(resource==null)throw new IllegalStateException("missing ordinary command wire metadata");
+        try(var reader=new BufferedReader(new InputStreamReader(resource,StandardCharsets.UTF_8))) {
+            var rows=new HashMap<Integer,ArgumentWire>();
+            for(String line;(line=reader.readLine())!=null;) {
+                if(line.startsWith("#"))continue;
+                var cells=line.split("\t",-1);
+                if(cells.length!=4)throw new IllegalStateException("invalid ordinary command wire row");
+                int id=Integer.parseInt(cells[0]),parser=Integer.parseInt(cells[2]),suggestion=Integer.parseInt(cells[3]);
+                if(parser<0||suggestion< -1||suggestion>0||rows.putIfAbsent(id,new ArgumentWire(cells[1],parser,suggestion))!=null)
+                    throw new IllegalStateException("invalid ordinary command wire metadata");
+            }
+            return Map.copyOf(rows);
+        }catch(IOException failure){throw new IllegalStateException("cannot read ordinary command wire metadata",failure);}
+    }
+}

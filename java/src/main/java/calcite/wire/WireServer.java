@@ -83,6 +83,11 @@ public final class WireServer implements AutoCloseable {
             if (contact.length() > 4000) throw new IllegalArgumentException("contact too long");
         }
 
+        /** Play advertises the same literal description and checked icon as the status response. */
+        public PlayJoinBootstrap.ServerData playServerData() {
+            return new PlayJoinBootstrap.ServerData(new NbtCodec.StringTag(description),favicon.map(StatusIcon::png));
+        }
+
         public String json() {
             StringBuilder out = new StringBuilder("{");
             if (!description.isEmpty()) {

@@ -1,0 +1,17 @@
+default 1101004800 false 0 true
+clamp 1065353216 false 0 true
+gate 1 1111261184 true 3 true
+gate 2 1111261184 true 3 true
+accepted 2 1111261184 true 2 true
+gate 3 1111261184 true 2 true
+accepted 3 1111261184 true 1 true
+gate 4 1111261184 true 1 true
+accepted 4 1111261184 true 0 true
+gate 5 1111261184 true 0 true
+accepted 5 1111261184 true 0 false
+complete 4
+thawed 1111261184 false 2 false
+thawed tick 1111261184 false 1 true
+sprint 1111261184 false 1 true
+sprint done 1111261184 true 1 true
+steps stopped 1111261184 true 0 true

@@ -1,0 +1,12 @@
+# MIT Calcite ordinary command wire metadata; pinned source: 2246d8100a78d9ab7784a3907e5d95fb0e051c80
+# node name parser suggestion (-1 = none)
+1337	message	33	-1
+1647	greedy_string	20	-1
+1887	entity	12	-1
+1888	message	33	-1
+2010	int_range	23	-1
+2013	int_range	23	-1
+2260	message	33	-1
+2383	objective	37	0
+2385	integer	24	-1
+2387	integer	24	-1

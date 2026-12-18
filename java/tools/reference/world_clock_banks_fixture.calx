@@ -1,0 +1,57 @@
+module world_clock_banks_fixture
+
+import nbt.snbt.{parse_compound}
+import nbt.tag.{Tag}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import world.clocks.{Clocks}
+
+fn load(text: str) -> Clocks {
+    let Tag.Compound(root) = parse_compound(text)! else panic("fixture must be a compound")
+    let names: List<Identifier> = [
+        Identifier{namespace:"minecraft",path:"overworld"},Identifier{namespace:"minecraft",path:"the_end"},
+    ]
+    var logs = List<Entry>()
+    let clocks = Clocks.load(names,root,mut logs)
+    assert(logs.is_empty())
+    return clocks
+}
+
+fn emit(label: str, dimension: str, global: Clocks, local: Clocks?, advance: bool) {
+    // Network.clock_updates selects the entire override, not individual named entries.
+    let bank = local.copy() ?? global.copy()
+    let source = if local == none { "global" } else { "local" }
+    let updates = bank.updates(advance)
+    var fields = List<String>()
+    for i in 0..updates.len() {
+        let r = updates[i]
+        let c = bank.clocks[i].copy()
+        assert(r.clock == i32.wrap(i))
+        fields.push("{c.name.to_string()}/{r.total_ticks}/{r.partial_tick.to_bits()}/{c.rate.to_bits()}/{c.paused}/{r.rate.to_bits()}")
+    }
+    println("{label} {dimension} {source} {fields.join(",")}")
+}
+
+fn rows(label: str, global: Clocks, empty: Clocks, partial: Clocks, advance: bool) {
+    emit(label,"minecraft:overworld",global,none,advance)
+    emit(label,"minecraft:the_nether",global,some(empty.copy()),advance)
+    emit(label,"minecraft:the_end",global,some(partial.copy()),advance)
+}
+
+pub fn main() {
+    var global = load(#"{data:{overworld:{total_ticks:1000L,partial_tick:0.75f,rate:0.5f},"minecraft:the_end":{total_ticks:501L,partial_tick:0.25f,rate:2.5f,paused:1b}}}"#)
+    var empty = load(#"{data:{}}"#)
+    var partial = load(#"{data:{overworld:{total_ticks:900L,partial_tick:0.5f,rate:2.0f}}}"#)
+    rows("active",global,empty,partial,true)
+    rows("rule-off",global,empty,partial,false)
+    // Network.global_phase skips all three ticks completely when runsNormally is false.
+    rows("frozen",global,empty,partial,true)
+    global.tick(false)
+    empty.tick(false)
+    partial.tick(false)
+    rows("rule-off-tick",global,empty,partial,false)
+    global.tick(true)
+    empty.tick(true)
+    partial.tick(true)
+    rows("running",global,empty,partial,true)
+}
