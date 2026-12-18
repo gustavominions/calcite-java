@@ -120,3 +120,13 @@ another version series, or a symbolic link. It does not implement world
 migration or wire the metadata into the default listener. The oracle checks
 the uncompressed named NBT; gzip bytes and backup rotation are tested
 separately as file behavior, not claimed as complete world-storage parity.
+
+### Detached legacy fire rule
+
+`LegacyFireRule` ports only the 4658 fire-radius conversion. It removes the
+two old fire strings, writes radius `0` for disabled spread or `-1` for
+unlimited spread, and leaves the default radius implicit. Other rules and the
+source compound stay untouched. Neither this transform nor its tests use
+`LevelDatFile` to write a save. The test checks 11 synthetic rule cases and
+four typed current metadata writes against the pinned Calx datafix and
+level-data probes. This is not a full GameRuleRegistryFix or level upgrade.

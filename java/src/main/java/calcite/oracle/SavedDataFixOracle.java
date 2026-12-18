@@ -14,12 +14,21 @@ final class SavedDataFixOracle {
     private static final String PREFIX = "saved_data_";
     private static final Set<String> KINDS = Set.of("raids", "forced_chunks", "random_sequences", "world_border", "map_index");
     private static final Set<String> INPUT = Set.of("type", "snbt", "version");
+    record Input(CompoundTag root, int version) {}
 
     private SavedDataFixOracle() {}
 
     static Map<String, Object> run(Map<String, Object> input, List<byte[]> blobs) {
-        if (!INPUT.containsAll(input.keySet()) || !(input.get("type") instanceof String type) || !type.startsWith(PREFIX)
-                || !KINDS.contains(type.substring(PREFIX.length())) || !input.containsKey("snbt"))
+        if (!(input.get("type") instanceof String type) || !type.startsWith(PREFIX)
+                || !KINDS.contains(type.substring(PREFIX.length())))
+            throw new UnsupportedOperationException("outside the SNBT saved-data migration slice");
+        var decoded = decode(input, blobs);
+        var fixed = SavedDataMigration.upgrade(type.substring(PREFIX.length()), decoded.root(), decoded.version(), MinecraftProtocol.DATA_VERSION);
+        return Map.of("snbt", CommandSnbtPrefix.print(fixed.data()));
+    }
+
+    static Input decode(Map<String, Object> input, List<byte[]> blobs) {
+        if (!INPUT.containsAll(input.keySet()) || !input.containsKey("snbt"))
             throw new UnsupportedOperationException("outside the SNBT saved-data migration slice");
         if (!blobs.isEmpty()) throw new IllegalArgumentException("saved-data SNBT takes no blobs");
         if (!(input.get("snbt") instanceof String text)) throw new IllegalArgumentException("`snbt` must be a string");
@@ -42,7 +51,6 @@ final class SavedDataFixOracle {
                 throw new IllegalArgumentException("`version` must be a decimal 64-bit integer");
             }
         }
-        var fixed = SavedDataMigration.upgrade(type.substring(PREFIX.length()), root, version, MinecraftProtocol.DATA_VERSION);
-        return Map.of("snbt", CommandSnbtPrefix.print(fixed.data()));
+        return new Input(root, version);
     }
 }

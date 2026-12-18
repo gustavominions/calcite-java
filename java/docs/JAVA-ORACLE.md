@@ -142,6 +142,25 @@ structure templates (661), world-generation settings (288), and terrain
 chunks (229). This excludes compressed binary input, file-layout fixes,
 and any live world migration.
 
+### Historical flat Overworld settings slice
+
+`--datafix-flat-worldgen-slice` adds detached SNBT `world_gen_settings`
+for one typed flat Overworld, saved at data version 2832 through 4540.
+It ports typed biome and block renames and the 2967 flattened structure
+settings. It does not change layer heights, write world files, or enable
+non-flat, early, or multi-dimension conversions. Neither reference needs
+a game bundle for this slice.
+
+```sh
+python3 tools/parity_inventory.py --upstream "$PINNED_UPSTREAM" \
+  --native-adapter "$NATIVE_ADAPTER" --native-receipt "$NATIVE_RECEIPT" \
+  --datafix-flat-worldgen-slice --probe datafix --gate observe --report target/datafix-flat.json
+```
+
+All 24 accepted cases match both references, including 23 changed outputs
+and one unchanged output, with 1,677 cases still unimplemented. Running
+both datafix flags together matches 64 of 1,701 cases on each axis.
+
 
 The build checks the exact source revision, tracked cleanliness, and the
 compiler's version; the receipt binds the released adapter target to a

@@ -23,6 +23,7 @@ LITERAL_TEXT = "explicit_literal_text_slice"
 DIRECT_DENSITY = "explicit_direct_density_slice"
 UNARY_DENSITY = "explicit_unary_density_slice"
 SAVED_DATAFIX = "explicit_saved_datafix_slice"
+FLAT_WORLDGEN_DATAFIX = "explicit_flat_worldgen_datafix_slice"
 ASSETS = {"registry_snapshot", "vanilla_bundle", "surface_assets", "carver_assets", "structure_assets", "feature_facts"}
 
 
@@ -44,6 +45,7 @@ def report_profile(report, reference):
     flags[DIRECT_DENSITY] = report.get(DIRECT_DENSITY, False)
     flags[UNARY_DENSITY] = report.get(UNARY_DENSITY, False)
     flags[SAVED_DATAFIX] = report.get(SAVED_DATAFIX, False)
+    flags[FLAT_WORLDGEN_DATAFIX] = report.get(FLAT_WORLDGEN_DATAFIX, False)
     require(all(type(flag) is bool for flag in flags.values()), "invalid replay flags")
     return system, (inputs["java_tree_sha256"], assets, flags,
                     report["native_local_game_data"])
