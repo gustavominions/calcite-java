@@ -77,7 +77,16 @@ public final class PreparedRegeneration {
 
     /** The two living-effect assignments, not an entity tracker's dirty-field selection. */
     public List<Field> metadataFields() {
-        var visibility = effects.updateInvisibility(false);
+        return fields(effects.updateInvisibility(false));
+    }
+
+    /** Consume the effect's dirty flag only at an eligible player tracker pass. */
+    public List<Field> takeDirtyMetadataAssignments() {
+        var update = effects.updateDirty(false, false);
+        return update == null ? List.of() : fields(update.invisibility());
+    }
+
+    private static List<Field> fields(PlayerEffects.Invisibility visibility) {
         var particles = visibility.particles();
         var color = particles.isEmpty() ? OptionalInt.empty() : OptionalInt.of(particles.getFirst().argb());
         var particleField = new Field(PlayEntityMetadata.EFFECT_PARTICLES_SLOT, new PlayEntityMetadata.EntityEffectParticles(color));

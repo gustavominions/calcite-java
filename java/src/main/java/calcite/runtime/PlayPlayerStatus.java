@@ -6,11 +6,16 @@ import calcite.game.PlayerStatus;
 import calcite.game.PreparedRegeneration;
 import calcite.game.Vec3;
 import calcite.wire.NbtCodec.CompoundTag;
+import calcite.wire.PlayEntityMetadata.EntityEffectParticles;
+import calcite.wire.PlayEntityMetadata.Field;
+import calcite.wire.PlayEntityMetadata.Flag;
 import calcite.wire.PlayRespawnPackets;
 import calcite.wire.PlayerEffectPresentation;
 import calcite.wire.ProtocolException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.function.Consumer;
 
 /** Verified saved-player vitals for the idle peaceful Play scope. */
@@ -28,12 +33,19 @@ public final class PlayPlayerStatus {
         state = new Vitals(saved, regenerates, false);
     }
 
+    /** Base effect events precede the resulting health and XP observations, not tracker metadata. */
+    record PlayerTurn(List<PlayerEffects.Event<Void>> effects, Optional<PlayRespawnPackets.Health> health,
+                      Optional<PlayRespawnPackets.Experience> experience) {
+        PlayerTurn { effects = List.copyOf(effects); }
+    }
+
     /** Shared mutable vitals for one player; accepting effects here does not bind a Play admission. */
     static final class Vitals {
         private final boolean regenerates;
         private final PlayerStatus vitals;
         private final PreparedRegeneration regeneration;
         private int ticks;
+        private boolean showedEffectParticles, ambientEffects;
 
         Vitals(CompoundTag saved, boolean regenerates, boolean withRegeneration) throws ProtocolException {
             this.regenerates = regenerates;
@@ -52,12 +64,36 @@ public final class PlayPlayerStatus {
         }
 
         // Called only for a player's actual doTick, even if the world is frozen.
-        List<PlayerEffects.Event<Void>> tickPlayer() throws ProtocolException {
+        PlayerTurn tickPlayer() throws ProtocolException {
             var events = regeneration == null ? List.<PlayerEffects.Event<Void>>of() : regeneration.tickPlayer();
             vitals.tickRegeneration(++ticks, true, regenerates, MAX_HEALTH);
             if (vitals.tickFood(0, regenerates, MAX_HEALTH))
                 throw new ProtocolException("starvation is outside the saved peaceful vitals scope");
-            return events;
+            return new PlayerTurn(events, vitals.pollHealth(false), vitals.pollExperience());
+        }
+
+        /** Observe only during the level's eligible tracker phase, separately from doTick. */
+        List<Field> takeEffectMetadata() {
+            if (regeneration == null) return List.of();
+            var assignments = regeneration.takeDirtyMetadataAssignments();
+            if (assignments.isEmpty()) return assignments;
+            var changed = new ArrayList<Field>(2);
+            for (var field : assignments) {
+                switch (field.value()) {
+                    case EntityEffectParticles particles -> {
+                        var present = particles.argb().isPresent();
+                        // A nonempty coloured option is a new instance even at the same ARGB.
+                        if (present || showedEffectParticles) changed.add(field);
+                        showedEffectParticles = present;
+                    }
+                    case Flag ambient -> {
+                        if (ambient.value() != ambientEffects) changed.add(field);
+                        ambientEffects = ambient.value();
+                    }
+                    default -> throw new AssertionError("not an effect metadata assignment");
+                }
+            }
+            return List.copyOf(changed);
         }
 
         PlayerEffectPresentation.Snapshot effects() throws ProtocolException {
@@ -86,9 +122,9 @@ public final class PlayPlayerStatus {
         checkOwner(admission);
         checkPose(snapshot);
         // doTick runs for admitted survival, not just after the motion load/teleport acknowledgements
-        state.tickPlayer();
-        state.vitals.pollHealth(false).ifPresent(health -> send.accept(PlayRespawnPackets.writeHealth(health)));
-        state.vitals.pollExperience().ifPresent(xp -> send.accept(PlayRespawnPackets.writeExperience(xp)));
+        var turn = state.tickPlayer();
+        turn.health().ifPresent(health -> send.accept(PlayRespawnPackets.writeHealth(health)));
+        turn.experience().ifPresent(xp -> send.accept(PlayRespawnPackets.writeExperience(xp)));
     }
 
     public CompoundTag saved(PlaySavedRealmTransfer.Anchor anchor, CompoundTag retained) throws ProtocolException {
