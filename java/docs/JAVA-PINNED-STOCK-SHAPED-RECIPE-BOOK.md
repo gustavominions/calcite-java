@@ -1,0 +1,52 @@
+# Pinned stock shaped recipe book
+
+The unchanged stock reference builds all 2,107 recipes in the pinned
+26.4.1 bundle's original registry order. `--catalog` writes each stable
+recipe key, its serializer kind, and an original recipe-book packet
+with its displays and notification bit. The global display IDs are
+contiguous before filtering; groups follow the original first-seen
+allocation. There are 1,798 displays and 113 represented groups.
+
+| Display wire kind | Original | Java typed |
+| --- | ---: | ---: |
+| Shaped | 849 | 848 |
+| Shapeless | 421 | 398 |
+| Furnace | 116 | 116 |
+| Stonecutter | 382 | 382 |
+| Smithing | 30 | 0 |
+| Total | 1,798 | 1,744 |
+
+The remaining 54 include one imbue display with two
+`with_any_potion` slots, six dye displays with six `dyed` and twelve
+`only_with_component` slots, 17 shapeless suspicious stew displays
+with patched item templates, and 30 smithing displays, of which 18
+use `smithing_trim`. All 40 transmutation displays are already
+wire-typable with the current slots, including composites; that does
+not generate or bind their stock catalog. The report lists all source
+families and recursive slot occurrences.
+
+The largest complete family is the 848 ordinary `crafting_shaped`
+recipes, all with unpatched results. The imbue recipe uses the same
+outer display kind but is a different serializer and is not included.
+`PinnedStockShapedRecipeBook` requires the exact local shaped export,
+decodes and re-encodes every row with the typed Java codec, and preserves
+the original IDs, group numbers and notification settings. The
+caller receives only this family; unrelated keys still refuse a saved
+book rather than disappearing. No data is bundled or installed in the
+server.
+
+Build the small reference as in
+[JAVA-PINNED-STOCK-RECIPE-PROPERTIES.md](JAVA-PINNED-STOCK-RECIPE-PROPERTIES.md):
+
+```sh
+/tmp/stock-recipe-properties-reference /local/server-26.4.1.jar --catalog > /tmp/stock-recipe-book.tsv
+python3 java/tools/audit-stock-recipe-book.py /tmp/stock-recipe-book.tsv --shaped /tmp/stock-shaped-book.tsv
+```
+
+Full native export SHA-256:
+`c7d8eae60e69ff0664644d5bdfbaa271f1ce8839264ffbdfb1c46d6011f59bd0`.
+Shaped export SHA-256:
+`78a864ab45df22f239dac13590aa8b1dac0ee274fb373a412390ce4d98cef890`.
+Run `calcite.wire.PinnedStockShapedRecipeBookTest` with the shaped
+export and full native export as its two arguments to compare all
+typed bodies and check the 54 unsupported displays.

@@ -1,4 +1,4 @@
-/// Original stock properties, complete UpdateRecipes or freshly saved empty recipe book.
+/// Original stock properties, complete UpdateRecipes and recipe-book fixtures.
 module stock_recipe_properties_reference
 
 import json.tree.{Json, Member, as_string, get, parse}
@@ -52,7 +52,7 @@ fn tab(book: RecipeBook, at: usize) -> BookTab {
     return BookTab { open: open, filtering: filtering }
 }
 
-fn saved_book(label: str, before: RecipeBook, recipes: Recipes) {
+fn saved_book(label: str, before: RecipeBook, recipes: Recipes, expected: usize) {
     let packed = before.pack(recipes)
     var player = JavaHashMap<String, Tag>()
     player.insert("recipeBook", packed.copy())
@@ -62,7 +62,7 @@ fn saved_book(label: str, before: RecipeBook, recipes: Recipes) {
 
     var logs = List<Entry>()
     let book = RecipeBook.loaded(recipes, packed, mut logs)
-    assert(logs.is_empty(), "fresh book should load without warnings")
+    assert(logs.is_empty(), "stock book should load without warnings")
     var settings = Writer.new()
     write_packet(ClientboundRecipeBookSettings {
         crafting: tab(book, 0), furnace: tab(book, 1), blast_furnace: tab(book, 2), smoker: tab(book, 3),
@@ -71,7 +71,8 @@ fn saved_book(label: str, before: RecipeBook, recipes: Recipes) {
 
     var known = Writer.new()
     let count = book.write_known(recipes, mut known)
-    assert(count == 0 and known.problem() == none, "fresh book must not have learned recipes")
+    assert(count == expected, "stock book display count changed")
+    if let e = known.problem() { panic(e) }
     let entries = BookRecipes { count: count, bytes: known.into_bytes(), problem: none }
     var add = Writer.new()
     write_packet(ClientboundRecipeBookAdd { recipes: entries, replace: true }, State.Play, mut add)
@@ -81,8 +82,10 @@ fn saved_book(label: str, before: RecipeBook, recipes: Recipes) {
 pub fn main() {
     let given = args()
     let fresh = given.len() == 2 and given[1] == "--fresh-book"
-    let complete = fresh or (given.len() == 2 and given[1] == "--update")
-    assert(given.len() == 1 or complete, "supply the exact local bundle, optionally followed by --update or --fresh-book")
+    let learned = given.len() == 2 and given[1] == "--learned-book"
+    let catalog = given.len() == 2 and given[1] == "--catalog"
+    let complete = catalog or fresh or learned or (given.len() == 2 and given[1] == "--update")
+    assert(given.len() == 1 or complete, "supply the exact local bundle with optional --update, --fresh-book, --learned-book or --catalog")
     let resources = vanilla_only(vanilla_jar(given[0].copy())!)
     var logs = List<Entry>()
     let files = resources.list("recipe", ".json", mut logs)!
@@ -143,19 +146,52 @@ pub fn main() {
     r.reloadable.push(registry)
     let recipes = Recipes.of(r, Streams.new(), mut logs)
     assert(recipes.item_sets.len() == 9 and logs.is_empty(), "stock properties changed")
+    if catalog {
+        for i in 0..recipes.all.len() {
+            let key = recipes.all[i].id.to_string()
+            let kind = recipes.all[i].kind.copy()
+            let ids = recipes.display_ids(i)
+            var entries = Writer.new()
+            recipes.write_entries(i, true, false, mut entries)
+            if let e = entries.problem() { panic(e) }
+            let body = BookRecipes { count: ids.len(), bytes: entries.into_bytes(), problem: none }
+            var packet = Writer.new()
+            write_packet(ClientboundRecipeBookAdd { recipes: body, replace: false }, State.Play, mut packet)
+            if let e = packet.problem() { panic(e) }
+            println("{key}\t{kind}\t{hex(packet.into_bytes())}")
+        }
+        return
+    }
+    if learned {
+        var total: usize = 0
+        for i in 0..recipes.all.len() { total += recipes.displays(i) }
+        let at = recipes.find("minecraft:stick")!
+        let ids = recipes.display_ids(at)
+        assert(ids.len() == 1 and ids[0] > 0 and recipes.display_recipe(ids[0]) == some(at),
+            "expected one globally numbered stock stick display")
+        println("catalog\t{recipes.all.len()}\t{total}\t{ids[0]}")
+        var before = RecipeBook()
+        before.set_tab(0, true, false)
+        assert(before.learn(recipes, at), "stock stick recipe should be learnable")
+        saved_book("learned", before, recipes, 1)
+        before.seen(at)
+        before.set_tab(3, false, true)
+        saved_book("seen", before, recipes, 1)
+        return
+    }
     if fresh {
-        saved_book("fresh", RecipeBook(), recipes)
+        saved_book("fresh", RecipeBook(), recipes, 0)
         var tabs = RecipeBook()
         tabs.set_tab(0, true, false)
         tabs.set_tab(1, false, true)
         tabs.set_tab(2, true, true)
         tabs.set_tab(3, false, false)
-        saved_book("tabs", tabs, recipes)
+        saved_book("tabs", tabs, recipes, 0)
         tabs.set_tab(0, false, true)
         tabs.set_tab(1, true, false)
         tabs.set_tab(2, false, false)
         tabs.set_tab(3, true, true)
-        saved_book("other-tabs", tabs, recipes)
+        saved_book("other-tabs", tabs, recipes, 0)
         return
     }
     var sets = List<ItemSet>()

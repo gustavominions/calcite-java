@@ -1,5 +1,8 @@
 package calcite.wire;
 
+import calcite.wire.PlayRecipePackets.BookSettings;
+import calcite.wire.PlayRecipePackets.BookTab;
+
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -10,10 +13,17 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 
+import static calcite.wire.NbtCodec.*;
 import static calcite.wire.PlayRecipeBookPackets.*;
 
 /** Detached state for one already-admitted player, bound to an owner-supplied immutable catalog. */
 public final class PlayerRecipeBook {
+    private static final List<String> TAB_KEYS = List.of(
+            "isGuiOpen", "isFilteringCraftable",
+            "isFurnaceGuiOpen", "isFurnaceFilteringCraftable",
+            "isBlastingFurnaceGuiOpen", "isBlastingFurnaceFilteringCraftable",
+            "isSmokerGuiOpen", "isSmokerFilteringCraftable");
+
     private final Catalog catalog;
     private final LinkedHashSet<String> known = new LinkedHashSet<>();
     private final HashSet<String> highlighted = new HashSet<>();
@@ -78,6 +88,66 @@ public final class PlayerRecipeBook {
         book.tabs[2]=settings.blastFurnace();
         book.tabs[3]=settings.smoker();
         return book;
+    }
+
+    /**
+     * Bind a supported saved book to explicit, already resolved catalog entries.
+     * Refuse missing fields and unresolved names instead of sending a partial replacing book.
+     */
+    public static Optional<PlayerRecipeBook> fromSaved(Catalog catalog, CompoundTag player) {
+        Objects.requireNonNull(catalog);
+        if (!(player.children().get("recipeBook") instanceof CompoundTag saved)) return Optional.empty();
+        var known = savedKeys(catalog, saved.children().get("recipes"));
+        var highlighted = savedKeys(catalog, saved.children().get("toBeDisplayed"));
+        var settings = savedSettings(saved);
+        if (known.isEmpty() || highlighted.isEmpty() || settings.isEmpty()) return Optional.empty();
+        return Optional.of(fromDecoded(catalog, known.orElseThrow(), highlighted.orElseThrow(), settings.orElseThrow()));
+    }
+
+    private static Optional<List<String>> savedKeys(Catalog catalog, Tag field) {
+        if (!(field instanceof ListTag entries)) return Optional.empty();
+        var keys = new ArrayList<String>();
+        for (Tag value : entries.elements()) {
+            if (!(value instanceof StringTag key)) return Optional.empty();
+            String id;
+            try {
+                id = canonical(key.value());
+            } catch (IllegalArgumentException invalid) {
+                return Optional.empty();
+            }
+            var recipe = catalog.recipes.get(id);
+            if (recipe == null || recipe.displays().isEmpty()) return Optional.empty();
+            keys.add(id);
+        }
+        return Optional.of(keys);
+    }
+
+    static Optional<BookSettings> savedSettings(CompoundTag saved) {
+        var fields = saved.children();
+        for (String name : fields.keySet())
+            if (!name.equals("recipes") && !name.equals("toBeDisplayed") && !TAB_KEYS.contains(name)) return Optional.empty();
+
+        var tabs = new ArrayList<BookTab>(4);
+        for (int i = 0; i < TAB_KEYS.size(); i += 2) {
+            var open = flag(fields.get(TAB_KEYS.get(i)));
+            var filtering = flag(fields.get(TAB_KEYS.get(i + 1)));
+            if (open.isEmpty() || filtering.isEmpty()) return Optional.empty();
+            tabs.add(new BookTab(open.orElseThrow(), filtering.orElseThrow()));
+        }
+        return Optional.of(new BookSettings(tabs.get(0), tabs.get(1), tabs.get(2), tabs.get(3)));
+    }
+
+    private static Optional<Boolean> flag(Tag value) {
+        return switch (value) {
+            case null -> Optional.of(false); // Packed omits false.
+            case ByteTag x -> Optional.of(x.value() != 0);
+            case ShortTag x -> Optional.of(x.value() != 0);
+            case IntTag x -> Optional.of(x.value() != 0);
+            case LongTag x -> Optional.of(x.value() != 0);
+            case FloatTag x -> Optional.of(x.value() != 0.0f);
+            case DoubleTag x -> Optional.of(x.value() != 0.0);
+            default -> Optional.empty();
+        };
     }
 
     /** Client settings and seen requests never teach a recipe or award crafting results. */
