@@ -117,11 +117,7 @@ public final class RegionScheduler<M> implements AutoCloseable {
             for(var r:before.regions()) {
                 var retired=delivered.remove(r.id());
                 if(retired==null)continue;
-                long heir=RegionLayout.GLOBAL;
-                for(int p:r.players()) {heir=after.regionOfPlayer(p); if(heir!=RegionLayout.GLOBAL)break;}
-                if(heir==RegionLayout.GLOBAL)for(var t:r.tickets()) {
-                    heir=after.regionOfTicket(t.dim(),t.x(),t.z());if(heir!=RegionLayout.GLOBAL)break;
-                }
+                long heir=heir(r,after);
                 pending.get(heir).addAll(retired);
                 var commands=deferred.remove(r.id());
                 if(commands!=null){
@@ -132,6 +128,17 @@ public final class RegionScheduler<M> implements AutoCloseable {
             work.migrated(before,after);
         }catch(RuntimeException|Error ex){failed=true;throw ex;}
         finally{busy.set(false);}
+    }
+    static long heir(RegionLayout.Region old,RegionLayout.Snapshot after){
+        for(int player:old.players()){
+            long owner=after.regionOfPlayer(player);
+            if(owner!=RegionLayout.GLOBAL)return owner;
+        }
+        for(var ticket:old.tickets()){
+            long owner=after.regionOfTicket(ticket.dim(),ticket.x(),ticket.z());
+            if(owner!=RegionLayout.GLOBAL)return owner;
+        }
+        return RegionLayout.GLOBAL;
     }
     private void phase(List<Turn<M>> actors, java.util.function.Consumer<Turn<M>> action){
         // One CPU gives the coordinating thread all turns and avoids a worker round trip.

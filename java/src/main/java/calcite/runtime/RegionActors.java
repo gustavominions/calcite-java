@@ -1,6 +1,7 @@
 package calcite.runtime;
 
 import java.util.*;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 /**
@@ -20,12 +21,17 @@ public final class RegionActors<C extends RegionActors.Contents<I>,I,M> implemen
     public interface Work<C,I,M>{
         void packets(Actor<C,I,M> actor);
         void global(List<RegionScheduler.Escalation<M>> commands,RegionLayout.Snapshot ownership);
+        /** The coordinator may give its local actor work before the world phase. */
+        default void global(List<RegionScheduler.Escalation<M>> commands,RegionLayout.Snapshot ownership,C globalContents){
+            global(commands,ownership);
+        }
         void world(Actor<C,I,M> actor);
         RegionScheduler.Placement barrier();
     }
     private static final class State<C,I>{
         final C contents;
         final List<Handoff<I>> sent=new ArrayList<>();
+        RegionCounters.Drawn maps;
         State(C contents){this.contents=Objects.requireNonNull(contents);}
     }
     /** An actor borrowed for one callback only. The mutable contents must never escape to another worker. */
@@ -35,6 +41,10 @@ public final class RegionActors<C extends RegionActors.Contents<I>,I,M> implemen
         private Actor(State<C,I> state,RegionScheduler.Turn<M> turn){this.state=state;this.turn=turn;}
         public long id(){return turn.actor();}
         public C contents(){return state.contents;}
+        public RegionCounters.Drawn maps(){
+            if(state.maps==null)throw new IllegalStateException("map counter not lent");
+            return state.maps;
+        }
         public RegionLayout.Snapshot ownership(){return turn.layout();}
         public List<RegionScheduler.Mail<M>> inbox(){return turn.inbox();}
         public Optional<RegionScheduler.Mail<M>> nextMail(){return turn.nextMail();}
@@ -48,9 +58,20 @@ public final class RegionActors<C extends RegionActors.Contents<I>,I,M> implemen
     private NavigableMap<Long,State<C,I>> actors=new TreeMap<>();
     private volatile RegionLayout.Snapshot published;
     private boolean laid;
+    private final Predicate<? super C> noWork;
+    private final RegionCounters.Counter mapIds;
+    private OptionalLong mapOwner=OptionalLong.of(RegionLayout.GLOBAL);
     public RegionActors(int parallelism,Supplier<? extends C> empty){
+        this(parallelism,empty,null);
+    }
+    /** Opt in to the borrowed map counter, using the global contents to decide whether a region is alone. */
+    public RegionActors(int parallelism,Supplier<? extends C> empty,Predicate<? super C> noWork){
         this.empty=Objects.requireNonNull(empty);
-        actors.put(RegionLayout.GLOBAL,new State<>(empty.get()));
+        this.noWork=noWork;
+        mapIds=noWork==null?null:new RegionCounters.Counter(-1);
+        var global=new State<C,I>(empty.get());
+        if(mapIds!=null)global.maps=RegionCounters.Drawn.alone(-1);
+        actors.put(RegionLayout.GLOBAL,global);
         scheduler=new RegionScheduler<>(parallelism);
         published=scheduler.layout();
     }
@@ -60,7 +81,10 @@ public final class RegionActors<C extends RegionActors.Contents<I>,I,M> implemen
         Objects.requireNonNull(work);
         scheduler.tick(new RegionScheduler.Work<>(){
             public void packets(RegionScheduler.Turn<M> turn){work.packets(new Actor<>(actors.get(turn.actor()),turn));}
-            public void global(List<RegionScheduler.Escalation<M>> commands,RegionLayout.Snapshot map){work.global(commands,map);}
+            public void global(List<RegionScheduler.Escalation<M>> commands,RegionLayout.Snapshot map){
+                work.global(commands,map,actors.get(RegionLayout.GLOBAL).contents);
+                relendMaps(actors,map,map,false);
+            }
             public void world(RegionScheduler.Turn<M> turn){work.world(new Actor<>(actors.get(turn.actor()),turn));}
             public RegionScheduler.Placement barrier(){
                 var placement=work.barrier(); // console work happens before explicit cross-region transfers
@@ -72,7 +96,10 @@ public final class RegionActors<C extends RegionActors.Contents<I>,I,M> implemen
                 return placement;
             }
             public void migrated(RegionLayout.Snapshot before,RegionLayout.Snapshot after){
-                if(laid&&before==after)return;
+                if(laid&&before==after){
+                    relendMaps(actors,before,after,true);
+                    return;
+                }
                 var old=actors;
                 var live=new TreeMap<Long,State<C,I>>();
                 live.put(RegionLayout.GLOBAL,old.get(RegionLayout.GLOBAL));
@@ -84,11 +111,35 @@ public final class RegionActors<C extends RegionActors.Contents<I>,I,M> implemen
                 for(var entry:live.entrySet())collect(entry,after,moves);
                 for(var entry:old.entrySet())if(!live.containsKey(entry.getKey()))collect(entry,after,moves);
                 for(var m:moves.entrySet())for(var t:m.getValue())deliver(live,m.getKey(),t);
+                relendMaps(live,before,after,true);
                 actors=live;
                 laid=true;
                 published=after;
             }
         });
+    }
+    private void relendMaps(NavigableMap<Long,State<C,I>> live,RegionLayout.Snapshot before,
+                           RegionLayout.Snapshot after,boolean barrier){
+        if(mapIds==null)return;
+        var nextOwner=OptionalLong.empty();
+        if(live.size()==1)nextOwner=OptionalLong.of(RegionLayout.GLOBAL);
+        else if(live.size()==2&&noWork.test(live.get(RegionLayout.GLOBAL).contents))
+            nextOwner=OptionalLong.of(live.lastKey());
+        if(!barrier&&nextOwner.equals(mapOwner))return;
+
+        var ids=new ArrayList<>(live.keySet());
+        var shares=new ArrayList<RegionCounters.Drawn>();
+        for(var state:live.values())shares.add(state.maps==null?new RegionCounters.Drawn():state.maps);
+        var retired=new ArrayList<RegionCounters.Retired>();
+        if(barrier&&before!=after)for(var region:before.regions()){
+            if(live.containsKey(region.id()))continue;
+            long heir=RegionScheduler.heir(region,after);
+            retired.add(new RegionCounters.Retired(region.id(),ids.indexOf(heir),actors.get(region.id()).maps));
+        }
+        int solo=nextOwner.isEmpty()?-1:ids.indexOf(nextOwner.orElseThrow());
+        mapIds.rehand(shares,ids,retired,solo,barrier);
+        for(int k=0;k<ids.size();k++)live.get(ids.get(k)).maps=shares.get(k);
+        mapOwner=nextOwner;
     }
     private void collect(Map.Entry<Long,State<C,I>> entry,RegionLayout.Snapshot after,
                          Map<Long,List<Handoff<I>>> moves){

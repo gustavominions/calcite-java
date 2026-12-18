@@ -1,0 +1,24 @@
+packets 1 0 []
+packets 1 1 []
+global 1 true 1
+world 1 0 [] -1 -
+world 1 1 [] 555 queued
+barrier 1 1
+packets 2 0 []
+packets 2 1 [555:0]
+global 2 true 1
+world 2 0 [] 700 queued
+world 2 1 [555:0] 701 queued
+barrier 2 1
+packets 3 0 [700:1]
+packets 3 1 [701:2]
+global 3 false 1
+world 3 0 [700:1] -1 -
+world 3 1 [701:2] 900 3
+barrier 3 1
+packets 4 0 []
+packets 4 1 []
+global 4 false 1
+world 4 0 [] -1 -
+world 4 1 [] 901 4
+barrier 4 1
