@@ -41,8 +41,18 @@ public final class PlayerRecipeBook {
     public static final class Catalog {
         private final Map<String,Recipe> recipes;
         private final Map<Integer,String> displayOwners;
+        private final boolean savedSpecials;
 
         public Catalog(List<Recipe> recipes) throws ProtocolException {
+            this(recipes, false);
+        }
+
+        // Only the authenticated full stock loader can resolve saved keys with no display.
+        static Catalog verifiedStock(List<Recipe> recipes) throws ProtocolException {
+            return new Catalog(recipes, true);
+        }
+
+        private Catalog(List<Recipe> recipes, boolean savedSpecials) throws ProtocolException {
             var names = new HashMap<String,Recipe>();
             var displays = new HashMap<Integer,String>();
             var allEntries = new ArrayList<Entry>();
@@ -59,6 +69,7 @@ public final class PlayerRecipeBook {
             writeAdd(new Add(allEntries,true));
             this.recipes=Map.copyOf(names);
             displayOwners=Map.copyOf(displays);
+            this.savedSpecials=savedSpecials;
         }
     }
 
@@ -116,7 +127,8 @@ public final class PlayerRecipeBook {
                 return Optional.empty();
             }
             var recipe = catalog.recipes.get(id);
-            if (recipe == null || recipe.displays().isEmpty()) return Optional.empty();
+            if (recipe == null || (recipe.displays().isEmpty() && !(catalog.savedSpecials && recipe.special())))
+                return Optional.empty();
             keys.add(id);
         }
         return Optional.of(keys);

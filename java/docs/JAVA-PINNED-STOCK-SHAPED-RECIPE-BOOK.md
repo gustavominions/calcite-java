@@ -31,13 +31,11 @@ supported; it never applies an effect. All 40 transmutation displays
 are also wire-typable, including composites. The report lists all
 source families and recursive slot occurrences.
 
-This is full wire coverage of the pinned display census, not a
-complete game catalog producer or a player-book default. The
-aggregate packet is a reference witness, not a player state. An
-explicit full producer still needs the 316 zero-display recipe keys
-and their original special-recipe semantics in addition to the
-display rows; a learned player needs a registry-aware bridge from the
-typed replacing book to prepared join inputs.
+This is full wire coverage of the pinned display census. The
+aggregate packet is a reference witness, not a player state. For the
+separate explicit provider that includes the 316 zero-display keys,
+see [JAVA-PINNED-STOCK-RECIPE-BOOK.md](JAVA-PINNED-STOCK-RECIPE-BOOK.md).
+The shaped provider remains scoped to its ordinary family.
 
 The largest complete family is the 848 ordinary `crafting_shaped`
 recipes, all with unpatched results. The imbue recipe uses the same

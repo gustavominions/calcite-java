@@ -79,13 +79,31 @@ fn saved_book(label: str, before: RecipeBook, recipes: Recipes, expected: usize)
     println("{label}-add\t{hex(add.into_bytes())}")
 }
 
+fn catalog_saved(label: str, recipes: Recipes, names: List<str>, marked: List<str>, count: usize) {
+    var known = List<Tag>()
+    var highlighted = List<Tag>()
+    for key in names { known.push(Tag.Str(String(key))) }
+    for key in marked { highlighted.push(Tag.Str(String(key))) }
+    var fields = JavaHashMap<String, Tag>()
+    fields.insert("recipes", Tag.List(known))
+    fields.insert("toBeDisplayed", Tag.List(highlighted))
+    fields.insert("isGuiOpen", Tag.Byte(1i8))
+    fields.insert("isSmokerFilteringCraftable", Tag.Byte(1i8))
+    var logs = List<Entry>()
+    let book = RecipeBook.loaded(recipes, Tag.Compound(fields), mut logs)
+    assert(logs.is_empty(), "all saved stock keys must exist")
+    for key in names { assert(book.knows_id(recipes, String(key)), "saved catalog key was dropped") }
+    saved_book(label, book, recipes, count)
+}
+
 pub fn main() {
     let given = args()
     let fresh = given.len() == 2 and given[1] == "--fresh-book"
     let learned = given.len() == 2 and given[1] == "--learned-book"
     let catalog = given.len() == 2 and given[1] == "--catalog"
     let whole_book = given.len() == 2 and given[1] == "--catalog-packet"
-    let complete = catalog or whole_book or fresh or learned or (given.len() == 2 and given[1] == "--update")
+    let catalog_books = given.len() == 2 and given[1] == "--catalog-saved"
+    let complete = catalog or whole_book or fresh or learned or catalog_books or (given.len() == 2 and given[1] == "--update")
     assert(given.len() == 1 or complete, "supply the exact local bundle with an optional reference mode")
     let resources = vanilla_only(vanilla_jar(given[0].copy())!)
     var logs = List<Entry>()
@@ -147,6 +165,17 @@ pub fn main() {
     r.reloadable.push(registry)
     let recipes = Recipes.of(r, Streams.new(), mut logs)
     assert(recipes.item_sets.len() == 9 and logs.is_empty(), "stock properties changed")
+    if catalog_books {
+        catalog_saved("special-only", recipes,
+            ["minecraft:repair_item", "minecraft:brewing/potion_awkward_blaze_powder"],
+            ["minecraft:decorated_pot", "minecraft:repair_item"], 0)
+        let trim = "minecraft:bolt_armor_trim_smithing_template_smithing_trim"
+        catalog_saved("mixed", recipes,
+            ["minecraft:stick", "minecraft:repair_item", "minecraft:map_cloning", "minecraft:suspicious_stew_from_allium",
+                trim, "minecraft:stick"],
+            ["minecraft:map_cloning", "minecraft:decorated_pot", trim, "minecraft:stone"], 11)
+        return
+    }
     if whole_book {
         var entries = Writer.new()
         var total: usize = 0
