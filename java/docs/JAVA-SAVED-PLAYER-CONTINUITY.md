@@ -11,14 +11,19 @@ Unstarted or cancelled configuration releases its lease without saving. The opt-
 `PreparedWorldPlay` lets a headless caller compose the placement bridge and
 the Play tick on one owner, with a separate local peer and storage lane.
 It accepts one supplied admission to an ordinary survival Overworld. The
-caller supplies the bootstrap data; the owner assigns the position and streams
-only the already prepared terrain. The adapter does not open a listener, run
-authentication or Configuration exchange, or take over saving world data.
+caller supplies the bootstrap and pre-chunk tail. The owner checks the cached
+center, static border, unadjusted spawn and saved clock values before handing
+both sequences to the local peer, then streams only already prepared terrain.
+The join's time packet reports the stored age, not an active world clock.
+The adapter does not open a listener, run authentication or Configuration
+exchange, or take over saving world data.
 
 `calcite.world.PreparedWorldLifecycleTest` runs without sockets, authentication,
 or a required registry export. A cancelled local ACK allocates no entity and
-releases its claim. A successful ACK publishes the prepared Overworld's first
-Anvil column; movement then runs on four fixed Play ticks. The owner drains
+releases its claim. A successful ACK sends 22 join bodies before the prepared
+Overworld's first Anvil batch. The time, spawn and center bodies match
+`tools/reference/prepared_join_level_info_fixture.calx` from pinned Calcite.
+Movement runs on four fixed Play ticks. The owner drains
 before the storage lane writes.
 Reopening restores the pose under a fresh entity ID and checks the preserved
 slot and unrelated player data, the old player backup, and unchanged level

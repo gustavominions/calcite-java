@@ -43,6 +43,11 @@ public record PlayPreChunkJoin(List<PlayPlayerListPacket.Entry> others, PlayPlay
         return encode(authenticated, -1, null);
     }
 
+    /** The committed entity owns the effects in this tail. */
+    public List<byte[]> encode(LoginPackets.Profile authenticated, int entity) throws IOException {
+        return encode(authenticated, entity, null);
+    }
+
     /** The admitted entity owns all active effects; stock inventory only replaces the last body. */
     List<byte[]> encode(LoginPackets.Profile authenticated, int entity,
                         PlayContainerPackets.ContentUpdate<ScalarItemStacks.Stack> stock) throws IOException {

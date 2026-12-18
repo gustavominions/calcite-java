@@ -6,9 +6,15 @@ import calcite.game.Vec3;
 import calcite.wire.LoginConfigurationSession.Result;
 import calcite.wire.PlayJoinBootstrap;
 import calcite.wire.PlayJoinPackets;
+import calcite.wire.PlayLevelInfoPackets;
+import calcite.wire.PlayPreChunkJoin;
+import calcite.wire.PlayWorldPackets;
 import calcite.world.SavedWorldStart;
 import java.io.IOException;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -22,18 +28,24 @@ public final class PreparedWorldPlay implements AutoCloseable {
     private static final Duration WAIT = Duration.ofSeconds(5);
 
     @FunctionalInterface public interface JoinPackets {
-        /** The caller supplies the bootstrap data from its local registry and prepared world. */
-        PlayJoinBootstrap.Bootstrap snapshot(SavedWorldStart.Prepared saved, PlayerPlacement.Join joined,
-                                             PlayJoinBootstrap.PlayerPosition position) throws IOException;
+        /** The caller supplies presentation data from its local registry and prepared world. */
+        Presentation snapshot(SavedWorldStart.Prepared saved, PlayerPlacement.Join joined,
+                              PlayJoinBootstrap.PlayerPosition position) throws IOException;
+    }
+
+    public record Presentation(PlayJoinBootstrap.Bootstrap bootstrap, PlayPreChunkJoin tail) {
+        public Presentation { Objects.requireNonNull(bootstrap); Objects.requireNonNull(tail); }
     }
 
     public interface LocalPeer extends BoundedPlayTranscript.PacketChannel {
         void acknowledgePreparedSpawn() throws IOException;
-        void joined(PlayJoinBootstrap.Bootstrap bootstrap) throws IOException;
+        /** The complete join bodies are ready before this callback; chunk streaming starts after it returns. */
+        void joined(PlayJoinBootstrap.Bootstrap bootstrap, List<byte[]> beforeChunks) throws IOException;
     }
 
-    private record Entry(PlayerPlacement.Join join, AuthoritativeMovement motion) {}
+    private record Entry(PlayerPlacement.Join join, AuthoritativeMovement motion, List<byte[]> beforeChunks) {}
     private final Result admitted;
+    private final SavedWorldStart world;
     private final SavedWorldStart.PlayerSession lease;
     private final SavedWorldStart.Prepared prepared;
     private final ConfigSpawnBridge spawn;
@@ -48,12 +60,13 @@ public final class PreparedWorldPlay implements AutoCloseable {
                                             IntSupplier entityIds, JoinPackets packets) throws IOException {
         Objects.requireNonNull(random); Objects.requireNonNull(entityIds); Objects.requireNonNull(packets);
         var lease = world.reservePlayer(admitted);
-        try { return new PreparedWorldPlay(admitted, lease, lease.prepare(), random, entityIds, packets); }
+        try { return new PreparedWorldPlay(world, admitted, lease, lease.prepare(), random, entityIds, packets); }
         catch (IOException | RuntimeException e) { lease.close(); throw e; }
     }
 
-    private PreparedWorldPlay(Result admitted, SavedWorldStart.PlayerSession lease, SavedWorldStart.Prepared prepared,
+    private PreparedWorldPlay(SavedWorldStart world, Result admitted, SavedWorldStart.PlayerSession lease, SavedWorldStart.Prepared prepared,
                               LongSupplier random, IntSupplier entityIds, JoinPackets packets) {
+        this.world = world;
         this.admitted = admitted;
         this.lease = lease;
         this.prepared = prepared;
@@ -86,13 +99,48 @@ public final class PreparedWorldPlay implements AutoCloseable {
         var motion = new AuthoritativeMovement(prepared.collision(source, joined), pos, rotation);
         var teleport = motion.teleport(pos, rotation);
         var position = PlayJoinBootstrap.readPosition(PlayMotionBinding.encodeTeleport(teleport));
-        var bootstrap = Objects.requireNonNull(packets.snapshot(prepared, joined, position));
+        var presentation = Objects.requireNonNull(packets.snapshot(prepared, joined, position));
+        var bootstrap = presentation.bootstrap();
         if (!position.equals(bootstrap.position()) || bootstrap.prefix().login().chunkRadius() != VIEW_RADIUS ||
                 bootstrap.prefix().login().spawn().mode() != joined.mode() ||
                 !bootstrap.prefix().abilities().equals(joined.abilities()) || bootstrap.prefix().heldSlot() != joined.selectedSlot())
             throw new IOException("headless bootstrap differs from the committed placement");
-        entry = new Entry(joined, motion);
+        var tail = presentation.tail();
+        var center = joined.chunk();
+        var worldSpawn = world.worldSpawn();
+        if (!tail.view().equals(new PlayWorldPackets.ChunkCenter(center.x(), center.z())) ||
+                !tail.border().equals(prepared.border(source, joined)) || !tail.spawn().equals(worldSpawn) ||
+                !insideSavedBorder(worldSpawn) ||
+                !matchesSavedTime(tail.time()) || !tail.others().isEmpty() || tail.self().mode() != joined.mode())
+            throw new IOException("headless pre-chunk presentation differs from the prepared level");
+        var beforeChunks = new ArrayList<>(bootstrap.encode());
+        beforeChunks.addAll(tail.encode(source.profile(), joined.entityId()));
+        entry = new Entry(joined, motion, List.copyOf(beforeChunks));
         return bootstrap;
+    }
+
+    private boolean insideSavedBorder(PlayLevelInfoPackets.Spawn spawn) {
+        var border = world.border(spawn.pos().dimension());
+        var point = spawn.pos().pos();
+        double half = border.oldSize() / 2.0;
+        double reach = border.absoluteMaxSize();
+        // A spawn that needs border adjustment needs the level's motion-blocking height.
+        return point.x() >= Math.max(-reach, border.x() - half) && point.x() < Math.min(reach, border.x() + half) &&
+                point.z() >= Math.max(-reach, border.z() - half) && point.z() < Math.min(reach, border.z() + half);
+    }
+
+    private boolean matchesSavedTime(PlayLevelInfoPackets.Time time) {
+        var saved = world.clocks();
+        if (time.gameTime() != world.metadata().time() || time.clocks().size() != saved.size()) return false;
+        var ids = new HashSet<Integer>();
+        for (int i = 0; i < saved.size(); i++) {
+            var named = saved.get(i);
+            var sent = time.clocks().get(i);
+            if (sent.id() < 0 || !ids.add(sent.id()) || named.totalTicks() != sent.totalTicks() ||
+                    Float.compare(named.partialTick(), sent.partial()) != 0 || Float.compare(named.rate(), sent.rate()) != 0)
+                return false;
+        }
+        return true;
     }
 
     private BoundedPlayTranscript.Session openPlay(Result source) throws IOException {
@@ -119,7 +167,9 @@ public final class PreparedWorldPlay implements AutoCloseable {
         if (stopped || !peerUsed.compareAndSet(false, true)) throw new IOException("headless peer unavailable");
         try (var pending = spawn.prepare(admitted)) {
             peer.acknowledgePreparedSpawn();
-            peer.joined(pending.admit(admitted));
+            // The bridge's completed acknowledgement publishes the owner's complete presentation.
+            var bootstrap = pending.admit(admitted);
+            peer.joined(bootstrap, entry.beforeChunks());
             play.run(admitted, peer);
         }
     }

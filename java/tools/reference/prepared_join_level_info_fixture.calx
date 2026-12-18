@@ -1,0 +1,40 @@
+module prepared_join_level_info_fixture
+
+import nbt.snbt.{parse_compound}
+import nbt.tag.{Tag}
+import protocol.play.{ClientboundSetTime, ClientboundSetDefaultSpawnPosition, ClientboundSetChunkCacheCenter, GlobalPos}
+import protocol.state.{State}
+import protocol.wire.{Packet, Wire, Writer, write_packet}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import storage.level.{LevelData}
+import world.clocks.{Clocks}
+import world.pos.{ChunkPos}
+
+fn emit<T: Wire + Packet>(packet: T) {
+    var writer = Writer.new()
+    write_packet(packet,State.Play,mut writer)
+    if let problem = writer.problem() { panic(problem) }
+    let digits = "0123456789abcdef"
+    var hex = String()
+    for b in writer.into_bytes() {
+        hex.push_str(digits[usize(b / 16)..usize(b / 16) + 1])
+        hex.push_str(digits[usize(b % 16)..usize(b % 16) + 1])
+    }
+    println(hex)
+}
+
+pub fn main() {
+    let Tag.Compound(data) = parse_compound(#"{Time:12345L,spawn:{dimension:"minecraft:overworld",pos:[I;8,64,8],yaw:91.0f,pitch:2.0f}}"#)! else panic("level")
+    let saved = LevelData.parse(data)
+    let names: List<Identifier> = [Identifier {namespace:"minecraft",path:"overworld"},Identifier {namespace:"minecraft",path:"the_end"}]
+    let Tag.Compound(clocks_data) = parse_compound(#"{data:{overworld:{total_ticks:6000L,partial_tick:0.25f,rate:2.5f},"minecraft:the_end":{total_ticks:120L,partial_tick:0.75f,paused:1b}}}"#)! else panic("clocks")
+    var logs = List<Entry>()
+    let clocks = Clocks.load(names,clocks_data,mut logs)
+    assert(logs.is_empty())
+    emit(ClientboundSetTime {game_time:saved.time,clocks:clocks.updates(true)})
+    let spawn = saved.spawn
+    emit(ClientboundSetDefaultSpawnPosition {pos:GlobalPos {dimension:spawn.dimension,pos:spawn.pos},yaw:spawn.yaw,pitch:spawn.pitch})
+    let center = ChunkPos.containing(8.5,8.5)
+    emit(ClientboundSetChunkCacheCenter {x:center.x,z:center.z})
+}

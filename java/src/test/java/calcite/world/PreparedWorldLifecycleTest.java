@@ -12,23 +12,33 @@ import calcite.wire.CommandTreePacket;
 import calcite.wire.ConfigurationPackets;
 import calcite.wire.LoginConfigurationSession.Result;
 import calcite.wire.LoginPackets;
+import calcite.wire.MinecraftProtocol;
 import calcite.wire.NbtCodec.CompoundTag;
 import calcite.wire.NbtCodec.IntTag;
 import calcite.wire.NbtCodec.StringTag;
+import calcite.wire.PacketReader;
+import calcite.wire.PacketRegistry;
 import calcite.wire.PlayJoinBootstrap;
 import calcite.wire.PlayJoinPackets;
+import calcite.wire.PlayLevelInfoPackets;
 import calcite.wire.PlayMovementPackets;
+import calcite.wire.PlayPlayerListPacket;
+import calcite.wire.PlayPreChunkJoin;
 import calcite.wire.PlayRecipePackets;
 import calcite.wire.PinnedVanillaRegistrySnapshot;
 import calcite.wire.PlayWorldPackets;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.Comparator;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -87,7 +97,7 @@ public final class PreparedWorldLifecycleTest {
             }
             bytes(levelBefore, Files.readAllBytes(level));
             bytes(regionBefore, Files.readAllBytes(region));
-            System.out.println("Prepared world lifecycle: admitted saved column, four Play ticks, durable pose and untouched terrain");
+            System.out.println("Prepared world lifecycle: 22 join bodies, native level info, four Play ticks and durable pose");
         } finally {
             try (var paths = Files.walk(root)) {
                 for (var p : paths.sorted(Comparator.reverseOrder()).toList()) Files.delete(p);
@@ -145,11 +155,21 @@ public final class PreparedWorldLifecycleTest {
                          var tab = new PlayRecipePackets.BookTab(false, false);
                          var cmd = new CommandTreePacket.Node(new CommandTreePacket.Root(), false, false, List.of(), OptionalInt.empty());
                          var empty = PlayRecipePackets.RegistryEntries.empty();
-                         return new PlayJoinBootstrap.Bootstrap(prefix, new PlayRecipePackets.Update(List.of(), empty),
+                         var bootstrap = new PlayJoinBootstrap.Bootstrap(prefix, new PlayRecipePackets.Update(List.of(), empty),
                                  new PlayJoinBootstrap.EntityEvent(joined.entityId(), (byte) 24),
                                  new CommandTreePacket.Tree(List.of(cmd), 0), new PlayRecipePackets.BookSettings(tab, tab, tab, tab),
                                  new PlayRecipePackets.BookAdd(empty, true), position,
                                  new PlayJoinBootstrap.ServerData(new StringTag(world.metadata().name()), Optional.empty()));
+                         var profile = ADMITTED.profile();
+                         var self = new PlayPlayerListPacket.Entry(profile.id(), profile.name(), profile.properties(),
+                                 Optional.empty(), joined.mode(), true, 0, Optional.empty(), 0, true);
+                         var time = registry != null ? world.time(registry) : initialTime();
+                         var emptyStack = PlayLevelInfoPackets.Stack.empty();
+                         var tail = new PlayPreChunkJoin(List.of(), self, saved.border(ADMITTED, joined), time,
+                                 world.worldSpawn(), List.of(), new PlayLevelInfoPackets.TickingState(20, false), 0,
+                                 new PlayWorldPackets.ChunkCenter(COLUMN.x(), COLUMN.z()), List.of(),
+                                 new PlayLevelInfoPackets.Content(0, 0, Collections.nCopies(46, emptyStack), emptyStack));
+                         return new PreparedWorldPlay.Presentation(bootstrap, tail);
                      })).get(10, TimeUnit.SECONDS)) {
             var channel = new Channel();
             var running = peer.submit(() -> { play.runLocal(channel); return null; });
@@ -163,7 +183,9 @@ public final class PreparedWorldLifecycleTest {
                 configurationTicks(play, () -> channel.bootstrap.get() != null);
                 equal(1, allocations.get());
                 var bootstrap = channel.bootstrap.get();
-                equal(606, PlayJoinPackets.readLogin(bootstrap.encode().getFirst()).entityId());
+                equal(22, channel.out.size());
+                equal(false, play.playing());
+                equal(606, PlayJoinPackets.readLogin(channel.out.element()).entityId());
                 var warp = bootstrap.position();
                 equal(ORIGINAL, new Position(warp.x(), warp.y(), warp.z()));
                 channel.beginPlay.countDown();
@@ -191,14 +213,38 @@ public final class PreparedWorldLifecycleTest {
                 play.close();
             }
             running.get(10, TimeUnit.SECONDS);
-            equal(3, channel.out.size());
-            PlayWorldPackets.readBatchStart(channel.out.remove());
-            bytes(column.get(), channel.out.remove());
-            equal(1, PlayWorldPackets.readBatchFinish(channel.out.remove()));
+            checkPresentation(List.copyOf(channel.out), column.get());
             bytes(original, Files.readAllBytes(player)); // owner drain is not a disk write
             storage.submit(() -> { play.flush(); return null; }).get(10, TimeUnit.SECONDS);
             return column.get();
         }
+    }
+
+    private static PlayLevelInfoPackets.Time initialTime() {
+        return new PlayLevelInfoPackets.Time(12345, List.of(
+                new PlayLevelInfoPackets.Clock(0, 6000, .25f, 2.5f),
+                new PlayLevelInfoPackets.Clock(1, 120, .75f, 0f)));
+    }
+
+    private static void checkPresentation(List<byte[]> packets, byte[] column) throws Exception {
+        var names = new ArrayList<String>();
+        for (var packet : packets) names.add(PacketRegistry.name(MinecraftProtocol.State.PLAY, PacketRegistry.Direction.CLIENTBOUND,
+                new PacketReader(packet).varInt()));
+        equal(List.of("login", "change_difficulty", "player_abilities", "set_held_slot", "update_recipes",
+                "entity_event", "commands", "recipe_book_settings", "recipe_book_add", "player_position",
+                "server_data", "player_info_update", "player_info_update", "initialize_border", "set_time",
+                "set_default_spawn_position", "game_event", "ticking_state", "ticking_step", "set_chunk_cache_center",
+                "post_effects", "container_set_content", "chunk_batch_start", "level_chunk_with_light", "chunk_batch_finished"), names);
+        equal(initialTime(), PlayLevelInfoPackets.readTime(packets.get(14)));
+        equal(new PlayWorldPackets.ChunkCenter(0, 0), PlayWorldPackets.readChunkCenter(packets.get(19)));
+        try (var fixture = Objects.requireNonNull(PreparedWorldLifecycleTest.class
+                .getResourceAsStream("/wire/prepared-join-level-info-779.hex"))) {
+            var expected = new String(fixture.readAllBytes(), StandardCharsets.US_ASCII).lines().toList();
+            equal(expected, List.of(14, 15, 19).stream().map(i -> HexFormat.of().formatHex(packets.get(i))).toList());
+        }
+        PlayWorldPackets.readBatchStart(packets.get(22));
+        bytes(column, packets.get(23));
+        equal(1, PlayWorldPackets.readBatchFinish(packets.get(24)));
     }
 
     private static void configurationTicks(PreparedWorldPlay play, BooleanSupplier reached) throws InterruptedException {
@@ -233,7 +279,8 @@ public final class PreparedWorldLifecycleTest {
             prepared.countDown();
             await(ack);
         }
-        @Override public void joined(PlayJoinBootstrap.Bootstrap packets) throws IOException {
+        @Override public void joined(PlayJoinBootstrap.Bootstrap packets, List<byte[]> beforeChunks) throws IOException {
+            out.addAll(beforeChunks);
             bootstrap.set(packets);
             await(beginPlay);
         }
