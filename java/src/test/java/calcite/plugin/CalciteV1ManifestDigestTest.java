@@ -1,15 +1,19 @@
 package calcite.plugin;
 
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Optional;
 
 import static calcite.plugin.CalciteV1ManifestDigest.*;
 
 public final class CalciteV1ManifestDigestTest {
-    private static final Version RELEASE = new Version(1, 0, 0, "");
+    private static final Version RELEASE = Version.parse("1.0.0");
     private static final CalciteV1LoaderPreview.Budgets DEFAULT = CalciteV1LoaderPreview.Budgets.defaults();
 
-    public static void main(String[] args) {
+    public static void main(String[] args) throws IOException {
+        versionVectors();
         String zetaSource = "id = \"zeta\"\nversion = \"1.0.0\"\napi_version = \"1.0\"\n";
         String appSource = "id = \"app\"\nversion = \"1.0.0\"\napi_version = \"1.0\"\n[dependencies]\nzeta = \"*\"\n";
         var zeta = entry(true, "zeta", zetaSource, false, 0, DEFAULT);
@@ -34,6 +38,24 @@ public final class CalciteV1ManifestDigestTest {
         var wide = new Entry(true, Optional.empty(), "demo", new Version(-1, 2, 3, "a.7"),
                 "wásm:\n", -1, 19, true, Long.MIN_VALUE, new CalciteV1LoaderPreview.Budgets(20, 600, 64));
         eq("v1:sha256:802bd7ab8f3a2e72322003ecc54f9659ea77200fa1f8688dc0d652db2f2d5503", digest(List.of(wide)));
+    }
+
+    private static void versionVectors() throws IOException {
+        var hex = HexFormat.of();
+        try (var stream = CalciteV1ManifestDigestTest.class.getResourceAsStream("manifest-version-vectors.tsv")) {
+            if (stream == null) throw new AssertionError("missing pinned manifest version vectors");
+            for (String row : new String(stream.readAllBytes(), StandardCharsets.UTF_8).lines().toList()) {
+                String[] fields = row.split("\t", 2);
+                String declaration = new String(hex.parseHex(fields[0]), StandardCharsets.UTF_8);
+                String parsed;
+                try {
+                    parsed = Version.parse(declaration).toString();
+                } catch (IllegalArgumentException invalid) {
+                    parsed = "invalid";
+                }
+                eq(row, fields[0] + "\t" + parsed);
+            }
+        }
     }
 
     private static Entry entry(boolean enabled, String id, String raw, boolean trusted, long granted,

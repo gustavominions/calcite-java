@@ -1,0 +1,50 @@
+module manifest_versions_reference
+
+import plugin.loader.{order}
+import plugin.manifest.{Manifest, Version}
+
+fn hex(text: String) -> String {
+    let digits: [rune; 16] = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f']
+    var out = String()
+    for b in text.to_bytes() {
+        out.push(digits[usize(b / 16)])
+        out.push(digits[usize(b % 16)])
+    }
+    return out
+}
+
+fn show(text: String) {
+    let outcome = match Version.parse(text.copy()) {
+        ok(v) => "{v}",
+        err(_) => String("invalid"),
+    }
+    println("{hex(text)}\t{outcome}")
+}
+
+pub fn main() {
+    let app = Manifest.parse("id = \"alpha\"\nname = \"Alpha Display\"\nversion = \" v1.2+build.01 \"\napi_version = \"1\"\n[dependencies]\ncore = \">=2\"\n[soft-dependencies]\nzeta = \"=1\"\nbeta = \">=2\"\n")!
+    let core = Manifest.parse("id = \"core\"\nversion = \"2.0\"\napi_version = \"1.0\"\n")!
+    let zeta = Manifest.parse("id = \"zeta\"\nname = \"\"\nversion = \"1.0+release\"\napi_version = \"1.0\"\n")!
+    let beta = Manifest.parse("id = \"beta\"\nversion = \"1\"\napi_version = \"1.0\"\n")!
+    assert(app.name == "Alpha Display" and core.name == "core" and zeta.name.is_empty())
+    assert(app.version_text == " v1.2+build.01 " and "{app.version}" == "1.2.0")
+    assert(app.depends.len() == 3 and not app.depends[0].soft and app.depends[0].id == "core")
+    assert(app.depends[1].soft and app.depends[2].soft)
+    let ordered = order([app, core, zeta, beta])
+    assert(ordered.order == [3, 1, 2, 0] and ordered.failed.is_empty())
+
+    let versions: List<str> = ["", "v", "v1", "V1", "1.2", "1.2.3", " v1.2+build.07 ",
+        "1.2.3-rc.9+build.01", "0-0", "0-0alpha", "1.2.3-", "1.2.3-01", "1-rc.00", "1-rc..2", "1-.rc", "1--rc",
+        "1.2.3.4", "1.", "1..2", ".1", "18446744073709551615.18446744073709551615.18446744073709551615-x",
+        "18446744073709551616", "0.18446744073709551616", "0.0.18446744073709551616", "01.0", "1.0.00", "00",
+        "1+00", "1.2+", "1+meta..data", "1+one+two", "1-alpha+one", "1-alpha+1-2", "1-alpha_1", "1.０", "1-ß",
+        "\t1\r\n", "1.\t2", "v 1", "1- alpha", "1\u{0}"]
+    for version in versions { show(String(version)) }
+    for c in [0u32, 8, 9, 10, 11, 12, 13, 28, 31, 32, 127, 133, 160, 5760, 8192, 8199, 8201, 8232, 8233, 8239, 8287, 12288, 65279] {
+        var text = String()
+        text.push(rune.try_from(c)!)
+        text.push('1')
+        text.push(rune.try_from(c)!)
+        show(text)
+    }
+}
