@@ -1,0 +1,67 @@
+module manifest_order_reference
+
+import plugin.loader.{Problem, order}
+import plugin.manifest.{Dependency, Manifest, Version, VersionReq}
+
+fn row(id: str, version: str, deps: List<(str, str, bool)> = []) -> Manifest {
+    var manifest = Manifest { id: String(id), name: String(id), version: Version.parse(String(version))!,
+        api_major: 1, api_minor: 0 }
+    for (dep, text, soft) in deps {
+        manifest.depends.push(Dependency { id: String(dep), req: VersionReq.parse(String(text))!, soft: soft })
+    }
+    return manifest
+}
+
+fn run(name: str, rows: List<Manifest>) {
+    println("case\t{name}")
+    for manifest in rows {
+        var line = "manifest\t{manifest.id}\t{manifest.version}"
+        for d in manifest.depends { line.push_str("\t{d.id}\t{d.req.text}\t{d.soft}") }
+        println(line)
+    }
+    let result = order(rows)
+    var indices = List<String>()
+    for i in result.order { indices.push("{i}") }
+    let shown = if indices.is_empty() { String("-") } else { indices.join(",") }
+    println("order\t{shown}")
+    for (i, p) in result.failed {
+        let reason = match p {
+            Problem.Missing(dep, req) => "missing\t{dep}\t{req}",
+            Problem.Version(dep, req, found) => "version\t{dep}\t{req}\t{found}",
+            Problem.DependencyFailed(dep) => "dependency_failed\t{dep}",
+            Problem.Cycle(stuck) => "cycle\t{stuck.join(",")}",
+            _ => panic("not a dependency problem"),
+        }
+        println("failure\t{i}\t{reason}")
+    }
+}
+
+pub fn main() {
+    run("empty", [])
+    run("independent", [row("zulu", "1"), row("bravo", "1"), row("alpha", "1")])
+    run("hard_order", [row("alpha", "1", [("zulu", "1", false)]), row("bravo", "1"), row("zulu", "1")])
+    run("compatible_soft", [row("alpha", "1", [("zulu", "=1.2", true)]), row("zulu", "1.2.7"), row("bravo", "1")])
+    run("absent_and_incompatible_soft", [row("zulu", "1.2.7"), row("alpha", "1", [("none", "*", true), ("zulu", "=1.2.0", true)])])
+    run("first_direct_problem", [row("zulu", "1", [("none", "^2", false), ("base", "^2", false)]),
+        row("base", "1.2+build.1"), row("alpha", "1", [("base", "^2", false), ("none", "^2", false)])])
+    run("first_propagated_problem", [row("alpha", "1", [("restart", "*", false), ("zulu", "*", false)]),
+        row("restart", "1", [("missing", "*", false)]), row("zulu", "1", [("other", "*", false)]),
+        row("bravo", "1", [("alpha", "*", false)]), row("soft_only", "1", [("restart", "*", true)])])
+    run("failure_spread_input_pass", [row("alpha", "1", [("middle", "*", false), ("zulu", "*", false)]),
+        row("middle", "1", [("zulu", "*", false)]), row("zulu", "1", [("missing", "*", false)])])
+    run("prerelease_declarations", [row("zeta", "1.2.3-beta+build.5"), row("alpha", "1", [("zeta", "^1.2.3-alpha", false)]),
+        row("bold", "1", [("zeta", "*", false)]), row("calm", "1", [("zeta", "^1.2", true)])])
+    run("hard_cycle_and_tail", [row("zulu", "1", [("bravo", "*", false)]), row("bravo", "1", [("zulu", "*", false)]),
+        row("alpha", "1", [("zulu", "*", false)]), row("soft", "1", [("bravo", "*", true)]), row("independent", "1")])
+    run("all_hard_cycles_share_stuck_list", [row("golf", "1", [("hotel", "*", false)]), row("hotel", "1", [("golf", "*", false)]),
+        row("alpha", "1", [("bravo", "*", false)]), row("bravo", "1", [("alpha", "*", false)]), row("kilo", "1", [("alpha", "*", false)])])
+    run("soft_cycle_with_tail", [row("alpha", "1", [("zulu", "*", true)]), row("zulu", "1", [("bravo", "*", true)]),
+        row("bravo", "1", [("zulu", "*", true)])])
+    run("mixed_cycle_preserves_hard_edge", [row("alpha", "1", [("zulu", "*", false)]), row("zulu", "1", [("alpha", "*", true)])])
+    run("separate_soft_cycles", [row("alpha", "1", [("bravo", "*", true), ("zulu", "*", true)]),
+        row("bravo", "1", [("alpha", "*", true)]), row("zulu", "1", [("golf", "*", true)]), row("golf", "1", [("zulu", "*", true)])])
+    run("soft_cycle_never_beats_ready", [row("alpha", "1", [("bravo", "*", true)]), row("bravo", "1", [("alpha", "*", true)]),
+        row("zulu", "1")])
+    run("version_mismatch_breaks_optional_cycle", [row("alpha", "1", [("bravo", "=1.3", true)]),
+        row("bravo", "1.2", [("alpha", "*", true)])])
+}

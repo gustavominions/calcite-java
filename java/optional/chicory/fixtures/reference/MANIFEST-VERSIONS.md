@@ -35,3 +35,18 @@ Run `manifest_requirements_reference.calx` the same way to produce
 The pinned fixture evaluates each fixed in-memory declaration against the
 same version list and returns its original stored text and a match mask.
 There is no dependency graph, plugin execution, or host access in this fixture.
+
+## Detached dependency order
+
+`CalciteV1ManifestOrder` projects ordered indices and typed failures for
+already parsed, unique manifest rows. Compatible optional dependencies
+influence the order. Missing or incompatible optional dependencies do
+not. Hard failures propagate, and an optional edge can be waived only
+when its target also waits on the same candidate. No launcher uses this
+projection, and it does not read manifests, discover duplicates, or load
+plugins.
+
+Run `manifest_order_reference.calx` the same way to produce
+`java/src/test/resources/calcite/plugin/manifest-order-vectors.tsv`.
+This fixture calls the pinned native `plugin.loader.order` with synthetic
+metadata rows only, without constructing a plugin host or using artifacts.

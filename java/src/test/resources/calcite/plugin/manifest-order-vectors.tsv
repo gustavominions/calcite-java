@@ -1,0 +1,100 @@
+case	empty
+order	-
+case	independent
+manifest	zulu	1.0.0
+manifest	bravo	1.0.0
+manifest	alpha	1.0.0
+order	2,1,0
+case	hard_order
+manifest	alpha	1.0.0	zulu	1	false
+manifest	bravo	1.0.0
+manifest	zulu	1.0.0
+order	1,2,0
+case	compatible_soft
+manifest	alpha	1.0.0	zulu	=1.2	true
+manifest	zulu	1.2.7
+manifest	bravo	1.0.0
+order	2,1,0
+case	absent_and_incompatible_soft
+manifest	zulu	1.2.7
+manifest	alpha	1.0.0	none	*	true	zulu	=1.2.0	true
+order	1,0
+case	first_direct_problem
+manifest	zulu	1.0.0	none	^2	false	base	^2	false
+manifest	base	1.2.0
+manifest	alpha	1.0.0	base	^2	false	none	^2	false
+order	1
+failure	0	missing	none	^2
+failure	2	version	base	^2	1.2.0
+case	first_propagated_problem
+manifest	alpha	1.0.0	restart	*	false	zulu	*	false
+manifest	restart	1.0.0	missing	*	false
+manifest	zulu	1.0.0	other	*	false
+manifest	bravo	1.0.0	alpha	*	false
+manifest	soft_only	1.0.0	restart	*	true
+order	4
+failure	0	dependency_failed	restart
+failure	1	missing	missing	*
+failure	2	missing	other	*
+failure	3	dependency_failed	alpha
+case	failure_spread_input_pass
+manifest	alpha	1.0.0	middle	*	false	zulu	*	false
+manifest	middle	1.0.0	zulu	*	false
+manifest	zulu	1.0.0	missing	*	false
+order	-
+failure	0	dependency_failed	zulu
+failure	1	dependency_failed	zulu
+failure	2	missing	missing	*
+case	prerelease_declarations
+manifest	zeta	1.2.3-beta
+manifest	alpha	1.0.0	zeta	^1.2.3-alpha	false
+manifest	bold	1.0.0	zeta	*	false
+manifest	calm	1.0.0	zeta	^1.2	true
+order	3,0,1
+failure	2	version	zeta	*	1.2.3-beta
+case	hard_cycle_and_tail
+manifest	zulu	1.0.0	bravo	*	false
+manifest	bravo	1.0.0	zulu	*	false
+manifest	alpha	1.0.0	zulu	*	false
+manifest	soft	1.0.0	bravo	*	true
+manifest	independent	1.0.0
+order	4,3
+failure	0	cycle	alpha,bravo,zulu
+failure	1	cycle	alpha,bravo,zulu
+failure	2	cycle	alpha,bravo,zulu
+case	all_hard_cycles_share_stuck_list
+manifest	golf	1.0.0	hotel	*	false
+manifest	hotel	1.0.0	golf	*	false
+manifest	alpha	1.0.0	bravo	*	false
+manifest	bravo	1.0.0	alpha	*	false
+manifest	kilo	1.0.0	alpha	*	false
+order	-
+failure	0	cycle	alpha,bravo,golf,hotel,kilo
+failure	1	cycle	alpha,bravo,golf,hotel,kilo
+failure	2	cycle	alpha,bravo,golf,hotel,kilo
+failure	3	cycle	alpha,bravo,golf,hotel,kilo
+failure	4	cycle	alpha,bravo,golf,hotel,kilo
+case	soft_cycle_with_tail
+manifest	alpha	1.0.0	zulu	*	true
+manifest	zulu	1.0.0	bravo	*	true
+manifest	bravo	1.0.0	zulu	*	true
+order	2,1,0
+case	mixed_cycle_preserves_hard_edge
+manifest	alpha	1.0.0	zulu	*	false
+manifest	zulu	1.0.0	alpha	*	true
+order	1,0
+case	separate_soft_cycles
+manifest	alpha	1.0.0	bravo	*	true	zulu	*	true
+manifest	bravo	1.0.0	alpha	*	true
+manifest	zulu	1.0.0	golf	*	true
+manifest	golf	1.0.0	zulu	*	true
+order	1,3,2,0
+case	soft_cycle_never_beats_ready
+manifest	alpha	1.0.0	bravo	*	true
+manifest	bravo	1.0.0	alpha	*	true
+manifest	zulu	1.0.0
+order	2,0,1
+case	version_mismatch_breaks_optional_cycle
+manifest	alpha	1.0.0	bravo	=1.3	true
+manifest	bravo	1.2.0	alpha	*	true
+order	0,1
