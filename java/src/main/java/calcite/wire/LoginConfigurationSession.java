@@ -26,7 +26,7 @@ import static calcite.wire.PacketRegistry.Direction.CLIENTBOUND;
 import static calcite.wire.PacketRegistry.Direction.SERVERBOUND;
 
 /**
- * Pinned online-mode server transcript from Login Hello through the configuration acknowledgement.
+ * Pinned server transcript from Login Hello through the configuration acknowledgement.
  * No socket is opened here. The upstream handshake and transport deadlines belong to the caller.
  * Completing the transcript does not admit a player to a world or start serving Play.
  */
@@ -34,10 +34,14 @@ public final class LoginConfigurationSession {
     private static final int INBOUND_MAX = 128 * 1024;
     private static final TcpFrameCodec PRE_AUTH =
             new TcpFrameCodec(TcpFrameCodec.DISABLED, INBOUND_MAX, INBOUND_MAX);
+    private static final int QUERY_FRAME_MAX = LoginPackets.MAX_QUERY_PAYLOAD + 1 + 5;
+    private static final TcpFrameCodec QUERY_FRAME =
+            new TcpFrameCodec(TcpFrameCodec.DISABLED, QUERY_FRAME_MAX, QUERY_FRAME_MAX);
     private static final SecureRandom RANDOM = new SecureRandom();
     private static final String SERVER_ID = "server";
     private static final int CONFIGURATION_PACKETS_MAX = 32;
     private final SessionVerifier verifier;
+    private final VelocityForwarding forwarding;
     private final Configuration configuration;
     private final UUID serverSessionId;
     private final int compressionThreshold;
@@ -65,7 +69,13 @@ public final class LoginConfigurationSession {
     }
 
     public record Result(LoginPackets.Profile profile, ConfigurationPackets.ClientInformation clientInformation,
-                         Optional<String> clientBrand, boolean acceptedAllKnownPacks) {}
+                         Optional<String> clientBrand, boolean acceptedAllKnownPacks,
+                         Optional<VelocityForwarding.Address> forwardedAddress) {
+        public Result(LoginPackets.Profile profile, ConfigurationPackets.ClientInformation information,
+                      Optional<String> clientBrand, boolean acceptedAllKnownPacks) {
+            this(profile, information, clientBrand, acceptedAllKnownPacks, Optional.empty());
+        }
+    }
 
     /** Text from an operator-owned localized conduct policy. No policy is loaded automatically. */
     public record Conduct(String language, String text) {
@@ -188,7 +198,21 @@ public final class LoginConfigurationSession {
 
     public LoginConfigurationSession(SessionVerifier verifier, Configuration configuration, UUID serverSessionId,
                                      int compressionThreshold, boolean verifyAddress) {
-        this.verifier = Objects.requireNonNull(verifier);
+        this(Objects.requireNonNull(verifier), null, configuration, serverSessionId, compressionThreshold, verifyAddress);
+    }
+
+    /** Use only for a caller-owned connection from a trusted Velocity backend leg. */
+    public static LoginConfigurationSession forVelocity(String secret, Configuration configuration, UUID serverSessionId,
+                                                         int compressionThreshold) {
+        return new LoginConfigurationSession(null, new VelocityForwarding(secret), configuration,
+                serverSessionId, compressionThreshold, false);
+    }
+
+    private LoginConfigurationSession(SessionVerifier verifier, VelocityForwarding forwarding,
+                                      Configuration configuration, UUID serverSessionId,
+                                      int compressionThreshold, boolean verifyAddress) {
+        this.verifier = verifier;
+        this.forwarding = forwarding;
         this.configuration = Objects.requireNonNull(configuration);
         this.serverSessionId = Objects.requireNonNull(serverSessionId);
         if (compressionThreshold < TcpFrameCodec.DISABLED) throw new IllegalArgumentException("invalid compression threshold");
@@ -332,6 +356,56 @@ public final class LoginConfigurationSession {
         String name = hello.name();
         if (!validName(name)) throw new ProtocolException("invalid login username");
         LoginPackets.Profile profile;
+        Optional<VelocityForwarding.Address> address;
+        if (forwarding == null) {
+            profile = authenticate(channel, name, peer);
+            address = Optional.empty();
+        } else {
+            var forwarded = forwarded(channel);
+            profile = forwarded.profile();
+            address = Optional.of(forwarded.address());
+        }
+        if (compressionThreshold != TcpFrameCodec.DISABLED) {
+            channel.send(LoginPackets.writeCompression(compressionThreshold));
+        }
+        channel.send(LoginPackets.writeFinished(new LoginPackets.Finished(profile, serverSessionId,
+                compressionThreshold == TcpFrameCodec.DISABLED ? 0 : LoginPackets.COMPRESSION)));
+        LoginPackets.readLoginAcknowledged(channel.receive());
+        if (compressionThreshold != TcpFrameCodec.DISABLED) channel.compress(compressionThreshold);
+        try (var prepared = new PreparedScope(preparation)) {
+            Result result = configure(channel, profile, prepared, address);
+            List<byte[]> bodies = List.of();
+            boolean secureChat = false;
+            if (prepared.spawn != null) {
+                var bootstrap = Objects.requireNonNull(prepared.spawn.admit(result));
+                if (forwarding == null) requireOnline(bootstrap.prefix());
+                secureChat = bootstrap.prefix().login().enforcesSecureChat();
+                bodies = bootstrap.encode();
+                var tail = Objects.requireNonNull(prepared.spawn.preChunkTail(result));
+                var stock = Objects.requireNonNull(prepared.spawn.preChunkStockInventory(result));
+                if (tail.isEmpty() && stock.isPresent()) throw new ProtocolException("stock inventory requires a complete pre-chunk tail");
+                if (play!=null && tail.isEmpty()) throw new ProtocolException("active Play requires the complete pre-chunk tail");
+                if (tail.isPresent()) {
+                    var all = new ArrayList<>(bodies);
+                    all.addAll(tail.get().encode(result.profile(), stock.orElse(null)));
+                    bodies = List.copyOf(all);
+                }
+            } else if (source != null) {
+                var prefix = Objects.requireNonNull(source.forPlayer(result));
+                if (forwarding == null) requireOnline(prefix);
+                bodies = prefix.encode();
+            }
+            for (byte[] packet : bodies) channel.send(packet);
+            if (play!=null) {
+                var scoped = new ScopedPlayChannel(channel,result,secureChat,configuration.checkedVanilla!=null);
+                try { play.run(result,scoped); }
+                finally { scoped.ended=true; }
+            }
+            return result;
+        }
+    }
+
+    private LoginPackets.Profile authenticate(Channel channel, String name, InetAddress peer) throws IOException {
         try {
             var serverKey = SessionCrypto.generateKey();
             long salt = RANDOM.nextLong();
@@ -353,50 +427,37 @@ public final class LoginConfigurationSession {
                 channel.send(LoginPackets.writeDisconnect("Failed to verify username."));
                 throw new ProtocolException("Mojang session was not verified");
             }
-            profile = verified.get();
             channel.send(LoginPackets.writeApplyOptions(LoginPackets.ENCRYPTION));
             LoginPackets.readOptionsApplied(channel.receive());
             channel.encrypt(keys);
+            return verified.get();
         } catch (GeneralSecurityException invalidKey) {
             throw new ProtocolException("login key exchange failed", invalidKey);
         }
-        if (compressionThreshold != TcpFrameCodec.DISABLED) {
-            channel.send(LoginPackets.writeCompression(compressionThreshold));
+    }
+
+    private VelocityForwarding.Forwarded forwarded(Channel channel) throws IOException {
+        int transactionId = RANDOM.nextInt();
+        channel.send(forwarding.request(transactionId));
+        byte[] body = channel.receive(QUERY_FRAME);
+        var reader = new PacketReader(body);
+        int expected = PacketRegistry.id(MinecraftProtocol.State.LOGIN, SERVERBOUND, "custom_query_answer");
+        if (reader.varInt() != expected) {
+            channel.send(LoginPackets.unexpectedQueryResponse());
+            throw new ProtocolException("unexpected login packet while waiting for Velocity");
         }
-        channel.send(LoginPackets.writeFinished(new LoginPackets.Finished(profile, serverSessionId,
-                compressionThreshold == TcpFrameCodec.DISABLED ? 0 : LoginPackets.COMPRESSION)));
-        LoginPackets.readLoginAcknowledged(channel.receive());
-        if (compressionThreshold != TcpFrameCodec.DISABLED) channel.compress(compressionThreshold);
-        try (var prepared = new PreparedScope(preparation)) {
-            Result result = configure(channel, profile, prepared);
-            List<byte[]> bodies = List.of();
-            boolean secureChat = false;
-            if (prepared.spawn != null) {
-                var bootstrap = Objects.requireNonNull(prepared.spawn.admit(result));
-                requireOnline(bootstrap.prefix());
-                secureChat = bootstrap.prefix().login().enforcesSecureChat();
-                bodies = bootstrap.encode();
-                var tail = Objects.requireNonNull(prepared.spawn.preChunkTail(result));
-                var stock = Objects.requireNonNull(prepared.spawn.preChunkStockInventory(result));
-                if (tail.isEmpty() && stock.isPresent()) throw new ProtocolException("stock inventory requires a complete pre-chunk tail");
-                if (play!=null && tail.isEmpty()) throw new ProtocolException("active Play requires the complete pre-chunk tail");
-                if (tail.isPresent()) {
-                    var all = new ArrayList<>(bodies);
-                    all.addAll(tail.get().encode(result.profile(), stock.orElse(null)));
-                    bodies = List.copyOf(all);
-                }
-            } else if (source != null) {
-                var prefix = Objects.requireNonNull(source.forPlayer(result));
-                requireOnline(prefix);
-                bodies = prefix.encode();
-            }
-            for (byte[] packet : bodies) channel.send(packet);
-            if (play!=null) {
-                var scoped = new ScopedPlayChannel(channel,result,secureChat,configuration.checkedVanilla!=null);
-                try { play.run(result,scoped); }
-                finally { scoped.ended=true; }
-            }
-            return result;
+        var answer = LoginPackets.readCustomQueryAnswer(body);
+        if (answer.transactionId() != transactionId) {
+            channel.send(LoginPackets.unexpectedQueryResponse());
+            throw new ProtocolException("unexpected Velocity query transaction");
+        }
+        try {
+            var profile = forwarding.read(answer.payload());
+            channel.outbound = TcpFrameCodec.uncompressed();
+            return profile;
+        } catch (ProtocolException rejected) {
+            channel.send(LoginPackets.writeDisconnect(rejected.getMessage()));
+            throw rejected;
         }
     }
 
@@ -408,7 +469,8 @@ public final class LoginConfigurationSession {
         return !name.isEmpty() && name.length() <= 16 && name.chars().allMatch(c -> c > 32 && c < 127);
     }
 
-    private Result configure(Channel channel, LoginPackets.Profile profile, PreparedScope prepared) throws IOException {
+    private Result configure(Channel channel, LoginPackets.Profile profile, PreparedScope prepared,
+                             Optional<VelocityForwarding.Address> address) throws IOException {
         for (byte[] packet : configuration.opening) channel.send(packet);
         ConfigurationPackets.ClientInformation information = ConfigurationPackets.ClientInformation.defaults();
         String brand = null;
@@ -446,7 +508,7 @@ public final class LoginConfigurationSession {
                         channel.send(configuration.resourcePack);
                         awaitingPack = true;
                     } else {
-                        finishConfiguration(channel,prepared,new Result(profile,information,Optional.ofNullable(brand),accepted));
+                        finishConfiguration(channel,prepared,new Result(profile,information,Optional.ofNullable(brand),accepted,address));
                         sentFinish = true;
                     }
                 }
@@ -460,7 +522,7 @@ public final class LoginConfigurationSession {
                     // UUID. Reports outside that task are observed by plugins in the original.
                     if (awaitingPack && reply.action().isTerminal()) {
                         awaitingPack = false;
-                        finishConfiguration(channel,prepared,new Result(profile,information,Optional.ofNullable(brand),accepted));
+                        finishConfiguration(channel,prepared,new Result(profile,information,Optional.ofNullable(brand),accepted,address));
                         sentFinish = true;
                     }
                 }
@@ -480,7 +542,7 @@ public final class LoginConfigurationSession {
                         channel.send(configuration.resourcePack);
                         awaitingPack = true;
                     } else {
-                        finishConfiguration(channel,prepared,new Result(profile,information,Optional.ofNullable(brand),accepted));
+                        finishConfiguration(channel,prepared,new Result(profile,information,Optional.ofNullable(brand),accepted,address));
                         sentFinish = true;
                     }
                 }
@@ -490,7 +552,7 @@ public final class LoginConfigurationSession {
                     // The upstream logs an out-of-order JoinWorld completion while this task is
                     // pending and keeps serving configuration.
                     if (!sentFinish) continue;
-                    return new Result(profile, information, Optional.ofNullable(brand), accepted);
+                    return new Result(profile, information, Optional.ofNullable(brand), accepted, address);
                 }
                 default -> throw new ProtocolException("unsupported configuration packet " + name);
             }
@@ -518,8 +580,9 @@ public final class LoginConfigurationSession {
             this.input = Objects.requireNonNull(input);
             this.output = Objects.requireNonNull(output);
         }
-        private byte[] receive() throws IOException {
-            byte[] packet = inbound.read(input);
+        private byte[] receive() throws IOException { return receive(inbound); }
+        private byte[] receive(TcpFrameCodec frames) throws IOException {
+            byte[] packet = frames.read(input);
             if (packet == null) throw new EOFException("connection closed during login/configuration");
             return packet;
         }

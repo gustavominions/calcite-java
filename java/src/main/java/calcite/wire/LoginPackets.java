@@ -9,6 +9,9 @@ import java.util.UUID;
 public final class LoginPackets {
     public static final int ENCRYPTION = 1;
     public static final int COMPRESSION = 2;
+    static final int MAX_QUERY_PAYLOAD = 1_048_576;
+    private static final int CUSTOM_QUERY = 4;
+    private static final int CUSTOM_QUERY_ANSWER = 2;
     private LoginPackets() {}
     public record Hello(String name, UUID id) {}
     public record Property(String name, String value, String signature) {}
@@ -21,6 +24,20 @@ public final class LoginPackets {
         }
     }
     public record Finished(Profile profile, UUID sessionId, int options) {}
+    public record CustomQuery(int transactionId, String channel, byte[] payload) {
+        public CustomQuery { payload = queryPayload(payload); }
+        @Override public byte[] payload() { return payload.clone(); }
+    }
+    /** The raw payload begins with the optional-data flag, as it does in Calcite. */
+    public record CustomQueryAnswer(int transactionId, byte[] payload) {
+        public CustomQueryAnswer { payload = queryPayload(payload); }
+        @Override public byte[] payload() { return payload.clone(); }
+    }
+
+    private static byte[] queryPayload(byte[] payload) {
+        if (payload.length > MAX_QUERY_PAYLOAD) throw new IllegalArgumentException("login query payload exceeds limit");
+        return payload.clone();
+    }
     public record ServerKey(long salt, String serverId, byte[] publicKey, boolean shouldAuthenticate) {
         public ServerKey { publicKey = publicKey.clone(); }
         @Override public byte[] publicKey() { return publicKey.clone(); }
@@ -106,6 +123,31 @@ public final class LoginPackets {
         var finished = new Finished(new Profile(id, name, properties), r.uuid(), r.u8());
         r.finish();
         return finished;
+    }
+
+    public static byte[] writeCustomQuery(CustomQuery query) throws ProtocolException {
+        return new PacketWriter().varInt(CUSTOM_QUERY).varInt(query.transactionId())
+                .string(ConfigurationPackets.id(query.channel()), 32767).raw(query.payload()).toByteArray();
+    }
+
+    public static CustomQuery readCustomQuery(byte[] packet) throws ProtocolException {
+        var r = expect(packet, CUSTOM_QUERY);
+        return new CustomQuery(r.varInt(), ConfigurationPackets.id(r.string(32767)), r.rest(MAX_QUERY_PAYLOAD));
+    }
+
+    public static byte[] writeCustomQueryAnswer(CustomQueryAnswer answer) {
+        return new PacketWriter().varInt(CUSTOM_QUERY_ANSWER).varInt(answer.transactionId())
+                .raw(answer.payload()).toByteArray();
+    }
+
+    public static CustomQueryAnswer readCustomQueryAnswer(byte[] packet) throws ProtocolException {
+        var r = expect(packet, CUSTOM_QUERY_ANSWER);
+        return new CustomQueryAnswer(r.varInt(), r.rest(MAX_QUERY_PAYLOAD));
+    }
+
+    static byte[] unexpectedQueryResponse() {
+        return new PacketWriter().varInt(0)
+                .string("{\"translate\":\"multiplayer.disconnect.unexpected_query_response\"}", 262144).toByteArray();
     }
 
     public static byte[] writeCompression(int threshold) {

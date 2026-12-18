@@ -139,7 +139,7 @@ public final class RegistryReconfiguration {
             case "finish_configuration" -> {
                 ConfigurationPackets.readAcceptedFinish(body);
                 if(phase!=Phase.WAIT_CONFIGURATION_ACK) throw new ProtocolException("configuration finished before registry synchronization");
-                var kept=new LoginConfigurationSession.Result(original.profile(),information,brand,accepted);
+                var kept=new LoginConfigurationSession.Result(original.profile(),information,brand,accepted,original.forwardedAddress());
                 committed=new Resume(kept);
                 phase=Phase.COMPLETE;
                 return new Step(List.of(),Optional.of(committed),Optional.empty());
