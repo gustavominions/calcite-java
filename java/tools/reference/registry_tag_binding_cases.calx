@@ -1,0 +1,88 @@
+
+// Append to src/registry/tags.calx in a disposable checkout.
+struct FixtureBinding {
+    name: String
+    refs: List<String>
+    source: String
+    replace: bool
+}
+
+fn fixture_decl(name: String, refs: List<String>, source: String = "fixture", replace: bool = false) -> FixtureBinding {
+    return FixtureBinding { name: name.copy(), refs: refs.copy(), source: source.copy(), replace: replace }
+}
+
+fn fixture_join(values: List<String>, sep: String) -> String {
+    return if values.is_empty() { "-" } else { values.join(sep) }
+}
+
+fn fixture_run(label: String, synced: bool, entries: List<String>, fragments: List<FixtureBinding>) {
+    var files = TagFiles.empty()
+    var given = List<String>()
+    for fragment in fragments {
+        let name = Identifier.parse(fragment.name)!
+        _ = files.builders.compute_if_absent(name.copy(), List<TagEntry>())
+        if fragment.replace { files.builders[name].clear() }
+        for item in fragment.refs {
+            let optional = item.ends_with("?")
+            let ref = if optional { item[..item.len() - 1] } else { item.copy() }
+            files.builders[name].push(reference(ref, not optional, fragment.source)!)
+        }
+        given.push("{fragment.name}~{fragment.source}~{fragment.replace}~{fixture_join(fragment.refs, ",")}")
+    }
+    var reg = Registry.new(Identifier.parse("fixture:plants")!, synced)
+    for entry in entries {
+        reg.add(Identifier.parse(entry)!, none)
+    }
+    var logs = List<Entry>()
+    let unbound = build_tags(files, mut reg, mut logs)
+    var tags = List<String>()
+    for tag in reg.tags {
+        var nums = List<String>()
+        for n in tag.values { nums.push("{n}") }
+        tags.push("{tag.name.to_string()}={fixture_join(nums, ",")}")
+    }
+    var absent = List<String>()
+    for entry in unbound { absent.push(entry.to_string()) }
+    var messages = List<String>()
+    for line in logs { messages.push(line.message.copy()) }
+    println("{label}\t{synced}\t{fixture_join(entries, ",")}\t{fixture_join(given, ";")}\t{fixture_join(tags, ";")}\t{fixture_join(absent, ",")}\t{fixture_join(messages, "|")}")
+}
+
+pub fn main() {
+    fixture_run("empty", false, [], [])
+    fixture_run("ordered-numbers", false, ["birch", "spruce", "oak"], [
+        fixture_decl("forest", ["oak", "birch", "oak", "spruce"])])
+    fixture_run("empty-tag-eligible", false, ["oak"], [
+        fixture_decl("forest", ["#empty", "oak"]), fixture_decl("empty", [])])
+    fixture_run("ordered-tags", false, ["oak", "spruce"], [
+        fixture_decl("orchard:apples", ["spruce"]), fixture_decl("minecraft:apples", ["oak"]),
+        fixture_decl("minecraft:acorns", ["oak", "spruce"])])
+    fixture_run("required-nested", false, ["oak", "birch", "spruce"], [
+        fixture_decl("woods", ["#leaves", "spruce", "oak"]), fixture_decl("leaves", ["birch", "oak", "birch"])])
+    fixture_run("builtin-missing-entry-with-source", false, ["oak"], [
+        fixture_decl("forest", ["oak", "spruce"], "vanilla"), fixture_decl("forest", ["birch"], "orchard")])
+    fixture_run("synced-missing-shared-order", true, ["oak"], [
+        fixture_decl("forest", ["oak", "spruce", "birch", "spruce"], "orchard"),
+        fixture_decl("woods", ["#forest", "oak"])])
+    fixture_run("synced-unbound-before-failure", true, ["oak"], [
+        fixture_decl("forest", ["birch", "#absent", "spruce", "oak"], "orchard")])
+    fixture_run("optional-missing", false, ["oak", "birch"], [
+        fixture_decl("forest", ["#absent?", "spruce?", "birch?", "oak"])])
+    fixture_run("cascade-failure", false, ["oak"], [
+        fixture_decl("forest", ["#dry", "oak"], "parent"), fixture_decl("dry", ["spruce"], "lower")])
+    fixture_run("optional-failed-child", false, ["oak"], [
+        fixture_decl("forest", ["#dry?", "oak"], "parent"), fixture_decl("dry", ["spruce"], "lower")])
+    fixture_run("replace-before-dependencies", false, ["oak", "birch"], [
+        fixture_decl("forest", ["#absent", "oak"], "lower"),
+        fixture_decl("forest", ["birch"], "upper", true)])
+    fixture_run("required-optional-back-edge", false, ["oak", "birch"], [
+        fixture_decl("left", ["#right", "oak"]), fixture_decl("right", ["#left?", "birch"])])
+    fixture_run("required-cycle-diagnostics", false, ["oak", "birch"], [
+        fixture_decl("left", ["#right", "oak"], "left-pack"), fixture_decl("right", ["#left", "birch"], "right-pack")])
+    fixture_run("both-optional-cycle", false, ["oak", "birch"], [
+        fixture_decl("left", ["#right?", "oak"]), fixture_decl("right", ["#left?", "birch"])])
+    fixture_run("dependencies-with-repeated-and-missing", true, ["oak", "birch", "spruce"], [
+        fixture_decl("root", ["#forest", "#orchard", "#garden?", "#orchard", "#absent?", "spruce"]),
+        fixture_decl("forest", ["birch", "#garden"]),
+        fixture_decl("orchard", ["oak"]), fixture_decl("garden", ["sapling", "spruce"])])
+}

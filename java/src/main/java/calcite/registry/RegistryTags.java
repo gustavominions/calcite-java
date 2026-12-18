@@ -4,13 +4,15 @@ import calcite.pack.PackResourceStacks;
 import calcite.pack.PackResourceStacks.Id;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
-import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.IntFunction;
 
 /** Merges decoded declarations; does not read packs or bind a live registry. */
 public final class RegistryTags {
@@ -18,28 +20,51 @@ public final class RegistryTags {
     public record Declaration(List<Entry> entries, boolean replace) {
         public Declaration { entries = List.copyOf(entries); }
     }
-    public record Fragment(Id name, Declaration declaration) {}
+    public record Fragment(Id name, Declaration declaration, String source) {
+        public Fragment(Id name, Declaration declaration) { this(name, declaration, "unknown"); }
+    }
 
-    private final Map<Id, List<Entry>> tags;
+    public record BoundTag(Id name, List<Integer> values) {
+        public BoundTag { values = List.copyOf(values); }
+    }
 
-    private RegistryTags(Map<Id, List<Entry>> tags) {
+    public record Binding(List<BoundTag> tags, List<Id> unbound, List<String> errors) {
+        public Binding {
+            tags = List.copyOf(tags);
+            unbound = List.copyOf(unbound);
+            errors = List.copyOf(errors);
+        }
+    }
+
+    private record SourcedEntry(Entry entry, String source) {}
+
+    private final Map<Id, List<SourcedEntry>> tags;
+
+    private RegistryTags(Map<Id, List<SourcedEntry>> tags) {
         this.tags = tags;
     }
 
     /** Fragments are supplied in pack order, with higher packs last. */
     public static RegistryTags merge(List<Fragment> fragments) {
-        var tags = new LinkedHashMap<Id, List<Entry>>();
+        var tags = new HashMap<Id, List<SourcedEntry>>();
         for (Fragment fragment : fragments) {
             var entries = tags.computeIfAbsent(fragment.name(), name -> new ArrayList<>());
             if (fragment.declaration().replace()) entries.clear();
-            entries.addAll(fragment.declaration().entries());
+            for (Entry entry : fragment.declaration().entries()) {
+                entries.add(new SourcedEntry(entry, fragment.source()));
+            }
         }
         tags.replaceAll((id, entries) -> List.copyOf(entries));
-        return new RegistryTags(Map.copyOf(tags));
+        return new RegistryTags(Collections.unmodifiableMap(tags));
     }
 
     /** Accepts resource stacks of decoded tag declarations, such as a listing for tags/block. */
     public static RegistryTags fromStacks(String group, List<PackResourceStacks.Stack<Declaration>> stacks) {
+        return fromStacks(group, stacks, index -> "unknown");
+    }
+
+    public static RegistryTags fromStacks(String group, List<PackResourceStacks.Stack<Declaration>> stacks,
+                                          IntFunction<String> packName) {
         var fragments = new ArrayList<Fragment>();
         String prefix = group + "/";
         for (var stack : stacks) {
@@ -47,7 +72,9 @@ public final class RegistryTags {
             if (!path.startsWith(prefix) || !path.endsWith(".json") || path.length() < prefix.length() + 5)
                 throw new IllegalArgumentException("stack is outside its registry tag group");
             var name = new Id(stack.id().namespace(), path.substring(prefix.length(), path.length() - 5));
-            for (var layer : stack.resources()) fragments.add(new Fragment(name, layer.reference()));
+            for (var layer : stack.resources()) {
+                fragments.add(new Fragment(name, layer.reference(), packName.apply(layer.pack())));
+            }
         }
         return merge(fragments);
     }
@@ -63,7 +90,8 @@ public final class RegistryTags {
     private void collect(Id name, Set<Id> out, Set<Id> seen) {
         var entries = tags.get(name);
         if (entries == null || !seen.add(name)) return;
-        for (Entry entry : entries) {
+        for (var sourced : entries) {
+            Entry entry = sourced.entry();
             if (entry.tag()) collect(entry.id(), out, seen);
             else out.add(entry.id());
         }
@@ -79,7 +107,8 @@ public final class RegistryTags {
         if (entries == null || !path.add(name)) return Optional.empty();
         var out = new LinkedHashSet<Id>();
         boolean built = true;
-        for (Entry entry : entries) {
+        for (var sourced : entries) {
+            Entry entry = sourced.entry();
             if (entry.tag()) {
                 var held = resolve(entry.id(), present, path);
                 if (held.isPresent()) out.addAll(held.get());
@@ -93,4 +122,101 @@ public final class RegistryTags {
         path.remove(name);
         return built ? Optional.of(List.copyOf(out)) : Optional.empty();
     }
+
+
+    /** Builds a detached numeric snapshot, using the supplied registry entry positions as IDs. */
+    public Binding bind(List<Id> registered, boolean synced) {
+        var numbers = new HashMap<Id, Integer>();
+        for (int i = 0; i < registered.size(); i++) numbers.put(registered.get(i), i);
+
+        // Pinned Calcite copies the builder hash table before dependency sorting.
+        var contents = new HashMap<Id, List<SourcedEntry>>();
+        tags.forEach(contents::put);
+        var dependencies = new HashMap<Id, Set<Id>>(17);
+        for (boolean required : new boolean[]{true, false}) {
+            for (var item : contents.entrySet()) {
+                for (var sourced : item.getValue()) {
+                    Entry entry = sourced.entry();
+                    if (entry.tag() && entry.required() == required
+                            && !cyclic(dependencies, item.getKey(), entry.id(), new HashSet<>())) {
+                        dependencies.computeIfAbsent(item.getKey(), ignored -> new HashSet<>(3)).add(entry.id());
+                    }
+                }
+            }
+        }
+
+        var binding = new Binder(contents, dependencies, numbers, synced);
+        for (Id name : contents.keySet()) binding.visit(name);
+        var ordered = binding.built.entrySet().stream().sorted(Map.Entry.comparingByKey())
+                .map(e -> new BoundTag(e.getKey(), e.getValue())).toList();
+        return new Binding(ordered, binding.unbound, binding.errors);
+    }
+
+    private static boolean cyclic(Map<Id, Set<Id>> dependencies, Id from, Id to, Set<Id> seen) {
+        var edges = dependencies.get(to);
+        if (edges == null) return false;
+        if (edges.contains(from)) return true;
+        if (!seen.add(to)) return false;
+        for (Id target : edges) {
+            if (cyclic(dependencies, from, target, seen)) return true;
+        }
+        return false;
+    }
+
+    private static final class Binder {
+        private final Map<Id, List<SourcedEntry>> contents;
+        private final Map<Id, Set<Id>> dependencies;
+        private final Map<Id, Integer> numbers;
+        private final boolean synced;
+        private final Set<Id> visited = new HashSet<>();
+        private final Map<Id, List<Integer>> built = new HashMap<>();
+        private final List<Id> unbound = new ArrayList<>();
+        private final List<String> errors = new ArrayList<>();
+
+        private Binder(Map<Id, List<SourcedEntry>> contents, Map<Id, Set<Id>> dependencies,
+                       Map<Id, Integer> numbers, boolean synced) {
+            this.contents = contents;
+            this.dependencies = dependencies;
+            this.numbers = numbers;
+            this.synced = synced;
+        }
+
+        private void visit(Id name) {
+            if (!visited.add(name)) return;
+            for (Id dependency : dependencies.getOrDefault(name, Set.of())) visit(dependency);
+            var entries = contents.get(name);
+            if (entries == null) return;
+
+            var values = new LinkedHashSet<Integer>();
+            var missing = new ArrayList<String>();
+            for (var sourced : entries) {
+                var entry = sourced.entry();
+                if (entry.tag()) {
+                    var child = built.get(entry.id());
+                    if (child != null) {
+                        values.addAll(child);
+                        continue;
+                    }
+                } else {
+                    Integer number = numbers.get(entry.id());
+                    if (number != null) {
+                        values.add(number);
+                        continue;
+                    }
+                    if (entry.required() && synced) {
+                        unbound.add(entry.id());
+                        continue;
+                    }
+                }
+                if (entry.required()) {
+                    missing.add((entry.tag() ? "#" : "") + text(entry.id()) + " (from " + sourced.source() + ")");
+                }
+            }
+            if (missing.isEmpty()) built.put(name, List.copyOf(values));
+            else errors.add("Couldn't load tag " + text(name) + " as it is missing following references: "
+                    + String.join(", ", missing));
+        }
+    }
+
+    private static String text(Id id) { return id.namespace() + ":" + id.path(); }
 }

@@ -11,6 +11,8 @@ public final class PackResourceStacks {
     private PackResourceStacks() {}
 
     public record Id(String namespace, String path) implements Comparable<Id> {
+        @Override public int hashCode() { return 31 * namespace.hashCode() + path.hashCode(); }
+
         @Override public int compareTo(Id other) {
             int byPath = path.compareTo(other.path);
             return byPath == 0 ? namespace.compareTo(other.namespace) : byPath;

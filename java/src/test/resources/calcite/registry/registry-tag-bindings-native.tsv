@@ -1,0 +1,16 @@
+empty	false	-	-	-	-	-
+ordered-numbers	false	birch,spruce,oak	forest~fixture~false~oak,birch,oak,spruce	minecraft:forest=2,0,1	-	-
+empty-tag-eligible	false	oak	forest~fixture~false~#empty,oak;empty~fixture~false~-	minecraft:empty=-;minecraft:forest=0	-	-
+ordered-tags	false	oak,spruce	orchard:apples~fixture~false~spruce;minecraft:apples~fixture~false~oak;minecraft:acorns~fixture~false~oak,spruce	minecraft:acorns=0,1;minecraft:apples=0;orchard:apples=1	-	-
+required-nested	false	oak,birch,spruce	woods~fixture~false~#leaves,spruce,oak;leaves~fixture~false~birch,oak,birch	minecraft:leaves=1,0;minecraft:woods=1,0,2	-	-
+builtin-missing-entry-with-source	false	oak	forest~vanilla~false~oak,spruce;forest~orchard~false~birch	-	-	Couldn't load tag minecraft:forest as it is missing following references: minecraft:spruce (from vanilla), minecraft:birch (from orchard)
+synced-missing-shared-order	true	oak	forest~orchard~false~oak,spruce,birch,spruce;woods~fixture~false~#forest,oak	minecraft:forest=0;minecraft:woods=0	minecraft:spruce,minecraft:birch,minecraft:spruce	-
+synced-unbound-before-failure	true	oak	forest~orchard~false~birch,#absent,spruce,oak	-	minecraft:birch,minecraft:spruce	Couldn't load tag minecraft:forest as it is missing following references: #minecraft:absent (from orchard)
+optional-missing	false	oak,birch	forest~fixture~false~#absent?,spruce?,birch?,oak	minecraft:forest=1,0	-	-
+cascade-failure	false	oak	forest~parent~false~#dry,oak;dry~lower~false~spruce	-	-	Couldn't load tag minecraft:dry as it is missing following references: minecraft:spruce (from lower)|Couldn't load tag minecraft:forest as it is missing following references: #minecraft:dry (from parent)
+optional-failed-child	false	oak	forest~parent~false~#dry?,oak;dry~lower~false~spruce	minecraft:forest=0	-	Couldn't load tag minecraft:dry as it is missing following references: minecraft:spruce (from lower)
+replace-before-dependencies	false	oak,birch	forest~lower~false~#absent,oak;forest~upper~true~birch	minecraft:forest=1	-	-
+required-optional-back-edge	false	oak,birch	left~fixture~false~#right,oak;right~fixture~false~#left?,birch	minecraft:left=1,0;minecraft:right=1	-	-
+required-cycle-diagnostics	false	oak,birch	left~left-pack~false~#right,oak;right~right-pack~false~#left,birch	-	-	Couldn't load tag minecraft:left as it is missing following references: #minecraft:right (from left-pack)|Couldn't load tag minecraft:right as it is missing following references: #minecraft:left (from right-pack)
+both-optional-cycle	false	oak,birch	left~fixture~false~#right?,oak;right~fixture~false~#left?,birch	minecraft:left=0;minecraft:right=0,1	-	-
+dependencies-with-repeated-and-missing	true	oak,birch,spruce	root~fixture~false~#forest,#orchard,#garden?,#orchard,#absent?,spruce;forest~fixture~false~birch,#garden;orchard~fixture~false~oak;garden~fixture~false~sapling,spruce	minecraft:forest=1,2;minecraft:garden=2;minecraft:orchard=0;minecraft:root=1,2,0	minecraft:sapling	-

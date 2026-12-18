@@ -28,3 +28,25 @@ To reproduce, append `java/tools/reference/registry_tag_cases.calx` to
 calx build src/registry/tags.calx -o /tmp/calcite-registry-tag-reference
 /tmp/calcite-registry-tag-reference > registry-tags-native.tsv
 ```
+
+## Numeric binding snapshot
+
+`RegistryTags.bind` uses the caller's entry order as numeric registry IDs.
+It visits required dependencies before considering optional ones, rejects
+cycle-closing dependency edges, and returns tags by identifier order with
+first-seen member order. A missing required element prevents a built-in tag
+from binding. In a synchronized registry the same missing element is
+returned as unbound, so a future registry lifecycle can report it. A missing
+required nested tag fails binding in both cases. Errors name the pack that
+supplied each unresolved reference. Nothing mutates a server registry.
+
+`RegistryTagBindingTest` compares 16 snapshots and ordered diagnostics with
+unchanged pinned `build_tags`, and verifies source labels propagate from
+in-memory resource stacks. To regenerate the comparison, append
+`java/tools/reference/registry_tag_binding_cases.calx` to
+`src/registry/tags.calx` instead of the merge fixture and run:
+
+```sh
+calx build src/registry/tags.calx -o /tmp/calcite-registry-tag-binding-reference
+/tmp/calcite-registry-tag-binding-reference > registry-tag-bindings-native.tsv
+```
