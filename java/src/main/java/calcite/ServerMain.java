@@ -4,8 +4,10 @@ import calcite.plugin.PluginEvent;
 import calcite.plugin.PluginHost;
 import calcite.runtime.TickLoop;
 import calcite.runtime.TickRate;
+import calcite.wire.PinnedVanillaRegistrySnapshot;
 import calcite.wire.StatusIcon;
 import calcite.wire.WireServer;
+import calcite.world.SavedWorldStart;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.net.InetAddress;
@@ -26,6 +28,8 @@ public final class ServerMain {
         Calcite Java development server (status/ping only; login closed).
         Usage: java -jar calcite-java.jar [--host HOST] [--port PORT] [--data DIR]
                [--ticks COUNT] [--trusted-plugin ID=JAR]...
+        World preflight: java -jar calcite-java.jar --check-world DIR --registry-snapshot FILE
+        Preflight reads an existing save and exits without listening or admitting a player.
         Defaults: 127.0.0.1:25565, ./calcite-data, unlimited ticks, no plugins.
         Port 0 selects a free port. --ticks stops gracefully after COUNT completed ticks.
         Only point --trusted-plugin at locally trusted code; Java plugins are not sandboxed.
@@ -126,8 +130,27 @@ public final class ServerMain {
             finally{plugins.close();}
         }
     }
+    private static int checkWorld(String[] args) {
+        if(args.length!=4||!args[2].equals("--registry-snapshot")||
+                args[1].isBlank()||args[1].startsWith("--")||args[3].isBlank()||args[3].startsWith("--")){
+            System.err.println("Usage: java -jar calcite-java.jar --check-world DIR --registry-snapshot FILE");
+            return 2;
+        }
+        try {
+            var registries=PinnedVanillaRegistrySnapshot.load(Path.of(args[3]));
+            var found=SavedWorldStart.preflight(Path.of(args[1]),registries);
+            System.out.printf("Prepared-world preflight passed: %d dimensions, %d FULL/lit spawn columns in %s (%d packet bytes).%n",
+                    found.dimensions(),found.spawnColumns(),found.spawnDimension(),found.preparedBytes());
+            System.out.println("No world files changed. No listener started; player saves and gameplay were not tested.");
+            return 0;
+        }catch(IOException|RuntimeException failure){
+            System.err.println("Prepared-world preflight failed: "+failure.getMessage());
+            return 1;
+        }
+    }
     public static int run(String[] args) {
         if(args.length==1&&(args[0].equals("--help")||args[0].equals("-h"))){System.out.print(HELP);return 0;}
+        if(args.length>0&&args[0].equals("--check-world"))return checkWorld(args);
         Options opts;
         try{opts=options(args);}catch(IllegalArgumentException e){System.err.println("Invalid options: "+e.getMessage());return 2;}
         try(var service=new Service(opts)){

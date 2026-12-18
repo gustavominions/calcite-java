@@ -63,6 +63,7 @@ public final class SavedWorldStart implements AutoCloseable {
     private volatile boolean closed;
 
     public record Realm(String name,String type,SavedChunkFeed.Dimension bounds,boolean ceiling,boolean flat,int seaLevel) {}
+    public record Preflight(String spawnDimension,int dimensions,int spawnColumns,long preparedBytes) {}
     private record Column(SavedChunkFeed.LoadedChunk loaded,ChunkPacket packet) {
         WorldChunk terrain(){return loaded.world();}
     }
@@ -87,12 +88,27 @@ public final class SavedWorldStart implements AutoCloseable {
     }
 
     private static SavedWorldStart open(Path path,boolean poseContinuity,boolean editableContinuity)throws IOException {
+        return open(path,poseContinuity,editableContinuity,false);
+    }
+
+    private static SavedWorldStart open(Path path,boolean poseContinuity,boolean editableContinuity,boolean preflight)throws IOException {
         Path root=Objects.requireNonNull(path).toAbsolutePath().normalize();
         for(Path p=root;p!=null;p=p.getParent())requireDirectory(p,false);
-        var channel=FileChannel.open(root.resolve("session.lock"),StandardOpenOption.CREATE,StandardOpenOption.WRITE,NOFOLLOW_LINKS);
+        var lockPath=root.resolve("session.lock");
+        FileChannel channel;
+        if(preflight){
+            requireDirectory(root,true);
+            try{
+                if(!Files.readAttributes(lockPath,BasicFileAttributes.class,NOFOLLOW_LINKS).isRegularFile())
+                    throw new IOException("preflight requires a regular session.lock");
+                channel=FileChannel.open(lockPath,StandardOpenOption.READ,NOFOLLOW_LINKS);
+            }catch(NoSuchFileException missing){
+                throw new IOException("preflight requires an existing session.lock; no files are created",missing);
+            }
+        }else channel=FileChannel.open(lockPath,StandardOpenOption.CREATE,StandardOpenOption.WRITE,NOFOLLOW_LINKS);
         try {
             FileLock held;
-            try { held=channel.tryLock(); }
+            try { held=channel.tryLock(0,Long.MAX_VALUE,preflight); }
             catch(OverlappingFileLockException other) { throw new IOException("world session.lock is already held",other); }
             if(held==null)throw new IOException("world session.lock is already held");
             return new SavedWorldStart(root,channel,held,poseContinuity,editableContinuity);
@@ -147,14 +163,29 @@ public final class SavedWorldStart implements AutoCloseable {
         return new PlayLevelInfoPackets.Spawn(new PlayJoinPackets.GlobalPos(spawn.dimension(),spawn.pos()),spawn.yaw(),spawn.pitch());
     }
     public LoginConfigurationSession.Configuration configuration(PinnedVanillaRegistrySnapshot registry,String brand)throws IOException {
+        checkRegistries(registry);
+        return LoginConfigurationSession.Configuration.fromPinnedVanilla(registry,brand);
+    }
+    private void checkRegistries(PinnedVanillaRegistrySnapshot registry)throws ProtocolException{
         active();
         for(var realm:realms)if(registry.networkId("minecraft:dimension_type",realm.type()).isEmpty())
             throw new ProtocolException("dimension type missing from pinned registry");
         PinnedJoinWire.time(registry,level.time(),clocks);
-        return LoginConfigurationSession.Configuration.fromPinnedVanilla(registry,brand);
     }
     public PlayLevelInfoPackets.Time time(PinnedVanillaRegistrySnapshot registry)throws ProtocolException{
         active();return PinnedJoinWire.time(registry,level.time(),clocks);
+    }
+
+    /** Read only the pinned metadata and required spawn columns under an existing shared lock. */
+    public static Preflight preflight(Path path,PinnedVanillaRegistrySnapshot registry)throws IOException{
+        try(var world=open(path,false,false,true)){
+            world.checkRegistries(registry);
+            var start=world.level.spawn();
+            var realm=world.realm(start.dimension()).orElseThrow();
+            var chunks=world.load(realm,start.pos().x(),start.pos().z(),world.spawnSearch(realm,start.pos()),false);
+            world.savedShapes();
+            return new Preflight(realm.name(),world.realms.size(),chunks.columns().size(),chunks.wireBytes());
+        }
     }
 
     /** All disk reads happen here, prior to asking ConfigSpawnBridge to prepare the player. */
@@ -181,15 +212,21 @@ public final class SavedWorldStart implements AutoCloseable {
             x=(int)Math.floor(p.x());z=(int)Math.floor(p.z());radius=0;
         } else {
             x=spawn.pos().x();z=spawn.pos().z();
-            if(realm.ceiling())throw new IOException("initial spawn search in ceiling terrain is unsupported");
-            if(spawn.pos().y()<realm.bounds().minY()||spawn.pos().y()>=realm.bounds().maxY()||distanceToBorder(realm,x,z)<=0)
-                throw new IOException("saved spawn is outside the bounded world");
-            radius=PlayerPlacement.searchRadius(searchRadius,distanceToBorder(realm,x,z));
-            if(radius>MAX_SEARCH_RADIUS)throw new IOException("saved spawn search exceeds bounded preload");
+            radius=spawnSearch(realm,spawn.pos());
         }
         if(session!=null)session.claimRealm(realm.name());
         admitUnchangedRealm(realm);
         return new Prepared(profile,realm,original,load(realm,x,z,radius,true),savedShapes(),session);
+    }
+
+    private int spawnSearch(Realm realm,BlockPos pos)throws IOException{
+        if(realm.ceiling())throw new IOException("initial spawn search in ceiling terrain is unsupported");
+        double distance=distanceToBorder(realm,pos.x(),pos.z());
+        if(pos.y()<realm.bounds().minY()||pos.y()>=realm.bounds().maxY()||distance<=0)
+            throw new IOException("saved spawn is outside the bounded world");
+        int radius=PlayerPlacement.searchRadius(searchRadius,distance);
+        if(radius>MAX_SEARCH_RADIUS)throw new IOException("saved spawn search exceeds bounded preload");
+        return radius;
     }
 
     /**

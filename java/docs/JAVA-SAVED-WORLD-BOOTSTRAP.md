@@ -44,3 +44,26 @@ pretend persisted entities are active. With
 registry file, the test also executes a genuine ConfigSpawnBridge owner
 reservation/ack sequence, checking that no entity ID exists before the ACK,
 and verifies the actual dimension type and world-clock wire values.
+
+## Packaged preflight
+
+Close the game or server that owns the save, then run:
+
+```sh
+java -jar target/jdk-build/calcite-java.jar --check-world /path/to/world \
+  --registry-snapshot /path/to/registry-wire-779.bin
+```
+
+Use the [local pinned 26.4.1 registry export](JAVA-VANILLA-REGISTRIES.md).
+Preflight verifies its digest and the save's registry references, metadata,
+bounds, and FULL/lit columns required by the bounded world-spawn preload.
+It takes a read-only shared lock on the existing `session.lock`; a missing,
+nonregular or busy lock is refused. It neither creates nor changes world
+files. It checks only the spawn preload, not every region or any player save.
+No player is admitted, no spawn search is executed, and no listener is
+started.
+
+The command exits with 0 for a passing preflight, 1 for a refused world or
+registry, and 2 for invalid arguments. It cannot be combined with status
+server options. The default server remains status/ping only, with login
+closed.

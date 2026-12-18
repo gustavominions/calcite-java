@@ -29,6 +29,17 @@ Its default bind is loopback. `--port 0` selects an available port and
 only the JDK. The [optional Netty module](wire-netty/README.md) also supports
 status and ping only; it does not enable playable login.
 
+For a no-listener check of an existing save:
+
+```sh
+java -jar target/jdk-build/calcite-java.jar --check-world /path/to/world \
+  --registry-snapshot /path/to/registry-wire-779.bin
+```
+
+The [preflight](docs/JAVA-SAVED-WORLD-BOOTSTRAP.md#packaged-preflight) checks
+pinned registry data and the required saved spawn columns. It does not
+start the server or change the save.
+
 ## Evidence and limits
 
 - The [controlled Play save test](docs/JAVA-PLAY-DIG-SAVE.md) edits and reopens an actual fixture chunk. [Ordinary placement](docs/JAVA-PLAY-PLACE-SAVE.md) is verified over the same opt-in Play path. The JDK-only build passes, including a packaged-JAR TCP smoke test for
