@@ -1,0 +1,58 @@
+/// Ordered stock stonecutter export and the original count-prefixed wire subcatalog.
+module stock_stonecutter_reference
+
+import json.tree.{Json, as_i32, as_string, get, parse}
+import pack.vanilla.{vanilla_jar, vanilla_only}
+import protocol.wire.{Writer}
+import registry.codec.{Codecs, Refs}
+import registry.recipes.{recipe}
+import registry.registries.{Registries, builtin_registries}
+import registry.registry.{Registry}
+import registry.streams.{Streams}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import std.bytes.{hex}
+import std.env.{args}
+import world.recipes.{Recipes}
+
+pub fn main() {
+    let given = args()
+    assert(given.len() == 1, "supply the exact local 26.4.1 server bundle")
+    let resources = vanilla_only(vanilla_jar(given[0].copy())!)
+    var logs = List<Entry>()
+    let files = resources.list("recipe", ".json", mut logs)!
+    assert(files.len() == 2107 and logs.is_empty(), "stock recipe directory changed")
+    var r = Registries { synced: [], builtin: builtin_registries() }
+    var registry = Registry.new(Identifier.parse("minecraft:recipe")!, false)
+    var codecs = Codecs.new()
+    codecs.frozen = true
+    let codec = recipe(mut codecs)
+    var refs = Refs.new()
+    for f in files {
+        let json = parse(String.from_utf8(resources.read(f)!)!)!
+        let Json.Object(members) = json else panic("recipe must be an object")
+        if as_string(get(members, "type")!)! != "minecraft:stonecutting" { continue }
+        let path = f.id.path[7..f.id.path.len() - 5].copy()
+        let label = Identifier { namespace: f.id.namespace.copy(), path: path }
+        let input = as_string(get(members, "ingredient")!)!
+        let Json.Object(result) = get(members, "result")! else panic("stock result must be an object")
+        let output = as_string(get(result, "id")!)!
+        let count = if let value = get(result, "count") { as_i32(value)! } else { 1 }
+        var decoded = codecs.read(codec, json, r, mut refs)
+        if let e = decoded.error.take() { panic(e) }
+        if let e = decoded.thrown.take() { panic(e) }
+        var body = List<u8>()
+        decoded.value.take()!.write_any(mut body)!
+        println("{label.to_string()}\t{input}\t{output}\t{count}")
+        registry.add(label, none)
+        registry.contents.push(body)
+    }
+    assert(registry.entries.len() == 382, "wrong number of ordinary stonecuts")
+    r.reloadable.push(registry)
+    let result = Recipes.of(r, Streams.new(), mut logs)
+    assert(result.cutting.len() == 382 and logs.is_empty(), "stonecutter projection changed")
+    var wire = Writer.new()
+    result.stonecutter.write(mut wire)
+    if let e = wire.problem() { panic(e) }
+    println("wire\t{hex(wire.into_bytes())}")
+}
