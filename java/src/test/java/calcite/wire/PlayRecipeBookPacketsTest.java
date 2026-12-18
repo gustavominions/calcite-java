@@ -62,6 +62,9 @@ public final class PlayRecipeBookPacketsTest {
         var seeded=PlayerRecipeBook.fromDecoded(catalog,List.of(SHAPED,SMELT,SHAPED,UNKNOWN),List.of(SHAPED),book.settings());
         check(seeded.snapshot().entries().stream().map(Entry::highlighted).toList().equals(List.of(true,false)),
                 "predecoded known order and separate highlight state");
+        selectors();
+        smithing();
+        stewPatch();
         negative(unlocked);
         System.out.println("Recipe book: 20 exact original bodies, multi-display highlights, removal/relearn, typed stock displays.");
     }
@@ -127,15 +130,79 @@ public final class PlayRecipeBookPacketsTest {
         check(readAdd(data).equals(expected) && Arrays.equals(data,writeAdd(expected)),"exact native recipe add "+label);
     }
 
+    private static void selectors() throws Exception {
+        var input = new OnlyWithComponent(slot(OAK),47);
+        var dye = new Shapeless(List.of(input),new Dyed(input,new WithAnyPotion(new Stack(STICK,1))),unused());
+        var add = new Add(List.of(entry(0,dye,-1,CRAFTING_MISC)),false);
+        var body = writeAdd(add);
+        check(readAdd(body).equals(add),"selector children and component ID round trip");
+        for (int i=0;i<body.length;i++) {
+            var truncated=Arrays.copyOf(body,i);
+            reject(() -> readAdd(truncated),"truncated selector body");
+        }
+        var bad = new Shapeless(List.of(new OnlyWithComponent(slot(OAK),-1)),unused(),unused());
+        reject(() -> writeAdd(new Add(List.of(entry(0,bad,-1,CRAFTING_MISC)),false)),
+                "negative selector component ID");
+
+        Slot nested=SimpleSlot.EMPTY;
+        for(int i=0;i<9;i++) nested=new WithAnyPotion(nested);
+        var deep = new Shapeless(List.of(nested),unused(),unused());
+        reject(() -> writeAdd(new Add(List.of(entry(0,deep,-1,CRAFTING_MISC)),false)),
+                "deep potion selector");
+    }
+
+    private static void smithing() throws Exception {
+        var empty=SimpleSlot.EMPTY;
+        var trim=new SmithingDisplay(empty,slot(IRON),slot(DIAMOND),new SmithingTrim(slot(IRON),slot(DIAMOND),0),unused());
+        var add=new Add(List.of(entry(0,trim,-1,SMITHING)),false);
+        check(readAdd(writeAdd(add)).equals(add),"smithing holder uses registry ID plus one");
+        for (int pattern : new int[]{-1,Integer.MAX_VALUE}) {
+            var bad=new SmithingDisplay(empty,slot(IRON),slot(DIAMOND),new SmithingTrim(slot(IRON),slot(DIAMOND),pattern),unused());
+            reject(() -> writeAdd(new Add(List.of(entry(0,bad,-1,SMITHING)),false)),"invalid pattern holder ID");
+        }
+        var inline=new PacketWriter().varInt(0x4c).varInt(1).varInt(0).varInt(4)
+                .varInt(0).varInt(0).varInt(0).varInt(8).varInt(0).varInt(0).varInt(0)
+                .varInt(0).varInt(0).varInt(SMITHING.ordinal()).bool(false).u8(0).bool(false).toByteArray();
+        reject(() -> readAdd(inline),"inline marker must not be treated as registry ID zero");
+    }
+
+    private static void stewPatch() throws Exception {
+        var stew=new StewStack(1,List.of(new StewEffect(11,60),new StewEffect(14,-1)));
+        for (var result : List.of(stew,new StewStack(1,List.of()))) {
+            var preview=new Shapeless(List.of(),result,unused());
+            var add=new Add(List.of(entry(0,preview,-1,CRAFTING_MISC)),false);
+            var encoded=writeAdd(add);
+            check(readAdd(encoded).equals(add),"stew patch preserves ordered signed durations and presence");
+            for (int i=0;i<encoded.length;i++) {
+                var truncated=Arrays.copyOf(encoded,i);
+                reject(() -> readAdd(truncated),"truncated stew patch");
+            }
+        }
+        reject(() -> readAdd(patch(1518,1,0,55)),"other added component");
+        reject(() -> readAdd(patch(1518,1,1,56)),"removed component");
+        reject(() -> readAdd(patch(1518,2,0,56)),"second added component");
+        reject(() -> readAdd(patch(1,1,0,56)),"stew component on another recipe template item");
+        var large=new StewStack(1,java.util.Collections.nCopies(17,new StewEffect(1,1)));
+        reject(() -> writeAdd(new Add(List.of(entry(0,new Shapeless(List.of(),large,unused()),-1,CRAFTING_MISC)),false)),
+                "stew effect list over budget");
+    }
+
+    private static byte[] patch(int item, int added, int removed, int component) {
+        return new PacketWriter().varInt(0x4c).varInt(1).varInt(0).varInt(0).varInt(0)
+                .varInt(5).varInt(item).varInt(1).varInt(added).varInt(removed).varInt(component)
+                .varInt(1).varInt(11).varInt(60).varInt(0).varInt(0).varInt(CRAFTING_MISC.ordinal()).bool(false).u8(0)
+                .bool(false).toByteArray();
+    }
+
     private static void negative(Add valid) throws Exception {
         var bytes=writeAdd(valid);
         for (int i=0; i<bytes.length; i++) {
             var truncated=Arrays.copyOf(bytes,i);
             reject(() -> readAdd(truncated),"trailing truncation");
         }
-        var smithing=bytes.clone();
-        smithing[3]=4;
-        reject(() -> readAdd(smithing),"unsupported smithing");
+        var unknownDisplay=bytes.clone();
+        unknownDisplay[3]=5;
+        reject(() -> readAdd(unknownDisplay),"unsupported display kind");
         reject(() -> readAdd(Arrays.copyOf(bytes,bytes.length+1)),"trailing add bytes");
         reject(() -> readChange(HEX.parseHex("2f040000")),"unknown tab");
         reject(() -> readSeen(HEX.parseHex("300001")),"seen trailing data");

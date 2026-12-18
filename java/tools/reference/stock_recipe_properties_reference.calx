@@ -84,8 +84,9 @@ pub fn main() {
     let fresh = given.len() == 2 and given[1] == "--fresh-book"
     let learned = given.len() == 2 and given[1] == "--learned-book"
     let catalog = given.len() == 2 and given[1] == "--catalog"
-    let complete = catalog or fresh or learned or (given.len() == 2 and given[1] == "--update")
-    assert(given.len() == 1 or complete, "supply the exact local bundle with optional --update, --fresh-book, --learned-book or --catalog")
+    let whole_book = given.len() == 2 and given[1] == "--catalog-packet"
+    let complete = catalog or whole_book or fresh or learned or (given.len() == 2 and given[1] == "--update")
+    assert(given.len() == 1 or complete, "supply the exact local bundle with an optional reference mode")
     let resources = vanilla_only(vanilla_jar(given[0].copy())!)
     var logs = List<Entry>()
     let files = resources.list("recipe", ".json", mut logs)!
@@ -146,6 +147,21 @@ pub fn main() {
     r.reloadable.push(registry)
     let recipes = Recipes.of(r, Streams.new(), mut logs)
     assert(recipes.item_sets.len() == 9 and logs.is_empty(), "stock properties changed")
+    if whole_book {
+        var entries = Writer.new()
+        var total: usize = 0
+        for i in 0..recipes.all.len() {
+            total += recipes.displays(i)
+            recipes.write_entries(i, true, false, mut entries)
+        }
+        if let e = entries.problem() { panic(e) }
+        let body = BookRecipes { count: total, bytes: entries.into_bytes(), problem: none }
+        var packet = Writer.new()
+        write_packet(ClientboundRecipeBookAdd { recipes: body, replace: false }, State.Play, mut packet)
+        if let e = packet.problem() { panic(e) }
+        println("catalog-wire\t{hex(packet.into_bytes())}")
+        return
+    }
     if catalog {
         for i in 0..recipes.all.len() {
             let key = recipes.all[i].id.to_string()

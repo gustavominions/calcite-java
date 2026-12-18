@@ -46,17 +46,17 @@ class Wire:
         kind = self.uint()
         name = SLOT[kind]
         counts[name] += 1
-        if kind in (2, 3, 7, 8, 9):
+        if kind == 9:
             gaps.add(name)
         if kind in (0, 1):
             return
         if kind == 4:
             self.uint()
         elif kind == 5:
-            self.uint()  # item
+            item = self.uint()
             self.uint()  # count
             added, removed = self.uint(), self.uint()
-            if added or removed:
+            if removed or (added and (added != 1 or item != 1518)):
                 gaps.add("patched_item_stack")
             for _ in range(added):
                 if self.uint() != 56:  # suspicious_stew_effects in the pinned builtin registry
@@ -88,8 +88,6 @@ class Wire:
         if kind == 2:
             self.uint()  # duration
             self.take(4)  # experience
-        elif kind == 4:
-            gaps.add("smithing_display")
         return DISPLAY[kind]
 
 

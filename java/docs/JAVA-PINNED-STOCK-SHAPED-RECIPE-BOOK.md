@@ -9,21 +9,35 @@ allocation. There are 1,798 displays and 113 represented groups.
 
 | Display wire kind | Original | Java typed |
 | --- | ---: | ---: |
-| Shaped | 849 | 848 |
-| Shapeless | 421 | 398 |
+| Shaped | 849 | 849 |
+| Shapeless | 421 | 421 |
 | Furnace | 116 | 116 |
 | Stonecutter | 382 | 382 |
-| Smithing | 30 | 0 |
-| Total | 1,798 | 1,744 |
+| Smithing | 30 | 30 |
+| Total | 1,798 | 1,798 |
 
-The remaining 54 include one imbue display with two
-`with_any_potion` slots, six dye displays with six `dyed` and twelve
-`only_with_component` slots, 17 shapeless suspicious stew displays
-with patched item templates, and 30 smithing displays, of which 18
-use `smithing_trim`. All 40 transmutation displays are already
-wire-typable with the current slots, including composites; that does
-not generate or bind their stock catalog. The report lists all source
-families and recursive slot occurrences.
+The typed codec covers the six dye displays (six `dyed` and
+twelve `only_with_component` slots) and the imbue display (two
+`with_any_potion` slots). These are descriptors, not gameplay
+effects, and none of the seven is added to the shaped-only export.
+All 30 smithing displays are wire-typable: 12 stock transforms and
+18 trims. A trim uses two child slots and a synchronized pattern
+holder, encoded as its registry ID plus one; inline patterns are not
+part of this subset. The codec does not apply smithing effects.
+The 17 suspicious-stew displays use exactly one added effect-list
+component, no removals, and an ordered list of mob-effect IDs with
+signed VarInt durations. Only this patch on the stock stew item is
+supported; it never applies an effect. All 40 transmutation displays
+are also wire-typable, including composites. The report lists all
+source families and recursive slot occurrences.
+
+This is full wire coverage of the pinned display census, not a
+complete game catalog producer or a player-book default. The
+aggregate packet is a reference witness, not a player state. An
+explicit full producer still needs the 316 zero-display recipe keys
+and their original special-recipe semantics in addition to the
+display rows; a learned player needs a registry-aware bridge from the
+typed replacing book to prepared join inputs.
 
 The largest complete family is the 848 ordinary `crafting_shaped`
 recipes, all with unpatched results. The imbue recipe uses the same
@@ -41,12 +55,19 @@ Build the small reference as in
 ```sh
 /tmp/stock-recipe-properties-reference /local/server-26.4.1.jar --catalog > /tmp/stock-recipe-book.tsv
 python3 java/tools/audit-stock-recipe-book.py /tmp/stock-recipe-book.tsv --shaped /tmp/stock-shaped-book.tsv
+/tmp/stock-recipe-properties-reference /local/server-26.4.1.jar --catalog-packet \
+  | python3 -c 'import sys; sys.stdout.buffer.write(bytes.fromhex(sys.stdin.read().split("\t", 1)[1]))' \
+  > /tmp/stock-recipe-book-native.bin
 ```
 
 Full native export SHA-256:
 `c7d8eae60e69ff0664644d5bdfbaa271f1ce8839264ffbdfb1c46d6011f59bd0`.
 Shaped export SHA-256:
 `78a864ab45df22f239dac13590aa8b1dac0ee274fb373a412390ce4d98cef890`.
+Aggregate native body: 100,395 bytes, SHA-256
+`3a6bb4aa359845f8c53717cbd8e1c03fb4cb7d1a3f8d9fb2a9c9acf60952ab03`.
 Run `calcite.wire.PinnedStockShapedRecipeBookTest` with the shaped
-export and full native export as its two arguments to compare all
-typed bodies and check the 54 unsupported displays.
+export, full native export, authenticated `registry-wire-779.bin`
+and aggregate native body. The test compares all typed bodies,
+independently checks all 18 trim pattern holders, and directly
+compares the combined body against the original.

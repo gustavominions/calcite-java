@@ -18,6 +18,8 @@ public final class PlayRecipeBookPackets {
     static final int MAX_ENTRIES = 8192;
     static final int MAX_HOLDERS = 8192;
     private static final int MAX_SLOTS = 128, MAX_NESTING = 8;
+    private static final int MAX_STEW_EFFECTS = 16;
+    private static final int SUSPICIOUS_STEW = 1518, SUSPICIOUS_STEW_EFFECTS = 56;
     private PlayRecipeBookPackets() {}
 
     public enum Tab { CRAFTING, FURNACE, BLAST_FURNACE, SMOKER;
@@ -40,17 +42,37 @@ public final class PlayRecipeBookPackets {
     public record Items(List<Integer> itemIds) implements Ingredient { public Items { itemIds = List.copyOf(itemIds); } }
     public record NamedTag(String id) implements Ingredient { public NamedTag { Objects.requireNonNull(id); } }
 
-    public sealed interface Slot permits SimpleSlot, Item, Stack, IngredientSlot, Composite {}
+    public sealed interface Slot permits SimpleSlot, Item, Stack, IngredientSlot, Composite,
+            WithAnyPotion, OnlyWithComponent, Dyed, SmithingTrim, StewStack {}
     public enum SimpleSlot implements Slot { EMPTY, ANY_FUEL }
     public record Item(int itemId) implements Slot {}
-    /** Component-free item template; patches are explicitly not decoded by this slice. */
+    /** Component-free item template. */
     public record Stack(int itemId, int count) implements Slot {}
+    public record StewEffect(int effectId, int duration) {}
+    /** Stock suspicious-stew preview with only the effect-list component added. */
+    public record StewStack(int count, List<StewEffect> effects) implements Slot {
+        public StewStack { effects = List.copyOf(effects); }
+    }
     public record IngredientSlot(Ingredient ingredient) implements Slot {
         public IngredientSlot { Objects.requireNonNull(ingredient); }
     }
     public record Composite(List<Slot> choices) implements Slot { public Composite { choices = List.copyOf(choices); } }
+    public record WithAnyPotion(Slot input) implements Slot {
+        public WithAnyPotion { Objects.requireNonNull(input); }
+    }
+    public record OnlyWithComponent(Slot input, int componentId) implements Slot {
+        public OnlyWithComponent { Objects.requireNonNull(input); }
+    }
+    public record Dyed(Slot dyes, Slot target) implements Slot {
+        public Dyed { Objects.requireNonNull(dyes); Objects.requireNonNull(target); }
+    }
 
-    public sealed interface Display permits Shapeless, Shaped, Furnace, Stonecutter {}
+    /** The stock trim preview refers to a synchronized pattern; it does not apply a trim. */
+    public record SmithingTrim(Slot base, Slot material, int patternId) implements Slot {
+        public SmithingTrim { Objects.requireNonNull(base); Objects.requireNonNull(material); }
+    }
+
+    public sealed interface Display permits Shapeless, Shaped, Furnace, Stonecutter, SmithingDisplay {}
     public record Shapeless(List<Slot> ingredients, Slot result, Slot station) implements Display {
         public Shapeless { ingredients = List.copyOf(ingredients); Objects.requireNonNull(result); Objects.requireNonNull(station); }
     }
@@ -62,6 +84,13 @@ public final class PlayRecipeBookPackets {
     }
     public record Stonecutter(Slot ingredient, Slot result, Slot station) implements Display {
         public Stonecutter { Objects.requireNonNull(ingredient); Objects.requireNonNull(result); Objects.requireNonNull(station); }
+    }
+
+    public record SmithingDisplay(Slot template, Slot base, Slot addition, Slot result, Slot station) implements Display {
+        public SmithingDisplay {
+            Objects.requireNonNull(template); Objects.requireNonNull(base); Objects.requireNonNull(addition);
+            Objects.requireNonNull(result); Objects.requireNonNull(station);
+        }
     }
 
     public record Entry(int displayId, Display display, OptionalInt group, Category category,
@@ -187,6 +216,11 @@ public final class PlayRecipeBookPackets {
                 w.varInt(3);
                 writeSlot(w,v.ingredient(),budget,0); writeSlot(w,v.result(),budget,0); writeSlot(w,v.station(),budget,0);
             }
+            case SmithingDisplay v -> {
+                w.varInt(4);
+                writeSlot(w,v.template(),budget,0); writeSlot(w,v.base(),budget,0); writeSlot(w,v.addition(),budget,0);
+                writeSlot(w,v.result(),budget,0); writeSlot(w,v.station(),budget,0);
+            }
         }
     }
 
@@ -201,6 +235,8 @@ public final class PlayRecipeBookPackets {
             }
             case 2 -> new Furnace(readSlot(r,budget,0), readSlot(r,budget,0), readSlot(r,budget,0), readSlot(r,budget,0), r.varInt(), r.f32());
             case 3 -> new Stonecutter(readSlot(r,budget,0), readSlot(r,budget,0), readSlot(r,budget,0));
+            case 4 -> new SmithingDisplay(readSlot(r,budget,0), readSlot(r,budget,0), readSlot(r,budget,0),
+                    readSlot(r,budget,0), readSlot(r,budget,0));
             default -> throw new ProtocolException("Unsupported recipe display kind");
         };
     }
@@ -226,9 +262,29 @@ public final class PlayRecipeBookPackets {
         if (depth > MAX_NESTING) throw new ProtocolException("Recipe display nesting exceeds budget");
         switch (slot) {
             case SimpleSlot v -> w.varInt(v.ordinal());
+            case WithAnyPotion v -> { w.varInt(2); writeSlot(w,v.input(),budget,depth+1); }
+            case OnlyWithComponent v -> {
+                w.varInt(3); writeSlot(w,v.input(),budget,depth+1); w.varInt(nonnegative(v.componentId()));
+            }
             case Item v -> w.varInt(4).varInt(nonnegative(v.itemId()));
             case Stack v -> w.varInt(5).varInt(nonnegative(v.itemId())).varInt(positive(v.count())).varInt(0).varInt(0);
+            case StewStack v -> {
+                int size = bounded(v.effects().size(),MAX_STEW_EFFECTS);
+                budget.take(size);
+                w.varInt(5).varInt(SUSPICIOUS_STEW).varInt(positive(v.count()))
+                        .varInt(1).varInt(0).varInt(SUSPICIOUS_STEW_EFFECTS).varInt(size);
+                for (var effect : v.effects()) w.varInt(nonnegative(effect.effectId())).varInt(effect.duration());
+            }
             case IngredientSlot v -> { w.varInt(6); writeIngredient(w,v.ingredient(),budget); }
+            case Dyed v -> {
+                w.varInt(7); writeSlot(w,v.dyes(),budget,depth+1); writeSlot(w,v.target(),budget,depth+1);
+            }
+            case SmithingTrim v -> {
+                int patternId = nonnegative(v.patternId());
+                if (patternId == Integer.MAX_VALUE) throw new ProtocolException("Trim pattern holder overflow");
+                w.varInt(8); writeSlot(w,v.base(),budget,depth+1); writeSlot(w,v.material(),budget,depth+1);
+                w.varInt(patternId+1);
+            }
             case Composite v -> { w.varInt(10); writeSlots(w,v.choices(),budget,depth+1); }
         }
     }
@@ -239,16 +295,35 @@ public final class PlayRecipeBookPackets {
         return switch (r.varInt()) {
             case 0 -> SimpleSlot.EMPTY;
             case 1 -> SimpleSlot.ANY_FUEL;
+            case 2 -> new WithAnyPotion(readSlot(r,budget,depth+1));
+            case 3 -> new OnlyWithComponent(readSlot(r,budget,depth+1),nonnegative(r.varInt()));
             case 4 -> new Item(nonnegative(r.varInt()));
-            case 5 -> {
-                int item=nonnegative(r.varInt()), count=positive(r.varInt());
-                if (r.varInt()!=0 || r.varInt()!=0) throw new ProtocolException("Patched recipe template requires a component codec");
-                yield new Stack(item,count);
-            }
+            case 5 -> readTemplate(r,budget);
             case 6 -> new IngredientSlot(readIngredient(r,budget));
+            case 7 -> new Dyed(readSlot(r,budget,depth+1),readSlot(r,budget,depth+1));
+            case 8 -> {
+                var base = readSlot(r,budget,depth+1);
+                var material = readSlot(r,budget,depth+1);
+                int holder = nonnegative(r.varInt());
+                if (holder == 0) throw new ProtocolException("Inline trim patterns are not supported");
+                yield new SmithingTrim(base,material,holder-1);
+            }
             case 10 -> new Composite(readSlots(r,budget,depth+1));
             default -> throw new ProtocolException("Unsupported stock recipe slot display kind");
         };
+    }
+
+    private static Slot readTemplate(PacketReader r, EntryBudget budget) throws ProtocolException {
+        int item = nonnegative(r.varInt()), units = positive(r.varInt());
+        int added = r.varInt(), removed = r.varInt();
+        if (added == 0 && removed == 0) return new Stack(item,units);
+        if (item != SUSPICIOUS_STEW || added != 1 || removed != 0 || r.varInt() != SUSPICIOUS_STEW_EFFECTS)
+            throw new ProtocolException("Unsupported recipe template patch");
+        int size = count(r,MAX_STEW_EFFECTS,2);
+        budget.take(size);
+        var effects = new ArrayList<StewEffect>(size);
+        for (int i=0;i<size;i++) effects.add(new StewEffect(nonnegative(r.varInt()),r.varInt()));
+        return new StewStack(units,effects);
     }
 
     static PlayRecipePackets.RegistryEntries stonecutterEntries(List<StockRecipeUpdate.Stonecutting> cuts)
