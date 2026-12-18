@@ -4,12 +4,16 @@ import java.io.*;
 import java.net.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
+import java.util.Arrays;
+import java.util.Base64;
 import java.util.Comparator;
 import java.util.concurrent.*;
 import java.util.regex.*;
+import java.util.stream.Collectors;
 
 /** Runs the actual CLI in a child JVM, using an independent minimal status/login wire client. */
 public final class ServerMainTest {
+    private static final String ICON = "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAAmUlEQVR4nO3QMREAIBDAsBeDGoTg3wHIyECH7L3O2uf+bHSA1gAdoDVAB2gN0AFaA3SA1gAdoDVAB2gN0AFaA3SA1gAdoDVAB2gN0AFaA3SA1gAdoDVAB2gN0AFaA3SA1gAdoDVAB2gN0AFaA3SA1gAdoDVAB2gN0AFaA3SA1gAdoDVAB2gN0AFaA3SA1gAdoDVAB2gN0AHaA8rpMbQS/hWbAAAAAElFTkSuQmCC";
     private static void check(boolean ok,String what){if(!ok)throw new AssertionError(what);}
     private static void varint(OutputStream out,int value)throws IOException{
         do{int low=value&127;value>>>=7;out.write(low|(value==0?0:128));}while(value!=0);
@@ -42,6 +46,7 @@ public final class ServerMainTest {
                 send(out,new byte[]{0});var status=receive(in);
                 check(varint(status)==0,"status id");var json=string(status);
                 check(json.contains("\"protocol\":779")&&json.contains("login closed"),"truthful status: "+json);
+                check(json.contains("\"favicon\":\"data:image/png;base64,"+ICON+"\""),"working directory server icon");
                 long token=0x183ad882b910d5a2L;var ping=new ByteArrayOutputStream();ping.write(1);new DataOutputStream(ping).writeLong(token);
                 send(out,ping.toByteArray());var pong=receive(in);
                 check(varint(pong)==1&&pong.readLong()==token&&pong.available()==0,"pong");
@@ -51,8 +56,11 @@ public final class ServerMainTest {
     public static void main(String[] args)throws Exception{
         var tmp=Files.createTempDirectory("calcite-java-server-test");
         var exe=Path.of(System.getProperty("java.home"),"bin","java").toString();
-        var p=new ProcessBuilder(exe,"-cp",System.getProperty("java.class.path"),"calcite.ServerMain",
-            "--port","0","--ticks","30","--data",tmp.toString()).redirectErrorStream(true).start();
+        Files.write(tmp.resolve("server-icon.png"),Base64.getDecoder().decode(ICON));
+        String classpath=Arrays.stream(System.getProperty("java.class.path").split(Pattern.quote(File.pathSeparator)))
+            .map(path->Path.of(path).toAbsolutePath().toString()).collect(Collectors.joining(File.pathSeparator));
+        var p=new ProcessBuilder(exe,"-cp",classpath,"calcite.ServerMain","--port","0","--ticks","30","--data",tmp.toString())
+            .directory(tmp.toFile()).redirectErrorStream(true).start();
         try(var log=p.inputReader(StandardCharsets.UTF_8)){
             String line=CompletableFuture.supplyAsync(()->{try{return log.readLine();}catch(IOException e){throw new UncheckedIOException(e);}}).get(8,TimeUnit.SECONDS);
             var match=Pattern.compile("^Listening on 127\\.0\\.0\\.1:(\\d+) ").matcher(String.valueOf(line));

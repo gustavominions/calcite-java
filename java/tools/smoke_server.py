@@ -73,12 +73,19 @@ def component(data):
 def verify_wire(port):
     with socket.create_connection((HOST, port), timeout=2) as conn, conn.makefile("rb") as read:
         conn.sendall(handshake(port, 1) + frame(b"\0"))
-        status = component(receive(read))
-        check(status["version"] == {"name": "26.4.1", "protocol": VERSION}, "wrong game version")
-        check(status["players"]["online"] == 0, "development server must have no players")
+        status = (b'{"description":"Calcite Java development server (status/ping only; login closed)",'
+                  b'"players":{"max":0,"online":0},"version":{"name":"26.4.1","protocol":779}}')
+        check(receive(read) == b"\0" + vi(len(status)) + status, "wrong status reply or codec defaults")
         nonce = struct.pack(">q", 0x0102030405060708)
         conn.sendall(frame(b"\1" + nonce))
         check(receive(read) == b"\1" + nonce, "pong must preserve every nonce byte")
+    with socket.create_connection((HOST, port), timeout=2) as conn, conn.makefile("rb") as read:
+        conn.sendall(b"\xfe\x01")
+        message = "\0".join(("§1", "127", "26.4.1",
+                              "Calcite Java development server (status/ping only; login closed)", "0", "0"))
+        legacy = message.encode("utf-16-be")
+        check(exact(read, 3) == b"\xff" + struct.pack(">H", len(legacy) // 2), "legacy reply header")
+        check(exact(read, len(legacy)) == legacy and read.read(1) == b"", "exact legacy reply and close")
     with socket.create_connection((HOST, port), timeout=2) as conn, conn.makefile("rb") as read:
         player = b"SmokeTest"
         login = frame(b"\0" + vi(len(player)) + player + bytes(16))
@@ -94,7 +101,7 @@ def run(java, jar):
         log = root / "server.log"
         with log.open("wb") as output, subprocess.Popen([java, "-jar", str(jar.resolve()), "--host", HOST,
                 "--port", "0", "--data", str(root / "data"), "--ticks", str(TICKS)],
-                stdout=output, stderr=subprocess.STDOUT) as proc:
+                cwd=root, stdout=output, stderr=subprocess.STDOUT) as proc:
             try:
                 for _ in range(200):
                     text = log.read_text(encoding="utf-8")
@@ -117,7 +124,7 @@ def run(java, jar):
                 if proc.poll() is None:
                     proc.kill()
                     proc.wait()
-    print(f"Runnable JAR smoke: loopback status, exact pong, login refusal, and {TICKS}-tick shutdown passed.")
+    print(f"Runnable JAR smoke: modern and legacy status, exact pong, login refusal, and {TICKS}-tick shutdown passed.")
 
 
 if __name__ == "__main__":

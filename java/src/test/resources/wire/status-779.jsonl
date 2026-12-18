@@ -1,0 +1,4 @@
+{"description":"A Minecraft Server","players":{"max":20,"online":0},"version":{"name":"26.4.1","protocol":779}}
+{"players":{"max":20,"online":0},"version":{"name":"26.4.1","protocol":779}}
+{"description":"q\"b\\t\tb\bn\nr\rf\fc\u0001\u001fl\u2028p\u2029h<>&='é😀","players":{"max":20,"online":0},"version":{"name":"26.4.1","protocol":779}}
+{"players":{"max":10,"online":2,"sample":[{"id":"01234567-89ab-cdef-fedc-ba9876543210","name":"Alex"},{"id":"00000000-0000-0000-0000-000000000000","name":"Anonymous Player"}]},"version":{"name":"26.4.1","protocol":779},"favicon":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAAAAAAAA","enforcesSecureChat":true,"contact":"admin@example.invalid"}

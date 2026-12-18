@@ -2,15 +2,20 @@ package calcite.wire;
 
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.io.SequenceInputStream;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
-import java.net.SocketException;
+import java.nio.ByteBuffer;
+import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -27,6 +32,7 @@ public final class WireServer implements AutoCloseable {
     private final InetSocketAddress address;
     private final Supplier<Status> status;
     private final int readTimeoutMillis;
+    private final boolean legacyStatus;
     private final Semaphore connectionSlots;
     private final Set<Socket> clients = ConcurrentHashMap.newKeySet();
     private final ExecutorService workers = Executors.newVirtualThreadPerTaskExecutor();
@@ -39,26 +45,96 @@ public final class WireServer implements AutoCloseable {
     }
 
     public WireServer(InetSocketAddress address, Supplier<Status> status, int maxConnections, int readTimeoutMillis) {
+        this(address, status, maxConnections, readTimeoutMillis, true);
+    }
+
+    public WireServer(InetSocketAddress address, Supplier<Status> status, int maxConnections, int readTimeoutMillis,
+                      boolean legacyStatus) {
         if (maxConnections <= 0 || readTimeoutMillis <= 0) throw new IllegalArgumentException("positive server limits required");
         this.address = Objects.requireNonNull(address);
         this.status = Objects.requireNonNull(status);
         this.connectionSlots = new Semaphore(maxConnections);
         this.readTimeoutMillis = readTimeoutMillis;
+        this.legacyStatus = legacyStatus;
     }
 
-    public record Status(int maxPlayers, int onlinePlayers, String description) {
+    public record PlayerSample(UUID id, String name) {
+        public PlayerSample {
+            Objects.requireNonNull(id);
+            Objects.requireNonNull(name);
+            if (name.length() > 16) throw new IllegalArgumentException("sample name too long");
+        }
+    }
+
+    public record Status(int maxPlayers, int onlinePlayers, String description, List<PlayerSample> sample,
+                         Optional<StatusIcon> favicon, boolean enforcesSecureChat, String contact) {
+        public Status(int maxPlayers, int onlinePlayers, String description) {
+            this(maxPlayers, onlinePlayers, description, List.of(), Optional.empty(), false, "");
+        }
+
         public Status {
             if (maxPlayers < 0 || onlinePlayers < 0) throw new IllegalArgumentException("negative player count");
             Objects.requireNonNull(description);
             if (description.length() > 4000) throw new IllegalArgumentException("description too long");
+            sample = List.copyOf(sample);
+            if (sample.size() > 12) throw new IllegalArgumentException("too many sampled players");
+            Objects.requireNonNull(favicon);
+            Objects.requireNonNull(contact);
+            if (contact.length() > 4000) throw new IllegalArgumentException("contact too long");
         }
 
         public String json() {
-            return "{\"version\":{\"name\":" + MinecraftProtocol.jsonQuoted(MinecraftProtocol.VERSION_NAME) +
-                    ",\"protocol\":" + MinecraftProtocol.PROTOCOL_VERSION + "},\"players\":{\"max\":" + maxPlayers +
-                    ",\"online\":" + onlinePlayers + ",\"sample\":[]},\"description\":{\"text\":" +
-                    MinecraftProtocol.jsonQuoted(description) + "},\"enforcesSecureChat\":false}";
+            StringBuilder out = new StringBuilder("{");
+            if (!description.isEmpty()) {
+                out.append("\"description\":");
+                quoteStatus(out, description);
+                out.append(',');
+            }
+            out.append("\"players\":{\"max\":").append(maxPlayers).append(",\"online\":").append(onlinePlayers);
+            if (!sample.isEmpty()) {
+                out.append(",\"sample\":[");
+                for (int i = 0; i < sample.size(); i++) {
+                    if (i != 0) out.append(',');
+                    PlayerSample player = sample.get(i);
+                    out.append("{\"id\":\"").append(player.id()).append("\",\"name\":");
+                    quoteStatus(out, player.name());
+                    out.append('}');
+                }
+                out.append(']');
+            }
+            out.append("},\"version\":{\"name\":");
+            quoteStatus(out, MinecraftProtocol.VERSION_NAME);
+            out.append(",\"protocol\":").append(MinecraftProtocol.PROTOCOL_VERSION).append('}');
+            favicon.ifPresent(icon -> out.append(",\"favicon\":\"data:image/png;base64,").append(icon.base64()).append('"'));
+            if (enforcesSecureChat) out.append(",\"enforcesSecureChat\":true");
+            if (!contact.isEmpty()) {
+                out.append(",\"contact\":");
+                quoteStatus(out, contact);
+            }
+            return out.append('}').toString();
         }
+    }
+
+    private static void quoteStatus(StringBuilder out, String value) {
+        out.append('"');
+        for (int i = 0; i < value.length(); i++) {
+            char ch = value.charAt(i);
+            switch (ch) {
+                case '"', '\\' -> out.append('\\').append(ch);
+                case '\b' -> out.append("\\b");
+                case '\f' -> out.append("\\f");
+                case '\n' -> out.append("\\n");
+                case '\r' -> out.append("\\r");
+                case '\t' -> out.append("\\t");
+                default -> {
+                    if (ch < 32 || ch == 0x2028 || ch == 0x2029) {
+                        out.append("\\u");
+                        for (int bit = 12; bit >= 0; bit -= 4) out.append(Character.forDigit((ch >>> bit) & 15, 16));
+                    } else out.append(ch);
+                }
+            }
+        }
+        out.append('"');
     }
 
     public synchronized void start() throws IOException {
@@ -118,8 +194,21 @@ public final class WireServer implements AutoCloseable {
     private void serve(Socket client) throws IOException {
         client.setSoTimeout(readTimeoutMillis);
         client.setTcpNoDelay(true);
-        InputStream in = new BufferedInputStream(client.getInputStream(), 8192);
+        InputStream raw = client.getInputStream();
         OutputStream out = new BufferedOutputStream(client.getOutputStream(), 8192);
+        if (legacyStatus) {
+            byte[] first = new byte[8192];
+            int size = raw.read(first);
+            if (size < 0) return;
+            var probe = LegacyStatus.classify(ByteBuffer.wrap(first, 0, size));
+            if (probe.kind() != LegacyStatus.Kind.MODERN) {
+                out.write(LegacyStatus.response(probe.kind(), status.get()));
+                out.flush();
+                return;
+            }
+            raw = new SequenceInputStream(new ByteArrayInputStream(first, 0, size), raw);
+        }
+        InputStream in = new BufferedInputStream(raw, 8192);
         byte[] payload = PRE_AUTH.read(in);
         if (payload == null) return;
         var handshake = MinecraftProtocol.Handshake.decode(payload);
@@ -152,7 +241,9 @@ public final class WireServer implements AutoCloseable {
                     r.finish();
                     if (sentStatus) return;
                     sentStatus = true;
-                    send(out, new PacketWriter().varInt(0).string(status.get().json(), 32767).toByteArray());
+                    String json = status.get().json();
+                    if (json.length() > 32767) throw new ProtocolException("status response exceeds string budget");
+                    send(out, new PacketWriter().varInt(0).string(json, 32767).toByteArray());
                 }
                 case 1 -> {
                     long nonce = r.i64();

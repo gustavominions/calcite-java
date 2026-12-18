@@ -15,11 +15,16 @@ import java.io.ByteArrayOutputStream;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Socket;
+import java.util.Arrays;
+import java.util.HexFormat;
 import java.util.UUID;
 
 public final class NettyStatusTest {
     static final InetSocketAddress LOOPBACK = new InetSocketAddress(InetAddress.getLoopbackAddress(), 0);
     static final WireServer.Status STATUS = new WireServer.Status(20, 2, "Netty \"Brasil\"");
+
+    private static final String EXPECTED = "{\"description\":\"Netty \\\"Brasil\\\"\","
+            + "\"players\":{\"max\":20,\"online\":2},\"version\":{\"name\":\"26.4.1\",\"protocol\":779}}";
 
     private NettyStatusTest() {}
     public static void main(String[] args) throws Exception {
@@ -32,7 +37,8 @@ public final class NettyStatusTest {
             refuse(server.boundAddress(), 777, "Unsupported Minecraft version");
         }
         verifySlotLimitAndDeadline();
-        System.out.println("NettyStatusTest: ownership release, fragmentation, status/pong, fail-closed login, slots and deadline passed");
+        verifyLegacy();
+        System.out.println("NettyStatusTest: ownership release, fragmentation, modern and legacy status, fail-closed login, slots and deadline passed");
     }
 
     private static void verifyOwnershipAndFragmentation() {
@@ -72,12 +78,51 @@ public final class NettyStatusTest {
             out.flush();
             var in = client.getInputStream();
             var response = new PacketReader(codec.read(in));
-            check(response.varInt() == 0 && response.string(32767).equals(STATUS.json()), "exact status JSON");
+            check(response.varInt() == 0 && response.string(32767).equals(EXPECTED), "exact status JSON");
             response.finish();
             var pong = new PacketReader(codec.read(in));
             check(pong.varInt() == 1 && pong.i64() == nonce, "exact ping nonce");
             pong.finish();
             check(codec.read(in) == null, "close after pong");
+        }
+    }
+
+    private static void verifyLegacy() throws Exception {
+        byte[] request = HexFormat.of().parseHex("fe01fa000b004d0043007c00500069006e00670048006f00730074"
+                + "00094a00010061000063dd");
+        byte[] expected = HexFormat.of().parseHex("ff002500a700310000003100320037000000320036002e0034002e0031"
+                + "000000410020004d0069006e006500630072006100660074002000530065007200760065007200000030000000320030");
+        var status = new WireServer.Status(20, 0, "A Minecraft Server");
+        try (var server = new NettyStatusServer(LOOPBACK, () -> status, 1, 1000, 1)) {
+            server.start();
+            var address = server.boundAddress();
+            try (var socket = open(address)) {
+                socket.getOutputStream().write(request);
+                socket.getOutputStream().flush();
+                check(Arrays.equals(socket.getInputStream().readNBytes(expected.length + 1), expected), "exact native 1.6 response");
+            }
+            try (var socket = open(address)) {
+                var hello = new MinecraftProtocol.Handshake(779, "a".repeat(60) + "." + "b".repeat(60) + "."
+                        + "c".repeat(60) + "." + "d".repeat(63), address.getPort(), MinecraftProtocol.Intent.STATUS);
+                var modern = new ByteArrayOutputStream();
+                var frames = TcpFrameCodec.uncompressed();
+                frames.write(modern, hello.encode());
+                frames.write(modern, new byte[]{0});
+                check(modern.toByteArray()[0] == (byte) 0xfe && modern.toByteArray()[1] == 1, "ambiguous modern prefix");
+                socket.getOutputStream().write(modern.toByteArray());
+                socket.getOutputStream().flush();
+                var packet = new PacketReader(frames.read(socket.getInputStream()));
+                check(packet.varInt() == 0 && packet.string(32767).equals(status.json()), "modern bytes forwarded unconsumed");
+                packet.finish();
+            }
+        }
+        try (var server = new NettyStatusServer(LOOPBACK, () -> status, 1, 1000, 1, false)) {
+            server.start();
+            try (var socket = open(server.boundAddress())) {
+                socket.getOutputStream().write(new byte[]{(byte) 0xfe, 1});
+                socket.getOutputStream().flush();
+                check(socket.getInputStream().read() < 0, "legacy disabled");
+            }
         }
     }
 

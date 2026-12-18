@@ -4,6 +4,7 @@ import calcite.plugin.PluginEvent;
 import calcite.plugin.PluginHost;
 import calcite.runtime.TickLoop;
 import calcite.runtime.TickRate;
+import calcite.wire.StatusIcon;
 import calcite.wire.WireServer;
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -78,7 +79,9 @@ public final class ServerMain {
             options=opts;
             var address=new InetSocketAddress(InetAddress.getByName(opts.host),opts.port);
             plugins=new PluginHost(opts.data.resolve("plugin-data"),opts.trusted.keySet());
-            var status=new WireServer.Status(0,0,"Calcite Java development server (status/ping only; login closed)");
+            var icon=StatusIcon.load(Path.of("server-icon.png"),Optional.empty(),System.err::println);
+            var status=new WireServer.Status(0,0,"Calcite Java development server (status/ping only; login closed)",
+                List.of(),icon,false,"");
             wire=new WireServer(address,()->status);
             loop=new TickLoop(new TickRate(),this::tick,warning->System.err.println(
                 "Can't keep up! Is the server overloaded? Running "+warning.behindMillis()

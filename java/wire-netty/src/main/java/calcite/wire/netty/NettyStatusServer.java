@@ -1,5 +1,6 @@
 package calcite.wire.netty;
 
+import calcite.wire.LegacyStatus;
 import calcite.wire.LoginPackets;
 import calcite.wire.MinecraftProtocol;
 import calcite.wire.PacketReader;
@@ -12,6 +13,7 @@ import io.netty.channel.Channel;
 import io.netty.channel.ChannelFutureListener;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.ChannelInitializer;
+import io.netty.channel.ChannelInboundHandlerAdapter;
 import io.netty.channel.ChannelOption;
 import io.netty.channel.FixedRecvByteBufAllocator;
 import io.netty.channel.MultiThreadIoEventLoopGroup;
@@ -23,6 +25,7 @@ import io.netty.channel.nio.NioIoHandler;
 import io.netty.channel.socket.SocketChannel;
 import io.netty.channel.socket.nio.NioServerSocketChannel;
 import io.netty.handler.codec.ByteToMessageDecoder;
+import io.netty.util.ReferenceCountUtil;
 
 import java.io.IOException;
 import java.net.InetSocketAddress;
@@ -43,6 +46,7 @@ public final class NettyStatusServer implements AutoCloseable {
     private final Supplier<WireServer.Status> status;
     private final Semaphore slots;
     private final long lifetimeMillis;
+    private final boolean legacyStatus;
     private final MultiThreadIoEventLoopGroup acceptor, workers;
     private final ChannelGroup connections;
     private Channel listener;
@@ -51,11 +55,17 @@ public final class NettyStatusServer implements AutoCloseable {
     /** Status supplier is called synchronously on a channel event loop and must not block. */
     public NettyStatusServer(InetSocketAddress bind, Supplier<WireServer.Status> status,
                              int maxConnections, long lifetimeMillis, int workerThreads) {
+        this(bind, status, maxConnections, lifetimeMillis, workerThreads, true);
+    }
+
+    public NettyStatusServer(InetSocketAddress bind, Supplier<WireServer.Status> status,
+                             int maxConnections, long lifetimeMillis, int workerThreads, boolean legacyStatus) {
         this.bind = Objects.requireNonNull(bind);
         this.status = Objects.requireNonNull(status);
         if (maxConnections < 1 || lifetimeMillis < 1 || workerThreads < 1) throw new IllegalArgumentException("invalid listener limits");
         this.slots = new Semaphore(maxConnections);
         this.lifetimeMillis = lifetimeMillis;
+        this.legacyStatus = legacyStatus;
         var factory = NioIoHandler.newFactory();
         acceptor = new MultiThreadIoEventLoopGroup(1, factory);
         workers = new MultiThreadIoEventLoopGroup(workerThreads, factory);
@@ -71,7 +81,9 @@ public final class NettyStatusServer implements AutoCloseable {
                 .childOption(ChannelOption.WRITE_BUFFER_WATER_MARK, new WriteBufferWaterMark(MAX_WRITE / 2, MAX_WRITE))
                 .childHandler(new ChannelInitializer<SocketChannel>() {
                     @Override protected void initChannel(SocketChannel channel) {
-                        channel.pipeline().addLast(new VarintFrameDecoder(), new Requests());
+                        var requests = new Requests();
+                        if (legacyStatus) channel.pipeline().addLast(new FirstRead(requests));
+                        channel.pipeline().addLast(new VarintFrameDecoder(), requests);
                     }
                 })
                 .bind(bind).awaitUninterruptibly();
@@ -115,6 +127,30 @@ public final class NettyStatusServer implements AutoCloseable {
                 return;
             }
             throw new ProtocolException("Netty frame length exceeds three bytes");
+        }
+    }
+
+    private static final class FirstRead extends ChannelInboundHandlerAdapter {
+        private final Requests requests;
+        private boolean first = true;
+
+        private FirstRead(Requests requests) { this.requests = requests; }
+
+        @Override public void channelRead(ChannelHandlerContext ctx, Object message) {
+            if (!first || !(message instanceof ByteBuf bytes) || !bytes.isReadable()) {
+                ctx.fireChannelRead(message);
+                return;
+            }
+            first = false;
+            if (bytes.getUnsignedByte(bytes.readerIndex()) == 0xfe) {
+                var probe = LegacyStatus.classify(bytes.nioBuffer());
+                if (probe.kind() != LegacyStatus.Kind.MODERN) {
+                    try { requests.legacy(ctx, probe.kind()); }
+                    finally { ReferenceCountUtil.release(message); }
+                    return;
+                }
+            }
+            ctx.fireChannelRead(message);
         }
     }
 
@@ -175,6 +211,17 @@ public final class NettyStatusServer implements AutoCloseable {
                 }
                 case DONE -> { }
             }
+        }
+
+        private void legacy(ChannelHandlerContext ctx, LegacyStatus.Kind kind) {
+            if (!reserved || state != State.HANDSHAKE || !ctx.channel().isWritable()) {
+                ctx.close();
+                return;
+            }
+            byte[] raw = LegacyStatus.response(kind, status.get());
+            var out = ctx.alloc().ioBuffer(raw.length, raw.length);
+            out.writeBytes(raw);
+            transfer(ctx, out, true);
         }
 
         private void readStatus(ChannelHandlerContext ctx, ByteBuf frame) throws ProtocolException {
