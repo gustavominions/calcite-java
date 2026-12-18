@@ -6,6 +6,11 @@ package calcite.world;
 import calcite.game.BlockPos.ChunkPos;
 import calcite.game.ScheduledBlockTicks;
 import calcite.game.ScheduledBlockTicks.Owned;
+import calcite.wire.NbtCodec.CompoundTag;
+import calcite.wire.NbtCodec.LongTag;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.function.Consumer;
@@ -14,6 +19,10 @@ import java.util.function.Supplier;
 
 /** The owner-only time and scheduled-work slice of a single, already prepared Overworld. */
 public final class PreparedOverworldTick {
+    public record Snapshot(CompoundTag levelTime, CompoundTag clockData, Map<ChunkPos, CompoundTag> chunkFields) {
+        public Snapshot { chunkFields = Map.copyOf(chunkFields); }
+    }
+
     private static final int MAX_TICKS = 65_536;
     private final ScheduledBlockTicks blocks;
     private final ScheduledBlockTicks fluids;
@@ -39,6 +48,18 @@ public final class PreparedOverworldTick {
     /** The Overworld's level bumps shared game time even when the clock game rule is off. */
     public void tickTime(boolean runsNormally, LongConsumer dueFunctions) {
         if (runsNormally) dueFunctions.accept(++gameTime);
+    }
+
+    /** The prepared save fields at this owner boundary, without unloading queues or marking clocks clean. */
+    public Snapshot snapshot(List<ChunkPos> chunks, SavedChunkTicks codec) {
+        var fields = new HashMap<ChunkPos, CompoundTag>();
+        for (var chunk : chunks) {
+            var block = blocks.save(chunk, gameTime);
+            if (block.isEmpty()) continue;
+            var queues = new SavedChunkTicks.Queues(block.orElseThrow(), fluids.save(chunk, gameTime).orElse(List.of()));
+            fields.put(chunk, codec.pack(gameTime, queues));
+        }
+        return new Snapshot(new CompoundTag(Map.of("Time", new LongTag(gameTime))), clocks.pack(), fields);
     }
 
     /** Drain blocks before selecting fluids, which can be changed by the block callbacks. */

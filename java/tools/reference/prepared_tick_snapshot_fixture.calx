@@ -1,0 +1,181 @@
+module prepared_tick_snapshot_fixture
+
+import nbt.snbt.{parse_compound}
+import nbt.tag.{Accounter, Tag, read_unnamed}
+import registry.builtin.{builtin_entries, builtin_names}
+import registry.registries.{Registries}
+import registry.registry.{Registry}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import storage.chunk.{ChunkData, ChunkFormat, SavedTick}
+import storage.level.{LevelData}
+import world.clocks.{Clocks}
+import world.pos.{ChunkPos}
+import world.ticks.{ChunkTicks, LevelTicks}
+
+const DIGITS: str = "0123456789abcdef"
+
+fn identifier(path: str) -> Identifier {
+    return Identifier {namespace:"minecraft",path:String(path)}
+}
+
+fn full(name: String) -> Identifier {
+    if let colon = name.find(":") {
+        return Identifier {namespace:name[..colon],path:name[colon+1..]}
+    }
+    return Identifier {namespace:"minecraft",path:name.copy()}
+}
+
+fn format() -> ChunkFormat {
+    var builtin = List<Registry>()
+    let names = builtin_names()
+    for i in 0..names.len() {
+        var r = Registry.new(full(names[i]),false)
+        for key in builtin_entries(i) { r.add(full(key),none) }
+        builtin.push(r)
+    }
+    var biomes = Registry.new(identifier("worldgen/biome"),true)
+    biomes.add(identifier("plains"),some(0))
+    return ChunkFormat.new(Registries{builtin:builtin,synced:[biomes]})!
+}
+
+fn clock_names() -> List<Identifier> {
+    return [identifier("overworld"),identifier("the_end")]
+}
+
+fn compound(s: str) -> JavaHashMap<String,Tag> {
+    let Tag.Compound(fields) = parse_compound(s)! else panic("expected compound")
+    return fields
+}
+
+fn bytes(tag: Tag) -> List<u8> {
+    var out = List<u8>()
+    tag.write_unnamed(mut out)
+    return out
+}
+
+fn emit(label: str, tag: Tag) {
+    var hex = String()
+    for b in bytes(tag) {
+        let high = usize(b) >> 4
+        let low = usize(b) & 15
+        hex.push_str(DIGITS[high..high+1])
+        hex.push_str(DIGITS[low..low+1])
+    }
+    println("{label} {hex}")
+}
+
+fn roundtrip(tag: Tag) -> JavaHashMap<String,Tag> {
+    var at: usize = 0
+    var counter = Accounter.unlimited()
+    let binary = bytes(tag)
+    let Tag.Compound(root) = read_unnamed(binary,mut at,mut counter)! else panic("expected compound")
+    assert(at == binary.len())
+    return root
+}
+
+fn project(tag: Tag, keep: List<str>) -> Tag {
+    let Tag.Compound(fields) = tag else panic("expected compound")
+    var out = JavaHashMap<String,Tag>()
+    for key in keep { out.insert(String(key),fields[String(key)].copy()) }
+    return Tag.Compound(out)
+}
+
+fn clocks_from(tag: Tag) -> Clocks {
+    var fields = JavaHashMap<String,Tag>()
+    fields.insert("data",tag.copy())
+    var logs = List<Entry>()
+    let out = Clocks.load(clock_names(),roundtrip(Tag.Compound(fields)),mut logs)
+    assert(logs.is_empty())
+    return out
+}
+
+fn chunk(fmt: ChunkFormat, fields: own JavaHashMap<String,Tag>) -> ChunkData {
+    var logs = List<Entry>()
+    let out = ChunkData.parse(fmt,-4,24,fields,mut logs)! else panic("expected chunk")
+    assert(logs.is_empty())
+    return out
+}
+
+fn save_chunk(fmt: ChunkFormat, cx: i32, time: i64, blocks: LevelTicks, fluids: LevelTicks) -> Tag {
+    var data = chunk(fmt,compound(#"{status:"minecraft:full"}"#))
+    data.pos = ChunkPos{x:cx,z:0}
+    let key = data.pos.pack()
+    data.last_update = time
+    data.block_ticks = blocks.pack(key,time) ?? panic("missing block queue")
+    data.fluid_ticks = fluids.pack(key,time) ?? List<SavedTick>()
+    return data.write(fmt)!
+}
+
+fn saved(kind: u32, x: i32, delay: i32, priority: i32) -> SavedTick {
+    return SavedTick{kind:kind,x:x,y:64,z:0,delay:delay,priority:priority}
+}
+
+fn step(fmt: ChunkFormat, mut_time: mut i64, clocks: mut Clocks, blocks: mut LevelTicks, fluids: mut LevelTicks, ready: OpenHashSet<i64>) {
+    clocks.tick(true)
+    mut_time += 1
+    let time = mut_time
+    println("level {time} {clocks.clocks[0].total_ticks} {clocks.clocks[0].partial_tick.to_bits()} {clocks.dirty}")
+    for t in blocks.collect_fast(time,65536,ready.copy()) {
+        println("block {fmt.states.blocks.name(t.kind)} {t.x} {t.trigger} {t.sub}")
+    }
+    for t in fluids.collect_fast(time,65536,ready) {
+        println("fluid {fmt.fluids.name(t.kind)} {t.x} {t.trigger} {t.sub}")
+    }
+}
+
+pub fn main() {
+    let fmt = format()
+    var level = LevelData.parse(compound(#"{Time:40L}"#))
+    var time = level.time
+    var clocks = clocks_from(Tag.Compound(compound(#"{overworld:{total_ticks:1000L,partial_tick:0.75f,rate:0.5f},"minecraft:the_end":{total_ticks:-5L,rate:1.25f,paused:1b}}"#)))
+    let center = ChunkPos{x:0,z:0}.pack()
+    let neighbor = ChunkPos{x:1,z:0}.pack()
+    var blocks = LevelTicks()
+    var fluids = LevelTicks()
+    let stone = fmt.states.blocks.parse("minecraft:stone_button")!
+    let oak = fmt.states.blocks.parse("minecraft:oak_button")!
+    let redstone = fmt.states.blocks.parse("minecraft:redstone_wire")!
+    let water = fmt.fluids.parse("minecraft:water")!
+    let lava = fmt.fluids.parse("minecraft:lava")!
+    blocks.add_container(center,ChunkTicks.saved([saved(stone,3,1,0),saved(oak,5,3,1),saved(redstone,7,2,0)]))
+    blocks.add_container(neighbor,ChunkTicks.saved([saved(stone,17,2,-1)]))
+    fluids.add_container(center,ChunkTicks.saved([saved(water,3,1,0),saved(lava,5,3,0),saved(water,7,3,0)]))
+    fluids.add_container(neighbor,ChunkTicks.saved([]))
+    blocks.unpack(center,time)
+    fluids.unpack(center,time)
+    var ready = OpenHashSet<i64>()
+    ready.insert(center)
+    step(fmt,mut time,mut clocks,mut blocks,mut fluids,ready.copy())
+
+    level.time = time
+    let metadata = project(level.write(0),["Time"])
+    let clock_data = clocks.pack()
+    let c0 = save_chunk(fmt,0,time,blocks,fluids)
+    let c1 = save_chunk(fmt,1,time,blocks,fluids)
+    emit("time",metadata)
+    emit("clocks",clock_data)
+    emit("center",project(c0,["LastUpdate","block_ticks","fluid_ticks"]))
+    emit("neighbor",project(c1,["LastUpdate","block_ticks","fluid_ticks"]))
+
+    time = LevelData.parse(roundtrip(metadata)).time
+    clocks = clocks_from(clock_data)
+    println("reload {time} {clocks.clocks[0].total_ticks} {clocks.dirty}")
+    blocks = LevelTicks()
+    fluids = LevelTicks()
+    for tag in [c0,c1] {
+        let reopened = chunk(fmt,roundtrip(tag))
+        let key = reopened.pos.pack()
+        blocks.add_container(key,ChunkTicks.saved(reopened.block_ticks))
+        fluids.add_container(key,ChunkTicks.saved(reopened.fluid_ticks))
+    }
+    blocks.unpack(center,time)
+    fluids.unpack(center,time)
+    step(fmt,mut time,mut clocks,mut blocks,mut fluids,ready.copy())
+    blocks.unpack(neighbor,time)
+    fluids.unpack(neighbor,time)
+    ready.insert(neighbor)
+    step(fmt,mut time,mut clocks,mut blocks,mut fluids,ready.copy())
+    step(fmt,mut time,mut clocks,mut blocks,mut fluids,ready)
+    println("left {blocks.count()} {fluids.count()}")
+}

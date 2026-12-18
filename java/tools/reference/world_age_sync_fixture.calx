@@ -1,0 +1,47 @@
+module world_age_sync_fixture
+
+import nbt.snbt.{parse_compound}
+import nbt.tag.{Tag}
+import protocol.play.{ClientboundSetTime}
+import protocol.state.{State}
+import protocol.wire.{Writer, write_packet}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import server.tick_rate.{TickRate}
+import storage.level.{LevelData}
+import world.clocks.{Clocks}
+
+fn emit(attempt: i32, tick: i32, age: i64) {
+    let digits = "0123456789abcdef"
+    var writer = Writer.new()
+    write_packet(ClientboundSetTime { game_time: age, clocks: [] }, State.Play, mut writer)
+    var out = String()
+    for b in writer.into_bytes() {
+        out.push_str(digits[usize(b / 16)..usize(b / 16) + 1])
+        out.push_str(digits[usize(b % 16)..usize(b % 16) + 1])
+    }
+    println("{attempt}\t{tick}\t{age}\t{out}")
+}
+
+pub fn main() {
+    let Tag.Compound(level) = parse_compound(#"{Time:5000000000L}"#)! else panic("level")
+    var age = LevelData.parse(level).time
+    let Tag.Compound(root) = parse_compound(#"{data:{overworld:{total_ticks:1000L,partial_tick:0.75f,rate:0.5f}}}"#)! else panic("clocks")
+    let names: List<Identifier> = [Identifier {namespace:"minecraft",path:"overworld"}]
+    var logs = List<Entry>()
+    var clocks = Clocks.load(names,root,mut logs)
+    assert(logs.is_empty())
+    var rate = TickRate {}
+    var tick = 0
+    for attempt in 1..66 {
+        // Rejected phase gates don't increment server ticks; a frozen admitted phase does.
+        if attempt == 20 or attempt == 41 or attempt == 61 { continue }
+        tick += 1
+        rate.frozen = tick >= 20 and tick <= 40
+        rate.tick()
+        if rate.runs { clocks.tick(tick < 41) }
+        // server.network.global_phase: periodic age only, before server.level.tickTime.
+        if tick % 20 == 0 { emit(attempt,tick,age) }
+        if rate.runs { age += 1 }
+    }
+}

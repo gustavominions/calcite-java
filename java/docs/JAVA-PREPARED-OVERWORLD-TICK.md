@@ -36,3 +36,31 @@ clock's fractional carry before level work. Its SHA-256 is
 The remaining boundary is a live level owner that supplies prepared queues,
 current readiness, and game callbacks. This slice does not port those
 callbacks, dimension clock overrides, chunk state changes or persistence.
+
+## Snapshot and reload
+
+At an owner boundary, `snapshot` returns the current `Time`, packed clock
+payload, and each requested prepared chunk's `LastUpdate`, `block_ticks` and
+`fluid_ticks`. These are only the corresponding saved fields, not complete
+world or chunk records. A chunk without a block queue is omitted, as in
+`Level.ticks_now`; an absent fluid queue writes an empty list. Capture neither
+unloads the chunks nor acknowledges any write or clears the clock dirty flag.
+
+`SavedChunkTicks` maps the current block and fluid registry IDs to names. It
+reads these canonical fields as saved queues, not as events ready to run. In
+particular, running queues save delays relative to the current game time.
+Pending entries retain the delay they had on disk until the chunk actually
+ticks. Reload restores each queue before unpacking it at its activation time.
+
+The 17-line `PreparedTickSnapshotTest` trace includes raw NBT bytes for
+`Time`, clock data, and both chunks' fields. It matches
+`tools/reference/prepared_tick_snapshot_fixture.calx` at the same pinned
+revision. That fixture uses original `ChunkData.parse/write`,
+`LevelData.parse/write`, `Clocks`, and `LevelTicks.pack/unpack` with
+in-memory NBT. The replay demonstrates saved queue order, fractional clocks,
+and a neighbor's deferred activation: when it activates at game time 42, its
+saved two-tick delay is preserved and it runs at 44. Trace SHA-256:
+`d8d941721099016687b697c9118607a7949b42f7f77dc02cf10a84b0d373c2ae`.
+
+This boundary does not read or write an Anvil file, choose which chunks to
+save, or change native-style partial recovery for damaged save data.
