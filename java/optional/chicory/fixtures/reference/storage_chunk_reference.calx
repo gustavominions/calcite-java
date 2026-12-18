@@ -1,0 +1,45 @@
+module storage_chunk_reference
+
+import nbt.tag.{Tag, put_byte_entry, put_end, put_entry, put_int_entry}
+import storage.chunk.{join_chunk_sections}
+import storage.section_delta.{SectionState}
+
+fn int_field(name: str, value: i32) -> List<u8> {
+    var out = List<u8>()
+    put_int_entry(mut out, name, value)
+    return out
+}
+
+fn section(y: i8) -> List<u8> {
+    var out = List<u8>()
+    put_byte_entry(mut out, "Y", y)
+    put_end(mut out)
+    return out
+}
+
+fn hex(bytes: List<u8>) -> String {
+    let digits: [rune; 16] = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f']
+    var out = String()
+    for b in bytes {
+        out.push(digits[usize(b / 16)])
+        out.push(digits[usize(b % 16)])
+    }
+    return out
+}
+
+pub fn main() {
+    println(hex(join_chunk_sections(SectionState())))
+    var state = SectionState { revision: 9 }
+    state.sections.insert(4294967295, section(-8))
+    state.sections.insert(2, section(4))
+    state.sections.insert(0, section(4))
+    state.metadata.insert("extra_z", int_field("extra_z", 1))
+    state.metadata.insert("xPos", int_field("xPos", -2))
+    state.metadata.insert("extra_a", int_field("extra_a", 2))
+    state.metadata.insert("DataVersion", int_field("DataVersion", 5141))
+    state.metadata.insert("zPos", int_field("zPos", 3))
+    var status = List<u8>()
+    put_entry(mut status, "status", Tag.Str("minecraft:full"))
+    state.metadata.insert("status", status)
+    println(hex(join_chunk_sections(state)))
+}

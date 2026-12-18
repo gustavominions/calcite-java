@@ -1,0 +1,16 @@
+claim 7
+sections true
+absent
+failed true: busy
+tombstone
+section snapshot 3
+corrupt: section snapshot has a mismatched revision
+rejected: the provider requires a synced revision
+rejected: the provider requires section saves
+accepted
+conflict
+accepted
+durable
+failed true: invalid storage wire v1 reply
+faulted
+reopen and close

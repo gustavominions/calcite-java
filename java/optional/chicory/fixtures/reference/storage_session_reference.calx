@@ -1,0 +1,64 @@
+module storage_session_reference
+
+import plugin.abi_v1.{FEATURE_DYNAMIC_WORLDS}
+import plugin.loader.{PluginHost, Settings}
+import storage.section_delta.{SectionEntry}
+import storage.store.{JournalRevision, JournalWrite, ProviderRevision, RecordKind, RevisionRead, RevisionWrite, StoreId}
+import world.pos.{ChunkPos}
+
+fn answer(read: RevisionRead) {
+    match read {
+        RevisionRead.Absent => println("absent"),
+        RevisionRead.Found(_, none) => println("tombstone"),
+        RevisionRead.Sections(_, state) => println("section snapshot {state.revision}"),
+        RevisionRead.Corrupt(why) => println("corrupt: {why}"),
+        RevisionRead.Failed(retry, why) => println("failed {retry}: {why}"),
+        _ => panic("unexpected read {read}"),
+    }
+}
+
+fn write_result(write: RevisionWrite) {
+    match write {
+        RevisionWrite.Accepted => println("accepted"),
+        RevisionWrite.Conflict => println("conflict"),
+        RevisionWrite.Failed(why) => println("rejected: {why}"),
+    }
+}
+
+pub fn main() {
+    let root = String("java/target/provider-native/live")
+    var settings = Settings { dir: "{root}/plugins", cache: "{root}/cache", reports: "{root}/reports", trusted: [String("fixture")] }
+    settings.features |= 1u64 << FEATURE_DYNAMIC_WORLDS
+    var host = PluginHost.before_packs(settings)
+    assert(host.load_order == [String("fixture")])
+    let (index, claim) = host.storage_provider("fixture:sections")!
+    assert(index == 0 and claim.format == 7 and claim.handle.raw == 0x0f80000000000000)
+    println("claim {claim.format}")
+    var factory = host.storage_factory("fixture:sections", 7, "{root}/store")!
+    var live = factory.make()
+    let id = StoreId { world: "01000000000000000000000000000000", dimension: "minecraft:overworld" }
+    assert(live.open(id) == none)
+    println("sections {live.takes_sections()}")
+    for x in [0, 1, 2] { answer(live.load_revision(RecordKind.Entities, ChunkPos { x: x, z: 0 })) }
+    for x in [0, 1] { answer(live.load_revision(RecordKind.Chunk, ChunkPos { x: x, z: 0 })) }
+    let stamp = JournalRevision { tick: 0, saver: false, prefix: "", file: 0, batch: 0, index: 0 }
+    let first: [u8; 16] = [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    var allowed = JournalWrite { id: id.copy(), kind: RecordKind.Chunk, pos: ChunkPos { x: 0, z: 0 }, nbt: none, revision: stamp }
+    write_result(live.write_revision_checked(allowed.copy()))
+    allowed.provider = some(ProviderRevision { base: none, next: first })
+    write_result(live.write_revision_checked(allowed.copy()))
+    allowed.sections = some(SectionEntry { base: 0, revision: 1, snapshot: true, sections: [], metadata: [] })
+    for x in [0, 1, 2] {
+        allowed.pos = ChunkPos { x: x, z: 0 }
+        write_result(live.write_revision_checked(allowed.copy()))
+    }
+    assert(live.flush() == none)
+    println("durable")
+    answer(live.load_revision(RecordKind.Entities, ChunkPos { x: 3, z: 0 }))
+    assert(live.instance_fault() == some(String("the storage callback faulted")))
+    println("faulted")
+    assert(live.close_checked() == some(String("the storage instance is not live")))
+    assert(live.open(id) == none and live.close_checked() == none)
+    println("reopen and close")
+    host.shutdown()
+}

@@ -21,6 +21,10 @@ public final class CalciteV1StorageSections {
     public static final int MAX_SECTION_PAYLOAD = (16 << 20) - 63;
     private static final int MAX_PROVIDER_REPLY_PAYLOAD = 16 << 20;
     private static final int CLEAR = -1;
+    private static final List<String> BEFORE_SECTIONS = List.of("zPos", "calcite:provider_biomes", "block_entities",
+            "yPos", "LastUpdate", "structures", "InhabitedTime", "xPos", "blending_data", "Heightmaps");
+    private static final List<String> AFTER_SECTIONS = List.of("isLightOn", "retrogen", "entities", "UpgradeData",
+            "block_ticks", "PostProcessing", "DataVersion", "fluid_ticks", "status");
 
     private CalciteV1StorageSections() {}
 
@@ -217,6 +221,30 @@ public final class CalciteV1StorageSections {
         if (!wireRevision(state.revision()).equals(reply.revision()))
             throw invalid("section snapshot has a mismatched revision");
         return state;
+    }
+
+    // The original storage.chunk join writes the field and section fragments without reparsing them.
+    static Value joinChunkSections(State state) {
+        var out = new ByteArrayOutputStream();
+        out.writeBytes(new byte[]{10, 0, 0});
+        for (String key : BEFORE_SECTIONS) append(out, state.metadata.get(key));
+        out.writeBytes(new byte[]{9, 0, 8, 's', 'e', 'c', 't', 'i', 'o', 'n', 's'});
+        out.write(state.sections.isEmpty() ? 0 : 10);
+        int count = state.sections.size();
+        for (int shift = 24; shift >= 0; shift -= 8) out.write(count >>> shift);
+        state.sections.keySet().stream().sorted(Integer::compareUnsigned)
+                .forEach(slot -> append(out, state.sections.get(slot)));
+        for (String key : AFTER_SECTIONS) append(out, state.metadata.get(key));
+        state.metadata.keySet().stream()
+                .filter(key -> !BEFORE_SECTIONS.contains(key) && !AFTER_SECTIONS.contains(key))
+                .sorted((a, b) -> Arrays.compareUnsigned(utf8(a), utf8(b)))
+                .forEach(key -> append(out, state.metadata.get(key)));
+        out.write(0);
+        return new Value(out.toByteArray());
+    }
+
+    private static void append(ByteArrayOutputStream out, Value value) {
+        if (value != null) out.writeBytes(value.bytes);
     }
 
     public static CalciteV1StorageWire.Revision wireRevision(long revision) {
