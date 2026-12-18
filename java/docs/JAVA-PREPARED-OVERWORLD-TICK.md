@@ -91,5 +91,14 @@ state, fractional clock/lighting bits, and ordered weather observations when
 the rain threshold is crossed both ways. Trace SHA-256:
 `5930610d31cfde6ab9db43b767e44f493f5aec94f361e9a80b4139a08bc30387`.
 
-This does not port weather overrides, sleep-driven changes, persisted
-weather, a second clock's sky tracks, or host integration.
+`PlayWeatherSync` translates those observations into ordered client
+`game_event` bodies. The fade notifications are limited to the current level.
+A rain threshold repeats the two intensity updates after the start/stop event
+for the audience selected by the native local/shared rules. In mixed weather,
+the wider audience includes only levels without an override.
+`tools/reference/weather_sync_fixture.calx` records native weather and packet
+bytes in `src/test/resources/wire/weather-sync-779.tsv`.
+
+This does not create weather overrides, select connections, or port
+sleep-driven changes, persisted weather, a second clock's sky tracks, or
+host integration.

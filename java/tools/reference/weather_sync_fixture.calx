@@ -1,0 +1,53 @@
+module weather_sync_fixture
+
+import protocol.play.{ClientboundGameEvent}
+import protocol.state.{State}
+import protocol.wire.{Writer,write_packet}
+import random.taped.{TapedRandom}
+import world.weather.{Weather,WeatherEvent,WeatherLevels,advance}
+
+fn encode(e: WeatherEvent) -> String {
+    var writer = Writer.new()
+    write_packet(ClientboundGameEvent { event: e.event, param: e.param }, State.Play, mut writer)
+    if let problem = writer.problem() { panic(problem) }
+    let digits = "0123456789abcdef"
+    var hex = String()
+    for b in writer.into_bytes() {
+        hex.push_str(digits[usize(b / 16)..usize(b / 16) + 1])
+        hex.push_str(digits[usize(b % 16)..usize(b % 16) + 1])
+    }
+    return hex
+}
+
+fn emit(label: str, tick: i32, mode: str, events: List<WeatherEvent>, local: bool, has_local: bool) {
+    var row = List<String>()
+    for e in events {
+        // Network.tick_level's broadcast, non-override levels, or the current level.
+        let target = if e.everyone and not local and not has_local { "ALL_LEVELS" }
+            else if e.everyone and not local { "SHARED_WEATHER_LEVELS" }
+            else { "LEVEL" }
+        row.push("{target}:{encode(e)}")
+    }
+    let sent = if row.is_empty() { String("-") } else { row.join(",") }
+    println("{label}\t{tick}\t{mode}\t{sent}")
+}
+
+fn run(label: str, initial: Weather, weathered: bool, count: i32) {
+    var weather = initial
+    var levels = if weathered { WeatherLevels.prepared(initial) } else { WeatherLevels() }
+    var random = TapedRandom.new(26041)
+    for t in 1..count + 1 {
+        let events = if t > 1 and weathered { advance(mut weather,mut levels,mut random,t != 3) } else { [] }
+        if t <= 3 or t == count or events.any(|e| e.everyone) {
+            emit(label,t,"global",events.copy(),false,false)
+            emit(label,t,"mixed",events.copy(),false,true)
+            emit(label,t,"local",events,true,true)
+        }
+    }
+}
+
+pub fn main() {
+    run("start",Weather{rain_time:1,thunder_time:1},true,24)
+    run("stop",Weather{clear_weather_time:1,rain_time:8,thunder_time:9,raining:true,thundering:true},true,86)
+    run("dry",Weather{rain_time:8,thunder_time:9,raining:true,thundering:true},false,3)
+}
