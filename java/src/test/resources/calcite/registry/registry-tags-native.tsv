@@ -1,0 +1,15 @@
+one	forest	forest~false~oak,spruce,oak	oak,spruce	minecraft:oak,minecraft:spruce	minecraft:oak,minecraft:spruce
+absent	forest	-	-	!	!
+empty	forest	forest~false~-	-	-	-
+replace	forest	forest~false~oak,birch;forest~true~spruce,spruce;forest~false~birch,spruce,oak	oak,birch,spruce	minecraft:spruce,minecraft:birch,minecraft:oak	minecraft:spruce,minecraft:birch,minecraft:oak
+replace-empty	forest	forest~false~oak,birch;forest~true~-	oak,birch	-	-
+optional-missing	forest	forest~false~spruce?,#junipers?,oak,birch?	oak,birch	minecraft:spruce,minecraft:oak,minecraft:birch	minecraft:oak,minecraft:birch
+required-missing-entry	forest	forest~false~spruce,oak	oak	minecraft:spruce,minecraft:oak	!
+required-missing-tag	forest	forest~false~#junipers,oak	oak	minecraft:oak	!
+nested-first-seen	orchard:fruit	orchard:fruit~false~orchard:plum,#orchard:berries,apple,#orchard:berries;orchard:berries~false~orchard:plum,orchard:raspberry,#orchard:common;orchard:common~false~apple,orchard:plum,orchard:cherry	apple,orchard:plum,orchard:raspberry,orchard:cherry	orchard:plum,orchard:raspberry,minecraft:apple,orchard:cherry	orchard:plum,orchard:raspberry,minecraft:apple,orchard:cherry
+nested-required-failure	forest	forest~false~#small,oak;small~false~birch,spruce	oak,spruce	minecraft:birch,minecraft:spruce,minecraft:oak	!
+nested-optional-failure	forest	forest~false~#small?,oak;small~false~birch,spruce	oak,spruce	minecraft:birch,minecraft:spruce,minecraft:oak	minecraft:oak
+required-cycle	forest	forest~false~#low,oak;low~false~#forest,spruce	oak,spruce	minecraft:spruce,minecraft:oak	!
+optional-cycle	forest	forest~false~#low,oak;low~false~#forest?,spruce	oak,spruce	minecraft:spruce,minecraft:oak	minecraft:spruce,minecraft:oak
+optional-backedge-revisited	root	root~false~#left,#right;left~false~#right?,oak;right~false~#left?,birch	oak,birch	minecraft:birch,minecraft:oak	minecraft:birch,minecraft:oak
+replace-nested	forest	forest~false~#small,oak;small~false~birch;small~true~spruce;forest~false~#small,birch	oak,birch,spruce	minecraft:spruce,minecraft:oak,minecraft:birch	minecraft:spruce,minecraft:oak,minecraft:birch

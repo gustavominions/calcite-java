@@ -1,0 +1,83 @@
+
+// Append to src/registry/tags.calx in a disposable checkout to supply typed tag declarations.
+struct FixtureTag {
+    name: String
+    replace: bool
+    refs: List<String>
+}
+
+fn fixture_tag(name: String, refs: List<String>, replace: bool = false) -> FixtureTag {
+    return FixtureTag { name: name.copy(), refs: refs.copy(), replace: replace }
+}
+
+fn fixture_join(values: List<String>, sep: String) -> String {
+    return if values.is_empty() { "-" } else { values.join(sep) }
+}
+
+fn fixture_ids(values: List<Identifier>?) -> String {
+    let ids = values else return "!"
+    var rendered = List<String>()
+    for id in ids { rendered.push(id.to_string()) }
+    return fixture_join(rendered, ",")
+}
+
+fn fixture_run(label: String, tag: String, declarations: List<FixtureTag>, available: List<String>) {
+    var files = TagFiles.empty()
+    var input = List<String>()
+    for declaration in declarations {
+        let id = Identifier.parse(declaration.name)!
+        _ = files.builders.compute_if_absent(id.copy(), List<TagEntry>())
+        if declaration.replace { files.builders[id].clear() }
+        for atom in declaration.refs {
+            let optional = atom.ends_with("?")
+            let name = if optional { atom[..atom.len() - 1] } else { atom.copy() }
+            files.builders[id].push(reference(name, not optional, String("fixture"))!)
+        }
+        input.push("{declaration.name}~{declaration.replace}~{fixture_join(declaration.refs, ",")}")
+    }
+    var present = JavaHashMap<String, usize>()
+    for i in 0..available.len() { present.insert(Identifier.parse(available[i])!.to_string(), i) }
+    let id = Identifier.parse(tag)!
+    let declared = fixture_ids(tag_entries(files, id))
+    let resolved = fixture_ids(tag_entries_present(files, id, present))
+    println("{label}\t{tag}\t{fixture_join(input, ";")}\t{fixture_join(available, ",")}\t{declared}\t{resolved}")
+}
+
+pub fn main() {
+    fixture_run("one", "forest", [fixture_tag("forest", ["oak", "spruce", "oak"])], ["oak", "spruce"])
+    fixture_run("absent", "forest", [], [])
+    fixture_run("empty", "forest", [fixture_tag("forest", [])], [])
+    fixture_run("replace", "forest",
+        [fixture_tag("forest", ["oak", "birch"]), fixture_tag("forest", ["spruce", "spruce"], true),
+         fixture_tag("forest", ["birch", "spruce", "oak"])], ["oak", "birch", "spruce"])
+    fixture_run("replace-empty", "forest",
+        [fixture_tag("forest", ["oak", "birch"]), fixture_tag("forest", [], true)], ["oak", "birch"])
+    fixture_run("optional-missing", "forest",
+        [fixture_tag("forest", ["spruce?", "#junipers?", "oak", "birch?"])], ["oak", "birch"])
+    fixture_run("required-missing-entry", "forest", [fixture_tag("forest", ["spruce", "oak"])], ["oak"])
+    fixture_run("required-missing-tag", "forest", [fixture_tag("forest", ["#junipers", "oak"])], ["oak"])
+    fixture_run("nested-first-seen", "orchard:fruit",
+        [fixture_tag("orchard:fruit", ["orchard:plum", "#orchard:berries", "apple", "#orchard:berries"]),
+         fixture_tag("orchard:berries", ["orchard:plum", "orchard:raspberry", "#orchard:common"]),
+         fixture_tag("orchard:common", ["apple", "orchard:plum", "orchard:cherry"])],
+        ["apple", "orchard:plum", "orchard:raspberry", "orchard:cherry"])
+    fixture_run("nested-required-failure", "forest",
+        [fixture_tag("forest", ["#small", "oak"]), fixture_tag("small", ["birch", "spruce"])],
+        ["oak", "spruce"])
+    fixture_run("nested-optional-failure", "forest",
+        [fixture_tag("forest", ["#small?", "oak"]), fixture_tag("small", ["birch", "spruce"])],
+        ["oak", "spruce"])
+    fixture_run("required-cycle", "forest",
+        [fixture_tag("forest", ["#low", "oak"]), fixture_tag("low", ["#forest", "spruce"])],
+        ["oak", "spruce"])
+    fixture_run("optional-cycle", "forest",
+        [fixture_tag("forest", ["#low", "oak"]), fixture_tag("low", ["#forest?", "spruce"])],
+        ["oak", "spruce"])
+    fixture_run("optional-backedge-revisited", "root",
+        [fixture_tag("root", ["#left", "#right"]), fixture_tag("left", ["#right?", "oak"]),
+         fixture_tag("right", ["#left?", "birch"])], ["oak", "birch"])
+    fixture_run("replace-nested", "forest",
+        [fixture_tag("forest", ["#small", "oak"]), fixture_tag("small", ["birch"]),
+         fixture_tag("small", ["spruce"], true), fixture_tag("forest", ["#small", "birch"])],
+        ["oak", "birch", "spruce"])
+}
