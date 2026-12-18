@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.ToIntFunction;
 
 /** Detached and transactional ABI v1 event subscriptions. It does not install or run listeners. */
@@ -59,11 +60,77 @@ public final class CalciteV1EventRegistration {
         return builtInRoutes(Objects.requireNonNull(event).id, loadOrder);
     }
 
+    /**
+     * Builds a detached snapshot from committed subscriptions and the authoritative enabled set.
+     * Rebuild it when either changes. This is an activity hint, not permission to run callbacks.
+     */
+    public static ActiveBuiltIns activeBuiltIns(List<Plan> loadOrder, Set<String> enabledPlugins) {
+        var order = checkedOrder(loadOrder);
+        var enabled = Set.copyOf(enabledPlugins);
+        var activeOrder = new ArrayList<Plan>();
+        var bits = new HookBits();
+        for (var plan : order) {
+            if (!enabled.contains(plan.plugin())) continue;
+            activeOrder.add(plan);
+            for (long event : plan.eventMasks().keySet())
+                if (event < CalciteV1Catalog.EVENTS.size()) bits.add(event);
+        }
+        return new ActiveBuiltIns(bits, List.copyOf(activeOrder));
+    }
+
+    public static final class ActiveBuiltIns {
+        private final HookBits bits;
+        private final List<Plan> activeOrder;
+
+        private ActiveBuiltIns(HookBits bits, List<Plan> activeOrder) {
+            this.bits = bits;
+            this.activeOrder = activeOrder;
+        }
+
+        public boolean contains(long event) { return bits.contains(event); }
+        public boolean isEmpty() { return bits.isEmpty(); }
+
+        /** A miss skips route construction. A hit keeps original priority and plugin load order. */
+        public List<Route> routes(int event) {
+            return contains(event) ? orderedRoutes(event, activeOrder) : List.of();
+        }
+    }
+
+    /** Package-local bit storage mirrors upstream ActiveHooks independently of event definitions. */
+    static final class HookBits {
+        private final long[] words = new long[4]; // 256 built-in ID slots, not plugin-defined IDs.
+
+        boolean add(long event) {
+            if (event < 0 || event >= (long) words.length * Long.SIZE) return false;
+            words[(int) (event >>> 6)] |= 1L << (event & 63);
+            return true;
+        }
+
+        boolean contains(long event) {
+            return event >= 0 && event < (long) words.length * Long.SIZE
+                    && (words[(int) (event >>> 6)] & (1L << (event & 63))) != 0;
+        }
+
+        boolean isEmpty() {
+            for (long word : words)
+                if (word != 0) return false;
+            return true;
+        }
+    }
+
     static List<Route> builtInRoutes(int id, List<Plan> loadOrder) {
+        return orderedRoutes(id, checkedOrder(loadOrder));
+    }
+
+    private static List<Plan> checkedOrder(List<Plan> loadOrder) {
         var order = List.copyOf(loadOrder);
         var unique = new HashSet<String>();
         for (Plan plan : order)
             if (!unique.add(plan.plugin())) throw new IllegalArgumentException("duplicate plugin in load order");
+        return order;
+    }
+
+    private static List<Route> orderedRoutes(int id, List<Plan> order) {
         var result = new ArrayList<Route>();
         for (var priority : CalciteV1JoinQuit.Priority.values()) {
             int bit = 1 << priority.wire;

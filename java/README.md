@@ -38,7 +38,7 @@ status and ping only; it does not enable playable login.
   compiled original Calcite. Local optional assets expand the replay: the
   [registry export](docs/JAVA-REGISTRIES-ORACLE.md) adds 167 cases and the
   [verified official bundle](docs/JAVA-ENVIRONMENT-ORACLE.md) adds 92
-  environment cases, and the [local material graph export](docs/JAVA-SURFACE-MATERIALS.md) adds 246 surface cases. See the [parity matrix](docs/JAVA-PARITY-STATUS.md) for
+  environment cases, and the [local material graph export](docs/JAVA-SURFACE-MATERIALS.md) adds 246 surface cases. The [carver](docs/JAVA-CARVERS.md) and [structure](docs/JAVA-STRUCTURES-SEALED-RESULT.md) exports add 227 and 89 cases respectively when their local dependencies are supplied. See the [parity matrix](docs/JAVA-PARITY-STATUS.md) for
   the current count, Linux exclusions, and upstream divergences. None of these assets are bundled. Both full replay gates remain incomplete.
 - The optional login transcript reaches the first 22 Play packets in a verified
   clean join, with spawn preparation before FinishConfiguration and admission

@@ -162,7 +162,7 @@ public final class SavedWorldStart implements AutoCloseable {
         return new Landing(verified.profile(),target,feet,columns);
     }
 
-    /** Off-owner preparation for bounded default-world or verified bed death respawn. No saved pose is reused. */
+    /** Off-owner preparation for bounded default-world or verified saved-block death respawn. No saved pose is reused. */
     public synchronized WorldRespawn prepareWorldRespawn(Result verified)throws IOException{
         active();Objects.requireNonNull(verified);
         var spawn=level.spawn();var realm=realm(spawn.dimension()).orElseThrow();
@@ -189,11 +189,12 @@ public final class SavedWorldStart implements AutoCloseable {
         Optional<BlockSpawn> configured=saved.flatMap(d->parsedBlockSpawn(d.children().get("respawn")));
         if(configured.isPresent()){
             var block=configured.orElseThrow();
-            if(block.forced())throw new IOException("forced saved spawn is not supported");
             var configuredRealm=realm(block.dimension()).orElse(null);
             if(configuredRealm!=null){
                 var p=block.pos();
                 boolean nether=isPinnedNether(configuredRealm);
+                if(block.forced()&&(!configuredRealm.name().equals(OVERWORLD)||!configuredRealm.type().equals(OVERWORLD)))
+                    throw new IOException("forced saved respawn requires the bounded vanilla Overworld");
                 if(Math.abs((long)p.x())>=WORLD_EDGE-4||Math.abs((long)p.z())>=WORLD_EDGE-4||
                         p.y()<configuredRealm.bounds().minY()+(nether?3:2)||p.y()>=configuredRealm.bounds().maxY()-4)
                     throw new IOException("recorded respawn block is outside the supported terrain bounds");
@@ -203,24 +204,38 @@ public final class SavedWorldStart implements AutoCloseable {
                     throw new IOException("saved anchor requires an unused Nether realm for this world lease");
                 var cohort=load(configuredRealm,p.x(),p.z(),0,true);
                 var here=cohort.columns().get(p.chunk()).terrain();
-                int requiredBiome=nether?VanillaWorldRegistries.v26_4_1().biomes().decode(new StringTag("minecraft:nether_wastes")):
-                        ChunkProperties.vanilla26_4_1().plainsBiome();
-                if(requiredBiome<0||here.biome(p.x()&15,p.y(),p.z()&15)!=requiredBiome)
-                    throw new IOException("saved respawn requires the verified plain Overworld or Nether Wastes biome");
-                double half=border.oldSize()/2;
-                var bounds=new SavedBedDismount.Border(Math.max(-WORLD_EDGE,border.x()-half),Math.max(-WORLD_EDGE,border.z()-half),
-                        Math.min(WORLD_EDGE,border.x()+half),Math.min(WORLD_EDGE,border.z()+half));
-                SavedBedDismount.States states=(bx,by,bz)->cohort.columns().get(new ChunkPos(bx>>4,bz>>4)).terrain().block(bx&15,by,bz&15);
-                var shapes=MovementShapeCatalog.builtin();
-                if(nether){
-                    var anchor=SavedAnchorDismount.select(states,shapes,bounds,p);
-                    if(anchor.isPresent())return prepareAnchorCharge(verified,configuredRealm,cohort,p,anchor.orElseThrow());
+                if(block.forced()){
+                    // Native findRespawnAndUseSpawnBlock puts the body one tenth above the saved block,
+                    // not at a terrain-search height or the floor derived from a dismount collision shape.
+                    if(distanceToBorder(p.x()+.5,p.z()+.5)<=.31)
+                        throw new IOException("forced saved respawn is outside the supported border");
+                    boolean targetOpen=forcedOrdinaryOpen(here.block(p.x()&15,p.y(),p.z()&15));
+                    boolean aboveOpen=forcedOrdinaryOpen(here.block(p.x()&15,p.y()+1,p.z()&15));
+                    if(targetOpen&&aboveOpen){
+                        return new WorldRespawn(new Landing(verified.profile(),configuredRealm,
+                                new Vec3(p.x()+.5,p.y()+.1,p.z()+.5),cohort.columns(),cohort.packetDigest()),
+                                new AuthoritativeMovement.Angles(block.yaw(),block.pitch()),false);
+                    }
                 }else{
-                    var stand=SavedBedDismount.select(states,shapes,bounds,p,block.yaw());
-                    if(stand.isPresent()){
-                        var found=stand.orElseThrow();
-                        return new WorldRespawn(new Landing(verified.profile(),configuredRealm,found.point(),cohort.columns(),cohort.packetDigest()),
-                                new AuthoritativeMovement.Angles(found.yaw(),0F),false);
+                    int requiredBiome=nether?VanillaWorldRegistries.v26_4_1().biomes().decode(new StringTag("minecraft:nether_wastes")):
+                            ChunkProperties.vanilla26_4_1().plainsBiome();
+                    if(requiredBiome<0||here.biome(p.x()&15,p.y(),p.z()&15)!=requiredBiome)
+                        throw new IOException("saved respawn requires the verified plain Overworld or Nether Wastes biome");
+                    double half=border.oldSize()/2;
+                    var bounds=new SavedBedDismount.Border(Math.max(-WORLD_EDGE,border.x()-half),Math.max(-WORLD_EDGE,border.z()-half),
+                            Math.min(WORLD_EDGE,border.x()+half),Math.min(WORLD_EDGE,border.z()+half));
+                    SavedBedDismount.States states=(bx,by,bz)->cohort.columns().get(new ChunkPos(bx>>4,bz>>4)).terrain().block(bx&15,by,bz&15);
+                    var shapes=MovementShapeCatalog.builtin();
+                    if(nether){
+                        var anchor=SavedAnchorDismount.select(states,shapes,bounds,p);
+                        if(anchor.isPresent())return prepareAnchorCharge(verified,configuredRealm,cohort,p,anchor.orElseThrow());
+                    }else{
+                        var stand=SavedBedDismount.select(states,shapes,bounds,p,block.yaw());
+                        if(stand.isPresent()){
+                            var found=stand.orElseThrow();
+                            return new WorldRespawn(new Landing(verified.profile(),configuredRealm,found.point(),cohort.columns(),cohort.packetDigest()),
+                                    new AuthoritativeMovement.Angles(found.yaw(),0F),false);
+                        }
                     }
                 }
                 missing=true;
@@ -290,7 +305,19 @@ public final class SavedWorldStart implements AutoCloseable {
         }
     }
 
-    private record BlockSpawn(String dimension,BlockPos pos,float yaw,boolean forced){}
+    private static boolean forcedOrdinaryOpen(int id)throws IOException {
+        // Pinned native isSolid/isLiquid of these states. Excluded states do not get guessed,
+        // notably attached blocks, unknown collisions, the original sign/plate/banner exceptions,
+        // beds, and respawn anchors, which use their own original precedence/rules.
+        String name=VanillaWorldRegistries.v26_4_1().blockAt(id).name();
+        return switch(name){
+            case "minecraft:air","minecraft:cave_air","minecraft:void_air" -> true;
+            case "minecraft:stone" -> false;
+            default -> throw new IOException("unsupported forced saved respawn state: "+name);
+        };
+    }
+
+    private record BlockSpawn(String dimension,BlockPos pos,float yaw,float pitch,boolean forced){}
     private static Optional<BlockSpawn> parsedBlockSpawn(Tag raw){
         try{
             var tag=compound(raw).children();
@@ -299,7 +326,7 @@ public final class SavedWorldStart implements AutoCloseable {
             float yaw=(float)finite(tag.get("yaw"),Double.NaN),pitch=(float)finite(tag.get("pitch"),Double.NaN);
             if(!(yaw>=-180&&yaw<=180&&pitch>=-90&&pitch<=90))return Optional.empty();
             int[] xyz=pos.value();
-            return Optional.of(new BlockSpawn(id,new BlockPos(xyz[0],xyz[1],xyz[2]),yaw,flag(tag.get("forced"),false)));
+            return Optional.of(new BlockSpawn(id,new BlockPos(xyz[0],xyz[1],xyz[2]),yaw,pitch,flag(tag.get("forced"),false)));
         }catch(IOException invalid){return Optional.empty();}
     }
 

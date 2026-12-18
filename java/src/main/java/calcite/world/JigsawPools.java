@@ -21,18 +21,21 @@ import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.zip.GZIPInputStream;
 import java.util.zip.ZipInputStream;
 
-/** Read-only pool and connector projection for authenticated 26.4.1 abandoned camps. */
+/** Read-only pool and connector projection for authenticated stock 26.4.1 jigsaw starts. */
 public final class JigsawPools {
-    private static final int BUNDLE_BYTES=64_187_408, INNER_LIMIT=32<<20, ENTRY_LIMIT=1<<20;
+    private static final int BUNDLE_BYTES=64_187_408, INNER_LIMIT=32<<20, ENTRY_LIMIT=1<<20, TEMPLATE_LIMIT=2<<20;
     private static final String BUNDLE_SHA="ca9ff6a1b27e603d4abb3660eb00884019675471f8cfe99a4f4659d2c79ffa96";
     private static final String INNER_SHA="806f583879ef42ce53b9f2bc27d4af5334168e1d1a6ce39112cfa5c9421aca5f";
     private static final String SERVER="META-INF/versions/26.4.1/server-26.4.1.jar";
     private static final String POOLS="data/minecraft/worldgen/template_pool/";
     private static final String TEMPLATES="data/minecraft/structure/";
     static final String EMPTY="minecraft:empty";
+    private static final Set<String> STOCK=Set.of("abandoned_camp","village","trial_chambers",
+            "trail_ruins","pillager_outpost","ancient_city","bastion");
 
     record Point(int x,int y,int z) {
         Point plus(Point other) { return new Point(x+other.x,y+other.y,z+other.z); }
@@ -129,6 +132,14 @@ public final class JigsawPools {
 
     /** Accepts only the authenticated official bundle; no extraction to arbitrary filesystem paths. */
     public static JigsawPools openAbandonedCamps(Path localBundle) throws IOException {
+        return open(localBundle,Set.of("abandoned_camp"));
+    }
+
+    public static JigsawPools openStock(Path localBundle) throws IOException {
+        return open(localBundle,STOCK);
+    }
+
+    private static JigsawPools open(Path localBundle,Set<String> families) throws IOException {
         byte[] outer;
         try (var input=Files.newInputStream(localBundle)) { outer=input.readNBytes(BUNDLE_BYTES+1); }
         if (outer.length!=BUNDLE_BYTES || !BUNDLE_SHA.equals(sha(outer)))
@@ -147,34 +158,35 @@ public final class JigsawPools {
                 String path=entry.getName();
                 if (path.startsWith(POOLS) && path.endsWith(".json")) {
                     String name=path.substring(POOLS.length(),path.length()-5);
-                    if (!name.startsWith("abandoned_camp/") && !name.equals("empty")) continue;
+                    if (!belongs(name,families) && !name.equals("empty")) continue;
                     String id="minecraft:"+name;
                     byte[] payload=bounded(zip,ENTRY_LIMIT);
                     if (pools.putIfAbsent(id,pool(id,JsonReader.parseFrame(new String(payload,StandardCharsets.UTF_8))))!=null)
                         throw new IOException("duplicate jigsaw pool");
-                } else if (path.startsWith(TEMPLATES+"abandoned_camp/") && path.endsWith(".nbt")) {
-                    String id="minecraft:"+path.substring(TEMPLATES.length(),path.length()-4);
+                } else if (path.startsWith(TEMPLATES) && path.endsWith(".nbt")) {
+                    String name=path.substring(TEMPLATES.length(),path.length()-4);
+                    if (!belongs(name,families)) continue;
+                    String id="minecraft:"+name;
                     byte[] payload=bounded(zip,ENTRY_LIMIT);
                     if (templates.putIfAbsent(id,readTemplate(payload))!=null) throw new IOException("duplicate jigsaw template");
                 }
             }
         } catch (IllegalArgumentException malformed) { throw new IOException("unsupported pinned pool or template content",malformed); }
-        if (pools.size()!=58 || templates.size()!=297 || !pools.containsKey(EMPTY))
-            throw new IOException("incomplete authenticated abandoned camp jigsaw asset projection");
+        int poolCount=families.equals(STOCK)?245:58, templatesCount=families.equals(STOCK)?1291:297;
+        if (pools.size()!=poolCount || templates.size()!=templatesCount || !pools.containsKey(EMPTY))
+            throw new IOException("incomplete authenticated jigsaw asset projection: "+pools.size()+" pools, "+templates.size()+" templates");
         var catalog=new JigsawPools(pools,templates);
-        for (Pool pool:pools.values()) {
-            catalog.pool(pool.fallback);
-            for (Element e:pool.weighted) catalog.verify(e);
-        }
-        for (Template template:templates.values()) for (var palette:template.palettes)
-            for (Connector connector:palette) catalog.pool(connector.pool);
+        for (Pool pool:pools.values()) catalog.pool(pool.fallback);
         return catalog;
     }
 
-    private void verify(Element element) {
-        if (element.kind==Kind.SINGLE || element.kind==Kind.LEGACY) template(element.location);
-        if (element.kind==Kind.LIST) for (Element child:element.children) verify(child);
+    private static boolean belongs(String name,Set<String> families) {
+        int slash=name.indexOf('/');
+        return slash>0 && families.contains(name.substring(0,slash));
     }
+    boolean has(String key) { return pools.containsKey(key); }
+    Pool optionalPool(String key) { return pools.get(key); }
+
     Pool pool(String key) {
         Pool pool=pools.get(key);
         if (pool==null) throw new IllegalArgumentException("unavailable verified jigsaw pool: "+key);
@@ -182,7 +194,11 @@ public final class JigsawPools {
     }
     private Template template(String key) {
         Template resolved=templates.get(key);
-        if (resolved==null) throw new IllegalArgumentException("unavailable verified jigsaw template: "+key);
+        if (resolved==null) {
+            // The original manager returns an empty template for a missing authenticated asset,
+            // including valid stock pool references not actually present in the official pack.
+            return new Template(new Point(0,0,0),List.of());
+        }
         return resolved;
     }
 
@@ -283,8 +299,8 @@ public final class JigsawPools {
 
     private static Template readTemplate(byte[] raw) throws IOException {
         byte[] payload;
-        try (var gzip=new GZIPInputStream(new ByteArrayInputStream(raw))) { payload=bounded(gzip,ENTRY_LIMIT); }
-        var template=compound(NbtCodec.readNamed(payload,new Limits(32,32768,ENTRY_LIMIT,8192)).tag());
+        try (var gzip=new GZIPInputStream(new ByteArrayInputStream(raw))) { payload=bounded(gzip,TEMPLATE_LIMIT); }
+        var template=compound(NbtCodec.readNamed(payload,new Limits(32,262144,TEMPLATE_LIMIT,32768)).tag());
         Point size=point(template.get("size"));
         if (size.x<1 || size.y<1 || size.z<1 || Math.max(size.x,Math.max(size.y,size.z))>128)
             throw new IOException("invalid jigsaw template dimensions");

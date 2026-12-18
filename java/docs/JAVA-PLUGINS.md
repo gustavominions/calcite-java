@@ -250,6 +250,11 @@ Use a separate process or a metered runtime before accepting untrusted plugins.
   negotiation and an absent unload export with pinned Wasmtime. No loading
   path, instruction, import or capability was added to the profile.
   See [pinned negotiation fixture](../optional/chicory/fixtures/reference/WASM-ABI-NEGOTIATION.md).
+- A detached built-in hook snapshot uses the original four-word activity
+  index for committed subscriptions of enabled plugins. Disabled-only or
+  custom subscriptions do not keep a built-in hook active. A miss skips
+  detached route construction; the existing priority and load order are
+  preserved on a hit. See [original hooks fixture](../optional/chicory/fixtures/reference/ACTIVE-BUILTIN-HOOKS.md).
 - `calcite.plugin.PluginHostTest` builds and loads real fixture JARs with a full
   JDK. `LegacyBundleTest` exercises metadata validation and path rejection
   without extraction. `CalciteV1CoreTest` checks wire golden vectors and

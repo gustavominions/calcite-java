@@ -298,6 +298,8 @@ def main():
     parser.add_argument("--vanilla-bundle", type=Path, help="Explicit checksum-verified 26.4.1 bundle for environment assets")
     parser.add_argument("--surface-assets", type=Path, help="Explicit checksum-verified generated 26.4.1 material export")
     parser.add_argument("--carver-assets", type=Path, help="Explicit verified generated carver export; requires --surface-assets")
+    parser.add_argument("--structure-assets", type=Path,
+                        help="Explicit verified structure export; requires --surface-assets and --vanilla-bundle")
     parser.add_argument("--native-adapter", type=Path, help="Local pinned Calx release adapter; never launches a game JAR")
     parser.add_argument("--native-receipt", type=Path, help="Validate the source/compiler/binary build receipt")
     parser.add_argument("--native-probe", action="append", help="Native subset (default: selected, Java-advertised probes)")
@@ -308,6 +310,8 @@ def main():
     a = parser.parse_args()
     try:
         require(not a.carver_assets or a.surface_assets, "carver assets require a local surface export")
+        require(not a.structure_assets or (a.surface_assets and a.vanilla_bundle),
+                "structure assets require both a local surface export and the verified official bundle")
         upstream = a.upstream.resolve()
         manifest, expected, quarantined, manifest_hash = load_reference(upstream)
         denominator = manifest["recorded_cases"]
@@ -334,6 +338,8 @@ def main():
                 java_command.extend(("--surface-assets", str(a.surface_assets.resolve())))
             if a.carver_assets is not None:
                 java_command.extend(("--carver-assets", str(a.carver_assets.resolve())))
+            if a.structure_assets is not None:
+                java_command.extend(("--structure-assets", str(a.structure_assets.resolve())))
             jp, j_hello = stack.enter_context(adapter(java_command, upstream, "calcite-java"))
             native, n_hello = stack.enter_context(adapter([str(native_binary)], upstream, "calcite")) if native_binary else (None, None)
             progress = SweepProgress(expected, selected, sys.stderr) if a.progress else None
@@ -362,6 +368,7 @@ def main():
             "explicit_local_vanilla_bundle": a.vanilla_bundle is not None,
             "explicit_local_surface_assets": a.surface_assets is not None,
             "explicit_local_carver_assets": a.carver_assets is not None,
+            "explicit_local_structure_assets": a.structure_assets is not None,
             "axes": {"vanilla_goldens": gv, "original_calcite": nv},
             "axis_semantics": {"vanilla_goldens": "ordered blobs unless pinned Vanilla case declares registry-content normalization",
                                "original_calcite": "exact ordered blob bytes; never normalized"},

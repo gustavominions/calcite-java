@@ -1,0 +1,53 @@
+// Pure activity bits, not an installed listener or a running server.
+module builtin_hooks_reference
+import plugin.abi_v1.{EVENT_BLOCK_BREAK, EVENT_COUNT, EVENT_PLAYER_JOIN, EVENT_PLAYER_QUIT, EVENT_TICK_START, PLUGIN_EVENT_BASE}
+import plugin.hooks.{ActiveHooks}
+
+fn yes(value: bool) -> u32 {
+    return if value { 1 } else { 0 }
+}
+
+// The pure rebuild projection follows loader.calx rebuild_hooks, using inert authoritative facts.
+fn active(events: List<List<bool>>) -> ActiveHooks {
+    var hooks = ActiveHooks()
+    for event in 0..events.len() {
+        for enabled in events[event] {
+            if enabled {
+                _ = hooks.add(u32.wrap(event))
+                break
+            }
+        }
+    }
+    return hooks
+}
+
+pub fn main() {
+    var hooks = ActiveHooks()
+    println("empty={yes(hooks.is_empty())} width={ActiveHooks.width()}")
+    for event in [0u32, 1, 63, 64, 65, 127, 128, 129, 191, 192, 254, 255, 255, 256, 65536, u32.MAX] {
+        let added = hooks.add(event)
+        let present = hooks.has(event)
+        println("bit {event} add={yes(added)} has={yes(present)}")
+    }
+    for event in [2u32, 62, 66, 126, 130, 190, 193, 253] {
+        println("not set {event} has={yes(hooks.has(event))}")
+    }
+    println("after empty={yes(hooks.is_empty())}")
+
+    var events: List<List<bool>> = []
+    for _ in 0u32..EVENT_COUNT { events.push([]) }
+    events[usize(EVENT_PLAYER_JOIN)] = [false, true, true]
+    events[usize(EVENT_PLAYER_QUIT)] = [false]
+    events[usize(EVENT_BLOCK_BREAK)] = [true, false]
+    events[usize(EVENT_TICK_START)] = [true]
+    let initial = active(events)
+    for event in [EVENT_PLAYER_JOIN, EVENT_PLAYER_QUIT, EVENT_BLOCK_BREAK, EVENT_TICK_START, EVENT_COUNT, PLUGIN_EVENT_BASE] {
+        println("initial {event} active={yes(initial.has(event))}")
+    }
+    events[usize(EVENT_PLAYER_JOIN)] = [false, false, false]
+    events[usize(EVENT_TICK_START)] = [false]
+    let disabled = active(events)
+    for event in [EVENT_PLAYER_JOIN, EVENT_PLAYER_QUIT, EVENT_BLOCK_BREAK, EVENT_TICK_START] {
+        println("disabled {event} active={yes(disabled.has(event))}")
+    }
+}

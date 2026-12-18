@@ -27,6 +27,9 @@ import calcite.world.SpawnOracle;
 import calcite.world.TerrainOracle;
 import calcite.world.SurfaceOracle;
 import calcite.world.SurfaceAssets;
+import calcite.world.StructureAssets;
+import calcite.world.StructurePlacementOracle;
+import calcite.world.JigsawPools;
 
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
@@ -51,6 +54,7 @@ public final class Main {
             Map.entry("ping", 1), Map.entry("math", 2), Map.entry("strictmath", 2), Map.entry("mth", 2),
             Map.entry("rng", 1), Map.entry("ticks", 1), Map.entry("tickets", 1), Map.entry("palette", 1),
             Map.entry("collections", 1), Map.entry("allow_list", 1), Map.entry("levels", 1), Map.entry("distance", 1), Map.entry("block_state", 1), Map.entry("noise", 1), Map.entry("chunk", 1), Map.entry("chunk_nbt", 1), Map.entry("terrain", 1), Map.entry("biomes", 1), Map.entry("nbt", 1), Map.entry("light", 1), Map.entry("level_data", 1), Map.entry("spawn", 1), Map.entry("stats", 1), Map.entry("region", 1), Map.entry("entities_poi", 1));
+    private record Structures(StructureAssets definitions,JigsawPools pools) {}
     private Main() {}
 
     public static void main(String[] args) throws IOException {
@@ -61,6 +65,7 @@ public final class Main {
         Path vanillaBundle = null;
         Path surfacePath = null;
         Path carverPath = null;
+        Path structurePath = null;
         for (int i = 0; i < args.length; i++) {
             if (args[i].equals("--intrinsics") && !intrinsic) intrinsic = true;
             else if (args[i].equals("--items-stock-slice") && !stockItems) stockItems = true;
@@ -73,16 +78,22 @@ public final class Main {
                 surfacePath = Path.of(args[++i]);
             else if (args[i].equals("--carver-assets") && carverPath == null && i + 1 < args.length)
                 carverPath = Path.of(args[++i]);
-            else throw new IllegalArgumentException("usage: java calcite.oracle.Main [--intrinsics] [--items-stock-slice] [--registry-snapshot PATH] [--vanilla-bundle PATH] [--surface-assets PATH] [--carver-assets PATH] [--experimental-command-parse]");
+            else if (args[i].equals("--structure-assets") && structurePath == null && i + 1 < args.length)
+                structurePath = Path.of(args[++i]);
+            else throw new IllegalArgumentException("usage: java calcite.oracle.Main [--intrinsics] [--items-stock-slice] [--registry-snapshot PATH] [--vanilla-bundle PATH] [--surface-assets PATH] [--carver-assets PATH] [--structure-assets PATH] [--experimental-command-parse]");
         }
+        if (structurePath != null && (surfacePath == null || vanillaBundle == null))
+            throw new IllegalArgumentException("--structure-assets requires both --surface-assets and --vanilla-bundle");
         RegistrySnapshotOracle registry = registryPath == null ? null : RegistrySnapshotOracle.open(registryPath);
         EnvironmentOracle environment = vanillaBundle == null ? null : EnvironmentOracle.open(vanillaBundle);
         if (carverPath != null && surfacePath == null)
             throw new IllegalArgumentException("--carver-assets requires --surface-assets");
         SurfaceAssets surface = surfacePath == null ? null : SurfaceAssets.open(surfacePath);
         CarverAssets carvers = carverPath == null ? null : CarverAssets.open(carverPath);
+        Structures structures = structurePath == null ? null
+                : new Structures(StructureAssets.open(structurePath),JigsawPools.openStock(vanillaBundle));
         run(new DataInputStream(new BufferedInputStream(System.in)),
-                new DataOutputStream(new BufferedOutputStream(System.out)), intrinsic, registry, environment, stockItems, commandParse, surface, carvers);
+                new DataOutputStream(new BufferedOutputStream(System.out)), intrinsic, registry, environment, stockItems, commandParse, surface, carvers, structures);
     }
 
     static void run(DataInputStream in, DataOutputStream out, boolean intrinsic) throws IOException {
@@ -90,11 +101,11 @@ public final class Main {
     }
 
     static void run(DataInputStream in, DataOutputStream out, boolean intrinsic, RegistrySnapshotOracle registry, EnvironmentOracle environment) throws IOException {
-        run(in, out, intrinsic, registry, environment, false, false, null, null);
+        run(in, out, intrinsic, registry, environment, false, false, null, null, null);
     }
 
     private static void run(DataInputStream in, DataOutputStream out, boolean intrinsic, RegistrySnapshotOracle registry,
-                            EnvironmentOracle environment, boolean stockItems, boolean commandParse, SurfaceAssets surface, CarverAssets carvers) throws IOException {
+                            EnvironmentOracle environment, boolean stockItems, boolean commandParse, SurfaceAssets surface, CarverAssets carvers, Structures structures) throws IOException {
         var configured = new LinkedHashMap<>(PROBES);
         if (stockItems) configured.put("items", 1);
         if (commandParse) configured.put("command_parse", 1);
@@ -102,6 +113,7 @@ public final class Main {
         if (environment != null) configured.put("environment",1);
         if (surface != null) configured.put("surface",1);
         if (carvers != null) configured.put("carvers",1);
+        if (structures != null) configured.put("structures",2);
         boolean introduced = false;
         for (;;) {
             var f = read(in);
@@ -119,7 +131,7 @@ public final class Main {
                 }
                 case "run" -> {
                     if (!introduced) throw new IOException("hello must precede run");
-                    var result = handle(f, intrinsic, registry, environment, stockItems, commandParse, surface, carvers);
+                    var result = handle(f, intrinsic, registry, environment, stockItems, commandParse, surface, carvers, structures);
                     emit(out, result.header, result.blobs);
                 }
                 case "bye" -> {
@@ -132,7 +144,7 @@ public final class Main {
         }
     }
 
-    private static Frame handle(Frame f, boolean intrinsic, RegistrySnapshotOracle registry, EnvironmentOracle environment, boolean stockItems, boolean commandParse, SurfaceAssets surface, CarverAssets carvers) throws IOException {
+    private static Frame handle(Frame f, boolean intrinsic, RegistrySnapshotOracle registry, EnvironmentOracle environment, boolean stockItems, boolean commandParse, SurfaceAssets surface, CarverAssets carvers, Structures structures) throws IOException {
         var h = new LinkedHashMap<String,Object>();
         h.put("type", "result");
         h.put("id", f.header.get("id"));
@@ -245,6 +257,23 @@ public final class Main {
                     var result = CarversOracle.run(input, f.blobs, surface, carvers);
                     h.put("output", result.output());
                     yield new Frame(h, result.blobs());
+                }
+                case "structures" -> {
+                    if (structures == null) {
+                        h.put("status", "unimplemented");
+                        h.put("message", "structures requires verified local structure and surface exports and the official 26.4.1 bundle");
+                        yield new Frame(h, List.of());
+                    }
+                    try {
+                        var result = StructurePlacementOracle.run(input, f.blobs, structures.definitions,
+                                surface,structures.pools);
+                        h.put("output", result.output());
+                        yield new Frame(h, result.blobs());
+                    } catch(UnsupportedOperationException unsupported) {
+                        h.put("status","unimplemented");
+                        h.put("message",unsupported.getMessage());
+                        yield new Frame(h,List.of());
+                    }
                 }
                 case "terrain" -> {
                     var result = TerrainOracle.run(input, f.blobs);

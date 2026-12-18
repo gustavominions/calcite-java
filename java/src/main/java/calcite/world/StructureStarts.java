@@ -149,13 +149,14 @@ final class StructureStarts {
             case "minecraft:stronghold" -> StrongholdStarts.generate(cx,cz,seed,rng,this,allowed);
             case "minecraft:end_city" -> EndCityStarts.generate(x,z,rng,this,allowed);
             case "minecraft:woodland_mansion" -> MansionStarts.generate(x,z,rng,this,allowed);
-            case "minecraft:jigsaw" -> jigsawPools!=null && choice.name().startsWith("minecraft:abandoned_camp_")
+            case "minecraft:jigsaw" -> jigsawPools!=null && definition.get("start_pool") instanceof String root
+                    && jigsawPools.has(ClimateRouter.qualified(root))
                     ? JigsawPlacement.generate(jigsawPools,new JigsawPlacement.Context() {
                         public int bottom() { return level.minY(); }
                         public int top() { return level.topExclusive()-1; }
                         public int surfaceHeight(int a,int b) { return first(a,b,false)+1; }
                         public boolean validBiome(int a,int y,int b) { return valid(a,y,b,allowed); }
-                    },JigsawPlacement.Config.camp(definition),x,z,rng) : null;
+                    },JigsawPlacement.Config.read(definition),x,z,seed,gen,rng) : null;
             default -> null;
         };
         if(templates!=null) return templates.isEmpty()?null:new Start(choice.name(),cx,cz,templates);

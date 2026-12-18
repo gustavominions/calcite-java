@@ -1,0 +1,155 @@
+package calcite.wire;
+
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import java.util.HexFormat;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.OptionalInt;
+import static calcite.wire.PlayRecipeBookPackets.*;
+import static calcite.wire.PlayRecipeBookPackets.Category.*;
+import static calcite.wire.PlayRecipeBookPackets.Tab.*;
+
+public final class PlayRecipeBookPacketsTest {
+    private static final HexFormat HEX=HexFormat.of();
+    private static final String STICKS="test:sticks", SHAPED="test:shaped", SMELT="test:smelt",
+            SPECIAL="test:special", TRANSMUTE="test:transmute", CUT="test:cut", UNKNOWN="test:no_such_recipe";
+    private static final int OAK=75, STICK=1083, TABLE=417, TORCH=407,
+            DIAMOND=1035, PAPER=1169, IRON_ORE=107, IRON=1041, FURNACE_ITEM=419,
+            STONE=1, SLAB=367, STONECUTTER_ITEM=1539;
+
+    public static void main(String[] args) throws Exception {
+        var nativeRows=new LinkedHashMap<String,byte[]>();
+        try (var input=PlayRecipeBookPacketsTest.class.getResourceAsStream("/calcite/wire/recipe-book-wire-779.txt");
+             var lines=new BufferedReader(new InputStreamReader(input,StandardCharsets.UTF_8))) {
+            for (String line; (line=lines.readLine())!=null;) {
+                var parts=line.split(" ");
+                check(nativeRows.put(parts[0]+":"+parts[1],HEX.parseHex(parts[2]))==null,"duplicate native row");
+            }
+        }
+        var catalog=catalog();
+        var book=new PlayerRecipeBook(catalog);
+        initial(nativeRows,"empty",book);
+        change(nativeRows,book,"crafting",CRAFTING,true,false);
+        change(nativeRows,book,"furnace",FURNACE,true,true);
+        change(nativeRows,book,"blast",BLAST_FURNACE,false,true);
+        change(nativeRows,book,"smoker",SMOKER,false,false);
+        var unlocked=book.grant(List.of(TRANSMUTE,STICKS,SPECIAL,SMELT,STICKS,UNKNOWN)).orElseThrow();
+        check(unlocked.entries().stream().map(Entry::displayId).toList().equals(List.of(3,4,0,2))
+                && !unlocked.entries().get(2).notification() && !book.knows(SPECIAL), "native grant flags and order");
+        add(nativeRows,"grant",unlocked);
+        initial(nativeRows,"before_seen",book);
+        seen(nativeRows,book,"one_of_two",4);
+        seen(nativeRows,book,"negative_display",-1);
+        seen(nativeRows,book,"unknown_display",5000);
+        check(!book.highlighted(TRANSMUTE) && book.knows(TRANSMUTE) && !book.knows(UNKNOWN),"seen updates all siblings only");
+        initial(nativeRows,"after_seen",book);
+        var removed=book.remove(List.of(STICKS,STICKS,TRANSMUTE,SPECIAL,UNKNOWN)).orElseThrow();
+        var drop=nativeRows.remove("r:drop");
+        check(readRemove(drop).equals(removed) && removed.displays().equals(List.of(0,3,4)) && Arrays.equals(drop,writeRemove(removed)),
+                "native removal order for all sibling displays");
+        check(!book.knows(TRANSMUTE) && !book.highlighted(TRANSMUTE),"remove clears known and highlight");
+        initial(nativeRows,"reduced",book);
+        add(nativeRows,"relearn",book.grant(List.of(SHAPED,CUT,TRANSMUTE)).orElseThrow());
+        initial(nativeRows,"final",book);
+        check(book.remove(List.of(SPECIAL,UNKNOWN)).isEmpty() && book.grant(List.of(SHAPED,TRANSMUTE)).isEmpty(),"no redundant packet");
+        check(nativeRows.isEmpty(),"complete native recipe book capture");
+
+        var seeded=PlayerRecipeBook.fromDecoded(catalog,List.of(SHAPED,SMELT,SHAPED,UNKNOWN),List.of(SHAPED),book.settings());
+        check(seeded.snapshot().entries().stream().map(Entry::highlighted).toList().equals(List.of(true,false)),
+                "predecoded known order and separate highlight state");
+        negative(unlocked);
+        System.out.println("Recipe book: 20 exact original bodies, multi-display highlights, removal/relearn, typed stock displays.");
+    }
+
+    private static PlayerRecipeBook.Catalog catalog() throws Exception {
+        var sticks=entry(0,new Shapeless(List.of(slot(OAK)),new Stack(STICK,4),new Item(TABLE)),
+                0,CRAFTING_MISC,holder(OAK));
+        var shaped=entry(1,new Shaped(3,1,List.of(slot(STICK),SimpleSlot.EMPTY,slot(STICK)),new Stack(TORCH,2),new Item(TABLE)),
+                0,CRAFTING_REDSTONE,holder(STICK),holder(STICK));
+        var smelt=entry(2,new Furnace(slot(IRON_ORE),SimpleSlot.ANY_FUEL,new Stack(IRON,1),new Item(FURNACE_ITEM),250,0.75f),
+                1,FURNACE_MISC,holder(IRON_ORE));
+        var first=entry(3,new Shapeless(List.of(slot(DIAMOND),slot(STICK)),new Stack(PAPER,2),new Item(TABLE)),
+                0,CRAFTING_MISC,holder(DIAMOND),holder(STICK),holder(STICK));
+        var second=entry(4,new Shapeless(List.of(slot(DIAMOND),slot(STICK),slot(STICK)),new Stack(PAPER,3),new Item(TABLE)),
+                0,CRAFTING_MISC,holder(DIAMOND),holder(STICK),holder(STICK));
+        var cut=entry(5,new Stonecutter(slot(STONE),new Stack(SLAB,2),new Item(STONECUTTER_ITEM)),-1,STONECUTTER,holder(STONE));
+        return new PlayerRecipeBook.Catalog(List.of(new PlayerRecipeBook.Recipe(STICKS,false,false,List.of(sticks)),
+                new PlayerRecipeBook.Recipe(SHAPED,false,true,List.of(shaped)),
+                new PlayerRecipeBook.Recipe(SMELT,false,true,List.of(smelt)),
+                new PlayerRecipeBook.Recipe(SPECIAL,true,false,List.of()),
+                new PlayerRecipeBook.Recipe(TRANSMUTE,false,true,List.of(first,second)),
+                new PlayerRecipeBook.Recipe(CUT,false,true,List.of(cut))));
+    }
+
+    private static Item unused() { return new Item(0); }
+    private static Items holder(int item) { return new Items(List.of(item)); }
+    private static Slot slot(int item) { return new IngredientSlot(holder(item)); }
+
+    private static Entry entry(int id,Display display,int group,Category type,Ingredient... contents) {
+        return new Entry(id,display,group<0?OptionalInt.empty():OptionalInt.of(group),type,
+                Optional.of(List.of(contents)),false,false);
+    }
+
+    private static void initial(Map<String,byte[]> fixtures,String label,PlayerRecipeBook book) throws Exception {
+        var bytes=book.initialPackets();
+        byte[] settings=fixtures.remove("s:"+label);
+        check(readWholeSettings(settings).equals(book.settings()) && Arrays.equals(settings,bytes.get(0)),
+                "exact native complete tab settings "+label);
+        add(fixtures,label,book.snapshot());
+        check(readAdd(bytes.get(1)).equals(book.snapshot()),"initial packet order and replacing book");
+    }
+
+    private static PlayRecipePackets.BookSettings readWholeSettings(byte[] data) throws ProtocolException {
+        return PlayRecipePackets.readBookSettings(data);
+    }
+
+    private static void change(Map<String,byte[]> fixtures,PlayerRecipeBook book,String label,Tab tab,boolean open,boolean filters) throws Exception {
+        var data=fixtures.remove("c:"+label);
+        var expected=new ChangeSettings(tab,new PlayRecipePackets.BookTab(open,filters));
+        check(readChange(data).equals(expected) && Arrays.equals(data,writeChange(expected)),"exact native tab edit");
+        book.accept(expected);
+    }
+
+    private static void seen(Map<String,byte[]> fixtures,PlayerRecipeBook book,String label,int id) throws Exception {
+        var data=fixtures.remove("v:"+label);
+        var seen=new Seen(id);
+        check(readSeen(data).equals(seen) && Arrays.equals(data,writeSeen(seen)),"exact native seen "+label);
+        book.accept(seen);
+    }
+
+    private static void add(Map<String,byte[]> fixtures,String label,Add expected) throws Exception {
+        var data=fixtures.remove("a:"+label);
+        check(readAdd(data).equals(expected) && Arrays.equals(data,writeAdd(expected)),"exact native recipe add "+label);
+    }
+
+    private static void negative(Add valid) throws Exception {
+        var bytes=writeAdd(valid);
+        for (int i=0; i<bytes.length; i++) {
+            var truncated=Arrays.copyOf(bytes,i);
+            reject(() -> readAdd(truncated),"trailing truncation");
+        }
+        var smithing=bytes.clone();
+        smithing[3]=4;
+        reject(() -> readAdd(smithing),"unsupported smithing");
+        reject(() -> readAdd(Arrays.copyOf(bytes,bytes.length+1)),"trailing add bytes");
+        reject(() -> readChange(HEX.parseHex("2f040000")),"unknown tab");
+        reject(() -> readSeen(HEX.parseHex("300001")),"seen trailing data");
+        reject(() -> writeAdd(new Add(List.of(valid.entries().getFirst(),valid.entries().getFirst()),false)),"duplicate display");
+        Slot nested=SimpleSlot.EMPTY;
+        for(int i=0;i<10;i++) nested=new Composite(List.of(nested));
+        var bad=entry(0,new Shapeless(List.of(nested),unused(),unused()),0,CRAFTING_MISC);
+        reject(() -> writeAdd(new Add(List.of(bad),false)),"nested display too deep");
+    }
+
+    @FunctionalInterface private interface Checked { void run() throws Exception; }
+    private static void reject(Checked action,String label) throws Exception {
+        try { action.run(); } catch (ProtocolException ok) { return; }
+        throw new AssertionError("Accepted "+label);
+    }
+    private static void check(boolean pass,String label) { if(!pass) throw new AssertionError(label); }
+}

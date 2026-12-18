@@ -30,10 +30,11 @@ public final class SavedPlayerRespawnLoopbackTest {
             "change_difficulty","set_experience","post_effects","initialize_border","set_time","set_default_spawn_position",
             "game_event","ticking_state","ticking_step","entity_event","commands","set_chunk_cache_center","container_set_content","set_health");
     private static final String NETHER="minecraft:the_nether";
-    private static final BlockPos ANCHOR=new BlockPos(10,64,10);
-    private enum Bed { NONE, OPEN_SECOND_OFFSET, BLOCKED, ANCHOR_OPEN, ANCHOR_BLOCKED;
+    private static final BlockPos ANCHOR=new BlockPos(10,64,10), FORCED=new BlockPos(12,64,12);
+    private enum SpawnCase { NONE, OPEN_SECOND_OFFSET, BLOCKED, ANCHOR_OPEN, ANCHOR_BLOCKED, FORCED_OPEN, FORCED_BLOCKED;
         boolean anchor(){return this==ANCHOR_OPEN||this==ANCHOR_BLOCKED;}
-        boolean missing(){return this==BLOCKED||this==ANCHOR_BLOCKED;}
+        boolean forced(){return this==FORCED_OPEN||this==FORCED_BLOCKED;}
+        boolean missing(){return this==BLOCKED||this==ANCHOR_BLOCKED||this==FORCED_BLOCKED;}
     }
     private record Actor(LoginPackets.Profile profile,int id,Vec3 origin,boolean canRespawn,String realm,BlockPos feet){}
     private static final Actor A=new Actor(new LoginPackets.Profile(new UUID(501,1),"LoadedPlayer",List.of()),551,A_OLD,true,DEEP,OLD_FEET);
@@ -209,31 +210,36 @@ public final class SavedPlayerRespawnLoopbackTest {
         String asset=System.getenv("CALCITE_TEST_REGISTRY_SNAPSHOT");
         if(asset==null){System.out.println("Saved respawn fixture skipped: requires pinned official local registries");return;}
         var registry=PinnedVanillaRegistrySnapshot.load(Path.of(asset));
-        fixture(registry,A,B,false,Bed.NONE);
+        fixture(registry,A,B,false,SpawnCase.NONE);
         System.out.println("Ordinary saved respawn: two real encrypted peers, owner gates dead survival state, unchanged principal/network ID, fresh saved target ACK and real Anvil, no writes");
     }
     static void sameRealmFixtures(PinnedVanillaRegistrySnapshot registry)throws Exception{
-        fixture(registry,LOCAL_A,LOCAL_B,false,Bed.NONE);
-        fixture(registry,LOCAL_A,LOCAL_B,true,Bed.NONE);
+        fixture(registry,LOCAL_A,LOCAL_B,false,SpawnCase.NONE);
+        fixture(registry,LOCAL_A,LOCAL_B,true,SpawnCase.NONE);
     }
     static void bedFixtures(PinnedVanillaRegistrySnapshot registry)throws Exception{
-        fixture(registry,A,B,false,Bed.OPEN_SECOND_OFFSET);
-        fixture(registry,A,B,false,Bed.BLOCKED);
+        fixture(registry,A,B,false,SpawnCase.OPEN_SECOND_OFFSET);
+        fixture(registry,A,B,false,SpawnCase.BLOCKED);
     }
     static void anchorFixtures(PinnedVanillaRegistrySnapshot registry)throws Exception{
-        fixture(registry,A,B,false,Bed.ANCHOR_OPEN);
-        fixture(registry,A,B,false,Bed.ANCHOR_BLOCKED);
+        fixture(registry,A,B,false,SpawnCase.ANCHOR_OPEN);
+        fixture(registry,A,B,false,SpawnCase.ANCHOR_BLOCKED);
+    }
+    static void forcedFixtures(PinnedVanillaRegistrySnapshot registry)throws Exception{
+        fixture(registry,A,B,false,SpawnCase.FORCED_OPEN);
+        fixture(registry,A,B,false,SpawnCase.FORCED_BLOCKED);
     }
     private static Result fixtureResult(Actor who){
         return new Result(who.profile(),ConfigurationPackets.ClientInformation.defaults(),Optional.empty(),true);
     }
-    private static void fixture(PinnedVanillaRegistrySnapshot registry,Actor first,Actor other,boolean earlyCredit,Bed bed)throws Exception{
+    private static void fixture(PinnedVanillaRegistrySnapshot registry,Actor first,Actor other,boolean earlyCredit,SpawnCase bed)throws Exception{
         var root=Files.createTempDirectory("calcite-saved-respawn-");
         try{
             SavedWorldStartTest.setUp(root);plantWall(root);supportSurvivalPlayers(root);
             if(first.realm().equals(SURFACE))supportLocalPeer(root);
             if(bed.anchor())prepareNetherAnchor(root,bed.missing());
-            else if(bed!=Bed.NONE)prepareBed(root,bed.missing());
+            else if(bed.forced())prepareForced(root,bed.missing());
+            else if(bed!=SpawnCase.NONE)prepareBed(root,bed.missing());
             var level=LevelDatFile.readCurrent(root);
             LevelDatFile.saveCurrent(root,new LevelData(level.name(),0,new LevelData.Difficulty("hard",false,true),false,level.time(),level.spawn(),
                     level.initialized(),level.brands(),level.modded(),level.removedFeatures(),level.versionHistory(),level.player(),level.packs(),level.features()),20001);
@@ -241,24 +247,33 @@ public final class SavedPlayerRespawnLoopbackTest {
             for(var actor:List.of(first,other)){
                 var tags=new LinkedHashMap<String,NbtCodec.Tag>(Map.of("playerGameType",new NbtCodec.IntTag(0),
                         "SelectedItemSlot",new NbtCodec.IntTag(5),"PortalCooldown",new NbtCodec.IntTag(9)));
-                if(actor==first&&bed!=Bed.NONE)tags.put("respawn",bed.anchor()?savedAnchor():savedBed(false));
+                if(actor==first&&bed!=SpawnCase.NONE)tags.put("respawn",bed.anchor()?savedAnchor():bed.forced()?savedForced(SURFACE):savedBed(false));
                 saves.save(actor.profile().id(),PlayerSaveFiles.withPose(new NbtCodec.CompoundTag(tags),actor.realm(),
                         new Position(actor.origin().x(),actor.origin().y(),actor.origin().z()),new Rotation(-45,12)));
             }
-            if(bed!=Bed.NONE)saves.save(CLAIM,PlayerSaveFiles.withPose(new NbtCodec.CompoundTag(Map.of("respawn",savedBed(true))),
+            if(bed!=SpawnCase.NONE)saves.save(CLAIM,PlayerSaveFiles.withPose(new NbtCodec.CompoundTag(Map.of("respawn",bed.forced()?savedForced("fixture:absent"):savedBed(true))),
                     SURFACE,new Position(8.5,64,8.5),new Rotation(11,1)));
             var stocked=new LoginPackets.Profile(new UUID(501,404),"Stocked",List.of());
             saves.save(stocked.id(),PlayerSaveFiles.withPose(new NbtCodec.CompoundTag(Map.of("Inventory",
                     new NbtCodec.ListTag(10,List.of(new NbtCodec.CompoundTag(Map.of("Slot",new NbtCodec.ByteTag((byte)0),
                             "id",new NbtCodec.StringTag("minecraft:stone"),"count",new NbtCodec.IntTag(1))))))),
                     DEEP,new Position(-.5,64,-.5),new Rotation(-45,12)));
+            if(bed==SpawnCase.FORCED_OPEN)verifyForcedStateGuards(root,first);
             var before=bytesByRelativePath(root);
             try(var locked=SavedWorldStart.open(root)){
                 var r=new Result(stocked,ConfigurationPackets.ClientInformation.defaults(),Optional.empty(),true);
                 try{locked.prepareWorldRespawn(r);throw new AssertionError("unsupported stocked respawn accepted");}
                 catch(IOException refused){require(refused.getMessage().contains("discard nonempty gameplay data"),"unrelated stocked denial");}
             }
-            if(bed==Bed.ANCHOR_OPEN){
+            if(bed.forced()){
+                try(var locked=SavedWorldStart.open(root)){
+                    var claim=locked.prepareWorldRespawn(new Result(new LoginPackets.Profile(CLAIM,"UnverifiedHint",List.of()),
+                            ConfigurationPackets.ClientInformation.defaults(),Optional.empty(),true));
+                    require(!claim.missing()&&claim.landing().position().equals(NEW),
+                            "unknown recorded dimension did not use unmarked default spawn");
+                }
+            }
+            if(bed==SpawnCase.ANCHOR_OPEN){
                 try(var raw=SavedWorldStart.open(root)){
                     raw.prepareLanding(fixtureResult(first),NETHER,new BlockPos(9,64,10));
                     try{raw.prepareWorldRespawn(fixtureResult(first));throw new AssertionError("anchor with preexisting immutable Nether reader accepted");}
@@ -266,7 +281,7 @@ public final class SavedPlayerRespawnLoopbackTest {
                 }
             }
             run(root,registry,first,other,earlyCredit,bed);
-            if(bed==Bed.ANCHOR_OPEN){
+            if(bed==SpawnCase.ANCHOR_OPEN){
                 var after=bytesByRelativePath(root);
                 var rel=Path.of("dimensions/minecraft/the_nether/region/r.0.0.mca");
                 require(!Arrays.equals(before.get(rel),after.get(rel)),"explicit anchor write did not mutate its sole region");
@@ -311,6 +326,44 @@ public final class SavedPlayerRespawnLoopbackTest {
     private static NbtCodec.CompoundTag savedBed(boolean forced){
         return new NbtCodec.CompoundTag(Map.of("dimension",new NbtCodec.StringTag(SURFACE),"pos",new NbtCodec.IntArrayTag(new int[]{10,64,10}),
                 "yaw",new NbtCodec.FloatTag(0),"pitch",new NbtCodec.FloatTag(0),"forced",new NbtCodec.ByteTag((byte)(forced?1:0))));
+    }
+    private static NbtCodec.CompoundTag savedForced(String realm){
+        return new NbtCodec.CompoundTag(Map.of("dimension",new NbtCodec.StringTag(realm),
+                "pos",new NbtCodec.IntArrayTag(new int[]{FORCED.x(),FORCED.y(),FORCED.z()}),
+                "yaw",new NbtCodec.FloatTag(-37.75F),"pitch",new NbtCodec.FloatTag(13.25F),
+                "forced",new NbtCodec.ByteTag((byte)1)));
+    }
+    private static void verifyForcedStateGuards(Path root,Actor actor)throws IOException{
+        prepareForced(root,"stone","void_air");
+        try(var locked=SavedWorldStart.open(root)){
+            var configured=locked.prepareWorldRespawn(fixtureResult(actor));
+            require(configured.missing()&&configured.landing().position().equals(NEW),"solid forced target failed to fall back");
+        }
+        prepareForced(root,"air","torch");
+        try(var locked=SavedWorldStart.open(root)){
+            try{locked.prepareWorldRespawn(fixtureResult(actor));throw new AssertionError("unknown forced state incorrectly considered safe");}
+            catch(IOException refused){require(refused.getMessage().contains("unsupported forced saved respawn state"),
+                    "unexpected forced-spawn denial");}
+        }
+        prepareForced(root,false);
+    }
+    private static void prepareForced(Path root,boolean blocked)throws IOException{
+        prepareForced(root,"cave_air",blocked?"stone":"void_air");
+    }
+    private static void prepareForced(Path root,String target,String above)throws IOException{
+        var c=FORCED.chunk();var dir=root.resolve("dimensions/minecraft/overworld/region");
+        var registry=VanillaWorldRegistries.v26_4_1().blockStates();
+        try(var region=AnvilRegionFile.open(dir,c.regionX(),c.regionZ(),false)){
+            var doc=ChunkNbtDocument.readFrom(region,c).orElseThrow();
+            var base=doc.section(3).orElseThrow();var head=doc.section(4).orElseThrow();
+            var floor=base.palette(RuntimePalette.Kind.BLOCK_STATES,registry).orElseThrow();
+            var space=head.palette(RuntimePalette.Kind.BLOCK_STATES,registry).orElseThrow();
+            floor.set(12,15,12,registry.decode(new NbtCodec.StringTag("minecraft:stone")));
+            space.set(12,0,12,registry.decode(new NbtCodec.StringTag("minecraft:"+target)));
+            space.set(12,1,12,registry.decode(new NbtCodec.StringTag("minecraft:"+above)));
+            doc.withSection(base.withPalette(RuntimePalette.Kind.BLOCK_STATES,registry,floor))
+                    .withSection(head.withPalette(RuntimePalette.Kind.BLOCK_STATES,registry,space)).writeTo(region,AnvilCompression.DEFLATE,330);
+        }
     }
     private static NbtCodec.CompoundTag savedAnchor(){
         return new NbtCodec.CompoundTag(Map.of("dimension",new NbtCodec.StringTag(NETHER),
@@ -418,12 +471,15 @@ public final class SavedPlayerRespawnLoopbackTest {
         for(int i=0;i<count;i++)out[i]=palette==null?packed.get(i):palette[packed.get(i)];
         return out;
     }
-    private static void run(Path root,PinnedVanillaRegistrySnapshot registry,Actor first,Actor other,boolean earlyCredit,Bed bed)throws Exception{
+    private static void run(Path root,PinnedVanillaRegistrySnapshot registry,Actor first,Actor other,boolean earlyCredit,SpawnCase bed)throws Exception{
         boolean same=first.realm().equals(SURFACE);
-        boolean anchor=bed==Bed.ANCHOR_OPEN;
+        boolean anchor=bed==SpawnCase.ANCHOR_OPEN;
         String destination=anchor?NETHER:SURFACE;
-        var landing=anchor?new Vec3(9.5,64,10.5):bed==Bed.OPEN_SECOND_OFFSET?new Vec3(11.5,64,11.5):NEW;
-        var walked=anchor?new Vec3(9.5,64,10.625):bed==Bed.OPEN_SECOND_OFFSET?new Vec3(11.5,64,11.625):MOVED;
+        boolean forcedOpen=bed==SpawnCase.FORCED_OPEN;
+        var landing=anchor?new Vec3(9.5,64,10.5):forcedOpen?new Vec3(12.5,64.1,12.5):
+                bed==SpawnCase.OPEN_SECOND_OFFSET?new Vec3(11.5,64,11.5):NEW;
+        var walked=anchor?new Vec3(9.5,64,10.625):forcedOpen?new Vec3(12.5,64,12.625):
+                bed==SpawnCase.OPEN_SECOND_OFFSET?new Vec3(11.5,64,11.625):MOVED;
         var order=new ArrayList<>(ORDER);
         if(bed.missing())order.add(1,"game_event");
         if(anchor)order.add(order.size()-1,"sound");
@@ -433,6 +489,8 @@ public final class SavedPlayerRespawnLoopbackTest {
             case BLOCKED -> "/saved-respawn-bed-blocked-779.hex";
             case ANCHOR_OPEN -> "/saved-respawn-anchor-779.hex";
             case ANCHOR_BLOCKED -> "/saved-respawn-anchor-blocked-779.hex";
+            case FORCED_OPEN -> "/saved-respawn-forced-779.hex";
+            case FORCED_BLOCKED -> "/saved-respawn-forced-blocked-779.hex";
             case NONE -> same?"/saved-respawn-same-779.hex":"/saved-respawn-779.hex";
         };
         try(var in=Objects.requireNonNull(SavedPlayerRespawnLoopbackTest.class.getResourceAsStream(resource))){
@@ -497,7 +555,8 @@ public final class SavedPlayerRespawnLoopbackTest {
                             arrival=PlayJoinBootstrap.readPosition(p);
                             equal(pos(arrival),landing);equal(arrival.teleportId(),clientA.warp().teleportId()+1);
                             if(anchor){equal(arrival.yaw(),-90F);equal(arrival.pitch(),0F);}
-                            else if(bed==Bed.OPEN_SECOND_OFFSET){
+                            else if(forcedOpen){equal(arrival.yaw(),-37.75F);equal(arrival.pitch(),13.25F);}
+                            else if(bed==SpawnCase.OPEN_SECOND_OFFSET){
                                 require(Math.abs(arrival.yaw()-135F)<.01,"bed angle did not turn toward the head");equal(arrival.pitch(),0F);
                             }else {equal(arrival.yaw(),91F);equal(arrival.pitch(),2F);}
                             equal(arrival.relativeFlags(),0);

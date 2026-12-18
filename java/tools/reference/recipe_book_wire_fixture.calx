@@ -1,0 +1,109 @@
+/// Pinned Recipes.of, RecipeBook and recipe packets on local synthetic definitions.
+module recipe_book_wire_fixture
+import nbt.snbt.{parse as snbt}
+import protocol.play.{BookRecipes,BookTab,ClientboundRecipeBookAdd,ClientboundRecipeBookRemove,ClientboundRecipeBookSettings,ServerboundRecipeBookChangeSettings,ServerboundRecipeBookSeenRecipe}
+import protocol.state.{State}
+import protocol.wire.{Writer,write_packet}
+import registry.registries.{Registries,builtin_registries}
+import registry.registry.{Registry}
+import registry.streams.{Streams}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import std.bytes.{hex}
+import world.recipes.{RecipeBook,Recipes}
+
+fn recipe(reg:mut Registry,id:str,record:str){
+    reg.add(Identifier.parse(String(id))!,none)
+    let tag=snbt(String(record))!
+    var data=List<u8>()
+    tag.write_any(mut data)!
+    reg.contents.push(data)
+}
+fn print_packet(w:own Writer,kind:str,label:str){
+    if let e=w.problem(){panic(e)}
+    println("{kind} {label} {hex(w.into_bytes())}")
+}
+fn tab(b:RecipeBook,n:usize)->BookTab{
+    let (opened,filtering)=b.tab(n)
+    return BookTab{open:opened,filtering:filtering}
+}
+fn snapshot(recipes:Recipes,b:RecipeBook,label:str){
+    var w=Writer.new()
+    write_packet(ClientboundRecipeBookSettings{crafting:tab(b,0),furnace:tab(b,1),blast_furnace:tab(b,2),smoker:tab(b,3)},State.Play,mut w)
+    print_packet(w,"s",label)
+    var entries=Writer.new()
+    let n=b.write_known(recipes,mut entries)
+    let problem=entries.problem()
+    var add=Writer.new()
+    write_packet(ClientboundRecipeBookAdd{recipes:BookRecipes{count:n,bytes:entries.into_bytes(),problem:problem},
+        replace:true},State.Play,mut add)
+    print_packet(add,"a",label)
+}
+fn open(b:mut RecipeBook,setting:i32,opened:bool,filter:bool,label:str){
+    var w=Writer.new()
+    write_packet(ServerboundRecipeBookChangeSettings{book_type:setting,is_open:opened,is_filtering:filter},State.Play,mut w)
+    print_packet(w,"c",label)
+    b.set_tab(usize.wrap(setting),opened,filter)
+}
+fn seen(recipes:Recipes,b:mut RecipeBook,id:i32,label:str){
+    var w=Writer.new()
+    write_packet(ServerboundRecipeBookSeenRecipe{recipe:id},State.Play,mut w)
+    print_packet(w,"v",label)
+    if let i=recipes.display_recipe(id){b.seen(i)}
+}
+fn grant(recipes:Recipes,b:mut RecipeBook,indices:List<usize>,label:str){
+    var data=Writer.new()
+    var n=0usize
+    for i in indices{
+        if b.learn(recipes,i){
+            n+=recipes.displays(i)
+            recipes.write_entries(i,true,true,mut data)
+        }
+    }
+    if n==0{return}
+    let problem=data.problem()
+    var w=Writer.new()
+    write_packet(ClientboundRecipeBookAdd{recipes:BookRecipes{count:n,bytes:data.into_bytes(),problem:problem},replace:false},State.Play,mut w)
+    print_packet(w,"a",label)
+}
+fn remove(recipes:Recipes,b:mut RecipeBook,indices:List<usize>,label:str){
+    var ids=List<i32>()
+    for i in indices{
+        if b.unlearn(i){ids.extend(recipes.display_ids(i))}
+    }
+    if ids.is_empty(){return}
+    var w=Writer.new()
+    write_packet(ClientboundRecipeBookRemove{recipes:ids},State.Play,mut w)
+    print_packet(w,"r",label)
+}
+pub fn main(){
+    var registry=Registry.new(Identifier.parse("minecraft:recipe")!,false)
+    recipe(mut registry,"test:sticks","\{type:'minecraft:crafting_shapeless',category:'misc',group:'shared',show_notification:0b,ingredients:['minecraft:oak_planks'],result:\{id:'minecraft:stick',count:4\}\}")
+    recipe(mut registry,"test:shaped","\{type:'minecraft:crafting_shaped',category:'redstone',group:'shared',key:\{A:'minecraft:stick'\},pattern:['A A'],result:\{id:'minecraft:torch',count:2\}\}")
+    recipe(mut registry,"test:smelt","\{type:'minecraft:smelting',category:'misc',group:'smelt',ingredient:'minecraft:iron_ore',result:\{id:'minecraft:iron_ingot'\},cookingtime:250,experience:0.75f\}")
+    recipe(mut registry,"test:special","\{type:'minecraft:crafting_special_repairitem'\}")
+    recipe(mut registry,"test:transmute","\{type:'minecraft:crafting_transmute',category:'misc',group:'shared',input:'minecraft:diamond',material:'minecraft:stick',material_count:\{min:1,max:2\},add_material_count_to_result:1b,result:\{id:'minecraft:paper',count:1\}\}")
+    recipe(mut registry,"test:cut","\{type:'minecraft:stonecutting',ingredient:'minecraft:stone',result:\{id:'minecraft:stone_slab',count:2\}\}")
+    let r=Registries{synced:[],builtin:builtin_registries(),reloadable:[registry]}
+    var logs=List<Entry>()
+    let recipes=Recipes.of(r,Streams.new(),mut logs)
+    assert(recipes.all.len()==6 and recipes.displays(3)==0 and recipes.displays(4)==2)
+    assert(recipes.display_ids(4)==[3,4])
+    var b=RecipeBook()
+    snapshot(recipes,b,"empty")
+    open(mut b,0,true,false,"crafting")
+    open(mut b,1,true,true,"furnace")
+    open(mut b,2,false,true,"blast")
+    open(mut b,3,false,false,"smoker")
+    grant(recipes,mut b,[4,0,3,2,0,999],"grant")
+    snapshot(recipes,b,"before_seen")
+    seen(recipes,mut b,4,"one_of_two")
+    seen(recipes,mut b,-1,"negative_display")
+    seen(recipes,mut b,5000,"unknown_display")
+    snapshot(recipes,b,"after_seen")
+    remove(recipes,mut b,[0,0,4,3,999],"drop")
+    snapshot(recipes,b,"reduced")
+    grant(recipes,mut b,[1,5,4],"relearn")
+    snapshot(recipes,b,"final")
+    remove(recipes,mut b,[3,999],"absent")
+}

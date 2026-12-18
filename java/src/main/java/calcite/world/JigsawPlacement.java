@@ -31,16 +31,14 @@ final class JigsawPlacement {
             return false;
         }
     }
-    record Config(String startPool,String startConnector,int height,boolean project,int maxDepth,
+    record Config(String startPool,String startConnector,CarverProviders.Height height,Object aliases,boolean project,int maxDepth,
                   int horizontal,int vertical,boolean expansion,boolean hasPadding,int padBottom,int padTop,boolean ignoreWaterlogging) {
-        static Config camp(Map<?,?> row) {
-            if (row.containsKey("pool_aliases")) throw new IllegalArgumentException("jigsaw aliases outside abandoned camp scope");
+        static Config read(Map<?,?> row) {
             if (!"minecraft:jigsaw".equals(row.get("type"))) throw new IllegalArgumentException("not a jigsaw structure");
-            var height=SurfaceAssets.map(row.get("start_height"));
-            if (!height.containsKey("absolute")) throw new IllegalArgumentException("non-absolute jigsaw start height");
+            var height=CarverProviders.height(row.get("start_height"));
             Object project=row.get("project_start_to_heightmap");
             if (project!=null && !project.equals("WORLD_SURFACE_WG")) throw new IllegalArgumentException("unported jigsaw heightmap");
-            int y=SurfaceAssets.i(height.get("absolute")), size=SurfaceAssets.i(row.get("size"));
+            int size=SurfaceAssets.i(row.get("size"));
             Object range=row.get("max_distance_from_center");
             int horizontal,vertical;
             if (range instanceof Map<?,?> distances) {
@@ -62,7 +60,7 @@ final class JigsawPlacement {
                 throw new IllegalArgumentException("invalid jigsaw liquid setting");
             return new Config(ClimateRouter.qualified(SurfaceAssets.text(row.get("start_pool"))),
                     row.containsKey("start_jigsaw_name") ? ClimateRouter.qualified(SurfaceAssets.text(row.get("start_jigsaw_name"))) : null,
-                    y,project!=null,size,horizontal,vertical,SurfaceAssets.bool(row.get("use_expansion_hack")),
+                    height,row.get("pool_aliases"),project!=null,size,horizontal,vertical,SurfaceAssets.bool(row.get("use_expansion_hack")),
                     padding!=null,low,high,liquid.equals("ignore_waterlogging"));
         }
     }
@@ -115,6 +113,7 @@ final class JigsawPlacement {
     private final List<Placed> placed=new ArrayList<>();
     private final List<Waiting> waiting=new ArrayList<>();
     private final Map<String,Integer> poolMax=new HashMap<>();
+    private Map<String,String> aliases=Map.of();
 
     private JigsawPlacement(JigsawPools assets,Context world,Config config,WorldgenRandom random) {
         this.assets=assets;
@@ -122,13 +121,18 @@ final class JigsawPlacement {
         this.config=config;
         this.random=random;
     }
-    static List<Piece> generate(JigsawPools assets,Context world,Config config,int x,int z,WorldgenRandom rng) {
-        return new JigsawPlacement(assets,world,config,rng).generate(new Point(x,config.height,z));
+    static List<Piece> generate(JigsawPools assets,Context world,Config config,int x,int z,long seed,
+                                CarverProviders.Bounds generator,WorldgenRandom rng) {
+        int height=config.height.draw(rng,generator);
+        return new JigsawPlacement(assets,world,config,rng).generate(new Point(x,height,z),seed);
     }
 
-    private List<Piece> generate(Point position) {
+    private List<Piece> generate(Point position,long seed) {
+        aliases=JigsawAliases.at(config.aliases,seed,position);
         int rotation=random.nextInt(4);
         Pool pool=assets.pool(config.startPool);
+        Pool other=assets.optionalPool(alias(config.startPool));
+        if (other!=null) pool=other;
         if (pool.weighted().isEmpty()) return List.of();
         Element initial=pool.weighted().get(random.nextInt(pool.weighted().size()));
         if (initial.kind()==Kind.EMPTY) return List.of();
@@ -176,7 +180,9 @@ final class JigsawPlacement {
         for (Connector connector:assets.at(source.element,source.p,source.rotation,random)) {
             Point adjacent=connector.pos().plus(connector.front().step);
             int sourceY=source.box.minY(), relativeY=connector.pos().y()-sourceY;
-            Pool targets=assets.pool(connector.pool()), fallback=assets.pool(targets.fallback());
+            Pool targets=assets.optionalPool(alias(connector.pool()));
+            if (targets==null) continue;  // The reference warns and skips an absent connector pool.
+            Pool fallback=assets.pool(targets.fallback());
             if (targets.weighted().isEmpty() && !targets.id().equals(EMPTY)
                     || fallback.weighted().isEmpty() && !fallback.id().equals(EMPTY)) continue;
             Available free=task.context;
@@ -234,8 +240,11 @@ final class JigsawPlacement {
         int span=0;
         for (Connector joint:joints) {
             if (!inside(prospective,joint.pos().plus(joint.front().step))) continue;
-            Pool pool=assets.pool(joint.pool());
-            span=Math.max(span,Math.max(maxSize(pool),maxSize(assets.pool(pool.fallback()))));
+            Pool pool=assets.optionalPool(alias(joint.pool()));
+            if (pool==null) continue;
+            span=Math.max(span,maxSize(pool));
+            Pool fallback=assets.optionalPool(pool.fallback());
+            if (fallback!=null) span=Math.max(span,maxSize(fallback));
         }
         return span;
     }
@@ -250,6 +259,7 @@ final class JigsawPlacement {
             return result;
         });
     }
+    private String alias(String id) { return aliases.getOrDefault(id,id); }
     private static Box move(Box b,int y) { return new Box(b.minX(),b.minY()+y,b.minZ(),b.maxX(),b.maxY()+y,b.maxZ()); }
     private static boolean inside(Box b,Point p) {
         return p.x()>=b.minX() && p.x()<=b.maxX() && p.y()>=b.minY() && p.y()<=b.maxY() && p.z()>=b.minZ() && p.z()<=b.maxZ();
