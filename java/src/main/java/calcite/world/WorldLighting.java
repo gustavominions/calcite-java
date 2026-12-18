@@ -3,7 +3,9 @@ package calcite.world;
 import calcite.world.LightSectionTopology.Section;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 
@@ -37,6 +39,43 @@ public final class WorldLighting {
         this.sources = Objects.requireNonNull(sources, "sky-source chunks");
         block = new PersistentBlockLight(states, this::state);
         sky = hasSky ? new PersistentSkyLight(states, this::state, sources) : null;
+    }
+
+    /**
+     * The fresh INITIALIZE_LIGHT batch. The generation owner must supply a complete 3×3 after
+     * features, with no saved light to queue. This does not spread sources or admit a full chunk.
+     */
+    static WorldLighting initializeFreshNeighborhood(ChunkPos center, Map<ChunkPos, WorldChunk> decorated,
+                                                      boolean hasSky) {
+        Objects.requireNonNull(center, "center");
+        Objects.requireNonNull(decorated, "decorated");
+        var middle = decorated.get(center);
+        if (decorated.size() != 9 || middle == null)
+            throw new IllegalArgumentException("expected nine decorated light columns");
+        var columns = new LinkedHashMap<ChunkPos, WorldChunk>();
+        for (int dx = -1; dx <= 1; dx++) for (int dz = -1; dz <= 1; dz++) {
+            var pos = new ChunkPos(Math.addExact(center.x(), dx), Math.addExact(center.z(), dz));
+            var column = decorated.get(pos);
+            if (column == null || column.minY() != middle.minY() || column.sectionCount() != middle.sectionCount())
+                throw new IllegalArgumentException("missing or mismatched decorated light column");
+            columns.put(pos, column);
+        }
+        var states = LightStates.vanilla26_4_1();
+        var sources = new LinkedHashMap<ChunkPos, SkyLightSources>();
+        for (var entry : columns.entrySet()) {
+            var source = new SkyLightSources(entry.getValue(), states);
+            source.fillFrom();
+            sources.put(entry.getKey(), source);
+        }
+        var light = new WorldLighting(middle.minY(), middle.sectionCount(), hasSky, states, columns::get, sources::get);
+        // Tell all occupied sections before the single initialize drain, X before Z.
+        for (var pos : columns.keySet()) light.initializeChunkSections(pos);
+        light.runLightUpdates();
+        for (var pos : columns.keySet()) {
+            light.setLightEnabled(pos, false);
+            light.retainData(pos, false);
+        }
+        return light;
     }
 
     private int state(int x, int y, int z) {

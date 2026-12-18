@@ -18,28 +18,16 @@ final class VoidChunkFinalization {
 
     static ChunkNbtDocument finish(ChunkPos center, ParkedChunks parked) throws IOException {
         var chunks = new LinkedHashMap<ChunkPos, WorldChunk>();
-        var sources = new LinkedHashMap<ChunkPos, SkyLightSources>();
-        var states = LightStates.vanilla26_4_1();
         ChunkNbtDocument document = null;
         for (int x = center.x() - 1; x <= center.x() + 1; x++) {
             for (int z = center.z() - 1; z <= center.z() + 1; z++) {
                 var pos = new ChunkPos(x, z);
                 var input = parked.read(pos);
                 if (center.equals(pos)) document = input;
-                var chunk = blocksForLight(input);
-                chunks.put(pos, chunk);
-                var sky = new SkyLightSources(chunk, states);
-                sky.fillFrom();
-                sources.put(pos, sky);
+                chunks.put(pos, blocksForLight(input));
             }
         }
-        var light = new WorldLighting(MIN_Y, SECTIONS, true, states, chunks::get, sources::get);
-        for (var pos : chunks.keySet()) light.initializeChunkSections(pos);
-        light.runLightUpdates();
-        for (var pos : chunks.keySet()) {
-            light.setLightEnabled(pos, false);
-            light.retainData(pos, false);
-        }
+        var light = WorldLighting.initializeFreshNeighborhood(center, chunks, true);
         light.propagateChunk(center);
         light.runLightUpdates();
         if (!light.lightEnabled(center) || light.hasLightWork()) throw new IOException("Void chunk did not finish lighting");
