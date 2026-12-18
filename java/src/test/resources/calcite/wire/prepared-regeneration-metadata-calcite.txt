@@ -1,0 +1,7 @@
+normal 66ac020a11011cffcd5cabff
+clear-normal 66ac020a1100ff
+ambient 66ac020a11011c26cd5cab0b0801ff
+ambient-refresh 66ac020a11011c26cd5cabff
+clear-ambient 66ac020a1100ff
+stays-clear -
+hidden-particles 66ac020b0801ff

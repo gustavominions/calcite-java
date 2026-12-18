@@ -6,17 +6,21 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.UUID;
 import static calcite.wire.PacketRegistry.Direction.CLIENTBOUND;
 import static calcite.wire.PlayPacketSupport.*;
 
-/** Registry-neutral subset of the 779 SynchedEntityData serializers. */
+/** Bounded subset of the 779 SynchedEntityData serializers. */
 public final class PlayEntityMetadata {
     private static final int ID=id(CLIENTBOUND,"set_entity_data");
     private static final int END=255;
+    public static final int EFFECT_PARTICLES_SLOT=10, EFFECT_AMBIENCE_SLOT=11;
+    private static final int PARTICLES_SERIALIZER=17;
+    private static final int ENTITY_EFFECT=PlayParticlePackets.Type.ENTITY_EFFECT.ordinal();
 
     public sealed interface Value permits Tiny,IntegerField,LongField,Decimal,Text,Component,OptionalComponent,
-            Flag,Rotation,Position,OptionalPosition,OptionalLivingReference {}
+            Flag,Rotation,Position,OptionalPosition,OptionalLivingReference,EntityEffectParticles {}
     public record Tiny(byte value) implements Value {}
     /** Serializers with one VarInt in this version; registry-aware callers retain the written raw ID. */
     public record IntegerField(int serializer,int value) implements Value {
@@ -30,6 +34,10 @@ public final class PlayEntityMetadata {
         public OptionalComponent { Objects.requireNonNull(value); }
     }
     public record Flag(boolean value) implements Value {}
+    /** The supported stock living-effect list: empty, or a single coloured entity_effect. */
+    public record EntityEffectParticles(OptionalInt argb) implements Value {
+        public EntityEffectParticles { Objects.requireNonNull(argb); }
+    }
     public record Rotation(float x,float y,float z) implements Value {}
     public record Position(BlockPos value) implements Value { public Position { Objects.requireNonNull(value); } }
     public record OptionalPosition(Optional<BlockPos> value) implements Value { public OptionalPosition { Objects.requireNonNull(value); } }
@@ -72,6 +80,11 @@ public final class PlayEntityMetadata {
                 case OptionalLivingReference p -> {
                     w.varInt(13).bool(p.value().isPresent()); if(p.value().isPresent()) w.uuid(p.value().get());
                 }
+                case EntityEffectParticles p -> {
+                    effectSlot(field.slot());
+                    w.varInt(PARTICLES_SERIALIZER).varInt(p.argb().isPresent()?1:0);
+                    if(p.argb().isPresent())w.varInt(ENTITY_EFFECT).i32(p.argb().getAsInt());
+                }
             }
             if(w.size()>MAX_PAYLOAD) throw new ProtocolException("metadata exceeds wire budget");
         }
@@ -98,6 +111,7 @@ public final class PlayEntityMetadata {
                 case 10 -> new Position(BlockPos.unpack(r.i64()));
                 case 11 -> new OptionalPosition(r.bool()?Optional.of(BlockPos.unpack(r.i64())):Optional.empty());
                 case 13 -> new OptionalLivingReference(r.bool()?Optional.of(r.uuid()):Optional.empty());
+                case PARTICLES_SERIALIZER -> readEffectParticles(r,index);
                 default -> {
                     if(!varIntSerializer(serializer)) throw new ProtocolException("unsupported entity metadata serializer "+serializer);
                     yield new IntegerField(serializer,r.varInt());
@@ -105,6 +119,15 @@ public final class PlayEntityMetadata {
             };
             fields.add(new Field(index,value));
         }
+    }
+    private static EntityEffectParticles readEffectParticles(PacketReader r,int slot)throws ProtocolException {
+        effectSlot(slot);
+        if(r.count(1)==0)return new EntityEffectParticles(OptionalInt.empty());
+        if(r.varInt()!=ENTITY_EFFECT)throw new ProtocolException("unsupported living effect particle");
+        return new EntityEffectParticles(OptionalInt.of(r.i32()));
+    }
+    private static void effectSlot(int slot)throws ProtocolException {
+        if(slot!=EFFECT_PARTICLES_SLOT)throw new ProtocolException("unsupported effect particle metadata slot");
     }
     private static void step(boolean[] seen,int index) throws ProtocolException {
         if(seen[index]) throw new ProtocolException("duplicate entity metadata field "+index); seen[index]=true;
