@@ -1,0 +1,122 @@
+package calcite.world;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+
+import static calcite.world.WorldChunk.Heightmap.*;
+
+/** Materializes a terrain stage as ordinary sections, before decoration and lighting. */
+public final class TerrainHandoff {
+    private static final int WORLD_CHUNKS = 30_000_000 >> 4;
+    private static final int AIR = 0;
+    private TerrainHandoff() {}
+
+    /** This is unlit terrain, not a saved or sendable full chunk. */
+    public static final class Unlit {
+        private final ChunkPos pos;
+        private final WorldChunk column;
+        private final List<RuntimePalette.DiskData> quarts;
+        private final List<List<Integer>> fluid;
+
+        private Unlit(ChunkPos pos, WorldChunk column, List<RuntimePalette.DiskData> quarts, List<List<Integer>> fluid) {
+            this.pos = pos;
+            this.column = column;
+            this.quarts = List.copyOf(quarts);
+            this.fluid = List.copyOf(fluid);
+        }
+
+        public ChunkPos position() { return pos; }
+        public WorldChunk column() { return column; }
+        public List<RuntimePalette.DiskData> noiseBiomes() { return quarts; }
+        public List<List<Integer>> fluidPostProcessing() { return fluid; }
+    }
+
+    /**
+     * Accepts the actual nine quart chunks selected by the generation caller. It does not infer
+     * missing neighbors, run a second stateful biome search, or publish the resulting column.
+     */
+    public static Unlit assemble(ChunkPos center, NoiseTerrain.Chunk terrain, long seed,
+                                 Map<ChunkPos, List<RuntimePalette>> neighborhood) {
+        Objects.requireNonNull(center);
+        Objects.requireNonNull(terrain);
+        Objects.requireNonNull(neighborhood);
+        if (center.x() < -WORLD_CHUNKS + 1 || center.x() >= WORLD_CHUNKS - 1
+                || center.z() < -WORLD_CHUNKS + 1 || center.z() >= WORLD_CHUNKS - 1)
+            throw new IllegalArgumentException("terrain handoff requires an in-bounds neighborhood");
+        var props = ChunkProperties.vanilla26_4_1();
+        var level = terrain.level();
+        int sections = level.height() >> 4;
+        if (neighborhood.size() != 9) throw new IllegalArgumentException("expected nine quart chunks");
+        var ordered = new ArrayList<List<RuntimePalette>>(9);
+        for (int dz = -1; dz <= 1; dz++) for (int dx = -1; dx <= 1; dx++) {
+            var chunk = neighborhood.get(new ChunkPos(center.x() + dx, center.z() + dz));
+            if (chunk == null || chunk.size() != sections) throw new IllegalArgumentException("missing or mismatched quart column");
+            for (var section : chunk) {
+                if (section == null || section.kind() != RuntimePalette.Kind.NOISE_BIOMES || section.registrySize() != props.biomeCount())
+                    throw new IllegalArgumentException("invalid terrain noise biome palette");
+            }
+            ordered.add(List.copyOf(chunk));
+        }
+
+        var zoom = BiomeZoom.forSeed(seed);
+        int minY = level.minY(), lo = minY >> 2, hi = (level.topExclusive() >> 2) - 1;
+        int minX = center.x() << 4, minZ = center.z() << 4;
+        BiomeZoom.QuartSource source = (qx, qy, qz) -> {
+            int cy = Math.clamp(qy, lo, hi);
+            int col = ((qz >> 2) - center.z() + 1) * 3 + (qx >> 2) - center.x() + 1;
+            return ordered.get(col).get((cy - lo) >> 2).get(qx & 3, cy & 3, qz & 3);
+        };
+        var owner = new WorldChunk(minY, sections, props);
+        var pending = new ArrayList<List<Integer>>(sections);
+        for (int section = 0; section < sections; section++) {
+            int y = minY + (section << 4);
+            int sy = y >> 4;
+            var blocks = generatedBlocks(terrain.section(sy), props.stateCount());
+
+            // The original seeds the palette from the center chunk's first noise biome,
+            // which can differ from the Voronoi biome at the section's first block.
+            var biomes = new RuntimePalette(RuntimePalette.Kind.BIOMES, props.biomeCount(),
+                    ordered.get(4).get(section).get(0));
+            for (int dy = 0; dy < 16; dy++) for (int z = 0; z < 16; z++) for (int x = 0; x < 16; x++) {
+                biomes.set(x, dy, z, zoom.biome(source, minX + x, y + dy, minZ + z));
+            }
+            owner.restoreSection(y, blocks, biomes);
+            var fluid = terrain.fluidUpdates(sy);
+            for (int off : fluid) if (off < 0 || off >= 4096) throw new IllegalArgumentException("invalid fluid update offset");
+            pending.add(List.copyOf(fluid));
+        }
+
+        int bits = Integer.SIZE - Integer.numberOfLeadingZeros(level.height());
+        var surface = new BitStorage(bits, 256);
+        var floor = new BitStorage(bits, 256);
+        for (int z = 0; z < 16; z++) for (int x = 0; x < 16; x++) {
+            int i = (z << 4) | x;
+            surface.set(i, terrain.worldSurface(x, z) - minY);
+            floor.set(i, terrain.oceanFloor(x, z) - minY);
+        }
+        owner.setHeightWords(WORLD_SURFACE_WG, surface.words());
+        owner.setHeightWords(OCEAN_FLOOR_WG, floor.words());
+        owner.primeHeightmaps(Set.of(WORLD_SURFACE, OCEAN_FLOOR, MOTION_BLOCKING, MOTION_BLOCKING_NO_LEAVES));
+        return new Unlit(center, owner, ordered.get(4).stream().map(RuntimePalette::pack).toList(), pending);
+    }
+
+    private static RuntimePalette generatedBlocks(PackedPalette raw, int registry) {
+        var kind = RuntimePalette.Kind.BLOCK_STATES;
+        int[] keys = raw.palette();
+        if (keys.length == 1) return new RuntimePalette(kind, registry, keys[0]);
+
+        // The generator keeps air at index zero even when a mixed section contains no air.
+        var indices = new LinkedHashMap<Integer, Integer>();
+        indices.put(AIR, 0);
+        for (int key : keys) indices.putIfAbsent(key, indices.size());
+        int width = Math.max(4, Integer.SIZE - Integer.numberOfLeadingZeros(indices.size() - 1));
+        var packed = new BitStorage(width, raw.size());
+        for (int i = 0; i < raw.size(); i++) packed.set(i, indices.get(raw.get(i)));
+        int[] palette = indices.keySet().stream().mapToInt(Integer::intValue).toArray();
+        return RuntimePalette.unpack(kind, registry, new RuntimePalette.DiskData(palette, packed.words()));
+    }
+}
