@@ -1,8 +1,11 @@
 package calcite.wire;
 
+import calcite.wire.MinecraftProtocol.State;
+
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
@@ -44,14 +47,21 @@ public final class ConfigurationPackets {
     }
 
     private static PacketReader expect(byte[] packet, PacketRegistry.Direction direction, String name) throws ProtocolException {
+        return expect(CONFIGURATION, packet, direction, name);
+    }
+    private static PacketReader expect(State state, byte[] packet, PacketRegistry.Direction direction, String name)
+            throws ProtocolException {
         PacketReader r = new PacketReader(packet);
-        if (!PacketRegistry.name(CONFIGURATION, direction, r.varInt()).equals(name)) {
-            throw new ProtocolException("Expected configuration packet " + name);
+        if (!PacketRegistry.name(state, direction, r.varInt()).equals(name)) {
+            throw new ProtocolException("Expected " + state.name().toLowerCase(Locale.ROOT) + " packet " + name);
         }
         return r;
     }
     private static PacketWriter header(PacketRegistry.Direction direction, String name) {
-        int id = PacketRegistry.id(CONFIGURATION, direction, name);
+        return header(CONFIGURATION, direction, name);
+    }
+    private static PacketWriter header(State state, PacketRegistry.Direction direction, String name) {
+        int id = PacketRegistry.id(state, direction, name);
         if (id < 0) throw new IllegalStateException("no pinned packet ID for " + name);
         return new PacketWriter().varInt(id);
     }
@@ -239,17 +249,34 @@ public final class ConfigurationPackets {
         public ResourcePackReply { Objects.requireNonNull(id); Objects.requireNonNull(action); }
     }
     public static byte[] writeResourcePackOffer(ResourcePackOffer v) throws IOException {
-        var w=header(CLIENTBOUND,"resource_pack_push").uuid(v.id()).string(v.url(),MAX_STR).string(v.hash(),40)
+        return writeResourcePackOffer(CONFIGURATION, v);
+    }
+    public static byte[] writeResourcePackOffer(State state, ResourcePackOffer v) throws IOException {
+        var w=header(state,CLIENTBOUND,"resource_pack_push").uuid(v.id()).string(v.url(),MAX_STR).string(v.hash(),40)
                 .bool(v.required()).bool(v.prompt().isPresent());
         if (v.prompt().isPresent()) w.raw(NbtCodec.writeNetwork(v.prompt().get()));
         if (w.size()>TcpFrameCodec.MAX_INFLATED_BYTES) throw new ProtocolException("resource-pack offer exceeds wire budget");
         return w.toByteArray();
     }
     public static ResourcePackOffer readResourcePackOffer(byte[] body) throws IOException {
-        var r=expect(body,CLIENTBOUND,"resource_pack_push");
+        return readResourcePackOffer(CONFIGURATION, body);
+    }
+    public static ResourcePackOffer readResourcePackOffer(State state, byte[] body) throws IOException {
+        var r=expect(state,body,CLIENTBOUND,"resource_pack_push");
         UUID id=r.uuid(); String url=r.string(MAX_STR), hash=r.string(40); boolean required=r.bool();
         Optional<NbtCodec.Tag> prompt=r.bool()?Optional.of(NbtCodec.readNetwork(r,NbtCodec.DEFAULT_LIMITS)):Optional.empty();
         r.finish(); return new ResourcePackOffer(id,url,hash,required,prompt);
+    }
+    public static byte[] writeResourcePackPop(State state, Optional<UUID> pack) {
+        var w = header(state, CLIENTBOUND, "resource_pack_pop").bool(pack.isPresent());
+        pack.ifPresent(w::uuid);
+        return w.toByteArray();
+    }
+    public static Optional<UUID> readResourcePackPop(State state, byte[] body) throws ProtocolException {
+        var r = expect(state, body, CLIENTBOUND, "resource_pack_pop");
+        var pack = r.bool() ? Optional.of(r.uuid()) : Optional.<UUID>empty();
+        r.finish();
+        return pack;
     }
     public static byte[] writeResourcePackReply(ResourcePackReply v) {
         return header(SERVERBOUND,"resource_pack").uuid(v.id()).varInt(v.action().ordinal()).toByteArray();

@@ -22,6 +22,7 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static calcite.wire.MinecraftProtocol.State.CONFIGURATION;
+import static calcite.wire.MinecraftProtocol.State.PLAY;
 import static calcite.wire.PacketRegistry.Direction.CLIENTBOUND;
 import static calcite.wire.PacketRegistry.Direction.SERVERBOUND;
 
@@ -107,10 +108,10 @@ public final class LoginConfigurationSession {
         private static final long MAX_TOTAL_REGISTRY_BYTES = 64L * 1024 * 1024;
         private final List<ConfigurationPackets.KnownPack> offeredPacks;
         private final List<byte[]> opening, knownRegistryPackets, fullRegistryPackets;
-        private final byte[] tags;
+        private final byte[] tags, linksInPlay;
         private final List<Conduct> conduct;
         private final boolean resourcePackRequired;
-        private final byte[] resourcePack;
+        private final byte[] resourcePack, resourcePackInPlay;
         private final PinnedVanillaRegistrySnapshot checkedVanilla;
 
         public Configuration(String brand, List<String> features, List<ConfigurationPackets.KnownPack> offeredPacks,
@@ -127,16 +128,24 @@ public final class LoginConfigurationSession {
         public Configuration(String brand,List<String> features,List<ConfigurationPackets.KnownPack> offeredPacks,
                              List<Registry> registries,List<ConfigurationPackets.RegistryTags> tags,List<Conduct> conduct,
                              Optional<ConfigurationPackets.ResourcePackOffer> resourcePack) throws IOException {
+            this(brand, features, offeredPacks, registries, tags, conduct, resourcePack, List.of());
+        }
+
+        public Configuration(String brand, List<String> features, List<ConfigurationPackets.KnownPack> offeredPacks,
+                             List<Registry> registries, List<ConfigurationPackets.RegistryTags> tags, List<Conduct> conduct,
+                             Optional<ConfigurationPackets.ResourcePackOffer> resourcePack, List<ServerLinkPackets.Link> serverLinks)
+                throws IOException {
             this.checkedVanilla=null;
             this.resourcePackRequired=resourcePack.isPresent() && resourcePack.get().required();
             this.resourcePack=resourcePack.isPresent()?ConfigurationPackets.writeResourcePackOffer(resourcePack.get()):null;
+            this.resourcePackInPlay=resourcePack.isPresent()?ConfigurationPackets.writeResourcePackOffer(PLAY,resourcePack.get()):null;
             this.conduct = List.copyOf(conduct);
             var languages = new HashSet<String>();
             for (var c : this.conduct) if (!languages.add(c.language())) throw new IllegalArgumentException("duplicate conduct language");
             this.offeredPacks = List.copyOf(offeredPacks);
-            opening = List.of(ConfigurationPackets.writeBrand(CLIENTBOUND, brand),
-                    ConfigurationPackets.writeEnabledFeatures(features),
-                    ConfigurationPackets.writeKnownPacks(CLIENTBOUND, this.offeredPacks));
+            var links = List.copyOf(serverLinks);
+            opening = opening(brand, features, ConfigurationPackets.writeKnownPacks(CLIENTBOUND, this.offeredPacks), links);
+            linksInPlay = ServerLinkPackets.write(PLAY, links);
             Set<ConfigurationPackets.KnownPack> offered = Set.copyOf(this.offeredPacks);
             if (offered.size() != this.offeredPacks.size()) throw new IllegalArgumentException("duplicate offered pack");
             var reduced = new ArrayList<byte[]>();
@@ -169,20 +178,47 @@ public final class LoginConfigurationSession {
          * enable an online listener or provide inventory, commands, or world data.
          */
         public static Configuration fromPinnedVanilla(PinnedVanillaRegistrySnapshot snapshot,String brand) throws IOException {
-            return new Configuration(Objects.requireNonNull(snapshot),brand);
+            return fromPinnedVanilla(snapshot, brand, List.of());
         }
 
-        private Configuration(PinnedVanillaRegistrySnapshot snapshot,String brand) throws IOException {
+        public static Configuration fromPinnedVanilla(PinnedVanillaRegistrySnapshot snapshot, String brand,
+                                                       List<ServerLinkPackets.Link> serverLinks) throws IOException {
+            return new Configuration(Objects.requireNonNull(snapshot), brand, serverLinks);
+        }
+
+        private Configuration(PinnedVanillaRegistrySnapshot snapshot, String brand, List<ServerLinkPackets.Link> serverLinks)
+                throws IOException {
             checkedVanilla=snapshot.verifiedExport()?snapshot:null;
             offeredPacks=snapshot.knownPacks();
-            opening=List.of(ConfigurationPackets.writeBrand(CLIENTBOUND,brand),
-                    ConfigurationPackets.writeEnabledFeatures(List.of("minecraft:vanilla")),snapshot.offerPacket());
+            var links = List.copyOf(serverLinks);
+            opening = opening(brand, List.of("minecraft:vanilla"), snapshot.offerPacket(), links);
+            linksInPlay = ServerLinkPackets.write(PLAY, links);
             knownRegistryPackets=snapshot.compactPackets();
             fullRegistryPackets=snapshot.fullPackets();
             tags=snapshot.tagPacket();
             conduct=List.of();
             resourcePackRequired=false;
             resourcePack=null;
+            resourcePackInPlay=null;
+        }
+
+        private static List<byte[]> opening(String brand, List<String> features, byte[] packOffer,
+                                            List<ServerLinkPackets.Link> links) throws IOException {
+            var packets = new ArrayList<byte[]>(4);
+            packets.add(ConfigurationPackets.writeBrand(CLIENTBOUND, brand));
+            if (!links.isEmpty()) packets.add(ServerLinkPackets.write(CONFIGURATION, links));
+            packets.add(ConfigurationPackets.writeEnabledFeatures(features));
+            packets.add(packOffer);
+            return List.copyOf(packets);
+        }
+
+        /** Explicit Play refresh, also carrying an empty list when there are no links. */
+        public byte[] serverLinksInPlay() { return linksInPlay.clone(); }
+
+        /** Play packets for a resumed session: remove previous packs before offering the current one. */
+        public List<byte[]> resourcePackRefreshInPlay() {
+            byte[] pop = ConfigurationPackets.writeResourcePackPop(PLAY, Optional.empty());
+            return resourcePackInPlay == null ? List.of(pop) : List.of(pop, resourcePackInPlay.clone());
         }
 
         private RegistryReconfiguration reload(Result original,boolean previousPinned,java.util.function.BooleanSupplier alive) {

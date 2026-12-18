@@ -45,6 +45,7 @@ public final class LoginConfigurationTest {
     public static void main(String[] args) throws Exception {
         successful(PACKS, true, 20);
         successful(List.of(EXTRAS, VANILLA), false, TcpFrameCodec.DISABLED);
+        offeredServerLinks();
         playPrefixAcrossEncryption(24);
         playPrefixAcrossEncryption(TcpFrameCodec.DISABLED);
         preparedSpawnBootstrap(false);
@@ -112,6 +113,24 @@ public final class LoginConfigurationTest {
                     "configuration metadata");
             check(invoked.get() == 1, "one verifier call");
             check(client.receive() == null, "test transport does not enter play");
+        }
+    }
+
+    private static void offeredServerLinks() throws Exception {
+        var config = new LoginConfigurationSession.Configuration("calcite", List.of("minecraft:vanilla"), PACKS,
+                List.of(), TAGS, List.of(), Optional.empty(), ServerLinkPacketsTest.fixture());
+        var flow = new LoginConfigurationSession((name, digest, peer) -> Optional.of(AUTHENTICATED), config,
+                SERVER_SESSION_ID, 20, true);
+        try (var fixture = new Fixture(flow)) {
+            var client = fixture.client;
+            client.begin(false);
+            client.awaitEncryption();
+            client.awaitConfiguration(20, PACKS, ServerLinkPacketsTest.reference().getFirst());
+            client.send(ConfigurationPackets.writeKnownPacks(SERVERBOUND, PACKS));
+            check(ConfigurationPackets.readTags(client.receive()).equals(TAGS), "links did not change registry tags");
+            check(Arrays.equals(client.receive(), ConfigurationPackets.finish()), "links did not change finish");
+            client.send(ConfigurationPackets.acceptedFinish());
+            check(fixture.result.get(4, TimeUnit.SECONDS).acceptedAllKnownPacks(), "ordinary configuration completed");
         }
     }
 
@@ -708,6 +727,11 @@ public final class LoginConfigurationTest {
         private void awaitConfiguration(int threshold) throws Exception { awaitConfiguration(threshold,PACKS); }
 
         private void awaitConfiguration(int threshold,List<ConfigurationPackets.KnownPack> expectedPacks) throws Exception {
+            awaitConfiguration(threshold, expectedPacks, null);
+        }
+
+        private void awaitConfiguration(int threshold, List<ConfigurationPackets.KnownPack> expectedPacks,
+                                        byte[] expectedLinks) throws Exception {
             if (threshold >= 0) check(LoginPackets.readCompression(receive()) == threshold, "deferred compression setup");
             var finish = LoginPackets.readFinished(receive());
             check(finish.profile().equals(AUTHENTICATED) && finish.sessionId().equals(SERVER_SESSION_ID), "authority profile finish");
@@ -717,6 +741,9 @@ public final class LoginConfigurationTest {
             var brand = ConfigurationPackets.readCustomPayload(CLIENTBOUND, receive());
             check(brand.channel().equals("minecraft:brand") && new PacketReader(brand.bytes()).string(32767).equals("calcite"),
                     "brand opens configuration");
+            if (expectedLinks != null) {
+                check(Arrays.equals(receive(), expectedLinks), "server links follow brand and precede enabled features");
+            }
             check(ConfigurationPackets.readEnabledFeatures(receive()).equals(List.of("minecraft:vanilla")), "features");
             check(ConfigurationPackets.readKnownPacks(CLIENTBOUND, receive()).equals(expectedPacks), "known pack offer");
         }
