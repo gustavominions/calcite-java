@@ -41,6 +41,7 @@ public final class PreparedWorldEdit implements AutoCloseable {
     private static final int STONE = VanillaWorldRegistries.v26_4_1().blockStates().decode(new StringTag("minecraft:stone"));
 
     public record Join(AuthoritativeMovement.Teleport teleport, ChunkPacket center) {}
+    private record StagedUse(PlayBlockUsePackets.UseItemOn action, boolean cancelledInteraction) {}
 
     private final Result admission;
     private final SavedWorldStart world;
@@ -59,7 +60,7 @@ public final class PreparedWorldEdit implements AutoCloseable {
     private ChunkPos center;
     private IOException failure;
     private boolean closed;
-    private PlayBlockUsePackets.UseItemOn queuedUse;
+    private StagedUse queuedUse, activeUse;
     private Stack lastSent;
     private int contentState;
 
@@ -133,17 +134,36 @@ public final class PreparedWorldEdit implements AutoCloseable {
     PlayContainerPackets.ContentUpdate<Stack> initialStock() {
         bindOwner();
         if (contentState != 0) throw new IllegalStateException("editable stock content already initialized");
-        var slots = new ArrayList<Stack>(PlayerInventory.MENU_SLOTS);
-        for (int i = 0; i < PlayerInventory.MENU_SLOTS; i++) slots.add(stock.menuSlot(i));
-        contentState = 1;
-        lastSent = stock.selected(hand.selected());
-        return new PlayContainerPackets.ContentUpdate<>(0, contentState, slots, null);
+        var initial = stockContent(1);
+        stockSent(initial);
+        return initial;
     }
 
-    void stage(PlayBlockUsePackets.UseItemOn use) {
+    private PlayContainerPackets.ContentUpdate<Stack> stockContent(int state) {
+        var slots = new ArrayList<Stack>(PlayerInventory.MENU_SLOTS);
+        for (int i = 0; i < PlayerInventory.MENU_SLOTS; i++) slots.add(stock.menuSlot(i));
+        return new PlayContainerPackets.ContentUpdate<>(0, state, slots, null);
+    }
+
+    private void stockSent(PlayContainerPackets.ContentUpdate<Stack> sent) {
+        contentState = sent.state();
+        lastSent = sent.slots().get(36 + hand.selected());
+    }
+
+    void stage(PlayBlockUsePackets.UseItemOn use) { stage(use, false); }
+
+    /** Stages this local use with an already-settled event-12 veto. No plugin is called. */
+    public void stageCancelledInteraction(PlayBlockUsePackets.UseItemOn use) { stage(use, true); }
+
+    private void stage(PlayBlockUsePackets.UseItemOn use, boolean cancelledInteraction) {
         live();
-        if (queuedUse != null) throw new IllegalStateException("one editable local use per Play tick");
-        queuedUse = Objects.requireNonNull(use);
+        if (queuedUse != null || activeUse != null) throw new IllegalStateException("one editable local use per Play tick");
+        if (cancelledInteraction) {
+            var current = motion.snapshot();
+            if (!current.loaded() || current.awaitingTeleport())
+                throw new IllegalStateException("settled cancellation requires ready local Play");
+        }
+        queuedUse = new StagedUse(Objects.requireNonNull(use), cancelledInteraction);
     }
 
     void beginPlayback(Consumer<byte[]> out, Predicate<ChunkPos> sent) {
@@ -155,7 +175,13 @@ public final class PreparedWorldEdit implements AutoCloseable {
         var use = queuedUse;
         queuedUse = null;
         if (!sent.test(center)) throw new IOException("editable local use requires its sent center column");
-        dig.receive(PlayBlockUsePackets.USE_ITEM_ON_PACKET_ID, PlayBlockUsePackets.write(use), out, sent);
+        if (activeUse != null) throw new IllegalStateException("local use already in progress");
+        activeUse = use;
+        try {
+            dig.receive(PlayBlockUsePackets.USE_ITEM_ON_PACKET_ID, PlayBlockUsePackets.write(use.action()), out, sent);
+        } finally {
+            activeUse = null;
+        }
     }
 
     void broadcastStock(Consumer<byte[]> out) throws IOException {
@@ -172,24 +198,24 @@ public final class PreparedWorldEdit implements AutoCloseable {
     void drainPlayback(Result source, BoundedPlayTranscript.CloseInfo close) throws IOException {
         live();
         closed = true;
+        queuedUse = null;
         lease.drainedEditedStock(source, close, stock, null, hand.selected());
     }
 
-    /** One local owner turn with already supplied typed inputs. Only center-column block updates and ACKs are exposed. */
+    /** One local owner turn with already supplied typed inputs and bounded center-column corrections. */
     public List<byte[]> tick(List<PlayMovementPackets.Inbound> moves, Optional<PlayBlockUsePackets.UseItemOn> use) throws IOException {
         live();
         try {
+            if (use.isPresent()) stage(use.orElseThrow());
             var out = new ArrayList<byte[]>();
             motion.beginOwnerTick();
             dig.beginNetworkTick(out::add, center::equals);
             for (var move : List.copyOf(moves)) checkMove(motion.receive(move), out);
-            if (use.isPresent()) {
-                dig.receive(PlayBlockUsePackets.USE_ITEM_ON_PACKET_ID, PlayBlockUsePackets.write(use.orElseThrow()),
-                        out::add, center::equals);
-            }
+            applyStaged(out::add, center::equals);
             checkMove(motion.endOwnerTick(true), out);
             return List.copyOf(out);
         } catch (IOException | RuntimeException error) {
+            queuedUse = null;
             failure = error instanceof IOException io ? io : new IOException("editable local tick failed", error);
             throw failure;
         }
@@ -241,6 +267,13 @@ public final class PreparedWorldEdit implements AutoCloseable {
             }
             public boolean withinBorder(int dimension, calcite.game.BlockPos at) { return insideBorder(block(at)); }
             public boolean blockItem(StockHeldPlacement.Held held) { return hand.supports(held); }
+            public boolean listensForInteraction() { return activeUse != null && activeUse.cancelledInteraction(); }
+            public boolean interactionCancelled(PlayerBlockUse.Hit hit) { return listensForInteraction(); }
+            public void sendInventory() {
+                var repair = stockContent((contentState + 1) & 32767);
+                effects.correctStock(repair);
+                stockSent(repair);
+            }
             public void sendBlockIn(int dimension, calcite.game.BlockPos pos) {
                 blockAt(dimension, pos).ifPresent(state -> effects.correct(block(pos), state));
             }
@@ -271,6 +304,7 @@ public final class PreparedWorldEdit implements AutoCloseable {
         bindOwner();
         if (closed) return;
         closed = true;
+        queuedUse = null;
         try {
             if (anchor != null) {
                 var close = new BoundedPlayTranscript.CloseInfo(reason, motion.snapshot(),

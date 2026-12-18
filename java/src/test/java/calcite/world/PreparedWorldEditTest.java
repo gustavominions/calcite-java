@@ -91,7 +91,7 @@ public final class PreparedWorldEditTest {
                 var layer = decoded.block().get((LIGHT.y() >> 4) - (BOUNDS.minSection() - 1));
                 equal(14, layer.get(LIGHT.x() & 15, LIGHT.y() & 15, LIGHT.z() & 15));
             }
-            System.out.println("Prepared edit: owner placement, light and ACK, stock debit and pose survive clean reopen; failed edit writes nothing");
+            System.out.println("Prepared edit: stock correction, owner placement, light and ACK; clean reopen preserves stock and pose");
         } finally {
             try (var paths = Files.walk(root)) {
                 for (var p : paths.sorted(Comparator.reverseOrder()).toList()) Files.delete(p);
@@ -109,9 +109,20 @@ public final class PreparedWorldEditTest {
             bytes(originalColumn, join.center().encode());
             var warp = join.teleport();
             var from = warp.position();
+            if (!save) {
+                var click = new PlayBlockUsePackets.UseItemOn(0, SUPPORT.pack(), 1, .5f, 1f, .5f,
+                        false, false, 22);
+                try {
+                    edit.stageCancelledInteraction(click);
+                    throw new AssertionError("settled cancellation crossed the spawn acknowledgement");
+                } catch (IllegalStateException expected) {
+                    equal("settled cancellation requires ready local Play", expected.getMessage());
+                }
+            }
             equal(List.of(), edit.tick(List.of(new PlayMovementPackets.TeleportAccepted(warp.id(),
                     from.x(), from.y(), from.z(), warp.angles().yaw(), warp.angles().pitch()),
                     new PlayMovementPackets.PlayerLoaded()), Optional.empty()));
+            if (!save) cancelledInteraction(edit);
             var use = new PlayBlockUsePackets.UseItemOn(0, SUPPORT.pack(), 1, .5f, 1f, .5f, false, false, 23);
             equal(2, edit.held().orElseThrow().count());
             var moved = new PlayMovementPackets.PositionRotation(MOVED.x(), MOVED.y(), MOVED.z(), LOOK.yaw(), LOOK.pitch(), 1);
@@ -155,6 +166,34 @@ public final class PreparedWorldEditTest {
         }
     }
 
+    private static void cancelledInteraction(PreparedWorldEdit edit) throws IOException {
+        edit.stageCancelledInteraction(new PlayBlockUsePackets.UseItemOn(0, SUPPORT.pack(), 1, 3f, 1f, .5f,
+                false, false, 21));
+        equal(List.of(), edit.tick(List.of(), Optional.empty()));
+        var badAck = edit.tick(List.of(), Optional.empty());
+        equal(1, badAck.size());
+        bytes(nativeBody("ack-21"), badAck.getFirst());
+
+        var click = new PlayBlockUsePackets.UseItemOn(0, SUPPORT.pack(), 1, .5f, 1f, .5f, false, false, 22);
+        edit.stageCancelledInteraction(click);
+        try {
+            edit.stageCancelledInteraction(new PlayBlockUsePackets.UseItemOn(0, SUPPORT.pack(), 1, .5f, 1f, .5f,
+                    false, false, 23));
+            throw new AssertionError("changed the queued local action");
+        } catch (IllegalStateException expected) {
+            equal("one editable local use per Play tick", expected.getMessage());
+        }
+        var correction = edit.tick(List.of(), Optional.empty());
+        equal(3, correction.size());
+        var names = List.of("inventory", "clicked", "adjacent");
+        for (int i = 0; i < names.size(); i++)
+            bytes(nativeBody("prepared-interaction-cancel-native.tsv", names.get(i)), correction.get(i));
+        equal(2, edit.held().orElseThrow().count());
+        var ack = edit.tick(List.of(), Optional.empty());
+        equal(1, ack.size());
+        bytes(nativeBody("prepared-interaction-cancel-native.tsv", "ack"), ack.getFirst());
+    }
+
     private static String packetName(byte[] body) {
         try { return PacketRegistry.name(MinecraftProtocol.State.PLAY, PacketRegistry.Direction.CLIENTBOUND, new PacketReader(body).varInt()); }
         catch (IOException invalid) { throw new AssertionError(invalid); }
@@ -180,8 +219,12 @@ public final class PreparedWorldEditTest {
     }
 
     static byte[] nativeBody(String label) throws IOException {
+        return nativeBody("stock-held-placement-calcite-26.4.1.tsv", label);
+    }
+
+    private static byte[] nativeBody(String resource, String label) throws IOException {
         try (var input = Objects.requireNonNull(PreparedWorldEditTest.class
-                .getResourceAsStream("/calcite/world/stock-held-placement-calcite-26.4.1.tsv"))) {
+                .getResourceAsStream("/calcite/world/" + resource))) {
             String prefix = label + "\t";
             return new String(input.readAllBytes(), StandardCharsets.US_ASCII).lines().filter(row -> row.startsWith(prefix))
                     .map(row -> HexFormat.of().parseHex(row.substring(prefix.length()))).findFirst().orElseThrow();

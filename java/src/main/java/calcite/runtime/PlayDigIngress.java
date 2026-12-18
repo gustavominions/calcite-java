@@ -4,9 +4,13 @@ import calcite.game.PlayerDigging;
 import calcite.game.PlayDiggingBinding;
 import calcite.game.PlayBlockUseBinding;
 import calcite.game.PlayerBlockUse;
+import calcite.game.PlayerInventory;
 import calcite.wire.PlayBlockActionPackets;
 import calcite.wire.PlayBlockUsePackets;
+import calcite.wire.PlayContainerPackets;
 import calcite.wire.ProtocolException;
+import calcite.wire.ScalarItemStacks;
+import calcite.wire.ScalarItemStacks.Stack;
 import calcite.world.BlockPos;
 import calcite.world.ChunkPos;
 import calcite.world.SavedLightingWorld;
@@ -23,6 +27,9 @@ public final class PlayDigIngress {
     public interface Effects {
         void acknowledge(int sequence);
         void correct(BlockPos pos,int visibleState);
+        default void correctStock(PlayContainerPackets.ContentUpdate<Stack> content){
+            throw new IllegalStateException("stock correction outside prepared owner");
+        }
         /** Send the committed block and light only to the initiating player's already-sent chunks. */
         void edited(SavedLightingWorld.Edit edit);
     }
@@ -65,6 +72,13 @@ public final class PlayDigIngress {
             public void correct(BlockPos pos,int visibleState){
                 requireOutput();
                 if(sent.test(pos.chunk()))emit(PlayBlockActionPackets.writeResponse(new PlayBlockActionPackets.Update(pos.pack(),visibleState)));
+            }
+            public void correctStock(PlayContainerPackets.ContentUpdate<Stack> content){
+                requireOutput();
+                if(editable==null||content.container()!=0||content.slots().size()!=PlayerInventory.MENU_SLOTS||content.cursor()!=null)
+                    throw new IllegalStateException("stock correction outside prepared owner");
+                try{emit(PlayContainerPackets.writeContent(content,ScalarItemStacks.builtin().stockLiteralCodec()));}
+                catch(ProtocolException invalid){throw new UncheckedIOException(invalid);}
             }
             public void edited(SavedLightingWorld.Edit edit){
                 requireOutput();Objects.requireNonNull(edit);
