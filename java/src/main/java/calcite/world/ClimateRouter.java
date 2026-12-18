@@ -180,22 +180,9 @@ public final class ClimateRouter {
                                      : (c,x,y,z)->noise.sample(z*.25,x*.25,0)*4.0f;
             }
             case "g" -> {
-                int axis=integer(n.get(1)), from=integer(n.get(2)), to=integer(n.get(3)), mode=integer(n.get(6));
-                float value=floating(n,4), factor=(floating(n,5)-value)/(float)(to-from);
-                yield (c,x,y,z)->{
-                    int coord=coordinate(axis,x,y,z);
-                    int relative=coord-from, span=to-from;
-                    int local=switch(mode) {
-                        case 0 -> Math.clamp(coord,Math.min(from,to),Math.max(from,to))-from;
-                        case 1 -> Math.floorMod(relative,span);
-                        case 2 -> {
-                            int tile=Math.floorDiv(relative,span), part=relative-tile*span;
-                            yield (tile&1)==0?part:span-part;
-                        }
-                        default -> throw new IllegalStateException("invalid climate gradient");
-                    };
-                    return value+(float)local*factor;
-                };
+                var gradient = DensityGradient.resolved(integer(n.get(1)), integer(n.get(6)),
+                        integer(n.get(2)), integer(n.get(3)), floating(n,4), floating(n,5));
+                yield (c,x,y,z)->gradient.sample(x,y,z);
             }
             case "l" -> {
                 int a=integer(n.get(1)), f=integer(n.get(2)), s=integer(n.get(3));
@@ -425,7 +412,6 @@ public final class ClimateRouter {
         return noises[index]=TerrainNoise.normal(random,p,nether);
     }
 
-    private static int coordinate(int axis,int x,int y,int z) { return axis==0?x:axis==1?y:z; }
 
     private static float distance(int metric,float x,float y,float z) {
         return switch(metric) {

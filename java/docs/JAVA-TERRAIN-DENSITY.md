@@ -51,3 +51,21 @@ JAR or reference output is not included.
 The verified run had 5,397 point samples and 65,898 bulk samples
 per field, 142,590 total. The concatenated reference digest is
 `71a1631d987a7512372a1d61520993e9f46adede1e8cb32d61dd3d0ed02ef22b`.
+
+## Direct gradient slice
+
+`DensityGradientSlice` also accepts direct stock `gradient` roots, with
+the default Overworld anchor context. It supports clamp, repeat and mirrored
+repeat on any block axis, and stock vertical anchors for the Y axis. Range,
+axis flags, point reads, and X/Z/Y volume output use the density v1 shapes.
+The built-in routers and this reader use the same sampler.
+
+The detached test checks all 48 sealed gradient cases (117,189 binary32
+samples), including descending intervals. A fresh run of the pinned native
+adapter also matches the published strict-math Vanilla hashes for those
+cases. Four additional pinned-native cases exercise vertical anchors,
+distinct anchors resolving to the same Y, a full signed-int span, and
+signed zero. No generated files or new assets are needed to run the Java
+test. The adapter does not advertise the complete `density` probe:
+router roots, custom settings, other subtypes and nested expressions are
+not part of this slice.
