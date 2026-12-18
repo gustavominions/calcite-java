@@ -31,6 +31,16 @@ final class DensitySliceReader {
         return operation.compile(value, multiple, literal != null && literal == 1f);
     }
 
+    DirectDensitySlice.Root power(Map<?,?> node) {
+        if (!kind(node).equals("pow")) throw new UnsupportedOperationException("expected a stock density power function");
+        Object base = node.get("base"), exponent = node.get("exponent");
+        var b = input(base, 1);
+        var e = input(exponent, 1);
+        // A literal base takes precedence over the compiler's constant exponent cases.
+        Float fixedExponent = constantValue(base) == null ? constantValue(exponent) : null;
+        return DensityPower.compile(b, e, fixedExponent);
+    }
+
     private DirectDensitySlice.Root arithmetic(Map<?,?> node, int depth) {
         String kind = kind(node);
         if (kind.equals("clamp")) {

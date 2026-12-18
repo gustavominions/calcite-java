@@ -17,13 +17,36 @@ final class ArithmeticDensityProfile {
     private static final Set<String> BINARY_FIELDS = Set.of("type", "left", "right");
     private static final Set<String> CLAMP_FIELDS = Set.of("type", "input", "min", "max");
     private static final Set<String> UNARY_FIELDS = Set.of("type", "input");
+    private static final Set<String> ROUNDING = Set.of("floor", "round", "ceil", "truncate");
+    private static final Set<String> ROUNDING_FIELDS = Set.of("type", "input", "multiple");
+    private static final Set<String> POWER_FIELDS = Set.of("type", "base", "exponent");
 
     private int children;
 
     static boolean accepts(Map<String, Object> input) {
+        var root = root(input);
+        return root != null && new ArithmeticDensityProfile().arithmetic(root, kind(root), 0);
+    }
+
+    static boolean acceptsRounding(Map<String, Object> input) {
+        var root = root(input);
+        if (root == null || !ROUNDING.contains(kind(root)) || !(root.keySet().equals(UNARY_FIELDS)
+                || root.keySet().equals(ROUNDING_FIELDS))) return false;
+        var bounds = new ArithmeticDensityProfile();
+        return bounds.child(root.get("input"), 1) && bounds.child(root.containsKey("multiple") ? root.get("multiple") : 1L, 1);
+    }
+
+    static boolean acceptsPower(Map<String, Object> input) {
+        var root = root(input);
+        if (root == null || !kind(root).equals("pow") || !root.keySet().equals(POWER_FIELDS)) return false;
+        var bounds = new ArithmeticDensityProfile();
+        return bounds.child(root.get("base"), 1) && bounds.child(root.get("exponent"), 1);
+    }
+
+    private static Map<?, ?> root(Map<String, Object> input) {
         return input.keySet().equals(INPUT) && input.get("functions") instanceof List<?> roots && roots.size() == 1
                 && roots.getFirst() instanceof Map<?, ?> root && root.size() == 1
-                && root.get("function") instanceof Map<?, ?> function && new ArithmeticDensityProfile().arithmetic(function, kind(function), 0);
+                && root.get("function") instanceof Map<?, ?> function ? function : null;
     }
 
     private boolean arithmetic(Map<?, ?> node, String type, int depth) {

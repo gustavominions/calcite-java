@@ -23,6 +23,8 @@ LITERAL_TEXT = "explicit_literal_text_slice"
 DIRECT_DENSITY = "explicit_direct_density_slice"
 UNARY_DENSITY = "explicit_unary_density_slice"
 ARITHMETIC_DENSITY = "explicit_arithmetic_density_slice"
+ROUNDING_DENSITY = "explicit_rounding_density_slice"
+POWER_DENSITY = "explicit_power_density_slice"
 SAVED_DATAFIX = "explicit_saved_datafix_slice"
 FLAT_WORLDGEN_DATAFIX = "explicit_flat_worldgen_datafix_slice"
 STRUCTURE_PALETTE_DATAFIX = "explicit_structure_palette_datafix_slice"
@@ -47,6 +49,8 @@ def report_profile(report, reference):
     flags[DIRECT_DENSITY] = report.get(DIRECT_DENSITY, False)
     flags[UNARY_DENSITY] = report.get(UNARY_DENSITY, False)
     flags[ARITHMETIC_DENSITY] = report.get(ARITHMETIC_DENSITY, False)
+    flags[ROUNDING_DENSITY] = report.get(ROUNDING_DENSITY, False)
+    flags[POWER_DENSITY] = report.get(POWER_DENSITY, False)
     flags[SAVED_DATAFIX] = report.get(SAVED_DATAFIX, False)
     flags[FLAT_WORLDGEN_DATAFIX] = report.get(FLAT_WORLDGEN_DATAFIX, False)
     flags[STRUCTURE_PALETTE_DATAFIX] = report.get(STRUCTURE_PALETTE_DATAFIX, False)

@@ -37,7 +37,53 @@ public final class ArithmeticDensityProfileTest {
         Object wide = 0;
         for (int i = 0; i < 11; i++) wide = binary("add", wide, wide);
         check(false, envelope(wide));
+        rounding();
+        power();
         System.out.println("Arithmetic density profile: disjoint root families, safe expression bounds and default context only");
+    }
+
+    private static void rounding() {
+        var floor = Map.of("type", "minecraft:floor", "input", binary("add", 2.5, -0.25));
+        checkRounding(true, envelope(floor));
+        for (String type : List.of("round", "ceil", "truncate"))
+            checkRounding(true, envelope(Map.of("type", type, "input", -1.25, "multiple", binary("max", 0.5, 0.25))));
+        checkRounding(false, envelope(binary("add", 2, 3)));
+        checkRounding(false, envelope(Map.of("type", "floor", "input", floor)));
+        checkRounding(false, envelope(Map.of("type", "round", "input", 0, "multiple", floor)));
+        checkRounding(false, envelope(Map.of("type", "ceil", "input", binary("add", "minecraft:overworld/ridges", 1))));
+        checkRounding(false, envelope(Map.of("type", "truncate", "input", 0, "multiple", Map.of("type", "cache", "input", 1))));
+        checkRounding(false, envelope(Map.of("type", "floor", "input", 1, "rounding_mode", "closest")));
+        var multipleRoots = new HashMap<>(envelope(floor));
+        multipleRoots.put("functions", List.of(Map.of("function", floor), Map.of("function", floor)));
+        checkRounding(false, multipleRoots);
+        var configured = new HashMap<>(envelope(floor));
+        configured.put("settings", "minecraft:overworld");
+        checkRounding(false, configured);
+        Object wide = 0;
+        for (int i = 0; i < 10; i++) wide = binary("add", wide, wide);
+        checkRounding(false, envelope(Map.of("type", "round", "input", wide, "multiple", wide)));
+    }
+
+    private static void power() {
+        var power = Map.of("type", "minecraft:pow", "base", binary("add", 2.5, -0.25),
+                "exponent", Map.of("type", "negate", "input", -2));
+        checkPower(true, envelope(power));
+        checkPower(true, envelope(Map.of("type", "pow", "base", -0.0, "exponent", 2)));
+        checkPower(false, envelope(binary("mul", 2, 3)));
+        checkPower(false, envelope(Map.of("type", "pow", "base", 2)));
+        checkPower(false, envelope(Map.of("type", "pow", "base", 0, "exponent", power)));
+        checkPower(false, envelope(Map.of("type", "pow", "base", Map.of("type", "round", "input", 1), "exponent", 2)));
+        checkPower(false, envelope(Map.of("type", "pow", "base", 0, "exponent", "minecraft:overworld/depth")));
+        checkPower(false, envelope(Map.of("type", "pow", "base", 2, "exponent", 3, "extra", 1)));
+        var configured = new HashMap<>(envelope(power));
+        configured.put("settings", "minecraft:overworld");
+        checkPower(false, configured);
+        var multipleRoots = new HashMap<>(envelope(power));
+        multipleRoots.put("functions", List.of(Map.of("function", power), Map.of("function", power)));
+        checkPower(false, multipleRoots);
+        Object wide = 0;
+        for (int i = 0; i < 10; i++) wide = binary("add", wide, wide);
+        checkPower(false, envelope(Map.of("type", "pow", "base", wide, "exponent", wide)));
     }
 
     private static Map<String, Object> binary(String type, Object left, Object right) {
@@ -51,5 +97,16 @@ public final class ArithmeticDensityProfileTest {
 
     private static void check(boolean expected, Map<String, Object> input) {
         if (ArithmeticDensityProfile.accepts(input) != expected) throw new AssertionError("unexpected arithmetic profile: " + input);
+    }
+
+    private static void checkRounding(boolean expected, Map<String, Object> input) {
+        if (ArithmeticDensityProfile.acceptsRounding(input) != expected || (expected && ArithmeticDensityProfile.accepts(input)))
+            throw new AssertionError("unexpected rounding profile: " + input);
+    }
+
+    private static void checkPower(boolean expected, Map<String, Object> input) {
+        if (ArithmeticDensityProfile.acceptsPower(input) != expected
+                || (expected && (ArithmeticDensityProfile.accepts(input) || ArithmeticDensityProfile.acceptsRounding(input))))
+            throw new AssertionError("unexpected power profile: " + input);
     }
 }

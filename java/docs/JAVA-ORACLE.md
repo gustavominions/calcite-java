@@ -100,6 +100,8 @@ These flags are for the framed oracle, not the server.
 [single-root gradient and distance replay](JAVA-TERRAIN-DENSITY.md#framed-direct-density-slice).
 `--density-unary-slice` opts in to [stock unary replay](JAVA-TERRAIN-DENSITY.md#unary-density-slice).
 `--density-arithmetic-slice` opts in to [stock arithmetic and clamp replay](JAVA-TERRAIN-DENSITY.md#arithmetic-density-slice).
+`--density-rounding-slice` opts in to [stock rounding replay](JAVA-TERRAIN-DENSITY.md#rounding-density-slice).
+`--density-power-slice` opts in to [stock power replay](JAVA-TERRAIN-DENSITY.md#power-density-slice).
 
 ### Literal and object text slice
 

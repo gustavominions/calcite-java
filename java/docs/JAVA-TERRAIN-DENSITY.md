@@ -187,3 +187,47 @@ the recorded Vanilla hashes. A further native matrix covers 952
 expressions (6,664 samples) with signed zero, subnormal values, ties,
 int saturation, NaI, infinities and varying multiples. Nested rounding,
 registry references and custom settings are not part of this slice.
+
+`--density-rounding-slice` exposes one supported rounding root in the
+default context, separately from the direct, unary and arithmetic flags.
+
+```sh
+python3 tools/parity_inventory.py --upstream "$PINNED_UPSTREAM" \
+  --native-adapter "$NATIVE_ADAPTER" --native-receipt "$NATIVE_RECEIPT" \
+  --density-rounding-slice --probe density --gate observe --report target/density-rounding.json
+```
+
+With the verified local game bundle in the native checkout, the selected
+sweep matches 33 of 842 cases on both axes (the 32 dedicated cases and
+one supported generated tree). With all four density flags, 296 match
+and 546 remain unimplemented.
+
+## Power density slice
+
+`DensityPowerSlice` accepts a stock `pow` root with a base and exponent
+from the bounded arithmetic expressions. It ports the stock interval
+rules for positive, negative and signed-zero bases, finite and infinite
+bounds, and NaI. Constant exponent cases use the original binary32
+square, cube, square root and reciprocal operations in their original
+order; a literal base takes precedence and uses general power.
+
+The standalone test matches all 32 sealed power cases (79,392 samples)
+against the recorded strict-math Vanilla hashes and their reproduction
+by the pinned native adapter. A native matrix covers 572 more
+expressions (4,004 samples) with signed zero, negative and infinite
+bounds, fixed and varying exponents, and undefined values. Nested power,
+registry references, and custom settings are outside this slice.
+
+`--density-power-slice` exposes a single supported power root in the
+default context, separately from the four earlier density flags.
+
+```sh
+python3 tools/parity_inventory.py --upstream "$PINNED_UPSTREAM" \
+  --native-adapter "$NATIVE_ADAPTER" --native-receipt "$NATIVE_RECEIPT" \
+  --density-power-slice --probe density --gate observe --report target/density-power.json
+```
+
+With the verified local game bundle in the native checkout, the selected
+sweep matches 34 of 842 cases on both axes: 32 dedicated fixtures, one
+generated tree and the infinite-power edge case. With all five density
+flags, 330 match and 512 remain unimplemented.
