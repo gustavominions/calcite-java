@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.UUID;
 import calcite.wire.PackedVelocity.Vec;
 import static calcite.wire.PacketRegistry.Direction.CLIENTBOUND;
@@ -16,11 +17,12 @@ public final class PlayEntityPackets {
             POS=id(CLIENTBOUND,"move_entity_pos"), POS_ROT=id(CLIENTBOUND,"move_entity_pos_rot"),
             ROT=id(CLIENTBOUND,"move_entity_rot"), SYNC=id(CLIENTBOUND,"entity_position_sync"),
             TELEPORT=id(CLIENTBOUND,"teleport_entity"), REMOVE=id(CLIENTBOUND,"remove_entities"),
-            MOUNT=id(CLIENTBOUND,"set_passengers"), BUNDLE=id(CLIENTBOUND,"bundle_delimiter");
+            MOUNT=id(CLIENTBOUND,"set_passengers"), LINK=id(CLIENTBOUND,"set_entity_link"),
+            BUNDLE=id(CLIENTBOUND,"bundle_delimiter");
     private static final int MAX_STEPS=4096, MAX_ENTITIES=65536;
     private PlayEntityPackets() {}
 
-    public sealed interface Packet permits Spawn,Velocity,Head,Delta,Rotation,Sync,Teleport,Remove,Passengers,Bundle {}
+    public sealed interface Packet permits Spawn,Velocity,Head,Delta,Rotation,Sync,Teleport,Remove,Passengers,EntityLink,Bundle {}
     public record Spawn(int entity,UUID uuid,int type,Vec position,Vec velocity,byte pitch,byte yaw,byte headYaw,
                         int entityData) implements Packet {
         public Spawn { Objects.requireNonNull(uuid); Objects.requireNonNull(position); Objects.requireNonNull(velocity); }
@@ -66,7 +68,19 @@ public final class PlayEntityPackets {
     }
     public record Remove(List<Integer> entities) implements Packet { public Remove { entities=List.copyOf(entities); } }
     public record Passengers(int vehicle,List<Integer> entities) implements Packet { public Passengers { entities=List.copyOf(entities); } }
+    /** A leash to the holder, or a detach when the holder is zero. */
+    public record EntityLink(int entity,int holder) implements Packet {}
     public record Bundle() implements Packet {}
+
+    /** The relationship tail of pairing an already selected entity, inside its existing bundle. */
+    public static List<Packet> pairingRelationships(int entity,List<Integer> passengers,
+            Optional<List<Integer>> initialPassengers,Optional<Passengers> vehicle,OptionalInt leashHolder) {
+        var packets=new ArrayList<Packet>(3);
+        if(!passengers.isEmpty()) packets.add(new Passengers(entity,initialPassengers.orElse(passengers)));
+        vehicle.ifPresent(packets::add);
+        if(leashHolder.isPresent()) packets.add(new EntityLink(entity,leashHolder.getAsInt()));
+        return List.copyOf(packets);
+    }
 
     public static byte[] write(Packet v) throws ProtocolException {
         var w=new PacketWriter();
@@ -117,6 +131,7 @@ public final class PlayEntityPackets {
             }
             case Remove p -> { w.varInt(REMOVE); ids(w,p.entities()); }
             case Passengers p -> { w.varInt(MOUNT).varInt(p.vehicle()); ids(w,p.entities()); }
+            case EntityLink p -> w.varInt(LINK).i32(p.entity()).i32(p.holder());
             case Bundle ignored -> w.varInt(BUNDLE);
         }
         return finish(w);
@@ -157,6 +172,7 @@ public final class PlayEntityPackets {
         } else if(id==TELEPORT) result=new Teleport(r.varInt(),vector(r),vector(r),r.f32(),r.f32(),r.i32(),r.bool());
         else if(id==REMOVE) result=new Remove(ids(r));
         else if(id==MOUNT) result=new Passengers(r.varInt(),ids(r));
+        else if(id==LINK) result=new EntityLink(r.i32(),r.i32());
         else if(id==BUNDLE) result=new Bundle();
         else throw new ProtocolException("not a supported clientbound entity packet: "+id);
         r.finish(); return result;

@@ -1,0 +1,94 @@
+module riding_pairing_fixture
+
+import protocol.play.{ClientboundSetEntityLink, ClientboundSetPassengers}
+import protocol.state.{State}
+import protocol.wire.{Packet, Wire, Writer, write_packet}
+import random.legacy.{LegacyRandom}
+import world.body.{Body}
+
+struct Trace {
+    packets: List<String> = List<String>()
+}
+
+struct Recording {
+    sent: usize = 0
+}
+
+impl Recording {
+    fn send<T: Wire + Packet>(mut self, con: mut Trace, packet: T, state: State) {
+        var writer = Writer.new()
+        write_packet(packet, state, mut writer)
+        if let problem = writer.problem() { panic(problem) }
+        let digits = "0123456789abcdef"
+        var hex = String()
+        for b in writer.into_bytes() {
+            hex.push_str(digits[usize(b / 16)..usize(b / 16) + 1])
+            hex.push_str(digits[usize(b % 16)..usize(b % 16) + 1])
+        }
+        con.packets.push(hex)
+        self.sent += 1
+    }
+
+    // The pinned Network.send_riding body, with only the packet sink replaced.
+    fn send_riding(mut self, con: mut Trace, b: Body) {
+        if not b.passengers.is_empty() {
+            // What rode it as it was added, where that was fewer (CAL-1296).
+            let riders = match b.paired_riders {
+                some(r) => r.copy(),
+                none => b.passengers.copy(),
+            }
+            self.send(mut con, ClientboundSetPassengers { vehicle: b.id, passengers: riders }, State.Play)
+        }
+        if let vehicle = b.vehicle {
+            self.send(mut con, ClientboundSetPassengers { vehicle: vehicle, passengers: b.riding_with.copy() }, State.Play)
+        }
+        // Then what holds its leash, where it's leashed (CAL-179).
+        if let holder = b.leashed_to {
+            self.send(mut con, ClientboundSetEntityLink { source: b.id, dest: holder }, State.Play)
+        }
+    }
+}
+
+fn body(entity: i32) -> Body {
+    return Body { id:entity,uuid:(1,2),x:-0.5,y:63.75,z:19.0,vx:0.0,vy:0.0,vz:0.0,
+        x_rot:0.0,y_rot:0.0,width:1.0,height:1.0,eyes:0.85,gravity:0.08,random:LegacyRandom.new(123) }
+}
+
+fn trace(label: str, b: Body) {
+    var sink = Recording {}
+    var out = Trace {}
+    sink.send_riding(mut out,b)
+    assert(sink.sent == out.packets.len())
+    let packets = if out.packets.is_empty() { String("-") } else { out.packets.join(",") }
+    println("{label}\t{packets}")
+}
+
+pub fn main() {
+    var camel = body(300)
+    camel.passengers = [301,302]
+    camel.paired_riders = some([301])
+    trace("initial-camel",camel.copy())
+    camel.paired_riders = none
+    trace("settled-camel",camel)
+
+    var boat = body(66051)
+    boat.passengers = [70001,70002]
+    boat.leashed_to = some(70403)
+    trace("leashed-boat",boat)
+
+    var rider = body(70002)
+    rider.vehicle = some(66051)
+    rider.riding_with = [70001,70002]
+    trace("second-rider",rider.copy())
+    trace("unpaired",body(500))
+
+    // A detached body tree exercises all three ordered branches, not live gameplay.
+    rider.passengers = [70789]
+    rider.leashed_to = some(70403)
+    trace("relationship-order",rider)
+
+    var sink = Recording {}
+    var out = Trace {}
+    sink.send(mut out,ClientboundSetEntityLink { source:66051,dest:0 },State.Play)
+    println("clear-leash\t{out.packets.join(",")}")
+}

@@ -6,7 +6,7 @@ entity tracker or a public listener.
 
 `PlayEntityPackets` covers adding entities, setting or adding motion, packed
 head/body angles, linear and stepped delta moves, absolute and stepped position
-synchronization, teleport, passenger lists, removal and bundle delimiters.
+synchronization, teleport, passenger lists, leash links, removal and bundle delimiters.
 `PackedVelocity` handles LpVec3's one-byte zero, six-byte body and extended
 scale, including the original quantization, clamp and NaN treatment.
 `PlayEntityMetadata` supports a registry-neutral subset of the serializers,
@@ -20,6 +20,14 @@ terminator, duplicate slots, supported types, bounded collections, and no
 negative path durations. Collection ceilings are local defensive limits, not
 claims about vanilla's limits. The codecs do not allocate entity IDs, choose
 viewers, perform physics, or deliver packets automatically.
+
+For an entity the owner already chose to pair, `pairingRelationships` produces
+its own passengers (the initial snapshot where present), the passengers of
+its vehicle, and its holder's leash link, in that order. It is only the
+relationship tail inside an existing pairing bundle. Holder zero on an
+explicit link clears a leash. The in-memory Calx trace
+`tools/reference/riding_pairing_fixture.calx` retains the pinned dispatch
+bodies in `src/test/resources/wire/riding-pairing-779.tsv`.
 
 The pinned Calx fixture compiler generated 18 frames in
 `src/test/resources/wire/entity-tracking-779.hex`, including both identical
