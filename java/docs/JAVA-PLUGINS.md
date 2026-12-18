@@ -84,7 +84,7 @@ Use a separate process or a metered runtime before accepting untrusted plugins.
   capability and feature bits, and five lifecycle export declarations.
   `CalciteV1` ports wire bit layouts and call-gate ordering. A passed gate
   indicates admissibility only, not a Java implementation. `CalciteV1Core`
-  additionally ports twenty-two calls (IDs 0–9, 12, 25–29, 51–52, 66–67, 135 and 170) in a standalone
+  additionally ports twenty-seven calls (IDs 0–9, 12, 25–29, 31, 33, 36, 38, 51–52, 66–67, 135, 170 and 174) in a standalone
   byte-array adapter: ABI version/capability queries, invocation I/O, strict
   UTF-8 and log quotas, a reserved read-only scratch target map, and stable
   retained-result retry. This is not an
@@ -118,6 +118,12 @@ Use a separate process or a metered runtime before accepting untrusted plugins.
   little-endian UUIDs, UTF-8 names and retained-result behavior. No profile network requests,
   authentication decisions, guest registration, or cache updates occur in this adapter.
   See [original-host comparison](../optional/chicory/fixtures/reference/PLAYER-VIEW.md).
+- A trusted admission binding preserves the slot/generation from a connection to its
+  configuring player. The reverse link is visible only to the current connection in PLAY;
+  a departing player still has its own readable region state but no usable connection handle.
+  Player location, mode and locale respect the region/world owner (with the upstream
+  permission and NET locale exceptions). `CalciteV1AdmissionTest` uses synthetic accepted
+  profiles and actual scheduler actors. See [original-host comparison](../optional/chicory/fixtures/reference/ADMISSION.md).
 - `calcite.plugin.PluginHostTest` builds and loads real fixture JARs with a full
   JDK. `LegacyBundleTest` exercises metadata validation and path rejection
   without extraction. `CalciteV1CoreTest` checks wire golden vectors and

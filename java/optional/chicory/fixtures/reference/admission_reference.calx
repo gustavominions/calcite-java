@@ -1,0 +1,137 @@
+// Exact read-only admission/quit fixture. No executable plugin, real accounts or sockets.
+module admission_reference
+
+import plugin.abi_v1.{Location, Memory, PlayerInfo, SCOPE_REGION, SCOPE_NET, Uuid, dispatch}
+import plugin.host.{Bindings, HostBox, NetCall, NetSubject, OnlinePlayer, PermissionSubject}
+import std.bytes.{hex, u32_le, u64_le}
+
+const WORLD: u64 = 0x0300000100000000
+const OTHER_WORLD: u64 = WORLD + 1
+const A: u64 = 0x0100000300000007
+const B: u64 = A + 1
+const DEPARTING: u64 = A + 2
+const DIFFERENT_WORLD: u64 = A + 3
+const CON_A: u64 = 0x0900000300000007
+const CON_B: u64 = CON_A + 1
+const CON_JOIN: u64 = CON_A + 9
+const JOINING: u64 = A + 9
+const CURRENT: u64 = 0x0900000000000000
+
+struct Buffer { bytes: List<u8> }
+impl Memory for Buffer {
+    fn fits(self, ptr: u64, len: u64) -> bool {
+        let size = u64(self.bytes.len())
+        return len == 0 or (ptr <= size and len <= size - ptr)
+    }
+    fn read(self, ptr: u64, len: u64) -> List<u8>? {
+        if len == 0 { return some([]) }
+        if not self.fits(ptr, len) { return none }
+        return some(self.bytes[usize.wrap(ptr)..usize.wrap(ptr + len)])
+    }
+    fn write(mut self, ptr: u64, data: List<u8>) -> bool {
+        if not self.fits(ptr, u64(data.len())) { return false }
+        for i in 0..data.len() { self.bytes[usize.wrap(ptr) + i] = data[i] }
+        return true
+    }
+}
+
+fn same(actual: i32, expected: i32) {
+    if actual != expected { panic("expected {expected}, got {actual}") }
+}
+
+fn player(raw: u64, world: u64, owner: u32, departing: bool) -> OnlinePlayer {
+    return OnlinePlayer {
+        info: PlayerInfo { player: raw, world: world, uuid_most: 1, uuid_least: 2, x: 3.25, y: -64.0, z: -0.0, game_mode: 3, ping_ms: 50 },
+        name: String("Fixture"), locale: String("pt_BR"), yaw: 179.5f32, pitch: -12.25f32,
+        region: owner, departing: departing,
+    }
+}
+
+pub fn main() {
+    var bind = Bindings.empty(none)
+    bind.online = some(Shared([player(A, WORLD, 1, false), player(B, WORLD, 2, false),
+        player(DEPARTING, WORLD, 1, true), player(DIFFERENT_WORLD, OTHER_WORLD, 1, false)]))
+    bind.region = 1
+    bind.region_world = WORLD
+    var host = HostBox.new(String("admission-fixture"), 0, 1)
+    let r = host.begin(SCOPE_REGION, false, [])
+    _ = host.attach(bind.copy())
+    var h = host.wasm_host()
+    var mem: dyn Memory = Buffer { bytes: [0u8; 128] }
+    same(dispatch(mut h, mut mem, 31, r, [WORLD, u64.MAX, 12]), -2)
+    same(dispatch(mut h, mut mem, 31, r, [A, u64.MAX, 12]), -1)
+    same(dispatch(mut h, mut mem, 31, r, [A | (1u64 << 34), 0, 40]), -3)
+    same(dispatch(mut h, mut mem, 31, r, [DIFFERENT_WORLD, 0, 40]), -11)
+    same(dispatch(mut h, mut mem, 38, r, [DEPARTING, 0]), -3)
+    same(dispatch(mut h, mut mem, 38, r, [A, 0]), 0)
+    if u64_le(mem.read(0, 8)!, 0) != CON_A { panic("player generation changed") }
+    same(dispatch(mut h, mut mem, 31, r, [B, 0, 40]), -11)
+    same(dispatch(mut h, mut mem, 33, r, [B, 0]), -11)
+    same(dispatch(mut h, mut mem, 36, r, [B, 0, 40]), -11)
+    same(dispatch(mut h, mut mem, 31, r, [A, u64.MAX, 0]), 40)
+    same(dispatch(mut h, mut mem, 135, r, [0, 40]), 40)
+    let encoded = hex(mem.read(0,40)!)
+    if encoded != "00000000010000030000000000000a4000000000000050c0000000000000008000803343000044c1" {
+        panic("location bytes: {encoded}")
+    }
+    same(dispatch(mut h, mut mem, 31, r, [DEPARTING, 0, 40]), 40)
+    same(dispatch(mut h, mut mem, 33, r, [A, 124]), 0)
+    if u32_le(mem.read(124,4)!, 0) != 3 { panic("region game mode") }
+    same(dispatch(mut h, mut mem, 36, r, [DEPARTING, 0, 40]), 5)
+    if mem.read(0,5)! != "pt_BR".to_bytes() { panic("departing locale") }
+    same(dispatch(mut h, mut mem, 29, r, [DEPARTING]), 1)
+    host.end()
+    let remote = host.begin(SCOPE_REGION, false, [])
+    var remote_bind = bind.copy()
+    remote_bind.region = 2
+    _ = host.attach(remote_bind)
+    same(dispatch(mut h, mut mem, 31, remote, [A, 0, 40]), -11)
+    same(dispatch(mut h, mut mem, 38, remote, [A, 0]), 0)
+    host.end()
+
+    let configuring = host.begin(SCOPE_NET, false, [])
+    var pending = Bindings.empty(none)
+    pending.net = NetCall { connection: CON_JOIN, state: 3 }
+    pending.net_subject = some(NetSubject { player: JOINING, name: String("Joiner"), uuid: Uuid { most: 7, least: 8 } })
+    _ = host.attach(pending)
+    same(dispatch(mut h, mut mem, 38, configuring, [JOINING, 120]), 0)
+    if u64_le(mem.read(120,8)!, 0) != CON_JOIN { panic("configuring peer mapping") }
+    same(dispatch(mut h, mut mem, 38, configuring, [A, 120]), -6)
+    same(dispatch(mut h, mut mem, 174, configuring, [CURRENT, 120]), -6)
+    same(dispatch(mut h, mut mem, 174, configuring, [CON_A, 120]), -3)
+    host.end()
+    let play = host.begin(SCOPE_NET, false, [])
+    var net = Bindings.empty(none)
+    net.net = NetCall { connection: CON_A, state: 4 }
+    net.net_players = some(Shared([player(A, WORLD, 1, false)]))
+    _ = host.attach(net)
+    same(dispatch(mut h, mut mem, 174, play, [CURRENT, 121]), -1)
+    same(dispatch(mut h, mut mem, 174, play, [A, 121]), -2)
+    same(dispatch(mut h, mut mem, 174, play, [CON_B, 120]), -3)
+    same(dispatch(mut h, mut mem, 174, play, [CURRENT + 1, 120]), -3)
+    same(dispatch(mut h, mut mem, 174, play, [CURRENT, 120]), 0)
+    if u64_le(mem.read(120,8)!, 0) != A { panic("play player generation changed") }
+    same(dispatch(mut h, mut mem, 174, play, [CON_A, 120]), 0)
+    if u64_le(mem.read(120,8)!, 0) != A { panic("play player real handle") }
+    same(dispatch(mut h, mut mem, 36, play, [A, 0, 40]), 5)
+    host.end()
+    let absent = host.begin(SCOPE_NET, false, [])
+    same(dispatch(mut h, mut mem, 174, absent, [CURRENT, 120]), -6)
+    host.end()
+    let vote = host.begin(SCOPE_REGION, false, [])
+    bind.subject = some(PermissionSubject { player: A, mode: 2, uuid: Uuid { most: 1, least: 2 },
+        location: Location { world: WORLD, x: 3.25, y: -64.0, z: -0.0, yaw: 179.5f32, pitch: -12.25f32 }, dimension: String("minecraft:overworld") })
+    _ = host.attach(bind)
+    same(dispatch(mut h, mut mem, 31, vote, [A, 0, 40]), 40)
+    same(dispatch(mut h, mut mem, 31, vote, [B, 0, 40]), -3)
+    same(dispatch(mut h, mut mem, 33, vote, [A, 0]), 0)
+    if u32_le(mem.read(0,4)!,0) != 2 { panic("permission game mode") }
+    same(dispatch(mut h, mut mem, 36, vote, [A, 0, 40]), -6)
+    same(dispatch(mut h, mut mem, 38, vote, [A, 0]), -6)
+    host.end()
+    let unbound = host.begin(SCOPE_REGION, false, [])
+    same(dispatch(mut h, mut mem, 31, unbound, [A, 0, 40]), -4)
+    same(dispatch(mut h, mut mem, 174, unbound, [CON_A, 0]), -5)
+    host.end()
+    println("original admission: configuring peer and PLAY handles, departing snapshot, location wire bits, owner and subject checks")
+}

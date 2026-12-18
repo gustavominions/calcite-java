@@ -1,0 +1,155 @@
+package calcite.runtime;
+
+import calcite.wire.MinecraftProtocol;
+import calcite.wire.NbtCodec;
+import calcite.wire.NbtCodec.*;
+import java.io.*;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
+import java.nio.file.*;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.time.Clock;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.*;
+import java.util.zip.GZIPInputStream;
+import java.util.zip.GZIPOutputStream;
+
+import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
+import static java.nio.file.StandardCopyOption.ATOMIC_MOVE;
+import static java.nio.file.StandardCopyOption.REPLACE_EXISTING;
+import static java.nio.file.StandardOpenOption.*;
+
+/**
+ * Read/write the current-version players/data/<verified UUID>.dat format. Does no networking or
+ * data fixing. Call on a storage lane; callers must serialize the load and save of one UUID before
+ * letting that player reconnect. The synchronized methods also make one store instance serial.
+ */
+public final class PlayerSaveFiles {
+    public static final int VERSION=MinecraftProtocol.DATA_VERSION;
+    private static final int RAW_LIMIT=8<<20,COMPRESSED_LIMIT=RAW_LIMIT+64*1024;
+    private static final DateTimeFormatter BACKUP=DateTimeFormatter.ofPattern("uuuu-MM-dd_HH-mm-ss",Locale.ROOT);
+    private final Path folder;
+    private final Clock time;
+
+    public enum From { CURRENT, PREVIOUS }
+    public record Loaded(CompoundTag data,From from,Optional<IOException> currentWarning){}
+    public static final class VersionMismatch extends IOException {
+        private static final long serialVersionUID=1L;
+        public VersionMismatch(int got){super("player data version "+got+" is not supported; expected "+VERSION);}
+    }
+
+    public PlayerSaveFiles(Path folder,Clock time)throws IOException {
+        this.folder=Objects.requireNonNull(folder).toAbsolutePath().normalize();
+        this.time=Objects.requireNonNull(time);
+        Files.createDirectories(this.folder);
+        if(!Files.isDirectory(this.folder,NOFOLLOW_LINKS))throw new IOException("player data folder is not a directory");
+    }
+    private Path file(UUID player,String suffix){return folder.resolve(Objects.requireNonNull(player)+suffix);}
+    private static void regularIfPresent(Path p)throws IOException {
+        try {
+            if(!Files.readAttributes(p,BasicFileAttributes.class,NOFOLLOW_LINKS).isRegularFile())
+                throw new IOException("expected a regular player file: "+p.getFileName());
+        }catch(NoSuchFileException absent){}
+    }
+
+    /**
+     * Fallback to .dat_old after a missing/broken primary; preserve a bounded copy of corruption.
+     * A version mismatch is not corruption and cannot silently switch sources or create a new player.
+     * If both files exist but cannot be decoded, fail closed instead of overwriting them on exit.
+     */
+    public synchronized Optional<Loaded> load(UUID player)throws IOException {
+        Path primary=file(player,".dat"),old=file(player,".dat_old");
+        IOException broken=null;
+        regularIfPresent(primary);
+        try{return Optional.of(new Loaded(read(primary),From.CURRENT,Optional.empty()));}
+        catch(NoSuchFileException missing){}
+        catch(VersionMismatch wrong){throw wrong;}
+        catch(IOException bad){
+            broken=bad;
+            try{preserve(primary,file(player,"_corrupted_"+BACKUP.format(LocalDateTime.now(time))+".dat"));}
+            catch(IOException backupFailed){bad.addSuppressed(backupFailed);}
+        }
+        regularIfPresent(old);
+        try{return Optional.of(new Loaded(read(old),From.PREVIOUS,Optional.ofNullable(broken)));}
+        catch(NoSuchFileException absent){if(broken==null)return Optional.empty();broken.addSuppressed(absent);throw broken;}
+        catch(IOException unreadable){if(broken!=null)unreadable.addSuppressed(broken);throw unreadable;}
+    }
+
+    public synchronized void save(UUID player,CompoundTag data)throws IOException {
+        requireVersion(Objects.requireNonNull(data));
+        byte[] compressed=gzip(data);
+        Path primary=file(player,".dat"),old=file(player,".dat_old");
+        regularIfPresent(primary);regularIfPresent(old);
+        var replacement=Files.createTempFile(folder,player+"-",".dat");
+        try{
+            putAndSync(replacement,compressed);
+            // Snapshot the existing primary first, leaving it visible until replacement completes.
+            try{preserve(primary,old);}catch(NoSuchFileException fresh){}
+            Files.move(replacement,primary,ATOMIC_MOVE,REPLACE_EXISTING);
+        }finally{Files.deleteIfExists(replacement);}
+    }
+
+    /** Build the current named-root player document without changing unrelated saved fields. */
+    public static CompoundTag withPose(CompoundTag prior,String dimension,SavedPlayerPosition.Position p,
+                                       SavedPlayerPosition.Rotation r) {
+        var fields=new LinkedHashMap<String,Tag>();
+        if(prior!=null)fields.putAll(prior.children());
+        fields.put("DataVersion",new IntTag(VERSION));
+        fields.put("Dimension",new StringTag(SavedPlayerPosition.dimensionId(dimension)));
+        fields.put("Pos",new ListTag(6,List.of(
+                new DoubleTag(p.x()),new DoubleTag(p.y()),new DoubleTag(p.z()))));
+        fields.put("Rotation",new ListTag(5,List.of(new FloatTag(r.yaw()),new FloatTag(r.pitch()))));
+        return new CompoundTag(fields);
+    }
+
+    private static void requireVersion(CompoundTag c)throws IOException {
+        var v=SavedPlayerPosition.number(c.children().get("DataVersion"));
+        int version=v==null?-1:v.intValue();
+        if(version!=VERSION)throw new VersionMismatch(version);
+    }
+    private static CompoundTag read(Path f)throws IOException {
+        byte[] stored=storedBytes(f);
+        byte[] raw;
+        try(var in=new GZIPInputStream(new ByteArrayInputStream(stored))){
+            raw=in.readNBytes(RAW_LIMIT+1);
+        }
+        if(raw.length>RAW_LIMIT)throw new IOException("player NBT exceeds decompression limits");
+        if(!(NbtCodec.readNamed(raw,NbtCodec.DEFAULT_LIMITS).tag() instanceof CompoundTag c))
+            throw new IOException("player save must be a named-root compound");
+        requireVersion(c);return c;
+    }
+    private static byte[] storedBytes(Path f)throws IOException{
+        try(var in=Files.newInputStream(f,NOFOLLOW_LINKS)){
+            byte[] bytes=in.readNBytes(COMPRESSED_LIMIT+1);
+            if(bytes.length>COMPRESSED_LIMIT)throw new IOException("compressed player save exceeds input limit");
+            return bytes;
+        }
+    }
+    private static byte[] gzip(CompoundTag c)throws IOException {
+        byte[] raw=NbtCodec.writeNamed(new Named("",c));
+        if(raw.length>RAW_LIMIT)throw new IOException("player NBT exceeds serialization limit");
+        // Refuse our own writes if their NBT encoding would not load through the bounded read path.
+        NbtCodec.readNamed(raw,NbtCodec.DEFAULT_LIMITS);
+        var sink=new ByteArrayOutputStream();
+        try(var out=new GZIPOutputStream(sink)){out.write(raw);}
+        return sink.toByteArray();
+    }
+    private void preserve(Path current,Path to)throws IOException {
+        regularIfPresent(current);regularIfPresent(to);
+        byte[] bytes=storedBytes(current);
+        var stamp=Files.getLastModifiedTime(current,NOFOLLOW_LINKS);
+        var tmp=Files.createTempFile(folder,"player-prev-",".dat");
+        try{
+            putAndSync(tmp,bytes);
+            Files.setLastModifiedTime(tmp,stamp);
+            Files.move(tmp,to,ATOMIC_MOVE,REPLACE_EXISTING);
+        }finally{Files.deleteIfExists(tmp);}
+    }
+    private static void putAndSync(Path p,byte[] bytes)throws IOException {
+        try(var f=FileChannel.open(p,WRITE,TRUNCATE_EXISTING,NOFOLLOW_LINKS)){
+            var b=ByteBuffer.wrap(bytes);while(b.hasRemaining())f.write(b);
+            f.force(true);
+        }
+    }
+}

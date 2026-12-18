@@ -25,6 +25,14 @@ public final class BlockLightLayerStore {
         }
     }
 
+    interface LayerRules {
+        NibbleLayer create(Section section);
+        void added(Section section);
+        void removed(Section section);
+        void published(Map<Section, NibbleLayer> layers);
+    }
+
+    private final LayerRules rules;
     private final LightSectionTopology topology = new LightSectionTopology();
     private final Map<Section, NibbleLayer> updating = new HashMap<>();
     private volatile Map<Section, NibbleLayer> visible = Map.of();
@@ -35,16 +43,26 @@ public final class BlockLightLayerStore {
     private final Set<Section> touched = new HashSet<>();
     private boolean queuedWork;
 
+    public BlockLightLayerStore() { this(null); }
+
+    BlockLightLayerStore(LayerRules rules) { this.rules = rules; }
+
     public void updateSectionStatus(Section section, boolean empty) {
         topology.update(section, empty);
-        // Only the changed section and its 26 neighboring sections can become newly allocated.
+        // Vanilla visits the changed section, then its neighbors in XYZ order. Skylight must
+        // preserve it: a lower new neighbor may inherit a layer allocated earlier in this call.
+        initialize(section);
         for (int dx = -1; dx <= 1; dx++) for (int dy = -1; dy <= 1; dy++) for (int dz = -1; dz <= 1; dz++) {
-            Section neighbor = section.offset(dx, dy, dz);
-            if (!topology.stores(neighbor) || updating.containsKey(neighbor)) continue;
-            NibbleLayer saved = queued.get(neighbor);
-            updating.put(neighbor, saved == null ? new NibbleLayer(0) : saved);
-            initialized.add(neighbor);
+            if ((dx | dy | dz) != 0) initialize(section.offset(dx, dy, dz));
         }
+    }
+
+    private void initialize(Section section) {
+        if (!topology.stores(section) || updating.containsKey(section)) return;
+        NibbleLayer saved = queued.get(section);
+        updating.put(section, saved != null ? saved : rules == null ? new NibbleLayer(0) : rules.create(section));
+        initialized.add(section);
+        if (rules != null) rules.added(section);
     }
 
     /** Null cancels the queued payload; an already allocated light layer is not cleared. */
@@ -81,6 +99,8 @@ public final class BlockLightLayerStore {
     public boolean hasInconsistencies() { return topology.hasWork() || queuedWork; }
 
     boolean stores(BlockPos pos) { return updating.containsKey(section(pos)); }
+    boolean stores(Section section) { return updating.containsKey(section); }
+    NibbleLayer borrowedUpdatingLayer(Section section) { return updating.get(section); }
 
     int storedLevel(BlockPos pos) {
         var layer = updating.get(section(pos));
@@ -99,18 +119,27 @@ public final class BlockLightLayerStore {
         if (value < 0 || value > 15) throw new IllegalArgumentException("light value must be 0..15");
         BlockPos pos = BlockPos.unpack(input.pack());
         Section section = section(pos);
+        layerToWrite(section).set(pos.x() & 15, pos.y() & 15, pos.z() & 15, value);
+        for (int x = (pos.x() - 1) >> 4; x <= (pos.x() + 1) >> 4; x++) {
+            for (int y = (pos.y() - 1) >> 4; y <= (pos.y() + 1) >> 4; y++) {
+                for (int z = (pos.z() - 1) >> 4; z <= (pos.z() + 1) >> 4; z++) touched.add(new Section(x, y, z));
+            }
+        }
+    }
+
+    void fillStoredLayer(Section section, int value) {
+        if (value < 0 || value > 15) throw new IllegalArgumentException("light value must be 0..15");
+        layerToWrite(section).fillWith(value);
+    }
+
+    private NibbleLayer layerToWrite(Section section) {
         NibbleLayer current = updating.get(section);
         if (current == null) throw new IllegalArgumentException("section is not storing light");
         if (payloadChanged.add(section) && !initialized.contains(section)) {
             current = current.copy();
             updating.put(section, current);
         }
-        current.set(pos.x() & 15, pos.y() & 15, pos.z() & 15, value);
-        for (int x = (pos.x() - 1) >> 4; x <= (pos.x() + 1) >> 4; x++) {
-            for (int y = (pos.y() - 1) >> 4; y <= (pos.y() + 1) >> 4; y++) {
-                for (int z = (pos.z() - 1) >> 4; z <= (pos.z() + 1) >> 4; z++) touched.add(new Section(x, y, z));
-            }
-        }
+        return current;
     }
 
     public Publication publish() {
@@ -124,6 +153,10 @@ public final class BlockLightLayerStore {
                     var retain = saved == null ? removed : saved;
                     if (retain != null) queued.put(section, retain);
                 }
+            }
+            if (rules != null) {
+                // Top-section recalculation must run after every obsolete layer was detached.
+                for (Section section : before.pendingRemoval()) rules.removed(section);
             }
             var pending = queued.entrySet().iterator();
             while (pending.hasNext()) {
@@ -140,7 +173,10 @@ public final class BlockLightLayerStore {
         var membership = topology.publish();
         var changed = new HashSet<>(membership.changed());
         changed.addAll(payloadChanged);
-        if (!changed.isEmpty()) visible = Map.copyOf(updating);
+        if (!changed.isEmpty()) {
+            visible = Map.copyOf(updating);
+            if (rules != null) rules.published(visible);
+        }
         var notifications = new HashSet<>(membership.notificationTargets());
         notifications.addAll(touched);
         var published = new Publication(membership.removed(), changed, notifications, visible.keySet());

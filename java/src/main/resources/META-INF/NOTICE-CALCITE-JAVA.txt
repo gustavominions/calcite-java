@@ -9,6 +9,8 @@ Minecraft compatibility target: Java Edition 26.4.1.
 Data tables are repacked from public Calcite sources or derived as noted:
 - PacketRegistry: src/protocol/ids.calx.
 - Movement shape table: src/world/movement_shapes.calx.
+- Fluid-aware spawn collision selectors: src/world/collision_shapes.calx
+  and src/world/block_flags.calx; the existing movement box geometry is reused.
 - Mining table: src/world/block_facts.calx.
 - Lighting table: src/world/block_flags.calx and src/world/light_faces.calx.
 - Numeric chunk classifications: src/world/block_flags.calx, src/world/blocks.calx

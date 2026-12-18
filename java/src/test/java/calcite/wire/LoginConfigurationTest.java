@@ -49,6 +49,7 @@ public final class LoginConfigurationTest {
         playPrefixAcrossEncryption(TcpFrameCodec.DISABLED);
         preparedSpawnBootstrap(false);
         preparedSpawnBootstrap(true);
+        authenticatedChatPlay();
         nativeConductCodecs();
         conductsAndBenignConfig();
         nativeResourcePackCodecs();
@@ -60,7 +61,7 @@ public final class LoginConfigurationTest {
         denied();
         rejectsInvalidIntegrity();
         rejectsPrematureFinish();
-        System.out.println("LoginConfigurationTest: native configuration and resource pack tasks, encrypted Play prefixes (+/- compression), spawn lifecycle, denial and integrity passed");
+        System.out.println("LoginConfigurationTest: native configuration and resource pack tasks, encrypted Play prefixes (+/- compression), spawn lifecycle, signed chat/ACK, denial and integrity passed");
     }
 
     private static LoginConfigurationSession.Configuration configuration() throws Exception {
@@ -213,6 +214,118 @@ public final class LoginConfigurationTest {
             check(admitted.get() == (disconnect ? 0 : 1) && released.get() == 1, "admission and release of prepared spawn");
             check(observed.get() == (disconnect ? 0 : 1), "active callback requires complete authentic join");
         }
+    }
+
+    private static void authenticatedChatPlay() throws Exception {
+        var generator=java.security.KeyPairGenerator.getInstance("RSA");
+        generator.initialize(2048);
+        var authority=generator.generateKeyPair();
+        var player=generator.generateKeyPair();
+        long now=1712345678901L;
+        var sessionId=new UUID(0,101);
+        byte[] der=player.getPublic().getEncoded();
+        var blank=new PlayPlayerListPacket.ChatSession(sessionId,now+60000,der,new byte[0]);
+        var cert=new PlayPlayerListPacket.ChatSession(sessionId,blank.expiryMs(),der,
+                rsaSign(authority.getPrivate(),"SHA1withRSA",SignedChatValidation.certificatePayload(VERIFIED,blank)));
+        var forgedProfileCert=new PlayPlayerListPacket.ChatSession(sessionId,blank.expiryMs(),der,
+                rsaSign(authority.getPrivate(),"SHA1withRSA",SignedChatValidation.certificatePayload(CLAIMED,blank)));
+        var first=new PlayChatPackets.Signature(rsaSign(player.getPrivate(),"SHA256withRSA",
+                SignedChatValidation.messagePayload(VERIFIED,sessionId,0,"message",now,42,List.of())));
+        var second=new PlayChatPackets.Signature(rsaSign(player.getPrivate(),"SHA256withRSA",
+                SignedChatValidation.messagePayload(VERIFIED,sessionId,1,"following",now,43,List.of(first))));
+        var testType=new PlayChatPackets.ChatType(0,new NbtCodec.StringTag(NAME),Optional.empty());
+        var emptySeen=new PlayChatPackets.Seen(0,0,(byte)0);
+        var noticed=new AtomicInteger();
+        for(boolean forged : new boolean[]{false,true}) {
+            var flow=new LoginConfigurationSession((name,digest,peer)->Optional.of(AUTHENTICATED),configuration(),
+                    SERVER_SESSION_ID,20,false);
+            try(var fixture=new Fixture(flow,null,result->new LoginConfigurationSession.PreparedSpawn() {
+                @Override public PlayJoinBootstrap.Bootstrap admit(LoginConfigurationSession.Result profile) {
+                    return PlayJoinBootstrapTest.fixture();
+                }
+                @Override public Optional<PlayPreChunkJoin> preChunkTail(LoginConfigurationSession.Result current) {
+                    return Optional.of(PlayLevelInfoPacketsTest.tail(current.profile()));
+                }
+                @Override public void close() {}
+            },(authenticated,channel)->{
+                var chat=channel.bindChat(List.of(authority.getPublic()));
+                check(chat.authenticatedId().equals(VERIFIED),"chat is bound to verified, not claimed UUID");
+                try { channel.bindChat(List.of()); throw new AssertionError("duplicate chat owner"); }
+                catch(IllegalStateException expected) { }
+                if(forged) {
+                    var reply=(AuthenticatedPlayChat.Close)chat.receive(channel.receive(),now);
+                    check(reply.translationKey().equals("multiplayer.disconnect.invalid_public_key_signature"),"wrong profile cert rejected");
+                    channel.send(ConnectionPackets.disconnect(MinecraftProtocol.State.PLAY,translated(reply.translationKey())));
+                    noticed.incrementAndGet();
+                    return;
+                }
+                var policy=(AuthenticatedPlayChat.Notice)chat.receive(channel.receive(),now);
+                check(policy.translationKey().equals("chat.disabled.missingProfileKey"),"secure chat has no unsigned fallback");
+                var session=(AuthenticatedPlayChat.SessionAnnouncement)chat.receive(channel.receive(),now);
+                channel.send(PlayPlayerListPacket.writeUpdate(session.tabUpdate()));
+                var accepted=(AuthenticatedPlayChat.MessageAccepted)chat.receive(channel.receive(),now);
+                check(accepted.profile().equals(AUTHENTICATED)&&accepted.trusted()&&accepted.index()==0,"signed accepted from authority");
+                check(chat.deliver(accepted,testType,Optional.empty(),new PlayChatPackets.Pass()).isEmpty(),
+                        "SYSTEM visibility does not receive player chat");
+                chat.updateVisibility(ConfigurationPackets.ChatVisibility.FULL);
+                check(chat.deliver(accepted,testType,Optional.empty(),new PlayChatPackets.FullyFiltered()).isEmpty(),
+                        "fully filtered chat is not sent or tracked");
+                channel.send(chat.deliver(accepted,testType,Optional.empty(),new PlayChatPackets.Pass()).orElseThrow().packet());
+                check(chat.receive(channel.receive(),now) instanceof AuthenticatedPlayChat.Ignored,"valid ACK shifts received signature into window");
+                var next=(AuthenticatedPlayChat.MessageAccepted)chat.receive(channel.receive(),now);
+                check(next.index()==1&&next.lastSeen().size()==1,"message uses last seen from tracked delivery only");
+                channel.send(chat.deliver(next,testType,Optional.empty(),new PlayChatPackets.Pass()).orElseThrow().packet());
+                var rejected=(AuthenticatedPlayChat.Close)chat.receive(channel.receive(),now);
+                check(rejected.translationKey().equals("multiplayer.disconnect.chat_validation_failed"),"invalid ACK ends connection");
+                channel.send(ConnectionPackets.disconnect(MinecraftProtocol.State.PLAY,translated(rejected.translationKey())));
+                noticed.incrementAndGet();
+            })) {
+                var client=fixture.client;
+                client.begin(false); client.awaitEncryption(); client.awaitConfiguration(20);
+                client.send(ConfigurationPackets.writeClientInformation(CLIENT_INFO));
+                client.send(ConfigurationPackets.writeKnownPacks(SERVERBOUND,PACKS));
+                ConfigurationPackets.readRegistry(client.receive()); ConfigurationPackets.readTags(client.receive());
+                check(Arrays.equals(client.receive(),ConfigurationPackets.finish()),"configuration completed before chat");
+                client.send(ConfigurationPackets.acceptedFinish());
+                for(int i=0;i<22;i++) check(client.receive()!=null,"clean Play initialization before chat");
+                if(!forged) {
+                    client.send(PlayChatPackets.writeInbound(new PlayChatPackets.Message("not signed",now,0,Optional.empty(),emptySeen)));
+                }
+                client.send(PlayChatPackets.writeInbound(new PlayChatPackets.SessionUpdate(forged?forgedProfileCert:cert)));
+                if(!forged) {
+                    var listed=PlayPlayerListPacket.readUpdate(client.receive());
+                    check(listed.actions()==PlayPlayerListPacket.INITIALIZE_CHAT &&
+                            listed.entries().getFirst().id().equals(VERIFIED) && listed.entries().getFirst().chat().isPresent(),
+                            "trusted profile key announced using exact tab-list action");
+                    client.send(PlayChatPackets.writeInbound(new PlayChatPackets.Message("message",now,42,Optional.of(first),emptySeen)));
+                    var echoed=PlayChatPackets.readPlayerMessage(client.receive());
+                    check(echoed.sender().equals(VERIFIED)&&echoed.globalIndex()==0&&echoed.index()==0&&echoed.body().signedText().equals("message"),
+                            "encrypted outbound preserves signed message");
+                    client.send(PlayChatPackets.writeInbound(new PlayChatPackets.Ack(1)));
+                    var secondSeen=new PlayChatPackets.Seen(0,1<<19,SignedChatValidation.checksum(List.of(first)));
+                    client.send(PlayChatPackets.writeInbound(new PlayChatPackets.Message("following",now,43,Optional.of(second),secondSeen)));
+                    var successor=PlayChatPackets.readPlayerMessage(client.receive());
+                    check(successor.globalIndex()==1&&successor.index()==1&&successor.body().lastSeen().getFirst().cacheIndex()==0,
+                            "recipient sees cached last-seen signature");
+                    client.send(PlayChatPackets.writeInbound(new PlayChatPackets.Ack(999)));
+                }
+                check(ConnectionPackets.readDisconnect(MinecraftProtocol.State.PLAY,client.receive()).equals(translated(forged?
+                        "multiplayer.disconnect.invalid_public_key_signature":"multiplayer.disconnect.chat_validation_failed")),
+                        "encrypted translated reject");
+                fixture.result.get(4,TimeUnit.SECONDS);
+                check(client.receive()==null,"chat does not enable public play loop");
+            }
+        }
+        check(noticed.get()==2,"valid and invalid encrypted chat conversations finished");
+    }
+
+    private static byte[] rsaSign(java.security.PrivateKey key,String algorithm,byte[] payload) throws Exception {
+        var signer=java.security.Signature.getInstance(algorithm);
+        signer.initSign(key); signer.update(payload); return signer.sign();
+    }
+
+    private static NbtCodec.CompoundTag translated(String name) {
+        return new NbtCodec.CompoundTag(Map.of("translate",new NbtCodec.StringTag(name)));
     }
 
     private static List<byte[]> configReference() throws Exception {

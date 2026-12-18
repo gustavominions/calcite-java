@@ -8,6 +8,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.InetAddress;
 import java.security.GeneralSecurityException;
+import java.security.PublicKey;
 import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.List;
@@ -215,6 +216,10 @@ public final class LoginConfigurationSession {
         byte[] receive() throws IOException;
         /** The first caller claims the exclusive write side. No implicit writer transfer. */
         void send(byte[] body) throws IOException;
+        /** Create the owner-confined adapter once from this verifier-bound connection, if desired. */
+        default AuthenticatedPlayChat bindChat(List<PublicKey> trustedCertificateKeys) {
+            throw new IllegalStateException("not a verified Play transport");
+        }
     }
 
     @FunctionalInterface public interface PlayConversation {
@@ -236,7 +241,20 @@ public final class LoginConfigurationSession {
         private final Thread reader = Thread.currentThread();
         private final AtomicReference<Thread> writer = new AtomicReference<>();
         private volatile boolean ended;
-        private ScopedPlayChannel(Channel channel) { this.channel=channel; }
+        private final Result authenticated;
+        private final boolean secureChat;
+        private boolean chatBound;
+        private ScopedPlayChannel(Channel channel,Result authenticated,boolean secureChat) {
+            this.channel=channel; this.authenticated=authenticated; this.secureChat=secureChat;
+        }
+        @Override public AuthenticatedPlayChat bindChat(List<PublicKey> trustedCertificateKeys) {
+            if (Thread.currentThread()!=reader || ended || chatBound) {
+                throw new IllegalStateException("chat can be bound once by the active authenticated Play conversation");
+            }
+            var result = new AuthenticatedPlayChat(authenticated,secureChat,trustedCertificateKeys,()->!ended);
+            chatBound=true;
+            return result;
+        }
         @Override public byte[] receive() throws IOException {
             if (Thread.currentThread()!=reader || ended)
                 throw new IllegalStateException("Play channel receive is outside its owning conversation");
@@ -307,9 +325,11 @@ public final class LoginConfigurationSession {
         try (var prepared = new PreparedScope(preparation)) {
             Result result = configure(channel, profile, prepared);
             List<byte[]> bodies = List.of();
+            boolean secureChat = false;
             if (prepared.spawn != null) {
                 var bootstrap = Objects.requireNonNull(prepared.spawn.admit(result));
                 requireOnline(bootstrap.prefix());
+                secureChat = bootstrap.prefix().login().enforcesSecureChat();
                 bodies = bootstrap.encode();
                 var tail = Objects.requireNonNull(prepared.spawn.preChunkTail(result));
                 if (play!=null && tail.isEmpty()) throw new ProtocolException("active Play requires the complete pre-chunk tail");
@@ -325,7 +345,7 @@ public final class LoginConfigurationSession {
             }
             for (byte[] packet : bodies) channel.send(packet);
             if (play!=null) {
-                var scoped = new ScopedPlayChannel(channel);
+                var scoped = new ScopedPlayChannel(channel,result,secureChat);
                 try { play.run(result,scoped); }
                 finally { scoped.ended=true; }
             }

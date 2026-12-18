@@ -16,7 +16,7 @@ import java.util.Objects;
 import java.util.UUID;
 
 /**
- * Standalone byte-array implementation of twenty-two calcite_v1 calls.
+ * Standalone byte-array implementation of twenty-seven calcite_v1 calls.
  * Not an engine, and does not advertise or implement the entire core feature.
  */
 public final class CalciteV1Core implements AutoCloseable {
@@ -42,6 +42,7 @@ public final class CalciteV1Core implements AutoCloseable {
     private final CalciteV1ChunkView chunkView;
     private final CalciteV1WorldView worldView;
     private final CalciteV1PlayerView playerView;
+    private final CalciteV1AdmissionView admission;
     private final ScratchSequence scratchSequence;
     private final Map<Long, byte[]> scratch;
     private int scratchLeft = SCRATCH_BYTES;
@@ -90,6 +91,12 @@ public final class CalciteV1Core implements AutoCloseable {
     public CalciteV1Core(CalciteV1.Invocation invocation, String pluginId, byte[] input, byte[] targets,
                          CalciteV1ChunkView chunkView, ScratchSequence scratchSequence, CalciteV1WorldView worldView,
                          CalciteV1PlayerView playerView) {
+        this(invocation, pluginId, input, targets, chunkView, scratchSequence, worldView, playerView, null);
+    }
+
+    public CalciteV1Core(CalciteV1.Invocation invocation, String pluginId, byte[] input, byte[] targets,
+                         CalciteV1ChunkView chunkView, ScratchSequence scratchSequence, CalciteV1WorldView worldView,
+                         CalciteV1PlayerView playerView, CalciteV1AdmissionView admission) {
         this.invocation = Objects.requireNonNull(invocation, "invocation");
         if (invocation.token().raw() == 0) throw new IllegalArgumentException("invocation token is null");
         this.pluginId = utf8(pluginId);
@@ -98,6 +105,7 @@ public final class CalciteV1Core implements AutoCloseable {
         this.chunkView = chunkView;
         this.worldView = worldView;
         this.playerView = playerView;
+        this.admission = admission;
         this.scratchSequence = chunkView == null ? null : Objects.requireNonNull(scratchSequence, "scratch sequence");
         scratch = chunkView == null ? null : new HashMap<>();
     }
@@ -129,8 +137,8 @@ public final class CalciteV1Core implements AutoCloseable {
         int arity = switch (id) {
             case 0, 1, 2, 9, 29 -> 1;
             case 8 -> 5;
-            case 3, 5, 6, 7, 12, 67, 135, 170 -> 2;
-            case 4, 25, 26, 27, 28, 51, 52 -> 3;
+            case 3, 5, 6, 7, 12, 33, 38, 67, 135, 170, 174 -> 2;
+            case 4, 25, 26, 27, 28, 31, 36, 51, 52 -> 3;
             case 66 -> 4;
             default -> -1;
         };
@@ -153,6 +161,11 @@ public final class CalciteV1Core implements AutoCloseable {
             case 27 -> playerName(memory, args[0], args[1], args[2]);
             case 28 -> playerUuid(memory, args[0], args[1], args[2]);
             case 29 -> playerOnline(args[0]);
+            case 31 -> playerLocation(memory, args[0], args[1], args[2]);
+            case 33 -> playerMode(memory, args[0], args[1]);
+            case 36 -> playerLocale(memory, args[0], args[1], args[2]);
+            case 38 -> playerConnection(memory, args[0], args[1]);
+            case 174 -> connectionPlayer(memory, args[0], args[1]);
             case 51 -> worldByName(memory, args[0], args[1], args[2]);
             case 52 -> worldName(memory, args[0], args[1], args[2]);
             case 66 -> chunkAt(memory, args[0], (int)args[1], (int)args[2], args[3]);
@@ -266,6 +279,78 @@ public final class CalciteV1Core implements AutoCloseable {
         if (!new CalciteV1.Handle(raw).isKind(CalciteV1PlayerView.PLAYER_KIND)) return BAD_HANDLE;
         if (!playerDirectoryAvailable()) return CalciteV1.WRONG_PHASE;
         return playerView.online(invocation.token().scope(), raw) ? 1 : 0;
+    }
+
+    private static boolean isPlayer(long raw) { return new CalciteV1.Handle(raw).isKind(CalciteV1PlayerView.PLAYER_KIND); }
+
+    private int playerLocation(byte[] memory, long raw, long ptr, long capacity) {
+        if (!isPlayer(raw)) return BAD_HANDLE;
+        if (!fits(memory, ptr, capacity)) return BAD_ARGUMENT;
+        var permission = playerView == null ? null : playerView.permission();
+        if (permission != null)
+            return permission.handle() != raw ? STALE_HANDLE
+                    : permission.location() == null ? CalciteV1.UNSUPPORTED : give(memory, ptr, capacity, permission.location().bytes());
+        if (!playerDirectoryAvailable()) return CalciteV1.UNSUPPORTED;
+        var player = playerView.session(invocation.token().scope(), raw);
+        if (player == null) return STALE_HANDLE;
+        if (admission == null || !admission.owns(player)) return CalciteV1AdmissionView.OUT_OF_REGION;
+        return give(memory, ptr, capacity, player.location().bytes());
+    }
+
+    private int playerMode(byte[] memory, long raw, long outputPtr) {
+        if (!isPlayer(raw)) return BAD_HANDLE;
+        if (!fits(memory, outputPtr, Integer.BYTES)) return BAD_ARGUMENT;
+        int mode;
+        var permission = playerView == null ? null : playerView.permission();
+        if (permission != null) {
+            if (permission.handle() != raw) return STALE_HANDLE;
+            if (permission.location() == null) return CalciteV1.UNSUPPORTED;
+            mode = permission.mode();
+        } else {
+            if (!playerDirectoryAvailable()) return CalciteV1.UNSUPPORTED;
+            var player = playerView.session(invocation.token().scope(), raw);
+            if (player == null) return STALE_HANDLE;
+            if (admission == null || !admission.owns(player)) return CalciteV1AdmissionView.OUT_OF_REGION;
+            mode = player.gameMode();
+        }
+        for (int i = 0; i < Integer.BYTES; i++) memory[(int)outputPtr + i] = (byte)(mode >>> (i * Byte.SIZE));
+        return CalciteV1.OK;
+    }
+
+    private int playerLocale(byte[] memory, long raw, long ptr, long capacity) {
+        if (!isPlayer(raw)) return BAD_HANDLE;
+        if (!fits(memory, ptr, capacity)) return BAD_ARGUMENT;
+        if (!playerDirectoryAvailable()) return CalciteV1.WRONG_PHASE;
+        int scope = invocation.token().scope();
+        var player = playerView.session(scope, raw);
+        if (player == null) return STALE_HANDLE;
+        if (scope != CalciteV1.Scope.NET.code() && (admission == null || !admission.owns(player)))
+            return CalciteV1AdmissionView.OUT_OF_REGION;
+        return give(memory, ptr, capacity, utf8(player.locale()));
+    }
+
+    private int playerConnection(byte[] memory, long raw, long ptr) {
+        if (!isPlayer(raw)) return BAD_HANDLE;
+        if (!fits(memory, ptr, Long.BYTES)) return BAD_ARGUMENT;
+        int scope = invocation.token().scope();
+        if (playerView == null || !playerView.isNetSubject(scope, raw)) {
+            if (!playerDirectoryAvailable()) return CalciteV1.WRONG_PHASE;
+            var player = playerView.session(scope, raw);
+            if (player == null || player.departing()) return STALE_HANDLE;
+        }
+        writeWord(memory, ptr, CalciteV1AdmissionView.kindOf(raw, CalciteV1AdmissionView.CONNECTION_KIND));
+        return CalciteV1.OK;
+    }
+
+    private int connectionPlayer(byte[] memory, long raw, long ptr) {
+        if (!new CalciteV1.Handle(raw).isKind(CalciteV1AdmissionView.CONNECTION_KIND)) return BAD_HANDLE;
+        if (!fits(memory, ptr, Long.BYTES)) return BAD_ARGUMENT;
+        if (admission == null || admission.net() == null) return CalciteV1.WRONG_PHASE;
+        var net = admission.net();
+        if (raw != net.liveConnection() && raw != CalciteV1AdmissionView.CURRENT_CONNECTION) return STALE_HANDLE;
+        if (net.protocolState() != CalciteV1AdmissionView.PLAY) return CalciteV1.WRONG_PHASE;
+        writeWord(memory, ptr, net.playerHandle());
+        return CalciteV1.OK;
     }
 
     private int worldByName(byte[] memory, long ptr, long length, long outputPtr) {

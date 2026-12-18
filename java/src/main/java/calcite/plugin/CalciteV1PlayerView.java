@@ -23,8 +23,9 @@ public final class CalciteV1PlayerView {
         }
     }
 
-    public record PermissionSubject(long handle, UUID uuid) {
+    public record PermissionSubject(long handle, UUID uuid, CalciteV1AdmissionView.Location location, int mode) {
         public PermissionSubject { Objects.requireNonNull(uuid); }
+        public PermissionSubject(long handle, UUID uuid) { this(handle, uuid, null, 0); }
     }
 
     /** Fallback entry in the fixed ASCII slot, preserved if the forwarded display name doesn't fit. */
@@ -37,8 +38,16 @@ public final class CalciteV1PlayerView {
     }
 
     public record Player(Identity identity, long world, double x, double y, double z,
-                         int gameMode, int pingMillis, WireName fallback, int reserved) {
-        public Player { Objects.requireNonNull(identity); Objects.requireNonNull(fallback); }
+                         int gameMode, int pingMillis, WireName fallback, int reserved, long region, float yaw, float pitch,
+                         String locale, boolean departing) {
+        public Player { Objects.requireNonNull(identity); Objects.requireNonNull(fallback); Objects.requireNonNull(locale); }
+        public Player(Identity identity, long world, double x, double y, double z,
+                      int gameMode, int pingMillis, WireName fallback, int reserved) {
+            this(identity, world, x, y, z, gameMode, pingMillis, fallback, reserved, 0, 0, 0, "", false);
+        }
+        CalciteV1AdmissionView.Location location() {
+            return new CalciteV1AdmissionView.Location(world, x, y, z, yaw, pitch);
+        }
     }
 
     public record Cached(long index, String name, UUID uuid) {
@@ -51,17 +60,17 @@ public final class CalciteV1PlayerView {
         Identity identity() { return new Identity(handle(), name, uuid); }
     }
 
-    private record Directory(List<Player> players, Map<Long, Identity> handles,
+    private record Directory(List<Player> players, Map<Long, Player> handles,
                              Map<String, Identity> names, Map<UUID, Identity> uuids,
                              Map<Long, Identity> cached) {
         static Directory capture(List<Player> entries, List<Cached> profiles) {
             if (entries == null) return null;
-            var handles = new HashMap<Long, Identity>();
+            var handles = new HashMap<Long, Player>();
             var names = new HashMap<String, Identity>();
             var uuids = new HashMap<UUID, Identity>();
             for (var entry : entries) {
                 var p = entry.identity();
-                handles.putIfAbsent(p.handle(), p);
+                handles.putIfAbsent(p.handle(), entry);
                 names.putIfAbsent(fold(p.name()), p);
                 uuids.putIfAbsent(p.uuid(), p);
             }
@@ -103,6 +112,16 @@ public final class CalciteV1PlayerView {
     }
 
     boolean online(int scope, long raw) { return directory(scope).handles().containsKey(raw); }
+    PermissionSubject permission() { return permission; }
+
+    boolean isNetSubject(int scope, long raw) {
+        return scope == CalciteV1.Scope.NET.code() && configuring != null && configuring.handle() == raw;
+    }
+
+    Player session(int scope, long raw) {
+        var dir = directory(scope);
+        return dir == null ? null : dir.handles().get(raw);
+    }
 
     String name(int scope, CalciteV1.Handle handle) {
         var identity = identity(scope, handle);
@@ -132,12 +151,12 @@ public final class CalciteV1PlayerView {
     }
 
     private Identity identity(int scope, CalciteV1.Handle handle) {
-        if (scope == CalciteV1.Scope.NET.code() && configuring != null && configuring.handle() == handle.raw())
-            return configuring;
+        if (isNetSubject(scope, handle.raw())) return configuring;
         var dir = directory(scope);
         if (dir == null) return null;
-        return handle.index() >= FIRST_CACHED && handle.generation() == 1
-                ? dir.cached().get(handle.raw()) : dir.handles().get(handle.raw());
+        if (handle.index() >= FIRST_CACHED && handle.generation() == 1) return dir.cached().get(handle.raw());
+        var session = dir.handles().get(handle.raw());
+        return session == null ? null : session.identity();
     }
 
     private Directory directory(int scope) { return scope == CalciteV1.Scope.NET.code() ? net : tick; }
