@@ -69,3 +69,39 @@ signed zero. No generated files or new assets are needed to run the Java
 test. The adapter does not advertise the complete `density` probe:
 router roots, custom settings, other subtypes and nested expressions are
 not part of this slice.
+
+## Direct distance-to-point slice
+
+`DensityDistanceSlice` accepts direct stock `distance_to_point` roots
+with Euclidean, squared Euclidean, Manhattan or Chebyshev metrics. The
+built-in router uses the same sampler. Subtraction wraps in signed 32-bit
+coordinates before the result is rounded to binary32, as in the original.
+The slice shares the gradient point/volume framing but does not accept
+gradients, nested functions or router settings.
+
+All 16 sealed cases (37,230 samples) match the recorded Vanilla result
+and a fresh run of the pinned native adapter. An additional pinned-native
+case switches among four roots and alternates bounded volumes and point
+batches across signed coordinate limits.
+
+## Framed direct density slice
+
+`--density-direct-slice` advertises density v1 for one direct gradient or
+one direct distance-to-point root using the default anchor context. Custom
+settings, unknown tiling or distance modes, nested expressions, router
+roots, other subtypes and multi-root requests are unimplemented. Without
+this flag the adapter does not advertise `density`.
+
+```sh
+python3 tools/parity_inventory.py --upstream "$PINNED_UPSTREAM" \
+  --native-adapter "$NATIVE_ADAPTER" --native-receipt "$NATIVE_RECEIPT" \
+  --density-direct-slice --probe density --gate observe --report target/density-slice.json
+```
+
+The complete selected sweep classifies 842 sealed cases: 51 gradient and
+17 distance-to-point cases match on both references; 774 remain
+unimplemented. Four generated tree cases count because their entire
+function is a direct leaf. Java needs no local game data for this replay;
+the original adapter needs the verified local bundle in its
+[reference checkout](JAVA-ORACLE.md#full-parity-inventory). This does not
+close a density gate or enable live terrain generation.

@@ -2,6 +2,8 @@ package calcite.world;
 
 import java.util.Map;
 
+import static calcite.world.DirectDensitySlice.integer;
+
 /** Pinned stock GradientFunction: one block axis, with clamp or signed tiling. */
 public final class DensityGradient {
     private final int axis, mode, from, low, high, span;
@@ -100,12 +102,6 @@ public final class DensityGradient {
         }
         if (found == null) throw new IllegalArgumentException("no gradient anchor");
         return found;
-    }
-
-    static int integer(Object raw) {
-        if (!(raw instanceof Long num) || num < Integer.MIN_VALUE || num > Integer.MAX_VALUE)
-            throw new IllegalArgumentException("expected a signed int");
-        return num.intValue();
     }
 
     private static String word(Object raw) {

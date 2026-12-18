@@ -216,8 +216,8 @@ public final class ClimateRouter {
                 yield (c,x,y,z)->c.call(src,axis==0?at:x,axis==1?at:y,axis==2?at:z);
             }
             case "d" -> {
-                int px=integer(n.get(1)), py=integer(n.get(2)), pz=integer(n.get(3)), metric=integer(n.get(4));
-                yield (c,x,y,z)->distance(metric,px-x,py-y,pz-z);
+                var distance = DensityDistance.resolved(integer(n.get(1)), integer(n.get(2)), integer(n.get(3)), integer(n.get(4)));
+                yield (c,x,y,z)->distance.sample(x,y,z);
             }
             case "end" -> {
                 if(endNoise==null) {
@@ -412,16 +412,6 @@ public final class ClimateRouter {
         return noises[index]=TerrainNoise.normal(random,p,nether);
     }
 
-
-    private static float distance(int metric,float x,float y,float z) {
-        return switch(metric) {
-            case 0 -> (float)Math.sqrt(x*x+y*y+z*z);
-            case 1 -> x*x+y*y+z*z;
-            case 2 -> Math.abs(x)+Math.abs(y)+Math.abs(z);
-            case 3 -> Math.max(Math.abs(x),Math.max(Math.abs(y),Math.abs(z)));
-            default -> throw new IllegalStateException("invalid metric");
-        };
-    }
 
     private static float endIslands(TerrainNoise noise,int x,int z) {
         int cx=x/2,cz=z/2,sx=x%2,sz=z%2;

@@ -96,6 +96,8 @@ probes. The [feature slice](JAVA-PLACED-FEATURES.md) also requires the surface
 and carver exports, the block entity probe requires the official bundle, and
 the world folder option is Linux-only. Unported cases remain in the denominator.
 These flags are for the framed oracle, not the server.
+`--density-direct-slice` opts in to the separate
+[single-root gradient and distance replay](JAVA-TERRAIN-DENSITY.md#framed-direct-density-slice).
 
 ### Literal and object text slice
 

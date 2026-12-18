@@ -20,6 +20,7 @@ FAILURES = {"mismatch", "java_error", "reference_error", "native_error"}
 FLAGS = ("explicit_stock_items_slice", "experimental_command_parse", "experimental_block_entity",
          "experimental_world_folder", "explicit_stock_features_slice")
 LITERAL_TEXT = "explicit_literal_text_slice"
+DIRECT_DENSITY = "explicit_direct_density_slice"
 ASSETS = {"registry_snapshot", "vanilla_bundle", "surface_assets", "carver_assets", "structure_assets", "feature_facts"}
 
 
@@ -38,6 +39,7 @@ def report_profile(report, reference):
             and all(value is None or digest(value) for value in assets.values()), "invalid Java fingerprint")
     flags = {name: report[name] for name in FLAGS}
     flags[LITERAL_TEXT] = report.get(LITERAL_TEXT, False)
+    flags[DIRECT_DENSITY] = report.get(DIRECT_DENSITY, False)
     require(all(type(flag) is bool for flag in flags.values()), "invalid replay flags")
     return system, (inputs["java_tree_sha256"], assets, flags,
                     report["native_local_game_data"])
