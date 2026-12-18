@@ -47,7 +47,10 @@ final class FlatWorldgenDataFixOracle {
 
     static Map<String, Object> run(Map<String, Object> input, List<byte[]> blobs) {
         if (!"world_gen_settings".equals(input.get("type"))) throw outside();
-        var decoded = SavedDataFixOracle.decode(input, blobs);
+        return run(SavedDataFixOracle.decode(input, blobs));
+    }
+
+    static Map<String, Object> run(SavedDataFixOracle.Input decoded) {
         return Map.of("snbt", CommandSnbtPrefix.print(upgrade(decoded.root(), decoded.version())));
     }
 

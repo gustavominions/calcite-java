@@ -394,6 +394,7 @@ def main():
     parser.add_argument("--datafix-progress-slice", action="store_true", help="Opt in to detached statistics and advancement migrations")
     parser.add_argument("--datafix-legacy-progress-slice", action="store_true", help="Opt in to detached pre-2700 player progress migration")
     parser.add_argument("--datafix-scoreboard-slice", action="store_true", help="Opt in to detached scoreboard migration")
+    parser.add_argument("--datafix-legacy-worldgen-slice", action="store_true", help="Opt in to detached pre-2550 world preset migration")
     parser.add_argument("--registry-snapshot", type=Path, help="Explicit authenticated local production 26.4.1 registry export")
     parser.add_argument("--vanilla-bundle", type=Path, help="Explicit checksum-verified 26.4.1 bundle for environment assets")
     parser.add_argument("--surface-assets", type=Path, help="Explicit checksum-verified generated 26.4.1 material export")
@@ -481,6 +482,8 @@ def main():
                 java_command.append("--datafix-legacy-progress-slice")
             if a.datafix_scoreboard_slice:
                 java_command.append("--datafix-scoreboard-slice")
+            if a.datafix_legacy_worldgen_slice:
+                java_command.append("--datafix-legacy-worldgen-slice")
             if a.vanilla_bundle is not None:
                 java_command.extend(("--vanilla-bundle", str(a.vanilla_bundle.resolve())))
             if a.surface_assets is not None:
@@ -572,6 +575,8 @@ def main():
             result["explicit_legacy_progress_datafix_slice"] = True
         if a.datafix_scoreboard_slice:
             result["explicit_scoreboard_datafix_slice"] = True
+        if a.datafix_legacy_worldgen_slice:
+            result["explicit_legacy_worldgen_datafix_slice"] = True
         if inputs is not None:
             result["replay_inputs"] = inputs
         a.report.write_text(json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8")

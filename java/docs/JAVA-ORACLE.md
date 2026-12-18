@@ -167,6 +167,26 @@ All 24 accepted cases match both references, including 23 changed outputs
 and one unchanged output, with 1,677 cases still unimplemented. Running
 both datafix flags together matches 64 of 1,701 cases on each axis.
 
+### Legacy world presets slice
+
+`--datafix-legacy-worldgen-slice` rebuilds the three stock dimensions
+from old non-flat world settings saved at data versions 1519–2549.
+It carries the seed and feature/chest flags into the upgraded settings,
+including amplified, large-biome, customized, debug and default/fallback
+presets. It does not write a save or generate terrain. Flat and buffet
+options and already-structured dimensions stay outside this slice.
+
+```sh
+python3 tools/parity_inventory.py --upstream "$PINNED_UPSTREAM" \
+  --native-adapter "$NATIVE_ADAPTER" --native-receipt "$NATIVE_RECEIPT" \
+  --datafix-legacy-worldgen-slice --probe datafix --gate observe --report target/datafix-legacy-worldgen.json
+```
+
+Both references match 28 actual migrations. Neither needs the local game
+bundle. The post-2832 flat settings flag still matches its same 24 inputs;
+with all seven datafix flags, 211 of 1,701 cases match and 1,490 remain
+unimplemented.
+
 ### Historical structure palette slice
 
 `--datafix-structure-palette-slice` upgrades typed SNBT structure palettes
