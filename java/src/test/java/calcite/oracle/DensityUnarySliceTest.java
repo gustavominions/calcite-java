@@ -2,20 +2,14 @@ package calcite.oracle;
 
 import calcite.world.DensityUnarySlice;
 
-import java.io.ByteArrayOutputStream;
-import java.io.DataOutputStream;
-import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.security.MessageDigest;
 import java.util.HashMap;
-import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.TreeMap;
 
 public final class DensityUnarySliceTest {
     private static final Set<String> TYPES = Set.of("abs", "square", "cube", "sqrt", "half_negative", "quarter_negative",
@@ -34,7 +28,7 @@ public final class DensityUnarySliceTest {
             if (parts.length != 3 || !parts[0].equals("type") || !TYPES.contains(parts[1])) continue;
             var in = Json.object(row.get("input"));
             var spec = (List<?>)((List<?>)row.get("blobs")).getFirst();
-            var result = DensityUnarySlice.run(in, List.of(points(spec)));
+            var result = DensityUnarySlice.run(in, List.of(DensitySliceFixtures.points(spec)));
             check(id, (String)expected.get(id), result);
             samples += result.blobs().getFirst().length / 4;
             count++;
@@ -90,40 +84,6 @@ public final class DensityUnarySliceTest {
     }
 
     private static void check(String id, String expected, DensityUnarySlice.Result result) throws Exception {
-        var fields = ((List<?>)result.output().get("functions")).stream()
-                .map(raw -> new TreeMap<>(Json.object(raw))).toList();
-        var sha = MessageDigest.getInstance("SHA-256");
-        sha.update(Json.stringify(Map.of("functions", fields)).getBytes(StandardCharsets.UTF_8));
-        for (var bytes : result.blobs()) {
-            sha.update(ByteBuffer.allocate(8).putLong(bytes.length).array());
-            sha.update(bytes);
-        }
-        String actual = HexFormat.of().formatHex(sha.digest());
-        if (!actual.equals(expected)) throw new AssertionError(id + ": " + actual + " != " + expected);
-    }
-
-    private static byte[] points(List<?> spec) throws IOException {
-        var bytes = new ByteArrayOutputStream();
-        try (var out = new DataOutputStream(bytes)) {
-            for (var raw : spec) {
-                var field = Json.object(raw);
-                if (field.get("i32") instanceof List<?> values) {
-                    for (var n : values) out.writeInt(Integer.parseInt(n.toString()));
-                } else {
-                    if (!"i32_range".equals(field.get("gen"))) throw new IllegalArgumentException("not a coordinate generator");
-                    long state = Long.parseUnsignedLong(field.get("seed").toString());
-                    int count = Math.toIntExact((Long)field.get("count"));
-                    for (int i = 0; i < count; i++) for (var item : (List<?>)field.get("ranges")) {
-                        var range = (List<?>)item;
-                        long min = Integer.parseInt(range.get(0).toString()), max = Integer.parseInt(range.get(1).toString());
-                        state += 0x9e3779b97f4a7c15L;
-                        long mix = (state ^ (state >>> 30)) * 0xbf58476d1ce4e5b9L;
-                        mix = (mix ^ (mix >>> 27)) * 0x94d049bb133111ebL;
-                        out.writeInt((int)(min + Long.remainderUnsigned(mix ^ (mix >>> 31), max - min + 1)));
-                    }
-                }
-            }
-        }
-        return bytes.toByteArray();
+        DensitySliceFixtures.check(id, expected, result.output(), result.blobs());
     }
 }

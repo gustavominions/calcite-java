@@ -147,6 +147,10 @@ def compile_archive(server, terrain=False):
         # These stock noise inputs are not referenced by the built-in routers.
         for key in ('minecraft:gravel_layer', 'minecraft:packed_ice', 'minecraft:patch'):
             noise_id(key)
+        # Keep existing indices; detached expressions can also name other stock noises.
+        for path in sorted(values):
+            if path.startswith(root + 'noise/') and path.endswith('.json'):
+                noise_id('minecraft:' + path[len(root + 'noise/'):-5])
     return [settings, nodes, noise, tags]
 
 

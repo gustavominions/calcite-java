@@ -138,3 +138,36 @@ The full selected density sweep matches 127 of 842 cases on both references:
 one reciprocal-zero case. The remaining 715 are unimplemented. Using both
 density flags gives 195 of 842 matches, with 647 unimplemented; the direct
 flag by itself remains at 68. Neither result closes a density gate.
+
+## Arithmetic density slice
+
+`DensityArithmeticSlice` reads stock add, subtract, multiply, divide,
+minimum, maximum and clamp. Roots can use the same bounded named-noise
+and leaf inputs as the unary slice and can compose unary, binary and
+clamp nodes. Ranges, constant-side sampling, signed zeros and normal
+point versus volume results follow the original. The existing compiled
+router graphs are unchanged; their noise table adds the remaining
+pinned normal-noise definitions after the existing entries.
+
+The standalone test verifies all 59 generated arithmetic cases
+(141,998 samples) against recorded strict-math Vanilla hashes and the
+same outputs from the receipt-verified native adapter. An independent
+native fixture matrix adds 924 composed expressions and 6,468 samples
+around interval bounds, constant order, infinity, NaI and signed zero.
+This slice does not enable arbitrary density nodes or live generation.
+
+`--density-arithmetic-slice` exposes one supported arithmetic or clamp
+root in the default context. Custom settings, multiple roots, density
+references and unsupported child shapes remain unimplemented. It is
+separate from the direct and unary flags.
+
+```sh
+python3 tools/parity_inventory.py --upstream "$PINNED_UPSTREAM" \
+  --native-adapter "$NATIVE_ADAPTER" --native-receipt "$NATIVE_RECEIPT" \
+  --density-arithmetic-slice --probe density --gate observe --report target/density-arithmetic.json
+```
+
+With the verified local game bundle in the native checkout, the selected
+sweep matches 68 of 842 cases on both axes: 59 dedicated cases, six other
+generated trees, and three division or NaN edge cases. With all three
+flags enabled, 263 match and 579 remain unimplemented.

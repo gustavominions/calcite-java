@@ -42,7 +42,7 @@ final class UnaryDensityProfile {
         };
     }
 
-    private static boolean noise(Map<?, ?> node) {
+    static boolean noise(Map<?, ?> node) {
         if (!node.keySet().containsAll(NOISE_FIELDS) || !(node.get("noise") instanceof String id)
                 || !id.matches("(?:minecraft:)?[a-z0-9_./-]+")
                 || !(node.get("xz_scale") instanceof Number xz) || !Double.isFinite(xz.doubleValue())
@@ -52,16 +52,24 @@ final class UnaryDensityProfile {
         return true;
     }
 
-    private static boolean literal(Object value) {
+    static boolean literal(Object value) {
         if (value instanceof Map<?, ?> node && kind(node).equals("constant") && node.keySet().equals(CONSTANT_FIELDS))
             value = node.get("value");
+        return scalar(value);
+    }
+
+    static boolean scalar(Object value) {
         if (value instanceof Boolean) return true;
         if (!(value instanceof Number n)) return false;
         float f = n.floatValue();
         return f >= -1_000_000f && f <= 1_000_000f;
     }
 
-    private static String kind(Map<?, ?> node) {
+    static boolean unaryKind(String kind) {
+        return UNARY.contains(kind);
+    }
+
+    static String kind(Map<?, ?> node) {
         if (!(node.get("type") instanceof String type)) return "";
         return type.startsWith("minecraft:") ? type.substring(10) : type;
     }

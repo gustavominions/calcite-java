@@ -99,6 +99,7 @@ These flags are for the framed oracle, not the server.
 `--density-direct-slice` opts in to the separate
 [single-root gradient and distance replay](JAVA-TERRAIN-DENSITY.md#framed-direct-density-slice).
 `--density-unary-slice` opts in to [stock unary replay](JAVA-TERRAIN-DENSITY.md#unary-density-slice).
+`--density-arithmetic-slice` opts in to [stock arithmetic and clamp replay](JAVA-TERRAIN-DENSITY.md#arithmetic-density-slice).
 
 ### Literal and object text slice
 
