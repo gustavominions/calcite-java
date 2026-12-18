@@ -1,0 +1,91 @@
+// Actual pinned scheduler with UUID-only synthetic Configuration facts. No callback is executed.
+module player_task_play_reference
+import java.uuid.{Uuid}
+import plugin.services.{Follows, Scheduler}
+
+fn pending(player: Uuid, handle: u64) -> Map<Uuid, u64> {
+    var awaiting = Map<Uuid, u64>()
+    awaiting.insert(player, handle)
+    return awaiting
+}
+
+fn add(s: mut Scheduler, owner: Follows, delay: u32, period: u32, callback: u32, expected: u64) {
+    let (status, id) = s.schedule("fixture", owner, 0, delay, period, callback, [])
+    if status != 0 or id != expected { panic("unexpected fixture task reservation") }
+}
+
+fn ready(label: String, s: mut Scheduler, tick: i64, awaiting: Map<Uuid, u64>, want: String) {
+    var seen = List<String>()
+    for (id, global) in s.ready_for_play(tick, awaiting) {
+        let scope = if global { String("g") } else { String("p") }
+        seen.push("{id}:{scope}")
+    }
+    let text = if seen.is_empty() { String("-") } else { seen.join(",") }
+    if text != want { panic("incorrect ready order {label}: {text}") }
+    println("{label} ready={text}")
+}
+
+fn take(label: String, s: mut Scheduler, tick: i64, id: u64, awaiting: Map<Uuid, u64>, want: String) {
+    let got = s.take_for_play(tick, id, awaiting)
+    let text = if let f = got {
+        let scope = if f.follows == Follows.Global { String("g") } else { String("p") }
+        "{f.id}:{scope}:{f.callback}"
+    } else {
+        String("-")
+    }
+    if text != want { panic("incorrect take {label}: {text}") }
+    println("{label} take={text}")
+}
+
+fn due(label: String, s: Scheduler, id: u64, want: i64) {
+    let snapshot = s.snapshot()!
+    for (key, row) in snapshot.tasks {
+        if key != id { continue }
+        if row.due != want { panic("incorrect due {label}: {row.due}") }
+        println("{label} due={row.due}")
+        return
+    }
+    panic("missing committed descriptor {label}")
+}
+
+pub fn main() {
+    let a = Uuid.new(0, 1)
+    let b = Uuid.new(9, 1)
+    let a_wait = pending(a, 0x0100000200000042)
+    let b_wait = pending(b, 0x0100000100000042)
+    let play = Map<Uuid, u64>()
+    var s = Scheduler.new(8)
+    add(mut s, Follows.Global, 1, 0, 10, 1)
+    add(mut s, Follows.Player(a), 1, 3, 20, 2)
+    add(mut s, Follows.Player(a), 1, 0, 21, 3)
+    add(mut s, Follows.Player(b), 2, 2, 30, 4)
+    add(mut s, Follows.Player(b), 1, 0, u32.MAX, 5)
+
+    ready("a-configuring", mut s, 1, a_wait.copy(), "1:g,5:p")
+    due("a-repeat-paused", s, 2, 4)
+    due("a-once-still-due", s, 3, 1)
+    take("global", mut s, 1, 1, a_wait.copy(), "1:g:10")
+    take("b-configured-after-ready", mut s, 1, 5, b_wait.copy(), "-")
+    due("b-once-still-due", s, 5, 1)
+    take("a-repeat-not-ready-after-resume", mut s, 1, 2, play.copy(), "-")
+
+    ready("b-configuring", mut s, 2, b_wait.copy(), "3:p")
+    due("b-repeat-paused", s, 4, 4)
+    take("a-once-resumed", mut s, 2, 3, b_wait.copy(), "3:p:21")
+    ready("both-play", mut s, 3, play.copy(), "5:p")
+    take("b-once-resumed", mut s, 3, 5, play.copy(), "5:p:4294967295")
+    take("b-once-consumed", mut s, 3, 5, play.copy(), "-")
+
+    ready("both-repeats", mut s, 4, play.copy(), "2:p,4:p")
+    take("a-reconfigured-after-ready", mut s, 4, 2, a_wait.copy(), "-")
+    due("a-repeat-reconfigured", s, 2, 7)
+    take("b-repeat", mut s, 4, 4, play.copy(), "4:p:30")
+    ready("no-catch-up", mut s, 4, play.copy(), "-")
+    ready("earliest-before-submission", mut s, 7, play.copy(), "4:p,2:p")
+    take("b-overdue-play", mut s, 9, 4, play.copy(), "4:p:30")
+    due("b-overdue-next", s, 4, 11)
+    take("a-overdue-configuring", mut s, 9, 2, a_wait.copy(), "-")
+    due("a-overdue-next", s, 2, 12)
+    ready("still-not-due", mut s, 9, play.copy(), "-")
+    ready("b-before-a", mut s, 12, play.copy(), "4:p,2:p")
+}

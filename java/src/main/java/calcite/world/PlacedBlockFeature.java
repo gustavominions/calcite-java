@@ -84,6 +84,16 @@ final class PlacedBlockFeature {
             case "minecraft:spring_feature" -> spring(m);
             case "minecraft:freeze_top_layer" -> (w,r,p)->freezeTop(w,p);
             case "minecraft:end_island" -> PlacedBlockFeature::endIsland;
+            case "minecraft:chorus_plant" -> EndDecoration::chorus;
+            case "minecraft:end_gateway" -> {
+                var gateway=EndDecoration.Gateway.read(m);
+                yield (w,r,p)->gateway.place(w,p);
+            }
+            case "minecraft:end_spike" -> EndDecoration.Spikes.read(m)::place;
+            case "minecraft:end_podium" -> {
+                boolean active=m.containsKey("active")&&SurfaceAssets.bool(m.get("active"));
+                yield (w,r,p)->EndDecoration.podium(w,p,active);
+            }
             case "minecraft:void_start_platform" -> (w,r,p)->voidPlatform(w,p);
             case "minecraft:end_platform" -> (w,r,p)->endPlatform(w,p);
             case "minecraft:overlay" -> {

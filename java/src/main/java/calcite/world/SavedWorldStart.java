@@ -47,7 +47,9 @@ public final class SavedWorldStart implements AutoCloseable {
     private final List<Realm> realms;
     private final PlayJoinPackets.Difficulty difficulty;
     private final List<PinnedJoinWire.NamedClock> clocks;
-    private final PlayLevelInfoPackets.Border border;
+    private final Map<String,PlayLevelInfoPackets.Border> borders;
+    private final Map<String,BlockRaycast.Border> collisionBorders;
+    private MovementShapeCatalog movementShapes;
     private final int searchRadius;
     private final boolean reducedDebug, immediateRespawn, limitedCrafting, keepInventory;
     private volatile boolean closed;
@@ -89,7 +91,16 @@ public final class SavedWorldStart implements AutoCloseable {
         if(realm(level.spawn().dimension()).isEmpty())throw new IOException("saved world spawn dimension is not loaded");
         var rules=readData(storage.resolve("game_rules.dat"),false);
         clocks=readClocks(readData(storage.resolve("world_clocks.dat"),false),flag(rule(rules,"advance_time"),true));
-        border=readBorder(readData(storage.resolve("world_border.dat"),false));
+        borders=readRealmBorders(storage);
+        var edges=new HashMap<String,BlockRaycast.Border>();
+        for(var entry:borders.entrySet()){
+            var wire=entry.getValue();double half=wire.oldSize()/2;
+            var bound=new BlockRaycast.Border(edge(wire.x()-half),edge(wire.z()-half),edge(wire.x()+half),edge(wire.z()+half));
+            if(bound.west()>=bound.east()||bound.north()>=bound.south())
+                throw new IOException("saved border has no interior in "+entry.getKey());
+            edges.put(entry.getKey(),bound);
+        }
+        collisionBorders=Map.copyOf(edges);
         searchRadius=integer(rule(rules,"respawn_radius"),10);
         if(searchRadius<0)throw new IOException("invalid persisted respawn radius");
         reducedDebug=flag(rule(rules,"reduced_debug_info"),false);
@@ -103,7 +114,12 @@ public final class SavedWorldStart implements AutoCloseable {
     public LevelData metadata(){return level;}
     public List<Realm> realms(){return realms;}
     public List<PinnedJoinWire.NamedClock> clocks(){return clocks;}
-    public PlayLevelInfoPackets.Border border(){return border;}
+    public PlayLevelInfoPackets.Border border(){return border(level.spawn().dimension());}
+    public PlayLevelInfoPackets.Border border(String dimension){
+        var value=borders.get(Objects.requireNonNull(dimension));
+        if(value==null)throw new IllegalArgumentException("unknown saved border dimension");
+        return value;
+    }
     public PlayLevelInfoPackets.Spawn worldSpawn(){
         var spawn=level.spawn();
         return new PlayLevelInfoPackets.Spawn(new PlayJoinPackets.GlobalPos(spawn.dimension(),spawn.pos()),spawn.yaw(),spawn.pitch());
@@ -134,18 +150,18 @@ public final class SavedWorldStart implements AutoCloseable {
             var p=found.get();
             if(!Double.isFinite(p.x())||!Double.isFinite(p.y())||!Double.isFinite(p.z())||
                     Math.abs(p.x())>WORLD_EDGE||Math.abs(p.z())>WORLD_EDGE||p.y()<realm.bounds().minY()||p.y()>=realm.bounds().maxY()||
-                    distanceToBorder(p.x(),p.z())<=0)throw new IOException("saved position is outside the bounded world");
+                    distanceToBorder(realm,p.x(),p.z())<=0)throw new IOException("saved position is outside the bounded world");
             x=(int)Math.floor(p.x());z=(int)Math.floor(p.z());radius=0;
         } else {
             x=spawn.pos().x();z=spawn.pos().z();
             if(realm.ceiling())throw new IOException("initial spawn search in ceiling terrain is unsupported");
-            if(spawn.pos().y()<realm.bounds().minY()||spawn.pos().y()>=realm.bounds().maxY()||distanceToBorder(x,z)<=0)
+            if(spawn.pos().y()<realm.bounds().minY()||spawn.pos().y()>=realm.bounds().maxY()||distanceToBorder(realm,x,z)<=0)
                 throw new IOException("saved spawn is outside the bounded world");
-            radius=PlayerPlacement.searchRadius(searchRadius,distanceToBorder(x,z));
+            radius=PlayerPlacement.searchRadius(searchRadius,distanceToBorder(realm,x,z));
             if(radius>MAX_SEARCH_RADIUS)throw new IOException("saved spawn search exceeds bounded preload");
         }
         admitUnchangedRealm(realm);
-        return new Prepared(profile,realm,original,load(realm,x,z,radius,true));
+        return new Prepared(profile,realm,original,load(realm,x,z,radius,true),savedShapes());
     }
 
     /** Explicit saved-realm target. This only reads and validates terrain, never signs in or moves a player. */
@@ -153,7 +169,7 @@ public final class SavedWorldStart implements AutoCloseable {
         active();Objects.requireNonNull(verified);Objects.requireNonNull(feet);
         var target=realm(identifier(dimension)).orElseThrow(()->new IOException("requested saved realm is unavailable"));
         if(Math.abs((long)feet.x())>=WORLD_EDGE||Math.abs((long)feet.z())>=WORLD_EDGE||
-                feet.y()<target.bounds().minY()||feet.y()>=target.bounds().maxY()-1||distanceToBorder(feet.x()+.5,feet.z()+.5)<=0)
+                feet.y()<target.bounds().minY()||feet.y()>=target.bounds().maxY()-1||distanceToBorder(target,feet.x()+.5,feet.z()+.5)<=0)
             throw new IOException("landing is outside the saved realm");
         admitUnchangedRealm(target);
         var columns=load(target,feet.x(),feet.z(),0,false).columns();
@@ -169,7 +185,7 @@ public final class SavedWorldStart implements AutoCloseable {
         int x=spawn.pos().x(),z=spawn.pos().z();
         var saved=players.load(verified.profile().id()).map(PlayerSaveFiles.Loaded::data);
         if(level.difficulty().hardcore()||level.gameType()!=0||keepInventory||immediateRespawn||realm.ceiling()||
-                PlayerPlacement.searchRadius(searchRadius,distanceToBorder(x,z))!=0)
+                PlayerPlacement.searchRadius(searchRadius,distanceToBorder(realm,x,z))!=0)
             throw new IOException("saved respawn requires ordinary survival and radius zero");
         if(saved.isPresent()){
             var state=saved.get().children();
@@ -207,7 +223,7 @@ public final class SavedWorldStart implements AutoCloseable {
                 if(block.forced()){
                     // Native findRespawnAndUseSpawnBlock puts the body one tenth above the saved block,
                     // not at a terrain-search height or the floor derived from a dismount collision shape.
-                    if(distanceToBorder(p.x()+.5,p.z()+.5)<=.31)
+                    if(distanceToBorder(configuredRealm,p.x()+.5,p.z()+.5)<=.31)
                         throw new IOException("forced saved respawn is outside the supported border");
                     boolean targetOpen=forcedOrdinaryOpen(here.block(p.x()&15,p.y(),p.z()&15));
                     boolean aboveOpen=forcedOrdinaryOpen(here.block(p.x()&15,p.y()+1,p.z()&15));
@@ -221,11 +237,10 @@ public final class SavedWorldStart implements AutoCloseable {
                             ChunkProperties.vanilla26_4_1().plainsBiome();
                     if(requiredBiome<0||here.biome(p.x()&15,p.y(),p.z()&15)!=requiredBiome)
                         throw new IOException("saved respawn requires the verified plain Overworld or Nether Wastes biome");
-                    double half=border.oldSize()/2;
-                    var bounds=new SavedBedDismount.Border(Math.max(-WORLD_EDGE,border.x()-half),Math.max(-WORLD_EDGE,border.z()-half),
-                            Math.min(WORLD_EDGE,border.x()+half),Math.min(WORLD_EDGE,border.z()+half));
+                    var edges=collisionBorders.get(configuredRealm.name());
+                    var bounds=new SavedBedDismount.Border(edges.west(),edges.north(),edges.east(),edges.south());
                     SavedBedDismount.States states=(bx,by,bz)->cohort.columns().get(new ChunkPos(bx>>4,bz>>4)).terrain().block(bx&15,by,bz&15);
-                    var shapes=MovementShapeCatalog.builtin();
+                    var shapes=savedShapes();
                     if(nether){
                         var anchor=SavedAnchorDismount.select(states,shapes,bounds,p);
                         if(anchor.isPresent())return prepareAnchorCharge(verified,configuredRealm,cohort,p,anchor.orElseThrow());
@@ -365,7 +380,7 @@ public final class SavedWorldStart implements AutoCloseable {
         public AuthoritativeMovement.Angles facing(){active();return facing;}
         public boolean missing(){active();return missing;}
         public PlayLevelInfoPackets.Spawn defaultSpawn(){active();return worldSpawn();}
-        public PlayLevelInfoPackets.Border border(){active();return SavedWorldStart.this.border();}
+        public PlayLevelInfoPackets.Border border(){active();return SavedWorldStart.this.border(landing.dimension());}
         public PlayLevelInfoPackets.Time time(PinnedVanillaRegistrySnapshot registry)throws ProtocolException{
             return SavedWorldStart.this.time(registry);
         }
@@ -388,7 +403,7 @@ public final class SavedWorldStart implements AutoCloseable {
         }
         private Landing(LoginPackets.Profile profile,Realm realm,Vec3 position,Map<ChunkPos,Column> columns,byte[] packetDigest)throws IOException {
             this.profile=profile;this.realm=realm;this.position=position;this.columns=columns;this.packetDigest=packetDigest;
-            shapes=MovementShapeCatalog.builtin();
+            shapes=savedShapes();
         }
         private SavedWorldStart world(){return SavedWorldStart.this;}
         public boolean matches(Result verified,SavedWorldStart source){
@@ -416,32 +431,47 @@ public final class SavedWorldStart implements AutoCloseable {
         public AuthoritativeMovement.World collision(){
             active();
             if(!collisionOwner.compareAndSet(null,Thread.currentThread()))throw new IllegalStateException("saved realm collision already handed off");
-            return new MovementCollisionWorld(new MovementCollisionWorld.Geometry(){
-                private int state(int x,int y,int z){
-                    active();
-                    if(Thread.currentThread()!=collisionOwner.get())throw new IllegalStateException("saved realm collision owner changed");
-                    var c=columns.get(new ChunkPos(x>>4,z>>4));
-                    if(c==null)throw new IllegalStateException("motion left the prevalidated saved realm cohort");
-                    return c.terrain().block(x&15,y,z&15);
-                }
-                @Override public List<BodyKinematics.Contact> blocks(AuthoritativeMovement.Snapshot p,Aabb area,MovementCollisionWorld.Query q){
-                    if(area.maxX()-area.minX()>32||area.maxY()-area.minY()>32||area.maxZ()-area.minZ()>32)
-                        throw new IllegalStateException("motion exceeds saved realm collision budget");
-                    var out=new ArrayList<BodyKinematics.Contact>();
-                    for(int z=(int)Math.floor(area.minZ())-1;z<=(int)Math.floor(area.maxZ())+1;z++)
-                        for(int y=(int)Math.floor(area.minY())-1;y<=(int)Math.floor(area.maxY())+1;y++)
-                            for(int x=(int)Math.floor(area.minX())-1;x<=(int)Math.floor(area.maxX())+1;x++){
-                                var shape=shapes.byState(state(x,y,z));
-                                if(shape.boxes().isEmpty())continue;
-                                var moved=shape.move(x,y,z);
-                                if(moved.boxes().stream().anyMatch(area::intersects))
-                                    out.add(new BodyKinematics.Contact(new calcite.game.BlockPos(x,y,z),moved));
-                            }
-                    return out;
-                }
-                @Override public boolean isAir(AuthoritativeMovement.Snapshot p,calcite.game.BlockPos at){return state(at.x(),at.y(),at.z())==0;}
+            return savedCollision(realm,columns,shapes,()->{
+                active();
+                if(Thread.currentThread()!=collisionOwner.get())throw new IllegalStateException("saved realm collision owner changed");
             });
         }
+    }
+
+    private synchronized MovementShapeCatalog savedShapes()throws IOException {
+        if(movementShapes==null)movementShapes=MovementShapeCatalog.builtin();
+        return movementShapes;
+    }
+
+    private AuthoritativeMovement.World savedCollision(Realm realm,Map<ChunkPos,Column> loaded,MovementShapeCatalog shapes,Runnable owner) {
+        var border=collisionBorders.get(realm.name());
+        return new MovementCollisionWorld(new MovementCollisionWorld.Geometry(){
+            private int state(int x,int y,int z){
+                var c=loaded.get(new ChunkPos(x>>4,z>>4));
+                if(c==null)throw new IllegalStateException("motion left the prevalidated saved realm cohort");
+                return c.terrain().block(x&15,y,z&15);
+            }
+            @Override public BlockRaycast.Border border(AuthoritativeMovement.Snapshot at){owner.run();return border;}
+            @Override public List<BodyKinematics.Contact> blocks(AuthoritativeMovement.Snapshot p,Aabb area,MovementCollisionWorld.Query q){
+                owner.run();
+                if(area.maxX()-area.minX()>32||area.maxY()-area.minY()>32||area.maxZ()-area.minZ()>32)
+                    throw new IllegalStateException("motion exceeds saved realm collision budget");
+                var out=new ArrayList<BodyKinematics.Contact>();
+                for(int z=(int)Math.floor(area.minZ())-1;z<=(int)Math.floor(area.maxZ())+1;z++)
+                    for(int y=(int)Math.floor(area.minY())-1;y<=(int)Math.floor(area.maxY())+1;y++)
+                        for(int x=(int)Math.floor(area.minX())-1;x<=(int)Math.floor(area.maxX())+1;x++){
+                            var shape=shapes.byState(state(x,y,z));
+                            if(shape.boxes().isEmpty())continue;
+                            var moved=shape.move(x,y,z);
+                            if(moved.boxes().stream().anyMatch(area::intersects))
+                                out.add(new BodyKinematics.Contact(new calcite.game.BlockPos(x,y,z),moved));
+                        }
+                return out;
+            }
+            @Override public boolean isAir(AuthoritativeMovement.Snapshot p,calcite.game.BlockPos at){
+                owner.run();return state(at.x(),at.y(),at.z())==0;
+            }
+        });
     }
 
     private LoadedColumns load(Realm realm,int x,int z,int radius,boolean fingerprint)throws IOException {
@@ -486,11 +516,13 @@ public final class SavedWorldStart implements AutoCloseable {
         private final AtomicReference<Thread> coordinator=new AtomicReference<>();
         private PlayerPlacement placement;
         private PlaySavedRealmTransfer.Anchor anchor;
-        private boolean detached;
+        private final MovementShapeCatalog shapes;
+        private boolean detached,collisionGranted;
 
-        private Prepared(LoginPackets.Profile owner,Realm realm,Optional<PlayerSaveFiles.Loaded> original,LoadedColumns loaded){
+        private Prepared(LoginPackets.Profile owner,Realm realm,Optional<PlayerSaveFiles.Loaded> original,LoadedColumns loaded,
+                         MovementShapeCatalog shapes){
             this.owner=owner;this.realm=realm;this.original=original;
-            this.chunks=loaded.columns();this.packetDigest=loaded.packetDigest();
+            this.chunks=loaded.columns();this.packetDigest=loaded.packetDigest();this.shapes=shapes;
             this.data=original.map(PlayerSaveFiles.Loaded::data).orElseGet(()->new CompoundTag(Map.of()));
             terrain=new SpawnTerrain((x,z)->{
                 var c=chunks.get(new ChunkPos(x,z));
@@ -514,6 +546,20 @@ public final class SavedWorldStart implements AutoCloseable {
             return PinnedJoinWire.prefix(registry,verified,joined,dimensions,new JoinWirePrefix.Settings(level.difficulty().hardcore(),
                     maxPlayers,viewDistance,simulationDistance,reducedDebug,immediateRespawn,limitedCrafting,secureChat,level.difficulty().locked()));
         }
+        /** The initialized border for this exact verified admission, not the default spawn realm's. */
+        public PlayLevelInfoPackets.Border border(Result verified,PlayerPlacement.Join joined)throws ProtocolException{
+            requireDistanceJoin(joined);
+            if(!owner.equals(verified.profile()))throw new ProtocolException("saved border belongs to another profile");
+            return SavedWorldStart.this.border(realm.name());
+        }
+        /** Give the committed player's owner its one read-only collision view of the actual saved realm. */
+        public AuthoritativeMovement.World collision(Result verified,PlayerPlacement.Join joined)throws ProtocolException{
+            requireDistanceJoin(joined);
+            if(collisionGranted||!owner.equals(verified.profile()))
+                throw new ProtocolException("saved collision already granted or belongs to another profile");
+            collisionGranted=true;
+            return savedCollision(realm,chunks,shapes,this::check);
+        }
         /** Grant one owner-thread realm capability for this saved player, after placement commits. */
         public PlaySavedRealmTransfer.Anchor realmAnchor(Result verified,PlayerPlacement.Join joined)throws ProtocolException{
             check();
@@ -536,7 +582,7 @@ public final class SavedWorldStart implements AutoCloseable {
             var destination=SavedWorldStart.this.realm(current.dimension()).orElseThrow();
             var p=close.snapshot().position();var r=close.snapshot().facing();
             if(!Double.isFinite(p.x())||!Double.isFinite(p.y())||!Double.isFinite(p.z())||p.y()<destination.bounds().minY()||
-                    p.y()>=destination.bounds().maxY()||SavedWorldStart.this.distanceToBorder(p.x(),p.z())<=0||
+                    p.y()>=destination.bounds().maxY()||SavedWorldStart.this.distanceToBorder(destination,p.x(),p.z())<=0||
                     !Float.isFinite(r.yaw())||!Float.isFinite(r.pitch()))throw new IOException("closed player pose is outside the saved realm");
             var pose=PlayerSaveFiles.withPose(data,current.dimension(),new SavedPlayerPosition.Position(p.x(),p.y(),p.z()),
                     new SavedPlayerPosition.Rotation(r.yaw(),r.pitch()));
@@ -594,7 +640,7 @@ public final class SavedWorldStart implements AutoCloseable {
             check();var s=level.spawn();return new PlayerPlacement.Spawn(s.dimension(),s.pos(),new SavedPlayerPosition.Rotation(s.yaw(),s.pitch()));
         }
         @Override public boolean worldSpawnPending(){check();return false;}
-        @Override public double distanceToBorder(String d,int x,int z){check();return SavedWorldStart.this.distanceToBorder(x,z);}
+        @Override public double distanceToBorder(String d,int x,int z){check();return SavedWorldStart.this.distanceToBorder(SavedWorldStart.this.realm(d).orElseThrow(),x,z);}
         @Override public void requestSearchChunk(String d,ChunkPos c){need(d,c);}
         @Override public void touchSearchChunk(String d,ChunkPos c){need(d,c);}
         @Override public boolean full(String d,ChunkPos c){check();return realm.name().equals(d)&&chunks.containsKey(c);}
@@ -638,10 +684,10 @@ public final class SavedWorldStart implements AutoCloseable {
     }
 
     private Optional<Realm> realm(String id){return realms.stream().filter(d->d.name().equals(id)).findFirst();}
-    private double distanceToBorder(double x,double z){
-        double h=border.oldSize()/2;
-        return Math.min(Math.min(x-Math.max(-WORLD_EDGE,border.x()-h),Math.min(WORLD_EDGE,border.x()+h)-x),
-                Math.min(z-Math.max(-WORLD_EDGE,border.z()-h),Math.min(WORLD_EDGE,border.z()+h)-z));
+    private static double edge(double value){return Math.max(-WORLD_EDGE,Math.min(WORLD_EDGE,value));}
+    private double distanceToBorder(Realm realm,double x,double z){
+        var b=collisionBorders.get(realm.name());
+        return Math.min(Math.min(x-b.west(),b.east()-x),Math.min(z-b.north(),b.south()-z));
     }
     private void active(){if(closed||!lock.isValid())throw new IllegalStateException("saved world lease is closed");}
     @Override public synchronized void close()throws IOException {
@@ -744,6 +790,32 @@ public final class SavedWorldStart implements AutoCloseable {
         }
         return List.copyOf(out);
     }
+    private Map<String,PlayLevelInfoPackets.Border> readRealmBorders(Path legacyRoot)throws IOException{
+        var explicit=new HashMap<String,PlayLevelInfoPackets.Border>();
+        for(var realm:realms){
+            var file=directory(dimensionPath(realm.name())+"/data/minecraft",false).resolve("world_border.dat");
+            BasicFileAttributes stat;
+            try{stat=Files.readAttributes(file,BasicFileAttributes.class,NOFOLLOW_LINKS);}
+            catch(NoSuchFileException missing){continue;}
+            if(!stat.isRegularFile())throw new IOException("saved border is not a regular file");
+            var tag=readData(file,true);var fields=tag.children();
+            // A current original settings record requires every field; absent/moving/broken values
+            // do not acquire a guessed collision shape on this bounded owner route.
+            for(String key:List.of("center_x","center_z","damage_per_block","safe_zone","warning_blocks","warning_time","size","lerp_time","lerp_target"))
+                if(!fields.containsKey(key))throw new IOException("incomplete saved realm border: "+key);
+            var border=readBorder(tag);
+            if(Math.abs(border.x())>WORLD_EDGE||Math.abs(border.z())>WORLD_EDGE)
+                throw new IOException("saved realm border center is outside the supported range");
+            finite(fields.get("damage_per_block"),0);finite(fields.get("safe_zone"),0);finite(fields.get("lerp_target"),0);
+            explicit.put(realm.name(),border);
+        }
+        // Preserve the existing root-only compatibility projection, but never use it to override
+        // another realm's default once a real per-realm catalog is present.
+        var fallback=readBorder(explicit.isEmpty()?readData(legacyRoot.resolve("world_border.dat"),false):new CompoundTag(Map.of()));
+        for(var realm:realms)explicit.putIfAbsent(realm.name(),fallback);
+        return Map.copyOf(explicit);
+    }
+
     private static PlayLevelInfoPackets.Border readBorder(CompoundTag data)throws IOException {
         var f=data.children();double x=finite(f.get("center_x"),0),z=finite(f.get("center_z"),0),size=finite(f.get("size"),59999968);
         if(size<=0||size>59999968||longValue(f.get("lerp_time"),false)!=0)throw new IOException("unsupported saved world border");

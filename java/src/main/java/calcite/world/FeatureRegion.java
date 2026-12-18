@@ -2,6 +2,9 @@ package calcite.world;
 
 import calcite.wire.NbtCodec;
 import calcite.wire.NbtCodec.CompoundTag;
+import calcite.wire.NbtCodec.ByteTag;
+import calcite.wire.NbtCodec.IntArrayTag;
+import calcite.wire.NbtCodec.LongTag;
 import calcite.wire.NbtCodec.IntTag;
 import calcite.wire.NbtCodec.StringTag;
 import calcite.wire.NbtCodec.Tag;
@@ -36,6 +39,7 @@ final class FeatureRegion {
     private final FeatureFacts facts;
     private final SurfaceAssets surface;
     private final int sea;
+    private final long seed;
     private final NoiseTerrain.Level level;
     private final int cx,cz;
     private final BiomeZoom zoom;
@@ -124,7 +128,15 @@ final class FeatureRegion {
             for(var row:entries) { writePos(out,row.getKey()); out.write(NbtCodec.writeNetwork(row.getValue().data)); }
             writeTicks(out,blocksScheduled); writeTicks(out,fluidsScheduled);
             out.writeInt(entities.size());
-            for(var row:entities) out.write(NbtCodec.writeNetwork(row));
+            for(var row:entities) {
+                Tag result=row;
+                if(row instanceof CompoundTag compound&&compound.children().containsKey("UUID")) {
+                    var stable=new LinkedHashMap<>(compound.children());
+                    stable.put("UUID",new IntArrayTag(new int[4]));
+                    result=new CompoundTag(stable);
+                }
+                out.write(NbtCodec.writeNetwork(result));
+            }
         }
         private void writeTicks(DataOutputStream out,Map<TickKey,Tick> ticks) throws IOException {
             out.writeInt(ticks.size());
@@ -136,7 +148,7 @@ final class FeatureRegion {
 
     FeatureRegion(int cx,int cz,FeatureFacts facts,List<Chunk> chunks,long seed,ClimateBiomeSource.Resolver biomes,SurfaceAssets surface,int sea) {
         if(chunks.size()!=9) throw new IllegalArgumentException("a feature region needs nine freshly generated chunks");
-        this.cx=cx; this.cz=cz; this.facts=facts; this.surface=surface; this.sea=sea; this.chunks=List.copyOf(chunks); this.biomes=biomes; zoom=BiomeZoom.forSeed(seed);
+        this.cx=cx; this.cz=cz; this.facts=facts; this.surface=surface; this.sea=sea; this.seed=seed; this.chunks=List.copyOf(chunks); this.biomes=biomes; zoom=BiomeZoom.forSeed(seed);
         level=chunks.getFirst().level;
         for(var c:chunks) if(!level.equals(c.level)) throw new IllegalArgumentException("feature chunk heights differ");
     }
@@ -161,6 +173,8 @@ final class FeatureRegion {
     NoiseTerrain.Level level() { return level; }
     FeatureFacts facts() { return facts; }
     boolean cold(String biome,Pos at) { return SurfaceTemperatures.at(surface,biome,at.x,at.y,at.z,sea)<.15f; }
+    long seed() { return seed; }
+
     boolean outside(int y) { return y<level.minY()||y>=level.topExclusive(); }
 
     int state(Pos at) {
@@ -221,6 +235,24 @@ final class FeatureRegion {
             case "minecraft:soul_sand","minecraft:magma_block" -> mark(at.move(0,1,0));
         }
         return true;
+    }
+
+    void gatewayExit(Pos p,int[] exit,boolean exact) {
+        var c=resolve(p.x,p.z);
+        if(c==null||!c.blockEntities.containsKey(p)||!FeatureFacts.block(state(p)).equals("minecraft:end_gateway")) return;
+        var tags=new HashMap<String,Tag>();
+        tags.put("Age",new LongTag(0));
+        tags.put("exit_portal",new IntArrayTag(exit));
+        if(exact) tags.put("ExactTeleport",new ByteTag((byte)1));
+        tags.put("components",new CompoundTag(Map.of()));
+        tags.put("id",new StringTag("minecraft:end_gateway"));
+        tags.put("x",new IntTag(p.x)); tags.put("y",new IntTag(p.y)); tags.put("z",new IntTag(p.z));
+        c.blockEntities.put(p,new BlockEntity(new CompoundTag(tags),true));
+    }
+
+    void addEntity(Pos p,Tag nbt) {
+        var chunk=resolve(p.x,p.z);
+        if(chunk!=null) chunk.entities.add(nbt);
     }
 
     void mark(Pos at) {

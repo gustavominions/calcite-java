@@ -272,6 +272,11 @@ Use a separate process or a metered runtime before accepting untrusted plugins.
   and exact session handle. A failed call publishes no cancellation
   proposals and no task is actually canceled. See
   [original provisional task fixture](../optional/chicory/fixtures/reference/PENDING-PLAYER-TASKS.md).
+- Detached readiness for committed player tasks keeps a one-shot due
+  during Configuration and advances repeats from the observed tick.
+  It rechecks the supplied phase facts between ready and take and
+  returns only descriptions, not callbacks. See
+  [original Configuration/Play task fixture](../optional/chicory/fixtures/reference/PLAYER-TASK-PLAY.md).
 - `calcite.plugin.PluginHostTest` builds and loads real fixture JARs with a full
   JDK. `LegacyBundleTest` exercises metadata validation and path rejection
   without extraction. `CalciteV1CoreTest` checks wire golden vectors and

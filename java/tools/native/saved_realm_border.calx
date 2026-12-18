@@ -1,0 +1,49 @@
+module saved_realm_border
+
+import protocol.play.{ClientboundPlayerPosition,ServerboundMovePlayerPosRot}
+import protocol.state.{State}
+import protocol.wire.{Packet,Wire,Writer,write_packet}
+import world.border.{Border,BorderSettings}
+import world.clip.{border_collides,border_shape}
+import world.collision.{scaled_pose_box}
+import world.entity_data.{STANDING}
+import world.movement.{Colliders,collide_with,swept}
+
+fn emit<T:Wire+Packet>(p:T) {
+    var w=Writer.new()
+    write_packet(p,State.Play,mut w)
+    if let problem=w.problem() { panic(problem) }
+    let digits:[rune;16]=['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f']
+    var line=String()
+    for b in w.into_bytes() { line.push(digits[usize(b/16)]); line.push(digits[usize(b&15)]) }
+    println(line)
+}
+
+fn move(edges:(f64,f64,f64,f64),from:f64,to:f64)->f64 {
+    let box=scaled_pose_box(STANDING,1.0f32,from,64.0,-0.5)
+    let dx=to-from
+    let c=Colliders.new().after_entities_and_border([],border_shape(some(edges),from,-0.5,swept(box,dx,0.0,0.0)))
+    let (mx,_,_)=collide_with(c,box,dx,0.0,0.0)
+    return mx
+}
+
+pub fn main() {
+    let b=Border.new(BorderSettings {center_x:-10.45,center_z:-3.0,damage_per_block:0.2,safe_zone:5.0,
+        warning_blocks:6,warning_time:260,size:20.0,lerp_time:0,lerp_target:19.0},12345,29999984)
+    let edges=(b.min_x(),b.min_z(),b.max_x(),b.max_z())
+    let (_,_,east,_)=edges
+    assert(east==-10.45+10.0,"unexpected logical east edge")
+    let clear=-0.36
+    assert(move(edges,-0.5,clear)==clear+0.5,"native rounded edge did not admit the clear move")
+    let through=0.6
+    let physical=clear+move(edges,clear,through)
+    assert(physical==0.0-f64(0.6f32/2.0f32),"native clip did not use ceil east")
+    let old=scaled_pose_box(STANDING,1.0f32,clear,64.0,-0.5)
+    assert(not border_collides(edges,physical,-0.5,old),"old clear player shape should pass noCollision")
+    assert((through-physical)*(through-physical)>0.0625,"move must correct via the pinned wrong-move predicate")
+    emit(b.packet())
+    emit(ServerboundMovePlayerPosRot {x:clear,y:64.0,z:-0.5,y_rot:55.0,x_rot:7.0,flags:1u8})
+    emit(ServerboundMovePlayerPosRot {x:through,y:64.0,z:-0.5,y_rot:83.5,x_rot:-12.0,flags:1u8})
+    emit(ClientboundPlayerPosition {teleport_id:2,x:clear,y:64.0,z:-0.5,delta_x:0.0,delta_y:0.0,delta_z:0.0,
+        y_rot:83.5,x_rot:-12.0,relatives:0})
+}

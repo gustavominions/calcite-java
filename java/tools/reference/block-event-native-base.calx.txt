@@ -1,0 +1,148 @@
+/// Original note/chest/piston hooks, executed with a tiny local BlockLevel adapter.
+module block_event_wire_fixture
+import chat.component.{Component}
+import nbt.tag.{Tag}
+import protocol.play.{ClientboundBlockEvent,ClientboundSound,SoundHolder}
+import protocol.state.{State}
+import protocol.wire.{Writer,write_packet}
+import registry.registries.{Registries,builtin_registries}
+import registry.songs.{JukeboxSong}
+import random.legacy.{LegacyRandom}
+import random.source.{RandomSource}
+import world.block_level.{BlockLevel,Openers,MovingPiston,PistonPush,Released,PendingTool,DispenseSuccess,BeaconPulse,BeaconState,ConduitState}
+import world.block_updates.{play_note,note_block_event}
+import world.chunk.{AIR_STATE,BlockStates}
+import world.containers.{Opening,Part,start_open,stop_open}
+import world.event_source.{EventSource}
+import world.hopper_reach.{HopperWorld,Shearable,Wearer}
+import world.orientation.{Orientation}
+import world.pistons.{check_if_extend,trigger_event}
+import world.pos.{BlockPos}
+import world.vibrations.{EntityListener,Hearing}
+import worldgen.access.{BlockAccess}
+import worldgen.facts.{Facts}
+import worldgen.interval.{Thrown}
+import worldgen.providers.{GenContext}
+import worldgen.survive.{Env}
+import std.bytes.{hex}
+
+struct Queued{x:i32,y:i32,z:i32,block:u32,b0:i32,b1:i32}
+struct Noise{name:String,source:i32,x:f64,y:f64,z:f64,volume:f32,pitch:f32,seed:i64}
+enum Audible{Block(Queued),Sound(Noise)}
+struct Flat{
+    blocks:Map<BlockPos,u32> = Map<BlockPos,u32>()
+    lids:Map<BlockPos,Openers> = Map<BlockPos,Openers>()
+    pistons:Map<BlockPos,MovingPiston> = Map<BlockPos,MovingPiston>()
+    queue:List<Queued> = List<Queued>()
+    heard:List<Audible> = List<Audible>()
+    drops:List<usize> = List<usize>()
+    rng:LegacyRandom
+}
+
+fn emit(w:own Writer,label:str,kind:str){
+    if let e=w.problem(){panic(e)}
+    println("{kind} {label} {hex(w.into_bytes())}")
+}
+fn emit_event(e:Queued,label:str){
+    var w=Writer.new()
+    write_packet(ClientboundBlockEvent{pos:BlockPos{x:e.x,y:e.y,z:e.z},b0:u8.wrap(e.b0),b1:u8.wrap(e.b1),
+      block:i32.wrap(e.block)},State.Play,mut w)
+    emit(w,label,"b")
+}
+fn emit_heard(h:Audible,r:Registries,label:str)->usize{
+    match h{
+        Audible.Block(e)=>{emit_event(e,label);return 1},
+        Audible.Sound(s)=>{
+            let a=r.find_builtin(String("sound_event"))!
+            let id=r.builtin[a].id_named("minecraft:{s.name}")!+1
+            var w=Writer.new()
+            write_packet(ClientboundSound{sound:SoundHolder{id:id},source:s.source,x:i32.saturate(s.x*8.0),y:i32.saturate(s.y*8.0),
+                z:i32.saturate(s.z*8.0),volume:s.volume,pitch:s.pitch,seed:s.seed},State.Play,mut w)
+            emit(w,label,"s")
+            return 0
+        }
+    }
+}
+fn flush(world:mut Flat,r:Registries,label:str)->(usize,usize){
+    var events=0usize
+    var heard=0usize
+    for offset in world.drops{
+        while heard<offset{
+            events+=emit_heard(world.heard[heard],r,label)
+            heard+=1
+        }
+        println("d {label} {offset} minecraft:torch")
+    }
+    while heard<world.heard.len(){
+        events+=emit_heard(world.heard[heard],r,label)
+        heard+=1
+    }
+    let items=world.drops.len()
+    world.drops.clear()
+    world.heard.clear()
+    return (items,events)
+}
+fn step(world:mut Flat,e:Env)->bool{
+    if world.queue.is_empty(){return false}
+    let q=world.queue.remove(0)
+    let f=e.facts.copy()
+    let s=world.state(f,q.x,q.y,q.z)!
+    if f.block(s)!=q.block{return true}
+    let rendered=if q.block==f.ids.piston {
+        trigger_event(e,mut world,s,q.x,q.y,q.z,q.b0,q.b1,false,|p:BlockPos,going:bool,blocks:List<BlockPos>|{
+            _=p;_=going;_=blocks;false
+        })!
+    }else if f.class_name(q.block)=="NoteBlock"{
+        note_block_event(f,mut world,s,q.x,q.y,q.z)!
+    }else {
+        assert((f.block_entity_kind(q.block) ?? String())=="minecraft:chest")
+        q.b0==1
+    }
+    if rendered{world.heard.push(Audible.Block(q))}
+    return true
+}
+fn put(world:mut Flat,x:i32,y:i32,z:i32,s:u32){world.blocks.insert(BlockPos{x:x,y:y,z:z},s)}
+fn named(f:Facts,name:str)->u32{return f.default_state(f.named_block(String(name))!)}
+pub fn main(){
+    let r=Registries{synced:[],builtin:builtin_registries()}
+    let f=Facts.new(r.builtin[r.find_builtin(String("block"))!],r.builtin[r.find_builtin(String("fluid"))!],BlockStates.new([1],[1],1))!
+    let env=Env{facts:f.copy(),ctx:GenContext{min_y:-64,depth:384,sea:-63},sky_light:true,gen_depth:384}
+    var world=Flat{rng:LegacyRandom.new(17)}
+    let note=f.with_int(named(f,"note_block"),"note",7)!
+    put(mut world,4,-60,18,note)
+    play_note(f,mut world,note,4,-60,18,EventSource{})!
+    assert(step(mut world,env))
+    assert(flush(mut world,r,"note")== (0,1))
+    put(mut world,4,-59,18,named(f,"stone"))
+    play_note(f,mut world,note,4,-60,18,EventSource{})!
+    assert(not step(mut world,env))
+    println("n blocked_note 0")
+    put(mut world,8,-60,12,named(f,"chest"))
+    let chest=Opening{kind:0,menu_type:"minecraft:generic_9x3",title:Component.literal("Chest"),parts:[Part{x:8,y:-60,z:12,slots:27}]}
+    start_open(f,mut world,chest,4.0,EventSource{})!
+    assert(step(mut world,env))
+    assert(flush(mut world,r,"chest_first")== (0,1))
+    start_open(f,mut world,chest,4.0,EventSource{})!
+    assert(step(mut world,env))
+    assert(flush(mut world,r,"chest_second")== (0,1))
+    stop_open(f,mut world,chest,EventSource{})!
+    assert(step(mut world,env))
+    assert(flush(mut world,r,"chest_still_open")== (0,1))
+    stop_open(f,mut world,chest,EventSource{})!
+    assert(step(mut world,env))
+    assert(flush(mut world,r,"chest_last")== (0,1))
+    let piston=f.with_name(named(f,"piston"),"facing","south")!
+    put(mut world,0,-60,2,piston)
+    put(mut world,2,-60,2,piston)
+    put(mut world,2,-60,3,named(f,"torch"))
+    put(mut world,0,-60,1,named(f,"redstone_block"))
+    put(mut world,2,-60,1,named(f,"redstone_block"))
+    check_if_extend(f,mut world,piston,0,-60,2)!
+    check_if_extend(f,mut world,piston,2,-60,2)!
+    assert(step(mut world,env))
+    assert(flush(mut world,r,"piston_first")== (0,1))
+    assert(step(mut world,env))
+    assert(flush(mut world,r,"piston_second")== (1,1))
+    assert(not step(mut world,env))
+    emit_event(Queued{x:-33554432,y:-2048,z:33554431,b0:-1,b1:256,block:f.block(piston)},"wire_extreme")
+}

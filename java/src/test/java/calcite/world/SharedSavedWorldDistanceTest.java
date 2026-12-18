@@ -29,6 +29,10 @@ public final class SharedSavedWorldDistanceTest {
     private static final ChunkPos NEW_CENTER=new ChunkPos(0,-1), PROBE=new ChunkPos(2,-1);
     private static final Vec3 B_MOVED=new Vec3(.25,64,-2.5), UNDER_CEILING=new Vec3(-.5,64,-1.5);
     private static final UUID CLAIMED=new UUID(2934,889);
+    private static final PlayLevelInfoPackets.Border LOCAL_BORDER=
+            new PlayLevelInfoPackets.Border(-10.45,-3,20,20,0,29_999_984,6,260);
+    private static final Vec3 EDGE_CLEAR=new Vec3(-.36,64,-.5), THROUGH_BORDER=new Vec3(.6,64,-.5),
+            RETAINED_PEER_MOVE=new Vec3(-.61,64,-2.5);
     private record Trace(int players,int holders,SavedDistanceOwner.Levels source,SavedDistanceOwner.Levels next,
                          SavedDistanceOwner.Levels frontier) {}
     private static final class WorldOwner {
@@ -107,7 +111,7 @@ public final class SharedSavedWorldDistanceTest {
                 var in=peer.getInputStream();
                 equal(MinecraftProtocol.Handshake.decode(TcpFrameCodec.uncompressed().read(in)).intent(),MinecraftProtocol.Intent.LOGIN);
                 var result=session.runWithPlayConversation(in,peer.getOutputStream(),peer.getInetAddress(),r->{
-                    try{host.ready.set(storage.submit(()->new Ready(saved.prepare(r),collision(root))).get(10,TimeUnit.SECONDS));}
+                    try{host.ready.set(storage.submit(()->new Ready(saved.prepare(r),host.usesPreparedMotion()?null:collision(root))).get(10,TimeUnit.SECONDS));}
                     catch(ExecutionException failed){throw new IOException("shared saved cohort failed",failed.getCause());}
                     catch(TimeoutException delayed){throw new IOException("saved cohort read deadline",delayed);}
                     catch(InterruptedException aborted){Thread.currentThread().interrupt();throw new InterruptedIOException();}
@@ -159,7 +163,10 @@ public final class SharedSavedWorldDistanceTest {
             require(Arrays.equals(client.read(),ConfigurationPackets.finish()),"before-ACK admission gate");
             equal(host.allocated.get(),0);client.send(ConfigurationPackets.acceptedFinish());
             if(preloadedInput!=null)client.send(preloadedInput);
-            var join=readJoin(client,profile.verified(),profile.entity(),profile.origin(),expectedMode);
+            byte[] borderBody=host.usesPreparedMotion()?nativeBorder().getFirst():null;
+            var join=borderBody!=null?readJoin(client,profile.verified(),profile.entity(),profile.origin(),expectedMode,
+                    PlayLevelInfoPackets.readBorder(borderBody),borderBody):
+                    readJoin(client,profile.verified(),profile.entity(),profile.origin(),expectedMode);
             originalWarp.set(join);
             PlayWorldPackets.readBatchStart(client.read());
             require(Arrays.equals(client.read(),initial),"different shared source chunk");
@@ -249,12 +256,7 @@ public final class SharedSavedWorldDistanceTest {
         var root=Files.createTempDirectory("calcite-on-foot-pose-");
         try{
             SavedWorldStartTest.setUp(root);addTerrain(root);
-            var saves=new PlayerSaveFiles(root.resolve("players/data"),Clock.systemUTC());
-            var loaded=saves.load(A.verified().id()).orElseThrow();
-            var data=new LinkedHashMap<>(loaded.data().children());
-            data.put("playerGameType",new NbtCodec.IntTag(0));
-            saves.save(A.verified().id(),new NbtCodec.CompoundTag(data));
-            seedSecond(root);buildCeiling(root);
+            selectSurvival(root);seedSecond(root);buildCeiling(root);
             var before=bytesByRelativePath(root);
             run(root,registry,Reload.OFF,null,true);
             checkSavedBytes(root,before);
@@ -262,6 +264,56 @@ public final class SharedSavedWorldDistanceTest {
             try(var files=Files.walk(root)){for(var p:files.sorted(Comparator.reverseOrder()).toList())Files.delete(p);}
         }
     }
+    private static void selectSurvival(Path root)throws IOException {
+        var saves=new PlayerSaveFiles(root.resolve("players/data"),Clock.systemUTC());
+        var loaded=saves.load(A.verified().id()).orElseThrow();
+        var data=new LinkedHashMap<>(loaded.data().children());
+        data.put("playerGameType",new NbtCodec.IntTag(0));
+        saves.save(A.verified().id(),new NbtCodec.CompoundTag(data));
+    }
+
+    static void canonicalBorderFixtures(PinnedVanillaRegistrySnapshot registry)throws Exception{
+        var root=Files.createTempDirectory("calcite-saved-border-");
+        try{
+            SavedWorldStartTest.setUp(root);addTerrain(root);selectSurvival(root);seedSecond(root);
+            var folder=Files.createDirectories(root.resolve("dimensions/fixture/deep/data/minecraft"));
+            Path file=folder.resolve("world_border.dat");
+            var settings=new LinkedHashMap<String,NbtCodec.Tag>();
+            settings.put("center_x",new NbtCodec.DoubleTag(LOCAL_BORDER.x()));
+            settings.put("center_z",new NbtCodec.DoubleTag(LOCAL_BORDER.z()));
+            settings.put("size",new NbtCodec.DoubleTag(LOCAL_BORDER.oldSize()));
+            settings.put("warning_time",new NbtCodec.IntTag(LOCAL_BORDER.warningTime()));
+            settings.put("warning_blocks",new NbtCodec.IntTag(LOCAL_BORDER.warningBlocks()));
+            settings.put("damage_per_block",new NbtCodec.DoubleTag(.2));
+            settings.put("safe_zone",new NbtCodec.DoubleTag(5));
+            settings.put("lerp_time",new NbtCodec.LongTag(1));
+            settings.put("lerp_target",new NbtCodec.DoubleTag(19));
+            writeBorderFixture(file,settings);
+            try(var bad=SavedWorldStart.open(root)){
+                throw new AssertionError("unexpected live moving border: "+bad.border());
+            }catch(IOException refused){require(refused.getMessage().contains("unsupported saved world border"),"unrelated moving border refusal");}
+            settings.put("lerp_time",new NbtCodec.LongTag(0));writeBorderFixture(file,settings);
+            var before=bytesByRelativePath(root);
+            try(var checked=SavedWorldStart.open(root)){
+                equal(checked.border("fixture:deep"),LOCAL_BORDER);
+                equal(checked.border(),new PlayLevelInfoPackets.Border(0,0,59999968,59999968,0,29999984,5,300));
+                try{checked.prepareLanding(fixtureAuth(A),"fixture:deep",new BlockPos(0,64,-1));
+                    throw new AssertionError("logical outside coordinate was accepted for saved preparation");}
+                catch(IOException refused){require(refused.getMessage().contains("outside the saved realm"),"unrelated logical border denial");}
+            }
+            run(root,registry,Reload.OFF,null,false,true);
+            checkSavedBytes(root,before);
+        }finally{
+            try(var files=Files.walk(root)){for(var p:files.sorted(Comparator.reverseOrder()).toList())Files.delete(p);}
+        }
+    }
+
+    private static void writeBorderFixture(Path file,Map<String,NbtCodec.Tag> settings)throws IOException{
+        byte[] bytes=NbtCodec.writeNamed(new NbtCodec.Named("",new NbtCodec.CompoundTag(Map.of(
+                "DataVersion",new NbtCodec.IntTag(MinecraftProtocol.DATA_VERSION),"data",new NbtCodec.CompoundTag(settings)))));
+        try(var gzip=new java.util.zip.GZIPOutputStream(Files.newOutputStream(file))){gzip.write(bytes);}
+    }
+
     private static void buildCeiling(Path root)throws IOException{
         var path=root.resolve("dimensions/fixture/deep/region");
         var names=VanillaWorldRegistries.v26_4_1();
@@ -284,12 +336,16 @@ public final class SharedSavedWorldDistanceTest {
         run(root,registry,reload,watchdog,false);
     }
     private static void run(Path root,PinnedVanillaRegistrySnapshot registry,Reload reload,Watchdog watchdog,boolean pose)throws Exception{
+        run(root,registry,reload,watchdog,pose,false);
+    }
+    private static void run(Path root,PinnedVanillaRegistrySnapshot registry,Reload reload,Watchdog watchdog,boolean pose,boolean border)throws Exception{
         byte[] source=feed(root).read(CENTER).orElseThrow().encode(), frontier=feed(root).read(PROBE).orElseThrow().encode();
         var worldOwner=new WorldOwner();var stopping=new AtomicBoolean();
         try(var saved=SavedWorldStart.open(root);var listener=new ServerSocket();var aSocket=new Socket();var bSocket=new Socket();
             var network=Executors.newVirtualThreadPerTaskExecutor();var storage=Executors.newSingleThreadExecutor();var tick=Executors.newSingleThreadExecutor()){
             var a=new Peer(saved,registry,worldOwner,A,reload);var b=new Peer(saved,registry,worldOwner,B,reload==Reload.OFF?Reload.OFF:Reload.CUSTOM);var peers=List.of(a,b);
             if(pose)a.host.enableFixtureOnFootInput();
+            if(border){a.host.enableFixturePreparedMotion();b.host.enableFixturePreparedMotion();}
             listener.bind(new InetSocketAddress(InetAddress.getLoopbackAddress(),0));listener.setSoTimeout(10000);
             var coordinator=tick.submit(()->{
                 try{
@@ -313,7 +369,7 @@ public final class SharedSavedWorldDistanceTest {
             });
             try{
                 var watchingA=network.submit(()->a.accept(listener,storage,root));
-                var expectedMode=pose?PlayJoinPackets.GameMode.SURVIVAL:PlayJoinPackets.GameMode.CREATIVE;
+                var expectedMode=pose||border?PlayJoinPackets.GameMode.SURVIVAL:PlayJoinPackets.GameMode.CREATIVE;
                 List<byte[]> nativePose=pose?nativePoseFrames():List.of();
                 var clientA=a.start(aSocket,listener,source,pose?nativePose.getFirst():null,expectedMode);
                 if(pose)beforeOnFoot(a,clientA,nativePose);
@@ -332,6 +388,7 @@ public final class SharedSavedWorldDistanceTest {
                     equal(b.host.latest.get().profile().body().pose(),PlayerPose.STANDING);equal(worldOwner.snapshot.get(),shared);
                 }
 
+                if(border)moveAtBorder(a,b,clientA,shared,worldOwner);
                 if(reload!=Reload.OFF)reconfigure(a,b,clientA,clientB,aSocket,worldOwner,source,shared);
                 if(watchdog!=null){
                     watchdog(watchdog,a,b,aSocket,bSocket,clientA,clientB,shared,worldOwner);
@@ -350,22 +407,28 @@ public final class SharedSavedWorldDistanceTest {
                 equal(worldOwner.snapshot.get(),alone); // includes original holder serial, simulation and total holders
                 require(b.play.connected()&&b.host.closed.get()==null,"A released B's connection");
 
-                move(clientB,B_MOVED,31,7);
-                until(()->b.host.movement.get()!=null&&b.host.movement.get().state().position().equals(B_MOVED));
-                equal(PlayWorldPackets.readChunkCenter(clientB.read()),new PlayWorldPackets.ChunkCenter(0,-1));
-                for(int z=-4;z<=2;z++){
-                    var reader=new PacketReader(clientB.read());
-                    equal(reader.varInt(),PacketRegistry.id(PLAY,CLIENTBOUND,"forget_level_chunk"));
-                    equal(ChunkPos.unpack(reader.i64()),new ChunkPos(-4,z));reader.finish();
+                if(border){
+                    move(clientB,RETAINED_PEER_MOVE,31,7);
+                    until(()->b.host.latest.get().position().equals(RETAINED_PEER_MOVE));
+                    equal(worldOwner.snapshot.get(),alone);
+                }else{
+                    move(clientB,B_MOVED,31,7);
+                    until(()->b.host.movement.get()!=null&&b.host.movement.get().state().position().equals(B_MOVED));
+                    equal(PlayWorldPackets.readChunkCenter(clientB.read()),new PlayWorldPackets.ChunkCenter(0,-1));
+                    for(int z=-4;z<=2;z++){
+                        var reader=new PacketReader(clientB.read());
+                        equal(reader.varInt(),PacketRegistry.id(PLAY,CLIENTBOUND,"forget_level_chunk"));
+                        equal(ChunkPos.unpack(reader.i64()),new ChunkPos(-4,z));reader.finish();
+                    }
+                    until(()->worldOwner.snapshot.get().next().simulation()==29);
+                    var after=worldOwner.snapshot.get();
+                    equal(after.source().simulation(),30);equal(after.source().holder().orElseThrow().serial(),alone.source().holder().orElseThrow().serial());
+                    equal(after.frontier().holder().orElseThrow().readiness(),EntityReadiness.WAITING);
+                    clientB.send(PlayWorldPackets.writeBatchAcknowledged(30));
+                    PlayWorldPackets.readBatchStart(clientB.read());
+                    require(Arrays.equals(clientB.read(),frontier),"remaining member did not receive the actual edge packet");
+                    equal(PlayWorldPackets.readBatchFinish(clientB.read()),1);
                 }
-                until(()->worldOwner.snapshot.get().next().simulation()==29);
-                var after=worldOwner.snapshot.get();
-                equal(after.source().simulation(),30);equal(after.source().holder().orElseThrow().serial(),alone.source().holder().orElseThrow().serial());
-                equal(after.frontier().holder().orElseThrow().readiness(),EntityReadiness.WAITING);
-                clientB.send(PlayWorldPackets.writeBatchAcknowledged(30));
-                PlayWorldPackets.readBatchStart(clientB.read());
-                require(Arrays.equals(clientB.read(),frontier),"remaining member did not receive the actual edge packet");
-                equal(PlayWorldPackets.readBatchFinish(clientB.read()),1);
 
                 bSocket.shutdownOutput();
                 equal(watchingB.get(8,TimeUnit.SECONDS).auth().profile(),B.verified());
@@ -377,13 +440,41 @@ public final class SharedSavedWorldDistanceTest {
                     equal(a.host.closed.get().snapshot().position(),A.origin());
                     equal(a.host.closed.get().failure().orElseThrow().getMessage(),ConnectionKeepAlive.TIMEOUT_TRANSLATION);
                 }
-                equal(b.host.closed.get().snapshot().position(),B_MOVED);
+                equal(b.host.closed.get().snapshot().position(),border?RETAINED_PEER_MOVE:B_MOVED);
                 for(var peer:peers){
                     equal(peer.authenticates.get(),1);equal(peer.host.opens.get(),1);equal(peer.host.allocated.get(),1);
                     require(!peer.play.connected(),"socket lease retained after close");
                 }
             }finally{if(watchdog!=null)watchdog.release();stopping.set(true);coordinator.get(8,TimeUnit.SECONDS);}
         }
+    }
+
+    private static List<byte[]> nativeBorder()throws IOException {
+        try(var in=Objects.requireNonNull(SharedSavedWorldDistanceTest.class.getResourceAsStream("/saved-realm-border-779.hex"))){
+            return new String(in.readAllBytes(),java.nio.charset.StandardCharsets.US_ASCII)
+                    .lines().map(HexFormat.of()::parseHex).toList();
+        }
+    }
+    private static void moveAtBorder(Peer a,Peer b,Client client,Trace shared,WorldOwner owner)throws Exception{
+        var frames=nativeBorder();equal(frames.size(),4);
+        until(()->a.host.latest.get()!=null&&a.host.latest.get().loaded()&&!a.host.latest.get().awaitingTeleport()&&
+                b.host.latest.get()!=null&&b.host.latest.get().loaded()&&!b.host.latest.get().awaitingTeleport());
+        equal(PlayLevelInfoPackets.readBorder(frames.getFirst()),LOCAL_BORDER);
+        client.send(frames.get(1));client.send(PlayMovementPackets.write(new PlayMovementPackets.TickEnd()));
+        until(()->a.host.latest.get().position().equals(EDGE_CLEAR));
+        require(EDGE_CLEAR.x()>LOCAL_BORDER.x()+LOCAL_BORDER.oldSize()/2&&!a.host.latest.get().awaitingTeleport(),
+                "grid-rounded border incorrectly clamped the logical edge");
+        client.send(frames.get(2));client.send(PlayMovementPackets.write(new PlayMovementPackets.TickEnd()));
+        var correction=client.read();require(Arrays.equals(correction,frames.get(3)),"saved border native correction body differs");
+        var warp=PlayJoinBootstrap.readPosition(correction);
+        equal(new Vec3(warp.x(),warp.y(),warp.z()),EDGE_CLEAR);
+        equal(a.host.movement.get().outcome(),calcite.game.AuthoritativeMovement.Outcome.BLOCKED);
+        require(a.host.movement.get().movedWrongly()&&THROUGH_BORDER.x()>0,"move did not encounter native border clip");
+        ack(client,warp);
+        until(()->!a.host.latest.get().awaitingTeleport());
+        equal(a.host.latest.get().position(),EDGE_CLEAR);
+        equal(b.host.latest.get().position(),B.origin());require(b.play.connected(),"border rejection affected second peer");
+        equal(owner.snapshot.get().source().holder().orElseThrow().serial(),shared.source().holder().orElseThrow().serial());
     }
 
     private static List<byte[]> nativePoseFrames()throws IOException{

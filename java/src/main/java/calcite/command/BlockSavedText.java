@@ -1,0 +1,435 @@
+package calcite.command;
+
+// Detached projection of pinned MIT Calcite chat/component.calx, registry/codecs.calx.
+// Copyright (c) 2026 Aaen Studios. See META-INF/LICENSE-CALCITE.txt.
+
+import calcite.wire.NbtCodec.*;
+import calcite.world.CommandSnbtPrefix;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/** Canonical saved component data for supported block entities. No component is resolved or dispatched. */
+public final class BlockSavedText {
+    public record Projection(Tag tag,String error) {}
+    private static final List<String> KINDS=List.of("text","translatable","keybind","score","selector","nbt","object");
+    private static final List<String> FLAGS=List.of("bold","italic","underlined","strikethrough","obfuscated");
+    private static final Set<String> COLORS=Set.of("black","dark_blue","dark_green","dark_aqua","dark_red",
+            "dark_purple","gold","gray","dark_gray","blue","green","aqua","red","light_purple","yellow","white");
+    private static final class Grammar { static final CommandGrammar VALUE=CommandGrammar.load(); }
+    private BlockSavedText() {}
+
+    public static Projection read(Tag tag) { return read(tag,0); }
+
+    public static boolean builtInName(String registry,String id) {
+        var names=Grammar.VALUE.registries.get(registry);
+        return names!=null && names.contains(id);
+    }
+
+    private static Projection read(Tag tag,int depth) {
+        if(depth>64) throw new UnsupportedOperationException("saved text nesting budget");
+        if(tag instanceof StringTag) return new Projection(tag,null);
+        if(tag instanceof ListTag list) {
+            var values=new ArrayList<Tag>();
+            var errors=new ArrayList<String>();
+            for(Tag entry:list.elements()) {
+                var field=read(unwrap(entry),depth+1);
+                if(field.tag!=null) values.add(field.tag);
+                if(field.error!=null) errors.add(field.error);
+            }
+            if (!values.isEmpty()) {
+                Tag first=values.removeFirst();
+                if(values.isEmpty()) return new Projection(first,join(errors));
+                var result=asFields(first);
+                if(result.get("extra") instanceof ListTag siblings) {
+                    var together=new ArrayList<Tag>();
+                    for(Tag item:siblings.elements()) together.add(unwrap(item));
+                    together.addAll(values);
+                    values=together;
+                }
+                result.put("extra",list(values));
+                return new Projection(new CompoundTag(result),join(errors));
+            }
+            String reason=join(errors);
+            if(reason==null) reason="List must have contents";
+            return fail(either(either("Not a string",reason),"Not a map: "+show(tag)));
+        }
+        if(!(tag instanceof CompoundTag map))
+            return fail(either(either("Not a string","Not a list: "+show(tag)),"Not a map: "+show(tag)));
+        var fields=map.children();
+        Projection contents=contents(map,depth);
+        var errors=new ArrayList<String>();
+        add(errors,contents.error);
+        var saved=new HashMap<String,Tag>();
+        if(contents.tag instanceof CompoundTag body) saved.putAll(body.children());
+        if(fields.containsKey("extra")) {
+            var extra=children(fields.get("extra"),depth+1,true,false);
+            add(errors,extra.error);
+            if(extra.tag instanceof ListTag list && !list.elements().isEmpty()) saved.put("extra",list);
+        }
+        style(fields,saved,errors,depth);
+        String diagnostic=join(errors);
+        if(contents.tag==null)
+            return fail(either(either("Not a string","Not a list: "+show(tag)),diagnostic==null?"No matching codec found":diagnostic));
+        if(saved.size()==1 && saved.get("text") instanceof StringTag text) return new Projection(text,diagnostic);
+        return new Projection(new CompoundTag(saved),diagnostic);
+    }
+
+    private static Projection contents(CompoundTag input,int depth) {
+        var f=input.children();
+        if(f.containsKey("type")) {
+            if(!(f.get("type") instanceof StringTag name)) return fail("Not a string");
+            if(!KINDS.contains(name.value())) return fail("Unknown element id: "+name.value());
+            return kind(name.value(),input,depth);
+        }
+        for(String name:KINDS) {
+            var candidate=kind(name,input,depth);
+            if(candidate.error==null) return candidate;
+        }
+        return fail("No matching codec found");
+    }
+    private static Projection kind(String type,CompoundTag input,int depth) {
+        var f=input.children();
+        var values=new HashMap<String,Tag>();
+        var errors=new ArrayList<String>();
+        switch(type) {
+            case "text","keybind" -> {
+                if(!(f.get(type) instanceof StringTag text)) return fail(stringError(input,type));
+                values.put(type,text);
+            }
+            case "translatable" -> {
+                if(!(f.get("translate") instanceof StringTag text)) return fail(stringError(input,"translate"));
+                values.put("translate",text);
+                if(f.get("fallback") instanceof StringTag fallback) values.put("fallback",fallback);
+                if(f.containsKey("with")) {
+                    var with=children(f.get("with"),depth+1,false,true);
+                    add(errors,with.error);
+                    if(with.tag instanceof ListTag list && !list.elements().isEmpty()) values.put("with",list);
+                }
+            }
+            case "score" -> {
+                if(!(f.get("score") instanceof CompoundTag score))
+                    return fail(f.containsKey("score")?"Not a map: "+show(f.get("score")):missing(input,"score"));
+                var v=score.children();
+                if(!(v.get("name") instanceof StringTag)) add(errors,stringError(score,"name"));
+                if(!(v.get("objective") instanceof StringTag)) add(errors,stringError(score,"objective"));
+                if(!errors.isEmpty()) return fail(join(errors));
+                values.put("score",new CompoundTag(Map.of("name",v.get("name"),"objective",v.get("objective"))));
+            }
+            case "selector" -> {
+                if (!(f.get("selector") instanceof StringTag pattern)) return fail(stringError(input,"selector"));
+                String problem=compiled("selector",pattern.value());
+                if(problem!=null) return fail(problem);
+                values.put("selector",pattern);
+                optional(f,"separator",values,errors,depth+1,false);
+            }
+            case "nbt" -> {
+                if(!(f.get("nbt") instanceof StringTag path)) return fail(stringError(input,"nbt"));
+                String p=compiled("nbt",path.value());
+                var at=nbtSource(input);
+                if(p!=null || at.error!=null) {
+                    add(errors,p);add(errors,at.error);
+                    return fail(join(errors));
+                }
+                if(bool(f.get("interpret")) && bool(f.get("plain"))) return fail("'interpret' and 'plain' flags can't be both on");
+                values.put("nbt",path);
+                if(bool(f.get("interpret"))) values.put("interpret",new ByteTag((byte)1));
+                if(bool(f.get("plain"))) values.put("plain",new ByteTag((byte)1));
+                optional(f,"separator",values,errors,depth+1,true);
+                values.putAll(((CompoundTag)at.tag).children());
+            }
+            case "object" -> {
+                var object=objectInfo(input);
+                if(object.tag==null) return object;
+                values.putAll(((CompoundTag)object.tag).children());
+                optional(f,"fallback",values,errors,depth+1,false);
+            }
+            default -> throw new AssertionError(type);
+        }
+        return new Projection(new CompoundTag(values),join(errors));
+    }
+
+    private static Projection nbtSource(CompoundTag input) {
+        var f=input.children();
+        if(f.containsKey("source")) {
+            if(!(f.get("source") instanceof StringTag named)) return fail("Not a string");
+            if(!Set.of("entity","block","storage").contains(named.value()))
+                return fail("Unknown element id: "+named.value());
+            return sourceField(input,named.value());
+        }
+        for(String key:List.of("entity","block","storage")) {
+            var source=sourceField(input,key);
+            if(source.error==null) return source;
+        }
+        return fail("No matching codec found");
+    }
+    private static Projection sourceField(CompoundTag input,String key) {
+        if(!(input.children().get(key) instanceof StringTag name)) return fail(stringError(input,key));
+        String problem=key.equals("storage")?identifierProblem(name.value()):compiled(key,name.value());
+        if(problem!=null) return fail(problem);
+        return new Projection(new CompoundTag(Map.of(key,key.equals("storage")?new StringTag(qualified(name.value())):name)),null);
+    }
+
+    private static Projection objectInfo(CompoundTag input) {
+        var f=input.children();
+        Tag given=f.get("object");
+        if(given!=null && !(given instanceof StringTag)) return fail("Not a string");
+        String named=given instanceof StringTag name?name.value():null;
+        if(named!=null&&!Set.of("atlas","player").contains(named)) return fail("Unknown element id: "+named);
+        if(named==null || named.equals("atlas")) {
+            var errors=new ArrayList<String>();
+            String atlas="minecraft:blocks";
+            if(f.containsKey("atlas")) {
+                if(f.get("atlas") instanceof StringTag id) {
+                    atlas=qualified(id.value());add(errors,identifierProblem(id.value()));
+                } else add(errors,"Not a string");
+            }
+            Tag sprite=f.get("sprite");
+            if(sprite instanceof StringTag id) add(errors,identifierProblem(id.value()));
+            else add(errors,stringError(input,"sprite"));
+            if(errors.isEmpty()) {
+                var result=new HashMap<String,Tag>();
+                if(!atlas.equals("minecraft:blocks")) result.put("atlas",new StringTag(atlas));
+                result.put("sprite",new StringTag(qualified(((StringTag)sprite).value())));
+                return new Projection(new CompoundTag(result),null);
+            }
+            if(named!=null) return fail(join(errors));
+        }
+        if(named!=null||f.containsKey("player")) {
+            if(!f.containsKey("player")) return fail(missing(input,"player"));
+            var profile=profile(f.get("player"));
+            if(profile.tag==null) return profile;
+            var object=new HashMap<String,Tag>();
+            object.put("player",profile.tag);
+            if(f.containsKey("hat") && !numeric(f.get("hat"))) return fail("Not a number");
+            if(f.containsKey("hat") && !bool(f.get("hat"))) object.put("hat",new ByteTag((byte)0));
+            return new Projection(new CompoundTag(object),profile.error);
+        }
+        return fail("No matching codec found");
+    }
+
+    public static Projection profile(Tag value) {
+        if(value instanceof StringTag name) {
+            String problem=nameProblem(name.value());
+            if(problem!=null) return fail(either("Not a map: "+show(value),problem));
+            return new Projection(new CompoundTag(Map.of("name",name)),null);
+        }
+        if(!(value instanceof CompoundTag map)) return fail(either("Not a map: "+show(value),"Not a string"));
+        var f=map.children();
+        var result=new HashMap<String,Tag>();
+        if(f.containsKey("name")) {
+            Tag name=f.get("name");
+            String why=name instanceof StringTag t?nameProblem(t.value()):"Not a string";
+            if(why!=null && f.size()==1)
+                return fail(either(why+"; "+why+"; "+missing(map,"id"),"Not a string"));
+            if(why!=null) throw new UnsupportedOperationException("combined saved profile name diagnostics");
+            result.put("name",name);
+        }
+        if(f.containsKey("id")) {
+            if(!(f.get("id") instanceof IntArrayTag id) || id.value().length!=4)
+                throw new UnsupportedOperationException("saved profile UUID diagnostic");
+            result.put("id",id);
+        }
+        if(f.containsKey("properties")) {
+            if(!(f.get("properties") instanceof ListTag list && list.elements().isEmpty())
+                    && !(f.get("properties") instanceof CompoundTag entries && entries.children().isEmpty()))
+                throw new UnsupportedOperationException("saved profile properties codec");
+        }
+        for(String skin:List.of("texture","cape","elytra")) {
+            if(f.containsKey(skin)) {
+                if(!(f.get(skin) instanceof StringTag id) || identifierProblem(id.value())!=null)
+                    throw new UnsupportedOperationException("saved profile skin identifier diagnostic");
+                result.put(skin,new StringTag(qualified(id.value())));
+            }
+        }
+        if(f.containsKey("model")) {
+            if(!(f.get("model") instanceof StringTag kind) || !Set.of("slim","wide").contains(kind.value()))
+                throw new UnsupportedOperationException("saved profile skin model diagnostic");
+            result.put("model",kind);
+        }
+        return new Projection(new CompoundTag(result),null);
+    }
+    private static String nameProblem(String name) {
+        if(name.length()>16) return "String \""+name+"\" is too long: "+name.length()+", expected range [0-16]";
+        return name.chars().allMatch(c -> c>32 && c<127) ? null : "Player name contained disallowed characters: '"+name+"'";
+    }
+
+    private static void style(Map<String,Tag> fields,Map<String,Tag> saved,List<String> problems,int depth) {
+        if(fields.containsKey("color")) {
+            Tag raw=fields.get("color");
+            if(raw instanceof StringTag name) {
+                String v=name.value();
+                if(COLORS.contains(v)) saved.put("color",raw);
+                else if(v.startsWith("#")) {
+                    try {
+                        int hex=Integer.parseInt(v,1,v.length(),16);
+                        if(hex>=0&&hex<=0xffffff) saved.put("color",new StringTag(String.format("#%06X",hex)));
+                        else add(problems,"Color value out of range: "+v);
+                    } catch(NumberFormatException wrong) { add(problems,"Invalid color value: "+v); }
+                } else add(problems,"Invalid color name: "+v);
+            } else add(problems,"Not a string");
+        }
+        if(fields.containsKey("shadow_color")) throw new UnsupportedOperationException("saved shadow color projection");
+        for(String flag:FLAGS) if(fields.containsKey(flag)) {
+            Tag value=fields.get(flag);
+            if(numeric(value)) saved.put(flag,new ByteTag((byte)(bool(value)?1:0)));
+            else add(problems,"Not a number");
+        }
+        if(fields.containsKey("click_event")) {
+            var event=click(fields.get("click_event"));
+            add(problems,event.error);
+            if(event.tag!=null) saved.put("click_event",event.tag);
+        }
+        if(fields.containsKey("hover_event")) {
+            var event=hover(fields.get("hover_event"),depth+1);
+            add(problems,event.error);
+            if(event.tag!=null) saved.put("hover_event",event.tag);
+        }
+        if(fields.containsKey("insertion")) {
+            if(fields.get("insertion") instanceof StringTag text) saved.put("insertion",text);
+            else add(problems,"Not a string");
+        }
+        if(fields.containsKey("font")) {
+            if(fields.get("font") instanceof StringTag name) {
+                String error=identifierProblem(name.value());
+                add(problems,error);
+                if(error==null) saved.put("font",new StringTag(qualified(name.value())));
+            } else add(problems,"Not a string");
+        }
+    }
+    private static Projection click(Tag tag) {
+        if(!(tag instanceof CompoundTag event)) return fail("Not a map: "+show(tag));
+        var f=event.children();
+        if(!(f.get("action") instanceof StringTag action)) return fail(stringError(event,"action"));
+        String member=switch(action.value()) {
+            case "run_command","suggest_command" -> "command";
+            case "copy_to_clipboard" -> "value";
+            default -> throw new UnsupportedOperationException("saved click action kind");
+        };
+        if(!(f.get(member) instanceof StringTag text)) return fail(stringError(event,member));
+        if(member.equals("command") && text.value().chars().anyMatch(c -> c<32 || c==127 || c==167))
+            throw new UnsupportedOperationException("saved command text diagnostic");
+        // The saved payload is opaque: this code never routes it to an executor, URL or client.
+        return new Projection(new CompoundTag(Map.of("action",action,member,text)),null);
+    }
+    private static Projection hover(Tag tag,int depth) {
+        if(!(tag instanceof CompoundTag event)) return fail("Not a map: "+show(tag));
+        var f=event.children();
+        if(!(f.get("action") instanceof StringTag action)) return fail(stringError(event,"action"));
+        if(action.value().equals("show_text")) {
+            if(!f.containsKey("value")) return fail(missing(event,"value"));
+            var content=read(unwrap(f.get("value")),depth);
+            return new Projection(content.tag==null?null:new CompoundTag(Map.of("action",action,"value",content.tag)),content.error);
+        }
+        if(!action.value().equals("show_item")) throw new UnsupportedOperationException("saved hover action kind");
+        if(!(f.get("id") instanceof StringTag id)) return fail(stringError(event,"id"));
+        String problem=CommandItemValueCodecs.entryError(id.value(),Grammar.VALUE.registries.get("minecraft:item"),"minecraft:item",false);
+        if(problem!=null) return fail(problem);
+        String normalized=qualified(id.value());
+        if(normalized.equals("minecraft:air")) return fail("Item must not be minecraft:air");
+        var result=new HashMap<String,Tag>();
+        result.put("action",action);
+        result.put("id",new StringTag(normalized));
+        if(f.containsKey("count")) {
+            int value=integer(f.get("count"));
+            if(value<1 || value>99) throw new UnsupportedOperationException("saved hover item count diagnostic");
+            if(value!=1) result.put("count",new IntTag(value));
+        }
+        if(f.containsKey("components") && !(f.get("components") instanceof CompoundTag map && map.children().isEmpty()))
+            throw new UnsupportedOperationException("saved hover item components");
+        return new Projection(new CompoundTag(result),null);
+    }
+
+    private static Projection children(Tag raw,int depth,boolean nonempty,boolean primitives) {
+        if(!(raw instanceof ListTag list)) return fail("Not a list: "+show(raw));
+        if(nonempty && list.elements().isEmpty()) return fail("List must have contents");
+        var result=new ArrayList<Tag>();
+        var errors=new ArrayList<String>();
+        for(Tag t:list.elements()) {
+            t=unwrap(t);
+            if(primitives && numeric(t)) { result.add(t);continue; }
+            var p=read(t,depth);
+            add(errors,p.error);
+            if(p.tag!=null) result.add(p.tag);
+        }
+        return new Projection(list(result),join(errors));
+    }
+    private static void optional(Map<String,Tag> fields,String key,Map<String,Tag> result,List<String> errors,int depth,boolean loose) {
+        if(!fields.containsKey(key)) return;
+        var read=read(fields.get(key),depth);
+        if(loose&&read.error!=null) return;
+        add(errors,read.error);
+        if(read.tag!=null) result.put(key,read.tag);
+    }
+
+    private static String compiled(String key,String pattern) {
+        var r=new CommandReader(pattern,0);
+        String prefix=key.equals("nbt")?"Invalid NBT path":key.equals("block")?"Invalid coordinates path":"Invalid selector component";
+        try {
+            switch(key) {
+                case "nbt" -> CommandNbtPath.parse(r);
+                case "block" -> r.coordinates(3,true,true,"argument.pos3d.incomplete");
+                default -> CommandSelectors.parse(r,Grammar.VALUE.entities,true);
+            }
+            if(!r.more()) return null;
+            throw new UnsupportedOperationException("unported saved "+key+" trailing-data diagnostic");
+        } catch(CommandReader.Syntax failed) {
+            String message=switch(failed.key) {
+                case "arguments.nbtpath.node.invalid" -> "Invalid NBT path element";
+                default -> throw new UnsupportedOperationException("unported saved "+key+" syntax diagnostic");
+            };
+            int at=failed.at;
+            if(at>=0) message+=" at position "+at+": "+(at>10?"...":"")+pattern.substring(Math.max(0,at-10),at)+"<--[HERE]";
+            return prefix+": "+pattern+": "+message;
+        }
+    }
+    private static int integer(Tag tag) {
+        return switch(tag) {
+            case ByteTag b -> b.value();case ShortTag s -> s.value();case IntTag i -> i.value();case LongTag l -> (int)l.value();
+            case FloatTag f -> (int)f.value();case DoubleTag d -> (int)d.value();
+            default -> throw new UnsupportedOperationException("saved hover numeric tag diagnostic");
+        };
+    }
+    private static boolean numeric(Tag tag) { return tag!=null && tag.type()>=1 && tag.type()<=6; }
+    private static boolean bool(Tag tag) {
+        return switch(tag) {
+            case ByteTag n -> n.value()!=0;case ShortTag n -> n.value()!=0;case IntTag n -> n.value()!=0;
+            case LongTag n -> n.value()!=0;case FloatTag n -> n.value()!=0;case DoubleTag n -> n.value()!=0;
+            case null,default -> false;
+        };
+    }
+    public static ListTag list(List<Tag> elements) {
+        if(elements.isEmpty()) return new ListTag(0,List.of());
+        int type=elements.getFirst().type();
+        if(elements.stream().allMatch(tag -> tag.type()==type)) return new ListTag(type,elements);
+        return new ListTag(10,elements.stream().map(tag -> tag instanceof CompoundTag?tag:new CompoundTag(Map.of("",tag))).toList());
+    }
+    public static Tag unwrap(Tag tag) {
+        if(tag instanceof CompoundTag map && map.children().size()==1 && map.children().containsKey("")) return map.children().get("");
+        return tag;
+    }
+    private static HashMap<String,Tag> asFields(Tag tag) {
+        var result=new HashMap<String,Tag>();
+        if(tag instanceof CompoundTag map) result.putAll(map.children());
+        else if(tag instanceof StringTag text) result.put("text",text);
+        else throw new AssertionError("canonical saved component");
+        return result;
+    }
+    private static String identifierProblem(String raw) {
+        if(qualified(raw).startsWith("..:"))
+            return "Not a valid resource location: "+raw+" Non [a-z0-9_.-] character in namespace of identifier: "+qualified(raw);
+        return CommandItemValueCodecs.entryError(raw,Set.of(qualified(raw)),"",false);
+    }
+    private static String qualified(String name) {
+        return name.indexOf(':')<0?"minecraft:"+name:name.startsWith(":")?"minecraft"+name:name;
+    }
+    private static Projection fail(String error) { return new Projection(null,error); }
+    private static void add(List<String> errors,String error) { if(error!=null) errors.add(error); }
+    private static String join(List<String> errors) { return errors.isEmpty()?null:String.join("; ",errors.reversed()); }
+    private static String show(Tag tag) { return CommandSnbtPrefix.print(tag); }
+    private static String missing(CompoundTag map,String field) { return "No key "+field+" in MapLike["+show(map)+"]"; }
+    private static String stringError(CompoundTag map,String field) { return map.children().containsKey(field)?"Not a string":missing(map,field); }
+    private static String either(String first,String second) { return "Failed to parse either. First: "+first+"; Second: "+second; }
+}

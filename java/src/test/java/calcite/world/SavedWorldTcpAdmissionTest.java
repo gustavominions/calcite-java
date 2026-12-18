@@ -63,7 +63,7 @@ public final class SavedWorldTcpAdmissionTest {
         final AtomicReference<BoundedPlayTranscript.CloseInfo> closed=new AtomicReference<>();
         final AtomicReference<PlayMotionBinding.OnFootInput> inputSeen=new AtomicReference<>();
         final AtomicReference<AuthoritativeMovement.Snapshot> beforeFirstInputTick=new AtomicReference<>();
-        private boolean onFootInput;
+        private boolean onFootInput,preparedMotion;
         private Thread owner;
         private AuthoritativeMovement player;
         private PlayerPlacement.Join join;
@@ -87,6 +87,11 @@ public final class SavedWorldTcpAdmissionTest {
             if(owner!=null)throw new IllegalStateException("fixture actor already bound");
             onFootInput=true;
         }
+        void enableFixturePreparedMotion(){
+            if(owner!=null)throw new IllegalStateException("fixture actor already bound");
+            preparedMotion=true;
+        }
+        boolean usesPreparedMotion(){return preparedMotion;}
         private void checkOwner(){
             if(owner==null)owner=Thread.currentThread();
             require(owner==Thread.currentThread()&&!owner.isVirtual(),"gameplay ran off coordinator");
@@ -101,7 +106,18 @@ public final class SavedWorldTcpAdmissionTest {
             checkOwner();equal(joined.player(),profile.id());equal(joined.position(),new SavedPlayerPosition.Position(origin.x(),origin.y(),origin.z()));
             join=joined;
             var p=joined.position();var r=joined.rotation();var clientAbilities=joined.abilities();
-            player=new AuthoritativeMovement(ready.get().collision(),new Vec3(p.x(),p.y(),p.z()),new AuthoritativeMovement.Angles(r.yaw(),r.pitch()));
+            var checked=ready.get().prepared();
+            AuthoritativeMovement.World geometry;
+            if(preparedMotion){
+                var impostor=new Result(new LoginPackets.Profile(CLAIMED,verified.profile().name(),List.of()),
+                        verified.clientInformation(),verified.clientBrand(),verified.acceptedAllKnownPacks());
+                try{checked.collision(impostor,joined);throw new AssertionError("unverified profile received saved collision");}
+                catch(calcite.wire.ProtocolException expected){require(expected.getMessage().contains("another profile"),"unrelated border owner denial");}
+                geometry=checked.collision(verified,joined);
+                try{checked.collision(verified,joined);throw new AssertionError("saved collision granted twice");}
+                catch(calcite.wire.ProtocolException expected){require(expected.getMessage().contains("already granted"),"unrelated duplicate collision denial");}
+            }else geometry=ready.get().collision();
+            player=new AuthoritativeMovement(geometry,new Vec3(p.x(),p.y(),p.z()),new AuthoritativeMovement.Angles(r.yaw(),r.pitch()));
             player.profile(new AuthoritativeMovement.Profile(AuthoritativeMovement.Mode.valueOf(joined.mode().name()),
                     new AuthoritativeMovement.Abilities(clientAbilities.flying(),clientAbilities.mayFly(),clientAbilities.flyingSpeed()),
                     AuthoritativeMovement.Posture.ON_FOOT,AuthoritativeMovement.Body.PLAYER));
@@ -110,7 +126,7 @@ public final class SavedWorldTcpAdmissionTest {
             var self=new PlayPlayerListPacket.Entry(profile.id(),profile.name(),profile.properties(),Optional.empty(),joined.mode(),
                     true,0,Optional.empty(),0,true);
             var center=joined.chunk();
-            tail=new PlayPreChunkJoin(List.of(),self,world.border(),world.time(registries),world.worldSpawn(),
+            tail=new PlayPreChunkJoin(List.of(),self,preparedMotion?checked.border(verified,joined):world.border(),world.time(registries),world.worldSpawn(),
                     List.of(),new PlayLevelInfoPackets.TickingState(20,false),0,new PlayWorldPackets.ChunkCenter(center.x(),center.z()),List.of(),
                     new PlayLevelInfoPackets.Content(0,0,Collections.nCopies(46,PlayLevelInfoPackets.Stack.empty()),PlayLevelInfoPackets.Stack.empty()));
             var tab=new PlayRecipePackets.BookTab(false,false);
@@ -462,6 +478,16 @@ public final class SavedWorldTcpAdmissionTest {
     }
     static PlayJoinBootstrap.PlayerPosition readJoin(Client client,LoginPackets.Profile profile,int entity,Vec3 origin,
                                                        PlayJoinPackets.GameMode expectedMode)throws Exception{
+        return readJoin(client,profile,entity,origin,expectedMode,
+                new PlayLevelInfoPackets.Border(40,-12,3000,3000,0,29_999_984,8,300));
+    }
+    static PlayJoinBootstrap.PlayerPosition readJoin(Client client,LoginPackets.Profile profile,int entity,Vec3 origin,
+                                                       PlayJoinPackets.GameMode expectedMode,PlayLevelInfoPackets.Border expectedBorder)throws Exception{
+        return readJoin(client,profile,entity,origin,expectedMode,expectedBorder,null);
+    }
+    static PlayJoinBootstrap.PlayerPosition readJoin(Client client,LoginPackets.Profile profile,int entity,Vec3 origin,
+                                                       PlayJoinPackets.GameMode expectedMode,PlayLevelInfoPackets.Border expectedBorder,
+                                                       byte[] expectedBorderBody)throws Exception{
         PlayJoinBootstrap.PlayerPosition position=null;
         for(int i=0;i<PLAY_ORDER.size();i++){
             String name=PLAY_ORDER.get(i);var body=client.read();
@@ -484,8 +510,10 @@ public final class SavedWorldTcpAdmissionTest {
                     if(i==12)equal(PlayPlayerListPacket.readUpdate(body).entries().getFirst().id(),profile.id());
                 }
                 case "server_data" -> equal(PlayJoinBootstrap.readServerData(body).motd(),new StringTag("Earlier world"));
-                case "initialize_border" -> equal(PlayLevelInfoPackets.readBorder(body),
-                        new PlayLevelInfoPackets.Border(40,-12,3000,3000,0,29_999_984,8,300));
+                case "initialize_border" -> {
+                    equal(PlayLevelInfoPackets.readBorder(body),expectedBorder);
+                    if(expectedBorderBody!=null)require(Arrays.equals(body,expectedBorderBody),"native initialized border body differs");
+                }
                 case "set_time" -> equal(PlayLevelInfoPackets.readTime(body),new PlayLevelInfoPackets.Time(12345,
                         List.of(new PlayLevelInfoPackets.Clock(0,6000,.25f,2.5f),new PlayLevelInfoPackets.Clock(1,120,.75f,0))));
                 case "set_default_spawn_position" -> equal(PlayLevelInfoPackets.readSpawn(body),new PlayLevelInfoPackets.Spawn(

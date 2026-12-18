@@ -1,0 +1,534 @@
+package calcite.world;
+
+// Port of pinned MIT Calcite worldgen/block_entities.calx and rig/block_entity.calx.
+// Copyright (c) 2026 Aaen Studios. See META-INF/LICENSE-CALCITE.txt.
+
+import calcite.wire.NbtCodec.*;
+import calcite.command.BlockSavedText;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.Function;
+
+/** Detached saved-field codec for explicitly supported static block entity types. No world mutation. */
+public final class BlockEntitySaveOracle {
+    private static final Set<String> TYPES=Set.of("jigsaw","structure_block","test_block","conduit","end_gateway",
+            "creaking_heart","potent_sulfur","comparator","daylight_detector","bell","ender_chest","end_portal",
+            "sign","hanging_sign","banner","skull","enchanting_table","command_block","beehive","piston","beacon");
+    private static final Set<String> DYES=Set.of("white","orange","magenta","light_blue","yellow","lime","pink","gray",
+            "light_gray","cyan","purple","blue","brown","green","red","black");
+    private static final Set<String> ROTATION=Set.of("NONE","CLOCKWISE_90","CLOCKWISE_180","COUNTERCLOCKWISE_90");
+    private static final Set<String> MIRROR=Set.of("NONE","LEFT_RIGHT","FRONT_BACK");
+    private static final Set<String> STRUCTURE_MODE=Set.of("SAVE","LOAD","CORNER","DATA");
+    private static final Set<String> TEST_MODE=Set.of("start","log","fail","accept");
+    private static final Set<String> JOINT=Set.of("aligned","rollable");
+    private static final List<String> NBT_NAMES=List.of("END","BYTE","SHORT","INT","LONG","FLOAT","DOUBLE",
+            "BYTE[]","STRING","LIST","COMPOUND","INT[]","LONG[]");
+
+    private BlockEntitySaveOracle() {}
+
+    public static boolean supports(String id) {
+        return id.startsWith("minecraft:")&&TYPES.contains(id.substring(10));
+    }
+
+    public static Map<String,Object> run(Map<String,Object> input) {
+        return run(input,name -> null);
+    }
+
+    public static Map<String,Object> run(Map<String,Object> input,Function<String,Set<String>> authenticatedNames) {
+        if (!(input.get("id") instanceof String id)) throw new IllegalArgumentException("`id` must be a string");
+        if (!(input.get("snbt") instanceof String snbt)) throw new IllegalArgumentException("`snbt` must be a string");
+        if (!supports(id)) throw new UnsupportedOperationException("detached save codec is not yet ported for "+id);
+        var parsed=CommandSnbtPrefix.read(snbt,0).orElseThrow(() -> new IllegalArgumentException("`snbt` doesn't parse"));
+        if (parsed.translation()!=null || !(parsed.value() instanceof CompoundTag compound) ||
+                !snbt.substring(parsed.end()).isBlank())
+            throw new IllegalArgumentException("`snbt` doesn't parse");
+        Tag components=compound.children().get("components");
+        if (components!=null && (!(components instanceof CompoundTag map) || !map.children().isEmpty()))
+            throw new UnsupportedOperationException("nonempty block entity component map codec");
+        var data=new Reader(compound.children());
+        var result=new HashMap<String,Tag>();
+        switch(id.substring(10)) {
+            case "comparator" -> result.put("OutputSignal",new IntTag(data.integer("OutputSignal",0)));
+            case "potent_sulfur" -> result.put("countdown",new IntTag(data.integer("countdown",-1)));
+            case "conduit" -> putVector(result,data,"Target",4);
+            case "creaking_heart" -> putVector(result,data,"creaking",4);
+            case "end_gateway" -> gateway(result,data);
+            case "jigsaw" -> jigsaw(result,data);
+            case "structure_block" -> structure(result,data);
+            case "test_block" -> testBlock(result,data);
+            case "sign","hanging_sign" -> sign(result,data);
+            case "enchanting_table" -> component(result,data,"CustomName");
+            case "command_block" -> command(result,data);
+            case "skull" -> skull(result,data);
+            case "banner" -> banner(result,data,authenticatedNames);
+            case "beehive" -> beehive(result,data);
+            case "piston" -> piston(result,data);
+            case "beacon" -> beacon(result,data);
+            case "daylight_detector","bell","ender_chest","end_portal" -> { /* Empty saved additional data. */ }
+            default -> throw new AssertionError(id);
+        }
+        String saved=print(new CompoundTag(result));
+        if (Boolean.TRUE.equals(input.get("problems")))
+            return Map.of("snbt",saved,"problems",data.problems.stream().map(p -> "|"+p).toList());
+        return Map.of("snbt",saved);
+    }
+    private static void putVector(Map<String,Tag> result,Reader data,String field,int size) {
+        int[] value=data.vector(field,size);
+        if (value!=null) result.put(field,new IntArrayTag(value));
+    }
+    private static void gateway(Map<String,Tag> result,Reader data) {
+        result.put("Age",new LongTag(data.longValue("Age",0)));
+        int[] exit=data.vector("exit_portal",3);
+        if (exit!=null && exit[0]>=-30_000_000 && exit[0]<30_000_000 && exit[1]>=-20_000_000 && exit[1]<20_000_000
+                && exit[2]>=-30_000_000 && exit[2]<30_000_000)
+            result.put("exit_portal",new IntArrayTag(exit));
+        if(data.bool("ExactTeleport",false)) result.put("ExactTeleport",flag(true));
+    }
+    private static void jigsaw(Map<String,Tag> result,Reader data) {
+        for(String name:List.of("name","target","pool"))
+            result.put(name,new StringTag(data.identifier(name,"minecraft:empty")));
+        result.put("final_state",new StringTag(data.text("final_state","minecraft:air")));
+        // The detached reference instantiates the type with a horizontally facing jigsaw.
+        result.put("joint",new StringTag(data.enumeration("joint",JOINT,"aligned",false)));
+        result.put("placement_priority",new IntTag(data.integer("placement_priority",0)));
+        result.put("selection_priority",new IntTag(data.integer("selection_priority",0)));
+    }
+    private static void structure(Map<String,Tag> result,Reader data) {
+        String name=data.text("name","");
+        if (!name.isEmpty()) {
+            var id=parseId(name);
+            name=id.error==null ? id.id : "";
+        }
+        result.put("name",new StringTag(name));
+        result.put("author",new StringTag(data.text("author","")));
+        result.put("metadata",new StringTag(data.text("metadata","")));
+        for (String axis:List.of("X","Y","Z")) {
+            String field="pos"+axis;
+            result.put(field,new IntTag(Math.clamp(data.integer(field,axis.equals("Y")?1:0),-48,48)));
+        }
+        for (String axis:List.of("X","Y","Z")) {
+            String field="size"+axis;
+            result.put(field,new IntTag(Math.clamp(data.integer(field,0),0,48)));
+        }
+        result.put("rotation",new StringTag(data.enumeration("rotation",ROTATION,"NONE",true)));
+        result.put("mirror",new StringTag(data.enumeration("mirror",MIRROR,"NONE",true)));
+        result.put("mode",new StringTag(data.enumeration("mode",STRUCTURE_MODE,"DATA",true)));
+        result.put("ignoreEntities",flag(data.bool("ignoreEntities",true)));
+        result.put("strict",flag(data.bool("strict",false)));
+        result.put("powered",flag(data.bool("powered",false)));
+        result.put("showair",flag(data.bool("showair",false)));
+        result.put("showboundingbox",flag(data.bool("showboundingbox",true)));
+        result.put("integrity",new FloatTag(data.floatValue("integrity",1.0f)));
+        result.put("seed",new LongTag(data.longValue("seed",0)));
+    }
+    private static void testBlock(Map<String,Tag> result,Reader data) {
+        String mode=data.enumeration("mode",TEST_MODE,"fail",false);
+        String message=data.text("message","");
+        boolean powered=data.bool("powered",false);
+        result.put("message",new StringTag(message));
+        result.put("mode",new StringTag(mode));
+        result.put("powered",flag(powered));
+    }
+
+    private static void sign(Map<String,Tag> result,Reader data) {
+        if(data.bool("allow_op_features",false)) result.put("allow_op_features",flag(true));
+        result.put("front_text",signSide(data,"front_text"));
+        result.put("back_text",signSide(data,"back_text"));
+        result.put("is_waxed",flag(data.bool("is_waxed",false)));
+    }
+    private record Lines(Tag value,String error) {}
+    private static Tag emptySign() {
+        var empty=new StringTag("");
+        return new CompoundTag(Map.of("messages",new ListTag(8,List.of(empty,empty,empty,empty)),
+                "color",new StringTag("black"),"has_glowing_text",flag(false)));
+    }
+    private static Lines lines(Tag tag) {
+        if(!(tag instanceof ListTag list)) return new Lines(null,"Not a list: "+print(tag));
+        var items=new ArrayList<Tag>();
+        var errors=new ArrayList<String>();
+        for(Tag raw:list.elements()) {
+            if(items.size()==4) break;
+            var text=BlockSavedText.read(BlockSavedText.unwrap(raw));
+            if(text.error()!=null) errors.add(text.error());
+            if(text.tag()!=null) items.add(text.tag());
+        }
+        if(items.size()<4) return new Lines(null,"List is too short: "+items.size()+", expected range [4-4]");
+        if(list.elements().size()>4)
+            return new Lines(BlockSavedText.list(items),"List is too long: "+list.elements().size()+", expected range [4-4]");
+        return new Lines(BlockSavedText.list(items),errors.isEmpty()?null:String.join("; ",errors.reversed()));
+    }
+    private static Tag signSide(Reader data,String key) {
+        Tag value=data.tags.get(key);
+        if(value==null) return emptySign();
+        if(!(value instanceof CompoundTag side)) {
+            data.failed(key,value,"Not a map: "+print(value));
+            return emptySign();
+        }
+        var fields=side.children();
+        var errors=new ArrayList<String>();
+        var lines=fields.containsKey("messages") ? lines(fields.get("messages"))
+                : new Lines(null,"No key messages in MapLike["+print(side)+"]");
+        if(lines.error!=null) errors.add(lines.error);
+        Tag filtered=null;
+        if(fields.containsKey("filtered_messages")) {
+            var read=lines(fields.get("filtered_messages"));
+            if(read.error==null) filtered=read.value;
+        }
+        String color="black";
+        if(fields.containsKey("color")) {
+            if(fields.get("color") instanceof StringTag named) {
+                if(DYES.contains(named.value())) color=named.value();
+                else errors.add("Unknown element name: "+named.value());
+            } else errors.add("Not a string");
+        }
+        boolean glowing=false;
+        if(fields.containsKey("has_glowing_text")) {
+            Number number=number(fields.get("has_glowing_text"));
+            if(number==null) errors.add("Not a number");
+            else glowing=number.doubleValue()!=0d;
+        }
+        if(!errors.isEmpty()) data.failed(key,value,String.join("; ",errors.reversed()));
+        if(lines.value==null) return emptySign();
+        var result=new HashMap<String,Tag>();
+        result.put("messages",lines.value);
+        if(filtered!=null&&!filtered.equals(lines.value)) result.put("filtered_messages",filtered);
+        result.put("color",new StringTag(color));
+        result.put("has_glowing_text",flag(glowing));
+        return new CompoundTag(result);
+    }
+    private static void component(Map<String,Tag> result,Reader data,String key) {
+        Tag raw=data.tags.get(key);
+        if(raw==null) return;
+        var saved=BlockSavedText.read(raw);
+        if(saved.error()!=null) data.failed(key,raw,saved.error());
+        if(saved.tag()!=null) result.put(key,saved.tag());
+    }
+    private static void skull(Map<String,Tag> result,Reader data) {
+        if(data.tags.containsKey("profile")) {
+            Tag raw=data.tags.get("profile");
+            var saved=BlockSavedText.profile(raw);
+            if(saved.error()!=null) data.failed("profile",raw,saved.error());
+            if(saved.tag()!=null) result.put("profile",saved.tag());
+        }
+        String sound=data.identifier("note_block_sound",null);
+        if(sound!=null) result.put("note_block_sound",new StringTag(sound));
+        component(result,data,"custom_name");
+    }
+    private static void command(Map<String,Tag> result,Reader data) {
+        result.put("Command",new StringTag(data.text("Command","")));
+        result.put("SuccessCount",new IntTag(data.integer("SuccessCount",0)));
+        component(result,data,"CustomName");
+        boolean tracks=data.bool("TrackOutput",true);
+        result.put("TrackOutput",flag(tracks));
+        if(tracks) component(result,data,"LastOutput");
+        boolean update=data.bool("UpdateLastExecution",true);
+        result.put("UpdateLastExecution",flag(update));
+        if(update) {
+            long last=data.longValue("LastExecution",-1);
+            if(last!=-1) result.put("LastExecution",new LongTag(last));
+        }
+        for(String key:List.of("powered","conditionMet","auto")) result.put(key,flag(data.bool(key,false)));
+    }
+    private static void banner(Map<String,Tag> result,Reader data,Function<String,Set<String>> names) {
+        component(result,data,"CustomName");
+        Tag raw=data.tags.get("patterns");
+        if(raw==null) return;
+        if(!(raw instanceof ListTag layers)) { data.failed("patterns",raw,"Not a list: "+print(raw));return; }
+        if(layers.elements().isEmpty()) return;
+        Set<String> known=names.apply("minecraft:banner_pattern");
+        if(known==null) throw new UnsupportedOperationException("named banner patterns require authenticated registry data");
+        var out=new ArrayList<Tag>();var errors=new ArrayList<String>();
+        for(Tag element:layers.elements()) {
+            Tag decoded=BlockSavedText.unwrap(element);
+            if(!(decoded instanceof CompoundTag layer)) { errors.add("Not a map: "+print(decoded));continue; }
+            Tag pattern=layer.children().get("pattern"),color=layer.children().get("color");
+            var issues=new ArrayList<String>();
+            String id=null;
+            if(pattern instanceof StringTag key) {
+                var parsed=parseId(key.value());
+                if(parsed.error!=null) issues.add("Not a map: "+print(pattern));
+                else if(!known.contains(parsed.id)) issues.add("Failed to get element "+parsed.id+" from registry minecraft:banner_pattern");
+                else id=parsed.id;
+            } else if(pattern instanceof CompoundTag) {
+                throw new UnsupportedOperationException("inline banner pattern save codec");
+            } else issues.add(pattern==null ? "No key pattern in MapLike["+print(layer)+"]":"Not a map: "+print(pattern));
+            if(!(color instanceof StringTag dye))
+                issues.add(color==null ? "No key color in MapLike["+print(layer)+"]":"Not a string");
+            else if(!DYES.contains(dye.value())) issues.add("Unknown element name: "+dye.value());
+            if(issues.isEmpty()) out.add(new CompoundTag(Map.of("pattern",new StringTag(id),"color",color)));
+            else errors.add(String.join("; ",issues.reversed()));
+        }
+        if(!errors.isEmpty()) data.failed("patterns",raw,String.join("; ",errors.reversed()));
+        if(!out.isEmpty()) result.put("patterns",BlockSavedText.list(out));
+    }
+
+    private static void beehive(Map<String,Tag> result,Reader data) {
+        Tag raw=data.tags.get("bees");
+        var kept=new ArrayList<Tag>();
+        var errors=new ArrayList<String>();
+        if(raw!=null) {
+            List<Tag> candidates=elements(raw);
+            if(candidates==null) errors.add("Not a list: "+print(raw));
+            else for(Tag item:candidates) {
+                var occupant=bee(BlockSavedText.unwrap(item));
+                if(occupant.error!=null) errors.add(occupant.error);
+                if(raw instanceof ListTag && occupant.value!=null) kept.add(occupant.value);
+            }
+            if(!errors.isEmpty()) data.failed("bees",raw,String.join("; ",errors.reversed()));
+        }
+        result.put("bees",BlockSavedText.list(kept));
+        putVector(result,data,"flower_pos",3);
+    }
+    private record Saved(Tag value,String error) {}
+    private static Saved bee(Tag raw) {
+        if(!(raw instanceof CompoundTag map)) return new Saved(null,"Not a map: "+print(raw));
+        var fields=map.children();
+        var errors=new ArrayList<String>();
+        Tag field=fields.get("entity_data");
+        var entity=field==null ? new Saved(null,missing(map,"entity_data")) : typedEntity(field);
+        if(entity.error!=null) errors.add(entity.error);
+        Integer ticks=countField(map,"ticks_in_hive",errors);
+        Integer min=countField(map,"min_ticks_in_hive",errors);
+        if(entity.value!=null && ticks!=null && min!=null)
+            return new Saved(new CompoundTag(Map.of("entity_data",entity.value,"ticks_in_hive",new IntTag(ticks),
+                    "min_ticks_in_hive",new IntTag(min))),null);
+        return new Saved(null,String.join("; ",errors.reversed()));
+    }
+    private static Integer countField(CompoundTag map,String key,List<String> errors) {
+        Tag value=map.children().get(key);
+        if(value==null) { errors.add(missing(map,key));return null; }
+        Number number=number(value);
+        if(number==null) { errors.add("Not a number");return null; }
+        return number.intValue();
+    }
+    private static Saved typedEntity(Tag raw) {
+        CompoundTag entity;
+        if(raw instanceof CompoundTag map) entity=map;
+        else if(raw instanceof StringTag text) {
+            var parsed=CommandSnbtPrefix.read(text.value(),0);
+            if(parsed.isEmpty()||parsed.get().translation()!=null||!(parsed.get().value() instanceof CompoundTag map)||
+                    !text.value().substring(parsed.get().end()).isBlank())
+                throw new UnsupportedOperationException("saved occupant string SNBT diagnostic");
+            entity=map;
+        } else return new Saved(null,either("Not a compound tag: "+print(raw),"Not a string"));
+        Tag id=entity.children().get("id");
+        if(id==null) return new Saved(null,"Expected 'id' field in "+print(raw));
+        var decoded=builtin(id,"minecraft:entity_type");
+        if(decoded.error!=null) return decoded;
+        var saved=new HashMap<>(entity.children());
+        saved.put("id",decoded.value);
+        return new Saved(new CompoundTag(saved),null);
+    }
+    private static Saved builtin(Tag raw,String registry) {
+        if(!(raw instanceof StringTag name)) return new Saved(null,"Not a string");
+        var result=parseId(name.value());
+        if(result.error!=null) return new Saved(null,"Not a valid resource location: "+name.value()+" "+result.error);
+        if(!BlockSavedText.builtInName(registry,result.id))
+            return new Saved(null,"Unknown registry key in ResourceKey[minecraft:root / "+registry+"]: "+result.id);
+        return new Saved(new StringTag(result.id),null);
+    }
+
+    private static void piston(Map<String,Tag> result,Reader data) {
+        Tag source=data.tags.get("blockState");
+        Tag state=new StringTag("minecraft:air");
+        if(source!=null) {
+            var value=blockState(source);
+            if(value.error!=null) data.failed("blockState",source,value.error);
+            if(value.value!=null) state=value.value;
+        }
+        result.put("blockState",state);
+        byte facing=0;
+        if(data.tags.containsKey("facing")) {
+            Tag raw=data.tags.get("facing");
+            Number n=number(raw);
+            if(n==null) data.failed("facing",raw,"Not a number");
+            else facing=(byte)Math.abs((byte)n.intValue()%6);
+        }
+        result.put("facing",new ByteTag(facing));
+        result.put("progress",new FloatTag(data.floatValue("progress",0f)));
+        result.put("extending",flag(data.bool("extending",false)));
+        result.put("source",flag(data.bool("source",false)));
+    }
+    private static Saved blockState(Tag value) {
+        if(value instanceof StringTag) {
+            var item=builtin(value,"minecraft:block");
+            return item.error==null ? item : new Saved(null,either(item.error,"Not a map: "+print(value)));
+        }
+        if(!(value instanceof CompoundTag map)) return new Saved(null,either("Not a string","Not a map: "+print(value)));
+        Tag input=map.children().get("id");
+        if(input==null) return new Saved(null,either("Not a string",missing(map,"id")));
+        var item=builtin(input,"minecraft:block");
+        if(item.error!=null) return new Saved(null,either("Not a string",item.error));
+        var fixed=new HashMap<>(map.children());
+        fixed.put("id",item.value);
+        var states=VanillaWorldRegistries.v26_4_1().blockStates();
+        return new Saved(states.encode(states.decode(new CompoundTag(fixed))),null);
+    }
+
+    private static void beacon(Map<String,Tag> result,Reader data) {
+        result.put("Levels",new IntTag(0));
+        var allowed=Set.of("minecraft:speed","minecraft:haste","minecraft:resistance","minecraft:jump_boost",
+                "minecraft:strength","minecraft:regeneration");
+        for(String key:List.of("primary_effect","secondary_effect")) {
+            Tag raw=data.tags.get(key);
+            if(raw==null) continue;
+            var effect=builtin(raw,"minecraft:mob_effect");
+            if(effect.error!=null) data.failed(key,raw,effect.error);
+            else if(effect.value instanceof StringTag name && allowed.contains(name.value())) result.put(key,name);
+        }
+        component(result,data,"CustomName");
+        if(data.tags.containsKey("lock")) throw new UnsupportedOperationException("saved beacon lock predicate codec");
+    }
+    private static List<Tag> elements(Tag raw) {
+        if(raw instanceof ListTag list) return list.elements();
+        var result=new ArrayList<Tag>();
+        if(raw instanceof IntArrayTag list) for(int e:list.value()) result.add(new IntTag(e));
+        else if(raw instanceof ByteArrayTag list) for(byte e:list.value()) result.add(new ByteTag(e));
+        else if(raw instanceof LongArrayTag list) for(long e:list.value()) result.add(new LongTag(e));
+        else return null;
+        return result;
+    }
+    private static String either(String a,String b) { return "Failed to parse either. First: "+a+"; Second: "+b; }
+    private static String missing(CompoundTag map,String key) { return "No key "+key+" in MapLike["+print(map)+"]"; }
+
+    private static final class Reader {
+        private final Map<String,Tag> tags;
+        private final List<String> problems=new ArrayList<>();
+        private Reader(Map<String,Tag> tags) { this.tags=tags; }
+
+        private Number numeric(String key) {
+            Tag value=tags.get(key);
+            if (value==null) return null;
+            Number n=number(value);
+            if (n==null) problems.add("Expected field '"+key+"' to contain number, but got "+NBT_NAMES.get(value.type()));
+            return n;
+        }
+        private int integer(String key,int fallback) {
+            Number n=numeric(key);
+            return n==null ? fallback : n instanceof Double || n instanceof Float ? (int)Math.floor(n.doubleValue()) : n.intValue();
+        }
+        private long longValue(String key,long fallback) {
+            Number n=numeric(key);
+            return n==null ? fallback : n instanceof Double || n instanceof Float ? (long)Math.floor(n.doubleValue()) : n.longValue();
+        }
+        private float floatValue(String key,float fallback) {
+            Number n=numeric(key);
+            if (n==null) return fallback;
+            float f=n.floatValue();
+            return f==0f?0f:f;
+        }
+        private boolean bool(String key,boolean fallback) {
+            Number n=numeric(key);
+            if(n==null) return fallback;
+            return n instanceof Float || n instanceof Double
+                    ? (byte)Math.min(127,Math.max(-128,Math.floor(n.doubleValue())))!=0 : n.byteValue()!=0;
+
+        }
+        private String text(String key,String fallback) {
+            Tag value=tags.get(key);
+            if (value==null) return fallback;
+            if (value instanceof StringTag s) return s.value();
+            problems.add("Expected field '"+key+"' to contain value of type STRING, but got "+NBT_NAMES.get(value.type()));
+            return fallback;
+        }
+        private String identifier(String key,String fallback) {
+            Tag value=tags.get(key);
+            if (value==null) return fallback;
+            if (!(value instanceof StringTag s)) {
+                failed(key,value,"Not a string");
+                return fallback;
+            }
+            var parsed=parseId(s.value());
+            if (parsed.error==null) return parsed.id;
+            failed(key,value,"Not a valid resource location: "+s.value()+" "+parsed.error);
+            return fallback;
+        }
+        private String enumeration(String key,Set<String> names,String fallback,boolean legacy) {
+            Tag value=tags.get(key);
+            if (value==null) return fallback;
+            if (!(value instanceof StringTag s)) {
+                failed(key,value,"Not a string");
+                return fallback;
+            }
+            if (names.contains(s.value())) return s.value();
+            failed(key,value,(legacy ? "No value with id: " : "Unknown element name: ")+s.value());
+            return fallback;
+        }
+        private int[] vector(String key,int size) {
+            Tag value=tags.get(key);
+            if(value==null) return null;
+            int[] ints;
+            if (value instanceof IntArrayTag array) ints=array.value();
+            else if (value instanceof ByteArrayTag array) {
+                byte[] source=array.value();
+                ints=new int[source.length];
+                for(int i=0;i<ints.length;i++) ints[i]=source[i];
+            } else if(value instanceof LongArrayTag array) ints=Arrays.stream(array.value()).mapToInt(i -> (int)i).toArray();
+            else if(value instanceof ListTag list) {
+                ints=new int[list.elements().size()];
+                for(int i=0;i<ints.length;i++) {
+                    Tag entry=list.elements().get(i);
+                    if (entry instanceof CompoundTag map && map.children().size()==1 && map.children().containsKey(""))
+                        entry=map.children().get("");
+                    Number number=number(entry);
+                    if (number==null) {
+                        failed(key,value,"Some elements are not ints: "+print(value));
+                        return null;
+                    }
+                    ints[i]=number.intValue();
+                }
+            } else {
+                failed(key,value,"Not a list");
+                return null;
+            }
+            if(ints.length!=size) {
+                failed(key,value,"Input is not a list of "+size+" ints");
+                if (ints.length<size) return null;
+                return Arrays.copyOf(ints,size);
+            }
+            return ints;
+        }
+        private void failed(String key,Tag value,String reason) {
+            problems.add("Failed to decode value '"+print(value)+"' from field '"+key+"': "+reason);
+        }
+    }
+    private record Id(String id,String error) {}
+    private static Id parseId(String raw) {
+        int at=raw.indexOf(':');
+        String namespace=at<=0 ? "minecraft":raw.substring(0,at);
+        String path=at<0 ? raw:raw.substring(at+1);
+        String id=namespace+":"+path;
+        if(namespace.equals("..") || !namespace.matches("[a-z0-9_.-]*"))
+            return new Id(null,"Non [a-z0-9_.-] character in namespace of identifier: "+quoteInvalid(id));
+        if(!path.matches("[a-z0-9/._-]*"))
+            return new Id(null,"Non [a-z0-9/._-] character in path of location: "+quoteInvalid(id));
+        return new Id(id,null);
+    }
+    private static String quoteInvalid(String text) {
+        var out=new StringBuilder();
+        for(int i=0;i<text.length();i++) {
+            char c=text.charAt(i);
+            switch(c) {
+                case '\\' -> out.append("\\\\"); case '"' -> out.append("\\\""); case '\n' -> out.append("\\n");
+                case '\r' -> out.append("\\r"); case '\t' -> out.append("\\t"); case '\b' -> out.append("\\b"); case '\f' -> out.append("\\f");
+                default -> {
+                    if(c<32 || c>127) out.append(String.format("\\u%04X",(int)c));
+                    else out.append(c);
+                }
+            }
+        }
+        return out.toString();
+    }
+    private static Number number(Tag value) {
+        return switch (value) {
+            case ByteTag n -> n.value(); case ShortTag n -> n.value(); case IntTag n -> n.value(); case LongTag n -> n.value();
+            case FloatTag n -> n.value(); case DoubleTag n -> n.value(); default -> null;
+        };
+    }
+    private static ByteTag flag(boolean value) { return new ByteTag((byte)(value?1:0)); }
+    private static String print(Tag value) { return CommandSnbtPrefix.print(value); }
+}
