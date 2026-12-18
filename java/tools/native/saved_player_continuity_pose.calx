@@ -1,0 +1,36 @@
+// Read only the two disposable Java continuity fixture .dat copies. Compile against pinned Calcite.
+module saved_player_continuity_pose
+
+import nbt.tag.{Accounter, Tag}
+import protocol.ids.{DATA_VERSION}
+import std.env.{args}
+import storage.players.{saved_position}
+import storage.world.{read_compressed,join}
+
+fn check(path: String, realm: str, x: f64, y: f64, z: f64, yaw: f32, pitch: f32, landed: bool) {
+    var limit = Accounter.unlimited()
+    let data = read_compressed(path, mut limit)!
+    let where = saved_position(data)
+    assert(where.problem==none, "saved pose codec reported a partial error")
+    let dim = where.dimension else { panic("missing realm") }
+    assert(dim.to_string() == realm, "bad realm {dim.to_string()}")
+    let p = where.pos else { panic("missing position") }
+    assert(p == [x,y,z], "wrong binary64 position")
+    let r = where.rotation else { panic("missing rotation") }
+    assert(r == [yaw,pitch], "wrong binary32 rotation")
+    match data["DataVersion"] { Tag.Int(v) => assert(v==DATA_VERSION, "wrong data version"), _ => panic("wrong version tag type") }
+    match data["SelectedItemSlot"] { Tag.Int(v) => assert(v==5, "wrong retained slot"), _ => panic("wrong selected slot tag type") }
+    match data["PortalCooldown"] { Tag.Int(v) => assert(v==9, "wrong retained cooldown"), _ => panic("wrong cooldown tag type") }
+    if landed {
+        match data["UUID"] { Tag.IntArray(a) => assert(a==[0,501,0,1], "wrong player UUID"), _ => panic("wrong UUID tag type") }
+    }
+    match data["fixture_marker"] { Tag.Str(s) => assert(s=="player continuity", "wrong opaque data"), _ => panic("missing opaque data") }
+    println("{realm}: {x}, {y}, {z}; {yaw}, {pitch}")
+}
+
+pub fn main() {
+    let a = args()
+    assert(a.len()==1, "expected a fresh local fixture export folder")
+    check(join(a[0], "resumed.dat"), "fixture:deep", -0.3,64.0,-0.55,35.0,7.0,true)
+    check(join(a[0], "departed.dat"), "fixture:deep", -0.5,64.0,-0.5,-45.0,12.0,false)
+}

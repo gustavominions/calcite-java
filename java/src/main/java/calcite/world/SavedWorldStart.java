@@ -10,6 +10,8 @@ import calcite.runtime.PlayerChunkView;
 import calcite.runtime.PlayRegistryResume;
 import calcite.runtime.PlayerSaveFiles;
 import calcite.runtime.SavedPlayerPosition;
+import calcite.runtime.StockPlayerSlots;
+import calcite.wire.ScalarItemStacks.Stack;
 import calcite.wire.*;
 import calcite.wire.LoginConfigurationSession.Result;
 import calcite.wire.NbtCodec.*;
@@ -44,6 +46,10 @@ public final class SavedWorldStart implements AutoCloseable {
     private final FileLock lock;
     private final LevelData level;
     private final PlayerSaveFiles players;
+    private final boolean poseContinuity;
+    // Separate from the world I/O monitor: an occupied UUID can be refused even while a write blocks.
+    private final Map<UUID,PlayerSession> playerSessions=new HashMap<>();
+    private static final int MAX_PLAYER_SESSIONS=4096;
     private final List<Realm> realms;
     private final PlayJoinPackets.Difficulty difficulty;
     private final List<PinnedJoinWire.NamedClock> clocks;
@@ -65,6 +71,15 @@ public final class SavedWorldStart implements AutoCloseable {
 
     /** Explicit startup effects: an interoperable session.lock can be created; no saved data is rewritten. */
     public static SavedWorldStart open(Path path)throws IOException {
+        return open(path,false);
+    }
+
+    /** Explicit opt-in to serialized, verified player pose admission and writeback; still no listener. */
+    public static SavedWorldStart openWithPlayerPoseContinuity(Path path)throws IOException {
+        return open(path,true);
+    }
+
+    private static SavedWorldStart open(Path path,boolean poseContinuity)throws IOException {
         Path root=Objects.requireNonNull(path).toAbsolutePath().normalize();
         for(Path p=root;p!=null;p=p.getParent())requireDirectory(p,false);
         var channel=FileChannel.open(root.resolve("session.lock"),StandardOpenOption.CREATE,StandardOpenOption.WRITE,NOFOLLOW_LINKS);
@@ -73,15 +88,15 @@ public final class SavedWorldStart implements AutoCloseable {
             try { held=channel.tryLock(); }
             catch(OverlappingFileLockException other) { throw new IOException("world session.lock is already held",other); }
             if(held==null)throw new IOException("world session.lock is already held");
-            return new SavedWorldStart(root,channel,held);
+            return new SavedWorldStart(root,channel,held,poseContinuity);
         } catch(IOException|RuntimeException failed) {
             try { channel.close(); } catch(IOException close) { failed.addSuppressed(close); }
             throw failed;
         }
     }
 
-    private SavedWorldStart(Path root,FileChannel lockFile,FileLock lock)throws IOException {
-        this.root=root;this.lockFile=lockFile;this.lock=lock;
+    private SavedWorldStart(Path root,FileChannel lockFile,FileLock lock,boolean poseContinuity)throws IOException {
+        this.root=root;this.lockFile=lockFile;this.lock=lock;this.poseContinuity=poseContinuity;
         level=LevelDatFile.readCurrent(root);
         if(!level.initialized())throw new IOException("world is not initialized");
         if(level.features()!=LevelData.VANILLA_FEATURES||level.packs().filter(p->!p.enabled().equals(List.of("vanilla"))).isPresent())
@@ -136,7 +151,12 @@ public final class SavedWorldStart implements AutoCloseable {
     }
 
     /** All disk reads happen here, prior to asking ConfigSpawnBridge to prepare the player. */
-    public synchronized Prepared prepare(Result verified)throws IOException {
+    public Prepared prepare(Result verified)throws IOException {
+        if(poseContinuity)throw new IOException("continuity world requires a verified player session");
+        return prepare(verified,null);
+    }
+
+    private synchronized Prepared prepare(Result verified,PlayerSession session)throws IOException {
         active();
         var profile=Objects.requireNonNull(verified).profile();
         var original=players.load(profile.id());
@@ -161,7 +181,106 @@ public final class SavedWorldStart implements AutoCloseable {
             if(radius>MAX_SEARCH_RADIUS)throw new IOException("saved spawn search exceeds bounded preload");
         }
         admitUnchangedRealm(realm);
-        return new Prepared(profile,realm,original,load(realm,x,z,radius,true),savedShapes());
+        return new Prepared(profile,realm,original,load(realm,x,z,radius,true),savedShapes(),session);
+    }
+
+    /**
+     * Before loading the verified UUID from disk, claim it on this exact locked world instance.
+     * This does not kick a connection, block an unrelated player, allocate an entity, or perform I/O.
+     */
+    public PlayerSession reservePlayer(Result verified)throws IOException {
+        Objects.requireNonNull(verified);
+        if(!poseContinuity)throw new IOException("verified player continuity was not enabled");
+        synchronized(playerSessions){
+            active();
+            var id=verified.profile().id();
+            if(playerSessions.containsKey(id))throw new IOException("verified player session or pose write is still in progress");
+            if(playerSessions.size()>=MAX_PLAYER_SESSIONS)throw new IOException("too many verified player continuity sessions");
+            var session=new PlayerSession(verified);
+            playerSessions.put(id,session);
+            return session;
+        }
+    }
+
+    private record StockClose(PlayerInventory<Stack> inventory,Stack cursor) {}
+
+    private enum PlayerSessionPhase { RESERVED, PREPARING, PREPARED, LIVE, DRAINED, FLUSHING, FAILED, RELEASED }
+
+    /** Offline storage preparation, owner close snapshot, then explicit storage-lane pose commit. */
+    public final class PlayerSession implements AutoCloseable {
+        private final Result verified;
+        private final AtomicReference<PlayerSessionPhase> phase=new AtomicReference<>(PlayerSessionPhase.RESERVED);
+        private Prepared prepared;
+        private Optional<PlayerPoseWrite> detached=Optional.empty();
+
+        private PlayerSession(Result verified){this.verified=verified;}
+
+        public Prepared prepare()throws IOException {
+            if(!phase.compareAndSet(PlayerSessionPhase.RESERVED,PlayerSessionPhase.PREPARING))
+                throw new IOException("verified player storage preparation already used");
+            try{
+                prepared=SavedWorldStart.this.prepare(verified,this);
+                if(!phase.compareAndSet(PlayerSessionPhase.PREPARING,PlayerSessionPhase.PREPARED))
+                    throw new IOException("verified player preparation was cancelled");
+                return prepared;
+            }catch(IOException|RuntimeException e){close();throw e;}
+        }
+
+        /** Call from BoundedPlayTranscript.Host.closed for the same owner's exact admission. */
+        public void drained(Result authenticated,BoundedPlayTranscript.CloseInfo close)throws IOException {
+            capture(authenticated,close,null);
+        }
+
+        /** Atomically retain owner-backed ordinary stock plus pose. No cursor, crafting grid or equipment is discarded. */
+        public void drainedStock(Result authenticated,BoundedPlayTranscript.CloseInfo close,
+                                 PlayerInventory<Stack> authoritative,Stack cursor)throws IOException{
+            capture(authenticated,close,new StockClose(Objects.requireNonNull(authoritative),cursor));
+        }
+
+        private void capture(Result authenticated,BoundedPlayTranscript.CloseInfo close,StockClose stock)throws IOException{
+            if(phase.get()!=PlayerSessionPhase.LIVE)throw new IOException("verified player session is not live");
+            detached=prepared.capturePose(authenticated,close,stock);
+            if(!phase.compareAndSet(PlayerSessionPhase.LIVE,PlayerSessionPhase.DRAINED))
+                throw new IllegalStateException("verified player drain changed phase");
+        }
+
+        /**
+         * Explicitly finish on a storage lane. Clean close writes verified authoritative pose only.
+         * A failed Play close does not overwrite prior data. A failed storage write fences this UUID
+         * for the remaining world lease: an operator must reopen and check the store before retry.
+         */
+        public void flush()throws IOException {
+            if(phase.get()!=PlayerSessionPhase.DRAINED)throw new IOException("verified player session has not drained");
+            if(prepared.coordinator.get()==Thread.currentThread())throw new IOException("player pose flush requires the storage lane");
+            if(!phase.compareAndSet(PlayerSessionPhase.DRAINED,PlayerSessionPhase.FLUSHING))
+                throw new IOException("verified player pose flush already started");
+            try{
+                active();
+                if(detached.isPresent())detached.orElseThrow().write();
+                phase.set(PlayerSessionPhase.RELEASED);
+                remove();
+            }catch(IOException|RuntimeException failed){phase.set(PlayerSessionPhase.FAILED);throw failed;}
+        }
+
+        /** Cancel unused/configuring claims. Does not discard a live or unflushed admission. */
+        @Override public void close(){
+            for(;;){
+                var current=phase.get();
+                if(current!=PlayerSessionPhase.RESERVED&&current!=PlayerSessionPhase.PREPARING&&current!=PlayerSessionPhase.PREPARED)return;
+                if(phase.compareAndSet(current,PlayerSessionPhase.RELEASED)){remove();return;}
+            }
+        }
+
+        private void remove(){
+            synchronized(playerSessions){playerSessions.remove(verified.profile().id(),this);}
+        }
+        private void starting()throws IOException {
+            if(phase.get()!=PlayerSessionPhase.PREPARED)throw new IOException("verified player session is not prepared");
+        }
+        private void activate()throws ProtocolException {
+            if(!phase.compareAndSet(PlayerSessionPhase.PREPARED,PlayerSessionPhase.LIVE))
+                throw new ProtocolException("verified player session is not available for Play");
+        }
     }
 
     /** Explicit saved-realm target. This only reads and validates terrain, never signs in or moves a player. */
@@ -511,6 +630,7 @@ public final class SavedWorldStart implements AutoCloseable {
         private final CompoundTag data;
         private final byte[] packetDigest;
         private final Optional<PlayerSaveFiles.Loaded> original;
+        private final PlayerSession continuity;
         private final Map<ChunkPos,Column> chunks;
         private final SpawnTerrain terrain;
         private final AtomicReference<Thread> coordinator=new AtomicReference<>();
@@ -518,10 +638,11 @@ public final class SavedWorldStart implements AutoCloseable {
         private PlaySavedRealmTransfer.Anchor anchor;
         private final MovementShapeCatalog shapes;
         private boolean detached,collisionGranted;
+        private int joinedSelected;
 
         private Prepared(LoginPackets.Profile owner,Realm realm,Optional<PlayerSaveFiles.Loaded> original,LoadedColumns loaded,
-                         MovementShapeCatalog shapes){
-            this.owner=owner;this.realm=realm;this.original=original;
+                         MovementShapeCatalog shapes,PlayerSession continuity){
+            this.owner=owner;this.realm=realm;this.original=original;this.continuity=continuity;
             this.chunks=loaded.columns();this.packetDigest=loaded.packetDigest();this.shapes=shapes;
             this.data=original.map(PlayerSaveFiles.Loaded::data).orElseGet(()->new CompoundTag(Map.of()));
             terrain=new SpawnTerrain((x,z)->{
@@ -532,6 +653,7 @@ public final class SavedWorldStart implements AutoCloseable {
         public PlayerPlacement begin(Result authenticated,LongSupplier random)throws IOException{
             active();
             if(!authenticated.profile().equals(owner))throw new IOException("prepared save does not belong to the authenticated profile");
+            if(continuity!=null)continuity.starting();
             if(!coordinator.compareAndSet(null,Thread.currentThread()))throw new IOException("player bootstrap already used");
             return placement=PlayerPlacement.begin(owner.id(),new PlayerPlacement.Settings(PlayJoinPackets.GameMode.values()[level.gameType()],
                     false,searchRadius),this,id->{check();if(!id.equals(owner.id()))throw new IOException("other player save");return data;},random);
@@ -566,10 +688,16 @@ public final class SavedWorldStart implements AutoCloseable {
             if(anchor!=null||placement==null||!placement.committed(joined)||!owner.equals(verified.profile())||!owner.id().equals(joined.player())||
                     !realm.name().equals(joined.dimension())||!chunks.containsKey(joined.chunk()))
                 throw new ProtocolException("saved realm cannot bind this placement");
+            if(continuity!=null)continuity.activate();
+            joinedSelected=joined.selectedSlot();
             return anchor=new PlaySavedRealmTransfer.Anchor(SavedWorldStart.this,realm.name(),joined.entityId());
         }
         /** Freeze the coordinator's clean close pose. Call write() later on the serialized storage lane. */
         public Optional<PlayerPoseWrite> detachPose(Result verified,BoundedPlayTranscript.CloseInfo close)throws IOException{
+            if(continuity!=null)throw new IOException("continuity world requires the verified player's drain path");
+            return capturePose(verified,close,null);
+        }
+        private Optional<PlayerPoseWrite> capturePose(Result verified,BoundedPlayTranscript.CloseInfo close,StockClose stock)throws IOException{
             check();
             var current=close.savedRealm().orElse(null);
             if(detached||anchor==null||!anchor.sameAdmission(current)||!owner.equals(verified.profile()))
@@ -584,9 +712,18 @@ public final class SavedWorldStart implements AutoCloseable {
             if(!Double.isFinite(p.x())||!Double.isFinite(p.y())||!Double.isFinite(p.z())||p.y()<destination.bounds().minY()||
                     p.y()>=destination.bounds().maxY()||SavedWorldStart.this.distanceToBorder(destination,p.x(),p.z())<=0||
                     !Float.isFinite(r.yaw())||!Float.isFinite(r.pitch()))throw new IOException("closed player pose is outside the saved realm");
-            var pose=PlayerSaveFiles.withPose(data,current.dimension(),new SavedPlayerPosition.Position(p.x(),p.y(),p.z()),
+            CompoundTag retained=data;
+            if(stock!=null){
+                if(!anchor.dimension().equals(current.dimension())||
+                        close.snapshot().profile().mode()!=AuthoritativeMovement.Mode.SURVIVAL||
+                        stock.cursor()!=null)
+                    throw new IOException("saved stock requires unchanged survival realm and an empty cursor");
+                retained=StockPlayerSlots.write(data,stock.inventory(),joinedSelected);
+            }
+            var pose=PlayerSaveFiles.withPose(retained,current.dimension(),new SavedPlayerPosition.Position(p.x(),p.y(),p.z()),
                     new SavedPlayerPosition.Rotation(r.yaw(),r.pitch()));
             var fields=new LinkedHashMap<>(pose.children());var id=owner.id();
+            if(stock!=null)fields.put("SelectedItemSlot",new IntTag(joinedSelected));
             fields.put("UUID",new IntArrayTag(new int[]{(int)(id.getMostSignificantBits()>>>32),(int)id.getMostSignificantBits(),
                     (int)(id.getLeastSignificantBits()>>>32),(int)id.getLeastSignificantBits()}));
             return Optional.of(new PlayerPoseWrite(id,original.map(PlayerSaveFiles.Loaded::data),new CompoundTag(fields)));

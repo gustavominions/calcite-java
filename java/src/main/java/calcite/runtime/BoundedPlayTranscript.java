@@ -11,6 +11,7 @@ import calcite.wire.PacketReader;
 import calcite.wire.PacketRegistry;
 import calcite.wire.PlayEntityMetadata;
 import calcite.wire.PlayHeldInputPackets;
+import calcite.wire.PlayPlayerAbilitiesRequest;
 import calcite.wire.PlayPlayerListPacket;
 import calcite.wire.ProtocolException;
 import calcite.wire.RegistryReconfiguration;
@@ -146,10 +147,10 @@ public final class BoundedPlayTranscript {
             if(radius<1||radius>PlayerChunkView.VANILLA_MAX_VIEW||readBudget<1||readBudget>64)
                 throw new IllegalArgumentException("invalid Play transcript view limits");
             this.radius=radius;this.readBudget=readBudget;
-            if(realm!=null&&(inventory!=null||held!=null||digging!=null||orb!=null))
-                throw new IllegalArgumentException("realm move requires a clean bounded session");
-            if(distance!=null&&(inventory!=null||held!=null||digging!=null||orb!=null))
-                throw new IllegalArgumentException("saved distance requires a clean bounded session");
+            if((realm!=null||distance!=null)&&(held!=null||digging!=null||orb!=null))
+                throw new IllegalArgumentException("saved realm/distance requires a clean bounded session");
+            if(inventory!=null&&(realm!=null||distance!=null)&&(realm==null||distance==null||respawn!=null))
+                throw new IllegalArgumentException("saved inventory requires a fixed checked realm and distance owner");
             if(respawn!=null&&(realm==null||(distance==null)!=(respawn.targetDistance()==null)))
                 throw new IllegalArgumentException("saved respawn requires a checked source, and both ticket graphs or neither");
             if(held!=null&&motion.ownsOnFootInput())throw new IllegalArgumentException("two owner routes for player input");
@@ -294,6 +295,7 @@ public final class BoundedPlayTranscript {
         var e=lease.get();
         if(e==null||!e.canTrack()||e.session==null||e.session.awaitingRealmAck>=0||e.reload==null||
                 e.reload.machine().phase()!=RegistryReconfiguration.Phase.NEW)return false;
+        if(e.session.distance!=null&&e.session.inventory!=null)return false; // Fixed saved inventory has no replacement-view proof.
         if(e.session.distance!=null&&!e.session.distance.mayResume(e.authenticated,e.reload,e.session.motion.snapshot()))return false;
         e.reloadRequested=true;return true;
     }
@@ -310,7 +312,7 @@ public final class BoundedPlayTranscript {
         if(Thread.currentThread()!=owner.get())throw new IllegalStateException("saved realm transfer is owner only");
         Objects.requireNonNull(requested);
         var e=lease.get();
-        if(e==null||!e.canTrack()||e.session==null||e.session.realm==null||e.session.awaitingRealmAck>=0)return false;
+        if(e==null||!e.canTrack()||e.session==null||e.session.realm==null||e.session.inventory!=null||e.session.awaitingRealmAck>=0)return false;
         var s=e.session;var current=s.motion.snapshot();
         var prior=current.profile().abilities();var onto=requested.actor().abilities();var posture=current.profile().posture();
         if(!current.loaded()||current.awaitingTeleport()||!current.profile().body().alive()||
@@ -464,6 +466,7 @@ public final class BoundedPlayTranscript {
                     }
                 }else if(id==CLIENT_COMMAND&&s.respawn!=null)respawn(e,packet,outputs);
                 else if(PlayMotionBinding.supports(id))apply(e,s.motion.receive(packet),outputs);
+                else if(id==PlayPlayerAbilitiesRequest.ID&&s.motion.ownsFlightInput())apply(e,s.motion.receiveFlightRequest(packet),outputs);
                 else if(id==PlayHeldInputPackets.INPUT&&s.motion.ownsOnFootInput())apply(e,s.motion.receiveOnFootInput(packet),outputs);
                 else if(s.inventory!=null&&PlayInventoryIngress.supports(id))s.inventory.receive(id,packet,outputs::add);
                 else if(s.held!=null&&PlayHeldIngress.supports(id))s.held.receive(packet,outputs::add,e.viewer);

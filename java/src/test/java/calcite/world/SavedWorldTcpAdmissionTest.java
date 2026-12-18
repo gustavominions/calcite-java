@@ -149,6 +149,11 @@ public final class SavedWorldTcpAdmissionTest {
         }
         BoundedPlayTranscript.Session open(Result authenticated, PlayInventoryIngress inventory,
                                            calcite.runtime.PlayHeldIngress held, calcite.runtime.PlayDigIngress digging)throws IOException{
+            return open(authenticated,inventory,held,digging,false);
+        }
+        BoundedPlayTranscript.Session open(Result authenticated,PlayInventoryIngress inventory,
+                                           calcite.runtime.PlayHeldIngress held,calcite.runtime.PlayDigIngress digging,
+                                           boolean poseContinuity)throws IOException{
             checkOwner();equal(authenticated.profile(),profile);equal(opens.incrementAndGet(),1);
             // Prepared.packet belongs to the coordinator. Only its detached cached packet crosses to the worker.
             var detached=ready.get().prepared().packet(join.chunk()).orElseThrow();
@@ -164,6 +169,7 @@ public final class SavedWorldTcpAdmissionTest {
             },1);
             var view=new PlayerChunkView(source,PlayerChunkView.Rate.vanilla(),PlayerChunkView.DEFAULT_BYTES_PER_TICK);
             var motion=new PlayMotionBinding(player,()->AuthoritativeMovement.Rules.DEFAULT,()->true,onFootInput);
+            var anchor=poseContinuity?prepared.realmAnchor(authenticated,join):null;
             return new BoundedPlayTranscript.Session(motion,
                     view,source,2,1,player.snapshot(),(result,reply)->{
                 checkOwner();equal(result.profile(),profile);
@@ -175,7 +181,7 @@ public final class SavedWorldTcpAdmissionTest {
                 latest.set(reply.snapshot());
                 if(reply.result()!=null&&(reply.result().outcome()==AuthoritativeMovement.Outcome.BLOCKED
                         ||reply.result().acted()))movement.set(reply.result());
-            },inventory,held,digging,null,null,member);
+            },inventory,held,digging,null,anchor,member);
         }
         void betweenTicks(){
             checkOwner();

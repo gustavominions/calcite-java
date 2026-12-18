@@ -19,16 +19,7 @@ public final class StockShiftTransferTcpTest {
             "stale-full", "saved-after", "reconnect");
 
     public static void main(String[] args) throws Exception {
-        var official = fixture("native");
-        var original = fixture("calcite");
-        if (official.size() != 11 || !List.copyOf(original.keySet()).equals(ORIGINAL)) {
-            throw new AssertionError("unexpected official/original stock quick-transfer fixture provenance");
-        }
-        for (String key : ORIGINAL) {
-            if (!Arrays.equals(original.get(key), official.get(key))) {
-                throw new AssertionError("official and original Calcite did not agree on " + key);
-            }
-        }
+        var official = verifiedFixture();
         String path = System.getenv("CALCITE_TEST_REGISTRY_SNAPSHOT");
         if (path == null) {
             System.out.println("Stock shift-transfer original/official bytes matched; TCP skipped: verified registry export not supplied.");
@@ -42,6 +33,20 @@ public final class StockShiftTransferTcpTest {
             }
         }
         System.out.println("Stock shift-transfer TCP: original and official exact ordinary menu traffic, native save and owner reconnect.");
+    }
+
+    static Map<String, byte[]> verifiedFixture() throws Exception {
+        var official = fixture("native");
+        var original = fixture("calcite");
+        if (official.size() != 11 || !List.copyOf(original.keySet()).equals(ORIGINAL)) {
+            throw new AssertionError("unexpected official/original stock quick-transfer fixture provenance");
+        }
+        for (String key : ORIGINAL) {
+            if (!Arrays.equals(original.get(key), official.get(key))) {
+                throw new AssertionError("official and original Calcite did not agree on " + key);
+            }
+        }
+        return official;
     }
 
     private static Map<String, byte[]> fixture(String source) throws Exception {

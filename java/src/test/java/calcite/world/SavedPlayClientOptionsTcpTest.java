@@ -38,8 +38,8 @@ import static calcite.world.SavedWorldTcpAdmissionTest.*;
 
 public final class SavedPlayClientOptionsTcpTest {
     private static final String DIMENSION="fixture:deep";
-    private static final ChunkPos EDGE=new ChunkPos(3,-1);
-    private static final Vec3 ORIGIN=new Vec3(-.5,64,-.5);
+    static final ChunkPos EDGE=new ChunkPos(3,-1);
+    static final Vec3 ORIGIN=new Vec3(-.5,64,-.5);
     private static final Rotation LOOK=new Rotation(-45,12);
     private static final int INITIAL_RADIUS=4, SERVER_VIEW=10;
     private static final HexFormat HEX=HexFormat.of();
@@ -55,13 +55,14 @@ public final class SavedPlayClientOptionsTcpTest {
         return new ClientInformation("en_us",(byte)radius,FULL,true,skin,left?LEFT:RIGHT,false,true,ALL);
     }
 
-    private static final class Peer implements ConfigSpawnBridge.Host,BoundedPlayTranscript.Host {
+    static final class Peer implements ConfigSpawnBridge.Host,BoundedPlayTranscript.Host {
         final SavedWorldStart world;
         final PinnedVanillaRegistrySnapshot registry;
         final SavedChunkFeed disk;
         final PlayOptionsAudience audience;
         final LoginPackets.Profile profile,other;
         final int entity,forced;
+        final boolean optionsEnabled,flightInput;
         final UUID loginSession;
         final ClientInformation initial;
         final LoginConfigurationSession login;
@@ -70,6 +71,7 @@ public final class SavedPlayClientOptionsTcpTest {
         final AtomicInteger checked=new AtomicInteger();
         final AtomicReference<SavedWorldStart.Prepared> ready=new AtomicReference<>();
         final AtomicReference<BoundedPlayTranscript.CloseInfo> close=new AtomicReference<>();
+        final AtomicReference<AuthoritativeMovement.Snapshot> afterMovement=new AtomicReference<>();
         final AtomicReference<Notice> beforeTrack=new AtomicReference<>(),afterTick=new AtomicReference<>();
         volatile PlayPreChunkJoin tail;
         private PlayerPlacement placement;
@@ -80,7 +82,14 @@ public final class SavedPlayClientOptionsTcpTest {
 
         Peer(SavedWorldStart world,PinnedVanillaRegistrySnapshot registry,SavedChunkFeed disk,PlayOptionsAudience audience,
              LoginPackets.Profile profile,LoginPackets.Profile other,int entity,boolean force)throws IOException{
+            this(world,registry,disk,audience,profile,other,entity,force,true,false);
+        }
+
+        Peer(SavedWorldStart world,PinnedVanillaRegistrySnapshot registry,SavedChunkFeed disk,PlayOptionsAudience audience,
+             LoginPackets.Profile profile,LoginPackets.Profile other,int entity,boolean force,boolean optionsEnabled,
+             boolean flightInput)throws IOException{
             this.world=world;this.registry=registry;this.disk=disk;this.audience=audience;this.profile=profile;this.other=other;this.entity=entity;
+            this.optionsEnabled=optionsEnabled;this.flightInput=flightInput;
             forced=force?INITIAL_RADIUS:0;
             initial=settings(force?12:INITIAL_RADIUS,127,false);
             loginSession=new UUID(520,entity);
@@ -119,8 +128,8 @@ public final class SavedPlayClientOptionsTcpTest {
                     AuthoritativeMovement.Posture.ON_FOOT,AuthoritativeMovement.Body.PLAYER));
             var teleport=player.teleport(player.snapshot().position(),player.snapshot().facing());
             var prefix=ready.get().prefix(registry,verified,placement,20,INITIAL_RADIUS,2,false);
-            var self=listed(profile);
-            var known=profile.equals(B)?List.of(listed(other)):List.<PlayPlayerListPacket.Entry>of();
+            var self=listed(profile,placement.mode());
+            var known=profile.equals(B)?List.of(listed(other,PlayJoinPackets.GameMode.CREATIVE)):List.<PlayPlayerListPacket.Entry>of();
             var center=placement.chunk();
             var empty=PlayLevelInfoPackets.Stack.empty();
             tail=new PlayPreChunkJoin(known,self,ready.get().border(verified,placement),world.time(registry),world.worldSpawn(),
@@ -142,12 +151,14 @@ public final class SavedPlayClientOptionsTcpTest {
             var source=new SavedChunkViewSource(p->p.equals(center.position())?Optional.of(center):
                     p.equals(EDGE)?disk.read(p):Optional.empty(),8);
             view=new PlayerChunkView(source,PlayerChunkView.Rate.vanilla(),PlayerChunkView.DEFAULT_BYTES_PER_TICK);
-            var motion=new PlayMotionBinding(player,()->AuthoritativeMovement.Rules.DEFAULT,()->true);
+            var motion=new PlayMotionBinding(player,()->AuthoritativeMovement.Rules.DEFAULT,()->true,false,flightInput);
             var fresh=new BoundedPlayTranscript.Session(motion,view,source,INITIAL_RADIUS,8,player.snapshot(),(result,reply)->{
                 equal(result.profile(),profile);
-                if(beforeTrack.get()==null)session.clientOptions().filter(o->!o.equals(initial)).ifPresent(o->
+                afterMovement.set(reply.snapshot());
+                if(optionsEnabled&&beforeTrack.get()==null)session.clientOptions().filter(o->!o.equals(initial)).ifPresent(o->
                         beforeTrack.compareAndSet(null,new Notice(o,view.layout().orElseThrow().radius(),view.sent(EDGE))));
             });
+            if(!optionsEnabled)return session=fresh;
             try{
                 var wrong=new Result(other,verified.clientInformation(),verified.clientBrand(),verified.acceptedAllKnownPacks());
                 fresh.withClientOptions(wrong,placement,joined,audience,SERVER_VIEW,forced);
@@ -170,7 +181,7 @@ public final class SavedPlayClientOptionsTcpTest {
         void tick(long now){
             bridge.tick();
             play.tick(now);
-            if(session!=null&&close.get()==null){
+            if(optionsEnabled&&session!=null&&close.get()==null){
                 var layout=view.layout().orElseThrow();
                 afterTick.set(new Notice(session.clientOptions().orElseThrow(),layout.radius(),view.sent(EDGE)));
             }
@@ -201,9 +212,31 @@ public final class SavedPlayClientOptionsTcpTest {
         }
     }
 
-    private static PlayPlayerListPacket.Entry listed(LoginPackets.Profile p){
-        return new PlayPlayerListPacket.Entry(p.id(),p.name(),List.of(),Optional.empty(),
-                PlayJoinPackets.GameMode.CREATIVE,true,0,Optional.empty(),0,true);
+    private static PlayPlayerListPacket.Entry listed(LoginPackets.Profile p,PlayJoinPackets.GameMode mode){
+        return new PlayPlayerListPacket.Entry(p.id(),p.name(),List.of(),Optional.empty(),mode,true,0,Optional.empty(),0,true);
+    }
+
+    record SavedActor(PlayJoinPackets.GameMode mode,float flySpeed){}
+
+    static void seed(Path root,Map<LoginPackets.Profile,SavedActor> profiles)throws Exception{
+        SavedWorldStartTest.setUp(root);addTerrain(root);
+        var saves=new PlayerSaveFiles(root.resolve("players/data"),Clock.systemUTC());
+        var names=VanillaWorldRegistries.v26_4_1();
+        var palette=new RuntimePalette(RuntimePalette.Kind.BLOCK_STATES,names.blockStates().size(),0);
+        palette.set(0,0,0,1);
+        var stone=ChunkSectionNbt.create(4).withPalette(RuntimePalette.Kind.BLOCK_STATES,names.blockStates(),palette);
+        var chunk=ChunkNbtDocument.createFull(EDGE,0).withSection(stone);
+        var tags=new LinkedHashMap<>(chunk.tag().children());tags.put("isLightOn",new ByteTag((byte)1));
+        try(var file=AnvilRegionFile.open(root.resolve("dimensions/fixture/deep/region"),EDGE.regionX(),EDGE.regionZ(),true)){
+            file.write(EDGE,NbtCodec.writeNamed(new Named("",new CompoundTag(tags))),AnvilCompression.DEFLATE);
+        }
+        for(var entry:profiles.entrySet()){
+            var actor=entry.getValue();
+            saves.save(entry.getKey().id(),PlayerSaveFiles.withPose(new CompoundTag(Map.of(
+                    "playerGameType",new IntTag(actor.mode().ordinal()),"SelectedItemSlot",new IntTag(5),"PortalCooldown",new IntTag(9),
+                    "abilities",new CompoundTag(Map.of("flySpeed",new FloatTag(actor.flySpeed()))))),DIMENSION,
+                    new Position(ORIGIN.x(),ORIGIN.y(),ORIGIN.z()),LOOK));
+        }
     }
 
     public static void main(String[] args)throws Exception{
@@ -212,20 +245,8 @@ public final class SavedPlayClientOptionsTcpTest {
         var registry=PinnedVanillaRegistrySnapshot.load(Path.of(asset));
         Path root=Files.createTempDirectory("calcite-saved-client-options");
         try{
-            SavedWorldStartTest.setUp(root);addTerrain(root);
-            var saves=new PlayerSaveFiles(root.resolve("players/data"),Clock.systemUTC());
-            var names=VanillaWorldRegistries.v26_4_1();
-            var palette=new RuntimePalette(RuntimePalette.Kind.BLOCK_STATES,names.blockStates().size(),0);
-            palette.set(0,0,0,1);
-            var stone=ChunkSectionNbt.create(4).withPalette(RuntimePalette.Kind.BLOCK_STATES,names.blockStates(),palette);
-            var chunk=ChunkNbtDocument.createFull(EDGE,0).withSection(stone);
-            var tags=new LinkedHashMap<>(chunk.tag().children());tags.put("isLightOn",new ByteTag((byte)1));
-            try(var file=AnvilRegionFile.open(root.resolve("dimensions/fixture/deep/region"),EDGE.regionX(),EDGE.regionZ(),true)){
-                file.write(EDGE,NbtCodec.writeNamed(new Named("",new CompoundTag(tags))),AnvilCompression.DEFLATE);
-            }
-            for(var profile:List.of(A,B))saves.save(profile.id(),PlayerSaveFiles.withPose(new CompoundTag(Map.of(
-                    "playerGameType",new IntTag(1),"SelectedItemSlot",new IntTag(5),"PortalCooldown",new IntTag(9))),DIMENSION,
-                    new Position(ORIGIN.x(),ORIGIN.y(),ORIGIN.z()),LOOK));
+            var creative=new SavedActor(PlayJoinPackets.GameMode.CREATIVE,.05f);
+            seed(root,Map.of(A,creative,B,creative));
             var baseline=bytesByRelativePath(root);
             run(root,registry);
             checkSavedBytes(root,baseline);
@@ -330,6 +351,10 @@ public final class SavedPlayClientOptionsTcpTest {
     }
 
     private static Client start(Socket socket,ServerSocket server,Peer peer,byte[] expectedEdge)throws Exception{
+        return start(socket,server,peer,expectedEdge,PlayJoinPackets.GameMode.CREATIVE);
+    }
+
+    static Client start(Socket socket,ServerSocket server,Peer peer,byte[] expectedEdge,PlayJoinPackets.GameMode mode)throws Exception{
         socket.connect(new InetSocketAddress(InetAddress.getLoopbackAddress(),server.getLocalPort()),10000);
         socket.setSoTimeout(11000);
         var client=new Client(socket);
@@ -337,7 +362,7 @@ public final class SavedPlayClientOptionsTcpTest {
         client.send(ConfigurationPackets.writeClientInformation(peer.initial));
         equal(PacketRegistry.name(MinecraftProtocol.State.CONFIGURATION,CLIENTBOUND,new PacketReader(client.read()).varInt()),"finish_configuration");
         client.send(ConfigurationPackets.acceptedFinish());
-        var teleport=readJoin(client,peer.profile,peer.entity,ORIGIN);
+        var teleport=readJoin(client,peer.profile,peer.entity,ORIGIN,mode);
         ack(client,teleport);
         client.send(PlayMovementPackets.write(new PlayMovementPackets.PlayerLoaded()));
         var positions=new HashSet<ChunkPos>();
@@ -358,10 +383,10 @@ public final class SavedPlayClientOptionsTcpTest {
         return client;
     }
 
-    private static String name(byte[] packet)throws IOException{
+    static String name(byte[] packet)throws IOException{
         return PacketRegistry.name(PLAY,CLIENTBOUND,new PacketReader(packet).varInt());
     }
-    private static List<byte[]> endAtKeepAlive(Client client)throws IOException{
+    static List<byte[]> endAtKeepAlive(Client client)throws IOException{
         var found=new ArrayList<byte[]>();
         for(int i=0;i<128;i++){
             var body=client.read();

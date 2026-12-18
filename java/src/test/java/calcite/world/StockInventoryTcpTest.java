@@ -531,7 +531,7 @@ public final class StockInventoryTcpTest {
         @Override public void close() throws IOException { socket.close(); }
     }
 
-    private static final class StockOwner implements InventoryMenu.World<Stack> {
+    static final class StockOwner implements InventoryMenu.World<Stack> {
         final Thread owner = Thread.currentThread();
         final PlayerInventory<Stack> items;
         final BooleanSupplier ready;

@@ -10,6 +10,7 @@ import calcite.wire.PacketRegistry;
 import calcite.wire.PlayJoinBootstrap;
 import calcite.wire.PlayHeldInputPackets;
 import calcite.wire.PlayMovementPackets;
+import calcite.wire.PlayPlayerAbilitiesRequest;
 import calcite.wire.ProtocolException;
 import java.util.Objects;
 import java.util.Optional;
@@ -28,12 +29,12 @@ public final class PlayMotionBinding {
     private final AuthoritativeMovement controller;
     private final Supplier<Rules> rules;
     private final BooleanSupplier runs;
-    private final boolean onFootInput;
+    private final boolean onFootInput, flightInput;
     private int inputFlags;
     private boolean shift;
     public record OnFootInput(int lastFlags,boolean shift) {}
 
-    /** A null result means the load/tick marker was applied without a motion outcome. */
+    /** A null result means the packet had no motion outcome. */
     public record Reply(Result result, AuthoritativeMovement.Snapshot snapshot) {
         public String disconnectKey() { return result == null ? null : result.disconnectKey(); }
         public byte[] correctionPacket() {
@@ -47,10 +48,17 @@ public final class PlayMotionBinding {
 
     /** Explicit dry, ordinary Survival input ownership; do not combine with a held ingress input owner. */
     public PlayMotionBinding(AuthoritativeMovement controller, Supplier<Rules> rules, BooleanSupplier runs,boolean onFootInput) {
+        this(controller,rules,runs,onFootInput,false);
+    }
+
+    /** The owner may opt into the flight request; trusted abilities still determine whether it applies. */
+    public PlayMotionBinding(AuthoritativeMovement controller,Supplier<Rules> rules,BooleanSupplier runs,
+                             boolean onFootInput,boolean flightInput){
         this.controller = Objects.requireNonNull(controller);
         this.rules = Objects.requireNonNull(rules);
         this.runs = Objects.requireNonNull(runs);
         this.onFootInput=onFootInput;
+        this.flightInput=flightInput;
     }
 
     public boolean ownsOnFootInput(){return onFootInput;}
@@ -63,6 +71,22 @@ public final class PlayMotionBinding {
         var snapshot=controller.snapshot();
         if(snapshot.loaded())shift=(inputFlags&PlayerHeldInput.SHIFT)!=0;
         return new Reply(null,snapshot); // Dimensions change on the player's tick, not through the wire flag.
+    }
+
+    public boolean ownsFlightInput(){return flightInput;}
+
+    public Reply receiveFlightRequest(byte[] body)throws ProtocolException{
+        if(!flightInput)throw new IllegalStateException("motion owner has no player abilities route");
+        var request=PlayPlayerAbilitiesRequest.read(body);
+        var before=controller.snapshot();
+        var profile=before.profile();
+        var authority=profile.abilities();
+        boolean flying=request.wantsFlight()&&authority.mayFly();
+        if(flying==authority.flying())return new Reply(null,before);
+        controller.profile(new AuthoritativeMovement.Profile(profile.mode(),
+                new AuthoritativeMovement.Abilities(flying,authority.mayFly(),authority.flyingSpeed()),
+                profile.posture(),profile.body()));
+        return new Reply(null,controller.snapshot());
     }
 
     public static boolean supports(int playPacketId) { return IDS.contains(playPacketId); }

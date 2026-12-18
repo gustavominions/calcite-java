@@ -1,0 +1,28 @@
+/// Detached stock abilities fixture. The generator appends the original owner assignment.
+module flight_ingress_fixture
+
+import protocol.play.{Abilities, ServerboundPlayerAbilities}
+import protocol.state.{State}
+import protocol.wire.{Reader, Writer, write_packet}
+import std.bytes.{hex}
+
+pub fn main() {
+    for byte in 0..256 {
+        var w = Writer.new()
+        let raw = ServerboundPlayerAbilities { flags: u8.wrap(byte) }
+        write_packet(raw, State.Play, mut w)
+        let bytes = w.into_bytes()
+        var r = Reader.new(bytes.copy())
+        assert(r.varint()! == ServerboundPlayerAbilities.id(State.Play))
+        let request = ServerboundPlayerAbilities.read(mut r)!
+        assert(r.left() == 0usize and request.flags == raw.flags)
+        var survival = Abilities { flying: true, flying_speed: 0.5 }
+        var creative = Abilities { flying: false, may_fly: true, invulnerable: true, instabuild: true, flying_speed: 0.5 }
+        apply_native(mut survival, request)
+        apply_native(mut creative, request)
+        assert(not survival.may_fly and not survival.invulnerable and not survival.instabuild)
+        assert(creative.may_fly and creative.invulnerable and creative.instabuild)
+        assert(survival.flying_speed == 0.5f32 and creative.flying_speed == 0.5f32)
+        println("{byte} {hex(bytes)} {survival.flying} {creative.flying}")
+    }
+}
