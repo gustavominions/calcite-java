@@ -1,0 +1,96 @@
+module whole_level_tick_fixture
+
+import server.regions.{Regions, WholeTick}
+import server.tick_rate.{TickRate}
+import test.support.region_sim.{Bodies}
+
+struct Level {
+    id: str
+    inactive: bool = false
+}
+
+fn levels(t: u64) -> List<Level> {
+    return [
+        Level{id:"minecraft:overworld"},
+        Level{id:"test:beta"},
+        Level{id:"minecraft:the_nether",inactive:t == 5},
+        Level{id:"test:late",inactive:t < 4},
+        Level{id:"minecraft:the_end",inactive:t == 4},
+        Level{id:"test:alpha"},
+    ]
+}
+
+// The ordinary level selection in Network.all_levels, with only dimension IDs and activity.
+fn all_levels(registry: List<Level>) -> List<usize> {
+    var out = List<usize>()
+    var rest = List<usize>()
+    var nether: usize? = none
+    var end: usize? = none
+    for d in 0..registry.len() {
+        if registry[d].inactive { continue }
+        let id = registry[d].id
+        if d == 0 {
+            out.push(d)
+        } else if id == "minecraft:the_end" {
+            end = some(d)
+        } else if id == "minecraft:the_nether" {
+            nether = some(d)
+        } else {
+            rest.push(d)
+        }
+    }
+    if let e = end { out.push(e) }
+    if let n = nether { out.push(n) }
+    out.extend(rest)
+    return out
+}
+
+struct Owner {
+    rate: TickRate = TickRate{frozen:true}
+    game_time: i64 = 41
+    attempt: u64 = 0
+}
+
+impl WholeTick for Owner {
+    fn packet_phase(mut self, now: u64) -> bool {
+        self.attempt = now
+        let ready = now > 1
+        println("gate {now} {ready} {self.game_time} {self.rate.stepping()}")
+        if not ready { return false }
+        if now == 4 { self.rate.frozen = false }
+        self.rate.tick()
+        return true
+    }
+
+    fn global_phase(mut self, now: u64) {
+        println("global {now} {self.rate.runs} {self.game_time}")
+    }
+
+    fn world_phase(mut self, now: u64) {
+        let registry = levels(now)
+        for d in all_levels(registry) {
+            let id = registry[d].id
+            println("before {now} {id} {self.game_time} {self.rate.runs}")
+            // Network.tick_level: only slot 0 owns tickTime; due work sees the new shared time.
+            if d == 0 and self.rate.runs {
+                self.game_time += 1
+                println("due {now} {self.game_time}")
+            }
+            println("after {now} {id} {self.game_time} {self.rate.runs}")
+        }
+    }
+
+    fn barrier(mut self) {
+        println("barrier {self.attempt} {self.game_time}")
+    }
+}
+
+pub fn main() {
+    var owner = Owner()
+    assert(owner.rate.step(1))
+    var done = 0
+    for t in 1u64..6 {
+        if Regions<Bodies,i64>.tick_whole(mut owner,t) { done += 1 }
+    }
+    println("complete {done} {owner.game_time}")
+}

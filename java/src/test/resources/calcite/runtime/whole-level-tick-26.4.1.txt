@@ -1,0 +1,57 @@
+gate 1 false 41 true
+gate 2 true 41 true
+global 2 true 41
+before 2 minecraft:overworld 41 true
+due 2 42
+after 2 minecraft:overworld 42 true
+before 2 minecraft:the_end 42 true
+after 2 minecraft:the_end 42 true
+before 2 minecraft:the_nether 42 true
+after 2 minecraft:the_nether 42 true
+before 2 test:beta 42 true
+after 2 test:beta 42 true
+before 2 test:alpha 42 true
+after 2 test:alpha 42 true
+barrier 2 42
+gate 3 true 42 false
+global 3 false 42
+before 3 minecraft:overworld 42 false
+after 3 minecraft:overworld 42 false
+before 3 minecraft:the_end 42 false
+after 3 minecraft:the_end 42 false
+before 3 minecraft:the_nether 42 false
+after 3 minecraft:the_nether 42 false
+before 3 test:beta 42 false
+after 3 test:beta 42 false
+before 3 test:alpha 42 false
+after 3 test:alpha 42 false
+barrier 3 42
+gate 4 true 42 false
+global 4 true 42
+before 4 minecraft:overworld 42 true
+due 4 43
+after 4 minecraft:overworld 43 true
+before 4 minecraft:the_nether 43 true
+after 4 minecraft:the_nether 43 true
+before 4 test:beta 43 true
+after 4 test:beta 43 true
+before 4 test:late 43 true
+after 4 test:late 43 true
+before 4 test:alpha 43 true
+after 4 test:alpha 43 true
+barrier 4 43
+gate 5 true 43 false
+global 5 true 43
+before 5 minecraft:overworld 43 true
+due 5 44
+after 5 minecraft:overworld 44 true
+before 5 minecraft:the_end 44 true
+after 5 minecraft:the_end 44 true
+before 5 test:beta 44 true
+after 5 test:beta 44 true
+before 5 test:late 44 true
+after 5 test:late 44 true
+before 5 test:alpha 44 true
+after 5 test:alpha 44 true
+barrier 5 44
+complete 4 44
