@@ -1,0 +1,30 @@
+module configuration_tasks_fixture
+
+import protocol.configuration.{ClientboundCodeOfConduct,ServerboundAcceptCodeOfConduct}
+import protocol.common.{ServerboundPong,ServerboundCustomClickAction,ClickPayload,ClientboundDisconnect}
+import protocol.state.{State}
+import protocol.wire.{Wire, Packet, Writer, write_packet}
+import chat.component.{Component}
+import resources.identifier.{Identifier}
+
+fn emit<T: Wire + Packet>(p: T) {
+    var w=Writer.new()
+    write_packet(p,State.Configuration,mut w)
+    if let problem = w.problem() { panic(problem) }
+    let digits: [rune; 16] = ['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f']
+    var line=String()
+    for b in w.into_bytes() {
+        line.push(digits[usize(b / 16)])
+        line.push(digits[usize(b & 15)])
+    }
+    println(line)
+}
+
+pub fn main() {
+    emit(ClientboundCodeOfConduct { code: "Regra\nSegunda §Xlinha" })
+    emit(ServerboundAcceptCodeOfConduct {})
+    emit(ServerboundPong { token: -9 })
+    emit(ServerboundCustomClickAction { action: Identifier.parse("example:action")!, payload: ClickPayload { tag: none } })
+    emit(ClientboundDisconnect { reason: Component.translatable("multiplayer.disconnect.unexpected_query_response",[]) })
+    emit(ClientboundDisconnect { reason: Component.translatable("disconnect.timeout",[]) })
+}

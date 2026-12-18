@@ -1,0 +1,263 @@
+package calcite.plugin;
+
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.Objects;
+
+/**
+ * Standalone byte-array implementation of twelve calcite_v1 calls.
+ * Not an engine, and does not advertise or implement the entire core feature.
+ */
+public final class CalciteV1Core implements AutoCloseable {
+    private static final int ABI_VERSION = (CalciteV1Catalog.ABI_MAJOR << 16) | CalciteV1Catalog.ABI_MINOR;
+    private static final int BAD_ARGUMENT = -1;
+    private static final int BAD_HANDLE = -2;
+    private static final int STALE_HANDLE = -3;
+    private static final int NOT_FOUND = -9;
+    private static final int BAD_UTF8 = -13;
+    private static final int BUDGET_EXCEEDED = -15;
+    private static final int LOG_BYTES = 65_536;
+    private static final int LOG_LINES = 128;
+    private static final int SCRATCH_KIND = 8;
+    private static final int SCRATCH_BYTES = 8 * 1_048_576;
+    private static final long TARGETS = CalciteV1.Handle.make(SCRATCH_KIND, 0, 1).raw();
+
+    private final CalciteV1.Invocation invocation;
+    private final Thread owner = Thread.currentThread();
+    private final byte[] pluginId;
+    private final byte[] input;
+    private final byte[] targets;
+    private final CalciteV1ChunkView chunkView;
+    private final ScratchSequence scratchSequence;
+    private final Map<Long, byte[]> scratch;
+    private int scratchLeft = SCRATCH_BYTES;
+    private final List<Log> logs = new ArrayList<>();
+    private byte[] error = new byte[0];
+    private byte[] output = new byte[0];
+    private byte[] kept;
+    private int logBytes;
+    private int logLines;
+    private boolean active = true;
+
+    public record Log(int level, String message) {}
+
+    /** A sequence owned by the plugin host, reused across its invocations; seed as a 55-bit word. */
+    public static final class ScratchSequence {
+        private static final long MASK = 0x7f_ffff_ffff_ffffL;
+        private final AtomicLong counter;
+        public ScratchSequence(long seed) { counter = new AtomicLong(seed & MASK); }
+        private long next() {
+            long word = counter.updateAndGet(n -> (n + 1L) & MASK);
+            return CalciteV1.Handle.make(SCRATCH_KIND, word, (int)(word >>> 32) | 0x80_0000).raw();
+        }
+    }
+
+    public CalciteV1Core(CalciteV1.Invocation invocation, String pluginId, byte[] input) {
+        this(invocation, pluginId, input, new byte[0]);
+    }
+
+    /** `targets` is the owning plugin's last successful load output, not this invocation's input. */
+    public CalciteV1Core(CalciteV1.Invocation invocation, String pluginId, byte[] input, byte[] targets) {
+        this(invocation, pluginId, input, targets, null, null);
+    }
+
+    /** Region snapshot is optional; no chunk capabilities are bound in the default constructor. */
+    public CalciteV1Core(CalciteV1.Invocation invocation, String pluginId, byte[] input, byte[] targets,
+                         CalciteV1ChunkView chunkView, ScratchSequence scratchSequence) {
+        this.invocation = Objects.requireNonNull(invocation, "invocation");
+        if (invocation.token().raw() == 0) throw new IllegalArgumentException("invocation token is null");
+        this.pluginId = utf8(pluginId);
+        this.input = input.clone();
+        this.targets = targets.clone();
+        this.chunkView = chunkView;
+        this.scratchSequence = chunkView == null ? null : Objects.requireNonNull(scratchSequence, "scratch sequence");
+        scratch = chunkView == null ? null : new HashMap<>();
+    }
+
+    public void lastError(String message) {
+        requireActive();
+        error = utf8(message);
+    }
+
+    public byte[] output() {
+        requireActive();
+        return output.clone();
+    }
+
+    public List<Log> logs() {
+        requireActive();
+        return List.copyOf(logs);
+    }
+
+    /**
+     * Applies native ordering: look up the invocation, apply the gate, validate flat arity, then
+     * check the per-call memory and arguments. Pointers and lengths carry unsigned wire bits.
+     */
+    public int dispatch(int id, CalciteV1.ContextToken token, byte[] memory, long... args) {
+        if (Thread.currentThread() != owner || !active || !invocation.token().equals(token))
+            return CalciteV1.STALE_CONTEXT;
+        int status = CalciteV1.checkCall(id, token, invocation);
+        if (status != CalciteV1.OK) return status;
+        int arity = switch (id) {
+            case 0, 1, 2, 9 -> 1;
+            case 8 -> 5;
+            case 3, 5, 6, 7, 67, 135 -> 2;
+            case 4 -> 3;
+            default -> -1;
+        };
+        if (arity < 0) return CalciteV1.UNSUPPORTED;
+        if (memory == null || args == null || args.length != arity) return BAD_ARGUMENT;
+        return switch (id) {
+            case 0 -> version(memory, args[0]);
+            case 1 -> maskedBit(invocation.features(), (int) args[0]);
+            case 2 -> maskedBit(invocation.granted(), (int) args[0]);
+            case 3 -> give(memory, args[0], args[1], error);
+            case 4 -> log(memory, args[0], args[1], args[2]);
+            case 5 -> give(memory, args[0], args[1], pluginId);
+            case 6 -> give(memory, args[0], args[1], input);
+            case 7 -> setOutput(memory, args[0], args[1]);
+            case 8 -> scratchRead(memory, args[0], args[1], args[2], args[3], args[4]);
+            case 9 -> scratchFree(args[0]);
+            case 67 -> chunkNbtRead(memory, args[0], args[1]);
+            case 135 -> take(memory, args[0], args[1]);
+            default -> throw new AssertionError(id);
+        };
+    }
+
+    private static int version(byte[] memory, long pointer) {
+        if (!fits(memory, pointer, Integer.BYTES)) return BAD_ARGUMENT;
+        for (int i = 0; i < Integer.BYTES; i++)
+            memory[(int) pointer + i] = (byte) (ABI_VERSION >>> (Byte.SIZE * i));
+        return CalciteV1.OK;
+    }
+
+    private static int maskedBit(long mask, int u32) {
+        return Integer.compareUnsigned(u32, Long.SIZE) < 0 ? (int) ((mask >>> u32) & 1L) : 0;
+    }
+
+    private int give(byte[] memory, long pointer, long capacity, byte[] data) {
+        return give(memory, pointer, capacity, data, 0, data.length);
+    }
+
+    private int give(byte[] memory, long pointer, long capacity, byte[] data, int offset, int length) {
+        if (!fits(memory, pointer, capacity)) return BAD_ARGUMENT;
+        if (length == 0) return 0;
+        if (length > capacity)
+            kept = offset == 0 && length == data.length ? data : Arrays.copyOfRange(data, offset, offset + length);
+        else System.arraycopy(data, offset, memory, (int) pointer, length);
+        return length;
+    }
+
+    private int scratchRead(byte[] memory, long raw, long offset, long requestedLength, long pointer, long capacity) {
+        var buffer = new CalciteV1.Handle(raw);
+        if (!buffer.isKind(SCRATCH_KIND)) return BAD_HANDLE;
+        if (!fits(memory, pointer, capacity)) return BAD_ARGUMENT;
+        byte[] bytes = raw == TARGETS ? targets : scratch == null ? null : scratch.get(raw);
+        if (bytes == null) return (buffer.generation() & 0x80_0000) != 0 ? STALE_HANDLE : BAD_HANDLE;
+        if (Long.compareUnsigned(offset, bytes.length) >= 0) return 0;
+        int length = (int) Math.min(bytes.length - offset, Integer.toUnsignedLong((int) requestedLength));
+        return give(memory, pointer, capacity, bytes, (int) offset, length);
+    }
+
+    private int scratchFree(long raw) {
+        if (!new CalciteV1.Handle(raw).isKind(SCRATCH_KIND)) return BAD_HANDLE;
+        if (raw == TARGETS) return CalciteV1.UNSUPPORTED;
+        // Free removes the lookup, not a retained result or the cumulative allocation charge.
+        return scratch != null && scratch.remove(raw) != null ? CalciteV1.OK : STALE_HANDLE;
+    }
+
+    private int chunkNbtRead(byte[] memory, long raw, long outputPtr) {
+        var chunk = new CalciteV1.Handle(raw);
+        if (!chunk.isKind(CalciteV1ChunkView.CHUNK_KIND)) return BAD_HANDLE;
+        if (!fits(memory, outputPtr, Long.BYTES)) return BAD_ARGUMENT;
+        if (chunkView == null) return CalciteV1.UNSUPPORTED;
+        var location = chunkView.location(chunk);
+        if (location == null) return STALE_HANDLE;
+        if (scratchLeft == 0) return BUDGET_EXCEEDED;
+        int allowed = chunkView.checkReadable(location);
+        if (allowed != CalciteV1.OK) return allowed;
+        byte[] bytes = chunkView.encodeLoaded(location.position());
+        if (bytes == null) return NOT_FOUND;
+        if (bytes.length > scratchLeft) return BUDGET_EXCEEDED;
+        scratchLeft -= bytes.length;
+        long handle = scratchSequence.next();
+        scratch.put(handle, bytes);
+        for (int i = 0; i < Long.BYTES; i++)
+            memory[(int)outputPtr + i] = (byte)(handle >>> (i * Byte.SIZE));
+        return CalciteV1.OK;
+    }
+
+    private int take(byte[] memory, long pointer, long capacity) {
+        if (!fits(memory, pointer, capacity)) return BAD_ARGUMENT;
+        if (kept == null) return NOT_FOUND;
+        byte[] data = kept;
+        kept = null;
+        // An insufficient retry keeps precisely the original result again.
+        return give(memory, pointer, capacity, data);
+    }
+
+    private int setOutput(byte[] memory, long pointer, long length) {
+        if (!fits(memory, pointer, length)) return BAD_ARGUMENT;
+        output = length == 0 ? new byte[0] : Arrays.copyOfRange(memory, (int) pointer, (int) (pointer + length));
+        return CalciteV1.OK;
+    }
+
+    private int log(byte[] memory, long level, long pointer, long length) {
+        if (level < 0 || level > 4 || !fits(memory, pointer, length)) return BAD_ARGUMENT;
+        var bytes = length == 0 ? ByteBuffer.allocate(0) : ByteBuffer.wrap(memory, (int) pointer, (int) length);
+        final String message;
+        try {
+            message = StandardCharsets.UTF_8.newDecoder().decode(bytes).toString();
+        } catch (CharacterCodingException e) {
+            return BAD_UTF8;
+        }
+        // Check after decoding so malformed UTF-8 has the upstream precedence.
+        if (length > LOG_BYTES - logBytes) return BUDGET_EXCEEDED;
+        int lines = 1;
+        boolean previousCarriageReturn = false;
+        for (int i = 0; i < message.length(); i++) {
+            char c = message.charAt(i);
+            if (c == '\r' || (c == '\n' && !previousCarriageReturn)) lines++;
+            previousCarriageReturn = c == '\r';
+        }
+        if (lines > LOG_LINES - logLines) return BUDGET_EXCEEDED;
+        logLines += lines;
+        logBytes += (int) length;
+        logs.add(new Log((int) level, message));
+        return CalciteV1.OK;
+    }
+
+    private static boolean fits(byte[] memory, long pointer, long length) {
+        // The unsigned range must fit a Java array without wrapping. Zero bytes exist at any pointer.
+        return length == 0 || (length > 0 && length <= memory.length && pointer >= 0
+                && pointer <= memory.length - length);
+    }
+
+    private static byte[] utf8(String text) {
+        return Objects.requireNonNull(text, "text").getBytes(StandardCharsets.UTF_8);
+    }
+
+    private void requireActive() {
+        if (Thread.currentThread() != owner || !active) throw new IllegalStateException("invocation is not live");
+    }
+
+    @Override
+    public void close() {
+        if (Thread.currentThread() != owner) throw new IllegalStateException("invocation is owned by another thread");
+        active = false;
+        kept = null;
+        output = new byte[0];
+        error = new byte[0];
+        logs.clear();
+        if (scratch != null) scratch.clear();
+        Arrays.fill(input, (byte) 0);
+        Arrays.fill(targets, (byte) 0);
+    }
+}

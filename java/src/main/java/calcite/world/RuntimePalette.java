@@ -1,0 +1,204 @@
+package calcite.world;
+
+import java.io.ByteArrayOutputStream;
+import java.io.DataOutputStream;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+
+/** Section palette with zero-bit uniform, indexed, and global registry-ID storage. */
+public final class RuntimePalette {
+    public enum Kind {
+        BLOCK_STATES(16, 4, 8), BIOMES(16, 1, 8), NOISE_BIOMES(4, 1, 3);
+        final int side, minBits, localMaxBits;
+        Kind(int side, int minBits, int localMaxBits) {
+            this.side = side;
+            this.minBits = minBits;
+            this.localMaxBits = localMaxBits;
+        }
+        public int entries() { return side * side * side; }
+    }
+    public record Count(int value, int count) {}
+    public record DiskData(int[] palette, long[] data) {
+        public DiskData { palette = palette.clone(); data = data == null ? null : data.clone(); }
+        @Override public int[] palette() { return palette.clone(); }
+        @Override public long[] data() { return data == null ? null : data.clone(); }
+    }
+
+    private final Kind kind;
+    private final int registry, entries;
+    private List<Integer> palette = new ArrayList<>();
+    private Map<Integer, Integer> reverse = new HashMap<>();
+    private BitStorage values;
+    private boolean global;
+
+    public RuntimePalette(Kind kind, int registry, int initialValue) {
+        this.kind = Objects.requireNonNull(kind, "kind");
+        if (registry < 1) throw new IllegalArgumentException("registry must not be empty");
+        this.registry = registry;
+        this.entries = kind.entries();
+        checkValue(initialValue);
+        add(initialValue);
+    }
+
+    public Kind kind() { return kind; }
+    public int registrySize() { return registry; }
+    public int entries() { return entries; }
+    public int bits() { return values == null ? 0 : values.bits(); }
+    public int get(int x, int y, int z) { return get(index(x, y, z)); }
+    public void set(int x, int y, int z, int value) { set(index(x, y, z), value); }
+    public int get(int index) {
+        Objects.checkIndex(index, entries);
+        int id = values == null ? 0 : values.get(index);
+        return global ? id : palette.get(id);
+    }
+    public void set(int index, int value) { getAndSet(index, value); }
+    public int getAndSet(int index, int value) {
+        int before = get(index);
+        checkValue(value);
+        if (global) {
+            values.set(index, value);
+            return before;
+        }
+        Integer id = reverse.get(value);
+        if (id == null) {
+            if (palette.size() == 1 << bits()) resize();
+            id = global ? value : add(value);
+        }
+        if (values != null) values.set(index, id);
+        return before;
+    }
+
+    public byte[] wire() { return wire(false); }
+
+    /** Calcite's D271 aligned chunk-packet block palette (ordinary section wire is unchanged). */
+    public byte[] wireAligned() { return wire(true); }
+
+    private byte[] wire(boolean alignBlockStates) {
+        try {
+            var bytes = new ByteArrayOutputStream();
+            var out = new DataOutputStream(bytes);
+            int width = bits();
+            boolean align = alignBlockStates && kind == Kind.BLOCK_STATES && !global && width > 4 && width < 8;
+            out.writeByte(align ? 8 : width);
+            if (!global) {
+                if (bits() != 0) writeVarInt(out, palette.size());
+                for (int value : palette) writeVarInt(out, value);
+            }
+            if (align) {
+                BitStorage widened = new BitStorage(8, entries);
+                for (int i = 0; i < entries; i++) widened.set(i, values.get(i));
+                for (long word : widened.words()) out.writeLong(word);
+            } else if (values != null) {
+                for (long word : values.words()) out.writeLong(word);
+            }
+            return bytes.toByteArray();
+        } catch (IOException impossible) {
+            throw new UncheckedIOException(impossible);
+        }
+    }
+
+    public DiskData pack() {
+        if (values == null) return new DiskData(new int[]{palette.getFirst()}, null);
+        Map<Integer, Integer> firstSeen = new LinkedHashMap<>();
+        int[] remapped = new int[entries];
+        for (int i = 0; i < entries; i++) {
+            int value = get(i);
+            remapped[i] = firstSeen.computeIfAbsent(value, unused -> firstSeen.size());
+        }
+        int[] keys = firstSeen.keySet().stream().mapToInt(Integer::intValue).toArray();
+        int bits = diskBits(kind, keys.length);
+        if (bits == 0) return new DiskData(keys, null);
+        BitStorage data = new BitStorage(bits, entries);
+        for (int i = 0; i < entries; i++) data.set(i, remapped[i]);
+        return new DiskData(keys, data.words());
+    }
+
+    public static RuntimePalette unpack(Kind kind, int registry, DiskData packed) {
+        int[] keys = packed.palette;
+        if (keys.length == 0) throw new IllegalArgumentException("the palette is empty");
+        var result = new RuntimePalette(kind, registry, keys[0]);
+        for (int key : keys) result.checkValue(key);
+        if (keys.length == 1) return result;
+        if (packed.data == null) throw new IllegalArgumentException("Missing values for non-zero storage");
+        int diskWidth = diskBits(kind, keys.length);
+        BitStorage raw;
+        try { raw = new BitStorage(diskWidth, result.entries, packed.data); }
+        catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException("Failed to read PalettedContainer: " + e.getMessage(), e);
+        }
+        result.global = diskWidth > kind.localMaxBits;
+        if (result.global) {
+            result.palette.clear();
+            result.reverse.clear();
+            result.values = new BitStorage(bitsFor(registry), result.entries);
+        } else {
+            result.values = raw;
+            for (int i = 1; i < keys.length; i++) result.add(keys[i]);
+        }
+        for (int i = 0; i < result.entries; i++) {
+            int id = raw.get(i);
+            if (id < 0 || id >= keys.length)
+                throw new IllegalArgumentException("value " + i + " is palette index " + id + ", past the palette's end");
+            if (result.global) result.values.set(i, keys[id]);
+        }
+        return result;
+    }
+
+    public List<Count> counts() {
+        if (values == null) return List.of(new Count(palette.getFirst(), entries));
+        List<Count> counts = new ArrayList<>();
+        if (global) {
+            Map<Integer, Integer> tally = new HashMap<>();
+            for (int i = 0; i < entries; i++) tally.merge(values.get(i), 1, Integer::sum);
+            tally.forEach((id, count) -> counts.add(new Count(id, count)));
+        } else {
+            int[] tally = new int[palette.size()];
+            for (int i = 0; i < entries; i++) tally[values.get(i)]++;
+            for (int i = 0; i < tally.length; i++) if (tally[i] > 0) counts.add(new Count(palette.get(i), tally[i]));
+        }
+        counts.sort(Comparator.comparingInt(Count::value).thenComparingInt(Count::count));
+        return List.copyOf(counts);
+    }
+
+    private int index(int x, int y, int z) {
+        Objects.checkIndex(x, kind.side); Objects.checkIndex(y, kind.side); Objects.checkIndex(z, kind.side);
+        return (y * kind.side + z) * kind.side + x;
+    }
+    private void checkValue(int value) {
+        if (value < 0 || value >= registry)
+            throw new IllegalArgumentException("registry value must be from 0 to " + (registry - 1));
+    }
+    private int add(int value) {
+        int id = palette.size();
+        palette.add(value);
+        reverse.putIfAbsent(value, id);
+        return id;
+    }
+    private void resize() {
+        int nextWidth = Math.max(kind.minBits, bits() + 1);
+        boolean intoGlobal = nextWidth > kind.localMaxBits;
+        var fresh = new RuntimePalette(kind, registry, get(0));
+        fresh.global = intoGlobal;
+        fresh.values = new BitStorage(intoGlobal ? bitsFor(registry) : nextWidth, entries);
+        if (intoGlobal) { fresh.palette.clear(); fresh.reverse.clear(); }
+        for (int i = 0; i < entries; i++) {
+            int value = get(i);
+            Integer existing = fresh.reverse.get(value);
+            fresh.values.set(i, intoGlobal ? value : existing != null ? existing : fresh.add(value));
+        }
+        global = fresh.global; values = fresh.values; palette = fresh.palette; reverse = fresh.reverse;
+    }
+    private static int bitsFor(int distinct) { return Integer.SIZE - Integer.numberOfLeadingZeros(distinct - 1); }
+    private static int diskBits(Kind kind, int distinct) { return distinct <= 1 ? 0 : Math.max(kind.minBits, bitsFor(distinct)); }
+    private static void writeVarInt(DataOutputStream out, int value) throws IOException {
+        while ((value & ~127) != 0) { out.writeByte((value & 127) | 128); value >>>= 7; }
+        out.writeByte(value);
+    }
+}

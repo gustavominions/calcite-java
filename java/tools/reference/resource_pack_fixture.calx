@@ -1,0 +1,30 @@
+module resource_pack_fixture
+
+import protocol.common.{ServerboundResourcePack,ResourcePackAction,ClientboundResourcePackPush,ClientboundDisconnect}
+import protocol.state.{State}
+import protocol.wire.{Wire, Packet, Writer, write_packet}
+import chat.component.{Component}
+import java.uuid.{Uuid}
+
+fn emit<T: Wire + Packet>(p: T) {
+    var w=Writer.new()
+    write_packet(p,State.Configuration,mut w)
+    if let problem = w.problem() { panic(problem) }
+    let digits: [rune; 16] = ['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f']
+    var line=String()
+    for b in w.into_bytes() {
+        line.push(digits[usize(b / 16)])
+        line.push(digits[usize(b & 15)])
+    }
+    println(line)
+}
+
+pub fn main() {
+    let id = Uuid.parse("00000000-0000-0000-0000-000000000042") else panic("fixture UUID")
+    emit(ClientboundResourcePackPush { pack: id, url: "https://example.invalid/pack.zip", hash: "", required: false, prompt: none })
+    emit(ClientboundResourcePackPush { pack: id, url: "https://example.invalid/pack.zip", hash: "0123456789abcdef0123456789abcdef01234567", required: true, prompt: some(Component.literal("Fixture pack")) })
+    for action in [ResourcePackAction.SuccessfullyLoaded,ResourcePackAction.Declined,ResourcePackAction.FailedDownload,ResourcePackAction.Accepted,ResourcePackAction.Downloaded,ResourcePackAction.InvalidUrl,ResourcePackAction.FailedReload,ResourcePackAction.Discarded] {
+        emit(ServerboundResourcePack { pack: id, action: action })
+    }
+    emit(ClientboundDisconnect { reason: Component.translatable("multiplayer.requiredTexturePrompt.disconnect",[]) })
+}

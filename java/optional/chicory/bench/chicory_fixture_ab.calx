@@ -1,0 +1,56 @@
+module chicory_fixture_ab
+
+import plugin.abi_v1.{HostV1, SCOPE_GLOBAL}
+import plugin.host.{HostBox}
+import plugin.wasm.{WasmConfig, WasmLimits, WasmRuntime}
+import plugin.wasm_bridge.{EndpointCall}
+import server.i18n.{Locale}
+import std.fs.{read}
+import std.time.{Instant}
+
+pub fn main() {
+    let rt = match unsafe { WasmRuntime.open(WasmConfig { library: some(String("./libwasmtime.so")) }) } {
+        ok(r) => r,
+        err(e) => panic(e.message(Locale.En)),
+    }
+    var plugin = match rt.load(String("bench"), read(String("echo.wasm"))!, 0, WasmLimits {}) {
+        ok(p) => p,
+        err(e) => panic(e.message(Locale.En)),
+    }
+    var host = HostBox.new(String("bench"), 0, 1)
+    var slot: (dyn HostV1)? = some(host.wasm_host())
+    let load = host.begin_load()
+    let load_status = match plugin.on_load(mut slot, load) { ok(s) => s, err(f) => panic(f.alert(Locale.En)) }
+    if load_status != 0 or host.output() != [1u8,0u8,1u8,0u8] { panic("ABI load mismatch") }
+    host.end()
+    let input = "déterministe".to_bytes()
+    let pre_ctx = host.begin(SCOPE_GLOBAL, false, input)
+    let pre_status = match plugin.on_call(mut slot, EndpointCall {ctx: pre_ctx, kind: 0, target: 0, input_len: u32.wrap(u64(input.len()))}) {
+        ok(s) => s, err(f) => panic(f.alert(Locale.En)),
+    }
+    let pre_logs = host.take_logs()
+    if pre_status != 0 or host.output() != input or pre_logs.len() != 1 or pre_logs[0].text != "déterministe" or pre_logs[0].level != 2 { panic("echo preflight") }
+    host.end()
+    for n in [10000,100000,100000,100000,100000,100000] {
+        var sum: i64 = 0
+        let began = unsafe { Instant.now() }
+        for i in 0..n {
+            let ctx = host.begin(SCOPE_GLOBAL, false, input)
+            let r = match plugin.on_call(mut slot, EndpointCall {ctx: ctx, kind: 0, target: u64.wrap(i64(i)), input_len: u32.wrap(u64(input.len()))}) {
+                ok(s) => s,
+                err(f) => panic(f.alert(Locale.En)),
+            }
+            let output = host.output()
+            let logs = host.take_logs()
+            sum += i64(output[0]) + i64.wrap(u64(output.len())) + i64.wrap(u64(logs.len())) + i64(r)
+            host.end()
+        }
+        let elapsed = unsafe { Instant.now() }.nanos_since(began)
+        if sum != i64(n) * 114 { panic("checksum mismatch: {sum}") }
+        println("iterations={n} elapsed_ns={elapsed} checksum={sum}")
+    }
+    let unload_ctx = host.begin(SCOPE_GLOBAL, false, [])
+    let unload_status = match plugin.on_unload(mut slot, unload_ctx) { ok(s) => s, err(f) => panic(f.alert(Locale.En)) }
+    if unload_status != 0 or host.output() != "bench".to_bytes() { panic("unload mismatch") }
+    host.end()
+}

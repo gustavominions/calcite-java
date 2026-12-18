@@ -1,0 +1,617 @@
+package calcite.plugin;
+
+import java.io.IOException;
+import java.net.URL;
+import java.net.URLClassLoader;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.PriorityQueue;
+import java.util.ServiceConfigurationError;
+import java.util.ServiceLoader;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.UUID;
+import java.util.function.Consumer;
+import java.util.jar.JarFile;
+import java.util.jar.Manifest;
+
+/**
+ * Trusted Java extensions, not a sandbox or a loader for upstream native/Wasm binaries.
+ * Events and tick work are serialized at this boundary; the server must call this host
+ * at the appropriate phase. Callback outcomes and mutations commit only on success.
+ */
+public final class PluginHost implements AutoCloseable {
+    public static final int SPI_VERSION = 1;
+    public static final int MAX_TASKS_PER_PLUGIN = 65_536;
+    private static final int MAX_MANIFEST = 32_768;
+    private static final int MAX_SUBSCRIPTIONS = 4096;
+    private static final int MAX_RECORDS_PER_CALLBACK = 1024;
+    private static final int MAX_CHANGES_PER_CALLBACK = 8 * 1024 * 1024;
+    private static final int MAX_LOGS_PER_CALLBACK = 128;
+
+    private final Path dataRoot;
+    private final Set<String> trusted;
+    private final Consumer<String> log;
+    private final long callbackBudget;
+    private final long faultWindow;
+    private final int faultLimit;
+    private final Map<String, Loaded> plugins = new LinkedHashMap<>();
+    private final Map<String, List<Subscription>> listeners = new HashMap<>();
+    private final Map<Long, Task> tasks = new HashMap<>();
+    private final PriorityQueue<Task> queue = new PriorityQueue<>(
+            Comparator.comparingLong((Task t) -> t.due).thenComparingInt(t -> t.owner.order)
+                    .thenComparingLong(t -> t.id));
+    private long tick;
+    private long lastTick = -1;
+    private long nextTask = 1;
+    private int nextPlugin = 0;
+    private boolean closed;
+    private boolean callingPlugin;
+
+    public PluginHost(Path dataRoot, Set<String> trustedIds) throws IOException {
+        this(dataRoot, trustedIds, System.err::println, Duration.ofMillis(10), 5, Duration.ofSeconds(60));
+    }
+
+    public PluginHost(Path dataRoot, Set<String> trustedIds, Consumer<String> log,
+                      Duration callbackBudget, int faultLimit, Duration faultWindow) throws IOException {
+        this.dataRoot = Objects.requireNonNull(dataRoot).toAbsolutePath().normalize();
+        this.trusted = Set.copyOf(trustedIds);
+        for (String id : trusted) checkPluginId(id);
+        this.log = Objects.requireNonNull(log);
+        this.callbackBudget = positive(callbackBudget);
+        this.faultWindow = positive(faultWindow);
+        if (faultLimit < 1) throw new IllegalArgumentException("fault limit must be positive");
+        this.faultLimit = faultLimit;
+        Files.createDirectories(this.dataRoot);
+        if (Files.isSymbolicLink(this.dataRoot)) throw new IOException("Plugin data root is a symbolic link");
+    }
+
+    public record PluginInfo(String id, String version, Set<String> capabilities, boolean enabled) {}
+
+    /** Enumerates metadata without loading or executing any Java class. */
+    public synchronized PluginInfo inspect(Path jar) throws IOException {
+        requireOpen();
+        return readDescriptor(jar).info(false);
+    }
+
+    public synchronized List<PluginInfo> plugins() {
+        return plugins.values().stream().map(p -> p.descriptor.info(p.enabled)).toList();
+    }
+
+    /**
+     * Requires explicit operator trust by manifest ID before mapping classes or instantiating
+     * the provider. An allowlist is meaningful only for an operator-controlled plugins directory.
+     */
+    public synchronized PluginInfo loadTrusted(Path jar) throws IOException {
+        requireOpen();
+        Descriptor descriptor = readDescriptor(jar);
+        return load(descriptor);
+    }
+
+    /** Deterministic hard dependency ordering; returns successfully loaded and rejected IDs. */
+    public synchronized LoadReport loadTrusted(List<Path> jars) {
+        requireOpen();
+        var waiting = new TreeMap<String, Descriptor>();
+        var rejected = new TreeMap<String, String>();
+        var successes = new ArrayList<PluginInfo>();
+        var duplicates = new java.util.HashSet<String>();
+        for (Path jar : jars) {
+            try {
+                Descriptor d = readDescriptor(jar);
+                if (waiting.putIfAbsent(d.id, d) != null) duplicates.add(d.id);
+            } catch (IOException e) {
+                rejected.put(jar.toString(), e.getMessage());
+            }
+        }
+        for (String duplicate : duplicates) {
+            waiting.remove(duplicate);
+            rejected.put(duplicate, "duplicate plugin ID");
+        }
+        while (true) {
+            Descriptor next = waiting.values().stream()
+                    .filter(d -> d.requires.stream().allMatch(this::isEnabled)).findFirst().orElse(null);
+            if (next == null) break;
+            waiting.remove(next.id);
+            try { successes.add(load(next)); }
+            catch (IOException e) { rejected.put(next.id, e.getMessage()); }
+        }
+        for (Descriptor d : waiting.values()) rejected.put(d.id, "missing, failed or cyclic hard dependency");
+        return new LoadReport(List.copyOf(successes), Collections.unmodifiableMap(rejected));
+    }
+
+    public record LoadReport(List<PluginInfo> loaded, Map<String, String> rejected) {}
+
+    private PluginInfo load(Descriptor d) throws IOException {
+        if (!trusted.contains(d.id)) throw new IOException("Plugin ID is not trusted: " + d.id);
+        if (plugins.containsKey(d.id)) throw new IOException("Duplicate plugin ID: " + d.id);
+        if (!d.requires.stream().allMatch(this::isEnabled))
+            throw new IOException("Missing or disabled hard dependency for " + d.id);
+        Path dir = dataRoot.resolve(d.id);
+        PluginDataStore data = Files.exists(dir, LinkOption.NOFOLLOW_LINKS)
+                ? new PluginDataStore(dir, true) : new PluginDataStore(dir);
+        var loader = new URLClassLoader(new URL[]{d.jar.toUri().toURL()}, new ApiParent());
+        var plugin = new Loaded(d, loader, data, nextPlugin++);
+        boolean accepted = false;
+        try {
+            var providers = ServiceLoader.load(CalcitePlugin.class, loader).stream().toList();
+            if (providers.size() != 1 || providers.getFirst().type().getClassLoader() != loader)
+                throw new IOException("Expected one JAR-local CalcitePlugin provider for " + d.id);
+            plugin.entry = providers.getFirst().get();
+            // Capabilities/import metadata were checked before executing this Java provider.
+            Call load = invoke(plugin, PluginContext.Phase.LOAD, PluginEvent.Scope.GLOBAL, null,
+                    null, plugin.entry::onLoad);
+            if (load.error != null) throw new IOException("Plugin load failed: " + d.id, load.error);
+            plugins.put(d.id, plugin);
+            accepted = true;
+            return d.info(true);
+        } catch (ServiceConfigurationError | LinkageError e) {
+            throw new IOException("Could not load Java SPI provider for " + d.id, e);
+        } finally {
+            if (!accepted) loader.close();
+        }
+    }
+
+    public synchronized long tick() { return tick; }
+
+    /** Advances once. A skipped tick does not replay a backlog of recurring callbacks. */
+    public synchronized void advanceTick(long tickNumber) {
+        requireOpen();
+        if (tickNumber < 0 || tickNumber <= lastTick)
+            throw new IllegalArgumentException("tick must increase monotonically");
+        tick = lastTick = tickNumber;
+        while (!queue.isEmpty() && queue.peek().due <= tickNumber) {
+            Task t = queue.remove();
+            if (tasks.get(t.id) != t || !t.owner.enabled) continue;
+            invoke(t.owner, PluginContext.Phase.TASK, PluginEvent.Scope.GLOBAL,
+                    null, null, t.action);
+            if (tasks.get(t.id) != t) continue; // cancelled by a successful callback or fault limit
+            if (t.period > 0 && tickNumber <= Long.MAX_VALUE - t.period) {
+                t.due = tickNumber + t.period;
+                queue.add(t);
+            } else {
+                dropTask(t);
+            }
+        }
+    }
+
+    public synchronized PluginEvent dispatch(PluginEvent value) {
+        requireOpen();
+        PluginEvent event = Objects.requireNonNull(value);
+        var registrations = listeners.get(value.name());
+        if (registrations == null) return event;
+        // A callback may disable the handler collection via fault accounting.
+        for (Subscription sub : List.copyOf(registrations)) {
+            if (!sub.owner.enabled) continue;
+            Call call = invoke(sub.owner, PluginContext.Phase.EVENT, event.scope(), event,
+                    sub.priority, sub.action);
+            if (call.error == null) event = call.event;
+        }
+        return event;
+    }
+
+    public synchronized void forgetPlayerSession(UUID player) {
+        requireOpen();
+        for (Loaded p : plugins.values()) p.data.forgetSession(PluginDataKey.Owner.PLAYER, player.toString());
+    }
+
+    public synchronized void forgetWorldSession(String world) {
+        requireOpen();
+        Objects.requireNonNull(world);
+        for (Loaded p : plugins.values()) p.data.forgetSession(PluginDataKey.Owner.WORLD, world);
+    }
+
+    public synchronized void flush() throws IOException {
+        requireOpen();
+        IOException first = null;
+        for (Loaded p : plugins.values()) {
+            try { p.data.flush(); }
+            catch (IOException e) { first = add(first, e); }
+        }
+        if (first != null) throw first;
+    }
+
+    @Override
+    public synchronized void close() throws IOException {
+        if (closed) return;
+        requireOpen();
+        IOException first = null;
+        var ordered = new ArrayList<>(plugins.values());
+        Collections.reverse(ordered);
+        for (Loaded p : ordered) {
+            if (p.enabled && p.entry != null)
+                invoke(p, PluginContext.Phase.UNLOAD, PluginEvent.Scope.GLOBAL,
+                        null, null, p.entry::onUnload);
+            try { p.data.flush(); }
+            catch (IOException e) { first = add(first, e); }
+            try { p.loader.close(); }
+            catch (IOException e) { first = add(first, e); }
+        }
+        plugins.clear();
+        listeners.clear();
+        tasks.clear();
+        queue.clear();
+        closed = true;
+        if (first != null) throw first;
+    }
+
+    private Call invoke(Loaded p, PluginContext.Phase phase, PluginEvent.Scope scope,
+                        PluginEvent event, PluginContext.Priority priority, PluginContext.Handler callback) {
+        long start = System.nanoTime();
+        var ctx = new Context(p, phase, scope, event, priority);
+        callingPlugin = true;
+        try {
+            callback.invoke(ctx);
+            long limit = phase == PluginContext.Phase.LOAD ? Math.max(callbackBudget, 5_000_000_000L)
+                    : callbackBudget;
+            if (System.nanoTime() - start > limit)
+                throw new IllegalStateException("advisory callback budget exceeded upon return");
+            PluginEvent result = ctx.eventValue();
+            ctx.commit();
+            return new Call(result, null);
+        } catch (Exception | LinkageError | AssertionError | ServiceConfigurationError e) {
+            emit("plugin " + p.descriptor.id + " " + phase + " failed: " + e);
+            if (phase == PluginContext.Phase.EVENT || phase == PluginContext.Phase.TASK) recordFault(p);
+            return new Call(event, e);
+        } finally {
+            ctx.active = false;
+            callingPlugin = false;
+        }
+    }
+
+    private void recordFault(Loaded p) {
+        long now = System.nanoTime();
+        while (!p.faults.isEmpty() && now - p.faults.peekFirst() > faultWindow) p.faults.removeFirst();
+        p.faults.addLast(now);
+        if (p.faults.size() >= faultLimit) disable(p, p.faults.size() + " recent faults");
+    }
+
+    private void disable(Loaded p, String reason) {
+        p.enabled = false;
+        for (List<Subscription> subs : listeners.values()) subs.removeIf(s -> s.owner == p);
+        for (Task task : List.copyOf(tasks.values())) if (task.owner == p) dropTask(task);
+        emit("plugin " + p.descriptor.id + " disabled: " + reason);
+        for (Loaded dependent : plugins.values())
+            if (dependent.enabled && dependent.descriptor.requires.contains(p.descriptor.id))
+                disable(dependent, "dependency " + p.descriptor.id + " disabled");
+    }
+
+    private void dropTask(Task task) {
+        if (tasks.remove(task.id, task)) {
+            queue.remove(task);
+            task.owner.taskCount--;
+        }
+    }
+
+    private boolean isEnabled(String id) {
+        var p = plugins.get(id);
+        return p != null && p.enabled;
+    }
+
+    private void emit(String message) {
+        try { log.accept(message); }
+        catch (RuntimeException ignored) { /* Logging failures cannot change plugin outcomes. */ }
+    }
+
+    private void requireOpen() {
+        if (closed) throw new IllegalStateException("plugin host closed");
+        if (callingPlugin) throw new IllegalStateException("cannot re-enter the plugin host from a callback");
+    }
+
+    private static long positive(Duration duration) {
+        long value = duration.toNanos();
+        if (value <= 0) throw new IllegalArgumentException("duration must be positive");
+        return value;
+    }
+
+    private static IOException add(IOException first, IOException later) {
+        if (first == null) return later;
+        first.addSuppressed(later);
+        return first;
+    }
+
+    private record Call(PluginEvent event, Throwable error) {}
+
+    private record Subscription(Loaded owner, String event, PluginContext.Priority priority,
+                                PluginContext.Handler action) {}
+
+    private static final class Task {
+        final Loaded owner;
+        final long id, period;
+        final PluginContext.Handler action;
+        long due;
+        Task(Loaded owner, long id, long due, long period, PluginContext.Handler action) {
+            this.owner = owner; this.id = id; this.due = due; this.period = period; this.action = action;
+        }
+    }
+
+    private static final class Loaded {
+        final Descriptor descriptor;
+        final URLClassLoader loader;
+        final PluginDataStore data;
+        final int order;
+        final ArrayDeque<Long> faults = new ArrayDeque<>();
+        CalcitePlugin entry;
+        boolean enabled = true;
+        int taskCount;
+        Loaded(Descriptor d, URLClassLoader l, PluginDataStore data, int order) {
+            descriptor = d; loader = l; this.data = data; this.order = order;
+        }
+    }
+
+    private final class Context implements PluginContext {
+        private final Loaded owner;
+        private final Phase phase;
+        private final PluginEvent.Scope scope;
+        private final Thread thread = Thread.currentThread();
+        private final PluginEvent event;
+        private final Priority priority;
+        private final Map<String, byte[]> eventFields;
+        private final Map<PluginDataKey, Optional<byte[]>> writes = new LinkedHashMap<>();
+        private final List<Subscription> addedListeners = new ArrayList<>();
+        private final Map<Long, Task> addedTasks = new LinkedHashMap<>();
+        private final Set<Long> removedTasks = new LinkedHashSet<>();
+        private boolean cancelled;
+        private boolean active = true;
+        private int logs;
+        private int writeBytes;
+
+        Context(Loaded owner, Phase phase, PluginEvent.Scope scope, PluginEvent event, Priority priority) {
+            this.owner = owner;
+            this.phase = phase;
+            this.scope = scope;
+            this.event = event;
+            this.priority = priority;
+            eventFields = event == null ? null : new TreeMap<>(event.fields());
+            cancelled = event != null && event.cancelled();
+        }
+
+        @Override public String pluginId() { check(); return owner.descriptor.id; }
+        @Override public Phase phase() { check(); return phase; }
+        @Override public PluginEvent.Scope scope() { check(); return scope; }
+        @Override public long tick() { check(); return tick; }
+
+        @Override
+        public void log(String message) {
+            check();
+            Objects.requireNonNull(message);
+            if (message.length() > 4096 || ++logs > MAX_LOGS_PER_CALLBACK)
+                throw new IllegalArgumentException("plugin callback log quota exceeded");
+            emit("plugin " + owner.descriptor.id + ": " + message);
+        }
+
+        @Override
+        public void subscribe(String eventName, Priority priority, Handler handler) {
+            check();
+            if (phase != Phase.LOAD) throw new IllegalStateException("event registration is load-only");
+            require("events");
+            PluginEvent.checkName(eventName);
+            Objects.requireNonNull(priority);
+            Objects.requireNonNull(handler);
+            if (addedListeners.size() >= MAX_SUBSCRIPTIONS) throw new IllegalStateException("subscription quota");
+            if (addedListeners.stream().anyMatch(s -> s.event.equals(eventName) && s.priority == priority))
+                throw new IllegalArgumentException("duplicate subscription at priority");
+            addedListeners.add(new Subscription(owner, eventName, priority, handler));
+        }
+
+        @Override
+        public long schedule(long delay, long period, Handler handler) {
+            check();
+            if (phase == Phase.UNLOAD || (scope != PluginEvent.Scope.GLOBAL && scope != PluginEvent.Scope.REGION))
+                throw new IllegalStateException("global tasks aren't available in this scope");
+            Objects.requireNonNull(handler);
+            if (delay < 0 || period < 0) throw new IllegalArgumentException("negative delay or period");
+            if (owner.taskCount - removedTasks.size() + addedTasks.size() >= MAX_TASKS_PER_PLUGIN)
+                throw new IllegalStateException("plugin task quota exceeded");
+            long due = Math.addExact(tick, Math.max(1, delay));
+            long id = nextTask;
+            nextTask = Math.incrementExact(nextTask);
+            addedTasks.put(id, new Task(owner, id, due, period, handler));
+            return id;
+        }
+
+        @Override
+        public boolean cancelTask(long id) {
+            check();
+            if (phase == Phase.UNLOAD || (scope != PluginEvent.Scope.GLOBAL && scope != PluginEvent.Scope.REGION))
+                throw new IllegalStateException("task cancellation isn't available in this scope");
+            if (addedTasks.remove(id) != null) return true;
+            Task task = tasks.get(id);
+            return task != null && task.owner == owner && removedTasks.add(id);
+        }
+
+        @Override
+        public PluginEvent currentEvent() {
+            check();
+            if (event == null) throw new IllegalStateException("not an event invocation");
+            return eventValue();
+        }
+
+        @Override
+        public void setCancelled(boolean value) {
+            checkEventMutation();
+            if (!event.cancellable()) throw new IllegalStateException("event is not cancellable");
+            cancelled = value;
+        }
+
+        @Override
+        public void replaceField(String name, byte[] bytes) {
+            checkEventMutation();
+            if (!event.mutableFields().contains(name)) throw new IllegalArgumentException("read-only field: " + name);
+            Objects.requireNonNull(bytes);
+            if (bytes.length > PluginEvent.MAX_EVENT_BYTES) throw new IllegalArgumentException("field exceeds limit");
+            long total = bytes.length;
+            for (var entry : eventFields.entrySet()) if (!entry.getKey().equals(name)) total += entry.getValue().length;
+            if (total > PluginEvent.MAX_EVENT_BYTES) throw new IllegalArgumentException("event exceeds 1 MiB");
+            eventFields.put(name, bytes.clone());
+        }
+
+        @Override
+        public Optional<byte[]> read(PluginDataKey key) {
+            checkData();
+            Objects.requireNonNull(key);
+            if (!writes.containsKey(key)) return owner.data.get(key);
+            return writes.get(key).map(bytes -> bytes.clone());
+        }
+
+        @Override
+        public void write(PluginDataKey key, byte[] bytes) {
+            checkData();
+            Objects.requireNonNull(key);
+            Objects.requireNonNull(bytes);
+            if (bytes.length > PluginDataStore.MAX_RECORD_BYTES)
+                throw new IllegalArgumentException("plugin record exceeds 1 MiB");
+            stage(key, Optional.of(bytes.clone()));
+        }
+
+        @Override
+        public void remove(PluginDataKey key) {
+            checkData();
+            stage(Objects.requireNonNull(key), Optional.empty());
+        }
+
+        private void stage(PluginDataKey key, Optional<byte[]> value) {
+            var old = writes.get(key);
+            int newBytes = writeBytes + value.map(v -> v.length).orElse(0)
+                    - (old == null ? 0 : old.map(v -> v.length).orElse(0));
+            if (newBytes > MAX_CHANGES_PER_CALLBACK || (old == null && writes.size() >= MAX_RECORDS_PER_CALLBACK))
+                throw new IllegalStateException("plugin staged data quota exceeded");
+            writes.put(key, value);
+            writeBytes = newBytes;
+        }
+
+        private void checkData() {
+            check();
+            require("persistence");
+            if (scope != PluginEvent.Scope.GLOBAL && scope != PluginEvent.Scope.REGION)
+                throw new IllegalStateException("plugin data isn't available in this scope");
+        }
+
+        private void checkEventMutation() {
+            check();
+            require("events");
+            if (event == null || priority == Priority.OBSERVE)
+                throw new IllegalStateException("event cannot be changed in this phase");
+        }
+
+        private void require(String capability) {
+            if (!owner.descriptor.capabilities.contains(capability))
+                throw new IllegalStateException("missing Java SPI capability: " + capability);
+        }
+
+        private void check() {
+            if (Thread.currentThread() != thread || !active)
+                throw new IllegalStateException("stale or cross-thread plugin context");
+        }
+
+        private PluginEvent eventValue() {
+            return event == null ? null : new PluginEvent(event.name(), scope, event.cancellable(), cancelled,
+                    eventFields, event.mutableFields());
+        }
+
+        private void commit() {
+            owner.data.apply(writes);
+            for (long id : removedTasks) {
+                var task = tasks.get(id);
+                if (task != null) dropTask(task);
+            }
+            for (Task task : addedTasks.values()) {
+                tasks.put(task.id, task);
+                queue.add(task);
+                owner.taskCount++;
+            }
+            for (Subscription sub : addedListeners) {
+                var subs = listeners.computeIfAbsent(sub.event, key -> new ArrayList<>());
+                subs.add(sub);
+                subs.sort(Comparator.comparing(Subscription::priority).thenComparingInt(s -> s.owner.order));
+            }
+        }
+    }
+
+    private record Descriptor(Path jar, String id, String version, Set<String> capabilities,
+                              Set<String> requires) {
+        PluginInfo info(boolean enabled) { return new PluginInfo(id, version, capabilities, enabled); }
+    }
+
+    private static void checkPluginId(String id) {
+        if (id == null || !id.matches("[a-z][a-z0-9_-]{0,63}") || id.equals("minecraft") || id.equals("calcite"))
+            throw new IllegalArgumentException("invalid or reserved plugin ID: " + id);
+    }
+
+    private static Descriptor readDescriptor(Path jar) throws IOException {
+        var path = Objects.requireNonNull(jar).toAbsolutePath().normalize();
+        Path name = path.getFileName();
+        if (name == null || !name.toString().endsWith(".jar") || !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS))
+            throw new IOException("Expected a regular .jar file; native, .calcite, and Wasm are not supported by Java SPI");
+        try (var archive = new JarFile(path.toFile(), false)) {
+            if (archive.getJarEntry("META-INF/INDEX.LIST") != null)
+                throw new IOException("Plugin JAR package index is disallowed");
+            var entry = archive.getJarEntry(JarFile.MANIFEST_NAME);
+            if (entry == null || entry.getSize() < 0 || entry.getSize() > MAX_MANIFEST)
+                throw new IOException("Missing or oversized Java SPI JAR manifest");
+            byte[] bytes;
+            try (var input = archive.getInputStream(entry)) {
+                bytes = input.readNBytes(MAX_MANIFEST + 1);
+            }
+            if (bytes.length > MAX_MANIFEST) throw new IOException("Oversized Java SPI manifest");
+            var manifest = new Manifest(new java.io.ByteArrayInputStream(bytes)).getMainAttributes();
+            if (!String.valueOf(SPI_VERSION).equals(manifest.getValue("Calcite-Java-SPI")))
+                throw new IOException("Unsupported or missing Calcite-Java-SPI");
+            // Reject standard Class-Path so a plugin load cannot pull in extra JARs implicitly.
+            if (manifest.getValue("Class-Path") != null) throw new IOException("Plugin JAR Class-Path is disallowed");
+            String id = manifest.getValue("Calcite-Plugin-Id");
+            checkPluginId(id);
+            String version = manifest.getValue("Calcite-Plugin-Version");
+            if (version == null || !version.matches("(0|[1-9][0-9]*)(\\.(0|[1-9][0-9]*)){2}([-+][0-9A-Za-z.+-]+)?")
+                    || version.length() > 64) throw new IOException("Invalid Calcite-Plugin-Version");
+            Set<String> capabilities = csv(manifest.getValue("Calcite-Capabilities"));
+            if (!Set.of("events", "persistence").containsAll(capabilities))
+                throw new IOException("Unavailable Java SPI capabilities");
+            Set<String> requires = csv(manifest.getValue("Calcite-Requires"));
+            for (String dependency : requires) checkPluginId(dependency);
+            if (requires.contains(id)) throw new IOException("Plugin requires itself");
+            return new Descriptor(path, id, version, capabilities, requires);
+        } catch (IllegalArgumentException e) {
+            throw new IOException("Invalid plugin manifest for " + path.getFileName(), e);
+        }
+    }
+
+    private static Set<String> csv(String value) {
+        if (value == null || value.isBlank()) return Set.of();
+        var out = new LinkedHashSet<String>();
+        for (String field : value.split(",", -1)) {
+            String token = field.trim();
+            if (token.isEmpty() || !out.add(token) || out.size() > 128)
+                throw new IllegalArgumentException("invalid manifest token list");
+        }
+        return Collections.unmodifiableSet(out);
+    }
+
+    private static final class ApiParent extends ClassLoader {
+        private static final Class<?>[] API = {CalcitePlugin.class, PluginContext.class, PluginEvent.class,
+                PluginDataKey.class};
+
+        ApiParent() { super(ClassLoader.getPlatformClassLoader()); }
+
+        @Override
+        protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
+            for (Class<?> type : API) {
+                if (name.equals(type.getName()) || name.startsWith(type.getName() + "$"))
+                    return Class.forName(name, false, type.getClassLoader());
+            }
+            return super.loadClass(name, resolve);
+        }
+    }
+}

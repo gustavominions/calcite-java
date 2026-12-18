@@ -1,0 +1,140 @@
+package calcite.wire;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+import java.util.UUID;
+
+/** Login packet fields from the frozen 26.4.1 registry. These codecs do not authenticate anyone. */
+public final class LoginPackets {
+    public static final int ENCRYPTION = 1;
+    public static final int COMPRESSION = 2;
+    private LoginPackets() {}
+    public record Hello(String name, UUID id) {}
+    public record Property(String name, String value, String signature) {}
+    public record Profile(UUID id, String name, List<Property> properties) {
+        public Profile {
+            Objects.requireNonNull(id);
+            Objects.requireNonNull(name);
+            properties = List.copyOf(properties);
+            if (properties.size() > 16) throw new IllegalArgumentException("at most 16 profile properties");
+        }
+    }
+    public record Finished(Profile profile, UUID sessionId, int options) {}
+    public record ServerKey(long salt, String serverId, byte[] publicKey, boolean shouldAuthenticate) {
+        public ServerKey { publicKey = publicKey.clone(); }
+        @Override public byte[] publicKey() { return publicKey.clone(); }
+    }
+    public record ClientKey(byte[] publicKey, byte[] signature) {
+        public ClientKey {
+            publicKey = publicKey.clone();
+            signature = signature.clone();
+            if (signature.length != 32) throw new IllegalArgumentException("integrity signature must be 32 bytes");
+        }
+        @Override public byte[] publicKey() { return publicKey.clone(); }
+        @Override public byte[] signature() { return signature.clone(); }
+    }
+
+    private static PacketReader expect(byte[] payload, int id) throws ProtocolException {
+        var r = new PacketReader(payload);
+        if (r.varInt() != id) throw new ProtocolException("Expected login packet " + id);
+        return r;
+    }
+
+    public static Hello readHello(byte[] packet) throws ProtocolException {
+        return readHello(new PacketReader(packet));
+    }
+
+    public static Hello readHello(PacketReader r) throws ProtocolException {
+        if (r.varInt() != 0) throw new ProtocolException("Expected login packet 0");
+        var h = new Hello(r.string(16), r.uuid());
+        r.finish();
+        return h;
+    }
+
+    public static byte[] writeHello(Hello h) {
+        return new PacketWriter().varInt(0).string(h.name(), 16).uuid(h.id()).toByteArray();
+    }
+
+    public static byte[] writeDisconnect(String reason) {
+        return new PacketWriter().varInt(0).string("{\"text\":" + MinecraftProtocol.jsonQuoted(reason) + "}", 262144)
+                .toByteArray();
+    }
+
+    public static ServerKey readServerKey(byte[] packet) throws ProtocolException {
+        var r = expect(packet, 1);
+        var value = new ServerKey(r.i64(), r.string(20), r.byteArray(384), r.bool());
+        r.finish();
+        return value;
+    }
+
+    public static byte[] writeServerKey(ServerKey key) {
+        return new PacketWriter().varInt(1).i64(key.salt()).string(key.serverId(), 20)
+                .byteArray(key.publicKey(), 384).bool(key.shouldAuthenticate()).toByteArray();
+    }
+
+    public static ClientKey readClientKey(byte[] packet) throws ProtocolException {
+        var r = expect(packet, 1);
+        var value = new ClientKey(r.byteArray(384), r.bytes(32));
+        r.finish();
+        return value;
+    }
+
+    public static byte[] writeClientKey(ClientKey key) {
+        return new PacketWriter().varInt(1).byteArray(key.publicKey(), 384).raw(key.signature()).toByteArray();
+    }
+
+    public static byte[] writeFinished(Finished data) {
+        Profile p = data.profile();
+        var w = new PacketWriter().varInt(2).uuid(p.id()).string(p.name(), 16).varInt(p.properties().size());
+        for (Property property : p.properties()) {
+            w.string(property.name(), 64).string(property.value(), 32767).bool(property.signature() != null);
+            if (property.signature() != null) w.string(property.signature(), 1024);
+        }
+        return w.uuid(data.sessionId()).u8(data.options()).toByteArray();
+    }
+
+    public static Finished readFinished(byte[] packet) throws ProtocolException {
+        var r = expect(packet, 2);
+        UUID id = r.uuid();
+        String name = r.string(16);
+        int n = r.count(16);
+        List<Property> properties = new ArrayList<>(n);
+        for (int i = 0; i < n; i++) {
+            properties.add(new Property(r.string(64), r.string(32767), r.bool() ? r.string(1024) : null));
+        }
+        var finished = new Finished(new Profile(id, name, properties), r.uuid(), r.u8());
+        r.finish();
+        return finished;
+    }
+
+    public static byte[] writeCompression(int threshold) {
+        return new PacketWriter().varInt(3).varInt(threshold).toByteArray();
+    }
+
+    public static int readCompression(byte[] packet) throws ProtocolException {
+        var r = expect(packet, 3);
+        int threshold = r.varInt();
+        r.finish();
+        return threshold;
+    }
+
+    public static void readLoginAcknowledged(byte[] packet) throws ProtocolException { expect(packet, 3).finish(); }
+
+    public static byte[] writeLoginAcknowledged() { return new PacketWriter().varInt(3).toByteArray(); }
+
+    public static void readOptionsApplied(byte[] packet) throws ProtocolException { expect(packet, 5).finish(); }
+
+    public static byte[] writeOptionsApplied() { return new PacketWriter().varInt(5).toByteArray(); }
+
+    public static int readApplyOptions(byte[] packet) throws ProtocolException {
+        var r = expect(packet, 6);
+        int flags = r.u8();
+        r.finish();
+        return flags;
+    }
+
+    public static byte[] writeApplyOptions(int flags) {
+        return new PacketWriter().varInt(6).u8(flags).toByteArray();
+    }
+}

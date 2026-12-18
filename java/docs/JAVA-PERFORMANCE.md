@@ -1,0 +1,90 @@
+# Reproducible performance baseline
+
+**Performance parity has not passed.** Comparing an idle Java development
+listener to the full upstream server would be misleading. Treat speed as a
+gate after verifying both implementations do the same work and produce the
+same results.
+
+## Pinned, comparable adapter A/B
+
+- Upstream Calcite: `2246d8100a78d9ab7784a3907e5d95fb0e051c80`, its
+  `src/rig/adapter.calx` built with release optimizations using the checkout's
+  required Calx commit `34c6db6258fa2dc92ddef2946e2702d3eb702c76`
+  (nightly `v0.1.0-nightly.202612162121`) and LLVM 23.1.5.
+- Java: Temurin 21.0.13.1+2; first public development snapshot.
+- Linux 6.18.64, x86-64 AMD EPYC 9V45 cloud runner. Python driver and each
+  adapter inherited the same one-logical-CPU affinity. Sweep order alternated
+  Java-first and Calx-first, four fresh processes each.
+- For each process a verification sweep matched every selected case against
+  the original checked-in SHA-256 golden before timing. Then ten untimed
+  sweeps warmed JIT and caches, and fifteen timed sweeps produced the figures
+  below. The median is over 60 warmed sweeps per adapter. Driver reuses
+  serialized inputs and waits for complete output. This measures the actual
+  adapter round trip, including pipes, JSON, binary storage and computation,
+  not isolated kernels or live server capacity.
+
+| Probe | Cases per sweep | Java cases/s | Calx cases/s | Java / Calx |
+|---|---:|---:|---:|---:|
+| strictmath | 73 | 3,136 | 22,962 | 0.137× |
+| rng | 182 | 12,661 | 55,371 | 0.229× |
+| ticks | 193 | 1,569 | 3,642 | 0.431× |
+| palette | 129 | 1,286 | 7,979 | 0.161× |
+
+Cold process start through rig hello was 31.6–36.2 ms (Java) and
+1.5–1.9 ms (Calx) by the per-probe medians. Median peak process RSS was
+105.8–152.5 MiB (Java) and 5.5–7.2 MiB (Calx). RSS is not allocation
+volume; the measurements do not claim GC allocation parity. This
+single-host baseline should not be compared to upstream's published
+i9-13900K live-server figures.
+
+## Measured math-only improvement
+
+A later trial isolated the per-record math dispatch and unary result-buffer
+reuse, with no changes to general JSON or framing. Four processes per
+implementation, ten warmup and twelve measured sweeps per process ran
+against the same 73 exact `strictmath` cases on logical CPU 8:
+
+| Implementation | Cases/s | Median sweep | Peak RSS (median) |
+|---|---:|---:|---:|
+| Java before | 4,466 | 16.35 ms | 113.2 MiB |
+| Java math-only optimization | 6,855 | 10.65 ms | 90.5 MiB |
+| Pinned Calx | 24,409 | 2.99 ms | 5.5 MiB |
+
+Java gained 53.5% throughput on this narrow workload, but reached only
+0.281× Calx throughput. All 1,959 implemented oracle hashes remain exact.
+The optimized math class is not loaded while running the 129 palette cases.
+A separate broader JSON/framing experiment reduced allocations but slowed
+palette in its paired trial, so those broader changes were **not** merged.
+
+## Rerun
+
+Build the native adapter once from the pinned upstream worktree with the
+pinned Calx toolchain, then build the Java adapter from this directory:
+
+```sh
+(cd /path/to/pinned/calcite && calx build --release src/rig/adapter.calx -o /tmp/calcite-calx-rig)
+./build.sh build
+taskset -c 3 python3 tools/bench_oracle.py \
+  --upstream /path/to/pinned/calcite --probe strictmath \
+  --warmup 10 --rounds 15 --forks 4 \
+  --adapter 'calx-pinned=["/tmp/calcite-calx-rig"]' --report target/strictmath-ab.json
+```
+
+Use an available isolated logical CPU. Run one probe at a time for useful
+attribution. Omit the peer to measure Java in isolation, which is not a
+parity result. The JSON includes every round, every cold start, peak RSS,
+the input-frame stream hash, and the adapter's own version metadata.
+
+## Performance gate for a playable port
+
+1. Verify identical game version, protocol behavior, fixtures and full
+   session results before comparing time. Preserve warmed and cold measures.
+2. Compare equivalent isolated kernels, official 100-player bot scenario,
+   world generation, real client join and streaming, light and region
+   scaling from upstream's benchmark suite. Keep seed, settings, hardware,
+   threads, data packs, clients and workload identical.
+3. Evaluate median and tail service time, throughput, process CPU, memory,
+   and GC pause/allocation separately. Repeat on dedicated hardware and
+   require the improvement to survive noise before declaring parity.
+4. Never mark a missing workload as passing or compare a development stub
+   with a full upstream system to claim the port is faster.

@@ -1,0 +1,168 @@
+package calcite.game;
+
+import calcite.game.AuthoritativeMovement.Body;
+import calcite.game.AuthoritativeMovement.Mode;
+import calcite.game.AuthoritativeMovement.Physics;
+import calcite.game.AuthoritativeMovement.Snapshot;
+import java.util.List;
+import java.util.Objects;
+
+/** Shape-based player collision adapter; backed by the caller's owner-thread level. */
+public class MovementCollisionWorld implements AuthoritativeMovement.World {
+    private static final double EPS = 1.0E-7;
+    private static final double SHAPE_MARGIN = 1.0E-5F;
+
+    public enum Query { PHYSICS, PLACEMENT }
+
+    public interface Geometry {
+        /** Shapes in the correct order, grouped by a block/contact, in absolute coordinates. */
+        List<BodyKinematics.Contact> blocks(Snapshot state, Aabb area, Query context);
+        default List<Aabb> entities(Snapshot state, Aabb area) { return List.of(); }
+        default BlockRaycast.Border border(Snapshot state) { return null; }
+        boolean isAir(Snapshot state, BlockPos cell);
+        default boolean factsReady(Snapshot state) { return true; }
+        default boolean crouching(Snapshot state) { return false; }
+        default double fallDistance(Snapshot state) { return 0; }
+        default boolean slowFalling(Snapshot state) { return false; }
+        default Vec3 jump(Snapshot state) {
+            Vec3 v = state.physics().velocity();
+            return new Vec3(v.x(), Math.max(v.y(), (double) .42F), v.z());
+        }
+        default float speedFactor(Snapshot state, Vec3 feet, BlockPos supportingBlock) { return 1; }
+        default float bounceFactor(Snapshot state, Vec3 feet, BlockPos supportingBlock) { return 0; }
+    }
+
+    private final Geometry level;
+
+    public MovementCollisionWorld(Geometry level) { this.level = Objects.requireNonNull(level); }
+
+    @Override
+    public Physics simulate(Snapshot state, Vec3 requested, boolean clientGround) {
+        Physics prior = state.physics();
+        if (!level.factsReady(state)) {
+            return new Physics(AuthoritativeMovement.add(prior.position(), requested), prior.velocity(), prior.onGround(),
+                    prior.horizontalCollision(), prior.verticalCollision(), prior.verticalBelow(), prior.supportingBlock(), prior.blockless());
+        }
+        Body body = state.profile().body();
+        Aabb mine = state.box();
+        double step = body.stepHeight();
+        var expanded = new Aabb(mine.minX(), mine.minY() - step - EPS, mine.minZ(), mine.maxX(), mine.maxY() + step, mine.maxZ())
+                .sweep(requested.x(), requested.y(), requested.z()).inflate(EPS, EPS, EPS);
+        List<Aabb> near = state.profile().mode() == Mode.SPECTATOR ? List.of() : level.entities(state, expanded);
+        Vec3 delta = body.noPhysics() ? requested : backOff(state, requested, near);
+        var contacts = contacts(state);
+        var motion = BodyKinematics.resolve(contacts, near, mine, state.position(), delta, body.stepHeight(),
+                prior.onGround(), true, body.noPhysics(), prior.blockless(), prior.verticalCollision(), prior.verticalBelow(),
+                prior.supportingBlock());
+        Vec3 location = motion.updatePosition() ? AuthoritativeMovement.add(prior.position(), motion.displacement()) : prior.position();
+        Vec3 velocity = prior.onGround() && !clientGround && requested.y() > 0 ? level.jump(state) : prior.velocity();
+        if (!body.noPhysics()) {
+            boolean hit = motion.hitX() || motion.hitZ() || (delta.y() != 0 && motion.verticalCollision());
+            if (hit) {
+                double x = motion.hitX() ? -velocity.x() * 0 : velocity.x();
+                double y = velocity.y();
+                double z = motion.hitZ() ? -velocity.z() * 0 : velocity.z();
+                if (motion.verticalCollision()) {
+                    double gravity = BodyKinematics.effectiveGravity(body.gravity(), false, level.slowFalling(state), y);
+                    double bounce = motion.verticalBelow() && -y > gravity && !level.crouching(state)
+                            ? Math.max(0, level.bounceFactor(state, location, motion.support())) : 0;
+                    double compensation = 0, drag = 1;
+                    if (bounce > 0) {
+                        double portion = motion.displacement().y() / y;
+                        compensation = portion * gravity;
+                        drag = 1 + portion * ((double) .98F - 1);
+                    }
+                    y = (compensation - y) * drag * bounce;
+                }
+                velocity = new Vec3(x, y, z);
+            }
+            if (!state.profile().abilities().flying() && !body.gliding()) {
+                double speed = level.speedFactor(state, location, motion.support());
+                velocity = new Vec3(velocity.x() * speed, velocity.y(), velocity.z() * speed);
+            }
+        }
+        return new Physics(location, velocity, motion.onGround(), motion.hitX() || motion.hitZ(), motion.verticalCollision(),
+                motion.verticalBelow(), motion.support(), body.noPhysics() ? prior.blockless() : motion.onGround() && motion.support() == null);
+    }
+
+    @Override
+    public boolean boxFree(Snapshot simulated, Aabb oldBox) {
+        var border = level.border(simulated);
+        Vec3 now = simulated.position();
+        if (border != null && border.collides(now.x(), now.z(), oldBox)) return false;
+        if (!level.factsReady(simulated)) return true;
+        return level.blocks(simulated, oldBox, Query.PHYSICS).isEmpty() && entities(simulated, oldBox).isEmpty();
+    }
+
+    @Override
+    public boolean collidesWithAnythingNew(Snapshot state, Aabb old, Vec3 destination) {
+        if (!level.factsReady(state)) return false;
+        Vec3 p = state.position();
+        Aabb target = state.box().move(destination.x() - p.x(), destination.y() - p.y(), destination.z() - p.z())
+                .deflate(SHAPE_MARGIN);
+        Aabb was = old.deflate(SHAPE_MARGIN);
+        for (Aabb box : entities(state, target)) {
+            if (!ShapeCollision.meets(box, was)) return true;
+        }
+        for (BodyKinematics.Contact contact : level.blocks(state, target, Query.PLACEMENT)) {
+            boolean previouslyMet = false;
+            for (Aabb box : contact.shape().boxes()) {
+                if (ShapeCollision.meets(box, was)) { previouslyMet = true; break; }
+            }
+            if (!previouslyMet) return true;
+        }
+        return false;
+    }
+
+    @Override
+    public boolean noBlocksAround(Snapshot snapped) {
+        if (!level.factsReady(snapped)) return false;
+        Aabb b = snapped.box().inflate(.0625, .0625, .0625);
+        int x0 = floor(b.minX()), y0 = floor(b.minY() - .55), z0 = floor(b.minZ());
+        int x1 = floor(b.maxX()), y1 = floor(b.maxY()), z1 = floor(b.maxZ());
+        for (int y = y0; y <= y1; y++) for (int z = z0; z <= z1; z++) for (int x = x0; x <= x1; x++) {
+            if (!level.isAir(snapped, new BlockPos(x, y, z))) return false;
+        }
+        return true;
+    }
+
+    private BodyKinematics.Collisions contacts(Snapshot state) {
+        return new BodyKinematics.Collisions() {
+            @Override public List<BodyKinematics.Contact> blocks(Aabb area) { return level.blocks(state, area, Query.PHYSICS); }
+            @Override public BlockRaycast.Border border() { return level.border(state); }
+        };
+    }
+
+    private List<Aabb> entities(Snapshot s, Aabb a) { return level.entities(s, a.inflate(EPS, EPS, EPS)); }
+
+    private Vec3 backOff(Snapshot state, Vec3 wanted, List<Aabb> near) {
+        if (!level.crouching(state) || state.profile().abilities().flying() || wanted.y() > 0) return wanted;
+        double step = state.profile().body().stepHeight(), fall = level.fallDistance(state);
+        boolean above = state.physics().onGround() || (fall < step && !canFall(state, near, 0, 0, step - fall));
+        if (!above) return wanted;
+        double x = wanted.x(), z = wanted.z();
+        double sx = stepSign(x), sz = stepSign(z);
+        while (x != 0 && canFall(state, near, x, 0, step)) x = shorter(x, sx);
+        while (z != 0 && canFall(state, near, 0, z, step)) z = shorter(z, sz);
+        while (x != 0 && z != 0 && canFall(state, near, x, z, step)) {
+            x = shorter(x, sx);
+            z = shorter(z, sz);
+        }
+        return new Vec3(x, wanted.y(), z);
+    }
+
+    private boolean canFall(Snapshot state, List<Aabb> near, double dx, double dz, double height) {
+        var b = state.box();
+        Aabb under = new Aabb(b.minX() + EPS + dx, b.minY() - height - EPS, b.minZ() + EPS + dz,
+                b.maxX() - EPS + dx, b.minY(), b.maxZ() - EPS + dz);
+        if (!level.blocks(state, under, Query.PHYSICS).isEmpty()) return false;
+        var around = under.inflate(EPS, EPS, EPS);
+        for (Aabb e : near) if (e.intersects(around)) return false;
+        var border = level.border(state);
+        return border == null || !border.collides(state.position().x(), state.position().z(), under);
+    }
+
+    private static double stepSign(double d) { return d > 0 ? .05 : d < 0 ? -.05 : 0; }
+    private static double shorter(double d, double s) { return Math.abs(d) <= .05 ? 0 : d - s; }
+    private static int floor(double v) { return (int) Math.floor(v); }
+}

@@ -1,0 +1,112 @@
+# Java build and deterministic checks
+
+The port uses JDK 21. Maven provides the conventional build; the Bash build
+uses only the JDK and standard shell tools and can run without network access.
+
+```sh
+mvn -B verify
+./build.sh test
+./build.sh package
+python3 tools/smoke_server.py target/jdk-build/calcite-java.jar
+```
+
+The development server handles status and ping. Playable login fails closed;
+the smoke test checks that behavior over a loopback socket and verifies clean
+shutdown after 80 ticks. This is not a Minecraft login or world-join test.
+
+## Published vanilla hashes
+
+The oracle runner implements the length-prefixed rig v1 protocol on stdin and
+stdout. It is separate from the server's main class. Use a local checkout of
+upstream Calcite pinned to the precise reference revision:
+
+```sh
+git init /tmp/calcite-oracle
+git -C /tmp/calcite-oracle fetch --depth=1 https://github.com/ellipog/calcite.git 2246d8100a78d9ab7784a3907e5d95fb0e051c80
+git -C /tmp/calcite-oracle checkout --detach FETCH_HEAD
+./build.sh build
+python3 tools/score_oracle.py --upstream /tmp/calcite-oracle --implemented-only --report target/oracle-report.json
+```
+
+Use `--classes target/classes` if Maven built the classes. The Python runner
+compares SHA-256 hashes of canonical response JSON and ordered binary outputs
+to upstream's checked-in 26.4.1 strict-math reference. It executes the Java
+adapter and does not download or run an official game JAR. The CI flag
+`--implemented-only` fails when any expected case of an advertised probe
+differs or is missing, while reporting the size of the complete baseline.
+Omit it to require every published case: the complete gate does not pass yet.
+
+The unit test results are separate from the published rig hashes. In
+particular, movement geometry exercises 841 binary64 values from pinned
+upstream fixture data; it does not count as a completed rig probe. Neither
+test suite implies online authentication, gameplay parity, real-session
+replay, or production readiness.
+
+## Full parity inventory
+
+The original Calcite adapter and published vanilla hashes are **two distinct
+references**. A result can match one and differ from another. The portable
+fixture manifest seals every listed case and expected-reference input against
+the pinned Git source and fixes the denominator at 85,976 cases. The machine
+report has a separate axis per reference, original case IDs per remaining
+reason and a full-vs-slice result. Unimplemented adapters, native failures,
+mismatched output hashes, skipped probes, unverified builds and
+platform-specific cases never count as matches.
+
+From the Java directory, using the previously prepared pinned checkout and
+the Calx executable from commit `34c6db6258fa2dc92ddef2946e2702d3eb702c76`:
+
+```sh
+./build.sh test
+python3 tools/test_parity_inventory.py
+tools/build_native_reference.sh /tmp/calcite-oracle /path/to/pinned/calx /tmp/calcite-native-rig
+python3 tools/parity_inventory.py --upstream /tmp/calcite-oracle \
+  --native-adapter /tmp/calcite-native-rig --native-receipt /tmp/calcite-native-rig.json \
+  --gate native-full --report target/parity-inventory.json
+```
+
+Some original probes need the official bundle only as a local data file.
+If you already have the exact unmodified bundle, it may be placed in the
+detached reference checkout at `oracle/jars/server-26.4.1.jar`. The inventory
+checks the pinned SHA-256 before passing the local path to the native adapter.
+Do not use an unpacked inner JAR or distribute the game bundle with the port.
+On Linux, both slices match 2,758 cases with the read-only bundle present.
+That includes 379 lexical symlink allowlist fixture results. The 381
+Windows-only cases remain platform-excluded, not passed; 82,837 others
+remain unimplemented. Without the local bundle the native axis reports
+13 chunk-native errors.
+
+The build checks the exact source revision, tracked cleanliness, and the
+compiler's version; the receipt binds the released adapter target to a
+binary SHA-256. The harness compares canonical result JSON plus blob bytes as a single hash.
+The Vanilla axis normalizes compounds only in the three published unordered
+registry-content cases, sorting names by their raw encoded modified UTF-8
+bytes. Registry entries, arrays, and list elements remain in order. The
+original Calcite axis never normalizes blobs: output that differs only in
+compound order can pass the Vanilla axis and still be a native byte mismatch. It runs only these local adapters and does
+not launch a game server, accept a EULA, download a Minecraft bundle or run
+session authentication. Cases requiring an unavailable local bundle appear
+as native errors instead of fabricated equivalence.
+
+The default `vanilla-full` and explicit `native-full` gates require every
+sealed case to match, not merely the implemented cases. A filtered
+`--probe collections` pass therefore **cannot pass a full gate**. To inspect
+a partial implementation use `--gate observe`, or opt into a deliberately
+partial `vanilla-slice` or `native-slice` CI check (the latter requires a receipt).
+Platform-specific exclusions are omitted only from the local slice gate;
+they still block the complete gate.
+An unmet gate exits 1; invalid setup, corrupted reference files or rig
+protocol failure exits 2. Even full success here would establish recorded
+oracle coverage only, not full playable server, plugin or performance parity.
+
+## Distribution provenance
+
+The JAR includes the original MIT copyright and a data provenance notice
+under `META-INF/`. The upstream source tree also has its own license, notice
+and third-party notices; preserve them when distributing the fork. Java
+resources mostly come from pinned public Calcite tables. The numeric chunk
+classification table additionally references official block-tag memberships
+and a biome index; its generator checks the original bundle hash from
+upstream's `oracle/versions.json`. The finished artifact does not include
+the original Minecraft files, game JAR or other game assets. Maven build
+plugins are not bundled into the running JAR.

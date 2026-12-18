@@ -1,0 +1,116 @@
+package calcite.world;
+
+import calcite.wire.NbtCodec;
+import calcite.wire.NbtCodec.CompoundTag;
+import calcite.wire.NbtCodec.IntTag;
+import calcite.wire.NbtCodec.ListTag;
+import calcite.wire.NbtCodec.LongTag;
+import calcite.wire.NbtCodec.Named;
+import calcite.wire.NbtCodec.StringTag;
+import calcite.wire.NbtCodec.Tag;
+
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+
+/**
+ * Named-root Anvil chunk document with structured section access. Unmodified data and its order
+ * are preserved. Version conversion, world data packs and game-level loading policy are external.
+ */
+public final class ChunkNbtDocument {
+    public static final int DATA_VERSION_26_4_1 = 5141;
+    private final String name;
+    private final CompoundTag root;
+
+    private ChunkNbtDocument(String name, CompoundTag root) {
+        this.name = name;
+        this.root = root;
+    }
+
+    public static ChunkNbtDocument read(byte[] bytes) throws IOException {
+        Named named = NbtCodec.readNamed(bytes, NbtCodec.DEFAULT_LIMITS);
+        if (!(named.tag() instanceof CompoundTag root)) throw new IOException("Anvil chunk root is not a compound");
+        return new ChunkNbtDocument(named.name(), root);
+    }
+
+    public static ChunkNbtDocument createFull(ChunkPos pos, int minSection) {
+        var fields = new LinkedHashMap<String, Tag>();
+        var emptyList = new ListTag(0, List.of());
+        var emptyCompound = new CompoundTag(Map.of());
+        // The pinned vanilla HashMap order is specified by upstream's join_chunk_sections writer.
+        fields.put("zPos", new IntTag(pos.z()));
+        fields.put("block_entities", emptyList);
+        fields.put("yPos", new IntTag(minSection));
+        fields.put("LastUpdate", new LongTag(0));
+        fields.put("structures", emptyCompound);
+        fields.put("InhabitedTime", new LongTag(0));
+        fields.put("xPos", new IntTag(pos.x()));
+        fields.put("Heightmaps", emptyCompound);
+        fields.put("sections", emptyList);
+        fields.put("block_ticks", emptyList);
+        fields.put("PostProcessing", emptyList);
+        fields.put("DataVersion", new IntTag(DATA_VERSION_26_4_1));
+        fields.put("fluid_ticks", emptyList);
+        fields.put("status", new StringTag("minecraft:full"));
+        return new ChunkNbtDocument("", new CompoundTag(fields));
+    }
+
+    public CompoundTag tag() { return root; }
+    public byte[] bytes() throws IOException { return NbtCodec.writeNamed(new Named(name, root)); }
+    public Optional<String> status() {
+        return root.children().get("status") instanceof StringTag tag ? Optional.of(tag.value()) : Optional.empty();
+    }
+    public ChunkPos position() {
+        if (root.children().get("xPos") instanceof IntTag x && root.children().get("zPos") instanceof IntTag z)
+            return new ChunkPos(x.value(), z.value());
+        throw new IllegalArgumentException("chunk xPos and zPos must be ints");
+    }
+    public List<ChunkSectionNbt> sections() {
+        Tag sections = root.children().get("sections");
+        if (sections == null) return List.of();
+        if (!(sections instanceof ListTag list) || (list.elementType() != 10 && !list.elements().isEmpty()))
+            throw new IllegalArgumentException("chunk sections must be a list of compounds");
+        var out = new ArrayList<ChunkSectionNbt>(list.elements().size());
+        for (Tag value : list.elements()) out.add(new ChunkSectionNbt((CompoundTag) value));
+        return List.copyOf(out);
+    }
+
+    /** Replaces a unique matching section at its original position, or appends a new section. */
+    public ChunkNbtDocument withSection(ChunkSectionNbt updated) {
+        Objects.requireNonNull(updated, "updated section");
+        var values = new ArrayList<Tag>();
+        boolean found = false;
+        for (ChunkSectionNbt existing : sections()) {
+            if (existing.y() != updated.y()) values.add(existing.tag());
+            else {
+                if (found) throw new IllegalArgumentException("duplicate chunk section at y=" + updated.y());
+                values.add(updated.tag());
+                found = true;
+            }
+        }
+        if (!found) values.add(updated.tag());
+        var copy = new LinkedHashMap<>(root.children());
+        copy.put("sections", new ListTag(10, values));
+        return new ChunkNbtDocument(name, new CompoundTag(copy));
+    }
+
+    public Optional<ChunkSectionNbt> section(int y) {
+        return sections().stream().filter(section -> section.y() == y).findFirst();
+    }
+
+    public void writeTo(AnvilRegionFile region, AnvilCompression compression, int timestamp) throws IOException {
+        region.write(position(), bytes(), compression, timestamp);
+    }
+
+    public static Optional<ChunkNbtDocument> readFrom(AnvilRegionFile region, ChunkPos pos) throws IOException {
+        var bytes = region.read(pos);
+        if (bytes.isEmpty()) return Optional.empty();
+        var document = read(bytes.get());
+        if (!document.position().equals(pos)) throw new IOException("chunk position does not match its Anvil slot");
+        return Optional.of(document);
+    }
+}

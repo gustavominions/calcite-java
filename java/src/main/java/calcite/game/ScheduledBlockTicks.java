@@ -1,0 +1,256 @@
+package calcite.game;
+
+import calcite.game.BlockPos.ChunkPos;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.PriorityQueue;
+import java.util.Set;
+import java.util.function.Consumer;
+
+/**
+ * Per-level loaded chunk scheduler translated from world/ticks.calx. Instantiate separately
+ * for block and fluid ticks. This is region-owner-thread confined; the caller executes drained
+ * callbacks. Cross-container ties follow the fastutil-compatible table used by vanilla.
+ */
+public final class ScheduledBlockTicks {
+    private static final Comparator<Tick> INTRA_ORDER = Comparator.comparingInt(Tick::priority)
+            .thenComparingLong(Tick::order);
+    private static final Comparator<Tick> DRAIN_ORDER = Comparator.comparingLong(Tick::trigger)
+            .thenComparing(INTRA_ORDER);
+    private static final Comparator<Due> DUE_ORDER = Comparator.comparing(Due::head, INTRA_ORDER);
+
+    public record Saved(int kind, BlockPos position, int delay, int priority) {
+        public Saved { Objects.requireNonNull(position); }
+    }
+
+    public record Tick(int kind, BlockPos position, long trigger, int priority, long order) {
+        public Tick { Objects.requireNonNull(position); }
+        public Saved save(long time) { return new Saved(kind, position, (int) (trigger - time), priority); }
+        private Place place() { return new Place(kind, position); }
+    }
+
+    public record Owned(ChunkPos chunk, Tick tick) {}
+    private record Place(int kind, BlockPos position) {}
+    private record Due(long key, Tick head) {}
+
+    private static final class Container {
+        private final PriorityQueue<Tick> queue = new PriorityQueue<>(DRAIN_ORDER);
+        private final Set<Place> places = new HashSet<>();
+        private List<Saved> pending;
+
+        private Container(List<Saved> pending) {
+            this.pending = List.copyOf(pending);
+            for (Saved saved : pending) places.add(new Place(saved.kind(), saved.position()));
+        }
+
+        private Tick poll() {
+            Tick n = queue.poll();
+            if (n != null) places.remove(n.place());
+            return n;
+        }
+
+        private List<Saved> save(long time) {
+            var out = new ArrayList<>(pending);
+            var ticks = new ArrayList<>(queue);
+            ticks.sort(Comparator.comparingLong(Tick::order));
+            for (Tick t : ticks) out.add(t.save(time));
+            return List.copyOf(out);
+        }
+    }
+
+    private final Map<Long, Container> containers = new HashMap<>();
+    private final Map<Long, Long> next = new ChunkTickTable();
+
+    public void register(ChunkPos chunk) { register(chunk, List.of()); }
+
+    public void register(ChunkPos chunk, List<Saved> saved) {
+        long key = chunk.pack();
+        containers.put(key, new Container(saved));
+    }
+
+    public Optional<List<Saved>> unload(ChunkPos chunk, long time) {
+        long key = chunk.pack();
+        next.remove(key);
+        Container gone = containers.remove(key);
+        return gone == null ? Optional.empty() : Optional.of(gone.save(time));
+    }
+
+    public boolean loaded(ChunkPos chunk) { return containers.containsKey(chunk.pack()); }
+
+    /** Pending saved delays take effect at first tick, not at chunk registration. */
+    public void unpack(ChunkPos chunk, long gameTime) {
+        long key = chunk.pack();
+        Container c = containers.get(key);
+        if (c == null || c.pending.isEmpty()) return;
+        long order = -((long) c.pending.size());
+        for (Saved n : c.pending) {
+            var tick = new Tick(n.kind(), n.position(), gameTime + n.delay(), n.priority(), order++);
+            c.queue.add(tick);
+            if (tick.equals(c.queue.peek())) next.put(key, tick.trigger());
+        }
+        c.pending = List.of();
+    }
+
+    /** False if the destination chunk is unloaded; duplicates otherwise leave the prior tick intact. */
+    public boolean schedule(Tick tick) {
+        long key = tick.position().chunk().pack();
+        Container c = containers.get(key);
+        if (c == null) return false;
+        if (c.places.add(tick.place())) {
+            c.queue.add(tick);
+            if (tick.equals(c.queue.peek())) next.put(key, tick.trigger());
+        }
+        return true;
+    }
+
+    public boolean has(int kind, BlockPos position) {
+        Container c = containers.get(position.chunk().pack());
+        return c != null && c.places.contains(new Place(kind, position));
+    }
+
+    public int count(ChunkPos chunk) {
+        Container c = containers.get(chunk.pack());
+        return c == null ? 0 : c.pending.size() + c.queue.size();
+    }
+
+    public long count() {
+        long count = 0;
+        for (Container c : containers.values()) count += (long) c.pending.size() + c.queue.size();
+        return count;
+    }
+
+    public Optional<List<Saved>> save(ChunkPos chunk, long time) {
+        Container c = containers.get(chunk.pack());
+        return c == null ? Optional.empty() : Optional.of(c.save(time));
+    }
+
+    /** Snapshot in hash-table traversal order, as observed by the rig's dump. */
+    public List<Map.Entry<Long, Long>> nextTicks() {
+        return next.entrySet().stream().map(e -> Map.entry(e.getKey(), e.getValue())).toList();
+    }
+
+    /** Snapshot in Java heap-array order (not sorted), as exposed by LevelChunkTicks.getAll(). */
+    public List<Tick> scheduled(ChunkPos chunk) {
+        var c = containers.get(chunk.pack());
+        return c == null ? List.of() : List.copyOf(c.queue);
+    }
+
+    public List<ChunkPos> due(long time) {
+        List<ChunkPos> chunks = new ArrayList<>();
+        for (long key : next.keySet().stream().sorted().toList()) {
+            Container c = containers.get(key);
+            if (next.get(key) <= time && c != null && c.queue.peek() != null && c.queue.peek().trigger() <= time) {
+                chunks.add(ChunkPos.unpack(key));
+            }
+        }
+        return List.copyOf(chunks);
+    }
+
+    /** Chunks must be ready/ticking. Each result retains the owner for saved out-of-chunk ticks. */
+    public List<Owned> collect(long time, int limit, Set<ChunkPos> ticking) {
+        if (limit < 0) throw new IllegalArgumentException("negative tick limit");
+        Objects.requireNonNull(ticking, "ticking");
+        PriorityQueue<Due> due = new PriorityQueue<>(DUE_ORDER);
+        var entries = next.entrySet().iterator();
+        List<Due> selected = new ArrayList<>();
+        while (entries.hasNext()) {
+            var entry = entries.next();
+            long key = entry.getKey();
+            if (entry.getValue() > time) continue;
+            Container c = containers.get(key);
+            Tick n = c == null ? null : c.queue.peek();
+            if (n == null) entries.remove();
+            else if (n.trigger() > time) entry.setValue(n.trigger());
+            else if (ticking.contains(ChunkPos.unpack(key))) {
+                selected.add(new Due(key, n));
+                entries.remove();
+            }
+        }
+        due.addAll(selected);
+
+        List<Owned> out = new ArrayList<>();
+        while (out.size() < limit && !due.isEmpty()) {
+            long key = due.remove().key();
+            ChunkPos chunk = ChunkPos.unpack(key);
+            Container c = containers.get(key);
+            out.add(new Owned(chunk, c.poll()));
+            Due other = due.peek();
+            Tick n = c.queue.peek();
+            while (out.size() < limit && n != null && n.trigger() <= time
+                    && (other == null || INTRA_ORDER.compare(n, other.head()) <= 0)) {
+                out.add(new Owned(chunk, c.poll()));
+                n = c.queue.peek();
+            }
+            if (n == null) continue;
+            if (out.size() < limit && n.trigger() <= time) due.add(new Due(key, n));
+            else noteByPosition(n);
+        }
+        for (Due d : due) noteByPosition(d.head());
+        return List.copyOf(out);
+    }
+
+    private void noteByPosition(Tick n) {
+        // Upstream records this by tick position, not by the owning saved chunk.
+        next.put(n.position().chunk().pack(), n.trigger());
+    }
+
+    public List<Tick> inArea(BlockPos min, BlockPos max) {
+        var out = new ArrayList<Tick>();
+        visitArea(min, max, key -> {
+            Container c = containers.get(key);
+            for (Tick t : c.queue) if (inside(t.position(), min, max)) out.add(t);
+        });
+        return List.copyOf(out);
+    }
+
+    public void clearArea(BlockPos min, BlockPos max) {
+        visitArea(min, max, key -> {
+            Container c = containers.get(key);
+            Tick before = c.queue.peek();
+            // PriorityQueue.removeIf repairs the heap once, rather than while its iterator advances.
+            c.queue.removeIf(t -> {
+                if (!inside(t.position(), min, max)) return false;
+                c.places.remove(t.place());
+                return true;
+            });
+            Tick after = c.queue.peek();
+            if (Objects.equals(before, after)) return;
+            if (after == null) next.remove(key);
+            else next.put(key, after.trigger());
+        });
+    }
+
+    private void visitArea(BlockPos min, BlockPos max, Consumer<Long> consumer) {
+        if (min.x() > max.x() || min.y() > max.y() || min.z() > max.z()) return;
+        ChunkPos first = min.chunk(), last = max.chunk();
+        List<ChunkPos> selected = new ArrayList<>();
+        for (long key : containers.keySet()) {
+            ChunkPos c = ChunkPos.unpack(key);
+            if (c.x() >= first.x() && c.x() <= last.x() && c.z() >= first.z() && c.z() <= last.z()) selected.add(c);
+        }
+        selected.sort(Comparator.comparingInt(ChunkPos::x).thenComparingInt(ChunkPos::z));
+        for (ChunkPos c : selected) consumer.accept(c.pack());
+    }
+
+    private static boolean inside(BlockPos p, BlockPos min, BlockPos max) {
+        return p.x() >= min.x() && p.x() <= max.x() && p.y() >= min.y() && p.y() <= max.y()
+                && p.z() >= min.z() && p.z() <= max.z();
+    }
+
+    public void scheduleMoved(List<Tick> ticks, int dx, int dy, int dz) {
+        if (ticks.isEmpty()) return;
+        long low = ticks.getFirst().order(), high = low;
+        for (Tick t : ticks) {
+            low = Math.min(low, t.order());
+            high = Math.max(high, t.order());
+        }
+        for (Tick t : ticks) schedule(new Tick(t.kind(), t.position().offset(dx, dy, dz),
+                t.trigger(), t.priority(), t.order() - low + high + 1));
+    }
+}

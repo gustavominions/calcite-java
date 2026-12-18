@@ -1,0 +1,122 @@
+# Java plugin host: staged port
+
+Baseline: ellipog/calcite at
+[2246d8100a78d9ab7784a3907e5d95fb0e051c80](https://github.com/ellipog/calcite/tree/2246d8100a78d9ab7784a3907e5d95fb0e051c80).
+The Java ServiceLoader SPI intentionally differs from the stable native/Wasm wire ABI.
+This is a usable foundation for migrated JVM plugins, **not** an upstream Calcite plugin runtime.
+
+## Example Java plugin
+
+Implement `calcite.plugin.CalcitePlugin`, build with JDK 21, and list the fully
+qualified implementation class in `META-INF/services/calcite.plugin.CalcitePlugin`.
+Put these attributes in the JAR's manifest:
+
+```text
+Manifest-Version: 1.0
+Calcite-Java-SPI: 1
+Calcite-Plugin-Id: hello
+Calcite-Plugin-Version: 1.0.0
+Calcite-Capabilities: events,persistence
+
+```
+
+The last attribute is optional, and the currently implemented capabilities are
+`events` and `persistence`. `Calcite-Requires` is an optional comma-separated
+list of required plugin IDs. Dependencies must be present and successfully
+loaded first; independent IDs load lexicographically. Java plugins may bundle
+their own dependencies in one JAR. Manifest `Class-Path` and JAR package
+indexes are rejected.
+
+```java
+package example;
+
+import calcite.plugin.CalcitePlugin;
+import calcite.plugin.PluginContext;
+
+public final class Hello implements CalcitePlugin {
+    @Override
+    public void onLoad(PluginContext ctx) {
+        ctx.log("plugin ready");
+        ctx.schedule(0, 1200, c -> c.log("global tick " + c.tick()));
+    }
+}
+```
+
+Operator-side startup is explicit:
+
+```java
+try (var plugins = new calcite.plugin.PluginHost(dataDir, java.util.Set.of("hello"))) {
+    plugins.loadTrusted(helloJar);
+    // At most once per global tick:
+    plugins.advanceTick(1);
+    // At server/player/world phase boundaries, dispatch structured events
+    // and call forgetPlayerSession/forgetWorldSession as appropriate.
+    plugins.flush();
+}
+```
+
+The host does not sandbox Java classes. The allowlist assumes operator control
+over the exact JAR inputs and should never point at unreviewed downloads.
+A separate class loader prevents accidental dependency sharing; it does not
+isolate JVM privileges or enforce CPU or memory consumption. A slow
+callback is flagged **after it returns**; a hung callback cannot be preempted.
+Use a separate process or a metered runtime before accepting untrusted plugins.
+
+## Implemented and verified
+
+- Explicit manifest version and trust check before loading classes, real
+  ServiceLoader discovery, dependency ordering, lifecycle and closeable loaders.
+- Early/Normal/Late/Observe event priorities, an exact live callback context
+  checked for thread and expiration, cancellation and uncancellation by
+  permitted handlers, defensive byte copies and rollback on failures.
+- Global single-shot and recurring tasks, deterministic order and ownership,
+  bounded staged writes, persistence per global/player/world owner, and
+  explicit player/world session invalidation. Persistent snapshots are
+  Java-only and atomically replaced; not synchronized with Anvil saves.
+- Default advisory wall-time limit and a rolling fault window that disables
+  repeated failures and stops dependent plugins. Native heaps, CPU/fuel,
+  tick-phase/region ownership and the original full transactional gameplay
+  surface are outside this slice.
+- Read-only legacy bundle validation of manifest, ZIP path rules and build
+  discovery. It neither extracts executable payloads nor verifies signatures.
+- `CalciteV1Catalog` generated at the pinned schema's SHA-256: 199 function
+  declarations, 58 event declarations, 15 providers, plus handles, status,
+  capability and feature bits, and five lifecycle export declarations.
+  `CalciteV1` ports wire bit layouts and call-gate ordering. A passed gate
+  indicates admissibility only, not a Java implementation. `CalciteV1Core`
+  additionally ports twelve calls (IDs 0–9, 67 and 135) in a standalone
+  byte-array adapter: ABI version/capability queries, invocation I/O, strict
+  UTF-8 and log quotas, a reserved read-only scratch target map, and stable
+  retained-result retry. This is not an
+  advertised full ABI core feature. An [optional Chicory prototype](../optional/chicory/README.md)
+  links the 11 non-world calls for small fixture guests; it is disabled in the normal server.
+- The standalone `chunk_nbt_read` path accepts a trusted, already-loaded region snapshot
+  and existing generation-1 chunk directory. It emits named-root Anvil NBT with
+  `ChunkNbtDocument`, uses scoped raw scratch handles, and charges an 8 MiB cumulative
+  per-invocation quota. Free and call expiry invalidate handles; free is not a budget refund.
+  No I/O, runtime region binding, new chunk tickets or automatic guest authorization is added.
+  `CalciteV1ChunkScratchTest` covers this path, including invalid/foreign handles and the
+  [original-host reference](../optional/chicory/fixtures/reference/CHUNK-SCRATCH.md).
+- `calcite.plugin.PluginHostTest` builds and loads real fixture JARs with a full
+  JDK. `LegacyBundleTest` exercises metadata validation and path rejection
+  without extraction. `CalciteV1CoreTest` checks wire golden vectors and
+  context expiry. All run via `./build.sh test`.
+
+Regenerate ABI metadata from the pinned upstream checkout:
+
+```sh
+python3 tools/gen-calcite-java-plugin-abi.py upstream/plugins/api/v1/calcite_v1.toml \
+  src/main/java/calcite/plugin/CalciteV1Catalog.java
+```
+
+Add `--check` to fail on drift instead of writing. Re-check schema compatibility
+and the Java generator before changing the upstream revision.
+
+## Gaps
+
+No C dynamic linking/bind table, full `calcite_v1` linear-memory dispatch, general
+Wasm execution, native/Wasm fuel, live chunk directory/region bindings to the ABI, legacy `.calcite` loading, NBT-compatible
+saved records, transactional world/player edits, cross-region plugin messages,
+mod handshake, provider hooks, hot reload, plugin registry, directory/signing,
+or full server event wiring. No legacy binary or vanilla compatibility is
+claimed for the Java SPI.

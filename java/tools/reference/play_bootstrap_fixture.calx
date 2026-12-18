@@ -1,0 +1,49 @@
+module play_bootstrap_fixture
+
+import chat.component.{Component}
+import protocol.play.{ItemSet, ClientboundUpdateRecipes, ClientboundEntityEvent, ClientboundCommands, CommandNode, CustomSuggestion, NodeKind, BookTab, BookRecipes, ClientboundRecipeBookSettings, ClientboundRecipeBookAdd, ClientboundPlayerPosition, ClientboundServerData, ServerboundAcceptTeleportation, ServerboundMovePlayerPos, ServerboundMovePlayerPosRot, ServerboundMovePlayerRot, ServerboundMovePlayerStatusOnly, ServerboundClientTickEnd, ServerboundPlayerLoaded, ClientboundChunkBatchStart, ClientboundChunkBatchFinished, ClientboundSetChunkCacheCenter, ClientboundSetChunkCacheRadius, ClientboundSetSimulationDistance, ServerboundChunkBatchReceived}
+import protocol.state.{State}
+import protocol.wire.{Wire, Packet, Writer, write_packet}
+import resources.identifier.{Identifier}
+import world.recipes.{Stonecutting}
+
+fn emit<T: Wire + Packet>(p: T) {
+    var w = Writer.new()
+    write_packet(p, State.Play, mut w)
+    if let problem = w.problem() { panic(problem) }
+    let digits: [rune; 16] = ['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f']
+    var result = String()
+    for b in w.into_bytes() {
+        result.push(digits[usize(b / 16)])
+        result.push(digits[usize(b & 15)])
+    }
+    println(result)
+}
+
+pub fn main() {
+    emit(ClientboundUpdateRecipes { item_sets: [ItemSet { key: Identifier.parse("furnace_input")!, items: [1, 2] }], stonecutter: Stonecutting() })
+    emit(ClientboundEntityEvent { entity_id: 16909060, event: 26 })
+    var nodes: List<CommandNode> = []
+    nodes.push(CommandNode { kind: NodeKind.Root, children: [1] })
+    nodes.push(CommandNode { kind: NodeKind.Literal("wire"), children: [2,3], restricted: true })
+    nodes.push(CommandNode { kind: NodeKind.Argument { name: "count", parser: 24, properties: [3,0,0,0,1,0,0,0,10], suggestions: some(CustomSuggestion { kind: 4, literals: ["1","2"] }) }, children: [], executable: true })
+    nodes.push(CommandNode { kind: NodeKind.Literal("alias"), children: [], redirect: some(1) })
+    emit(ClientboundCommands { nodes: nodes, root: 0 })
+    emit(ClientboundRecipeBookSettings { crafting: BookTab { open: true, filtering: false }, furnace: BookTab { open: false, filtering: true }, blast_furnace: BookTab { open: true, filtering: true }, smoker: BookTab { open: false, filtering: false } })
+    emit(ClientboundRecipeBookAdd { recipes: BookRecipes {}, replace: true })
+    emit(ClientboundPlayerPosition { teleport_id: 300, x: 0.5, y: -60.0, z: -0.25, delta_x: 0.25, delta_y: 0.0, delta_z: -0.125, y_rot: 90.0, x_rot: -15.0, relatives: 11 })
+    emit(ClientboundServerData { motd: Component.literal("Wire fixture"), icon: none })
+    emit(ClientboundChunkBatchStart {})
+    emit(ClientboundChunkBatchFinished { batch_size: 300 })
+    emit(ClientboundSetChunkCacheCenter { x: -12, z: 345 })
+    emit(ClientboundSetChunkCacheRadius { radius: 16 })
+    emit(ClientboundSetSimulationDistance { simulation_distance: 8 })
+    emit(ServerboundChunkBatchReceived { desired_chunks_per_tick: 9.5 })
+    emit(ServerboundAcceptTeleportation { teleport_id: 300, x: 0.5, y: -60.0, z: -0.25, y_rot: 90.0, x_rot: -15.0 })
+    emit(ServerboundMovePlayerPos { x: 0.5, y: -60.0, z: -0.25, flags: 1 })
+    emit(ServerboundMovePlayerPosRot { x: 0.5, y: -60.0, z: -0.25, y_rot: 90.0, x_rot: -15.0, flags: 3 })
+    emit(ServerboundMovePlayerRot { y_rot: 90.0, x_rot: -15.0, flags: 2 })
+    emit(ServerboundMovePlayerStatusOnly { flags: 0 })
+    emit(ServerboundClientTickEnd {})
+    emit(ServerboundPlayerLoaded {})
+}

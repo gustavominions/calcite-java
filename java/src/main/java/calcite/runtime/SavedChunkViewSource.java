@@ -1,0 +1,86 @@
+package calcite.runtime;
+
+import calcite.world.ChunkPacket;
+import calcite.world.ChunkPos;
+import calcite.world.SavedChunkFeed;
+import java.io.IOException;
+import java.util.*;
+import java.util.concurrent.*;
+
+/** Bounded, per-dimension loading from already persisted FULL/readable Anvil chunks. */
+public final class SavedChunkViewSource implements PlayerChunkView.Chunks, AutoCloseable {
+    @FunctionalInterface public interface Reader { Optional<ChunkPacket> read(ChunkPos c)throws IOException; }
+    public enum FailureKind { MISSING, UNSENDABLE }
+    public record Failure(FailureKind kind,String message) {}
+    private final Thread owner=Thread.currentThread();
+    private final Reader reader;
+    private final ThreadPoolExecutor loader;
+    private final int limit;
+    private final LinkedHashMap<ChunkPos,Future<Optional<ChunkPacket>>> reading=new LinkedHashMap<>();
+    private final LinkedHashMap<ChunkPos,ChunkPacket> ready=new LinkedHashMap<>();
+    private final HashMap<ChunkPos,Failure> failed=new HashMap<>();
+    private boolean closed;
+
+    public SavedChunkViewSource(SavedChunkFeed feed,int slots){this(Objects.requireNonNull(feed)::read,slots);}
+    public SavedChunkViewSource(Reader reader,int slots){
+        this.reader=Objects.requireNonNull(reader);
+        if(slots<1||slots>64)throw new IllegalArgumentException("invalid concurrent chunk buffer");
+        limit=slots;
+        loader=new ThreadPoolExecutor(1,1,0L,TimeUnit.MILLISECONDS,new ArrayBlockingQueue<>(slots),
+                Thread.ofVirtual().name("calcite-anvil-view-",0).factory(),new ThreadPoolExecutor.AbortPolicy());
+    }
+    private void owner(){if(Thread.currentThread()!=owner)throw new IllegalStateException("saved view source is coordinator-owned");}
+    @Override public Optional<ChunkPacket> ready(ChunkPos c){owner();return Optional.ofNullable(ready.get(c));}
+    public Optional<Failure> failure(ChunkPos c){owner();return Optional.ofNullable(failed.get(c));}
+    public int buffered(){owner();return reading.size()+ready.size();}
+
+    /**
+     * Accept at most requestBudget new reads per world tick. Publish finished reads in submission
+     * order; keep at most slots worth of requested/ready-but-unsent chunks. Retire moved-out work.
+     */
+    public void pump(PlayerChunkView view,int requestBudget){
+        owner();if(closed)throw new IllegalStateException("saved view source closed");
+        if(requestBudget<0||requestBudget>limit)throw new IllegalArgumentException("invalid per-tick read budget");
+        List<ChunkPos> active=view.tracked();var visible=new HashSet<>(active);
+        ready.keySet().removeIf(p->!visible.contains(p)||view.sent(p));
+        failed.keySet().removeIf(p->!visible.contains(p));
+        var entries=reading.entrySet().iterator();
+        while(entries.hasNext()){
+            var item=entries.next();var k=item.getKey();var task=item.getValue();
+            if(!visible.contains(k)){cancel(task);entries.remove();continue;}
+            if(!task.isDone())continue; // one worker; no wait or region-file I/O on coordinator
+            entries.remove();
+            try{
+                var got=task.get();
+                if(got.isEmpty())failed.put(k,new Failure(FailureKind.MISSING,"no saved chunk"));
+                else if(!k.equals(got.get().position()))failed.put(k,new Failure(FailureKind.UNSENDABLE,"saved chunk position mismatch"));
+                else{ready.put(k,got.get());view.readyAgain(k);}
+            }catch(InterruptedException e){
+                Thread.currentThread().interrupt();throw new IllegalStateException("view owner interrupted",e);
+            }catch(ExecutionException e){
+                String msg=e.getCause().getMessage();
+                if(msg==null||msg.isBlank())msg="could not decode saved chunk";
+                failed.put(k,new Failure(FailureKind.UNSENDABLE,msg.substring(0,Math.min(msg.length(),512))));
+            }
+        }
+        if(requestBudget==0||buffered()>=limit||active.isEmpty())return;
+        var center=view.layout().orElseThrow().center();
+        var ordered=new ArrayList<>(active);
+        // Saved-file bootstrap policy: load the centre and nearest columns first. The sender
+        // itself still uses the exact fastutil/Guava tie order among chunks actually ready.
+        ordered.sort(Comparator.comparingInt(c->c.distanceSquared(center)));
+        for(var c:ordered){
+            if(requestBudget==0||buffered()>=limit)break;
+            if(view.sent(c)||failed.containsKey(c)||ready.containsKey(c)||reading.containsKey(c))continue;
+            try{reading.put(c,loader.submit(()->reader.read(c)));requestBudget--;}
+            catch(RejectedExecutionException noSlot){break;}
+        }
+    }
+    private void cancel(Future<?> task){task.cancel(true);if(task instanceof Runnable r)loader.remove(r);}
+    @Override public void close(){
+        owner();if(closed)return;closed=true;
+        for(var task:reading.values())cancel(task);
+        reading.clear();ready.clear();failed.clear();
+        loader.shutdownNow();  // read-only; do not wait in the tick owner for a blocked disk
+    }
+}

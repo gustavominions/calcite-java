@@ -1,0 +1,99 @@
+// Run with the pinned upstream Calcite source tree, not the Java port.
+module scratch_target_reference
+
+import plugin.abi_v1.{HostV1, Memory, SCOPE_GLOBAL, dispatch}
+import plugin.host.{HostBox}
+import plugin.wasm.{WasmConfig, WasmLimits, WasmRuntime}
+import plugin.wasm_bridge.{EndpointCall}
+import server.i18n.{Locale}
+import std.fs.{read}
+
+const TARGETS: u64 = 0x0800000100000000
+const UNKNOWN: u64 = 0x080000190000002c
+const STALE: u64 = 0x088000000000002c
+
+struct Buffer { bytes: List<u8> }
+
+impl Memory for Buffer {
+    fn fits(self, ptr: u64, len: u64) -> bool {
+        let size = u64(self.bytes.len())
+        return len == 0 or (ptr <= size and len <= size - ptr)
+    }
+
+    fn read(self, ptr: u64, len: u64) -> List<u8>? {
+        if len == 0 { return some([]) }
+        if not self.fits(ptr, len) { return none }
+        return some(self.bytes[usize.wrap(ptr)..usize.wrap(ptr + len)])
+    }
+
+    fn write(mut self, ptr: u64, data: List<u8>) -> bool {
+        if not self.fits(ptr, u64(data.len())) { return false }
+        for i in 0..data.len() { self.bytes[usize.wrap(ptr) + i] = data[i] }
+        return true
+    }
+}
+
+fn same(actual: i32, expected: i32) {
+    if actual != expected { panic("expected {expected}, got {actual}") }
+}
+
+pub fn main() {
+    // Same fixed vectors as the Java Core test, bypassing engine-specific argument marshalling.
+    var host = HostBox.new(String("targets"), 0, 1)
+    host.restore_targets([0u8, 37u8, 255u8, 19u8, 91u8])
+    let ctx = host.begin(SCOPE_GLOBAL, false, [])
+    var h = host.wasm_host()
+    var bytes = List<u8>()
+    for _ in 0..16 { bytes.push(0u8) }
+    var mem: dyn Memory = Buffer { bytes: bytes }
+    same(dispatch(mut h, mut mem, 8, ctx, [0, 0, 0, u64.MAX, 1]), -2)
+    same(dispatch(mut h, mut mem, 8, ctx, [STALE, 0, 0, u64.MAX, 1]), -1)
+    same(dispatch(mut h, mut mem, 8, ctx, [UNKNOWN, 0, 0, 0, 1]), -2)
+    same(dispatch(mut h, mut mem, 8, ctx, [STALE, 0, 0, 0, 1]), -3)
+    same(dispatch(mut h, mut mem, 8, ctx, [TARGETS, u64.MAX, u64.MAX, u64.MAX, 0]), 0)
+    same(dispatch(mut h, mut mem, 8, ctx, [TARGETS, 5, u64.MAX, u64.MAX, 0]), 0)
+    same(dispatch(mut h, mut mem, 8, ctx, [TARGETS, 1, 0x100000000, 0, 1]), 0)
+    same(dispatch(mut h, mut mem, 8, ctx, [TARGETS, 1, u64.MAX, 0, 3]), 4)
+    if mem.read(0, 4)! != [0u8, 0u8, 0u8, 0u8] { panic("partial write into undersized buffer") }
+    same(dispatch(mut h, mut mem, 135, ctx, [5, 4]), 4)
+    if mem.read(5, 4)! != [37u8, 255u8, 19u8, 91u8] { panic("retained wrong bytes") }
+    same(dispatch(mut h, mut mem, 8, ctx, [TARGETS, 2, 2, 14, 2]), 2)
+    if mem.read(14, 2)! != [255u8, 19u8] { panic("copied wrong slice") }
+    same(dispatch(mut h, mut mem, 9, ctx, [TARGETS]), -4)
+    same(dispatch(mut h, mut mem, 9, ctx, [UNKNOWN]), -3)
+    same(dispatch(mut h, mut mem, 9, ctx, [STALE]), -3)
+    same(dispatch(mut h, mut mem, 9, ctx, [0]), -2)
+    host.end()
+    same(dispatch(mut h, mut mem, 8, ctx, [TARGETS, 0, 1, 0, 1]), -8)
+    println("scratch dispatch: reference vectors pass")
+
+    let rt = match unsafe { WasmRuntime.open(WasmConfig { library: some(String("./libwasmtime.so")) }) } {
+        ok(r) => r,
+        err(e) => panic(e.message(Locale.En)),
+    }
+    var guest = match rt.load(String("scratch"), read(String("scratch-target.wasm"))!, 0, WasmLimits {}) {
+        ok(p) => p,
+        err(e) => panic(e.message(Locale.En)),
+    }
+    var wasm_host = HostBox.new(String("scratch"), 0, 1)
+    var slot: (dyn HostV1)? = some(wasm_host.wasm_host())
+    let load_ctx = wasm_host.begin_load()
+    let load = match guest.on_load(mut slot, load_ctx) { ok(s) => s, err(f) => panic(f.alert(Locale.En)) }
+    same(load, 7)
+    if wasm_host.output() != [1u8, 0u8, 1u8, 0u8] { panic("incorrect load output") }
+    wasm_host.end(loaded: true)
+    for _ in 0..2 {
+        let call_ctx = wasm_host.begin(SCOPE_GLOBAL, false, [])
+        let call = match guest.on_call(mut slot, EndpointCall {ctx: call_ctx, kind: 0, target: TARGETS, input_len: 0}) {
+            ok(s) => s, err(f) => panic(f.alert(Locale.En)),
+        }
+        same(call, 0)
+        if wasm_host.output() != [0u8, 1u8, 0u8] { panic("incorrect target slice") }
+        wasm_host.end()
+    }
+    let unload_ctx = wasm_host.begin(SCOPE_GLOBAL, false, [])
+    let unload = match guest.on_unload(mut slot, unload_ctx) { ok(s) => s, err(f) => panic(f.alert(Locale.En)) }
+    same(unload, 0)
+    wasm_host.end()
+    println("scratch lifecycle: same compiled Wasm fixture passes")
+}

@@ -1,0 +1,270 @@
+package calcite.world;
+
+import java.io.EOFException;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.BitSet;
+import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
+
+/**
+ * Port of the primary framing and storage operations in storage/region.calx.
+ * One instance owns writes to a region. Do not open the same writable region twice.
+ * Content is an opaque, uncompressed NBT byte sequence; this class does no data fixing.
+ */
+public final class AnvilRegionFile implements AutoCloseable {
+    public static final int SECTOR_BYTES = 4096;
+    public static final int HEADER_BYTES = 8192;
+    private static final int SLOTS = 1024, EXTERNAL_FLAG = 128, MAX_SECTOR = 0xffffff;
+    private final int rx, rz;
+    private final boolean durable, writable;
+    private final Path regionDirectory;
+    private final FileChannel file;
+    private final int[] locations = new int[SLOTS], timestamps = new int[SLOTS];
+    private final BitSet used = new BitSet();
+    private final List<String> diagnostics = new ArrayList<>();
+    private boolean closed, dirty, failedWrite;
+
+    public static AnvilRegionFile open(Path regionDirectory, int rx, int rz, boolean durable) throws IOException {
+        return new AnvilRegionFile(regionDirectory, rx, rz, durable, true);
+    }
+
+    /** An existing region, without creation, writes or header repair side effects. */
+    public static AnvilRegionFile openReadOnly(Path regionDirectory, int rx, int rz) throws IOException {
+        return new AnvilRegionFile(regionDirectory, rx, rz, false, false);
+    }
+
+    private AnvilRegionFile(Path directory, int rx, int rz, boolean durable, boolean writable) throws IOException {
+        this.rx = rx; this.rz = rz; this.durable = durable; this.writable = writable;
+        this.regionDirectory = Objects.requireNonNull(directory, "directory").toAbsolutePath().normalize();
+        if (writable) Files.createDirectories(regionDirectory);
+        Path path = regionDirectory.resolve("r." + rx + "." + rz + ".mca");
+        file = writable ? FileChannel.open(path, StandardOpenOption.CREATE, StandardOpenOption.READ, StandardOpenOption.WRITE,
+                LinkOption.NOFOLLOW_LINKS) : FileChannel.open(path, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS);
+        boolean ok = false;
+        try {
+            loadHeader();
+            ok = true;
+        } finally {
+            if (!ok) file.close();
+        }
+    }
+    private void loadHeader() throws IOException {
+        used.set(0, 2);
+        long size = file.size();
+        if (size == 0) return;
+        if (size < HEADER_BYTES) diagnostics.add("truncated Anvil header (" + size + " bytes)");
+        ByteBuffer header = ByteBuffer.allocate(HEADER_BYTES);
+        long n = Math.min(size, HEADER_BYTES);
+        if (n > 0) {
+            header.limit((int) n);
+            readFully(file, header, 0);
+        }
+        header.clear(); // unread bytes were zero-filled, matching the header buffer convention.
+        for (int i = 0; i < SLOTS; i++) locations[i] = header.getInt();
+        for (int i = 0; i < SLOTS; i++) timestamps[i] = header.getInt();
+        long sectors = (size + SECTOR_BYTES - 1) / SECTOR_BYTES;
+        for (int i = 0; i < SLOTS; i++) {
+            int location = locations[i];
+            if (location == 0) continue;
+            int start = location >>> 8, count = location & 255;
+            int usedAt = used.nextSetBit(start);
+            if (start < 2 || count == 0 || start + count > sectors ||
+                    (usedAt >= 0 && usedAt < start + count)) {
+                diagnostics.add("unsafe sector allocation at slot " + i + ": " + start + "+" + count);
+                locations[i] = 0;
+            } else used.set(start, start + count);
+        }
+    }
+    public synchronized List<String> diagnostics() { return List.copyOf(diagnostics); }
+
+    public synchronized boolean hasChunk(ChunkPos pos) throws IOException {
+        ensureOpen(); return locations[checkedSlot(pos)] != 0;
+    }
+    /** Raw 32-bit seconds-since-epoch header field. Use Integer.toUnsignedLong for post-2038 dates. */
+    public synchronized int timestamp(ChunkPos pos) throws IOException {
+        ensureOpen(); return timestamps[checkedSlot(pos)];
+    }
+    public synchronized Optional<byte[]> read(ChunkPos pos) throws IOException {
+        ensureOpen();
+        int location = locations[checkedSlot(pos)];
+        if (location == 0) return Optional.empty();
+        long start = (long) (location >>> 8) * SECTOR_BYTES;
+        ByteBuffer prefix = ByteBuffer.allocate(5);
+        readFully(file, prefix, start);
+        prefix.flip();
+        int n = prefix.getInt(), flags = prefix.get() & 255;
+        if (n < 1) throw new IOException("invalid Anvil chunk length at " + pos);
+        AnvilCompression compression = AnvilCompression.fromId(flags & ~EXTERNAL_FLAG);
+        byte[] body;
+        if ((flags & EXTERNAL_FLAG) != 0) {
+            if (n != 1) throw new IOException("nonempty external chunk pointer at " + pos);
+            Path path = regionDirectory.resolve(pos.externalFilename());
+            try (InputStream read = Files.newInputStream(path, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)) {
+                body = AnvilCompression.readBounded(read, AnvilCompression.MAX_COMPRESSED_BYTES);
+            }
+        } else {
+            int count = location & 255;
+            if (n > count * SECTOR_BYTES - 4) throw new IOException("Anvil payload exceeds its reserved sectors at " + pos);
+            ByteBuffer buffer = ByteBuffer.allocate(n - 1);
+            readFully(file, buffer, start + 5);
+            body = buffer.array();
+        }
+        return Optional.of(compression.decompress(body));
+    }
+    public void write(ChunkPos pos, byte[] nbt, AnvilCompression compression) throws IOException {
+        write(pos, nbt, compression, (int) Instant.now().getEpochSecond());
+    }
+    public void write(ChunkPos pos, byte[] nbt, AnvilCompression compression, int timestamp) throws IOException {
+        int slot = checkedSlot(pos);
+        // Compress outside the region lock so independently queued writes can encode in parallel.
+        byte[] packed = Objects.requireNonNull(compression, "compression").compress(nbt);
+        writeEncoded(pos, slot, packed, compression, timestamp);
+    }
+    private synchronized void writeEncoded(ChunkPos pos, int slot, byte[] packed, AnvilCompression compression,
+                                           int timestamp) throws IOException {
+        ensureWritable();
+        int needed = (packed.length + 5 + SECTOR_BYTES - 1) / SECTOR_BYTES;
+        boolean external = needed >= 256;
+        int n = external ? 1 : needed;
+        int start = allocate(n);
+        int old = locations[slot];
+        Path externalPath = regionDirectory.resolve(pos.externalFilename());
+        try {
+            if (external) replaceSidecar(externalPath, packed);
+            ByteBuffer record = ByteBuffer.allocate(external ? 5 : packed.length + 5);
+            record.putInt(external ? 1 : packed.length + 1);
+            record.put((byte) (compression.id() | (external ? EXTERNAL_FLAG : 0)));
+            if (!external) record.put(packed);
+            record.flip();
+            writeFully(file, record, (long) start * SECTOR_BYTES);
+            pad();
+            dirty = true;
+            if (durable) file.force(true);
+            // Old sectors stay allocated through publication of the new header.
+            locations[slot] = (start << 8) | n;
+            timestamps[slot] = timestamp;
+            writeHeader();
+            if (!external) Files.deleteIfExists(externalPath);
+            release(old);
+        } catch (IOException failure) {
+            // An I/O failure may leave an uncertain partial commit. Reopen before mutating again.
+            failedWrite = true;
+            throw failure;
+        }
+    }
+    public synchronized void clear(ChunkPos pos, int timestamp) throws IOException {
+        ensureWritable();
+        int slot = checkedSlot(pos);
+        int old = locations[slot];
+        if (old == 0) return;
+        try {
+            locations[slot] = 0;
+            timestamps[slot] = timestamp;
+            dirty = true;
+            writeHeader();
+            Files.deleteIfExists(regionDirectory.resolve(pos.externalFilename()));
+            release(old);
+        } catch (IOException failure) {
+            failedWrite = true;
+            throw failure;
+        }
+    }
+    public synchronized void force() throws IOException { ensureOpen(); file.force(true); }
+
+    @Override public synchronized void close() throws IOException {
+        if (closed) return;
+        closed = true;
+        try (FileChannel closingFile = file) {
+            if (dirty && !failedWrite) closingFile.force(true);
+        }
+    }
+    private int checkedSlot(ChunkPos pos) {
+        Objects.requireNonNull(pos, "position");
+        if (pos.regionX() != rx || pos.regionZ() != rz) throw new IllegalArgumentException("chunk is outside this region");
+        return pos.regionIndex();
+    }
+    private void ensureOpen() throws IOException {
+        if (closed) throw new IOException("Anvil region is closed");
+        if (failedWrite) throw new IOException("Anvil region needs reopening after failed write");
+    }
+    private void ensureWritable() throws IOException {
+        ensureOpen();
+        if (!writable) throw new IOException("Anvil region was opened read-only");
+        if (!diagnostics.isEmpty()) throw new IOException("refusing to change damaged Anvil header; repair separately");
+    }
+    private int allocate(int n) throws IOException {
+        int start = used.nextClearBit(2);
+        while (start <= MAX_SECTOR && start + n <= MAX_SECTOR + 1) {
+            int nextUsed = used.nextSetBit(start);
+            if (nextUsed < 0 || nextUsed - start >= n) {
+                used.set(start, start + n);
+                return start;
+            }
+            start = used.nextClearBit(nextUsed);
+        }
+        throw new IOException("Anvil region ran out of addressable sectors");
+    }
+    private void release(int location) {
+        if (location != 0) {
+            int start = location >>> 8;
+            used.clear(start, start + (location & 255));
+        }
+    }
+    private void writeHeader() throws IOException {
+        ByteBuffer data = ByteBuffer.allocate(HEADER_BYTES);
+        for (int v : locations) data.putInt(v);
+        for (int v : timestamps) data.putInt(v);
+        data.flip();
+        writeFully(file, data, 0);
+        if (durable) file.force(true);
+    }
+    private void pad() throws IOException {
+        long size = file.size();
+        if (size % SECTOR_BYTES != 0) {
+            long padded = (size + SECTOR_BYTES - 1) / SECTOR_BYTES * SECTOR_BYTES;
+            writeFully(file, ByteBuffer.wrap(new byte[]{0}), padded - 1);
+        }
+    }
+    private void replaceSidecar(Path destination, byte[] bytes) throws IOException {
+        Path temp = Files.createTempFile(regionDirectory, "calcite-anvil-", ".tmp");
+        try {
+            try (FileChannel out = FileChannel.open(temp, StandardOpenOption.WRITE)) {
+                writeFully(out, ByteBuffer.wrap(bytes), 0);
+                if (durable) out.force(true);
+            }
+            try {
+                Files.move(temp, destination, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            } catch (AtomicMoveNotSupportedException ignored) {
+                Files.move(temp, destination, StandardCopyOption.REPLACE_EXISTING);
+            }
+        } finally {
+            Files.deleteIfExists(temp);
+        }
+    }
+    private static void readFully(FileChannel ch, ByteBuffer target, long at) throws IOException {
+        while (target.hasRemaining()) {
+            int n = ch.read(target, at);
+            if (n <= 0) throw new EOFException("truncated Anvil record");
+            at += n;
+        }
+    }
+    private static void writeFully(FileChannel ch, ByteBuffer target, long at) throws IOException {
+        while (target.hasRemaining()) {
+            int n = ch.write(target, at);
+            if (n <= 0) throw new IOException("could not write Anvil record");
+            at += n;
+        }
+    }
+}

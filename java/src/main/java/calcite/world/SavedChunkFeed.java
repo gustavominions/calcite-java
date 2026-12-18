@@ -1,0 +1,146 @@
+package calcite.world;
+
+import calcite.wire.NbtCodec.ByteTag;
+import calcite.wire.NbtCodec.CompoundTag;
+import calcite.wire.NbtCodec.IntTag;
+import calcite.wire.NbtCodec.ListTag;
+import calcite.wire.NbtCodec.LongArrayTag;
+import calcite.wire.NbtCodec.Tag;
+
+import java.io.IOException;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.EnumSet;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
+
+/**
+ * Read-only source of Play packets for existing, fully generated, already lit 26.4.1 chunks.
+ * Bounds and data-pack registries are caller-controlled; new generation and relighting are
+ * deliberately not inferred from missing or incompatible save data.
+ */
+public final class SavedChunkFeed {
+    public record Dimension(int minY, int sections, boolean hasSky) {
+        public Dimension {
+            if ((minY & 15) != 0 || minY < -2032 || sections < 1 || sections > 254 || minY + 16 * sections > 2032)
+                throw new IllegalArgumentException("invalid dimension range");
+        }
+        int minSection() { return minY >> 4; }
+        int maxY() { return minY + 16 * sections; }
+    }
+
+    /** The session/world decides the entity's public update tag; raw save NBT is never sent. */
+    @FunctionalInterface
+    public interface BlockEntityProjection {
+        Optional<ChunkPacket.BlockEntity> forClient(ChunkPos chunk, CompoundTag persisted) throws IOException;
+    }
+
+    private final Path regionFolder;
+    private final Dimension dimension;
+    private final ChunkProperties properties;
+    private final ChunkSectionNbt.Registry blocks, biomes;
+    private final BlockEntityProjection projection;
+
+    public SavedChunkFeed(Path regionFolder, Dimension dimension, ChunkProperties properties,
+                          ChunkSectionNbt.Registry blocks, ChunkSectionNbt.Registry biomes, BlockEntityProjection projection) {
+        this.regionFolder = Objects.requireNonNull(regionFolder, "regionFolder");
+        this.dimension = Objects.requireNonNull(dimension, "dimension");
+        this.properties = Objects.requireNonNull(properties, "properties");
+        this.blocks = Objects.requireNonNull(blocks, "blocks");
+        this.biomes = Objects.requireNonNull(biomes, "biomes");
+        this.projection = Objects.requireNonNull(projection, "projection");
+        if (blocks.size() != properties.stateCount() || biomes.size() != properties.biomeCount())
+            throw new IllegalArgumentException("chunk registries do not match properties");
+    }
+
+    public static SavedChunkFeed vanilla(Path regionFolder, Dimension dimension, BlockEntityProjection projection) {
+        var names = VanillaWorldRegistries.v26_4_1();
+        return new SavedChunkFeed(regionFolder, dimension, ChunkProperties.vanilla26_4_1(), names.blockStates(), names.biomes(), projection);
+    }
+
+    public Optional<ChunkPacket> read(ChunkPos position) throws IOException {
+        AnvilRegionFile file;
+        try { file = AnvilRegionFile.openReadOnly(regionFolder, position.regionX(), position.regionZ()); }
+        catch (NoSuchFileException missingRegion) { return Optional.empty(); }
+        try (file) {
+            var document = ChunkNbtDocument.readFrom(file, position);
+            if (document.isEmpty()) return Optional.empty();
+            return Optional.of(fromDocument(document.get()));
+        }
+    }
+
+    public ChunkPacket fromDocument(ChunkNbtDocument document) throws IOException {
+        try {
+            var root = document.tag().children();
+            if (!(root.get("DataVersion") instanceof IntTag version) || version.value() != ChunkNbtDocument.DATA_VERSION_26_4_1)
+                throw new IOException("chunk requires the exact 26.4.1 save version");
+            String status = document.status().orElse("");
+            if (!status.equals("minecraft:full") && !status.equals("full")) throw new IOException("chunk is not full");
+            if (!(root.get("isLightOn") instanceof ByteTag lit) || lit.value() == 0)
+                throw new IOException("chunk requires relighting");
+            if (!(root.get("yPos") instanceof IntTag bottom) || bottom.value() != dimension.minSection())
+                throw new IOException("chunk dimension bottom differs");
+            var world = new WorldChunk(dimension.minY, dimension.sections, properties);
+            var sky = new ArrayList<>(Collections.<NibbleLayer>nCopies(dimension.hasSky ? dimension.sections + 2 : 0, null));
+            var block = new ArrayList<>(Collections.<NibbleLayer>nCopies(dimension.sections + 2, null));
+            var seen = new HashSet<Integer>();
+            for (ChunkSectionNbt section : document.sections()) {
+                int relative = section.y() - dimension.minSection();
+                if (!seen.add(relative)) throw new IOException("duplicate saved chunk section y=" + section.y());
+                if (relative >= -1 && relative <= dimension.sections) {
+                    block.set(relative + 1, section.light(false).orElse(null));
+                    if (dimension.hasSky) sky.set(relative + 1, section.light(true).orElse(null));
+                }
+                if (relative >= 0 && relative < dimension.sections) {
+                    RuntimePalette states = section.palette(RuntimePalette.Kind.BLOCK_STATES, blocks).orElse(null);
+                    RuntimePalette bi = section.palette(RuntimePalette.Kind.BIOMES, biomes).orElse(null);
+                    world.restoreSection(section.y() * 16, states, bi);
+                }
+            }
+            var required = EnumSet.of(WorldChunk.Heightmap.WORLD_SURFACE, WorldChunk.Heightmap.MOTION_BLOCKING,
+                    WorldChunk.Heightmap.MOTION_BLOCKING_NO_LEAVES);
+            if (root.get("Heightmaps") instanceof CompoundTag saved) {
+                for (WorldChunk.Heightmap kind : List.copyOf(required)) {
+                    if (saved.children().get(kind.name()) instanceof LongArrayTag data) {
+                        try {
+                            world.setHeightWords(kind, data.value());
+                            required.remove(kind);
+                        } catch (IllegalArgumentException invalid) {
+                            // As ChunkAccess.setHeightmap, malformed heightmaps are not retained.
+                        }
+                    }
+                }
+            }
+            world.primeHeightmaps(required);
+            var pos = document.position();
+            return ChunkPacket.fromWorld(pos, world, ChunkPacket.Light.fromLayers(sky, block), entities(pos, root.get("block_entities")));
+        } catch (IllegalArgumentException malformed) {
+            throw new IOException("invalid 26.4.1 chunk data", malformed);
+        }
+    }
+
+    private List<ChunkPacket.BlockEntity> entities(ChunkPos pos, Tag blockEntities) throws IOException {
+        if (!(blockEntities instanceof ListTag list) || list.elements().isEmpty()) return List.of();
+        var out = new ArrayList<ChunkPacket.BlockEntity>();
+        for (Tag item : list.elements()) {
+            if (!(item instanceof CompoundTag entity)) continue;
+            var tags = entity.children();
+            if (!(tags.get("x") instanceof IntTag x) || !(tags.get("y") instanceof IntTag y)
+                    || !(tags.get("z") instanceof IntTag z)) continue;
+            if ((x.value() >> 4) != pos.x() || (z.value() >> 4) != pos.z()
+                    || y.value() < dimension.minY || y.value() >= dimension.maxY()) continue;
+            var projected = projection.forClient(pos, entity);
+            if (projected.isPresent()) {
+                var sent = projected.get();
+                if (sent.y() != y.value() || sent.x() != (x.value() & 15) || sent.z() != (z.value() & 15))
+                    throw new IOException("projection changed block entity position");
+                out.add(sent);
+            }
+        }
+        return List.copyOf(out);
+    }
+}

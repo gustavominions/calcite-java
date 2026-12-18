@@ -1,0 +1,131 @@
+package calcite.world;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+
+/**
+ * Anvil's lz4-java block stream, not the LZ4 frame format.
+ * The writer uses the stream's valid raw-block form; the reader decodes both block methods.
+ */
+final class Lz4RegionBlocks {
+    private static final byte[] MAGIC = "LZ4Block".getBytes(StandardCharsets.US_ASCII);
+    private static final int RAW = 0x10, COMPRESSED = 0x20, SEED = 0x9747b28c;
+    private static final int LEVEL = 6, BLOCK = 1 << (10 + LEVEL);
+    private static final int P1 = 0x9e3779b1, P2 = 0x85ebca77, P3 = 0xc2b2ae3d, P4 = 0x27d4eb2f, P5 = 0x165667b1;
+    private Lz4RegionBlocks() {}
+
+    static byte[] writeStoredBlocks(byte[] data) {
+        ByteArrayOutputStream out = new ByteArrayOutputStream(data.length);
+        for (int pos = 0; pos < data.length; pos += BLOCK) {
+            int n = Math.min(BLOCK, data.length - pos);
+            header(out, n, checksum(data, pos, n));
+            out.write(data, pos, n);
+        }
+        header(out, 0, 0);
+        return out.toByteArray();
+    }
+    private static void header(ByteArrayOutputStream out, int n, int checksum) {
+        out.writeBytes(MAGIC);
+        out.write(RAW | LEVEL);
+        put32(out, n); put32(out, n); put32(out, checksum);
+    }
+    private static void put32(ByteArrayOutputStream out, int n) {
+        out.write(n); out.write(n >>> 8); out.write(n >>> 16); out.write(n >>> 24);
+    }
+    static byte[] readBlocks(byte[] encoded, int limit) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        int at = 0;
+        while (true) {
+            if (encoded.length - at < 21) throw new IOException("truncated LZ4 block header");
+            if (!Arrays.equals(MAGIC, 0, MAGIC.length, encoded, at, at + MAGIC.length))
+                throw new IOException("invalid LZ4 block signature");
+            int token = encoded[at + 8] & 255;
+            int method = token & 0xf0, level = token & 15;
+            int packed = read32(encoded, at + 9), size = read32(encoded, at + 13), hash = read32(encoded, at + 17);
+            at += 21;
+            if ((method != RAW && method != COMPRESSED) || packed < 0 || size < 0 ||
+                    size > (1 << (10 + level)) || packed > encoded.length - at ||
+                    (packed == 0) != (size == 0) || (method == RAW && packed != size))
+                throw new IOException("invalid LZ4 block length or method");
+            if (size == 0) {
+                if (hash != 0) throw new IOException("invalid LZ4 terminator");
+                return out.toByteArray();
+            }
+            if (size > limit - out.size()) throw new IOException("LZ4 stream exceeds size limit");
+            if (method == RAW) {
+                if (checksum(encoded, at, size) != hash) throw new IOException("LZ4 block checksum mismatch");
+                out.write(encoded, at, size);
+            } else {
+                byte[] block = decompressBlock(encoded, at, packed, size);
+                if (checksum(block, 0, size) != hash) throw new IOException("LZ4 block checksum mismatch");
+                out.writeBytes(block);
+            }
+            at += packed;
+        }
+    }
+    private static byte[] decompressBlock(byte[] in, int at, int packed, int size) throws IOException {
+        byte[] out = new byte[size];
+        int pos = 0, end = at + packed;
+        while (at < end) {
+            int code = in[at++] & 255;
+            int literal = code >>> 4;
+            if (literal == 15) {
+                int extension;
+                do {
+                    if (at == end) throw new IOException("truncated LZ4 literal length");
+                    extension = in[at++] & 255;
+                    literal += extension;
+                    if (literal > size - pos) throw new IOException("LZ4 literals exceed block length");
+                } while (extension == 255);
+            }
+            if (literal > end - at || literal > size - pos) throw new IOException("truncated LZ4 literals");
+            System.arraycopy(in, at, out, pos, literal);
+            at += literal; pos += literal;
+            if (at == end && pos == size) return out;
+            if (end - at < 2) throw new IOException("truncated LZ4 offset");
+            int offset = (in[at] & 255) | ((in[at + 1] & 255) << 8);
+            at += 2;
+            if (offset < 1 || offset > pos) throw new IOException("invalid LZ4 offset");
+            int match = (code & 15) + 4;
+            if (match == 19) {
+                int extension;
+                do {
+                    if (at == end) throw new IOException("truncated LZ4 match length");
+                    extension = in[at++] & 255;
+                    match += extension;
+                    if (match > size - pos) throw new IOException("LZ4 match exceeds block length");
+                } while (extension == 255);
+            }
+            if (match > size - pos) throw new IOException("LZ4 match exceeds block length");
+            for (int i = 0; i < match; i++, pos++) out[pos] = out[pos - offset];
+        }
+        if (pos != size) throw new IOException("LZ4 block length mismatch");
+        return out;
+    }
+    private static int read32(byte[] b, int i) {
+        return (b[i] & 255) | ((b[i + 1] & 255) << 8) | ((b[i + 2] & 255) << 16) | (b[i + 3] << 24);
+    }
+    private static int round(int acc, int x) { return Integer.rotateLeft(acc + x * P2, 13) * P1; }
+    private static int checksum(byte[] b, int pos, int n) {
+        int end = pos + n;
+        int hash;
+        if (n >= 16) {
+            int v1 = SEED + P1 + P2, v2 = SEED + P2, v3 = SEED, v4 = SEED - P1;
+            do {
+                v1 = round(v1, read32(b, pos)); v2 = round(v2, read32(b, pos + 4));
+                v3 = round(v3, read32(b, pos + 8)); v4 = round(v4, read32(b, pos + 12));
+                pos += 16;
+            } while (pos <= end - 16);
+            hash = Integer.rotateLeft(v1, 1) + Integer.rotateLeft(v2, 7) + Integer.rotateLeft(v3, 12) + Integer.rotateLeft(v4, 18);
+        } else hash = SEED + P5;
+        hash += n;
+        while (pos <= end - 4) { hash = Integer.rotateLeft(hash + read32(b, pos) * P3, 17) * P4; pos += 4; }
+        while (pos < end) hash = Integer.rotateLeft(hash + (b[pos++] & 255) * P5, 11) * P1;
+        hash = (hash ^ (hash >>> 15)) * P2;
+        hash = (hash ^ (hash >>> 13)) * P3;
+        // StreamingXXHash32.asChecksum() exposes 28 bits in the lz4-java block stream.
+        return (hash ^ (hash >>> 16)) & 0x0fffffff;
+    }
+}

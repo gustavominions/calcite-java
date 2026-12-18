@@ -1,0 +1,248 @@
+{
+  "calx_commit": "34c6db6258fa2dc92ddef2946e2702d3eb702c76",
+  "config": "strict-math",
+  "fixture_files": {
+    "cases/allow_list/generated.json": "3787c9bf63fa88ac5e74c73f63d993a23fd5a6c7c62a9a8a95200c3c6171e4c5",
+    "cases/biomes/generated.json": "af8d8ece3c805b83a21b4f94c8b005b79eaba3c390747a4cb37f1b73a2fd8947",
+    "cases/block_entity/generated.json": "026e8e47a5258b1040421de334cd4697298d80b829fc7ed650f45d7e113283d2",
+    "cases/block_state/ranges.json": "ac50cd00d1bae5696cd8670736bb5c4ddb3228a5c39cd4de5aab42a11cb76fa3",
+    "cases/block_state/syntax.json": "f6e63f08db334de29bcf276c3b5cf93535d4e8b5c0ea7272f6f64e61409dd5b0",
+    "cases/carvers/generated.json": "0ee839ca475119f0dcd6cd1ec9f49725fd6e832e3098f77d8ff52410f8323515",
+    "cases/chunk/generated.json": "bd7df07dcee98bb255ecb3a26790208abec228cbe83788471ce0016dbc0c5165",
+    "cases/chunk_nbt/generated.json": "860c84ddc2c323c28643be77bd325bbde04e397790950ac83ab7662babb70828",
+    "cases/collections/generated.json": "9230f8b3e54b589204f12240ac87c218075acf30cf539ca623de16c5ff68298d",
+    "cases/collections/removal.json": "1911dddd19f3520d8667473989986f0ff29b466c0d374428aace69f834731adf",
+    "cases/command_parse/generated.json": "3f5e4eb2f199ad945bcce3e11f70311c2f4d158dbdd7513c4a49205ecb6892e6",
+    "cases/command_parse/tags.json": "4420ca6064c1f56ce833a471e0527724bd738f998f2a74cd794203447bf70759",
+    "cases/datafix/chunk_flattening.json": "9a63b1207625bd44a0a7735db8ed17d5535dba3abe759e6dc98f30b3fdfadf27",
+    "cases/datafix/chunks.json": "1d5410643222b1e1eebff09e20508dab83947ead2dc66322195bf7d5c2366d81",
+    "cases/datafix/early.json": "d35d7e507c68aeeb8b5499b871b81633f2378d2ae5ab5b3a107a2f9d19642ebe",
+    "cases/datafix/flattening.json": "2d6c3132ed891350fa576b1cd2eb016f36c35b7a193a5761d78eb8829743a5e0",
+    "cases/datafix/generated.json": "d0f320b987e04f4eb52540937750c887f5257fa0773178b56c933a33ec6a5e47",
+    "cases/datafix/levels.json": "d7c0d61c1599e5d4cd43e0d7fcb0d597d40254b13eed95ac441e801d36b8f63a",
+    "cases/datafix/older.json": "64932d289e0e302a86d12e705fd00e591b06a92907415b23a623d4eba8e8a522",
+    "cases/datafix/players.json": "33c5f51687d3b3c3de359728d94510018ebdd0a338139e54b8e066fc2bf397c3",
+    "cases/datafix/progress.json": "62eb037bc55d60c75a1e3df36776d6182488f5fcdb1bd0009432084cb19116f6",
+    "cases/datafix/rereads.json": "c61ff99952d9e6562cfc17dc88e21156ba39aa03ccd695dde1b30a093b9fa535",
+    "cases/datafix/saved.json": "1d40a09cb228f4781598ac951bee3122cbcd02b4b40acc6c55dea1265cf39a49",
+    "cases/datafix/world_gen.json": "2edaba643d4d859825e1c7d3681c43adce6790dc0ef89cd6ef7fc2105a732029",
+    "cases/density/generated.json": "4bee54ed35c735f5a25198bf429a8bfa3dd387019a56bbd324c387f70981f6d6",
+    "cases/density/range_choice_holes.json": "10c376bec02eebddbf51136b378f9564e4d3622194762e3d2ad5c57120241098",
+    "cases/distance/generated.json": "23b579ccb12d8f87ae23d990f5d870e6d6aa431fe922ba13df17f25e4e13aa62",
+    "cases/entities_poi/generated.json": "dd1b928bb460758a2b46e217e58c325cd4ef28e816b2318e2f3ef4028b1dd318",
+    "cases/environment/colors.json": "c239417c49a8bb4a16e748e2365ba45ed9eb473532a4218027b408040b1f442d",
+    "cases/environment/generated.json": "f66477080bbcc99d6d15a0362be42afac0c6de664bb798ad80a679dd8de3f0d5",
+    "cases/features/generated.json": "46af84354b9cc93c8961e32e83e4b9f44093ff694ecb9bbca210f1d6d1ad1a61",
+    "cases/features/grid.json": "7921b48ff3bc264fead53d4ddc3c571086cb4b3a8773a39f022dee010ea70045",
+    "cases/features/orders.json": "d046ab1f0bdf5061a862ce7991d8d3cddde635400c15b2c4f253d11f8c7ab4fd",
+    "cases/features/structured.json": "7246127d75450636c02cff558db570294ae1222cd2862cb3a96e14f4a0172e29",
+    "cases/filefix/generated.json": "6be697d88fa109e0918e748764cb6f1de55342a2d0e9d99f606cfeddf968c0fb",
+    "cases/items/generated.json": "40130951870bfcf89950d263102a73f0530861f12b00d609cffbd56a169a6688",
+    "cases/level_data/generated.json": "f0aee0b7daeb6a021e877a2c2e8d1c8fb3f2c95368c858a5d82e55e0a5dd96d6",
+    "cases/levels/generated.json": "02fadc447999e2aaa63c5502aadd36854ec277067c69cd2db3fdb1c08fca0482",
+    "cases/light/edits.json": "0a46a4507011f81c460ed9bb9bc16d460560269906727940ab3bb4530e936cf1",
+    "cases/light/generated.json": "a476a037fcc04f7a8893c8eefdde55905db5340dc6395ca31bbe90df21630e7b",
+    "cases/math/generated.json": "4d552a9831f0f271abc778ac0c16f591ddc2d63c59eee9e2c659289fde1314d2",
+    "cases/mth/generated.json": "244cf0489ef08b1ac6a31f453be1d53a7ecc8287f4fc93485fd6da9861782899",
+    "cases/nbt/binary.json": "bfb6d4b54e453f19c43db051dc65787a3778ad5df7b771f5db6348b6eb0b7024",
+    "cases/nbt/limits.json": "8679862e310e351aec512244c19496131bd6e695462c2614c049b0b3a663092d",
+    "cases/nbt/snbt.json": "dba89771e70b8b82f699da42c27d1191b4abbaeec05bcbf06f42d6e615423537",
+    "cases/noise/generated.json": "e0fb47871d2c93657450ce470f1c5172808aa23e5102ab0739900fff4f5f83d8",
+    "cases/packs/generated.json": "81a3d046a6367e2646f1b95d694630cb2ae18c66f9345353c43506b243501932",
+    "cases/palette/generated.json": "91343d5a71739e92da339cfda1d62cbdff0fa5e089183e4a39ebea794ef03759",
+    "cases/ping/basic.json": "9cc0fe66f77ac54bb80f00da23ba9c15102518ee5041fa3f55f1b1162cd46ca6",
+    "cases/region/edges.json": "b12a565d6d104a0dfcbac6f02d32f235125f6c69ddab14dd1e6965ec2b410344",
+    "cases/region/generated.json": "b01d1c7ecdbf0154d31ab35321ae64c349a05cd406956f89ccb5f434015d4144",
+    "cases/registries/configuration.json": "d38be13d5656b915870b05321adc6dc529ca08d34dfd9dbfb105e4dbd3c38b7f",
+    "cases/rng/edges.json": "907ff22a7acc8971e87ca452cbb80c2b1a1afad05f11fb3100ab85ae2b532cad",
+    "cases/rng/generated.json": "28bc247219781c702d4b6d1d264080c5e91e99e4597bf2f8ca1b10b7824227ff",
+    "cases/spawn/generated.json": "f32efcb4fb0f2e0abb02554363e95359dd9d6078a9265ff8cf69dd5b50f77398",
+    "cases/stats/generated.json": "f86232c6a8887546220278529318605ffbce2e6f5401d6ef799e2e9cf2c0a728",
+    "cases/strictmath/generated.json": "980710f0af2926d238aec33df890e15abceb65cb0e9007ebde26f18807ef2b0d",
+    "cases/structures/generated.json": "c8f40b2f7bf69e71c7fbbb6ad96cd1fcd45081c9a8a0d9c88244b85bf9857630",
+    "cases/surface/generated.json": "e2babadecacdbdc7aaa4f3fc3153587a52decda30fe2c4649e4416afd2c47fdf",
+    "cases/terrain/generated.json": "5a39d853a80cdadac84520df1da6d2973bfe02d7b715a1953dbd71e46c901ab4",
+    "cases/text/basic.json": "122658ff29fb404370bbc45072151451be871c70f65d2b0685221d73999eae5e",
+    "cases/text/contents.json": "4af13e5088e13ee25342c4d82238587829dcd19558991040755185f7f0405254",
+    "cases/text/lone-surrogate.json": "a3f7cfe2bc90e0c96bd269b0638e0f3e9933320345bda0feb37f17f892548cbf",
+    "cases/tickets/generated.json": "405fabf12875110667ae35abb3b68a98017b7189c87ccfc13a65ba7b130d7397",
+    "cases/ticks/generated.json": "f7370bf3cbe52377ad0bc67e80d6be0361440752d98603c2dd5ee21be180aec2",
+    "cases/world_folder/generated.json": "e52803ece244a4ed000a2c1719a29e41ceb16e842eed3f6f5d76cebe0c9b010e"
+  },
+  "game_version": "26.4.1",
+  "implementation": "Calcite",
+  "optional_game_data": {
+    "path": "oracle/jars/server-26.4.1.jar",
+    "sha1": "20079a472e74225dc17f924ae69eb7710b372f58",
+    "sha256": "ca9ff6a1b27e603d4abb3660eb00884019675471f8cfe99a4f4659d2c79ffa96"
+  },
+  "recorded_cases": 85976,
+  "reference_files": {
+    "expected/26.4.1/allow_list.json": {
+      "cases": 760,
+      "sha256": "8c6f77217bca2f609a28470e0be41e8cf133a9e5525f4015a664f80168dc54b3"
+    },
+    "expected/26.4.1/biomes.json": {
+      "cases": 210,
+      "sha256": "c3302cac59bf7ea5ceadd5c1ce56c3ac2f57f4db39aff547064335cdfe4109f3"
+    },
+    "expected/26.4.1/block_entity.json": {
+      "cases": 348,
+      "sha256": "39f2fce82ddbf0967ddd111791d3cfcbe51efb1166fb210d942e840dc4b3ba9d"
+    },
+    "expected/26.4.1/block_state.json": {
+      "cases": 104,
+      "sha256": "93c9e82f1072c99c2cbb81d78feb4385d8388aa2ca54da33db5c8e085d3c186a"
+    },
+    "expected/26.4.1/carvers.json": {
+      "cases": 227,
+      "sha256": "424b51ddd747a3ca1484a55d1a8c89332c94a26b080a0ce80daaa225a90f6a31"
+    },
+    "expected/26.4.1/chunk.json": {
+      "cases": 13,
+      "sha256": "c6736b0f3e2b7dc30fc7869ea330535bf7810b94403fd21b0247230dd65432d5"
+    },
+    "expected/26.4.1/chunk_nbt.json": {
+      "cases": 265,
+      "sha256": "5999923d469d452e06fd000e1a183455d94bf58c052e5461c972560f8dbb8346"
+    },
+    "expected/26.4.1/collections.json": {
+      "cases": 420,
+      "sha256": "dbe31d0106019a724151d18cdf7a102b41e4d71f314b42bc3b9f2cb07604c220"
+    },
+    "expected/26.4.1/command_parse.json": {
+      "cases": 74813,
+      "sha256": "815a2bb627c48995a2395ae065a902561ab69d983e53670ad8dd941863ba6475"
+    },
+    "expected/26.4.1/datafix.json": {
+      "cases": 1701,
+      "sha256": "0e1064b0c2c7e7b20b7456c328cd3b60bef28e62da19b3d3434df62b07e33c3f"
+    },
+    "expected/26.4.1/density.json": {
+      "cases": 842,
+      "sha256": "588c9797407d0f87dc8ac5777673aee9af48d18fb8c2c3cb9968a907fa5298d2"
+    },
+    "expected/26.4.1/distance.json": {
+      "cases": 102,
+      "sha256": "f395e7187621bff6c0374f9758a6846dafc2de97f4dc39ab96cecd6d9374082b"
+    },
+    "expected/26.4.1/entities_poi.json": {
+      "cases": 147,
+      "sha256": "953762e659c95cfdb18b5b3934bd76aa33aad52fcc2a8dcd9b66807fc7ed2657"
+    },
+    "expected/26.4.1/environment.json": {
+      "cases": 92,
+      "sha256": "51aead0ea9642ccab8fc1f4bf7e1e7ba2bc27b5746277179b034124809dc7a9a"
+    },
+    "expected/26.4.1/features.json": {
+      "cases": 640,
+      "sha256": "65f108f49f6bdf7e805a85d653d7a85579966a7dbb6e1868ceed11c8e6a8726e"
+    },
+    "expected/26.4.1/filefix.json": {
+      "cases": 175,
+      "sha256": "52cf3605af3ec8032c58a95f002488de77e12b0e633ccc64bf0cb76f43ee58b3"
+    },
+    "expected/26.4.1/items.json": {
+      "cases": 1155,
+      "sha256": "ebdd5ae5be805de1b12eaf1818a904f677cc7fae33e6e5e3ae0e93d38b1c3efe"
+    },
+    "expected/26.4.1/level_data.json": {
+      "cases": 128,
+      "sha256": "7e35ef48834b33a0b4c3ce93dfdc1d811af85d29eacfed7e6c47575286b34a73"
+    },
+    "expected/26.4.1/levels.json": {
+      "cases": 270,
+      "sha256": "0db327c4fa3bb1a2a6a29bc0832f1c96f13726f232f36ae0a912c799c48b2429"
+    },
+    "expected/26.4.1/light.json": {
+      "cases": 35,
+      "sha256": "8935c2fbe2ace8985f7b7be7a8f1ce0518f3d953e6f3ce368b4bd77ae69b537f"
+    },
+    "expected/26.4.1/math.json": {
+      "cases": 73,
+      "sha256": "03ae2129f5d89565e924f76ad1267e28188bb89640139f48f56e8d9b0e95bd67"
+    },
+    "expected/26.4.1/mth.json": {
+      "cases": 16,
+      "sha256": "5de9e2f0cb20b525ed99e74030b24fc7d60f91a0e9f7bc9ffe8a61bf7fd24064"
+    },
+    "expected/26.4.1/nbt.json": {
+      "cases": 90,
+      "sha256": "eea1a6e8154fdd534d3f3a08af1e9e48cb47f5fab53ba5a5e1fadcce24d1f405"
+    },
+    "expected/26.4.1/noise.json": {
+      "cases": 1001,
+      "sha256": "6ca7fd96fc17dfc82a5ea90e3f6f62b9dc64e23b75c3b260184776cc2ff7c547"
+    },
+    "expected/26.4.1/packs.json": {
+      "cases": 229,
+      "sha256": "63ca4c5f8b26f15be50ac84182266f10fd934f044442b3e2c84a4bc66a509436"
+    },
+    "expected/26.4.1/palette.json": {
+      "cases": 129,
+      "sha256": "db6aa0e51e9819b53afba8f3a721453d3e9762b08a1df1fafbf41a620449ee11"
+    },
+    "expected/26.4.1/ping.json": {
+      "cases": 5,
+      "sha256": "0d1af70134569e15264053ce9e130cb95a2ee0212fa4883f67e5c9f7027eebea"
+    },
+    "expected/26.4.1/quarantine.json": {
+      "cases": 0,
+      "sha256": "554f6b7d39bb32e4c65c20f7f7fe1d7413ba5c9dec44845d889fe6ae45096e82"
+    },
+    "expected/26.4.1/region.json": {
+      "cases": 6,
+      "sha256": "fba15e8e3c45dcef1fccea71bd461c99ce9d69ca175381c2ab9952c6d65f109d"
+    },
+    "expected/26.4.1/registries.json": {
+      "cases": 167,
+      "sha256": "bbfc179fe04e27c9628d21fa762f06f85b4d5f0cc589faecb75601c3baac2422"
+    },
+    "expected/26.4.1/rng.json": {
+      "cases": 182,
+      "sha256": "30f7563e9d41cb42805254a81ad4d0bf73f3b80de9a67d7a14fa2597f68cb575"
+    },
+    "expected/26.4.1/spawn.json": {
+      "cases": 21,
+      "sha256": "07c6ef112f5fece2676e46e40a3e85563baaa5da9ace990030d8c2fdc6444687"
+    },
+    "expected/26.4.1/stats.json": {
+      "cases": 31,
+      "sha256": "c5a19c8a961434e2040790b60700a1c95905942dc6258093317bd794ebee5896"
+    },
+    "expected/26.4.1/strictmath.json": {
+      "cases": 73,
+      "sha256": "87575e56cd8b783ece91f2a629cf5d7d533ec9cd0788db6e58d99d9fbe90cdd3"
+    },
+    "expected/26.4.1/structures.json": {
+      "cases": 89,
+      "sha256": "d22130532bd56de2a05a18df628c1d6fd46906e354f0808c87ad845ab4bd36d6"
+    },
+    "expected/26.4.1/surface.json": {
+      "cases": 246,
+      "sha256": "f23d6988dca1fe939c6b7277047842ba8270c4aaf7440175f936116c91125558"
+    },
+    "expected/26.4.1/terrain.json": {
+      "cases": 83,
+      "sha256": "bd5af9f39c01f4fe9afac822b61b64c0455fc997e3bb840fd79a9efaa790897d"
+    },
+    "expected/26.4.1/text.json": {
+      "cases": 363,
+      "sha256": "bd40706b437e944bb156718bb5ebf6de5f89299e8edd7a4e2f48b512a41a49c0"
+    },
+    "expected/26.4.1/tickets.json": {
+      "cases": 274,
+      "sha256": "ec7dd4a0fc092eb59248b49582aa7cd381101fddd3997d2422a96d1f1a25c810"
+    },
+    "expected/26.4.1/ticks.json": {
+      "cases": 193,
+      "sha256": "536fb29b6540ae8697ed7e2d4d6a0c56a9e252703c40d408cd3992a399a0ab56"
+    },
+    "expected/26.4.1/world_folder.json": {
+      "cases": 258,
+      "sha256": "a2a6c06aedb91d100144759a17d9f8d93c0c7c0bc553f308826dab73a8923f89"
+    }
+  },
+  "schema_version": 1,
+  "source_commit": "2246d8100a78d9ab7784a3907e5d95fb0e051c80"
+}

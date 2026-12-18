@@ -1,0 +1,202 @@
+package calcite.oracle;
+
+import calcite.runtime.TicketsOracle;
+import calcite.runtime.TicksOracle;
+import calcite.world.ChunkOracle;
+import calcite.world.NoiseOracle;
+import calcite.world.PaletteOracle;
+import calcite.world.RngOracle;
+
+import java.io.BufferedInputStream;
+import java.io.BufferedOutputStream;
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
+import java.io.EOFException;
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.charset.CodingErrorAction;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/** Upstream rig v1's binary-framed stdin/stdout contract. */
+public final class Main {
+    private static final int HEADER_LIMIT = 64 << 20;
+    private static final int BLOB_TOTAL_LIMIT = 128 << 20;
+    private static final Map<String, Integer> PROBES = Map.ofEntries(
+            Map.entry("ping", 1), Map.entry("math", 2), Map.entry("strictmath", 2), Map.entry("mth", 2),
+            Map.entry("rng", 1), Map.entry("ticks", 1), Map.entry("tickets", 1), Map.entry("palette", 1),
+            Map.entry("collections", 1), Map.entry("allow_list", 1), Map.entry("noise", 1), Map.entry("chunk", 1));
+    private Main() {}
+
+    public static void main(String[] args) throws IOException {
+        boolean intrinsic = args.length == 1 && args[0].equals("--intrinsics");
+        if (args.length != 0 && !intrinsic) throw new IllegalArgumentException("usage: java calcite.oracle.Main [--intrinsics]");
+        run(new DataInputStream(new BufferedInputStream(System.in)),
+                new DataOutputStream(new BufferedOutputStream(System.out)), intrinsic);
+    }
+
+    static void run(DataInputStream in, DataOutputStream out, boolean intrinsic) throws IOException {
+        boolean introduced = false;
+        for (;;) {
+            var f = read(in);
+            if (f == null) return;
+            switch (String.valueOf(f.header.get("type"))) {
+                case "hello" -> {
+                    if (introduced || !Long.valueOf(1).equals(f.header.get("protocol")))
+                        throw new IOException("invalid rig hello");
+                    introduced = true;
+                    emit(out, Map.of("type", "hello", "protocol", 1, "adapter", "calcite-java",
+                            "game_version", "26.4.1", "probes", PROBES,
+                            "about", Map.of("java.vm.version", System.getProperty("java.vm.version"),
+                                    "os.arch", System.getProperty("os.arch"),
+                                    "config", intrinsic ? "intrinsics" : "strict-math")), List.of());
+                }
+                case "run" -> {
+                    if (!introduced) throw new IOException("hello must precede run");
+                    var result = handle(f, intrinsic);
+                    emit(out, result.header, result.blobs);
+                }
+                case "bye" -> {
+                    if (!introduced) throw new IOException("hello must precede bye");
+                    emit(out, Map.of("type", "bye"), List.of());
+                    return;
+                }
+                default -> throw new IOException("unsupported rig message");
+            }
+        }
+    }
+
+    private static Frame handle(Frame f, boolean intrinsic) throws IOException {
+        var h = new LinkedHashMap<String,Object>();
+        h.put("type", "result");
+        h.put("id", f.header.get("id"));
+        h.put("status", "ok");
+        try {
+            var input = Json.object(f.header.get("input"));
+            String probe = string(f.header.get("probe"));
+            return switch (probe) {
+                case "ping" -> {
+                    var echo = new LinkedHashMap<String,Object>();
+                    echo.put("echo", input.get("echo"));
+                    h.put("output", echo);
+                    yield new Frame(h, f.blobs);
+                }
+                case "math", "strictmath" -> {
+                    h.put("output", Map.of());
+                    yield new Frame(h, List.of(MathProbes.unaryOrBinary(string(input.get("fn")), f.blobs,
+                            probe.equals("math") && intrinsic)));
+                }
+                case "ticks" -> {
+                    if (!f.blobs.isEmpty()) throw new IllegalArgumentException("ticks takes no blobs");
+                    h.put("output", Map.of());
+                    yield new Frame(h, List.of(TicksOracle.run(input)));
+                }
+
+                case "tickets" -> {
+                    if (!f.blobs.isEmpty()) throw new IllegalArgumentException("tickets takes no blobs");
+                    h.put("output", Map.of());
+                    yield new Frame(h, List.of(TicketsOracle.run(input)));
+                }
+                case "noise" -> {
+                    var result = NoiseOracle.run(input, f.blobs);
+                    h.put("output", result.output());
+                    yield new Frame(h, result.blobs());
+                }
+                case "chunk" -> {
+                    if (!f.blobs.isEmpty()) throw new IllegalArgumentException("chunk takes no blobs");
+                    h.put("output", Map.of());
+                    yield new Frame(h, List.of(ChunkOracle.run(input)));
+                }
+                case "collections" -> {
+                    if (!f.blobs.isEmpty()) throw new IllegalArgumentException("collections takes no blobs");
+                    h.put("output", Map.of());
+                    yield new Frame(h, List.of(CollectionsOracle.run(input)));
+                }
+                case "allow_list" -> {
+                    h.put("output", Map.of());
+                    yield new Frame(h, List.of(AllowListOracle.run(input, f.blobs)));
+                }
+                case "palette" -> {
+                    if (!f.blobs.isEmpty()) throw new IllegalArgumentException("palette takes no blobs");
+                    h.put("output", Map.of());
+                    yield new Frame(h, List.of(PaletteOracle.run(input)));
+                }
+                case "rng" -> {
+                    if (!f.blobs.isEmpty()) throw new IllegalArgumentException("rng takes no blobs");
+                    var result = RngOracle.run(input);
+                    h.put("output", result.output());
+                    yield new Frame(h, List.of(result.data()));
+                }
+                case "mth" -> {
+                    try {
+                        var data = MathProbes.mth(string(input.get("fn")), f.blobs);
+                        h.put("output", Map.of());
+                        yield new Frame(h, List.of(data));
+                    } catch (ArrayIndexOutOfBoundsException ex) {
+                        h.put("output", Map.of("exception", "ArrayIndexOutOfBoundsException",
+                                "error", "Index out of bounds for length 257"));
+                        yield new Frame(h, List.of());
+                    }
+                }
+                default -> {
+                    h.put("status", "unimplemented");
+                    h.put("message", "probe is not implemented in this Java adapter");
+                    yield new Frame(h, List.of());
+                }
+            };
+        } catch (RuntimeException ex) {
+            h.put("status", "error");
+            h.remove("output");
+            h.put("message", ex.getMessage() == null ? ex.getClass().getSimpleName() : ex.getMessage());
+            return new Frame(h, List.of());
+        }
+    }
+
+    private static String string(Object value) {
+        if (value instanceof String s) return s;
+        throw new IllegalArgumentException("expected string");
+    }
+
+    static Frame read(DataInputStream in) throws IOException {
+        int first = in.read();
+        if (first < 0) return null;
+        int length = (first << 24) | (in.readUnsignedByte() << 16) | (in.readUnsignedByte() << 8) | in.readUnsignedByte();
+        if (length < 1 || length > HEADER_LIMIT) throw new IOException("rig header length out of bounds");
+        String json = StandardCharsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(readExact(in, length))).toString();
+        Map<String,Object> h;
+        try { h = Json.object(Json.parse(json)); }
+        catch (IllegalArgumentException ex) { throw new IOException("invalid rig JSON", ex); }
+        var body = new ArrayList<byte[]>();
+        var lengths = h.getOrDefault("blobs", List.of());
+        if (!(lengths instanceof List<?> sizes)) throw new IOException("invalid blob lengths");
+        long total = 0;
+        for (var size : sizes) {
+            if (!(size instanceof Long n) || n < 0 || n > BLOB_TOTAL_LIMIT || (total += n) > BLOB_TOTAL_LIMIT)
+                throw new IOException("rig blob length exceeds budget");
+        }
+        for (var size : sizes) body.add(readExact(in, ((Long)size).intValue()));
+        return new Frame(h, body);
+    }
+
+    private static byte[] readExact(DataInputStream in, int len) throws IOException {
+        byte[] bytes = in.readNBytes(len);
+        if (bytes.length != len) throw new EOFException("truncated rig frame");
+        return bytes;
+    }
+
+    static void emit(DataOutputStream out, Map<String, ?> header, List<byte[]> blobs) throws IOException {
+        var h = new LinkedHashMap<String,Object>(header);
+        h.put("blobs", blobs.stream().map(b -> b.length).toList());
+        var json = Json.stringify(h).getBytes(StandardCharsets.UTF_8);
+        out.writeInt(json.length);
+        out.write(json);
+        for (byte[] blob : blobs) out.write(blob);
+        out.flush();
+    }
+
+    static record Frame(Map<String,Object> header, List<byte[]> blobs) {}
+}

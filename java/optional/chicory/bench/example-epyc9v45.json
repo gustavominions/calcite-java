@@ -1,0 +1,93 @@
+{
+  "metric": "ns per 13-byte echo including UTF-8 log and output, in-process",
+  "upstream_commit": "2246d8100a78d9ab7784a3907e5d95fb0e051c80",
+  "fixture_sha256": "9d5344fd6ac9436267ad209a3047139baec0372c72d14df665e7ef5b1b8fc5b4",
+  "wasmtime_shared_object_sha256": "dbddebf759fa4779d4ea07529ff296d62c00f2e3ae492afeb462fab6e596c974",
+  "java_runtime": "openjdk version \"21.0.13.1\" 2026-11-17 LTS\nOpenJDK Runtime Environment Temurin-21.0.13.1+2 (build 21.0.13.1+2-LTS)\nOpenJDK 64-Bit Server VM Temurin-21.0.13.1+2 (build 21.0.13.1+2-LTS, mixed mode, sharing)",
+  "architecture": "x86_64",
+  "forks_per_runtime": 4,
+  "warmup_calls": 10000,
+  "calls_per_batch": 100000,
+  "order": "alternating balanced pairs, new process each time",
+  "batches_ns_per_call": {
+    "native": [
+      [
+        924.73786,
+        1165.04823,
+        855.68531,
+        858.54208,
+        807.84956
+      ],
+      [
+        1321.89979,
+        1285.80633,
+        1199.16143,
+        1263.00487,
+        1355.4582
+      ],
+      [
+        1435.63478,
+        1122.00006,
+        1247.66008,
+        1376.94478,
+        907.90553
+      ],
+      [
+        829.29477,
+        799.12397,
+        817.50366,
+        877.24183,
+        834.35913
+      ]
+    ],
+    "java": [
+      [
+        1094.1,
+        518.1,
+        570.8,
+        529.0,
+        523.5
+      ],
+      [
+        2542.7,
+        813.1,
+        888.4,
+        742.6,
+        844.4
+      ],
+      [
+        3547.8,
+        1450.1,
+        1840.7,
+        1407.7,
+        1426.3
+      ],
+      [
+        1526.0,
+        870.3,
+        973.1,
+        1605.7,
+        1039.5
+      ]
+    ]
+  },
+  "fork_medians_ns_per_call": {
+    "native": [
+      858.54208,
+      1285.80633,
+      1247.66008,
+      829.29477
+    ],
+    "java": [
+      529.0,
+      844.4,
+      1450.1,
+      1039.5
+    ]
+  },
+  "median_of_fork_medians_ns_per_call": {
+    "native": 1053.1010800000001,
+    "java": 941.95
+  },
+  "java_over_native_latency_ratio": 0.8944535504607022
+}

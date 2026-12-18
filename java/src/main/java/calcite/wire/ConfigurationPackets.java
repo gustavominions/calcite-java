@@ -1,0 +1,298 @@
+package calcite.wire;
+
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.UUID;
+
+import static calcite.wire.MinecraftProtocol.State.CONFIGURATION;
+import static calcite.wire.PacketRegistry.Direction.CLIENTBOUND;
+import static calcite.wire.PacketRegistry.Direction.SERVERBOUND;
+
+/** Codecs for the configuration packets ported from the pinned 26.4.1 upstream. */
+public final class ConfigurationPackets {
+    private ConfigurationPackets() {}
+    private static final int MAX_STR = 32767;
+    private static final int MAX_REGISTRY_ENTRIES = 65536;
+    public enum ChatVisibility { FULL, SYSTEM, HIDDEN }
+    public enum MainHand { LEFT, RIGHT }
+    public enum ParticleStatus { ALL, DECREASED, MINIMAL }
+    public record ClientInformation(String language, byte viewDistance, ChatVisibility chatVisibility,
+                                    boolean chatColors, int modelCustomisation, MainHand mainHand,
+                                    boolean textFiltering, boolean allowsListing, ParticleStatus particleStatus) {
+        public static ClientInformation defaults() {
+            return new ClientInformation("en_us", (byte) 2, ChatVisibility.FULL, true, 0, MainHand.RIGHT,
+                    false, false, ParticleStatus.ALL);
+        }
+    }
+    public record TagIds(String name, List<Integer> ids) {
+        public TagIds { ids = List.copyOf(ids); }
+    }
+    public record RegistryTags(String registry, List<TagIds> tags) {
+        public RegistryTags { tags = List.copyOf(tags); }
+    }
+    public record CustomPayload(String channel, byte[] bytes) {
+        public CustomPayload { bytes = bytes.clone(); }
+        @Override public byte[] bytes() { return bytes.clone(); }
+    }
+    public record KnownPack(String namespace, String id, String version) {}
+    public record RegistryEntry(String id, NbtCodec.Tag data) {}
+    public record RegistryData(String id, List<RegistryEntry> entries) {
+        public RegistryData { entries = List.copyOf(entries); }
+    }
+
+    private static PacketReader expect(byte[] packet, PacketRegistry.Direction direction, String name) throws ProtocolException {
+        PacketReader r = new PacketReader(packet);
+        if (!PacketRegistry.name(CONFIGURATION, direction, r.varInt()).equals(name)) {
+            throw new ProtocolException("Expected configuration packet " + name);
+        }
+        return r;
+    }
+    private static PacketWriter header(PacketRegistry.Direction direction, String name) {
+        int id = PacketRegistry.id(CONFIGURATION, direction, name);
+        if (id < 0) throw new IllegalStateException("no pinned packet ID for " + name);
+        return new PacketWriter().varInt(id);
+    }
+
+    static String id(String value) throws ProtocolException {
+        int colon = value.indexOf(':');
+        String namespace = colon < 0 ? "" : value.substring(0, colon);
+        String path = colon < 0 ? value : value.substring(colon + 1);
+        if (namespace.isEmpty()) namespace = "minecraft";
+        if (namespace.equals("..") || !validPart(namespace, false) || !validPart(path, true)) {
+            throw new ProtocolException("Invalid resource identifier");
+        }
+        return colon > 0 ? value : namespace + ':' + path;
+    }
+
+    private static boolean validPart(String part, boolean path) {
+        for (int i = 0; i < part.length(); i++) {
+            char c = part.charAt(i);
+            if (!(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '_' || c == '.' || c == '-' || path && c == '/')) return false;
+        }
+        return true;
+    }
+
+    public static byte[] writeKnownPacks(PacketRegistry.Direction direction, List<KnownPack> packs) {
+        Objects.requireNonNull(packs);
+        if (packs.size() > 64) throw new IllegalArgumentException("known pack list exceeds 64");
+        PacketWriter w = header(direction, "select_known_packs").varInt(packs.size());
+        for (KnownPack pack : packs) w.string(pack.namespace(), MAX_STR).string(pack.id(), MAX_STR).string(pack.version(), MAX_STR);
+        return w.toByteArray();
+    }
+
+    public static List<KnownPack> readKnownPacks(PacketRegistry.Direction direction, byte[] packet) throws ProtocolException {
+        PacketReader r = expect(packet, direction, "select_known_packs");
+        int n = r.count(64);
+        var list = new ArrayList<KnownPack>(n);
+        for (int i = 0; i < n; i++) list.add(new KnownPack(r.string(MAX_STR), r.string(MAX_STR), r.string(MAX_STR)));
+        r.finish();
+        return List.copyOf(list);
+    }
+
+    public static byte[] writeRegistry(RegistryData data) throws IOException {
+        if (data.entries().size() > MAX_REGISTRY_ENTRIES) throw new ProtocolException("too many registry entries");
+        PacketWriter w = header(CLIENTBOUND, "registry_data").string(id(data.id()), MAX_STR).varInt(data.entries().size());
+        for (RegistryEntry e : data.entries()) {
+            w.string(id(e.id()), MAX_STR).bool(e.data() != null);
+            if (e.data() != null) w.raw(NbtCodec.writeNetwork(e.data()));
+            if (w.size() > TcpFrameCodec.MAX_INFLATED_BYTES) throw new ProtocolException("registry packet over budget");
+        }
+        return w.toByteArray();
+    }
+
+    public static RegistryData readRegistry(byte[] packet) throws IOException {
+        PacketReader r = expect(packet, CLIENTBOUND, "registry_data");
+        String registry = id(r.string(MAX_STR));
+        int n = r.count(MAX_REGISTRY_ENTRIES);
+        var entries = new ArrayList<RegistryEntry>(Math.min(n, 1024));
+        for (int i = 0; i < n; i++) {
+            String name = id(r.string(MAX_STR));
+            entries.add(new RegistryEntry(name, r.bool() ? NbtCodec.readNetwork(r, NbtCodec.DEFAULT_LIMITS) : null));
+        }
+        r.finish();
+        return new RegistryData(registry, entries);
+    }
+
+    public static byte[] writeEnabledFeatures(List<String> features) throws ProtocolException {
+        if (features.size() > MAX_REGISTRY_ENTRIES) throw new ProtocolException("too many feature flags");
+        PacketWriter w = header(CLIENTBOUND, "update_enabled_features").varInt(features.size());
+        for (String feature : features) {
+            w.string(id(feature), MAX_STR);
+            if (w.size() > TcpFrameCodec.MAX_INFLATED_BYTES) throw new ProtocolException("feature packet over budget");
+        }
+        return w.toByteArray();
+    }
+
+    public static List<String> readEnabledFeatures(byte[] packet) throws ProtocolException {
+        PacketReader r = expect(packet, CLIENTBOUND, "update_enabled_features");
+        int count = r.count(MAX_REGISTRY_ENTRIES);
+        var features = new ArrayList<String>(Math.min(count, 1024));
+        for (int i = 0; i < count; i++) features.add(id(r.string(MAX_STR)));
+        r.finish();
+        return List.copyOf(features);
+    }
+
+    public static byte[] writeClientInformation(ClientInformation client) {
+        return header(SERVERBOUND, "client_information").string(client.language(), 16)
+                .u8(Byte.toUnsignedInt(client.viewDistance())).varInt(client.chatVisibility().ordinal())
+                .bool(client.chatColors()).u8(client.modelCustomisation()).varInt(client.mainHand().ordinal())
+                .bool(client.textFiltering()).bool(client.allowsListing()).varInt(client.particleStatus().ordinal())
+                .toByteArray();
+    }
+
+    public static ClientInformation readClientInformation(byte[] packet) throws ProtocolException {
+        var r = expect(packet, SERVERBOUND, "client_information");
+        var info = new ClientInformation(r.string(16), (byte) r.u8(), ChatVisibility.values()[Math.floorMod(r.varInt(), 3)],
+                r.bool(), r.u8(), r.varInt() == 1 ? MainHand.RIGHT : MainHand.LEFT, r.bool(), r.bool(),
+                ParticleStatus.values()[Math.floorMod(r.varInt(), 3)]);
+        r.finish();
+        return info;
+    }
+
+    public static byte[] writeBrand(PacketRegistry.Direction direction, String brand) throws ProtocolException {
+        return header(direction, "custom_payload").string(id("minecraft:brand"), MAX_STR).string(brand, MAX_STR)
+                .toByteArray();
+    }
+
+    public static CustomPayload readCustomPayload(PacketRegistry.Direction direction, byte[] packet) throws ProtocolException {
+        var r = expect(packet, direction, "custom_payload");
+        String channel = id(r.string(MAX_STR));
+        if (channel.equals("minecraft:brand")) {
+            String value = r.string(MAX_STR);
+            r.finish();
+            return new CustomPayload(channel, new PacketWriter().string(value, MAX_STR).toByteArray());
+        }
+        return new CustomPayload(channel, r.rest(direction == SERVERBOUND ? 32767 : 1048576));
+    }
+
+    public static byte[] writeTags(List<RegistryTags> registries) throws ProtocolException {
+        sized(registries.size());
+        var w = header(CLIENTBOUND, "update_tags").varInt(registries.size());
+        for (RegistryTags registry : registries) {
+            sized(registry.tags().size());
+            w.string(id(registry.registry()), MAX_STR).varInt(registry.tags().size());
+            for (TagIds tag : registry.tags()) {
+                sized(tag.ids().size());
+                w.string(id(tag.name()), MAX_STR).varInt(tag.ids().size());
+                for (int id : tag.ids()) {
+                    if (id < 0) throw new ProtocolException("negative tag entry ID");
+                    w.varInt(id);
+                }
+                if (w.size() > TcpFrameCodec.MAX_INFLATED_BYTES) throw new ProtocolException("tag packet over budget");
+            }
+            if (w.size() > TcpFrameCodec.MAX_INFLATED_BYTES) throw new ProtocolException("tag packet over budget");
+        }
+        return w.toByteArray();
+    }
+
+    public static List<RegistryTags> readTags(byte[] packet) throws ProtocolException {
+        var r = expect(packet, CLIENTBOUND, "update_tags");
+        int n = sized(r.count(MAX_REGISTRY_ENTRIES));
+        var registries = new ArrayList<RegistryTags>(Math.min(n, 1024));
+        for (int i = 0; i < n; i++) {
+            String registry = id(r.string(MAX_STR));
+            int count = sized(r.count(MAX_REGISTRY_ENTRIES));
+            var tags = new ArrayList<TagIds>(Math.min(count, 1024));
+            for (int j = 0; j < count; j++) {
+                String name = id(r.string(MAX_STR));
+                int entries = sized(r.count(MAX_REGISTRY_ENTRIES));
+                var ids = new ArrayList<Integer>(Math.min(entries, 1024));
+                for (int k = 0; k < entries; k++) ids.add(r.count(Integer.MAX_VALUE));
+                tags.add(new TagIds(name, ids));
+            }
+            registries.add(new RegistryTags(registry, tags));
+        }
+        r.finish();
+        return List.copyOf(registries);
+    }
+
+    private static int sized(int count) throws ProtocolException {
+        if (count > MAX_REGISTRY_ENTRIES) throw new ProtocolException("configuration list exceeds budget");
+        return count;
+    }
+
+    public enum ResourcePackAction {
+        SUCCESSFULLY_LOADED, DECLINED, FAILED_DOWNLOAD, ACCEPTED, DOWNLOADED, INVALID_URL, FAILED_RELOAD, DISCARDED;
+        public boolean isTerminal() { return this != ACCEPTED && this != DOWNLOADED; }
+    }
+    public record ResourcePackOffer(UUID id,String url,String hash,boolean required,Optional<NbtCodec.Tag> prompt) {
+        public ResourcePackOffer {
+            Objects.requireNonNull(id); Objects.requireNonNull(url); Objects.requireNonNull(hash); Objects.requireNonNull(prompt);
+            if (url.length()>MAX_STR || hash.length()>40) throw new IllegalArgumentException("resource-pack field too long");
+        }
+    }
+    public record ResourcePackReply(UUID id,ResourcePackAction action) {
+        public ResourcePackReply { Objects.requireNonNull(id); Objects.requireNonNull(action); }
+    }
+    public static byte[] writeResourcePackOffer(ResourcePackOffer v) throws IOException {
+        var w=header(CLIENTBOUND,"resource_pack_push").uuid(v.id()).string(v.url(),MAX_STR).string(v.hash(),40)
+                .bool(v.required()).bool(v.prompt().isPresent());
+        if (v.prompt().isPresent()) w.raw(NbtCodec.writeNetwork(v.prompt().get()));
+        if (w.size()>TcpFrameCodec.MAX_INFLATED_BYTES) throw new ProtocolException("resource-pack offer exceeds wire budget");
+        return w.toByteArray();
+    }
+    public static ResourcePackOffer readResourcePackOffer(byte[] body) throws IOException {
+        var r=expect(body,CLIENTBOUND,"resource_pack_push");
+        UUID id=r.uuid(); String url=r.string(MAX_STR), hash=r.string(40); boolean required=r.bool();
+        Optional<NbtCodec.Tag> prompt=r.bool()?Optional.of(NbtCodec.readNetwork(r,NbtCodec.DEFAULT_LIMITS)):Optional.empty();
+        r.finish(); return new ResourcePackOffer(id,url,hash,required,prompt);
+    }
+    public static byte[] writeResourcePackReply(ResourcePackReply v) {
+        return header(SERVERBOUND,"resource_pack").uuid(v.id()).varInt(v.action().ordinal()).toByteArray();
+    }
+    public static ResourcePackReply readResourcePackReply(byte[] p) throws ProtocolException {
+        var r=expect(p,SERVERBOUND,"resource_pack"); UUID id=r.uuid(); int action=r.varInt(); r.finish();
+        if(action<0 || action>=PACK_ACTIONS.length) throw new ProtocolException("Unknown resource pack action");
+        return new ResourcePackReply(id,PACK_ACTIONS[action]);
+    }
+    private static final ResourcePackAction[] PACK_ACTIONS=ResourcePackAction.values();
+
+    public static byte[] writeCodeOfConduct(String text) {
+        return header(CLIENTBOUND,"code_of_conduct").string(text,MAX_STR).toByteArray();
+    }
+    public static String readCodeOfConduct(byte[] packet) throws ProtocolException {
+        var r = expect(packet,CLIENTBOUND,"code_of_conduct");
+        String text = r.string(MAX_STR); r.finish(); return text;
+    }
+    public static byte[] acceptCodeOfConduct() {
+        return header(SERVERBOUND,"accept_code_of_conduct").toByteArray();
+    }
+    public static void readAcceptedCodeOfConduct(byte[] packet) throws ProtocolException {
+        expect(packet,SERVERBOUND,"accept_code_of_conduct").finish();
+    }
+    public static void readPong(byte[] packet) throws ProtocolException {
+        var r = expect(packet,SERVERBOUND,"pong"); r.i32(); r.finish();
+    }
+    public static void readCustomClickAction(byte[] packet) throws IOException {
+        var r = expect(packet,SERVERBOUND,"custom_click_action");
+        id(r.string(MAX_STR));
+        var inner = new PacketReader(r.byteArray(65536));
+        // Pinned ClickPayload reads one tag from the bounded slice; extra bytes within that
+        // declared slice are not treated as a new packet. The outer packet must be exhausted.
+        NbtCodec.readNetwork(inner,new NbtCodec.Limits(16,32768,32768,32768));
+        r.finish();
+    }
+    public static long readKeepAliveReply(byte[] packet) throws ProtocolException {
+        var r = expect(packet,SERVERBOUND,"keep_alive"); long value = r.i64(); r.finish(); return value;
+    }
+    public static void readCookieReply(byte[] packet) throws ProtocolException {
+        var r = expect(packet,SERVERBOUND,"cookie_response");
+        id(r.string(MAX_STR)); if (r.bool()) r.byteArray(5120); r.finish();
+    }
+    public static byte[] writeDisconnect(NbtCodec.Tag reason) throws IOException {
+        return header(CLIENTBOUND,"disconnect").raw(NbtCodec.writeNetwork(reason)).toByteArray();
+    }
+    public static NbtCodec.Tag readDisconnect(byte[] packet) throws IOException {
+        var r = expect(packet,CLIENTBOUND,"disconnect");
+        var reason = NbtCodec.readNetwork(r,NbtCodec.DEFAULT_LIMITS); r.finish(); return reason;
+    }
+
+    public static byte[] finish() { return header(CLIENTBOUND, "finish_configuration").toByteArray(); }
+    public static byte[] acceptedFinish() { return header(SERVERBOUND, "finish_configuration").toByteArray(); }
+    public static void readAcceptedFinish(byte[] packet) throws ProtocolException {
+        expect(packet, SERVERBOUND, "finish_configuration").finish();
+    }
+}

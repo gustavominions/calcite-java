@@ -1,0 +1,95 @@
+#!/usr/bin/env python3
+"""Check the Java-emitted 26.4.1 join prefix with Mojang's codecs locally; no downloads or services."""
+import argparse
+import hashlib
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import zipfile
+
+UPSTREAM = "2246d8100a78d9ab7784a3907e5d95fb0e051c80"
+BUNDLE_SHA256 = "ca9ff6a1b27e603d4abb3660eb00884019675471f8cfe99a4f4659d2c79ffa96"
+EMITTER = """package calcite.wire;
+import java.io.*;
+import java.nio.file.*;
+public final class EmitPlayPrefix {
+    public static void main(String[] args) throws Exception {
+        try (var d = new DataOutputStream(Files.newOutputStream(Path.of(args[0])))) {
+            for (byte[] p : PlayJoinPacketsTest.fixture().encode()) {
+                d.writeByte(4); d.writeInt(p.length); d.write(p);
+            }
+        }
+    }
+}
+"""
+
+BOOTSTRAP_EMITTER = """package calcite.wire;
+import java.io.*;
+import java.nio.file.*;
+public final class EmitPlayPrefix {
+    public static void main(String[] args) throws Exception {
+        var packets = PlayJoinBootstrapTest.supplemental();
+        try (var d = new DataOutputStream(Files.newOutputStream(Path.of(args[0])))) {
+            for(int i=0;i<packets.size();i++) write(d,i<12?0:1,packets.get(i));
+            write(d,0,PlayRecipePackets.writeUpdate(PlayJoinBootstrapTest.fixtureNonemptyUpdate()));
+        }
+    }
+    private static void write(DataOutputStream d,int direction,byte[] p) throws Exception {
+        d.writeByte(direction); d.writeInt(p.length); d.write(p);
+    }
+}
+"""
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--upstream", required=True, type=Path, help="clean pinned ellipog/calcite Git checkout")
+    p.add_argument("--bundle", required=True, type=Path, help="local official Mojang server bundle, version 26.4.1")
+    p.add_argument("--jdk25", required=True, type=Path, help="JDK 25 home")
+    p.add_argument("--bootstrap", action="store_true", help="check 21 additional clientbound and serverbound fixtures")
+    p.add_argument("--ecj", type=Path, help="local Eclipse Java compiler when --jdk25 points to a JRE")
+    p.add_argument("--build", type=Path, default=Path(__file__).resolve().parents[1] / "target/jdk-build",
+                   help="directory with classes and test-classes after ./build.sh test")
+    a = p.parse_args()
+    source, jdk, build = a.upstream.resolve(), a.jdk25.resolve() / "bin", a.build.resolve()
+    check = lambda *args, **kw: subprocess.run(args, check=True, **kw)
+    compile_java = [jdk/"javac"] if a.ecj is None else [jdk/"java","-jar",a.ecj.resolve(),"-21"]
+    rev = check("git", "-C", source, "rev-parse", "HEAD", capture_output=True, text=True).stdout.strip()
+    if rev != UPSTREAM:
+        p.error("unexpected upstream revision")
+    prefix = "oracle/vanilla-adapter/src"
+    status = check("git", "-C", source, "status", "--porcelain", "--untracked-files=all", "--", prefix,
+                   capture_output=True, text=True).stdout
+    if status:
+        p.error("the reference adapter source must be clean")
+    with a.bundle.open("rb") as stream:
+        if hashlib.file_digest(stream, "sha256").hexdigest() != BUNDLE_SHA256:
+            p.error("unexpected vanilla bundle SHA-256")
+    # Only known bundle bytes are extracted; the JARs and server data stay in a temporary directory.
+    with tempfile.TemporaryDirectory(prefix="calcite-play-oracle-") as work:
+        tmp = Path(work)
+        jars = tmp / "jars"; jars.mkdir()
+        out = tmp / "classes"; out.mkdir()
+        with zipfile.ZipFile(a.bundle) as bundle:
+            for entry in bundle.namelist():
+                if entry.startswith(("META-INF/libraries/", "META-INF/versions/")) and entry.endswith(".jar"):
+                    with (jars / Path(entry).name).open("xb") as jar:
+                        jar.write(bundle.read(entry))
+        emit = tmp / "EmitPlayPrefix.java"; emit.write_text(BOOTSTRAP_EMITTER if a.bootstrap else EMITTER, encoding="utf-8")
+        local = os.pathsep.join(map(str, [out, build/"classes", build/"test-classes"]))
+        check(*compile_java, "-proc:none", "-cp", local, "-d", out, emit, cwd=tmp)
+        data = tmp / "java-prefix.bin"
+        check(jdk/"java", "-cp", local, "calcite.wire.EmitPlayPrefix", data, cwd=tmp)
+        vanilla = os.pathsep.join(map(str, [out, *sorted(jars.glob("*.jar"))]))
+        ref = source / prefix
+        probe = "BootstrapCodecCheck" if a.bootstrap else "PacketCheck"
+        adapter_files = [ref/"calcite/rig/vanilla"/(name+".java") for name in
+                         ["RegistriesProbe", "Probe", "Result", "Args", "CaseError"]]
+        probe_src = Path(__file__).resolve().parent/"reference/BootstrapCodecCheck.java" if a.bootstrap else ref/"calcite/rig/vanilla/PacketCheck.java"
+        check(*compile_java, "-proc:none", "-cp", vanilla, "-d", out, *adapter_files, probe_src, cwd=tmp)
+        check(jdk/"java", "-Xmx768m", "-cp", vanilla, "calcite.rig.vanilla."+probe, data, cwd=tmp)
+
+
+if __name__ == "__main__":
+    main()

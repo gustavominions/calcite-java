@@ -1,0 +1,68 @@
+# Calcite Java
+
+An in-progress Java 21 port of [Calcite](https://github.com/ellipog/calcite),
+based on upstream commit `2246d8100a78d9ab7784a3907e5d95fb0e051c80`
+and targeting Minecraft Java Edition 26.4.1 (protocol 779).
+
+## Build and run
+
+From this directory:
+
+```sh
+mvn -B verify
+java -jar target/calcite-java-0.1.0-SNAPSHOT.jar --host 127.0.0.1 --port 25565
+```
+
+Without Maven:
+
+```sh
+./build.sh test
+./build.sh package
+java -jar target/jdk-build/calcite-java.jar --help
+python3 tools/smoke_server.py target/jdk-build/calcite-java.jar
+```
+
+The development server starts a 20 TPS tick loop and supports Minecraft
+server-list status and ping. **It refuses player login; it is not playable.**
+Its default bind is loopback. `--port 0` selects an available port and
+`--ticks N` makes it exit after N completed ticks. The default listener uses
+only the JDK. The [optional Netty module](wire-netty/README.md) also supports
+status and ping only; it does not enable playable login.
+
+## Evidence and limits
+
+- The JDK-only build passes, including a packaged-JAR TCP smoke test for
+  status, exact pong, refused login and 80-tick shutdown.
+- The test suite includes 841 exact binary64 movement-fixture comparisons.
+- The independent oracle scorer verified 2,758 of 85,976 published 26.4.1
+  hashes, including 420 collection-order and 379 Linux allow-list cases.
+  All 2,758 match the compiled original; on Linux, 381 Windows-only
+  fixtures are excluded rather than passed, and 82,837 are not implemented. Both [full replay gates](docs/JAVA-ORACLE.md#full-parity-inventory) fail.
+- The optional login transcript reaches the first 11 Play packets in a verified
+  clean join, with spawn preparation before FinishConfiguration and admission
+  checked after the client acknowledgement.
+  It also tests the optional code-of-conduct and resource-pack tasks. It does
+  not run a live Play loop or open login on the development listener.
+- [Saved chunk streaming](docs/JAVA-WORLD.md#chunk-data-for-authenticated-play-sessions)
+  can encode already-lit 26.4.1 Anvil chunks. The incremental
+  [direct sky-source tracker](docs/JAVA-SKY-SOURCES.md), player movement and
+  digging, and region-snapshot plugin calls have standalone parity tests. No
+  production listener is wired to the [chunk-view scheduler](docs/JAVA-CHUNK-VIEW.md).
+- [Startup compatibility](docs/JAVA-STARTUP.md) covers arguments, properties, and
+  first-run EULA handling as standalone components.
+- **Performance is below upstream.** In matched oracle round trips against
+  the pinned Calx release build, the initial Java adapter delivered
+  0.14–0.43× upstream throughput across four verified workloads.
+  See [the prior A/B measurements](docs/JAVA-PERFORMANCE.md). Optimization
+  is deferred until functional parity.
+- Foundations include region scheduling, protocol and storage codecs,
+  partial world/light and gameplay models, and a trusted Java plugin host.
+  Full online login, playable world streaming, vanilla world generation,
+  entities/AI/redstone, native and Wasm plugin execution, and full oracle
+  replay/parity are not provided by this milestone.
+- Trusted Java plugins run with process privileges, not in a sandbox. No
+  Minecraft game JAR or assets are bundled.
+
+See [deterministic QA and fixture provenance](docs/JAVA-ORACLE.md) and
+[Java plugins](docs/JAVA-PLUGINS.md). Upstream copyright and MIT terms are
+included in the JAR and preserved in the fork's root license.

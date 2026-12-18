@@ -1,0 +1,92 @@
+package calcite.game;
+
+import calcite.game.AuthoritativeMovement.Angles;
+import calcite.game.AuthoritativeMovement.Packet;
+import calcite.game.AuthoritativeMovement.Result;
+import calcite.game.AuthoritativeMovement.Rules;
+import calcite.game.AuthoritativeMovement.Teleport;
+import calcite.wire.MinecraftProtocol;
+import calcite.wire.PacketRegistry;
+import calcite.wire.PlayJoinBootstrap;
+import calcite.wire.PlayMovementPackets;
+import calcite.wire.ProtocolException;
+import java.util.Objects;
+import java.util.Set;
+import java.util.function.BooleanSupplier;
+import java.util.function.Supplier;
+
+/**
+ * Owner-thread adapter from verified Play movement packet bodies to the gameplay controller.
+ * Authentication, phase/owner routing, output framing and socket ownership remain outside it.
+ */
+public final class PlayMotionBinding {
+    private static final Set<Integer> IDS = Set.of(id("accept_teleportation"), id("move_player_pos"),
+            id("move_player_pos_rot"), id("move_player_rot"), id("move_player_status_only"), id("client_tick_end"), id("player_loaded"));
+
+    private final AuthoritativeMovement controller;
+    private final Supplier<Rules> rules;
+    private final BooleanSupplier runs;
+
+    /** A null result means the load/tick marker was applied without a motion outcome. */
+    public record Reply(Result result, AuthoritativeMovement.Snapshot snapshot) {
+        public String disconnectKey() { return result == null ? null : result.disconnectKey(); }
+        public byte[] correctionPacket() {
+            return result == null || result.correction() == null ? null : encodeTeleport(result.correction());
+        }
+    }
+
+    public PlayMotionBinding(AuthoritativeMovement controller, Supplier<Rules> rules, BooleanSupplier runs) {
+        this.controller = Objects.requireNonNull(controller);
+        this.rules = Objects.requireNonNull(rules);
+        this.runs = Objects.requireNonNull(runs);
+    }
+
+    public static boolean supports(int playPacketId) { return IDS.contains(playPacketId); }
+
+    public Reply receive(byte[] playPacketBody) throws ProtocolException {
+        return receive(PlayMovementPackets.read(playPacketBody));
+    }
+
+    public Reply receive(PlayMovementPackets.Inbound packet) {
+        Result result = switch (packet) {
+            case PlayMovementPackets.Position p -> move(new Vec3(p.x(), p.y(), p.z()), null, p.flags());
+            case PlayMovementPackets.PositionRotation p -> move(new Vec3(p.x(), p.y(), p.z()), new Angles(p.yaw(), p.pitch()), p.flags());
+            case PlayMovementPackets.Rotation p -> move(null, new Angles(p.yaw(), p.pitch()), p.flags());
+            case PlayMovementPackets.StatusOnly p -> move(null, null, p.flags());
+            case PlayMovementPackets.TeleportAccepted p -> controller.acceptTeleport(p.teleportId(), new Vec3(p.x(), p.y(), p.z()),
+                    new Angles(p.yaw(), p.pitch()), rules.get(), runs.getAsBoolean());
+            case PlayMovementPackets.PlayerLoaded ignored -> {
+                controller.markLoaded();
+                yield null;
+            }
+            case PlayMovementPackets.TickEnd ignored -> {
+                controller.clientTickEnd();
+                yield null;
+            }
+        };
+        return new Reply(result, controller.snapshot());
+    }
+
+    public void beginOwnerTick() { controller.beginServerTick(); }
+
+    public Reply endOwnerTick(boolean playerTickRan) {
+        var result = controller.endServerTick(playerTickRan);
+        return new Reply(result, controller.snapshot());
+    }
+
+    public static byte[] encodeTeleport(Teleport teleport) {
+        var p = teleport.position();
+        var v = teleport.velocity();
+        var a = teleport.angles();
+        return PlayJoinBootstrap.writePosition(new PlayJoinBootstrap.PlayerPosition(teleport.id(), p.x(), p.y(), p.z(),
+                v.x(), v.y(), v.z(), a.yaw(), a.pitch(), teleport.relatives()));
+    }
+
+    private Result move(Vec3 p, Angles a, int flags) {
+        return controller.move(new Packet(p, a, flags), rules.get(), runs.getAsBoolean());
+    }
+
+    private static int id(String name) {
+        return PacketRegistry.id(MinecraftProtocol.State.PLAY, PacketRegistry.Direction.SERVERBOUND, name);
+    }
+}

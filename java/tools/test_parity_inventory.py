@@ -1,0 +1,127 @@
+#!/usr/bin/env python3
+"""Check that missing or filtered cases and differing native output cannot inflate coverage."""
+import pathlib
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+sys.dont_write_bytecode = True
+from parity_inventory import Axis, checked_file, sha, slice_match, sweep, verify_native_receipt
+from score_oracle import digest
+from oracle_unordered import sorted_registry_contents
+from test_unordered_registry_nbt import compound, frame, entry, record
+
+
+class InventoryTest(unittest.TestCase):
+    def test_axes_distinguish_goldens_native_mismatch_and_absence(self):
+        caseids = ("same", "native_difference", "vanilla_difference", "native_error", "unordered", "not_implemented")
+        good = {"value": "abc"}
+        bad = {"value": "xyz"}
+        expected = {"demo": {"probe_version": 1, "hashes": dict.fromkeys(caseids, digest(good, []))},
+                    "skipped": {"probe_version": 1, "hashes": {"skip-one": "def"}},
+                    "missing": {"probe_version": 1, "hashes": {"never-present": "ghi"}}}
+        case_map = {key: (1, {"input": {}, "unordered": key == "unordered"}) for key in caseids}
+
+        def fake(proc, question, payloads):
+            case = question["case"]
+            if proc == "java":
+                if case == "not_implemented":
+                    return "unimplemented", "not ported", []
+                return "ok", bad if case == "vanilla_difference" else good, []
+            if case == "native_error":
+                return "error", "no local bundle", []
+            return "ok", bad if case in ("vanilla_difference", "native_difference") else good, []
+
+        hello = {"probes": {"demo": 1}}
+        with patch("parity_inventory.read_cases", return_value=case_map), patch("parity_inventory.invoke", side_effect=fake):
+            gold, native = sweep(pathlib.Path("."), expected, {"demo", "missing"}, "java", hello,
+                                 "native", hello, {"demo"})
+        g, n = gold.report(8), native.report(8)
+        self.assertEqual(g["totals"], {"match": 3, "mismatch": 1, "reference_error": 1,
+                                       "java_unimplemented": 2, "not_selected": 1})
+        self.assertEqual(n["totals"], {"match": 3, "mismatch": 1, "native_error": 1,
+                                       "java_unimplemented": 2, "not_selected": 1})
+        self.assertEqual(n["remaining_cases"]["demo"]["native_error"],
+                         [{"case_id": "native_error", "reason": "no local bundle"}])
+        self.assertFalse(g["full_match"])
+        self.assertFalse(n["full_match"])
+        self.assertFalse(slice_match(n, hello["probes"], {"demo"}, expected))
+
+    def test_vanilla_normalization_does_not_hide_native_byte_difference(self):
+        null_name = entry(1, b"\xc0\x80", b"\x13")
+        ascii_name = entry(1, b"z", b"\x03")
+        java_unordered = frame(record(b"minecraft:test", 10, compound(null_name, ascii_name)))
+        native_ordered = frame(record(b"minecraft:test", 10, compound(ascii_name, null_name)))
+        expected = {"registries": {"probe_version": 2,
+                   "hashes": {"compound": digest({}, [sorted_registry_contents(native_ordered)])}}}
+        fixture = {"compound": (2, {"input": {}, "unordered": True})}
+        hello = {"probes": {"registries": 2}}
+
+        def fake(proc, request, payload):
+            return "ok", {}, [java_unordered if proc == "java" else native_ordered]
+
+        with patch("parity_inventory.read_cases", return_value=fixture), patch("parity_inventory.invoke", side_effect=fake):
+            gold, native = sweep(pathlib.Path("."), expected, {"registries"}, "java", hello,
+                                 "native", hello, {"registries"})
+        self.assertTrue(gold.report(1)["full_match"])
+        n = native.report(1)
+        self.assertFalse(n["full_match"])
+        self.assertEqual(n["totals"], {"mismatch": 1})
+        self.assertEqual(n["remaining_cases"]["registries"]["mismatch"][0],
+                         {"case_id": "compound", "expected": digest({}, [native_ordered]),
+                          "observed": digest({}, [java_unordered])})
+
+    def test_passing_slice_does_not_pass_full_denominator(self):
+        axis = Axis()
+        axis.add("demo", "a", "match")
+        axis.add("another", "b", "not_selected")
+        report = axis.report(2)
+        expected = {"demo": {"probe_version": 1, "hashes": {"a": "digest"}}}
+        self.assertTrue(slice_match(report, {"demo": 1}, {"demo"}, expected))
+        self.assertFalse(report["full_match"])
+        with self.assertRaises(ValueError):
+            axis.report(3)
+
+    def test_platform_exclusion_only_changes_slice_not_full_denominator(self):
+        axis = Axis()
+        axis.add("allow_list", "linux", "match")
+        axis.add("allow_list", "windows", "platform_excluded", reason="windows")
+        report = axis.report(2)
+        expected = {"allow_list": {"probe_version": 1, "hashes": {"linux": "a", "windows": "b"}}}
+        self.assertTrue(slice_match(report, {"allow_list": 1}, {"allow_list"}, expected))
+        self.assertFalse(report["full_match"])
+        zero = Axis()
+        zero.add("allow_list", "linux", "platform_excluded")
+        zero.add("allow_list", "windows", "platform_excluded")
+        self.assertFalse(slice_match(zero.report(2), {"allow_list": 1}, {"allow_list"}, expected))
+
+    def test_sealed_file_detects_fixture_replacement(self):
+        with tempfile.TemporaryDirectory() as temp:
+            directory = pathlib.Path(temp)
+            fixture = directory / "fixture.json"
+            fixture.write_bytes(b"original")
+            pin = sha(b"original")
+            self.assertEqual(checked_file(directory, "fixture.json", pin), b"original")
+            fixture.write_bytes(b"replaced")
+            with self.assertRaisesRegex(ValueError, "sealed reference file differs"):
+                checked_file(directory, "fixture.json", pin)
+
+    def test_receipt_cannot_be_applied_to_a_mutated_binary(self):
+        import json
+        with tempfile.TemporaryDirectory() as temp:
+            folder = pathlib.Path(temp)
+            receipt = folder / "adapter.json"
+            binpath = folder / "bin"
+            binpath.write_bytes(b"actual")
+            receipt.write_text(json.dumps({"source_commit": "s", "calx_commit": "c", "release": True,
+                "target": "src/rig/adapter.calx", "binary_sha256": sha(b"actual")}))
+            m = {"source_commit": "s", "calx_commit": "c"}
+            self.assertTrue(verify_native_receipt(receipt, binpath, m))
+            binpath.write_bytes(b"replaced")
+            with self.assertRaisesRegex(ValueError, "native receipt binary hash differs"):
+                verify_native_receipt(receipt, binpath, m)
+
+
+if __name__ == "__main__":
+    unittest.main()

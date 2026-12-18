@@ -1,0 +1,386 @@
+package calcite.game;
+
+import java.util.Objects;
+
+/** Player-owned, on-foot movement acceptance from the pinned Calcite server/network.calx. */
+public final class AuthoritativeMovement {
+    public static final String INVALID_MOVEMENT = "multiplayer.disconnect.invalid_player_movement";
+    public static final String FLOATING = "multiplayer.disconnect.flying";
+    public static final int REL_X = 1, REL_Y = 2, REL_Z = 4, REL_YAW = 8, REL_PITCH = 16,
+            DELTA_X = 32, DELTA_Y = 64, DELTA_Z = 128, ROTATE_DELTA = 256;
+    private static final Vec3 ZERO = new Vec3(0, 0, 0);
+
+    public enum Mode { SURVIVAL, CREATIVE, ADVENTURE, SPECTATOR }
+    public enum Cancel { NONE, MOVE, MOVE_BLOCK }
+    public enum Outcome {
+        ACCEPTED, TURN_ONLY, NOT_LOADED, CREDITS, SLEEPING, AWAITING_TELEPORT,
+        STALE_TELEPORT, TOO_QUICK, BLOCKED, CANCELLED_MOVE, CANCELLED_BLOCK, DISCONNECTED
+    }
+
+    public record Angles(float yaw, float pitch) {}
+    /** Position and angles are independently absent in some serverbound packet forms. */
+    public record Packet(Vec3 position, Angles angles, int flags) {
+        public boolean ground() { return (flags & 1) != 0; }
+        public boolean horizontalCollision() { return (flags & 2) != 0; }
+    }
+    public record Rules(boolean worldMovementCheck, boolean elytraMovementCheck, boolean allowFlight) {
+        public static final Rules DEFAULT = new Rules(true, true, false);
+    }
+    public record Abilities(boolean flying, boolean mayFly, float flyingSpeed) {
+        public static final Abilities SURVIVAL = new Abilities(false, false, .05F);
+    }
+    public record Posture(boolean credits, boolean waitingForRespawn, boolean riding, boolean sleeping,
+                          boolean changingDimension) {
+        public static final Posture ON_FOOT = new Posture(false, false, false, false, false);
+
+        private Posture completedDimensionChange() {
+            return new Posture(credits, waitingForRespawn, riding, sleeping, false);
+        }
+    }
+    public record Body(PlayerPose pose, float scale, float stepHeight, boolean noPhysics,
+                       boolean gliding, boolean spinning, boolean levitation, int impulseGrace,
+                       double gravity, boolean alive) {
+        public static final Body PLAYER = new Body(PlayerPose.STANDING, 1, .6F, false, false, false, false, 0, .08, true);
+        public Body { Objects.requireNonNull(pose); }
+    }
+    public record Profile(Mode mode, Abilities abilities, Posture posture, Body body) {
+        public static final Profile SURVIVAL = new Profile(Mode.SURVIVAL, Abilities.SURVIVAL, Posture.ON_FOOT, Body.PLAYER);
+        public Profile {
+            Objects.requireNonNull(mode); Objects.requireNonNull(abilities);
+            Objects.requireNonNull(posture); Objects.requireNonNull(body);
+        }
+    }
+    public record Physics(Vec3 position, Vec3 velocity, boolean onGround, boolean horizontalCollision,
+                          boolean verticalCollision, boolean verticalBelow, BlockPos supportingBlock, boolean blockless) {
+        public Physics { Objects.requireNonNull(position); Objects.requireNonNull(velocity); }
+    }
+    public record Snapshot(Physics physics, Angles facing, Profile profile, Vec3 firstGood, Vec3 lastGood,
+                           Vec3 knownMovement, int tick, int movePackets, int knownPackets, boolean floating,
+                           int floatingTicks, boolean loaded, boolean awaitingTeleport) {
+        public Vec3 position() { return physics.position(); }
+        public Aabb box() { return profile.body().pose().box(position(), profile.body().scale()); }
+    }
+    /** Full correction fields for a position packet. Wire encoders own packet IDs and representation. */
+    public record Teleport(int id, Vec3 position, Vec3 velocity, Angles angles, int relatives) {}
+    public record Result(Outcome outcome, Snapshot state, Teleport correction, String disconnectKey,
+                         boolean movedWrongly, boolean acted) {
+        public boolean disconnects() { return disconnectKey != null; }
+    }
+    public record Proposed(Snapshot original, Snapshot simulated, Vec3 destination, Angles facing,
+                           boolean reportsPosition, boolean crossesBlock, boolean changesView) {}
+
+    /**
+     * Integration seam for authoritative entity physics, pre-move collision context, block support,
+     * and ordered plugin callbacks. Every method runs on the owner thread.
+     */
+    public interface World {
+        Physics simulate(Snapshot original, Vec3 requestedDelta, boolean clientGround);
+        boolean boxFree(Snapshot simulated, Aabb oldBox);
+        boolean collidesWithAnythingNew(Snapshot simulated, Aabb oldBox, Vec3 destination);
+        boolean noBlocksAround(Snapshot snapped);
+        default boolean listensForMove() { return false; }
+        default boolean listensForMoveBlock() { return false; }
+        default Cancel cancel(Proposed plan) { return Cancel.NONE; }
+        default Vec3 playerKnownMovement(Snapshot player) { return player.knownMovement(); }
+        default void updateChunkView(Snapshot player, Vec3 previousPosition) {}
+        default void teleported(Snapshot player, Vec3 previousPosition, Teleport correction) {}
+        default void playerMoved(Snapshot player, Vec3 previousPosition, boolean clientGround, boolean accepted, boolean movedUp) {}
+        default void resolveImpulse(Snapshot player, boolean clientGround, boolean glidingOrSpinning) {}
+        default void finishedWalk(Snapshot player) {}
+    }
+
+    private final World world;
+    private Physics physics;
+    private Profile profile;
+    private Angles facing;
+    private Vec3 firstGood, lastGood;
+    private Vec3 knownMovement = ZERO;
+    private boolean positionThisClientTick, movedThisClientTick;
+    private int tick, movePackets, knownPackets;
+    private int loadTimer = 60, teleportId, awaitingTime;
+    private Vec3 awaitingPosition;
+    private boolean floating;
+    private int floatingTicks;
+    private String disconnected;
+
+    public AuthoritativeMovement(World world, Vec3 position, Angles facing) {
+        this(world, new Physics(position, ZERO, false, false, false, false, null, false), facing, Profile.SURVIVAL);
+    }
+
+    public AuthoritativeMovement(World world, Physics state, Angles facing, Profile profile) {
+        this.world = Objects.requireNonNull(world);
+        this.physics = Objects.requireNonNull(state);
+        this.facing = Objects.requireNonNull(facing);
+        this.profile = Objects.requireNonNull(profile);
+    }
+
+    public void profile(Profile next) { profile = Objects.requireNonNull(next); }
+    public void updatePhysics(Physics state) { physics = Objects.requireNonNull(state); }
+    public void markLoaded() { loadTimer = 0; }
+    public void resetClientLoadTimer() { loadTimer = 60; }
+
+    public Snapshot snapshot() {
+        return new Snapshot(physics, facing, profile, firstGood, lastGood, knownMovement, tick, movePackets,
+                knownPackets, floating, floatingTicks, clientLoaded(), awaitingPosition != null);
+    }
+
+    public void beginServerTick() {
+        firstGood = physics.position();
+        lastGood = physics.position();
+    }
+
+    /** Called after the player's tick; the loading timeout advances only if its own tick ran. */
+    public Result endServerTick(boolean playerTickRan) {
+        if (disconnected != null) return disconnected(disconnected);
+        if (playerTickRan && loadTimer > 0) loadTimer--;
+        ++tick;
+        knownPackets = movePackets;
+        Posture posture = profile.posture();
+        if (floating && !posture.sleeping() && !posture.riding() && profile.body().alive()) {
+            if (floatingTicks != Integer.MAX_VALUE) floatingTicks++;
+            if (floatingTicks > maximumFloatingTicks(profile.body().gravity())) return disconnected(FLOATING);
+        } else {
+            floating = false;
+            floatingTicks = 0;
+        }
+        return result(Outcome.ACCEPTED);
+    }
+
+    public void clientTickEnd() {
+        if (!movedThisClientTick) knownMovement = ZERO;
+        movedThisClientTick = false;
+        positionThisClientTick = false;
+    }
+
+    public Result move(Packet packet, Rules rules, boolean gameRuns) {
+        if (disconnected != null) return disconnected(disconnected);
+        Objects.requireNonNull(packet);
+        Objects.requireNonNull(rules);
+        Vec3 reported = packet.position();
+        Angles rotation = packet.angles();
+        if (invalid(reported, rotation)) return disconnected(INVALID_MOVEMENT);
+        if (reported != null) {
+            if (positionThisClientTick) return disconnected(INVALID_MOVEMENT);
+            positionThisClientTick = true;
+        }
+        if (profile.posture().credits()) return result(Outcome.CREDITS);
+        if (tick == 0) beginServerTick();
+        if (!clientLoaded()) return result(Outcome.NOT_LOADED);
+        Angles turned = rotation == null ? facing : rotation;
+        if (awaitingPosition != null) {
+            Teleport resend = tick - awaitingTime > 20 ? teleport(awaitingPosition, facing) : null;
+            facing = normalized(turned);
+            return result(Outcome.AWAITING_TELEPORT, resend, false, false);
+        }
+        return positionChange(reported != null ? reported : physics.position(), turned, packet.ground(),
+                packet.horizontalCollision(), reported != null, true, rules, gameRuns);
+    }
+
+    public Result acceptTeleport(int id, Vec3 position, Angles angles, Rules rules, boolean gameRuns) {
+        if (disconnected != null) return disconnected(disconnected);
+        if (id != teleportId) return result(Outcome.STALE_TELEPORT);
+        Objects.requireNonNull(position);
+        Objects.requireNonNull(angles);
+        if (awaitingPosition == null || invalid(position, angles)) return disconnected(INVALID_MOVEMENT);
+        Vec3 pending = awaitingPosition;
+        awaitingPosition = null;
+        movePosition(new Vec3(clamp(pending.x(), -30_000_000, 30_000_000), pending.y(),
+                clamp(pending.z(), -30_000_000, 30_000_000)));
+        facing = new Angles(facing.yaw() % 360F, clamp(facing.pitch(), -90F, 90F) % 360F);
+        lastGood = physics.position();
+        profile = new Profile(profile.mode(), profile.abilities(), profile.posture().completedDimensionChange(), profile.body());
+        return positionChange(position, angles, false, false, false, false, rules, gameRuns);
+    }
+
+    public Teleport teleport(Vec3 to, Angles toFacing) { return teleportRelative(to, toFacing, 0); }
+
+    /** Native Relative flags: protocol fields stay relative even as the resulting server state is absolute. */
+    public Teleport teleportRelative(Vec3 to, Angles toFacing, int relatives) {
+        Objects.requireNonNull(to);
+        Objects.requireNonNull(toFacing);
+        if (!Double.isFinite(to.x()) || !Double.isFinite(to.y()) || !Double.isFinite(to.z()) || invalid(to, toFacing)) {
+            throw new IllegalArgumentException("teleport destination must be finite");
+        }
+        Vec3 before = physics.position();
+        double ox = has(relatives, REL_X) ? before.x() : 0, oy = has(relatives, REL_Y) ? before.y() : 0,
+                oz = has(relatives, REL_Z) ? before.z() : 0;
+        float angleY = (has(relatives, REL_YAW) ? facing.yaw() : 0F) + toFacing.yaw();
+        float angleX = clamp((has(relatives, REL_PITCH) ? facing.pitch() : 0F) + toFacing.pitch(), -90F, 90F);
+        var absolute = new Angles(angleY, angleX);
+        Vec3 remembered = world.playerKnownMovement(snapshot());
+        if (has(relatives, ROTATE_DELTA)) remembered = rotateDelta(remembered, facing, absolute);
+        var kept = new Vec3(has(relatives, DELTA_X) ? remembered.x() + 0 : 0,
+                has(relatives, DELTA_Y) ? remembered.y() + 0 : 0,
+                has(relatives, DELTA_Z) ? remembered.z() + 0 : 0);
+        awaitingTime = tick;
+        if (++teleportId == Integer.MAX_VALUE) teleportId = 0;
+        physics = new Physics(new Vec3(ox + to.x(), oy + to.y(), oz + to.z()), kept, physics.onGround(),
+                physics.horizontalCollision(), physics.verticalCollision(), physics.verticalBelow(), physics.supportingBlock(), physics.blockless());
+        awaitingPosition = physics.position();
+        facing = absolute;
+        Teleport correction = new Teleport(teleportId, to, ZERO, toFacing, relatives);
+        world.teleported(snapshot(), before, correction);
+        return correction;
+    }
+
+    /** PositionMoveRotation ROTATE_DELTA: x-axis pitch, then y-axis yaw, with the 26.4 Mth steps. */
+    public static Vec3 rotateDelta(Vec3 v, Angles from, Angles to) {
+        double pitch = (float) ((from.pitch() - to.pitch()) * .017453292519943295);
+        double pc = tableCos(pitch), ps = tableSin(pitch);
+        double py = v.y() * pc + v.z() * ps, pz = v.z() * pc - v.y() * ps;
+        double yaw = (float) ((from.yaw() - to.yaw()) * .017453292519943295);
+        double yc = tableCos(yaw), ys = tableSin(yaw);
+        return new Vec3(v.x() * yc + pz * ys, py, pz * yc - v.x() * ys);
+    }
+
+    private static final double SIN_SCALE = 10430.378350470453;
+    private static float tableSin(double a) {
+        return a >= 0 ? sinAt((long) (a * SIN_SCALE + .5) & 65535) : -sinAt((long) (-a * SIN_SCALE + .5) & 65535);
+    }
+    private static float tableCos(double a) { return sinAt((long) (Math.abs(a) * SIN_SCALE + 16384 + .5) & 65535); }
+    private static float sinAt(long at) {
+        if (at == 0 || at == 32768) return 0;
+        if (at == 16384) return 1;
+        if (at == 49152) return -1;
+        return (float) Math.sin(at / SIN_SCALE);
+    }
+
+    private Result positionChange(Vec3 to, Angles turned, boolean ground, boolean horizontal, boolean walk,
+                                  boolean packet, Rules rules, boolean gameRuns) {
+        Vec3 start = physics.position();
+        if (profile.posture().riding()) {
+            snap(start, turned);
+            return result(Outcome.TURN_ONLY);
+        }
+        Vec3 target = clampPosition(to);
+        Vec3 fromTick = delta(target, firstGood == null ? start : firstGood);
+        if (profile.posture().sleeping()) {
+            Teleport correction = squareLength(fromTick) > 1 ? teleport(start, wrapped(turned)) : null;
+            return result(Outcome.SLEEPING, correction, false, false);
+        }
+        if (gameRuns) ++movePackets;
+        int packets = movePackets - knownPackets;
+        if (packets > 5) packets = 1;
+        Body body = profile.body();
+        boolean gliding = body.gliding();
+        boolean checks = rules.worldMovementCheck() && (!gliding || rules.elytraMovementCheck());
+        double limit = gliding ? 300 : 100;
+        if (gameRuns && checks && !profile.posture().changingDimension()
+                && squareLength(fromTick) - squareLength(physics.velocity()) > limit * packets * flyMargin(profile.abilities())) {
+            return result(Outcome.TOO_QUICK, teleport(start, facing), false, false);
+        }
+        Snapshot before = snapshot();
+        Aabb old = before.box();
+        Vec3 wanted = delta(target, lastGood == null ? start : lastGood);
+        boolean stoodOnSomething = physics.verticalBelow();
+        Angles normalized = normalized(turned);
+        boolean crosses = walk && world.listensForMoveBlock() && !containing(start).equals(containing(target));
+        boolean changes = packet && world.listensForMove() && (!same(start, target) || !same(facing, normalized));
+        physics = Objects.requireNonNull(world.simulate(before, wanted, ground));
+        Snapshot simulated = snapshot();
+        double wx = target.x() - physics.position().x(), wz = target.z() - physics.position().z();
+        boolean spectator = profile.mode() == Mode.SPECTATOR;
+        boolean wrong = !profile.posture().changingDimension() && wx * wx + wz * wz > .0625
+                && profile.mode() != Mode.CREATIVE && !spectator && body.impulseGrace() == 0;
+        if (!body.noPhysics() && ((wrong && world.boxFree(simulated, old))
+                || world.collidesWithAnythingNew(simulated, old, target))) {
+            return reject(start, turned, ground, Outcome.BLOCKED, wrong);
+        }
+        if (changes || crosses) {
+            Cancel cancellation = world.cancel(new Proposed(before, simulated, target, normalized, walk, crosses, changes));
+            if (cancellation != Cancel.NONE) {
+                boolean whole = cancellation == Cancel.MOVE;
+                Result rejected = reject(start, whole ? before.facing() : turned, ground,
+                        whole ? Outcome.CANCELLED_MOVE : Outcome.CANCELLED_BLOCK, wrong);
+                world.finishedWalk(snapshot());
+                return rejected;
+            }
+        }
+        snap(target, turned);
+        floating = wanted.y() >= -.03125 && !stoodOnSomething && !spectator && !rules.allowFlight()
+                && !profile.abilities().mayFly() && !body.levitation() && !gliding && !body.spinning()
+                && world.noBlocksAround(snapshot());
+        physics = new Physics(physics.position(), physics.velocity(), ground, horizontal, physics.verticalCollision(),
+                physics.verticalBelow(), physics.supportingBlock(), physics.blockless());
+        world.playerMoved(snapshot(), start, ground, true, wanted.y() > 0);
+        world.resolveImpulse(snapshot(), ground, gliding || body.spinning());
+        knownMovement = delta(physics.position(), start);
+        movedThisClientTick = true;
+        boolean acted = squareLength(knownMovement) > (double) 1.0E-5F;
+        lastGood = physics.position();
+        if (changes || crosses) world.finishedWalk(snapshot());
+        return result(Outcome.ACCEPTED, null, wrong, acted);
+    }
+
+    private Result reject(Vec3 start, Angles turn, boolean ground, Outcome why, boolean wrong) {
+        Teleport correction = teleport(start, wrapped(turn));
+        world.playerMoved(snapshot(), start, ground, false, false);
+        return result(why, correction, wrong, false);
+    }
+
+    private void movePosition(Vec3 position) {
+        physics = new Physics(position, physics.velocity(), physics.onGround(), physics.horizontalCollision(),
+                physics.verticalCollision(), physics.verticalBelow(), physics.supportingBlock(), physics.blockless());
+    }
+
+    private void snap(Vec3 at, Angles turn) {
+        Vec3 previous = physics.position();
+        movePosition(clampPosition(at));
+        facing = normalized(turn);
+        world.updateChunkView(snapshot(), previous);
+    }
+
+    private boolean clientLoaded() { return !profile.posture().waitingForRespawn() && loadTimer <= 0; }
+
+    private Result result(Outcome o) { return result(o, null, false, false); }
+
+    private Result result(Outcome o, Teleport correction, boolean wrong, boolean acted) {
+        return new Result(o, snapshot(), correction, null, wrong, acted);
+    }
+
+    private Result disconnected(String why) {
+        disconnected = why;
+        return new Result(Outcome.DISCONNECTED, snapshot(), null, why, false, false);
+    }
+
+    public static int maximumFloatingTicks(double gravity) {
+        if (gravity < (double) 1.0E-5F) return Integer.MAX_VALUE;
+        double m = .08 / gravity;
+        return (int) Math.ceil(80 * (m > 1 ? m : 1));
+    }
+
+    private static boolean has(int flags, int flag) { return (flags & flag) != 0; }
+
+    private static boolean invalid(Vec3 p, Angles a) {
+        return (p != null && (Double.isNaN(p.x()) || Double.isNaN(p.y()) || Double.isNaN(p.z())))
+                || (a != null && (!Float.isFinite(a.yaw()) || !Float.isFinite(a.pitch())));
+    }
+
+    private static Vec3 clampPosition(Vec3 p) {
+        return new Vec3(clamp(p.x(), -30_000_000, 30_000_000), clamp(p.y(), -20_000_000, 20_000_000),
+                clamp(p.z(), -30_000_000, 30_000_000));
+    }
+
+    private static double flyMargin(Abilities a) {
+        if (!a.flying() || a.flyingSpeed() <= .05F) return 1;
+        double ratio = a.flyingSpeed() / .05F;
+        return ratio * ratio;
+    }
+
+    private static Angles normalized(Angles a) { return new Angles(wrap(a.yaw()) % 360F, clamp(wrap(a.pitch()), -90F, 90F) % 360F); }
+    private static Angles wrapped(Angles a) { return new Angles(wrap(a.yaw()), wrap(a.pitch())); }
+    private static float wrap(float degrees) {
+        float r = degrees % 360F;
+        if (r >= 180) r -= 360;
+        if (r < -180) r += 360;
+        return r;
+    }
+    private static double clamp(double v, double lo, double hi) { return v < lo ? lo : v > hi ? hi : v; }
+    private static float clamp(float v, float lo, float hi) { return v < lo ? lo : v > hi ? hi : v; }
+    private static Vec3 delta(Vec3 a, Vec3 b) { return new Vec3(a.x() - b.x(), a.y() - b.y(), a.z() - b.z()); }
+    static Vec3 add(Vec3 a, Vec3 b) { return new Vec3(a.x() + b.x(), a.y() + b.y(), a.z() + b.z()); }
+    private static double squareLength(Vec3 v) { return v.x() * v.x() + v.y() * v.y() + v.z() * v.z(); }
+    private static boolean same(Vec3 a, Vec3 b) { return a.x() == b.x() && a.y() == b.y() && a.z() == b.z(); }
+    private static boolean same(Angles a, Angles b) { return a.yaw() == b.yaw() && a.pitch() == b.pitch(); }
+    private static BlockPos containing(Vec3 p) { return new BlockPos((int) Math.floor(p.x()), (int) Math.floor(p.y()), (int) Math.floor(p.z())); }
+}

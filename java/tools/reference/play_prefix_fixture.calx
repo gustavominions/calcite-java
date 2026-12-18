@@ -1,0 +1,38 @@
+module play_prefix_fixture
+import protocol.play.{Abilities, ClientboundChangeDifficulty, ClientboundLogin, ClientboundPlayerAbilities, ClientboundSetHeldSlot, GlobalPos, SpawnInfo}
+import protocol.state.{State}
+import protocol.wire.{Wire, Packet, Writer, write_packet}
+import resources.identifier.{Identifier}
+import world.modes.{Difficulty, GameType, PreviousGameType}
+import world.pos.{BlockPos}
+
+fn packet_hex<T: Wire + Packet>(p: T) -> String {
+    var w = Writer.new()
+    write_packet(p, State.Play, mut w)
+    let digits: [rune; 16] = ['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f']
+    var result = String()
+    for b in w.into_bytes() {
+        result.push(digits[usize(b / 16)])
+        result.push(digits[usize(b & 15)])
+    }
+    return result
+}
+
+pub fn main() {
+    let levels: List<Identifier> = [Identifier.parse("overworld")!, Identifier.parse("the_nether")!]
+    let spawn = SpawnInfo {
+        dimension_type: 0, dimension: Identifier.parse("overworld")!,
+        game_type: GameType.Creative, previous_game_type: PreviousGameType { mode: some(GameType.Spectator) },
+        is_flat: true, last_death_location: some(GlobalPos { dimension: Identifier.parse("the_nether")!, pos: BlockPos { x: -12, y: -65, z: 23 } }),
+        portal_cooldown: 300, sea_level: 63,
+    }
+    let login = ClientboundLogin {
+        player_id: 16909060, hardcore: false, levels: levels, max_players: 250, chunk_radius: 12, simulation_distance: 8,
+        reduced_debug_info: false, show_death_screen: true, do_limited_crafting: false,
+        spawn: spawn, online_mode: true, enforces_secure_chat: true,
+    }
+    println(packet_hex(login))
+    println(packet_hex(ClientboundChangeDifficulty { difficulty: Difficulty.Hard, locked: true }))
+    println(packet_hex(ClientboundPlayerAbilities { abilities: Abilities.of(GameType.Creative) }))
+    println(packet_hex(ClientboundSetHeldSlot { slot: 6 }))
+}

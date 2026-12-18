@@ -1,0 +1,210 @@
+package calcite.world;
+
+import java.io.ByteArrayOutputStream;
+import java.io.DataOutputStream;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.util.Arrays;
+import java.util.Objects;
+import java.util.Set;
+
+/** Region-owner-confined block and biome sections plus adjacent-tick-stable vanilla heightmaps. */
+public final class WorldChunk {
+    public enum Heightmap {
+        WORLD_SURFACE_WG, WORLD_SURFACE, OCEAN_FLOOR_WG, OCEAN_FLOOR, MOTION_BLOCKING, MOTION_BLOCKING_NO_LEAVES;
+        int mask() { return 1<<ordinal(); }
+    }
+    public record Counts(int nonEmpty, int ticking, int fluid, int tickingFluid) {}
+    private static final Heightmap[] LIVE={Heightmap.MOTION_BLOCKING, Heightmap.MOTION_BLOCKING_NO_LEAVES,
+            Heightmap.OCEAN_FLOOR,Heightmap.WORLD_SURFACE};
+    private final Section[] sections;
+    private final BitStorage[] heights;
+    private final int minY,maxY;
+    private final ChunkProperties properties;
+    private final int initialBiome;
+
+    public WorldChunk(int minY,int sections,ChunkProperties properties) {
+        this(minY, sections, properties, Objects.requireNonNull(properties, "properties").plainsBiome());
+    }
+
+    public WorldChunk(int minY,int sections,ChunkProperties properties,int initialBiome) {
+        if ((minY&15)!=0 || minY < -2032 || sections<1 || sections>254 || minY+sections*16>2032)
+            throw new IllegalArgumentException("invalid chunk biome or vertical range");
+        this.properties=Objects.requireNonNull(properties,"properties");
+        if (initialBiome < 0 || initialBiome >= properties.biomeCount()) throw new IllegalArgumentException("invalid initial biome");
+        this.initialBiome=initialBiome;
+        this.minY=minY; maxY=minY+sections*16; this.sections=new Section[sections];
+        int bits=Integer.SIZE-Integer.numberOfLeadingZeros(sections*16);
+        this.heights=new BitStorage[Heightmap.values().length];
+        Arrays.setAll(this.sections,i->new Section());
+        Arrays.setAll(this.heights,i->new BitStorage(bits,256));
+    }
+
+    public int minY() { return minY; }
+    public int maxYExclusive() { return maxY; }
+    public int sectionCount() { return sections.length; }
+    public int block(int x,int y,int z) {
+        int col=column(x,z);
+        if(y<minY || y>=maxY) return 0;
+        Section s=sectionFor(y);
+        return s.nonEmpty==0 ? 0 : s.blocks.get((y&15)*256+col);
+    }
+
+    /** Returns the replaced state, or -1 if the chunk does not consider it a change. */
+    public int setBlock(int x,int y,int z,int state) {
+        int col=column(x,z);
+        Section s=checkedSectionFor(y);
+        if(s.nonEmpty==0 && properties.air(state)) return -1;
+        int old=s.blocks.getAndSet((y&15)*256+col,state);
+        if(old==state) return -1;
+        s.count(old,-1); s.count(state,1);
+        for(Heightmap kind : LIVE) updateHeightmap(kind,x,y,z,state);
+        return old;
+    }
+
+    public int biome(int x,int y,int z) {
+        int col=column(x,z);
+        return checkedSectionFor(y).biomes.get((y&15)*256+col);
+    }
+    public void setBiome(int x,int y,int z,int state) {
+        int col=column(x,z);
+        checkedSectionFor(y).biomes.set((y&15)*256+col,state);
+    }
+
+    public int height(Heightmap kind,int x,int z) { return minY+map(kind).get(column(x,z)); }
+    public long[] heightWords(Heightmap kind) { return map(kind).words(); }
+
+    /** Loads a saved packed heightmap without rebuilding or changing its representation. */
+    public void setHeightWords(Heightmap kind, long[] words) {
+        int index = kind.ordinal();
+        var stored = new BitStorage(heights[index].bits(), 256, words);
+        for (int height : stored.values()) {
+            if (height > maxY - minY) throw new IllegalArgumentException("heightmap entry outside dimension");
+        }
+        heights[index] = stored;
+    }
+
+    /** Replaces a section from an already parsed document, retaining its packet palette order. */
+    void restoreSection(int y, RuntimePalette blocks, RuntimePalette biomes) {
+        Section target = checkedSectionFor(y);
+        if ((y & 15) != 0) throw new IllegalArgumentException("section position not aligned");
+        if (blocks != null) {
+            if (blocks.kind() != RuntimePalette.Kind.BLOCK_STATES || blocks.registrySize() != properties.stateCount())
+                throw new IllegalArgumentException("wrong section block registry");
+            target.blocks = blocks;
+        }
+        if (biomes != null) {
+            if (biomes.kind() != RuntimePalette.Kind.BIOMES || biomes.registrySize() != properties.biomeCount())
+                throw new IllegalArgumentException("wrong section biome registry");
+            target.biomes = biomes;
+        }
+        target.nonEmpty = target.ticking = target.fluid = target.tickingFluid = 0;
+        for (RuntimePalette.Count count : target.blocks.counts()) target.count(count.value(), count.count());
+    }
+    public int highestSectionBase() {
+        for(int i=sections.length-1;i>=0;i--) if(sections[i].nonEmpty>0) return minY+i*16;
+        return minY;
+    }
+
+    public boolean updateHeightmap(Heightmap kind,int x,int y,int z,int state) {
+        checkedSectionFor(y);
+        int col=column(x,z);
+        BitStorage map=map(kind);
+        int top=minY+map.get(col);
+        if(y<=top-2) return false;
+        if(properties.height(state,kind.mask())) {
+            if(y>=top) { map.set(col,y+1-minY); return true; }
+        } else if(y==top-1) {
+            for(int by=y-1;by>=minY;) {
+                Section section=sectionFor(by);
+                if(section.nonEmpty==0) { by=(by&~15)-1; continue; }
+                if(properties.height(section.blocks.get((by&15)*256+col),kind.mask())) {
+                    map.set(col,by+1-minY); return true;
+                }
+                by--;
+            }
+            map.set(col,0);
+            return true;
+        }
+        return false;
+    }
+
+    /** Vanilla priming overwrites columns with hits; columns without matches keep their old entries. */
+    public void primeHeightmaps(Set<Heightmap> kinds) {
+        if(kinds.isEmpty()) return;
+        Heightmap[] selected=kinds.toArray(Heightmap[]::new);
+        for(int col=0;col<256;col++) {
+            int outstanding=0;
+            for(Heightmap k : selected) outstanding |= k.mask();
+            for(int by=highestSectionBase()+15; by>=minY && outstanding!=0;) {
+                Section s=sectionFor(by);
+                if(s.nonEmpty==0) { by=(by&~15)-1; continue; }
+                int state=s.blocks.get((by&15)*256+col);
+                for(Heightmap k : selected)
+                    if((outstanding & k.mask())!=0 && properties.height(state,k.mask())) {
+                        map(k).set(col,by+1-minY);
+                        outstanding &= ~k.mask();
+                    }
+                by--;
+            }
+        }
+    }
+
+    public Counts counts(int section) {
+        Section s=sections[section];
+        return new Counts(s.nonEmpty,s.ticking,s.fluid,s.tickingFluid);
+    }
+
+    public void recount() {
+        for(Section s : sections) {
+            s.nonEmpty=s.ticking=s.fluid=s.tickingFluid=0;
+            for(RuntimePalette.Count entry : s.blocks.counts()) s.count(entry.value(),entry.count());
+        }
+    }
+
+    /** Ordinary section encoding used by the vanilla section oracle. */
+    public byte[] writeSections() { return writeSections(false); }
+
+    /** Section encoding used by Calcite when sending a full chunk packet. */
+    public byte[] writePacketSections() { return writeSections(true); }
+
+    private byte[] writeSections(boolean alignedBlocks) {
+        try {
+            var data=new ByteArrayOutputStream();
+            var out=new DataOutputStream(data);
+            for(Section s : sections) {
+                out.writeShort(s.nonEmpty);
+                out.writeShort(s.fluid);
+                out.write(alignedBlocks ? s.blocks.wireAligned() : s.blocks.wire());
+                out.write(s.biomes.wire());
+            }
+            return data.toByteArray();
+        } catch(IOException impossible) { throw new UncheckedIOException(impossible); }
+    }
+
+    private BitStorage map(Heightmap kind) { return heights[kind.ordinal()]; }
+    private Section checkedSectionFor(int y) {
+        if(y<minY || y>=maxY) throw new IndexOutOfBoundsException("block outside chunk vertical range");
+        return sectionFor(y);
+    }
+    private Section sectionFor(int y) { return sections[(y-minY)>>4]; }
+    private static int column(int x,int z) {
+        Objects.checkIndex(x,16); Objects.checkIndex(z,16);
+        return z*16+x;
+    }
+
+    private final class Section {
+        RuntimePalette blocks=new RuntimePalette(RuntimePalette.Kind.BLOCK_STATES,properties.stateCount(),0);
+        RuntimePalette biomes=new RuntimePalette(RuntimePalette.Kind.BIOMES,properties.biomeCount(),initialBiome);
+        int nonEmpty,ticking,fluid,tickingFluid;
+        void count(int id,int delta) {
+            if(properties.air(id)) return;
+            nonEmpty+=delta;
+            if(properties.ticking(id)) ticking+=delta;
+            if(properties.fluid(id)) {
+                fluid+=delta;
+                if(properties.tickingFluid(id)) tickingFluid+=delta;
+            }
+        }
+    }
+}

@@ -1,0 +1,21 @@
+Calcite Java is an unofficial Java port of Calcite.
+Calcite upstream copyright (c) 2026 Aaen Studios.
+The original Calcite portions are used under the MIT License included beside this notice.
+
+Upstream: https://github.com/ellipog/calcite
+Pinned revision: 2246d8100a78d9ab7784a3907e5d95fb0e051c80
+Minecraft compatibility target: Java Edition 26.4.1.
+
+Data tables are repacked from public Calcite sources or derived as noted:
+- PacketRegistry: src/protocol/ids.calx.
+- Movement shape table: src/world/movement_shapes.calx.
+- Mining table: src/world/block_facts.calx.
+- Lighting table: src/world/block_flags.calx and src/world/light_faces.calx.
+- Numeric chunk classifications: src/world/block_flags.calx, src/world/blocks.calx
+  and src/registry/builtin.calx, combined with 26.4.1 official block-tag memberships
+  and a biome index. The original Minecraft files are not redistributed.
+- CalciteV1Catalog: plugins/api/v1/calcite_v1.toml (plugins/LICENSE is also MIT).
+
+The Java distribution does not include a Minecraft game JAR, Minecraft
+artwork or other game assets, the Calx runtime, or the Wasmtime library.
+Minecraft and Mojang are not affiliated with this port.

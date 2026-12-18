@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>io.github.calcite</groupId>
+  <artifactId>calcite-wire-netty</artifactId>
+  <version>0.1.0-SNAPSHOT</version>
+  <properties>
+    <maven.compiler.release>21</maven.compiler.release>
+    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+    <netty.version>4.2.22.Final</netty.version>
+    <skipTests>false</skipTests>
+  </properties>
+  <dependencies>
+    <dependency><groupId>io.github.calcite</groupId><artifactId>calcite-java</artifactId><version>${project.version}</version></dependency>
+    <dependency><groupId>io.netty</groupId><artifactId>netty-transport</artifactId><version>${netty.version}</version></dependency>
+    <dependency><groupId>io.netty</groupId><artifactId>netty-codec-base</artifactId><version>${netty.version}</version></dependency>
+  </dependencies>
+  <build><plugins>
+    <plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-compiler-plugin</artifactId><version>3.13.0</version></plugin>
+    <plugin>
+      <groupId>org.codehaus.mojo</groupId><artifactId>exec-maven-plugin</artifactId><version>3.5.0</version>
+      <executions><execution><id>netty-loopback-test</id><phase>test</phase><goals><goal>java</goal></goals>
+        <configuration><skip>${skipTests}</skip><classpathScope>test</classpathScope><mainClass>calcite.wire.netty.NettyStatusTest</mainClass></configuration>
+      </execution></executions>
+    </plugin>
+  </plugins></build>
+</project>

@@ -1,0 +1,458 @@
+package calcite.wire;
+
+import javax.crypto.CipherInputStream;
+import javax.crypto.CipherOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import static calcite.wire.PacketRegistry.Direction.CLIENTBOUND;
+import static calcite.wire.PacketRegistry.Direction.SERVERBOUND;
+
+public final class LoginConfigurationTest {
+    private static final UUID CLAIMED = new UUID(0, 1);
+    private static final UUID VERIFIED = new UUID(0, 2);
+    private static final UUID SERVER_SESSION_ID = new UUID(0, 3);
+    private static final String NAME = "Player";
+    private static final ConfigurationPackets.KnownPack VANILLA =
+            new ConfigurationPackets.KnownPack("minecraft", "core", "26.4.1");
+    private static final ConfigurationPackets.KnownPack EXTRAS =
+            new ConfigurationPackets.KnownPack("demo", "extra", "1");
+    private static final List<ConfigurationPackets.KnownPack> PACKS = List.of(VANILLA, EXTRAS);
+    private static final LoginPackets.Profile AUTHENTICATED =
+            new LoginPackets.Profile(VERIFIED, NAME, List.of(new LoginPackets.Property("textures", "demo", "signature")));
+    private static final List<ConfigurationPackets.RegistryTags> TAGS = List.of(
+            new ConfigurationPackets.RegistryTags("minecraft:worldgen/biome", List.of(
+                    new ConfigurationPackets.TagIds("minecraft:is_overworld", List.of(0, 128)))));
+    private static final NbtCodec.CompoundTag DATA = new NbtCodec.CompoundTag(Map.of(
+            "temperature", new NbtCodec.FloatTag(0.8f), "description", new NbtCodec.StringTag("test registry value")));
+    private static final ConfigurationPackets.ClientInformation CLIENT_INFO = new ConfigurationPackets.ClientInformation(
+            "pt_br", (byte) 12, ConfigurationPackets.ChatVisibility.SYSTEM, true, 127,
+            ConfigurationPackets.MainHand.RIGHT, false, true, ConfigurationPackets.ParticleStatus.DECREASED);
+
+    public static void main(String[] args) throws Exception {
+        successful(PACKS, true, 20);
+        successful(List.of(EXTRAS, VANILLA), false, TcpFrameCodec.DISABLED);
+        playPrefixAcrossEncryption(24);
+        playPrefixAcrossEncryption(TcpFrameCodec.DISABLED);
+        preparedSpawnBootstrap(false);
+        preparedSpawnBootstrap(true);
+        nativeConductCodecs();
+        conductsAndBenignConfig();
+        nativeResourcePackCodecs();
+        resourcePackTask(false,false);
+        resourcePackTask(true,false);
+        resourcePackTask(true,true);
+        failsUnsolicitedConfigReply(true);
+        failsUnsolicitedConfigReply(false);
+        denied();
+        rejectsInvalidIntegrity();
+        rejectsPrematureFinish();
+        System.out.println("LoginConfigurationTest: native configuration and resource pack tasks, encrypted Play prefixes (+/- compression), spawn lifecycle, denial and integrity passed");
+    }
+
+    private static LoginConfigurationSession.Configuration configuration() throws Exception {
+        return configuration(List.of());
+    }
+
+    private static LoginConfigurationSession.Configuration configuration(List<LoginConfigurationSession.Conduct> conduct) throws Exception {
+        return configuration(conduct,Optional.empty());
+    }
+
+    private static LoginConfigurationSession.Configuration configuration(List<LoginConfigurationSession.Conduct> conduct,
+            Optional<ConfigurationPackets.ResourcePackOffer> pack) throws Exception {
+        return new LoginConfigurationSession.Configuration("calcite", List.of("minecraft:vanilla"), PACKS,
+                List.of(new LoginConfigurationSession.Registry("minecraft:worldgen/biome", List.of(
+                        new LoginConfigurationSession.RegistryValue("minecraft:plains", DATA, VANILLA),
+                        new LoginConfigurationSession.RegistryValue("demo:custom", DATA, null)))), TAGS, conduct,pack);
+    }
+
+    private static void successful(List<ConfigurationPackets.KnownPack> response, boolean expectsKnown, int threshold)
+            throws Exception {
+        var invoked = new AtomicInteger();
+        var flow = new LoginConfigurationSession((name, digest, peer) -> {
+            check(name.equals(NAME) && digest.matches("[0-9A-V]{40}") && peer.isLoopbackAddress(), "verified inputs");
+            invoked.incrementAndGet();
+            return Optional.of(AUTHENTICATED);
+        }, configuration(), SERVER_SESSION_ID, threshold, true);
+        try (Fixture fixture = new Fixture(flow)) {
+            Client client = fixture.client;
+            client.begin(false);
+            client.awaitEncryption();
+            client.awaitConfiguration(threshold);
+            client.send(ConfigurationPackets.writeClientInformation(CLIENT_INFO));
+            client.send(ConfigurationPackets.writeBrand(SERVERBOUND, "test-client"));
+            client.send(ConfigurationPackets.writeKnownPacks(SERVERBOUND, response));
+            var data = ConfigurationPackets.readRegistry(client.receive());
+            check(data.entries().size() == 2 && data.entries().get(0).id().equals("minecraft:plains"), "registry content");
+            check(expectsKnown ? data.entries().get(0).data() == null : data.entries().get(0).data().equals(DATA),
+                    "registry NBT must be omitted only for accepted packs");
+            check(data.entries().get(1).data().equals(DATA), "unknown-origin entry keeps NBT");
+            check(ConfigurationPackets.readTags(client.receive()).equals(TAGS), "registry tags");
+            check(Arrays.equals(client.receive(), ConfigurationPackets.finish()), "server finish");
+            client.send(ConfigurationPackets.acceptedFinish());
+            var result = fixture.result.get(4, TimeUnit.SECONDS);
+            check(result.profile().equals(AUTHENTICATED) && result.profile().id().equals(VERIFIED), "do not use claimed UUID");
+            check(result.acceptedAllKnownPacks() == expectsKnown, "known packs exact equality");
+            check(result.clientInformation().equals(CLIENT_INFO) && result.clientBrand().orElseThrow().equals("test-client"),
+                    "configuration metadata");
+            check(invoked.get() == 1, "one verifier call");
+            check(client.receive() == null, "test transport does not enter play");
+        }
+    }
+
+    private static void playPrefixAcrossEncryption(int threshold) throws Exception {
+        var flow = new LoginConfigurationSession((name, digest, peer) -> Optional.of(AUTHENTICATED), configuration(),
+                SERVER_SESSION_ID, threshold, true);
+        var calls = new AtomicInteger();
+        try (Fixture fixture = new Fixture(flow, result -> {
+            check(result.profile().equals(AUTHENTICATED) && !result.profile().id().equals(CLAIMED), "join trusts verified profile only");
+            check(result.acceptedAllKnownPacks(), "join factory runs after config ack");
+            calls.incrementAndGet();
+            return PlayJoinPacketsTest.fixture();
+        })) {
+            Client client = fixture.client;
+            client.begin(false); client.awaitEncryption(); client.awaitConfiguration(threshold);
+            client.send(ConfigurationPackets.writeKnownPacks(SERVERBOUND, PACKS));
+            ConfigurationPackets.readRegistry(client.receive()); ConfigurationPackets.readTags(client.receive());
+            check(Arrays.equals(client.receive(), ConfigurationPackets.finish()), "expected configuration finish");
+            check(calls.get() == 0, "no admission before explicit acknowledgement");
+            client.send(ConfigurationPackets.acceptedFinish());
+            for (var nativeFrame : PlayJoinPacketsTest.oracle()) {
+                check(Arrays.equals(client.receive(), nativeFrame), "Play prefix differs from native framed body");
+            }
+            check(client.receive() == null, "no synthetic remainder of join");
+            fixture.result.get(4, TimeUnit.SECONDS);
+            check(calls.get() == 1, "one authenticated prefix");
+        }
+    }
+
+    private static void preparedSpawnBootstrap(boolean disconnect) throws Exception {
+        var flow = new LoginConfigurationSession((name, digest, peer) -> Optional.of(AUTHENTICATED), configuration(),
+                SERVER_SESSION_ID, 20, true);
+        var prepared = new AtomicInteger();
+        var admitted = new AtomicInteger();
+        var released = new AtomicInteger();
+        try (Fixture fixture = new Fixture(flow, null, initial -> {
+            check(initial.profile().equals(AUTHENTICATED), "spawn uses the verifier profile");
+            prepared.incrementAndGet();
+            return new LoginConfigurationSession.PreparedSpawn() {
+                @Override public PlayJoinBootstrap.Bootstrap admit(LoginConfigurationSession.Result received) {
+                    check(received.profile().equals(AUTHENTICATED) && received.clientInformation().equals(CLIENT_INFO),
+                            "admit uses current configuration options");
+                    admitted.incrementAndGet();
+                    return PlayJoinBootstrapTest.fixture();
+                }
+                @Override public void close() { released.incrementAndGet(); }
+            };
+        })) {
+            Client client = fixture.client;
+            client.begin(false); client.awaitEncryption(); client.awaitConfiguration(20);
+            client.send(ConfigurationPackets.writeKnownPacks(SERVERBOUND, PACKS));
+            ConfigurationPackets.readRegistry(client.receive());
+            ConfigurationPackets.readTags(client.receive());
+            check(Arrays.equals(ConfigurationPackets.finish(),client.receive()), "finish sent after spawn is prepared");
+            check(prepared.get() == 1 && admitted.get() == 0, "prepared but not admitted before ACK");
+            if (disconnect) {
+                fixture.socket.shutdownOutput();
+                try { fixture.result.get(4, TimeUnit.SECONDS); throw new AssertionError("expected EOF"); }
+                catch (ExecutionException e) { check(e.getCause() instanceof java.io.EOFException, "only EOF ends this flow"); }
+            } else {
+                client.send(ConfigurationPackets.writeClientInformation(CLIENT_INFO));
+                client.send(ConfigurationPackets.acceptedFinish());
+                var expected = new java.util.ArrayList<>(PlayJoinPacketsTest.oracle());
+                expected.addAll(PlayJoinBootstrapTest.reference().subList(0,7));
+                for (byte[] nativeFrame : expected) check(Arrays.equals(client.receive(),nativeFrame), "native clean-join order");
+                check(client.receive() == null, "bootstrap does not synthesize remaining packets");
+                fixture.result.get(4, TimeUnit.SECONDS);
+            }
+            check(admitted.get() == (disconnect ? 0 : 1) && released.get() == 1, "admission and release of prepared spawn");
+        }
+    }
+
+    private static List<byte[]> configReference() throws Exception {
+        return vectors("/wire/configuration-tasks-779.hex");
+    }
+    private static List<byte[]> vectors(String file) throws Exception {
+        try (var reader = new java.io.BufferedReader(new java.io.InputStreamReader(java.util.Objects.requireNonNull(
+                LoginConfigurationTest.class.getResourceAsStream(file)),java.nio.charset.StandardCharsets.US_ASCII))) {
+            return reader.lines().map(java.util.HexFormat.of()::parseHex).toList();
+        }
+    }
+    private static void nativeConductCodecs() throws Exception {
+        var packets=configReference();
+        check(packets.size()==6,"six native task packets");
+        check(Arrays.equals(packets.get(0),ConfigurationPackets.writeCodeOfConduct("Regra\nSegunda §Xlinha")),"native conduct");
+        check(Arrays.equals(packets.get(1),ConfigurationPackets.acceptCodeOfConduct()),"native conduct acknowledgement");
+        ConfigurationPackets.readAcceptedCodeOfConduct(packets.get(1));
+        ConfigurationPackets.readPong(packets.get(2));
+        ConfigurationPackets.readCustomClickAction(packets.get(3));
+        try {
+            ConfigurationPackets.readCustomClickAction(Arrays.copyOf(packets.get(3),packets.get(3).length+1));
+            throw new AssertionError("unexpected outer trailing click action byte");
+        } catch (ProtocolException expected) { /* Strict packet boundary. */ }
+    }
+
+    private static void conductsAndBenignConfig() throws Exception {
+        var codes = List.of(new LoginConfigurationSession.Conduct("en_US","Basic"),
+                new LoginConfigurationSession.Conduct("PT_BR","§aRegra\r\nSegunda §Xlinha\n"));
+        check(LoginConfigurationSession.codeFor(codes,"en_UK").equals("Basic"),"fallback to en_us");
+        check(LoginConfigurationSession.codeFor(codes.subList(1,2),"fr_fr").equals("Regra\nSegunda §Xlinha"),
+                "fallback to first available code");
+        var flow = new LoginConfigurationSession((name,digest,peer) -> Optional.of(AUTHENTICATED),configuration(codes),
+                SERVER_SESSION_ID,32,true);
+        var prepared = new AtomicInteger();
+        try (Fixture fixture = new Fixture(flow,null,result -> {
+            prepared.incrementAndGet();
+            return new LoginConfigurationSession.PreparedSpawn() {
+                @Override public PlayJoinBootstrap.Bootstrap admit(LoginConfigurationSession.Result current) {
+                    return PlayJoinBootstrapTest.fixture();
+                }
+                @Override public void close() {}
+            };
+        })) {
+            Client client=fixture.client;
+            client.begin(false); client.awaitEncryption(); client.awaitConfiguration(32);
+            client.send(ConfigurationPackets.writeClientInformation(CLIENT_INFO));
+            client.send(ConfigurationPackets.writeKnownPacks(SERVERBOUND,PACKS));
+            ConfigurationPackets.readRegistry(client.receive()); ConfigurationPackets.readTags(client.receive());
+            var nativeFrames = configReference();
+            check(Arrays.equals(client.receive(),nativeFrames.get(0)),"localized conduct from Calx fixture");
+            check(prepared.get()==0,"no spawn preparation before conduct");
+            client.send(ConfigurationPackets.acceptedFinish()); // Out of order, as in an original server probe.
+            client.send(nativeFrames.get(2)); // Pong has no effect.
+            client.send(nativeFrames.get(3));
+            client.send(nativeFrames.get(1));
+            check(Arrays.equals(client.receive(), ConfigurationPackets.finish()) && prepared.get()==1,
+                    "only conduct acknowledgement advances to preparation");
+            client.send(ConfigurationPackets.acceptedFinish());
+            for (int i=0;i<11;i++) check(client.receive()!=null,"bootstrap after consent");
+            fixture.result.get(4, TimeUnit.SECONDS);
+        }
+    }
+
+    private static ConfigurationPackets.ResourcePackOffer fixturePack(boolean required) {
+        return new ConfigurationPackets.ResourcePackOffer(new UUID(0,66),"https://example.invalid/pack.zip",
+                required?"0123456789abcdef0123456789abcdef01234567":"",required,
+                required?Optional.of(new NbtCodec.StringTag("Fixture pack")):Optional.empty());
+    }
+
+    private static void nativeResourcePackCodecs() throws Exception {
+        var nativeFrames=vectors("/wire/resource-pack-779.hex");
+        check(nativeFrames.size()==11,"resource pack fixture size");
+        for (int i=0;i<2;i++) {
+            var v=fixturePack(i==1);
+            check(Arrays.equals(ConfigurationPackets.writeResourcePackOffer(v),nativeFrames.get(i)) &&
+                    ConfigurationPackets.readResourcePackOffer(nativeFrames.get(i)).equals(v),"resource pack offer "+i);
+        }
+        for (var action : ConfigurationPackets.ResourcePackAction.values()) {
+            byte[] reference=nativeFrames.get(2+action.ordinal());
+            var v=new ConfigurationPackets.ResourcePackReply(new UUID(0,66),action);
+            check(Arrays.equals(ConfigurationPackets.writeResourcePackReply(v),reference) &&
+                    ConfigurationPackets.readResourcePackReply(reference).equals(v),"resource pack action "+action);
+        }
+        var invalid=nativeFrames.get(2).clone(); invalid[invalid.length-1]=8;
+        try {
+            ConfigurationPackets.readResourcePackReply(invalid); throw new AssertionError("accepted unknown pack action");
+        } catch(ProtocolException expected) { /* pinned enum rejects unknown indices */ }
+    }
+
+    private static void resourcePackTask(boolean required, boolean declineRequired) throws Exception {
+        var codes=required?List.of(new LoginConfigurationSession.Conduct("en_us","A rule")):List.<LoginConfigurationSession.Conduct>of();
+        var flow=new LoginConfigurationSession((name,digest,peer)->Optional.of(AUTHENTICATED),
+                configuration(codes,Optional.of(fixturePack(required))),SERVER_SESSION_ID,20,false);
+        var prepared=new AtomicInteger();
+        var frames=vectors("/wire/resource-pack-779.hex");
+        try(var fixture=new Fixture(flow,null,result->{
+            prepared.incrementAndGet();
+            return new LoginConfigurationSession.PreparedSpawn() {
+                @Override public PlayJoinBootstrap.Bootstrap admit(LoginConfigurationSession.Result current) {
+                    return PlayJoinBootstrapTest.fixture();
+                }
+                @Override public void close() {}
+            };
+        })) {
+            Client client=fixture.client;
+            client.begin(false); client.awaitEncryption(); client.awaitConfiguration(20);
+            client.send(ConfigurationPackets.writeKnownPacks(SERVERBOUND,PACKS));
+            ConfigurationPackets.readRegistry(client.receive()); ConfigurationPackets.readTags(client.receive());
+            if(required) {
+                check(ConfigurationPackets.readCodeOfConduct(client.receive()).equals("A rule"),"rules before resource pack");
+                client.send(ConfigurationPackets.acceptCodeOfConduct());
+            }
+            check(Arrays.equals(client.receive(),frames.get(required?1:0)) && prepared.get()==0,"offer before preparation");
+            client.send(frames.get(5)); // ACCEPTED
+            client.send(frames.get(6)); // DOWNLOADED
+            client.send(ConfigurationPackets.acceptedFinish()); // neither progress report completed the task
+            if(declineRequired) {
+                client.send(frames.get(3)); // DECLINED
+                check(Arrays.equals(client.receive(),frames.get(10)) && prepared.get()==0,"required decline must disconnect");
+                awaitFailure(fixture,"required resource pack declined");
+                return;
+            }
+            client.send(frames.get(required?2:3)); // optional decline and required success are both terminal
+            check(Arrays.equals(client.receive(),ConfigurationPackets.finish()) && prepared.get()==1,"terminal disposition advances");
+            client.send(ConfigurationPackets.acceptedFinish());
+            for(int i=0;i<11;i++) check(client.receive()!=null,"play packets after terminal pack reply");
+            fixture.result.get(4,TimeUnit.SECONDS);
+        }
+    }
+
+    private static void failsUnsolicitedConfigReply(boolean cookie) throws Exception {
+        var flow=new LoginConfigurationSession((name,digest,peer) -> Optional.of(AUTHENTICATED),configuration(),
+                SERVER_SESSION_ID,TcpFrameCodec.DISABLED,true);
+        try (Fixture fixture=new Fixture(flow)) {
+            Client client=fixture.client;
+            client.begin(false); client.awaitEncryption(); client.awaitConfiguration(TcpFrameCodec.DISABLED);
+            var w=new PacketWriter().varInt(cookie?1:4);
+            if(cookie) w.string("minecraft:test",32767).bool(false); else w.i64(0x0102030405060708L);
+            client.send(w.toByteArray());
+            byte[] actual=client.receive();
+            check(Arrays.equals(actual,configReference().get(cookie?4:5)), "native configuration disconnect bytes");
+            var reason=(NbtCodec.CompoundTag)ConfigurationPackets.readDisconnect(actual);
+            check(reason.children().get("translate").equals(new NbtCodec.StringTag(cookie?
+                    "multiplayer.disconnect.unexpected_query_response":"disconnect.timeout")),"correct configuration disconnect");
+            awaitFailure(fixture,cookie?"cookie reply":"keepalive reply");
+        }
+    }
+
+    private static void denied() throws Exception {
+        var flow = new LoginConfigurationSession((name, digest, peer) -> Optional.empty(), configuration(),
+                SERVER_SESSION_ID, 256, false);
+        try (Fixture fixture = new Fixture(flow, x -> { throw new AssertionError("not admitted"); })) {
+            fixture.client.begin(false);
+            var disconnect = new PacketReader(fixture.client.receive());
+            check(disconnect.varInt() == 0 && disconnect.string(262144).contains("Failed to verify username"),
+                    "denial before any options");
+            disconnect.finish();
+            check(fixture.client.receive() == null, "unverified socket closed");
+            awaitFailure(fixture, "was not verified");
+        }
+    }
+
+    private static void rejectsInvalidIntegrity() throws Exception {
+        var invoked = new AtomicInteger();
+        var flow = new LoginConfigurationSession((name, digest, peer) -> {
+            invoked.incrementAndGet();
+            return Optional.of(AUTHENTICATED);
+        }, configuration(), SERVER_SESSION_ID, 256, false);
+        try (Fixture fixture = new Fixture(flow)) {
+            fixture.client.begin(true);
+            awaitFailure(fixture, "integrity");
+            check(invoked.get() == 0, "unverified key must never reach the authority");
+        }
+    }
+
+    private static void rejectsPrematureFinish() throws Exception {
+        var flow = new LoginConfigurationSession((name, digest, peer) -> Optional.of(AUTHENTICATED), configuration(),
+                SERVER_SESSION_ID, 34, false);
+        try (Fixture fixture = new Fixture(flow, x -> { throw new AssertionError("not admitted"); })) {
+            fixture.client.begin(false);
+            fixture.client.awaitEncryption();
+            fixture.client.awaitConfiguration(34);
+            fixture.client.send(ConfigurationPackets.acceptedFinish());
+            awaitFailure(fixture, "before registry synchronization");
+        }
+    }
+
+    private static void awaitFailure(Fixture fixture, String expected) throws Exception {
+        try {
+            fixture.result.get(4, TimeUnit.SECONDS);
+            throw new AssertionError("expected protocol rejection");
+        } catch (ExecutionException e) {
+            check(e.getCause() instanceof ProtocolException && e.getCause().getMessage().contains(expected),
+                    "unexpected rejection: " + e.getCause());
+        }
+    }
+
+    private static final class Fixture implements AutoCloseable {
+        final ServerSocket listener = new ServerSocket();
+        final Socket socket = new Socket();
+        final FutureTask<LoginConfigurationSession.Result> result;
+        final Client client;
+
+        Fixture(LoginConfigurationSession flow) throws Exception { this(flow, null); }
+
+        Fixture(LoginConfigurationSession flow, LoginConfigurationSession.PlayPrefixSource prefix) throws Exception {
+            this(flow, prefix, null);
+        }
+
+        Fixture(LoginConfigurationSession flow, LoginConfigurationSession.PlayPrefixSource prefix,
+                LoginConfigurationSession.SpawnPreparation preparation) throws Exception {
+            listener.bind(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0));
+            listener.setSoTimeout(4000);
+            result = new FutureTask<>(() -> {
+                try (var server = listener.accept()) {
+                    server.setSoTimeout(4000);
+                    server.setTcpNoDelay(true);
+                    if (preparation != null)
+                        return flow.runWithPlayBootstrap(server.getInputStream(), server.getOutputStream(), server.getInetAddress(), preparation);
+                    return prefix == null ? flow.run(server.getInputStream(), server.getOutputStream(), server.getInetAddress())
+                            : flow.runWithPlayPrefix(server.getInputStream(), server.getOutputStream(), server.getInetAddress(), prefix);
+                }
+            });
+            Thread.ofVirtual().start(result);
+            socket.connect(listener.getLocalSocketAddress(), 4000);
+            socket.setSoTimeout(4000);
+            socket.setTcpNoDelay(true);
+            client = new Client(socket.getInputStream(), socket.getOutputStream());
+        }
+        @Override public void close() throws java.io.IOException {
+            try { socket.close(); } finally { listener.close(); }
+        }
+    }
+
+    private static final class Client {
+        private InputStream in;
+        private OutputStream out;
+        private SessionCrypto.Keys keys;
+        private TcpFrameCodec frames = TcpFrameCodec.uncompressed();
+        Client(InputStream in, OutputStream out) { this.in = in; this.out = out; }
+
+        private void begin(boolean alterSignature) throws Exception {
+            send(LoginPackets.writeHello(new LoginPackets.Hello(NAME, CLAIMED)));
+            var server = LoginPackets.readServerKey(receive());
+            check(server.serverId().equals("server") && server.shouldAuthenticate(), "online exchange requested");
+            var client = SessionCrypto.generateKey();
+            keys = SessionCrypto.derive(779, server.salt(), true, false, client, NAME, server.publicKey(), server.serverId());
+            byte[] signature = keys.integrityDigest();
+            if (alterSignature) signature[0] ^= 1;
+            send(LoginPackets.writeClientKey(new LoginPackets.ClientKey(client.getPublic().getEncoded(), signature)));
+        }
+        private void awaitEncryption() throws Exception {
+            check(LoginPackets.readApplyOptions(receive()) == LoginPackets.ENCRYPTION, "apply encryption options");
+            send(LoginPackets.writeOptionsApplied());
+            in = new CipherInputStream(in, keys.cipher(true, false));
+            out = new CipherOutputStream(out, keys.cipher(false, true));
+        }
+        private void awaitConfiguration(int threshold) throws Exception {
+            if (threshold >= 0) check(LoginPackets.readCompression(receive()) == threshold, "deferred compression setup");
+            var finish = LoginPackets.readFinished(receive());
+            check(finish.profile().equals(AUTHENTICATED) && finish.sessionId().equals(SERVER_SESSION_ID), "authority profile finish");
+            check(finish.options() == (threshold >= 0 ? LoginPackets.COMPRESSION : 0), "finish compression flag");
+            send(LoginPackets.writeLoginAcknowledged());
+            if (threshold >= 0) frames = new TcpFrameCodec(threshold);
+            var brand = ConfigurationPackets.readCustomPayload(CLIENTBOUND, receive());
+            check(brand.channel().equals("minecraft:brand") && new PacketReader(brand.bytes()).string(32767).equals("calcite"),
+                    "brand opens configuration");
+            check(ConfigurationPackets.readEnabledFeatures(receive()).equals(List.of("minecraft:vanilla")), "features");
+            check(ConfigurationPackets.readKnownPacks(CLIENTBOUND, receive()).equals(PACKS), "known pack offer");
+        }
+        private void send(byte[] payload) throws Exception { frames.write(out, payload); out.flush(); }
+        private byte[] receive() throws Exception { return frames.read(in); }
+    }
+
+    private static void check(boolean passed, String message) { if (!passed) throw new AssertionError(message); }
+}

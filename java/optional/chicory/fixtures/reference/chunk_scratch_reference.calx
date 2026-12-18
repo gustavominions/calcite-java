@@ -1,0 +1,118 @@
+// Pinned original HostBox, ServiceHost and ABI dispatcher. The World view is in-memory.
+module chunk_scratch_reference
+
+import plugin.abi_v1.{BlockBox, Memory, SCOPE_GLOBAL, SCOPE_REGION, dispatch}
+import plugin.host.{Bindings, HostBox, LentWorlds, services_at}
+import plugin.net_hooks.{Declarations}
+import plugin.registries.{PluginRegistries}
+import plugin.service_host.{ServiceHost, Snapshot}
+import server.regions.{Owners}
+import std.bytes.{u64_le}
+
+const WORLD_RAW: u64 = 0x0300000100000000
+const NETHER_RAW: u64 = 0x0300000100000001
+const WORLD: str = "minecraft:overworld"
+const NETHER: str = "minecraft:the_nether"
+
+fn nbt() -> List<u8> {
+    // Named root, xPos=3 and zPos=-2, matching CalciteV1ChunkScratchTest.
+    return [10u8,0,0,3,0,4,120,80,111,115,0,0,0,3,3,0,4,122,80,111,115,255,255,255,254,0]
+}
+
+struct FixtureLevels {}
+impl LentWorlds for FixtureLevels {
+    fn state(self, dim: usize, x: i32, y: i32, z: i32) -> u32? { return none }
+    fn read(self, dim: usize, box: BlockBox, out: mut List<u8>) -> bool { return false }
+    fn top(self, dim: usize, kind: i32, x: i32, z: i32) -> i32? { return none }
+    fn height(self, dim: usize) -> (i32, i32)? { return some((-64, 320)) }
+    fn full(self, dim: usize, cx: i32, cz: i32) -> bool { return dim == 0 and cx == 3 and cz == -2 }
+    fn states(self, dim: usize) -> u32 { return 1 }
+    fn loot_container(self, dim: usize, state: u32) -> bool { return false }
+    fn chunk_nbt(self, dim: usize, cx: i32, cz: i32) -> List<u8>? {
+        if dim == 0 and cx == 11 and cz == 0 { return some([0u8; 4500000]) }
+        return if self.full(dim, cx, cz) { some(nbt()) } else { none }
+    }
+}
+
+struct Buffer { bytes: List<u8> }
+impl Memory for Buffer {
+    fn fits(self, ptr: u64, len: u64) -> bool {
+        let size = u64(self.bytes.len())
+        return len == 0 or (ptr <= size and len <= size - ptr)
+    }
+    fn read(self, ptr: u64, len: u64) -> List<u8>? {
+        if len == 0 { return some([]) }
+        if not self.fits(ptr, len) { return none }
+        return some(self.bytes[usize.wrap(ptr)..usize.wrap(ptr + len)])
+    }
+    fn write(mut self, ptr: u64, data: List<u8>) -> bool {
+        if not self.fits(ptr, u64(data.len())) { return false }
+        for i in 0..data.len() { self.bytes[usize.wrap(ptr) + i] = data[i] }
+        return true
+    }
+}
+
+fn same(actual: i32, expected: i32) {
+    if actual != expected { panic("expected {expected}, got {actual}") }
+}
+
+pub fn main() {
+    var service = ServiceHost.new(String("."), String("."), 0, false, Snapshot {})
+    let chunk = service.remember_chunk(String(WORLD), 3, -2)!.raw
+    let missing = service.remember_chunk(String(WORLD), 8, 9)!.raw
+    let foreign = service.remember_chunk(String(NETHER), 3, -2)!.raw
+    let missing_world = service.remember_chunk(String("missing:world"), 3, -2)!.raw
+    let outside_coordinate = service.remember_chunk(String(WORLD), i32.MAX, 0)!.raw
+    let big_chunk = service.remember_chunk(String(WORLD), 11, 0)!.raw
+    let service_addr = unsafe { u64(Box(service).into_ptr().addr()) }
+    let b = Bindings {
+        vanilla: none, custom: Shared(PluginRegistries.new([], 0)), hooks: Shared(Declarations()),
+        plugin: 0, region: 1, region_world: WORLD_RAW, owners: some(Shared(Owners.whole(1))),
+        worlds: some(Shared([(WORLD_RAW, String(WORLD)), (NETHER_RAW, String(NETHER))])),
+        services: service_addr, levels: some(FixtureLevels()),
+    }
+    var host = HostBox.new(String("chunk-fixture"), 0, 1)
+    let ctx = host.begin(SCOPE_REGION, false, [])
+    _ = host.attach(b.copy())
+    var h = host.wasm_host()
+    var mem: dyn Memory = Buffer { bytes: [53u8; 96] }
+    same(dispatch(mut h, mut mem, 67, ctx, [0, u64.MAX]), -2)
+    same(dispatch(mut h, mut mem, 67, ctx, [chunk | 44, 89]), -1)
+    same(dispatch(mut h, mut mem, 67, ctx, [chunk | 44, 0]), -3)
+    same(dispatch(mut h, mut mem, 67, ctx, [chunk | (1u64 << 33), 0]), -3)
+    same(dispatch(mut h, mut mem, 67, ctx, [missing, 0]), -9)
+    same(dispatch(mut h, mut mem, 67, ctx, [foreign, 0]), -11)
+    same(dispatch(mut h, mut mem, 67, ctx, [missing_world, 0]), -9)
+    same(dispatch(mut h, mut mem, 67, ctx, [outside_coordinate, 0]), -3)
+    if mem.read(0, 1)! != [53u8] { panic("failed call wrote output") }
+    same(dispatch(mut h, mut mem, 67, ctx, [chunk, 88]), 0)
+    let scratch = u64_le(mem.read(88,8)!, 0)
+    if scratch >> 55 != 17 { panic("wrong scratch handle kind or generation marker") }
+    same(dispatch(mut h, mut mem, 8, ctx, [scratch, 0, 0xffffffff, 0, 8]), 26)
+    same(dispatch(mut h, mut mem, 9, ctx, [scratch]), 0)
+    same(dispatch(mut h, mut mem, 8, ctx, [scratch, 0, 1, 0, 1]), -3)
+    same(dispatch(mut h, mut mem, 9, ctx, [scratch]), -3)
+    same(dispatch(mut h, mut mem, 135, ctx, [0, 64]), 26)
+    if mem.read(0, 26)! != nbt() { panic("changed chunk document bytes") }
+    same(dispatch(mut h, mut mem, 67, ctx, [big_chunk, 0]), 0)
+    let big = u64_le(mem.read(0,8)!, 0)
+    same(dispatch(mut h, mut mem, 9, ctx, [big]), 0)
+    same(dispatch(mut h, mut mem, 67, ctx, [big_chunk, 0]), -15)
+    host.end()
+    let next = host.begin(SCOPE_REGION, false, [])
+    _ = host.attach(b)
+    same(dispatch(mut h, mut mem, 8, ctx, [scratch, 0, 1, 0, 1]), -8)
+    same(dispatch(mut h, mut mem, 8, next, [scratch, 0, 1, 0, 1]), -3)
+    same(dispatch(mut h, mut mem, 135, next, [0, 64]), -9)
+    same(dispatch(mut h, mut mem, 67, next, [big_chunk, 0]), 0)
+    host.end()
+    let glob = host.begin(SCOPE_GLOBAL, false, [])
+    same(dispatch(mut h, mut mem, 67, glob, [0, u64.MAX]), -5)
+    host.end()
+    let unbound = host.begin(SCOPE_REGION, false, [])
+    same(dispatch(mut h, mut mem, 67, unbound, [chunk, 0]), -4)
+    host.end()
+    let owned_service = unsafe { services_at(service_addr) }
+    _ = owned_service
+    println("original chunk scratch: same NBT bytes, dispatch errors, retained results, handle expiry and cumulative quota")
+}

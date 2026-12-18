@@ -1,0 +1,416 @@
+package calcite.wire;
+
+import javax.crypto.CipherInputStream;
+import javax.crypto.CipherOutputStream;
+import java.io.EOFException;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.InetAddress;
+import java.security.GeneralSecurityException;
+import java.security.SecureRandom;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+
+import static calcite.wire.MinecraftProtocol.State.CONFIGURATION;
+import static calcite.wire.PacketRegistry.Direction.CLIENTBOUND;
+import static calcite.wire.PacketRegistry.Direction.SERVERBOUND;
+
+/**
+ * Pinned online-mode server transcript from Login Hello through the configuration acknowledgement.
+ * No socket is opened here. The upstream handshake and transport deadlines belong to the caller.
+ * Completing the transcript does not admit a player to a world or start serving Play.
+ */
+public final class LoginConfigurationSession {
+    private static final int INBOUND_MAX = 128 * 1024;
+    private static final TcpFrameCodec PRE_AUTH =
+            new TcpFrameCodec(TcpFrameCodec.DISABLED, INBOUND_MAX, INBOUND_MAX);
+    private static final SecureRandom RANDOM = new SecureRandom();
+    private static final String SERVER_ID = "server";
+    private static final int CONFIGURATION_PACKETS_MAX = 32;
+    private final SessionVerifier verifier;
+    private final Configuration configuration;
+    private final UUID serverSessionId;
+    private final int compressionThreshold;
+    private final boolean verifyAddress;
+
+    /**
+     * Profiles must come from an authoritative verifier for production use, not the UUID claimed
+     * in Login Hello. Empty means no authenticated join for this transcript, not an offline login.
+     */
+    @FunctionalInterface
+    public interface SessionVerifier {
+        Optional<LoginPackets.Profile> verify(String loginName, String digest, InetAddress address)
+                throws IOException;
+    }
+
+    public record RegistryValue(String name, NbtCodec.Tag data, ConfigurationPackets.KnownPack origin) {
+        public RegistryValue {
+            Objects.requireNonNull(name);
+            Objects.requireNonNull(data, "full registry entry data must be available");
+        }
+    }
+
+    public record Registry(String id, List<RegistryValue> entries) {
+        public Registry { entries = List.copyOf(entries); }
+    }
+
+    public record Result(LoginPackets.Profile profile, ConfigurationPackets.ClientInformation clientInformation,
+                         Optional<String> clientBrand, boolean acceptedAllKnownPacks) {}
+
+    /** Text from an operator-owned localized conduct policy. No policy is loaded automatically. */
+    public record Conduct(String language, String text) {
+        public Conduct {
+            language = Objects.requireNonNull(language).toLowerCase(Locale.ROOT);
+            text = normalizeConduct(Objects.requireNonNull(text));
+            if (text.length() > 32767) throw new IllegalArgumentException("code of conduct exceeds 32767 UTF-16 units");
+        }
+    }
+    private static String normalizeConduct(String text) {
+        text = text.replace("\r\n","\n").replace('\r','\n');
+        if (text.endsWith("\n")) text = text.substring(0,text.length()-1);
+        StringBuilder result = new StringBuilder(text.length());
+        for (int i=0;i<text.length();i++) {
+            char c=text.charAt(i);
+            if (c=='§' && i+1<text.length()) {
+                char next=text.charAt(i+1); int lower=next | 32;
+                if (next>='0'&&next<='9'||lower>='a'&&lower<='f'||lower>='k'&&lower<='o'||lower=='r') {
+                    i++; continue;
+                }
+            }
+            result.append(c);
+        }
+        return result.toString();
+    }
+
+    /** Typed immutable configuration data, validated and encoded once instead of on each login. */
+    public static final class Configuration {
+        private static final long MAX_TOTAL_REGISTRY_BYTES = 64L * 1024 * 1024;
+        private final List<ConfigurationPackets.KnownPack> offeredPacks;
+        private final List<byte[]> opening, knownRegistryPackets, fullRegistryPackets;
+        private final byte[] tags;
+        private final List<Conduct> conduct;
+        private final boolean resourcePackRequired;
+        private final byte[] resourcePack;
+
+        public Configuration(String brand, List<String> features, List<ConfigurationPackets.KnownPack> offeredPacks,
+                             List<Registry> registries, List<ConfigurationPackets.RegistryTags> tags) throws IOException {
+            this(brand, features, offeredPacks, registries, tags, List.of());
+        }
+
+        public Configuration(String brand, List<String> features, List<ConfigurationPackets.KnownPack> offeredPacks,
+                             List<Registry> registries, List<ConfigurationPackets.RegistryTags> tags,
+                             List<Conduct> conduct) throws IOException {
+            this(brand,features,offeredPacks,registries,tags,conduct,Optional.empty());
+        }
+
+        public Configuration(String brand,List<String> features,List<ConfigurationPackets.KnownPack> offeredPacks,
+                             List<Registry> registries,List<ConfigurationPackets.RegistryTags> tags,List<Conduct> conduct,
+                             Optional<ConfigurationPackets.ResourcePackOffer> resourcePack) throws IOException {
+            this.resourcePackRequired=resourcePack.isPresent() && resourcePack.get().required();
+            this.resourcePack=resourcePack.isPresent()?ConfigurationPackets.writeResourcePackOffer(resourcePack.get()):null;
+            this.conduct = List.copyOf(conduct);
+            var languages = new HashSet<String>();
+            for (var c : this.conduct) if (!languages.add(c.language())) throw new IllegalArgumentException("duplicate conduct language");
+            this.offeredPacks = List.copyOf(offeredPacks);
+            opening = List.of(ConfigurationPackets.writeBrand(CLIENTBOUND, brand),
+                    ConfigurationPackets.writeEnabledFeatures(features),
+                    ConfigurationPackets.writeKnownPacks(CLIENTBOUND, this.offeredPacks));
+            Set<ConfigurationPackets.KnownPack> offered = Set.copyOf(this.offeredPacks);
+            if (offered.size() != this.offeredPacks.size()) throw new IllegalArgumentException("duplicate offered pack");
+            var reduced = new ArrayList<byte[]>();
+            var full = new ArrayList<byte[]>();
+            long total = 0;
+            for (Registry registry : List.copyOf(registries)) {
+                var complete = new ArrayList<ConfigurationPackets.RegistryEntry>();
+                var known = new ArrayList<ConfigurationPackets.RegistryEntry>();
+                for (RegistryValue entry : registry.entries()) {
+                    var value = new ConfigurationPackets.RegistryEntry(entry.name(), entry.data());
+                    complete.add(value);
+                    known.add(entry.origin() != null && offered.contains(entry.origin())
+                            ? new ConfigurationPackets.RegistryEntry(entry.name(), null) : value);
+                }
+                byte[] fullPacket = ConfigurationPackets.writeRegistry(new ConfigurationPackets.RegistryData(registry.id(), complete));
+                byte[] knownPacket = complete.equals(known) ? fullPacket :
+                        ConfigurationPackets.writeRegistry(new ConfigurationPackets.RegistryData(registry.id(), known));
+                total += fullPacket.length + (fullPacket == knownPacket ? 0 : knownPacket.length);
+                if (total > MAX_TOTAL_REGISTRY_BYTES) throw new ProtocolException("configuration registries over budget");
+                full.add(fullPacket);
+                reduced.add(knownPacket);
+            }
+            knownRegistryPackets = List.copyOf(reduced);
+            fullRegistryPackets = List.copyOf(full);
+            this.tags = ConfigurationPackets.writeTags(tags);
+        }
+    }
+
+    private void finishConfiguration(Channel channel, PreparedScope prepared, Result current) throws IOException {
+        prepared.prepare(current);
+        channel.send(ConfigurationPackets.finish());
+    }
+
+    public LoginConfigurationSession(SessionVerifier verifier, Configuration configuration, UUID serverSessionId,
+                                     int compressionThreshold, boolean verifyAddress) {
+        this.verifier = Objects.requireNonNull(verifier);
+        this.configuration = Objects.requireNonNull(configuration);
+        this.serverSessionId = Objects.requireNonNull(serverSessionId);
+        if (compressionThreshold < TcpFrameCodec.DISABLED) throw new IllegalArgumentException("invalid compression threshold");
+        this.compressionThreshold = compressionThreshold;
+        this.verifyAddress = verifyAddress;
+    }
+
+    /** Call once per connection, after validation of the fresh version-779 LOGIN handshake. */
+    public Result run(InputStream input, OutputStream output, InetAddress peer) throws IOException {
+        return runInternal(input, output, peer, null, null);
+    }
+
+    /** A server-owned source of join data. Called only after authenticated configuration is acknowledged. */
+    @FunctionalInterface
+    public interface PlayPrefixSource {
+        PlayJoinPackets.Prefix forPlayer(Result authenticated) throws IOException;
+    }
+
+    /**
+     * Opt-in seam: carry the negotiated encryption and compression into the first four Play packets.
+     * The caller supplies the actual world state. This is not a completed join or a Play listener.
+     * The original run method still emits no Play packets.
+     */
+    public Result runWithPlayPrefix(InputStream input, OutputStream output, InetAddress peer,
+                                    PlayPrefixSource source) throws IOException {
+        return runInternal(input, output, peer, Objects.requireNonNull(source), null);
+    }
+
+    /** Supply a spawn preparation handle after registry sync, before the server sends configuration finish. */
+    @FunctionalInterface
+    public interface SpawnPreparation {
+        PreparedSpawn prepare(Result authenticated) throws IOException;
+    }
+
+    public interface PreparedSpawn extends AutoCloseable {
+        /** Called only after a valid client acknowledgement. The final client options may differ from the prepare snapshot. */
+        PlayJoinBootstrap.Bootstrap admit(Result authenticated) throws IOException;
+        /** Release an unadmitted reservation or transient resources. Called after both success and failure. */
+        @Override void close() throws IOException;
+    }
+
+    /** Explicitly opt into the verifier-gated, partial eleven-packet Play bootstrap. Not a live Play loop. */
+    public Result runWithPlayBootstrap(InputStream input, OutputStream output, InetAddress peer,
+                                      SpawnPreparation preparation) throws IOException {
+        return runInternal(input, output, peer, null, Objects.requireNonNull(preparation));
+    }
+
+    private static final class PreparedScope implements AutoCloseable {
+        private final SpawnPreparation preparation;
+        private PreparedSpawn spawn;
+        private PreparedScope(SpawnPreparation preparation) { this.preparation = preparation; }
+        private void prepare(Result result) throws IOException {
+            if (preparation != null) spawn = Objects.requireNonNull(preparation.prepare(result), "missing prepared spawn");
+        }
+        @Override public void close() throws IOException { if (spawn != null) spawn.close(); }
+    }
+
+    private Result runInternal(InputStream input, OutputStream output, InetAddress peer, PlayPrefixSource source,
+                               SpawnPreparation preparation)
+            throws IOException {
+        Channel channel = new Channel(input, output);
+        var hello = LoginPackets.readHello(channel.receive());
+        String name = hello.name();
+        if (!validName(name)) throw new ProtocolException("invalid login username");
+        LoginPackets.Profile profile;
+        try {
+            var serverKey = SessionCrypto.generateKey();
+            long salt = RANDOM.nextLong();
+            channel.send(LoginPackets.writeServerKey(new LoginPackets.ServerKey(salt, SERVER_ID,
+                    serverKey.getPublic().getEncoded(), true)));
+            var response = LoginPackets.readClientKey(channel.receive());
+            var keys = SessionCrypto.derive(MinecraftProtocol.PROTOCOL_VERSION, salt, true, true,
+                    serverKey, SERVER_ID, response.publicKey(), name);
+            if (!keys.verifyIntegrity(response.signature())) throw new ProtocolException("login key integrity check failed");
+
+            Optional<LoginPackets.Profile> verified;
+            try {
+                verified = verifier.verify(name, keys.authenticationDigest(), verifyAddress ? Objects.requireNonNull(peer) : null);
+            } catch (IOException unavailable) {
+                channel.send(LoginPackets.writeDisconnect("Authentication service unavailable."));
+                throw unavailable;
+            }
+            if (verified.isEmpty() || !verified.get().name().equalsIgnoreCase(name) || !validName(verified.get().name())) {
+                channel.send(LoginPackets.writeDisconnect("Failed to verify username."));
+                throw new ProtocolException("Mojang session was not verified");
+            }
+            profile = verified.get();
+            channel.send(LoginPackets.writeApplyOptions(LoginPackets.ENCRYPTION));
+            LoginPackets.readOptionsApplied(channel.receive());
+            channel.encrypt(keys);
+        } catch (GeneralSecurityException invalidKey) {
+            throw new ProtocolException("login key exchange failed", invalidKey);
+        }
+        if (compressionThreshold != TcpFrameCodec.DISABLED) {
+            channel.send(LoginPackets.writeCompression(compressionThreshold));
+        }
+        channel.send(LoginPackets.writeFinished(new LoginPackets.Finished(profile, serverSessionId,
+                compressionThreshold == TcpFrameCodec.DISABLED ? 0 : LoginPackets.COMPRESSION)));
+        LoginPackets.readLoginAcknowledged(channel.receive());
+        if (compressionThreshold != TcpFrameCodec.DISABLED) channel.compress(compressionThreshold);
+        try (var prepared = new PreparedScope(preparation)) {
+            Result result = configure(channel, profile, prepared);
+            List<byte[]> bodies = List.of();
+            if (prepared.spawn != null) {
+                var bootstrap = Objects.requireNonNull(prepared.spawn.admit(result));
+                requireOnline(bootstrap.prefix());
+                bodies = bootstrap.encode();
+            } else if (source != null) {
+                var prefix = Objects.requireNonNull(source.forPlayer(result));
+                requireOnline(prefix);
+                bodies = prefix.encode();
+            }
+            for (byte[] packet : bodies) channel.send(packet);
+            return result;
+        }
+    }
+
+    private static void requireOnline(PlayJoinPackets.Prefix prefix) throws ProtocolException {
+        if (!prefix.login().onlineMode()) throw new ProtocolException("authenticated Play login must advertise online mode");
+    }
+
+    static boolean validName(String name) {
+        return !name.isEmpty() && name.length() <= 16 && name.chars().allMatch(c -> c > 32 && c < 127);
+    }
+
+    private Result configure(Channel channel, LoginPackets.Profile profile, PreparedScope prepared) throws IOException {
+        for (byte[] packet : configuration.opening) channel.send(packet);
+        ConfigurationPackets.ClientInformation information = ConfigurationPackets.ClientInformation.defaults();
+        String brand = null;
+        boolean replied = false, accepted = false, sentFinish = false;
+        boolean awaitingConduct = false, awaitingPack = false;
+        for (int i = 0; i < CONFIGURATION_PACKETS_MAX; i++) {
+            byte[] packet = channel.receive();
+            String name = PacketRegistry.name(CONFIGURATION, SERVERBOUND, new PacketReader(packet).varInt());
+            switch (name) {
+                case "client_information" -> information = ConfigurationPackets.readClientInformation(packet);
+                case "custom_payload" -> {
+                    var message = ConfigurationPackets.readCustomPayload(SERVERBOUND, packet);
+                    if (message.channel().equals("minecraft:brand")) {
+                        brand = new PacketReader(message.bytes()).string(32767);
+                    }
+                }
+                case "pong" -> ConfigurationPackets.readPong(packet);
+                case "custom_click_action" -> ConfigurationPackets.readCustomClickAction(packet);
+                case "cookie_response" -> {
+                    ConfigurationPackets.readCookieReply(packet);
+                    disconnect(channel,"multiplayer.disconnect.unexpected_query_response");
+                    throw new ProtocolException("unexpected configuration cookie reply");
+                }
+                case "keep_alive" -> {
+                    ConfigurationPackets.readKeepAliveReply(packet);
+                    // This bounded transcript never schedules its own keepalive; every reply is unsolicited.
+                    disconnect(channel,"disconnect.timeout");
+                    throw new ProtocolException("unexpected keepalive reply");
+                }
+                case "accept_code_of_conduct" -> {
+                    ConfigurationPackets.readAcceptedCodeOfConduct(packet);
+                    if (!awaitingConduct) throw new ProtocolException("unexpected code of conduct acknowledgement");
+                    awaitingConduct = false;
+                    if (configuration.resourcePack != null) {
+                        channel.send(configuration.resourcePack);
+                        awaitingPack = true;
+                    } else {
+                        finishConfiguration(channel,prepared,new Result(profile,information,Optional.ofNullable(brand),accepted));
+                        sentFinish = true;
+                    }
+                }
+                case "resource_pack" -> {
+                    var reply = ConfigurationPackets.readResourcePackReply(packet);
+                    if (reply.action()==ConfigurationPackets.ResourcePackAction.DECLINED && configuration.resourcePackRequired) {
+                        disconnect(channel,"multiplayer.requiredTexturePrompt.disconnect");
+                        throw new ProtocolException("required resource pack declined");
+                    }
+                    // Calcite completes the active task on any terminal report, even a different
+                    // UUID. Reports outside that task are observed by plugins in the original.
+                    if (awaitingPack && reply.action().isTerminal()) {
+                        awaitingPack = false;
+                        finishConfiguration(channel,prepared,new Result(profile,information,Optional.ofNullable(brand),accepted));
+                        sentFinish = true;
+                    }
+                }
+                case "select_known_packs" -> {
+                    if (replied) throw new ProtocolException("unexpected second known packs response");
+                    var reply = ConfigurationPackets.readKnownPacks(SERVERBOUND, packet);
+                    accepted = configuration.offeredPacks.equals(reply);
+                    replied = true;
+                    for (byte[] registry : accepted ? configuration.knownRegistryPackets : configuration.fullRegistryPackets) {
+                        channel.send(registry);
+                    }
+                    channel.send(configuration.tags);
+                    if (!configuration.conduct.isEmpty()) {
+                        channel.send(ConfigurationPackets.writeCodeOfConduct(codeFor(configuration.conduct,information.language())));
+                        awaitingConduct = true;
+                    } else if (configuration.resourcePack != null) {
+                        channel.send(configuration.resourcePack);
+                        awaitingPack = true;
+                    } else {
+                        finishConfiguration(channel,prepared,new Result(profile,information,Optional.ofNullable(brand),accepted));
+                        sentFinish = true;
+                    }
+                }
+                case "finish_configuration" -> {
+                    if (!replied) throw new ProtocolException("configuration finished before registry synchronization");
+                    ConfigurationPackets.readAcceptedFinish(packet);
+                    // The upstream logs an out-of-order JoinWorld completion while this task is
+                    // pending and keeps serving configuration.
+                    if (!sentFinish) continue;
+                    return new Result(profile, information, Optional.ofNullable(brand), accepted);
+                }
+                default -> throw new ProtocolException("unsupported configuration packet " + name);
+            }
+        }
+        throw new ProtocolException("configuration packet budget exceeded");
+    }
+
+    static String codeFor(List<Conduct> codes,String language) {
+        String key=language.toLowerCase(Locale.ROOT);
+        for (var code : codes) if (code.language().equals(key)) return code.text();
+        for (var code : codes) if (code.language().equals("en_us")) return code.text();
+        return codes.getFirst().text();
+    }
+    private static void disconnect(Channel channel,String key) throws IOException {
+        channel.send(ConfigurationPackets.writeDisconnect(new NbtCodec.CompoundTag(
+                Map.of("translate",new NbtCodec.StringTag(key)))));
+    }
+
+    private static final class Channel {
+        private InputStream input;
+        private OutputStream output;
+        private TcpFrameCodec inbound = PRE_AUTH, outbound = PRE_AUTH;
+
+        private Channel(InputStream input, OutputStream output) {
+            this.input = Objects.requireNonNull(input);
+            this.output = Objects.requireNonNull(output);
+        }
+        private byte[] receive() throws IOException {
+            byte[] packet = inbound.read(input);
+            if (packet == null) throw new EOFException("connection closed during login/configuration");
+            return packet;
+        }
+        private void send(byte[] packet) throws IOException {
+            outbound.write(output, packet);
+            output.flush();
+        }
+        private void encrypt(SessionCrypto.Keys keys) throws GeneralSecurityException {
+            input = new CipherInputStream(input, keys.cipher(false, false));
+            output = new CipherOutputStream(output, keys.cipher(true, true));
+            outbound = TcpFrameCodec.uncompressed();
+        }
+        private void compress(int threshold) {
+            inbound = new TcpFrameCodec(threshold, INBOUND_MAX, INBOUND_MAX);
+            outbound = new TcpFrameCodec(threshold);
+        }
+    }
+}

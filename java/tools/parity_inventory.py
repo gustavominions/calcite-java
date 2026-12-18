@@ -1,0 +1,295 @@
+#!/usr/bin/env python3
+"""Report sealed 26.4.1 vanilla-golden and original-native parity as separate axes."""
+import argparse
+from collections import Counter, defaultdict
+from contextlib import ExitStack, contextmanager
+import hashlib
+import json
+import os
+from pathlib import Path
+import platform
+import subprocess
+import sys
+
+sys.dont_write_bytecode = True
+from oracle_unordered import normalize_vanilla_blobs
+from score_oracle import VERSION, blob, digest, exchange, read_cases
+
+
+HERE = Path(__file__).resolve().parent
+MANIFEST = HERE / "reference" / "26.4.1-strict-manifest.json"
+STATUSES = (
+    "match", "mismatch", "java_unimplemented", "java_error", "reference_error",
+    "comparison_unsupported", "native_unimplemented", "native_error", "native_not_run",
+    "platform_excluded", "not_selected",
+)
+
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def require(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+def checked_file(root, path, expected):
+    data = (root / path).read_bytes()
+    require(sha(data) == expected, f"sealed reference file differs: {path}")
+    return data
+
+
+def load_reference(root, manifest_path=MANIFEST):
+    raw = manifest_path.read_bytes()
+    manifest = json.loads(raw)
+    commit = subprocess.check_output(["git", "-C", root, "rev-parse", "HEAD"], text=True).strip()
+    require(commit == manifest["source_commit"], f"expected {manifest['source_commit']}, got {commit}")
+    require(manifest["schema_version"] == 1 and manifest["game_version"] == VERSION, "unsupported reference manifest")
+    expected_set = {p.relative_to(root).as_posix() for p in (root / "expected" / VERSION).glob("*.json")}
+    require(expected_set == manifest["reference_files"].keys(), "sealed reference file set changed")
+    expected = {}
+    quarantined = {}
+    for rel, plan in sorted(manifest["reference_files"].items()):
+        doc = json.loads(checked_file(root, rel, plan["sha256"]))
+        stem = Path(rel).stem
+        if "hashes" in doc:
+            require(len(doc["hashes"]) == plan["cases"], f"incorrect denominator for {stem}")
+            expected[stem] = doc
+        elif stem == "quarantine":
+            quarantined = doc.get("cases", {})
+        else:
+            raise ValueError(f"unknown reference document: {rel}")
+    fixture_set = {p.relative_to(root).as_posix() for name in expected for p in (root / "cases" / name).glob("*.json")}
+    require(fixture_set == manifest["fixture_files"].keys(), "sealed fixture file set changed")
+    for rel, expected_hash in manifest["fixture_files"].items():
+        checked_file(root, rel, expected_hash)
+    require(sum(len(doc["hashes"]) for doc in expected.values()) == manifest["recorded_cases"], "incorrect denominator")
+    return manifest, expected, quarantined, sha(raw)
+
+
+def check_local_game_data(upstream, manifest):
+    info = manifest["optional_game_data"]
+    bundle = upstream / info["path"]
+    if not bundle.exists():
+        return {"present": False}
+    with bundle.open("rb") as src:
+        actual = hashlib.file_digest(src, "sha256").hexdigest()
+    require(actual == info["sha256"], "optional local game data does not match the pinned official bundle")
+    return {"present": True, "sha1": info["sha1"], "sha256": actual}
+
+
+def verify_native_receipt(path, native, manifest, binary_sha=None):
+    if path is None:
+        return False
+    receipt = json.loads(path.read_text())
+    require(receipt["source_commit"] == manifest["source_commit"], "native receipt source revision differs")
+    require(receipt["calx_commit"] == manifest["calx_commit"], "native receipt compiler revision differs")
+    require(receipt["binary_sha256"] == (binary_sha or sha(native.read_bytes())), "native receipt binary hash differs")
+    require(receipt["target"] == "src/rig/adapter.calx" and receipt["release"] is True,
+            "receipt is not for the release rig adapter")
+    return True
+
+
+@contextmanager
+def adapter(argv, cwd, ident):
+    proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, cwd=cwd)
+    try:
+        hello, data = exchange(proc, {"type": "hello", "protocol": 1})
+        require(hello.get("type") == "hello" and hello.get("protocol") == 1 and not data, "invalid rig hello")
+        require(hello.get("game_version") == VERSION and hello.get("adapter") == ident,
+                f"expected adapter {ident} for {VERSION}; got {hello}")
+        require(isinstance(hello.get("probes"), dict), "missing adapter probe versions")
+        yield proc, hello
+        bye, data = exchange(proc, {"type": "bye"})
+        require(bye.get("type") == "bye" and not data, "invalid rig bye")
+        proc.stdin.close()
+        require(proc.wait(timeout=10) == 0, f"adapter {ident} did not exit normally")
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+
+
+def invoke(proc, request, payloads):
+    message, out = exchange(proc, request, payloads)
+    require(message.get("type") == "result" and message.get("id") == request["id"], "misrouted rig reply")
+    status = message.get("status")
+    require(status in ("ok", "error", "unimplemented"), f"unknown rig status {status!r}")
+    if status == "ok":
+        require(isinstance(message.get("output"), dict), "adapter success without an output object")
+    else:
+        require(not out, "adapter supplied output blobs for an unsuccessful result")
+    return status, message.get("output") if status == "ok" else message.get("message", status), out
+
+
+class Axis:
+    def __init__(self):
+        self.rows = defaultdict(Counter)
+        self.remaining = defaultdict(lambda: defaultdict(list))
+
+    def add(self, probe, case, status, **detail):
+        require(status in STATUSES, f"unknown status {status}")
+        self.rows[probe][status] += 1
+        if status != "match":
+            # Bulk missing IDs remain compact strings; observed failures retain diagnostics.
+            self.remaining[probe][status].append(dict(case_id=case, **detail) if detail else case)
+
+    def report(self, denominator):
+        counts = dict(sum(self.rows.values(), Counter()))
+        require(sum(counts.values()) == denominator, "classified cases do not equal pinned denominator")
+        return {"totals": counts, "by_probe": dict(self.rows), "remaining_cases": dict(self.remaining),
+                "full_match": counts.get("match", 0) == denominator}
+
+
+def slice_match(axis, advertised, selected, expected):
+    comparable = {p for p in selected if advertised.get(p) == expected[p]["probe_version"]}
+    seen = 0
+    for probe in comparable:
+        row = axis["by_probe"].get(probe, {})
+        applicable = len(expected[probe]["hashes"]) - row.get("platform_excluded", 0)
+        if row.get("match", 0) != applicable:
+            return False
+        seen += applicable
+    return seen > 0
+
+
+def failure(axis_pdf, status, case_id, probe, reason=None):
+    axis_pdf.add(probe, case_id, status, **({"reason": str(reason)} if reason else {}))
+
+
+def sweep(upstream, expected, selected, jp, j_hello, native, n_hello, selected_native):
+    gold = Axis()
+    original = Axis()
+    request_id = 0
+    for probe, baseline in sorted(expected.items()):
+        version = baseline["probe_version"]
+        is_java = j_hello["probes"].get(probe) == version
+        is_native = n_hello is not None and n_hello["probes"].get(probe) == version
+        cases = read_cases(upstream, probe) if probe in selected and is_java else {}
+        for ident, expected_digest in baseline["hashes"].items():
+            def both(status, reason=None):
+                failure(gold, status, ident, probe, reason)
+                failure(original, status, ident, probe, reason)
+
+            if probe not in selected:
+                both("not_selected")
+                continue
+            if not is_java:
+                both("java_unimplemented")
+                continue
+            if ident not in cases or cases[ident][0] != version:
+                both("reference_error", "pinned binding or version missing")
+                continue
+            _, case = cases[ident]
+            if case.get("system", platform.system().lower()) != platform.system().lower():
+                both("platform_excluded", case["system"])
+                continue
+            request_id += 1
+            frame = {"type": "run", "id": request_id, "probe": probe, "case": ident, "input": case["input"]}
+            payload = [blob(x) for x in case.get("blobs", [])]
+            status, java_output, java_blobs = invoke(jp, frame, payload)
+            if status != "ok":
+                both("java_unimplemented" if status == "unimplemented" else "java_error", java_output)
+                continue
+            java_raw = digest(java_output, java_blobs)
+            try:
+                normalized = normalize_vanilla_blobs(probe, case.get("unordered"), java_blobs)
+                java_golden = digest(java_output, normalized) if case.get("unordered") else java_raw
+            except ValueError as e:
+                failure(gold, "reference_error", ident, probe, f"Vanilla normalization: {e}")
+            else:
+                if java_golden == expected_digest:
+                    gold.add(probe, ident, "match")
+                else:
+                    gold.add(probe, ident, "mismatch", expected=expected_digest, observed=java_golden)
+            if native is None or probe not in selected_native:
+                failure(original, "native_not_run", ident, probe)
+            elif not is_native:
+                failure(original, "native_unimplemented", ident, probe, "probe/version not advertised")
+            else:
+                status, native_output, native_blobs = invoke(native, frame, payload)
+                if status != "ok":
+                    failure(original, "native_unimplemented" if status == "unimplemented" else "native_error",
+                            ident, probe, native_output)
+                else:
+                    # Deliberately do not apply Vanilla's compound ordering to native parity.
+                    upstream_raw = digest(native_output, native_blobs)
+                    if java_raw == upstream_raw:
+                        original.add(probe, ident, "match")
+                    else:
+                        original.add(probe, ident, "mismatch", expected=upstream_raw, observed=java_raw)
+    return gold, original
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--upstream", required=True, type=Path)
+    parser.add_argument("--classes", type=Path, default=Path("target/jdk-build/classes"))
+    home = os.environ.get("JAVA_HOME")
+    parser.add_argument("--java", default=str(Path(home) / "bin" / "java") if home else "java")
+    parser.add_argument("--probe", action="append", help="A probe to run; remaining cases still appear as not selected")
+    parser.add_argument("--native-adapter", type=Path, help="Local pinned Calx release adapter; never launches a game JAR")
+    parser.add_argument("--native-receipt", type=Path, help="Validate the source/compiler/binary build receipt")
+    parser.add_argument("--native-probe", action="append", help="Native subset (default: selected, Java-advertised probes)")
+    parser.add_argument("--gate", default="vanilla-full", choices=("vanilla-full", "native-full", "vanilla-slice",
+                        "native-slice", "observe"))
+    parser.add_argument("--report", required=True, type=Path)
+    a = parser.parse_args()
+    try:
+        upstream = a.upstream.resolve()
+        manifest, expected, quarantined, manifest_hash = load_reference(upstream)
+        denominator = manifest["recorded_cases"]
+        selected = set(a.probe or expected)
+        selected_native = set(a.native_probe or selected)
+        require(selected <= expected.keys(), "unknown selected probe")
+        require(selected_native <= selected, "native probes must be in the selected probe set")
+        require(not a.native_receipt or a.native_adapter, "a receipt requires a local native adapter")
+        native_binary = a.native_adapter.resolve() if a.native_adapter else None
+        native_hash = sha(native_binary.read_bytes()) if native_binary else None
+        native_verified = verify_native_receipt(a.native_receipt, native_binary, manifest, native_hash)
+        local_game_data = check_local_game_data(upstream, manifest) if native_binary else None
+        with ExitStack() as stack:
+            jp, j_hello = stack.enter_context(adapter([a.java, "-cp", str(a.classes.resolve()), "calcite.oracle.Main"],
+                                                     upstream, "calcite-java"))
+            native, n_hello = stack.enter_context(adapter([str(native_binary)], upstream, "calcite")) if native_binary else (None, None)
+            gold, original = sweep(upstream, expected, selected, jp, j_hello, native, n_hello, selected_native)
+        gv = gold.report(denominator)
+        nv = original.report(denominator)
+        for axis, axis_selected in ((gv, selected), (nv, selected_native)):
+            axis["slice_match"] = slice_match(axis, j_hello["probes"], axis_selected, expected)
+        nv["full_match"] = nv["full_match"] and native_verified
+        nv["slice_match"] = nv["slice_match"] and native_verified
+        gates = {"vanilla-full": gv["full_match"], "native-full": nv["full_match"],
+                 "vanilla-slice": gv["slice_match"], "native-slice": nv["slice_match"], "observe": True}
+        result = {
+            "schema_version": 1, "reference": {"commit": manifest["source_commit"], "game_version": VERSION,
+                "config": manifest["config"], "manifest_sha256": manifest_hash, "recorded_cases": denominator,
+                "quarantined_cases_not_in_denominator": quarantined,
+                "probes": {p: {"version": v["probe_version"], "cases": len(v["hashes"])} for p, v in sorted(expected.items())}},
+            "java_adapter": j_hello, "native_adapter": n_hello, "native_binary_sha256": native_hash,
+            "native_build_receipt_verified": native_verified, "native_local_game_data": local_game_data,
+            "selected_probes": sorted(selected),
+            "selected_native_probes": sorted(selected_native), "platform": platform.platform(),
+            "axes": {"vanilla_goldens": gv, "original_calcite": nv},
+            "axis_semantics": {"vanilla_goldens": "ordered blobs unless pinned Vanilla case declares registry-content normalization",
+                               "original_calcite": "exact ordered blob bytes; never normalized"},
+            "gates": gates, "requested_gate": a.gate,
+            "server_parity_claim": False,
+        }
+        a.report.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        for name, axis in result["axes"].items():
+            counts = ", ".join(f"{k}={v}" for k, v in sorted(axis["totals"].items()))
+            print(f"{name}: {axis['totals'].get('match', 0)}/{denominator}; {counts}")
+        if a.gate == "observe":
+            print("observe: measured only; no parity gate was requested")
+        else:
+            print(f"{a.gate}: {'PASS' if gates[a.gate] else 'INCOMPLETE OR FAILED'}; complete server parity is not asserted")
+        return 0 if gates[a.gate] else 1
+    except (OSError, ValueError, EOFError, KeyError, subprocess.SubprocessError) as e:
+        print(f"parity inventory error: {e}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
