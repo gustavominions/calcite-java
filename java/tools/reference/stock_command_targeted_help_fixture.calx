@@ -1,0 +1,41 @@
+module stock_command_targeted_help_fixture
+
+import command.dispatcher.{entity_types}
+import server.commands.{full_tree_for, help_node, usage}
+import storage.level.{VANILLA_FEATURES}
+
+fn hex(s: String) -> String {
+    let digits = "0123456789abcdef"
+    var out = String()
+    for i in 0..s.len() {
+        let b = s.byte_at(i)
+        out.push_str(digits[usize(b / 16)..usize(b / 16) + 1])
+        out.push_str(digits[usize(b % 16)..usize(b % 16) + 1])
+    }
+    return out
+}
+
+pub fn main() {
+    let tree = full_tree_for(VANILLA_FEATURES)
+    let types = entity_types()
+    let inputs: List<str> = ["", "bogus", "weather clear", "/list", " list", "LIST", "list", "list ",
+        "list outdated", "list uuids", "help", "help random", "random", "random value",
+        "random value 4..8", "random value 5..1", "random roll 1", "trigger", "trigger door",
+        "trigger door add", "trigger door set 12", "me", "me ação 🌿", "msg", "msg Alex",
+        "msg \"Alex\"", "msg @a", "msg Alex hello", "tell Alex", "w Alex hello", "teammsg", "tm hello"]
+    for level in [0,1] {
+        for command in inputs {
+            let input = String(command)
+            var row = "{level}\t{hex(input)}"
+            if let at = help_node(tree, input.copy(), level, types) {
+                row.push_str("\tok")
+                for line in usage(tree, at, level) {
+                    row.push_str("\t{hex("/{input} {line}")}")
+                }
+            } else {
+                row.push_str("\tcommands.help.failed")
+            }
+            println(row)
+        }
+    }
+}

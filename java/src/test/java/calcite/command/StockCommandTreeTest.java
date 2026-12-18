@@ -49,7 +49,36 @@ public final class StockCommandTreeTest {
             try{StockCommandTree.ordinaryHelp(permission);throw new AssertionError("out-of-scope help level accepted");}
             catch(IllegalArgumentException refused){expect("ordinary command tree requires permission level 0 or 1",refused.getMessage());}
         }
-        System.out.println("Ordinary stock command tree and ten help lines match Calcite at levels 0 and 1");
+        compareTargetedHelp();
+        System.out.println("Ordinary stock command tree, bare help and 64 native help lookups match Calcite");
+    }
+
+    private static void compareTargetedHelp() throws Exception {
+        List<String> rows;
+        try(var fixture=Objects.requireNonNull(StockCommandTreeTest.class.getResourceAsStream("/wire/stock-command-targeted-help-779.txt"))) {
+            rows=new String(fixture.readAllBytes(),StandardCharsets.US_ASCII).lines().toList();
+        }
+        expect(64,rows.size());
+        for(var row:rows) {
+            var cells=row.split("\t",-1);
+            var input=unhex(cells[1]);
+            var actual=StockCommandTree.ordinaryHelp(Integer.parseInt(cells[0]),input);
+            try {
+                if(cells[2].equals("ok")) {
+                    expect(java.util.Arrays.stream(cells,3,cells.length).map(StockCommandTreeTest::unhex).toList(),
+                            actual.orElseThrow(()->new AssertionError("recognized native lookup failed")));
+                } else {
+                    expect("commands.help.failed",cells[2]);
+                    expect(true,actual.isEmpty());
+                }
+            } catch(AssertionError mismatch) {
+                throw new AssertionError("help on "+input+" at level "+cells[0],mismatch);
+            }
+        }
+    }
+
+    private static String unhex(String value) {
+        return new String(HexFormat.of().parseHex(value),StandardCharsets.UTF_8);
     }
 
     private static String literal(CommandTreePacket.Tree tree,int index) {

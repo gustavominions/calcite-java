@@ -59,8 +59,23 @@ public final class StockCommandTree {
     /** Bare help lines for the native ordinary tree. No command input, routing or execution. */
     public static List<String> ordinaryHelp(int permissionLevel) {
         requireOrdinaryPermission(permissionLevel);
-        return eligibleChildren(Pinned.GRAMMAR.nodes.getFirst(),permissionLevel).stream()
-                .map(id->"/"+smartUsage(id,permissionLevel,false,false)).toList();
+        return helpLines(0,permissionLevel,"/");
+    }
+
+    /**
+     * Help for the text after "help ". An empty optional is commands.help.failed; a
+     * recognized last node can have zero usage lines. No command is executed.
+     */
+    public static Optional<List<String>> ordinaryHelp(int permissionLevel,String command) {
+        requireOrdinaryPermission(permissionLevel);
+        var last=CommandParser.firstContextLastNode(command,permissionLevel);
+        return last.isEmpty()?Optional.empty():Optional.of(helpLines(last.getAsInt(),permissionLevel,"/"+command+" "));
+    }
+
+    private static List<String> helpLines(int node,int permission,String prefix) {
+        var parent=Pinned.GRAMMAR.nodes.get(node);
+        return eligibleChildren(parent,permission).stream()
+                .map(child->prefix+smartUsage(child,permission,parent.executable(),false)).toList();
     }
 
     private static void requireOrdinaryPermission(int permission) {

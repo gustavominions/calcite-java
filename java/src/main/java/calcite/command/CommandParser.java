@@ -12,6 +12,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.OptionalInt;
 import java.util.Set;
 import java.util.function.Function;
 
@@ -25,7 +26,7 @@ public final class CommandParser {
         private static final long serialVersionUID=1L;
         UnsupportedArgument(String name) { super("unported command argument: "+name,null,false,false); }
     }
-    private record Span(String name,int from,int to) {
+    private record Span(int node,String name,int from,int to) {
         List<Object> encode() { return List.of(name,from,to); }
     }
     private record Context(List<Span> nodes,List<Span> arguments,boolean command) {
@@ -67,9 +68,20 @@ public final class CommandParser {
     }
 
     public static Result parse(String text,int level,Function<String,Set<String>> snapshotNames) throws IOException {
+        return checked(text,level,snapshotNames).result();
+    }
+
+    /** Native help uses the first context's final node, even if parsing did not finish. */
+    static OptionalInt firstContextLastNode(String text,int level) {
+        var parsed=checked(text,level,name->null).nodes(0,0,ROOT,0);
+        var first=parsed.contexts.getFirst().nodes;
+        return first.isEmpty()?OptionalInt.empty():OptionalInt.of(first.getLast().node());
+    }
+
+    private static CommandParser checked(String text,int level,Function<String,Set<String>> snapshotNames) {
         if (level<0 || level>4) throw new IllegalArgumentException("permission level must be 0 through 4");
         if (text.length()>MAX_INPUT) throw new UnsupportedArgument("input length budget");
-        return new CommandParser(text,level,snapshotNames).result();
+        return new CommandParser(text,level,snapshotNames);
     }
 
     private Result result() throws IOException {
@@ -128,7 +140,7 @@ public final class CommandParser {
                 errors.add(error);
                 continue;
             }
-            var ctx=prior.extend(new Span(node.name(),start,reader.at),node.kind()==2,node.executable());
+            var ctx=prior.extend(new Span(child,node.name(),start,reader.at),node.kind()==2,node.executable());
             Parse potential;
             int redirect=node.redirect();
             if (reader.at+(redirect<0 ? 2 : 1)<=text.length()) {

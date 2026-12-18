@@ -88,5 +88,11 @@ the Java listener or execute the nodes' native executable flags.
 `StockCommandTree.ordinaryHelp` presents the ten bare help lines from that
 same grammar. It preserves original insertion order, redirects, and optional
 and alternative argument notation. The fixture is pinned to Calcite's
-`server.commands.usage` at levels 0 and 1. This projection does not read a
-command string, handle `help <command>`, run a command or publish messages.
+`server.commands.usage` at levels 0 and 1.
+
+The overload with a lookup string projects `help <command>` at those same
+levels. Like `help_node` it uses the last node of the **first** parse context,
+even when the full text did not parse. An unmatched root reports
+`commands.help.failed` (empty optional), while a recognized leaf or alias can
+succeed with no lines. It preserves the exact lookup text in the displayed
+prefix. No command executes and no feedback is sent.
