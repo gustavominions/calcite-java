@@ -1,0 +1,82 @@
+module whole_level_clock_banks_fixture
+
+import nbt.snbt.{parse_compound}
+import nbt.tag.{Tag}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import server.regions.{Regions, WholeTick}
+import server.tick_rate.{TickRate}
+import test.support.region_sim.{Bodies}
+import world.clocks.{Clocks}
+
+fn make_bank(body: str) -> Clocks {
+    let Tag.Compound(root) = parse_compound(body)! else panic("fixture must be a compound")
+    let names: List<Identifier> = [
+        Identifier{namespace:"minecraft",path:"overworld"},Identifier{namespace:"minecraft",path:"the_end"},
+    ]
+    var logs = List<Entry>()
+    let clocks = Clocks.load(names,root,mut logs)
+    assert(logs.is_empty())
+    return clocks
+}
+
+fn reading(bank: Clocks) -> String {
+    return "{bank.clocks[0].total_ticks}:{bank.clocks[0].partial_tick.to_bits()}"
+}
+
+struct Owner {
+    rate: TickRate = TickRate{frozen:true}
+    time: i64 = 40
+    attempt: u64 = 0
+    global: Clocks
+    end: Clocks
+    late: Clocks
+}
+
+impl WholeTick for Owner {
+    fn packet_phase(mut self, now: u64) -> bool {
+        self.attempt = now / 50000000
+        if self.attempt == 4 { self.rate.frozen = false }
+        println("gate {self.attempt} {now} {self.time} {self.rate.stepping()}")
+        if self.attempt == 1 { return false }
+        self.rate.tick()
+        return true
+    }
+
+    fn global_phase(mut self, now: u64) {
+        // Network.global_phase advances global once and every override, not only active levels.
+        let advance = self.attempt != 4
+        if self.rate.runs {
+            self.global.tick(advance)
+            self.end.tick(advance)
+            self.late.tick(advance)
+        }
+        println("global {now} {self.time} {self.rate.runs} {advance} {reading(self.global)} {reading(self.end)} {reading(self.late)}")
+    }
+
+    fn world_phase(mut self, now: u64) {
+        // The active part of Network.all_levels for this fixed registration; OW owns tickTime.
+        println("before {now} minecraft:overworld {self.time} {reading(self.global)}")
+        if self.rate.runs { self.time += 1 }
+        println("after {now} minecraft:overworld {self.time} {reading(self.global)}")
+        println("after {now} minecraft:the_end {self.time} {reading(self.end)}")
+        println("after {now} minecraft:the_nether {self.time} {reading(self.global)}")
+        if self.attempt == 5 { println("after {now} test:late {self.time} {reading(self.late)}") }
+    }
+
+    fn barrier(mut self) {}
+}
+
+pub fn main() {
+    var owner = Owner{
+        global:make_bank(#"{data:{overworld:{total_ticks:1000L,partial_tick:0.75f,rate:0.5f}}}"#),
+        end:make_bank(#"{data:{overworld:{total_ticks:900L,partial_tick:0.5f,rate:2f}}}"#),
+        late:make_bank(#"{data:{overworld:{total_ticks:70L,partial_tick:0.25f,rate:1.5f}}}"#),
+    }
+    assert(owner.rate.step(1))
+    var done = 0
+    for t in 1u64..6 {
+        if Regions<Bodies,i64>.tick_whole(mut owner,t*50000000) { done += 1 }
+    }
+    println("complete {done} {owner.time}")
+}
