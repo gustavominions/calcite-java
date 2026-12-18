@@ -3,8 +3,11 @@ package calcite.game;
 // Port of pinned Calcite world.mob, distributed under MIT.
 // Copyright (c) 2026 Aaen Studios. See META-INF/LICENSE-CALCITE.txt.
 
+import calcite.wire.NbtCodec.*;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.random.RandomGenerator;
 
@@ -39,6 +42,34 @@ public final class AnimalGrowth {
         inLove = state.inLove();
         loveCause = state.loveCause();
         persistent = state.persistent();
+    }
+
+    /** Reads the growth fields of an ordinary supported animal in an entity-section record. */
+    public static Optional<AnimalGrowth> readFields(CompoundTag entity) {
+        var fields = entity.children();
+        if (!(fields.get("id") instanceof StringTag id)) return Optional.empty();
+        Kind kind = switch (id.value()) {
+            case "minecraft:cow", "minecraft:mooshroom", "minecraft:pig", "minecraft:chicken", "minecraft:sheep"
+                    -> Kind.ORDINARY;
+            case "minecraft:sniffer" -> Kind.SNIFFER;
+            default -> null;
+        };
+        if (kind == null) return Optional.empty();
+        return Optional.of(new AnimalGrowth(kind, new Saved(EntityNumbers.intOr(fields.get("Age"), 0),
+                EntityNumbers.intOr(fields.get("ForcedAge"), 0), EntityNumbers.byteOr(fields.get("AgeLocked"), 0) != 0,
+                EntityNumbers.intOr(fields.get("InLove"), 0), EntityUuids.read(fields.get("LoveCause")),
+                EntityNumbers.byteOr(fields.get("PersistenceRequired"), 0) != 0)));
+    }
+
+    /** Replaces these mob fields only; body, AI memories and other type state remain the caller's. */
+    public void saveFields(Map<String, Tag> entity) {
+        entity.put("PersistenceRequired", new ByteTag((byte) (persistent ? 1 : 0)));
+        entity.put("Age", new IntTag(age));
+        entity.put("ForcedAge", new IntTag(forcedAge));
+        entity.put("AgeLocked", new ByteTag((byte) (locked ? 1 : 0)));
+        entity.put("InLove", new IntTag(inLove));
+        if (loveCause != null) entity.put("LoveCause", EntityUuids.tag(loveCause));
+        else entity.remove("LoveCause");
     }
 
     public Saved saved() { return new Saved(age, forcedAge, locked, inLove, loveCause, persistent); }

@@ -31,7 +31,7 @@ public final class DroppedItem {
     public static DroppedItem read(CompoundTag entity, CompoundTag stack) {
         var fields = entity.children();
         var item = new DroppedItem(stack, EntityNumbers.shortOr(fields.get("Health"), 5), EntityNumbers.shortOr(fields.get("Age"), 0),
-                EntityNumbers.shortOr(fields.get("PickupDelay"), 0), uuid(fields.get("Owner")), uuid(fields.get("Thrower")));
+                EntityNumbers.shortOr(fields.get("PickupDelay"), 0), EntityUuids.read(fields.get("Owner")), EntityUuids.read(fields.get("Thrower")));
         item.stackChanged = true;
         return item;
     }
@@ -51,8 +51,8 @@ public final class DroppedItem {
         entity.put("Health", new ShortTag((short) health));
         entity.put("Age", new ShortTag((short) age));
         entity.put("PickupDelay", new ShortTag((short) pickupDelay));
-        if (thrower != null) entity.put("Thrower", uuidTag(thrower));
-        if (owner != null) entity.put("Owner", uuidTag(owner));
+        if (thrower != null) entity.put("Thrower", EntityUuids.tag(thrower));
+        if (owner != null) entity.put("Owner", EntityUuids.tag(owner));
         if (!isEmpty()) entity.put("Item", stack);
     }
 
@@ -145,56 +145,5 @@ public final class DroppedItem {
         var fields = new LinkedHashMap<>(stack.children());
         fields.put("count", new IntTag(count));
         stack = new CompoundTag(fields);
-    }
-
-    private static UUID uuid(Tag tag) {
-        var values = new int[4];
-        switch (tag) {
-            case IntArrayTag array -> {
-                int[] ints = array.value();
-                if (ints.length < 4) return null;
-                System.arraycopy(ints, 0, values, 0, 4);
-            }
-            case ByteArrayTag array -> {
-                byte[] bytes = array.value();
-                if (bytes.length < 4) return null;
-                for (int i = 0; i < 4; i++) values[i] = bytes[i];
-            }
-            case LongArrayTag array -> {
-                long[] longs = array.value();
-                if (longs.length < 4) return null;
-                for (int i = 0; i < 4; i++) values[i] = (int) longs[i];
-            }
-            case ListTag list -> {
-                if (list.elements().size() < 4) return null;
-                int i = 0;
-                for (Tag child : list.elements()) {
-                    if (child instanceof CompoundTag compound && compound.children().size() == 1
-                            && compound.children().containsKey("")) child = compound.children().get("");
-                    Integer value = switch (child) {
-                        case ByteTag v -> (int) v.value();
-                        case ShortTag v -> (int) v.value();
-                        case IntTag v -> v.value();
-                        case LongTag v -> (int) v.value();
-                        case FloatTag v -> (int) v.value();
-                        case DoubleTag v -> (int) v.value();
-                        default -> null;
-                    };
-                    if (value == null) return null;
-                    if (i < 4) values[i++] = value;
-                }
-            }
-            case null, default -> { return null; }
-        }
-        return new UUID(pair(values[0], values[1]), pair(values[2], values[3]));
-    }
-
-    private static long pair(int high, int low) {
-        return (long) high << 32 | Integer.toUnsignedLong(low);
-    }
-
-    private static IntArrayTag uuidTag(UUID uuid) {
-        long high = uuid.getMostSignificantBits(), low = uuid.getLeastSignificantBits();
-        return new IntArrayTag(new int[]{(int) (high >> 32), (int) high, (int) (low >> 32), (int) low});
     }
 }

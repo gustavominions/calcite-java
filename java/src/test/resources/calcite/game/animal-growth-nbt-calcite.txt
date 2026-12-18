@@ -1,0 +1,2 @@
+{Age:-1,AgeLocked:1b,ForcedAge:10,InLove:13,LoveCause:[I;1,-2,3,-4],PersistenceRequired:1b}
+{Age:0,AgeLocked:0b,ForcedAge:0,InLove:0,PersistenceRequired:0b}
