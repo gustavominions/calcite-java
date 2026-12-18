@@ -1,0 +1,20 @@
+0	/me <action>
+0	/help [<command>]
+0	/list [uuids]
+0	/msg <targets> <message>
+0	/tell -> msg
+0	/w -> msg
+0	/random (value|roll)
+0	/teammsg <message>
+0	/tm -> teammsg
+0	/trigger <objective> [add|set]
+1	/me <action>
+1	/help [<command>]
+1	/list [uuids]
+1	/msg <targets> <message>
+1	/tell -> msg
+1	/w -> msg
+1	/random (value|roll)
+1	/teammsg <message>
+1	/tm -> teammsg
+1	/trigger <objective> [add|set]

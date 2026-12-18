@@ -36,7 +36,20 @@ public final class StockCommandTreeTest {
             try{StockCommandTree.ordinary(permission);throw new AssertionError("out-of-scope command level accepted");}
             catch(IllegalArgumentException refused){expect("ordinary command tree requires permission level 0 or 1",refused.getMessage());}
         }
-        System.out.println("Ordinary stock command tree: levels 0 and 1 match Calcite, including aliases and suggestions");
+        var helpRows=new StringBuilder();
+        for(int permission=0;permission<=1;permission++) {
+            var lines=StockCommandTree.ordinaryHelp(permission);
+            expect(10,lines.size());
+            for(var line:lines)helpRows.append(permission).append('\t').append(line).append('\n');
+        }
+        try(var fixture=Objects.requireNonNull(StockCommandTreeTest.class.getResourceAsStream("/wire/stock-command-help-779.txt"))) {
+            expect(new String(fixture.readAllBytes(),StandardCharsets.US_ASCII),helpRows.toString());
+        }
+        for(int permission:new int[]{-1,2,3,4}) {
+            try{StockCommandTree.ordinaryHelp(permission);throw new AssertionError("out-of-scope help level accepted");}
+            catch(IllegalArgumentException refused){expect("ordinary command tree requires permission level 0 or 1",refused.getMessage());}
+        }
+        System.out.println("Ordinary stock command tree and ten help lines match Calcite at levels 0 and 1");
     }
 
     private static String literal(CommandTreePacket.Tree tree,int index) {

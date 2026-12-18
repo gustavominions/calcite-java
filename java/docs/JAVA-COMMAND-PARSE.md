@@ -84,3 +84,9 @@ numbering puts children before redirects.
 Higher permission levels, plugins and dispatch are outside this slice.
 The projection is detached; it does not advertise unsupported commands on
 the Java listener or execute the nodes' native executable flags.
+
+`StockCommandTree.ordinaryHelp` presents the ten bare help lines from that
+same grammar. It preserves original insertion order, redirects, and optional
+and alternative argument notation. The fixture is pinned to Calcite's
+`server.commands.usage` at levels 0 and 1. This projection does not read a
+command string, handle `help <command>`, run a command or publish messages.

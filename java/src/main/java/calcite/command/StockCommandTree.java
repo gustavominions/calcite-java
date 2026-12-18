@@ -29,7 +29,7 @@ public final class StockCommandTree {
 
     /** The native vanilla-feature tree for an already selected permission level 0 or 1. */
     public static CommandTreePacket.Tree ordinary(int permissionLevel) {
-        if(permissionLevel<0||permissionLevel>1)throw new IllegalArgumentException("ordinary command tree requires permission level 0 or 1");
+        requireOrdinaryPermission(permissionLevel);
         var copied=new HashMap<Integer,Visible>();
         copy(0,permissionLevel,copied);
         var pending=new ArrayDeque<Integer>();
@@ -54,6 +54,46 @@ public final class StockCommandTree {
                     visible.children().stream().map(numbered::get).toList(),redirect));
         }
         return new CommandTreePacket.Tree(nodes,0);
+    }
+
+    /** Bare help lines for the native ordinary tree. No command input, routing or execution. */
+    public static List<String> ordinaryHelp(int permissionLevel) {
+        requireOrdinaryPermission(permissionLevel);
+        return eligibleChildren(Pinned.GRAMMAR.nodes.getFirst(),permissionLevel).stream()
+                .map(id->"/"+smartUsage(id,permissionLevel,false,false)).toList();
+    }
+
+    private static void requireOrdinaryPermission(int permission) {
+        if(permission<0||permission>1)throw new IllegalArgumentException("ordinary command tree requires permission level 0 or 1");
+    }
+
+    private static String smartUsage(int id,int permission,boolean optional,boolean deep) {
+        var node=Pinned.GRAMMAR.nodes.get(id);
+        var own=usageText(id);
+        var shown=optional?"["+own+"]":own;
+        if(deep)return shown;
+        if(node.redirect()>=0)return shown+(node.redirect()==0?" ...":" -> "+usageText(node.redirect()));
+
+        var children=eligibleChildren(node,permission);
+        boolean childOptional=node.executable();
+        if(children.size()==1)
+            return shown+" "+smartUsage(children.getFirst(),permission,childOptional,childOptional);
+        if(children.size()>1) {
+            var unique=children.stream().map(child->smartUsage(child,permission,childOptional,true)).distinct().toList();
+            if(unique.size()==1)return shown+" "+(childOptional?"["+unique.getFirst()+"]":unique.getFirst());
+            var alternatives=String.join("|",children.stream().map(StockCommandTree::usageText).toList());
+            return shown+" "+(childOptional?"["+alternatives+"]":"("+alternatives+")");
+        }
+        return shown;
+    }
+
+    private static List<Integer> eligibleChildren(CommandGrammar.Node node,int permission) {
+        return node.children().stream().filter(child->Pinned.GRAMMAR.nodes.get(child).level()<=permission).toList();
+    }
+
+    private static String usageText(int id) {
+        var node=Pinned.GRAMMAR.nodes.get(id);
+        return node.kind()==2?"<"+node.name()+">":node.name();
     }
 
     private static void copy(int id,int permission,Map<Integer,Visible> copied) {

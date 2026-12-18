@@ -1,0 +1,13 @@
+module stock_command_help_fixture
+
+import server.commands.{full_tree_for, usage}
+import storage.level.{VANILLA_FEATURES}
+
+pub fn main() {
+    let tree = full_tree_for(VANILLA_FEATURES)
+    for level in [0,1] {
+        for line in usage(tree, 0, level) {
+            println("{level}\t/{line}")
+        }
+    }
+}
