@@ -40,7 +40,7 @@ returned as unbound, so a future registry lifecycle can report it. A missing
 required nested tag fails binding in both cases. Errors name the pack that
 supplied each unresolved reference. Nothing mutates a server registry.
 
-`RegistryTagBindingTest` compares 16 snapshots and ordered diagnostics with
+`RegistryTagBindingTest` compares 18 snapshots and ordered diagnostics with
 unchanged pinned `build_tags`, and verifies source labels propagate from
 in-memory resource stacks. To regenerate the comparison, append
 `java/tools/reference/registry_tag_binding_cases.calx` to
@@ -50,3 +50,42 @@ in-memory resource stacks. To regenerate the comparison, append
 calx build src/registry/tags.calx -o /tmp/calcite-registry-tag-binding-reference
 /tmp/calcite-registry-tag-binding-reference > registry-tag-bindings-native.tsv
 ```
+
+## Built-in fluid projection
+
+`FluidTagProjection` connects already decoded pack metadata and indexed
+fluid tag declarations to the pinned `minecraft:fluid` registry
+(`empty`, `water`, `lava`). It picks packs, applies active overlays and
+filters, binds numeric tag values, and constructs the one-registry
+`update_tags` projection. It only encodes bytes; it doesn't route or send
+a packet. No other built-in registry is inferred from this test.
+
+`FluidTagProjectionTest` compares seven cases with pinned Calcite's
+`read_meta`, `Repository.select`, `load_tags` and `update_tags`, including
+full unframed packet bytes. The Java input holds typed declarations and
+filters. The reference uses fixed synthetic buffers for each declaration to
+exercise the original tag loader without opening any resources. Pack
+discovery, file formats, Java tag JSON and filter decoding, and the other
+registries are out of scope. No sealed pack cases are claimed.
+
+In a disposable pinned source checkout, append
+`fluid_projection_repository_fixture.calx` to `src/pack/repository.calx`
+and `fluid_projection_resources_fixture.calx` to `src/pack/resources.calx`.
+Copy `fluid_projection_fixture.calx` into `src/`. All three fixtures are
+under `java/tools/reference/`.
+
+```sh
+calx build src/fluid_projection_fixture.calx -o /tmp/calcite-fluid-projection-reference
+/tmp/calcite-fluid-projection-reference > fluid-projection-native.tsv
+```
+
+### Hash traversal order
+
+The registry listing sorts valid identifiers by path, then namespace. The
+hash tables that produce dependency diagnostics and the fluid wire tags are
+different: after Java-style hash spreading and growth, equal hashes in tree
+bins compare by namespace, then path in the pinned Calx compiler. A
+separate map key keeps that tie order without changing the sorted listings.
+The fixtures cover equal hashes across namespaces and resizing beyond a
+default table's threshold. The collision packet and error-order checks fail
+without the key distinction.

@@ -19,7 +19,7 @@ public final class RegistryTagBindingTest {
                 rows++;
             }
         }
-        require("rows", 16, rows);
+        require("rows", 18, rows);
 
         String group = "tags/item";
         var resource = id("fixture:tags/item/trees.json");

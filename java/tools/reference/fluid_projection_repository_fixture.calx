@@ -1,0 +1,9 @@
+
+// Append to pack.repository in a disposable fixture checkout.
+pub fn fixture_fluid_repository(packs: List<(String, Source, PackMeta)>) -> Repository {
+    var found = List<Found>()
+    for (id, source, meta) in packs {
+        found.push(Found { id: id.copy(), source: source, meta: meta.copy(), place: Place.Vanilla, mcmeta: none })
+    }
+    return Repository { packs: found, archives: [] }
+}

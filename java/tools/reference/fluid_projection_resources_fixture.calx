@@ -1,0 +1,20 @@
+
+// Append to pack.resources in a disposable fixture checkout.
+pub fn fixture_fluid_pack(id: String, layers: List<List<(String, String)>>, filter: List<Block>?) -> Pack {
+    var g = Gathered.new()
+    var namespaces = List<String>()
+    var buffers = List<Shared<List<u8>>?>()
+    for level in 0..layers.len() {
+        let layer = layers.len() - 1 - level
+        for (name, declaration) in layers[layer] {
+            let key = Identifier.parse(name)!
+            if not namespaces.contains(key.namespace) { namespaces.push(key.namespace.copy()) }
+            g.add(key.namespace, key.path, level, buffers.len(), none)
+            buffers.push(some(Shared(declaration.to_bytes())))
+        }
+    }
+    // No archives and no fallback paths. Each chosen resource has an in-memory buffer.
+    var pack = finish(id.copy(), none, none, false, g, namespaces, filter.copy(), [])
+    pack.preloaded = buffers
+    return pack
+}

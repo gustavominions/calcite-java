@@ -85,4 +85,22 @@ pub fn main() {
         fixture_decl("root", ["#forest", "#orchard", "#garden?", "#orchard", "#absent?", "spruce"]),
         fixture_decl("forest", ["birch", "#garden"]),
         fixture_decl("orchard", ["oak"]), fixture_decl("garden", ["sapling", "spruce"])])
+
+    let terms: List<String> = ["an", "c0"]
+    var many = List<FixtureBinding>()
+    var refs = List<String>()
+    for ns in terms {
+        for a in terms {
+            for b in terms {
+                for c in terms {
+                    let name = "{ns}:garden/{a}{b}{c}"
+                    many.push(fixture_decl(name, ["fixture:missing"], "garden"))
+                    refs.push("#{name}")
+                }
+            }
+        }
+    }
+    fixture_run("colliding-error-order", false, [], many)
+    many.push(fixture_decl("root", refs))
+    fixture_run("colliding-dependency-order", false, [], many)
 }

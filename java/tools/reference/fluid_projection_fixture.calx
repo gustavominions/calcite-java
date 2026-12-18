@@ -1,0 +1,131 @@
+/// In-memory fluid tag bridge from stock selection to unframed update_tags bytes.
+module fluid_projection_fixture
+
+import pack.meta.{PackMeta, read_filter, read_meta}
+import pack.repository.{Setup, Source, fixture_fluid_repository}
+import pack.resources.{Pack, Resources, fixture_fluid_pack}
+import protocol.state.{State}
+import protocol.wire.{Writer, write_packet}
+import registry.codecs.{builtin_registry}
+import registry.registries.{Registries}
+import registry.tags.{load_tags}
+import server.configuration.{update_tags}
+import server.log.{Entry, Level}
+import storage.level.{DataPacks}
+
+struct FixtureInput {
+    id: String
+    source: Source
+    metadata: String
+    base: List<(String, String)>
+    overlays: List<(String, List<(String, String)>)> = []
+}
+
+fn joined(parts: List<String>, sep: String) -> String {
+    return if parts.is_empty() { "-" } else { parts.join(sep) }
+}
+
+fn line(entry: Entry) -> String {
+    let level = match entry.level { Level.Warn => "WARN", Level.Info => "INFO", Level.Error => "ERROR" }
+    return "{level}: {entry.message}"
+}
+
+fn hex(bytes: List<u8>) -> String {
+    let digits = "0123456789abcdef"
+    var out = String()
+    for b in bytes {
+        out.push(rune(digits.byte_at(usize(b / 16))))
+        out.push(rune(digits.byte_at(usize(b % 16))))
+    }
+    return out
+}
+
+fn run(label: String, sources: List<FixtureInput>, enabled: List<String>, disabled: List<String>, features: u32, init: bool, safe: bool) {
+    var logs = List<Entry>()
+    var accepted = List<(String, Source, PackMeta)>()
+    var packs = List<Pack>()
+    for p in sources {
+        let bytes = some(p.metadata.to_bytes())
+        let metadata = read_meta(p.id, bytes, mut logs)!
+        let filter = read_filter(p.id, bytes, mut logs)
+        var layers = List<List<(String, String)>>()
+        layers.push(p.base.copy())
+        for active in metadata.overlays {
+            for (name, entries) in p.overlays {
+                if name == active { layers.push(entries.copy()) }
+            }
+        }
+        packs.push(fixture_fluid_pack(p.id, layers, filter))
+        accepted.push((p.id.copy(), p.source, metadata))
+    }
+    let repo = fixture_fluid_repository(accepted)
+    let picked = repo.select(Setup { datapacks: "", make: false, safe: safe, init: init,
+        config: DataPacks { enabled: enabled.copy(), disabled: disabled.copy() }, features: features }, mut logs)
+    var use = List<Pack>()
+    for i in picked.order { use.push(packs[i].copy()) }
+    let resources = Resources.new([], use, mut logs)
+    var fluid = builtin_registry(String("fluid"))!
+    let unbound = load_tags(resources, mut fluid, mut logs)!
+    if not unbound.is_empty() { panic("unexpected unbound built-in fluid entries") }
+    let packet = update_tags(Registries { synced: [], builtin: [fluid.copy()] })
+    var w = Writer.new()
+    write_packet(packet, State.Configuration, mut w)
+    if let problem = w.problem() { panic(problem) }
+    var numbers = List<String>()
+    for id in fluid.entries { numbers.push(id.to_string()) }
+    var bindings = List<String>()
+    for tag in fluid.tags {
+        var ids = List<String>()
+        for n in tag.values { ids.push("{n}") }
+        bindings.push("{tag.name.to_string()}={joined(ids, ",")}")
+    }
+    var rendered = List<String>()
+    for e in logs { rendered.push(line(e)) }
+    println("{label}\t{joined(picked.packs.enabled, ",")}\t{joined(picked.packs.disabled, ",")}\t{picked.features}\t{joined(numbers, ",")}\t{joined(bindings, ";")}\t{joined(rendered, "|")}\t{hex(w.into_bytes())}")
+}
+
+pub fn main() {
+    let van = FixtureInput { id: "vanilla", source: Source.BuiltIn,
+        metadata: #"{"pack":{"description":"vanilla","min_format":129,"max_format":129},"features":{"enabled":["vanilla"]}}"#,
+        base: [("minecraft:tags/fluid/water.json", #"{"values":["water"]}"#),
+               ("minecraft:tags/fluid/lava.json", #"{"values":["lava"]}"#),
+               ("minecraft:tags/fluid/mix.json", ##"{"values":["#water","lava"]}"##)] }
+    let boat = FixtureInput { id: "file/boat", source: Source.World,
+        metadata: #"{"pack":{"description":"boat","min_format":129,"max_format":129},"features":{"enabled":["trade_rebalance"]},"overlays":{"entries":[{"min_format":128,"max_format":128,"directory":"legacy"},{"min_format":129,"max_format":129,"directory":"first"},{"min_format":129,"max_format":129,"directory":"last"}]}}"#,
+        base: [("minecraft:tags/fluid/water.json", #"{"values":["empty","water"]}"#)],
+        overlays: [("legacy", [("minecraft:tags/fluid/legacy.json", #"{"values":["empty"]}"#)]),
+                   ("first", [("minecraft:tags/fluid/water.json", #"{"replace":true,"values":["lava",{"id":"empty","required":false}]}"#)]),
+                   ("last", [("minecraft:tags/fluid/water.json", #"{"replace":true,"values":["water","lava"]}"#),
+                             ("minecraft:tags/fluid/seas.json", ##"{"values":["#water"]}"##)])] }
+    let garden = FixtureInput { id: "file/garden", source: Source.World,
+        metadata: #"{"pack":{"description":"garden","min_format":129,"max_format":129},"filter":{"block":[{"namespace":"^minecraft$","path":"^tags/fluid/mix[.]json$"}]}}"#,
+        base: [("minecraft:tags/fluid/lava.json", #"{"values":["fixture:tea"]}"#),
+               ("minecraft:tags/fluid/mist.json", ##"{"values":["#mix"]}"##)] }
+    let empty = FixtureInput { id: "file/empty", source: Source.World,
+        metadata: #"{"pack":{"description":"empty","min_format":129,"max_format":129}}"#, base: [] }
+    let sources: List<FixtureInput> = [boat, empty, garden, van]
+    run("startup-overlays", sources, ["vanilla"], ["file/empty", "file/garden"], 3, false, false)
+    run("feature-disabled", sources, ["vanilla"], ["file/empty", "file/garden"], 1, false, false)
+    run("new-world-overlays", sources, ["vanilla"], ["file/empty", "file/garden"], 1, true, false)
+    run("safe-built-in", sources, ["file/boat", "file/garden"], [], 3, false, true)
+    run("filter-and-binding-errors", sources, ["vanilla"], ["file/boat", "file/empty"], 1, false, false)
+    run("empty-tag-packet", sources, [], ["vanilla", "file/boat", "file/garden"], 1, false, false)
+
+    // 16 equal hashes in two namespaces, plus ordinary names past a resize threshold.
+    let terms: List<String> = ["an", "c0"]
+    var wider = List<(String, String)>()
+    for ns in terms {
+        for a in terms {
+            for b in terms {
+                for c in terms {
+                    wider.push(("{ns}:tags/fluid/garden/{a}{b}{c}.json", #"{"values":["water"]}"#))
+                }
+            }
+        }
+    }
+    for i in 0..72 {
+        wider.push(("fixture:tags/fluid/season/{i}.json", #"{"values":["lava"]}"#))
+    }
+    let packed = FixtureInput { id: "vanilla", source: Source.BuiltIn, metadata: sources[3].metadata.copy(), base: wider }
+    run("wire-collision-growth", [packed], ["vanilla"], [], 1, false, false)
+}

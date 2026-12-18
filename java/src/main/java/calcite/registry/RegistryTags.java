@@ -38,17 +38,17 @@ public final class RegistryTags {
 
     private record SourcedEntry(Entry entry, String source) {}
 
-    private final Map<Id, List<SourcedEntry>> tags;
+    private final Map<TagMapKey, List<SourcedEntry>> tags;
 
-    private RegistryTags(Map<Id, List<SourcedEntry>> tags) {
+    private RegistryTags(Map<TagMapKey, List<SourcedEntry>> tags) {
         this.tags = tags;
     }
 
     /** Fragments are supplied in pack order, with higher packs last. */
     public static RegistryTags merge(List<Fragment> fragments) {
-        var tags = new HashMap<Id, List<SourcedEntry>>();
+        var tags = new HashMap<TagMapKey, List<SourcedEntry>>();
         for (Fragment fragment : fragments) {
-            var entries = tags.computeIfAbsent(fragment.name(), name -> new ArrayList<>());
+            var entries = tags.computeIfAbsent(new TagMapKey(fragment.name()), name -> new ArrayList<>());
             if (fragment.declaration().replace()) entries.clear();
             for (Entry entry : fragment.declaration().entries()) {
                 entries.add(new SourcedEntry(entry, fragment.source()));
@@ -81,14 +81,14 @@ public final class RegistryTags {
 
     /** Flattens declarations without checking that the registry holds their entries. */
     public Optional<List<Id>> entries(Id name) {
-        if (!tags.containsKey(name)) return Optional.empty();
+        if (!tags.containsKey(new TagMapKey(name))) return Optional.empty();
         var out = new LinkedHashSet<Id>();
         collect(name, out, new HashSet<>());
         return Optional.of(List.copyOf(out));
     }
 
     private void collect(Id name, Set<Id> out, Set<Id> seen) {
-        var entries = tags.get(name);
+        var entries = tags.get(new TagMapKey(name));
         if (entries == null || !seen.add(name)) return;
         for (var sourced : entries) {
             Entry entry = sourced.entry();
@@ -103,7 +103,7 @@ public final class RegistryTags {
     }
 
     private Optional<List<Id>> resolve(Id name, Set<Id> present, Set<Id> path) {
-        var entries = tags.get(name);
+        var entries = tags.get(new TagMapKey(name));
         if (entries == null || !path.add(name)) return Optional.empty();
         var out = new LinkedHashSet<Id>();
         boolean built = true;
@@ -130,42 +130,43 @@ public final class RegistryTags {
         for (int i = 0; i < registered.size(); i++) numbers.put(registered.get(i), i);
 
         // Pinned Calcite copies the builder hash table before dependency sorting.
-        var contents = new HashMap<Id, List<SourcedEntry>>();
+        var contents = new HashMap<TagMapKey, List<SourcedEntry>>();
         tags.forEach(contents::put);
-        var dependencies = new HashMap<Id, Set<Id>>(17);
+        var dependencies = new HashMap<TagMapKey, Set<TagMapKey>>(17);
         for (boolean required : new boolean[]{true, false}) {
             for (var item : contents.entrySet()) {
                 for (var sourced : item.getValue()) {
                     Entry entry = sourced.entry();
+                    var target = new TagMapKey(entry.id());
                     if (entry.tag() && entry.required() == required
-                            && !cyclic(dependencies, item.getKey(), entry.id(), new HashSet<>())) {
-                        dependencies.computeIfAbsent(item.getKey(), ignored -> new HashSet<>(3)).add(entry.id());
+                            && !cyclic(dependencies, item.getKey(), target, new HashSet<>())) {
+                        dependencies.computeIfAbsent(item.getKey(), ignored -> new HashSet<>(3)).add(target);
                     }
                 }
             }
         }
 
         var binding = new Binder(contents, dependencies, numbers, synced);
-        for (Id name : contents.keySet()) binding.visit(name);
+        for (TagMapKey name : contents.keySet()) binding.visit(name);
         var ordered = binding.built.entrySet().stream().sorted(Map.Entry.comparingByKey())
                 .map(e -> new BoundTag(e.getKey(), e.getValue())).toList();
         return new Binding(ordered, binding.unbound, binding.errors);
     }
 
-    private static boolean cyclic(Map<Id, Set<Id>> dependencies, Id from, Id to, Set<Id> seen) {
+    private static boolean cyclic(Map<TagMapKey, Set<TagMapKey>> dependencies, TagMapKey from, TagMapKey to, Set<TagMapKey> seen) {
         var edges = dependencies.get(to);
         if (edges == null) return false;
         if (edges.contains(from)) return true;
         if (!seen.add(to)) return false;
-        for (Id target : edges) {
+        for (TagMapKey target : edges) {
             if (cyclic(dependencies, from, target, seen)) return true;
         }
         return false;
     }
 
     private static final class Binder {
-        private final Map<Id, List<SourcedEntry>> contents;
-        private final Map<Id, Set<Id>> dependencies;
+        private final Map<TagMapKey, List<SourcedEntry>> contents;
+        private final Map<TagMapKey, Set<TagMapKey>> dependencies;
         private final Map<Id, Integer> numbers;
         private final boolean synced;
         private final Set<Id> visited = new HashSet<>();
@@ -173,7 +174,7 @@ public final class RegistryTags {
         private final List<Id> unbound = new ArrayList<>();
         private final List<String> errors = new ArrayList<>();
 
-        private Binder(Map<Id, List<SourcedEntry>> contents, Map<Id, Set<Id>> dependencies,
+        private Binder(Map<TagMapKey, List<SourcedEntry>> contents, Map<TagMapKey, Set<TagMapKey>> dependencies,
                        Map<Id, Integer> numbers, boolean synced) {
             this.contents = contents;
             this.dependencies = dependencies;
@@ -181,10 +182,11 @@ public final class RegistryTags {
             this.synced = synced;
         }
 
-        private void visit(Id name) {
+        private void visit(TagMapKey key) {
+            Id name = key.id();
             if (!visited.add(name)) return;
-            for (Id dependency : dependencies.getOrDefault(name, Set.of())) visit(dependency);
-            var entries = contents.get(name);
+            for (TagMapKey dependency : dependencies.getOrDefault(key, Set.of())) visit(dependency);
+            var entries = contents.get(key);
             if (entries == null) return;
 
             var values = new LinkedHashSet<Integer>();
