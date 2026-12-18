@@ -131,3 +131,41 @@ and a biome index; its generator checks the original bundle hash from
 upstream's `oracle/versions.json`. The finished artifact does not include
 the original Minecraft files, game JAR or other game assets. Maven build
 plugins are not bundled into the running JAR.
+
+## Exact session capture checks
+
+The upstream session bot writes a binary `SCENARIO.bin` capture. Each record
+has a state byte, a signed big-endian 32-bit length, and that many bytes of
+clientbound packet body (including the VarInt ID). State 255 represents a UTF-8
+step or event marker instead. Compare two captures from the same scenario,
+seed, configuration and build revision:
+
+```sh
+python3 tools/test_replay_session.py
+python3 tools/replay_session.py compare /path/to/original.bin /path/to/java.bin
+```
+
+This is an **exact ordered comparison**, not a port of upstream's normalized
+`sessiondiff.calx`: it makes no timing, unordered collection or dynamic-field
+exceptions. It reports the first differing record, state, ID, step and byte
+offset, plus packet-body hashes instead of packet contents. Exit 1 means a
+different or incomplete capture; exit 2 means malformed input or a capture
+failure. Both files are checked for timeout and undecodable markers even
+after the first difference. An exact match only describes the records
+present: the binary format has no completion footer or seed metadata, so
+retain the scenario, seed and successful recorder exit alongside the logs.
+
+To record Java's bounded Status scenario with the same localhost handshake,
+status request and fixed ping nonce as `src/rig/session.calx`, start the
+packaged development server on loopback and use its announced port:
+
+```sh
+python3 tools/replay_session.py status PORT target/java-status.bin
+python3 tools/replay_session.py compare /path/to/original-status.bin target/java-status.bin
+```
+
+The development listener's status metadata is intentionally different;
+the comparison shows that difference rather than adjusting or dropping it.
+This recorder does not log in, start a world, modify a save, or replay scripted
+Play actions. To compare full gameplay sessions, use captures made by the
+upstream bot and keep the full oracle and live-server release gates separate.
