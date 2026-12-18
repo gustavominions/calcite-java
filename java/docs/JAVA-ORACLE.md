@@ -162,6 +162,26 @@ All 24 accepted cases match both references, including 23 changed outputs
 and one unchanged output, with 1,677 cases still unimplemented. Running
 both datafix flags together matches 64 of 1,701 cases on each axis.
 
+### Historical structure palette slice
+
+`--datafix-structure-palette-slice` upgrades typed SNBT structure palettes
+from data versions 1519 through 5005. It preserves the template layout and
+the saved `DataVersion` while porting block names and properties, including
+walls, jigsaw orientation, redstone wire and cauldrons. It only reports
+success when a palette changes. Entity records, block-entity NBT, earlier
+numeric states and unchanged inputs remain outside this detached slice.
+
+```sh
+python3 tools/parity_inventory.py --upstream "$PINNED_UPSTREAM" \
+  --native-adapter "$NATIVE_ADAPTER" --native-receipt "$NATIVE_RECEIPT" \
+  --datafix-structure-palette-slice --probe datafix --gate observe --report target/datafix-palette.json
+```
+
+Both references match the same 26 migrated templates out of the 661
+structure cases. Neither adapter needs a local server bundle for these
+requests. With all three datafix flags, 90 of 1,701 cases match and 1,611
+remain unimplemented on each axis.
+
 
 The build checks the exact source revision, tracked cleanliness, and the
 compiler's version; the receipt binds the released adapter target to a
