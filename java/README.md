@@ -34,10 +34,10 @@ status and ping only; it does not enable playable login.
 - The [controlled Play save test](docs/JAVA-PLAY-DIG-SAVE.md) edits and reopens an actual fixture chunk. [Ordinary placement](docs/JAVA-PLAY-PLACE-SAVE.md) is verified over the same opt-in Play path. The JDK-only build passes, including a packaged-JAR TCP smoke test for
   status, exact pong, refused login and 80-tick shutdown.
 - The test suite includes 841 exact binary64 movement-fixture comparisons.
-- The independent oracle scorer verified 3,500 of 85,976 published 26.4.1
-  hashes, including 147 entity/point-of-interest and six Anvil region cases.
-  All 3,500 match the compiled original; on Linux, 381 Windows-only
-  fixtures are excluded rather than passed, and 82,095 are not implemented. Both [full replay gates](docs/JAVA-ORACLE.md#full-parity-inventory) fail.
+- The independent oracle scorer verified 3,765 of 85,976 published 26.4.1
+  hashes, including 265 legacy chunk-NBT absence cases. Separate corrected chunk fixtures match both references on actual data and errors.
+  All 3,765 match the compiled original; on Linux, 381 Windows-only
+  fixtures are excluded rather than passed, and 81,830 are not implemented. Both [full replay gates](docs/JAVA-ORACLE.md#full-parity-inventory) fail.
 - The optional login transcript reaches the first 22 Play packets in a verified
   clean join, with spawn preparation before FinishConfiguration and admission
   checked after the client acknowledgement. [Pinned vanilla registries](docs/JAVA-VANILLA-REGISTRIES.md) can be generated locally and loaded on both known-pack paths.

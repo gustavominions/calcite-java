@@ -45,7 +45,7 @@ public final class CalciteV1Core implements AutoCloseable {
     private final CalciteV1PlayerView playerView;
     private final CalciteV1AdmissionView admission;
     private final boolean joinQuitEvent;
-    private final CalciteV1JoinQuit.EditState eventEdits;
+    private final EventState eventEdits;
     private final CalciteV1EventRegistration.Stage registration;
     private final ScratchSequence scratchSequence;
     private final Map<Long, byte[]> scratch;
@@ -59,6 +59,13 @@ public final class CalciteV1Core implements AutoCloseable {
     private boolean active = true;
 
     public record Log(int level, String message) {}
+
+    interface EventState {
+        byte[] input();
+        default int cancel(boolean value) { return DENIED; }
+        default int cancelled() { return 0; }
+        int set(String name, byte[] memory, long ptr, long length);
+    }
 
     /** A sequence owned by the plugin host, reused across its invocations; seed as a 55-bit word. */
     public static final class ScratchSequence {
@@ -113,7 +120,7 @@ public final class CalciteV1Core implements AutoCloseable {
     CalciteV1Core(CalciteV1.Invocation invocation, String pluginId, byte[] input, byte[] targets,
                   CalciteV1ChunkView chunkView, ScratchSequence scratchSequence, CalciteV1WorldView worldView,
                   CalciteV1PlayerView playerView, CalciteV1AdmissionView admission, boolean joinQuitEvent,
-                  CalciteV1JoinQuit.EditState eventEdits) {
+                  EventState eventEdits) {
         this(invocation, pluginId, input, targets, chunkView, scratchSequence, worldView, playerView,
                 admission, joinQuitEvent, eventEdits, null);
     }
@@ -121,7 +128,7 @@ public final class CalciteV1Core implements AutoCloseable {
     CalciteV1Core(CalciteV1.Invocation invocation, String pluginId, byte[] input, byte[] targets,
                   CalciteV1ChunkView chunkView, ScratchSequence scratchSequence, CalciteV1WorldView worldView,
                   CalciteV1PlayerView playerView, CalciteV1AdmissionView admission, boolean joinQuitEvent,
-                  CalciteV1JoinQuit.EditState eventEdits, CalciteV1EventRegistration.Stage registration) {
+                  EventState eventEdits, CalciteV1EventRegistration.Stage registration) {
         this.invocation = Objects.requireNonNull(invocation, "invocation");
         if (invocation.token().raw() == 0) throw new IllegalArgumentException("invocation token is null");
         this.pluginId = utf8(pluginId);
@@ -201,8 +208,10 @@ public final class CalciteV1Core implements AutoCloseable {
             case 67 -> chunkNbtRead(memory, args[0], args[1]);
             case 74 -> eventSubscribe(memory, args[0], args[1], args[2]);
             case 75 -> args[0] != 0 && args[0] != 1 ? BAD_ARGUMENT
+                    : eventEdits != null ? eventEdits.cancel(args[0] == 1)
                     : joinQuitEvent ? DENIED : CalciteV1.WRONG_PHASE;
-            case 76 -> joinQuitEvent ? 0 : CalciteV1.WRONG_PHASE;
+            case 76 -> eventEdits != null ? eventEdits.cancelled()
+                    : joinQuitEvent ? 0 : CalciteV1.WRONG_PHASE;
             case 77 -> eventEdits == null ? CalciteV1.UNSUPPORTED : eventSetField(memory, args[0], args[1], args[2], args[3]);
             case 135 -> take(memory, args[0], args[1]);
             case 170 -> worldOpenState(memory, args[0], args[1]);

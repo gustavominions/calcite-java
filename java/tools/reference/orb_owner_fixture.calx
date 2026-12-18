@@ -1,0 +1,71 @@
+module orb_owner_fixture
+
+import nbt.tag.{Tag}
+import protocol.play.{ClientboundBundleDelimiter,ClientboundAddEntity,ClientboundSetEntityData,ClientboundSetEntityMotion,ClientboundMoveEntityPos,ClientboundRemoveEntities}
+import protocol.state.{State}
+import protocol.wire.{Packet,Wire,Writer,write_packet}
+import registry.builtin.{builtin_entries}
+import world.body.{Body}
+import world.item_tracker.{Tracker,Sent,lp_vec3_bytes}
+
+fn emit<T:Wire+Packet>(p:T) {
+    var w=Writer.new()
+    write_packet(p,State.Play,mut w)
+    if let problem=w.problem() { panic(problem) }
+    let digits:[rune;16]=['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f']
+    var line=String()
+    for b in w.into_bytes() {
+        line.push(digits[usize(b/16)])
+        line.push(digits[usize(b&15)])
+    }
+    println(line)
+}
+
+fn pair(tr:Tracker,e:Body) {
+    var kind=-1
+    let types=builtin_entries(7)
+    for i in 0..types.len() { if types[i]=="experience_orb" { kind=i32.wrap(i) } }
+    if kind<0 { panic("missing experience orb entity type") }
+    emit(ClientboundBundleDelimiter {})
+    emit(ClientboundAddEntity {entity_id:e.id,body:tr.add_entity_body(e,kind)})
+    if let Tag.Int(value)=tr.data {
+        var w=Writer.new()
+        w.u8(8)
+        w.varint(1)
+        w.varint(value)
+        w.u8(255u8)
+        emit(ClientboundSetEntityData {entity_id:e.id,items:w.into_bytes()})
+    }
+    emit(ClientboundBundleDelimiter {})
+}
+
+fn send_deltas(tr: mut Tracker, e:mut Body, expected:bool) {
+    var out=List<Sent>()
+    tr.send_changes(mut e,none,([],[]),none,none,mut out)
+    if not expected and not out.is_empty() { panic("unexpected tracker delta in range-loss/reentry") }
+    for event in out {
+        match event {
+            Sent.Motion(x,y,z) => emit(ClientboundSetEntityMotion {entity_id:e.id,motion:lp_vec3_bytes(x,y,z)}),
+            Sent.Pos(x,y,z,g) => emit(ClientboundMoveEntityPos {entity_id:e.id,properties:if g {1} else {0},dx:x,dy:y,dz:z}),
+            _ => panic("unexpected tracker delta"),
+        }
+    }
+}
+
+pub fn main() {
+    var e=Body.made(301,42,0.75,-63.0,0.5,0.5f32,0.5f32,0.425f32,0.03)
+    e.uuid=(3,4)
+    var tr=Tracker.of_orb(e,Tag.Int(7))
+    // Chunk-ready and range transitions are scheduled by the test; run original tracker state and encoders.
+    pair(tr,e)
+    e.x=0.875
+    e.vx=0.125
+    send_deltas(mut tr,mut e,true)
+    e.x=33.0
+    emit(ClientboundRemoveEntities {entity_ids:[e.id]})
+    send_deltas(mut tr,mut e,false)
+    e.x=0.9375
+    pair(tr,e)
+    send_deltas(mut tr,mut e,false)
+    emit(ClientboundRemoveEntities {entity_ids:[e.id]})
+}

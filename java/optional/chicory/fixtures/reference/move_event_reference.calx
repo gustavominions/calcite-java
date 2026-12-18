@@ -1,0 +1,115 @@
+// Pinned HostBox movement ABI proof. No player connection, guest, loader, or socket.
+module move_event_reference
+import nbt.tag.{Tag}
+import plugin.abi_v1.{CtxToken, HostV1, Memory, SCOPE_REGION, dispatch}
+import plugin.host.{Bindings, EventCall, HostBox, collect_effects, frame_event}
+import std.bytes.{hex}
+
+const PLAYER: u64 = 0x0100000300000008
+
+struct Buffer { bytes: List<u8> }
+impl Memory for Buffer {
+    fn fits(self, ptr: u64, len: u64) -> bool {
+        let size = u64(self.bytes.len())
+        return len == 0 or (ptr <= size and len <= size - ptr)
+    }
+    fn read(self, ptr: u64, len: u64) -> List<u8>? {
+        if len == 0 { return some([]) }
+        if not self.fits(ptr, len) { return none }
+        return some(self.bytes[usize.wrap(ptr)..usize.wrap(ptr + len)])
+    }
+    fn write(mut self, ptr: u64, data: List<u8>) -> bool {
+        if not self.fits(ptr, u64(data.len())) { return false }
+        for i in 0..data.len() { self.bytes[usize.wrap(ptr) + i] = data[i] }
+        return true
+    }
+}
+
+fn same(actual: i32, expected: i32) {
+    if actual != expected { panic("expected {expected}, got {actual}") }
+}
+
+fn start_frame(event: u32) -> List<u8> {
+    // Same field insertion, types and values as server.network.cancel_walk for this walk.
+    var fields = JavaHashMap<String, Tag>()
+    fields.insert(String("player"), Tag.Long(i64.wrap(PLAYER)))
+    if event == 50 {
+        fields.insert(String("from"), Tag.List([Tag.Double(-0.25), Tag.Double(64.0), Tag.Double(2.75)]))
+        fields.insert(String("to"), Tag.List([Tag.Double(0.25), Tag.Double(64.0), Tag.Double(3.25)]))
+        fields.insert(String("from_yaw"), Tag.Float(30.0))
+        fields.insert(String("from_pitch"), Tag.Float(-10.0))
+        fields.insert(String("to_yaw"), Tag.Float(45.0))
+        fields.insert(String("to_pitch"), Tag.Float(15.5))
+    } else {
+        fields.insert(String("from"), Tag.IntArray([-1, 64, 2]))
+        fields.insert(String("to"), Tag.IntArray([0, 64, 3]))
+        fields.insert(String("cause"), Tag.Int(0))
+    }
+    return frame_event(fields)!
+}
+
+fn field(h: mut dyn HostV1, m: mut dyn Memory, ctx: CtxToken, name: String) -> i32 {
+    if not m.write(0, name.to_bytes()) { panic("fixture field key") }
+    return dispatch(mut h, mut m, 77, ctx, [0,u64(name.len()),32,1])
+}
+
+fn check(event: u32, frame: List<u8>, initial: bool, observe: bool, keep: bool, writes: List<u64>) -> bool? {
+    var host = HostBox.new(String("script"), 1, 1)
+    let ctx = host.begin(SCOPE_REGION, false, frame)
+    var b = Bindings.empty(none)
+    b.event = some(EventCall { event: event, cancelled: initial, writable: not observe, mutable: not observe })
+    _ = host.attach(b)
+    var h = host.wasm_host()
+    var mem: dyn Memory = Buffer { bytes: [0u8; 256] }
+    same(dispatch(mut h, mut mem, 6, ctx, [0,256]), i32.wrap(u64(frame.len())))
+    if mem.read(0,u64(frame.len()))! != frame { panic("original input") }
+    same(dispatch(mut h, mut mem, 76, ctx, []), if initial { 1 } else { 0 })
+    var current = initial
+    for step in writes {
+        same(dispatch(mut h, mut mem, 75, ctx, [step]), if step > 1 { -1 } else if observe { -10 } else { 0 })
+        if step <= 1 and not observe { current = step == 1 }
+        same(dispatch(mut h, mut mem, 76, ctx, []), if current { 1 } else { 0 })
+    }
+    same(field(mut h, mut mem, ctx, String("to")), -10)
+    same(field(mut h, mut mem, ctx, if event == 50 { String("to_yaw") } else { String("cause") }), -10)
+    same(field(mut h, mut mem, ctx, if event == 50 { String("cause") } else { String("to_yaw") }), -9)
+    same(field(mut h, mut mem, ctx, String("missing")), -9)
+    let got = collect_effects(host.state_addr(), keep)
+    if not got.event_input.is_empty() { panic("immutable field changed input") }
+    let cancelled = got.cancelled
+    host.end()
+    return cancelled
+}
+
+fn subscription_masks() {
+    var host = HostBox.new(String("script"), 1, 1)
+    let ctx = host.begin_load()
+    _ = host.attach(Bindings.empty(none))
+    var h = host.wasm_host()
+    var mem: dyn Memory = Buffer { bytes: [0u8; 8] }
+    same(dispatch(mut h, mut mem, 74, ctx, [50,0,0]), 0)
+    same(dispatch(mut h, mut mem, 74, ctx, [50,3,0]), 0)
+    same(dispatch(mut h, mut mem, 74, ctx, [6,1,0]), 0)
+    let got = collect_effects(host.state_addr(), true)
+    let reg = got.load!
+    if reg.events.get(50)! != 9 or reg.events.get(6)! != 2 { panic("movement masks") }
+    host.end()
+}
+
+pub fn main() {
+    subscription_masks()
+    let move = start_frame(50)
+    let block = start_frame(6)
+    let moved_hex = hex(move)
+    let block_hex = hex(block)
+    println("move  {moved_hex}")
+    println("block {block_hex}")
+    for event in [50u32, 6u32] {
+        let frame = if event == 50 { move.copy() } else { block.copy() }
+        if check(event, frame, false, false, true, [1,2]) != some(true) { panic("committed cancel") }
+        if check(event, frame, true, false, true, [0]) != some(false) { panic("committed un-cancel") }
+        if check(event, frame, true, false, false, [0]) != none { panic("negative return kept cancellation effect") }
+        if check(event, frame, true, true, true, [0,2]) != none { panic("observer left cancellation effect") }
+    }
+    println("original movement event calls: masks, exact frames, immutable fields, cancel/read, observer, rollback")
+}

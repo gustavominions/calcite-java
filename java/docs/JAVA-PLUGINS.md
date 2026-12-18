@@ -148,6 +148,15 @@ Use a separate process or a metered runtime before accepting untrusted plugins.
   edits, and later routes of a disabled plugin are ignored. It returns a message decision
   and bounded input history, not an actual plugin dispatch, timeout mechanism, or broadcast.
   See [original HostBox fixture](../optional/chicory/fixtures/reference/JOIN-QUIT-DISPATCH.md).
+- Detached accepted-client movement rehearsal covers `player_move` and
+  `player_move_block`. It reads the live actor-owned pre-move snapshot, emits
+  the original unnamed-NBT fields, and stages cancellation while refusing all
+  field writes. It distinguishes cancellation at either stage, discards failed
+  writes, and fails closed after a scripted writable skip on the client budget.
+  A `player_move` veto bypasses `player_move_block`; a look-only move cannot
+  fire `player_move_block`. It never accepts or corrects motion, changes state,
+  waits for actual guests, or installs server hooks.
+  See [original HostBox fixture](../optional/chicory/fixtures/reference/MOVEMENT-EVENT.md).
 - `calcite.plugin.PluginHostTest` builds and loads real fixture JARs with a full
   JDK. `LegacyBundleTest` exercises metadata validation and path rejection
   without extraction. `CalciteV1CoreTest` checks wire golden vectors and

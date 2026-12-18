@@ -110,7 +110,7 @@ public final class CalciteV1JoinQuit {
         return new CalciteV1AdmissionView(admission, null);
     }
 
-    static final class EditState {
+    static final class EditState implements CalciteV1Core.EventState {
         private final long subject;
         private final boolean mutable;
         private final MessageCodec codec;
@@ -126,9 +126,9 @@ public final class CalciteV1JoinQuit {
             this.bytes = input;
         }
 
-        byte[] input() { return bytes; }
+        @Override public byte[] input() { return bytes; }
 
-        int set(String name, byte[] memory, long ptr, long length) {
+        @Override public int set(String name, byte[] memory, long ptr, long length) {
             if (!"player".equals(name) && !"message".equals(name)) return NOT_FOUND;
             if (!mutable || !"message".equals(name)) return DENIED;
             if (length > MAX_PAYLOAD) return BAD_ARGUMENT;
@@ -158,10 +158,7 @@ public final class CalciteV1JoinQuit {
 
     /** Matches the original target convention for a plugin subscribed at multiple priorities. */
     static long target(Event event, Priority priority, int subscriptions) {
-        int bit = 1 << priority.wire;
-        if ((subscriptions & ~0xf) != 0 || (subscriptions & bit) == 0)
-            throw new IllegalArgumentException("invalid priority or subscription mask");
-        return subscriptions == bit ? event.id : ((long) (priority.wire + 1) << 32) | event.id;
+        return CalciteV1EventRegistration.target(event.id, priority, subscriptions);
     }
 
     static byte[] input(long player, NbtCodec.Tag message) {

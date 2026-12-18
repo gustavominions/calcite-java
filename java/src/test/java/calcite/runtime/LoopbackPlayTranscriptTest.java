@@ -136,7 +136,11 @@ public final class LoopbackPlayTranscriptTest {
     private static final class Host implements ConfigSpawnBridge.Host,BoundedPlayTranscript.Host {
         private final World world;
         private final DiskWorld disk;
-        private final boolean crossing,digging,placing;
+        private final boolean crossing,digging,placing,orbObserver;
+        private final BlockingQueue<PlayOrbTracking.Sample> orbSamples=new ArrayBlockingQueue<>(4);
+        private final AtomicBoolean orbPaired=new AtomicBoolean();
+        private final AtomicInteger orbCallbacks=new AtomicInteger();
+        private static final ExperienceOrbTracking.Values ORB_VALUES=new ExperienceOrbTracking.Values((byte)0,false,0,7);
         final AtomicReference<BoundedPlayTranscript.CloseInfo> closed=new AtomicReference<>();
         final LinkedHashSet<UUID> activePlayers=new LinkedHashSet<>();
         private Thread worldOwner;
@@ -155,8 +159,24 @@ public final class LoopbackPlayTranscriptTest {
         final AtomicReference<SavedLightingWorld.Edit> edit=new AtomicReference<>();
         final AtomicBoolean saveRequested=new AtomicBoolean();
         final CompletableFuture<SavedWorldWritePlan> savePlan=new CompletableFuture<>();
-        Host(World world,DiskWorld disk,boolean crossing,boolean digging,boolean placing){
-            this.world=world;this.disk=disk;this.crossing=crossing;this.digging=digging;this.placing=placing;
+        Host(World world,DiskWorld disk,boolean crossing,boolean digging,boolean placing,boolean orbObserver){
+            this.world=world;this.disk=disk;this.crossing=crossing;this.digging=digging;this.placing=placing;this.orbObserver=orbObserver;
+        }
+        private static ExperienceOrbTracking.Pose orbPose(double x,double vx){
+            return new ExperienceOrbTracking.Pose(new PackedVelocity.Vec(x,-63,.5),
+                    new PackedVelocity.Vec(vx,0,0),0,0,false);
+        }
+        private static PlayOrbTracking.Present orbFrame(double x,double vx,boolean ticking){
+            return new PlayOrbTracking.Present(ExperienceOrbTracking.Tick.unchanged(orbPose(x,vx),ORB_VALUES),
+                    ticking,true,false,false,true);
+        }
+        private PlayOrbTracking orbRoute(){
+            var orb=new ExperienceOrbTracking(301,new UUID(3,4),50,orbPose(.75,0),ORB_VALUES);
+            return new PlayOrbTracking(orb, viewer->{
+                owner();eq(viewer.position(),new Vec3(.5,-63,.5));orbCallbacks.incrementAndGet();
+                if(!orbPaired.get())return Optional.of(orbFrame(.75,0,false));
+                return Optional.ofNullable(orbSamples.poll());
+            },100);
         }
         void prepareSaveOnOwner(){
             if(!saveRequested.compareAndSet(true,false))return;
@@ -216,7 +236,8 @@ public final class LoopbackPlayTranscriptTest {
             require(activePlayers.add(authenticated.profile().id()),"player opened only once");
             var view=new PlayerChunkView(source,PlayerChunkView.Rate.vanilla(),PlayerChunkView.DEFAULT_BYTES_PER_TICK);
             return new BoundedPlayTranscript.Session(new PlayMotionBinding(controller,()->AuthoritativeMovement.Rules.DEFAULT,()->true),
-                    view,source,2,2,controller.snapshot(),(auth,reply)->snapshot.set(reply.snapshot()),null,null,digging||placing?diggingRoute():null);
+                    view,source,2,2,controller.snapshot(),(auth,reply)->snapshot.set(reply.snapshot()),null,null,
+                    digging||placing?diggingRoute():null,orbObserver?orbRoute():null);
         }
         private PlayLevelInfoPackets.Content inventoryContent(){
             var empty=PlayLevelInfoPackets.Stack.empty();
@@ -363,12 +384,12 @@ public final class LoopbackPlayTranscriptTest {
         }
     }
 
-    enum End { HALF_CLOSE, MALFORMED_INGRESS, COORDINATOR_STOP, CROSS_CHUNK, DIG_SAVE, PLACE_SAVE }
+    enum End { HALF_CLOSE, MALFORMED_INGRESS, COORDINATOR_STOP, CROSS_CHUNK, DIG_SAVE, PLACE_SAVE, ORB_TRACKING }
     private static void run(Path folder, End ending)throws Exception{
         boolean crossing=ending==End.CROSS_CHUNK;
         boolean digging=ending==End.DIG_SAVE,placing=ending==End.PLACE_SAVE;
         var disk=save(folder,crossing,digging,placing);var data=disk.feed.read(CHUNK).orElseThrow();
-        var world=new World(data);var host=new Host(world,disk,crossing,digging,placing);
+        var world=new World(data);var host=new Host(world,disk,crossing,digging,placing,ending==End.ORB_TRACKING);
         var bridge=new ConfigSpawnBridge(host,2,Duration.ofSeconds(4));
         var play=new BoundedPlayTranscript(host,32,4,Duration.ofSeconds(3));
         var stop=new AtomicBoolean();
@@ -545,6 +566,33 @@ public final class LoopbackPlayTranscriptTest {
                         socket.shutdownOutput();
                         eq(returnValue.get(8,TimeUnit.SECONDS).profile(),PROFILE);
                     }
+                    case ORB_TRACKING -> {
+                        // parseBatch above had to receive the stored column and batch finish first.
+                        // Play starts before the client acknowledges the batch or declares player_loaded.
+                        try(var expected=new BufferedReader(new InputStreamReader(Objects.requireNonNull(
+                                LoopbackPlayTranscriptTest.class.getResourceAsStream("/wire/orb-owner-779.hex"))))){
+                            orbBodies(client,expected,4);
+                            host.orbPaired.set(true);
+                            host.orbSamples.add(Host.orbFrame(.875,.125,true));
+                            orbBodies(client,expected,2);
+                            host.orbSamples.add(Host.orbFrame(33,.125,true));
+                            orbBodies(client,expected,1);
+                            host.orbSamples.add(Host.orbFrame(.9375,.125,true));
+                            orbBodies(client,expected,4);
+                            host.orbSamples.add(new PlayOrbTracking.Removed());
+                            orbBodies(client,expected,1);
+                            eq(expected.readLine(),null);
+                        }
+                        int calls=host.orbCallbacks.get();
+                        // The same lease cannot silently accept another entity after removal.
+                        host.orbSamples.add(Host.orbFrame(.75,0,true));
+                        client.send(PlayWorldPackets.writeBatchAcknowledged(25));
+                        socket.shutdownOutput();
+                        eq(returnValue.get(8,TimeUnit.SECONDS).profile(),PROFILE);
+                        eq(host.orbCallbacks.get(),calls);
+                        eq(host.orbSamples.size(),1);
+                        eq(socket.getInputStream().read(),-1);
+                    }
                     case COORDINATOR_STOP -> {
                         // Leave the client up and the server reader waiting. Owner shutdown must
                         // interrupt only the read and still let the result/free resources finish.
@@ -560,7 +608,7 @@ public final class LoopbackPlayTranscriptTest {
                 var closed=host.closed.get();
                 require(closed!=null&&host.activePlayers.isEmpty(),"owner open/close paired without a ghost player");
                 eq(closed.reason(),switch(ending){
-                    case CROSS_CHUNK, HALF_CLOSE, DIG_SAVE, PLACE_SAVE -> BoundedPlayTranscript.CloseReason.PEER_EOF;
+                    case CROSS_CHUNK, HALF_CLOSE, DIG_SAVE, PLACE_SAVE, ORB_TRACKING -> BoundedPlayTranscript.CloseReason.PEER_EOF;
                     case MALFORMED_INGRESS -> BoundedPlayTranscript.CloseReason.REJECTED_PACKET;
                     case COORDINATOR_STOP -> BoundedPlayTranscript.CloseReason.OWNER_SHUTDOWN;
                 });
@@ -574,6 +622,13 @@ public final class LoopbackPlayTranscriptTest {
     }
     private static void update(Client client,BlockPos p,int state)throws IOException{
         eq(PlayBlockActionPackets.readResponse(client.receive()),new PlayBlockActionPackets.Update(p.pack(),state));
+    }
+    private static void orbBodies(Client client,BufferedReader expected,int count)throws IOException{
+        for(int i=0;i<count;i++){
+            var nativeBody=expected.readLine();
+            if(nativeBody==null)throw new EOFException("missing native orb body");
+            eq(HexFormat.of().formatHex(client.receive()),nativeBody);
+        }
     }
     private static List<ChunkPos> parseBatch(Client client,SavedChunkFeed feed)throws Exception{
         PlayWorldPackets.readBatchStart(client.receive());
@@ -592,6 +647,7 @@ public final class LoopbackPlayTranscriptTest {
         try{for(var end:End.values())run(temp.resolve(end.name()),end);}
         finally{try(var paths=Files.walk(temp)){for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.delete(p);}}
         System.out.println("Loopback: encrypted compressed 22-packet join, exact Anvil batches across cache-center/forget update, Play ingress, owner open/close and drain passed");
+        System.out.println("Loopback orb: stored chunk precedes tracking, 12 native bodies across pair/move/range-loss/re-pair/removal");
         System.out.println("Loopback saved world edit: creative reach check, glowstone removal, scoped light update and ACK, explicit cross-region save and exact reopen passed");
         System.out.println("Loopback ordinary placement: body/occupancy denial, survival consumption, scoped cross-region light and exact saved reopen passed");
     }

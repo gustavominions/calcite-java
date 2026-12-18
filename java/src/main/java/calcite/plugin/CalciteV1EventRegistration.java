@@ -56,6 +56,10 @@ public final class CalciteV1EventRegistration {
 
     /** Pure ordering of already committed plans in authoritative plugin load order. */
     public static List<Route> joinQuitRoutes(CalciteV1JoinQuit.Event event, List<Plan> loadOrder) {
+        return builtInRoutes(Objects.requireNonNull(event).id, loadOrder);
+    }
+
+    static List<Route> builtInRoutes(int id, List<Plan> loadOrder) {
         var order = List.copyOf(loadOrder);
         var unique = new HashSet<String>();
         for (Plan plan : order)
@@ -64,12 +68,19 @@ public final class CalciteV1EventRegistration {
         for (var priority : CalciteV1JoinQuit.Priority.values()) {
             int bit = 1 << priority.wire;
             for (Plan plan : order) {
-                int mask = plan.eventMasks().getOrDefault((long) event.id, 0);
+                int mask = plan.eventMasks().getOrDefault((long) id, 0);
                 if ((mask & bit) != 0)
-                    result.add(new Route(plan.plugin(), priority, CalciteV1JoinQuit.target(event, priority, mask)));
+                    result.add(new Route(plan.plugin(), priority, target(id, priority, mask)));
             }
         }
         return List.copyOf(result);
+    }
+
+    static long target(int event, CalciteV1JoinQuit.Priority priority, int subscriptions) {
+        int bit = 1 << priority.wire;
+        if ((subscriptions & ~0xf) != 0 || (subscriptions & bit) == 0)
+            throw new IllegalArgumentException("invalid priority or subscription mask");
+        return subscriptions == bit ? event : ((long) (priority.wire + 1) << 32) | event;
     }
 
     static boolean validEvent(long event) {

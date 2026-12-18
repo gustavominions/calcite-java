@@ -68,6 +68,7 @@ public final class BoundedPlayTranscript {
         private final PlayInventoryIngress inventory;
         private final PlayHeldIngress held;
         private final PlayDigIngress digging;
+        private final PlayOrbTracking orb;
 
         /** Actual admitted snapshot and matching motion controller, not packet defaults. */
         public Session(PlayMotionBinding motion,PlayerChunkView view,SavedChunkViewSource saved,
@@ -89,6 +90,12 @@ public final class BoundedPlayTranscript {
         public Session(PlayMotionBinding motion,PlayerChunkView view,SavedChunkViewSource saved,
                        int radius,int readBudget,AuthoritativeMovement.Snapshot initial,OwnerObservation observed,
                        PlayInventoryIngress inventory,PlayHeldIngress held,PlayDigIngress digging){
+            this(motion,view,saved,radius,readBudget,initial,observed,inventory,held,digging,null);
+        }
+        /** Optional owner-produced entity track; unset for all previous transcript clients. */
+        public Session(PlayMotionBinding motion,PlayerChunkView view,SavedChunkViewSource saved,
+                       int radius,int readBudget,AuthoritativeMovement.Snapshot initial,OwnerObservation observed,
+                       PlayInventoryIngress inventory,PlayHeldIngress held,PlayDigIngress digging,PlayOrbTracking orb){
             this.motion=Objects.requireNonNull(motion);this.view=Objects.requireNonNull(view);
             this.saved=Objects.requireNonNull(saved);this.initial=Objects.requireNonNull(initial);
             this.observed=Objects.requireNonNull(observed);
@@ -98,7 +105,8 @@ public final class BoundedPlayTranscript {
             if(inventory!=null)inventory.attach();
             if(held!=null)held.attach();
             if(digging!=null)digging.attach();
-            this.inventory=inventory;this.held=held;this.digging=digging;
+            if(orb!=null)orb.attach();
+            this.inventory=inventory;this.held=held;this.digging=digging;this.orb=orb;
         }
         private void reenter(PlayRegistryResume.View next,AuthoritativeMovement.Snapshot snapshot){
             var source=new SavedChunkViewSource(next.chunks(),next.slots());
@@ -110,7 +118,7 @@ public final class BoundedPlayTranscript {
                 source.close();throw failure;
             }
         }
-        @Override public void close(){saved.close();}
+        @Override public void close(){if(orb!=null)orb.close();saved.close();}
     }
 
     private final Host host;
@@ -257,6 +265,7 @@ public final class BoundedPlayTranscript {
                 if(e.eof&&e.inbound.isEmpty()){finish(e,CloseReason.PEER_EOF);return;}
                 e.session=Objects.requireNonNull(host.open(e.authenticated));
                 e.latest=e.session.initial;
+                if(e.session.orb!=null&&e.reload!=null)throw new ProtocolException("orb presence across registry resume is not supported");
                 e.viewer=new SwingViewer(e,Thread.currentThread());
                 e.liveness=new ConnectionKeepAlive(now);
                 // The pre-chunk tail already emitted the initial center field.
@@ -286,6 +295,8 @@ public final class BoundedPlayTranscript {
             if(e.eof&&e.inbound.isEmpty()){e.emit(outputs.bodies);finish(e,CloseReason.PEER_EOF);return;}
             // View center changes precede subsequent chunk batches, not gameplay correction packets.
             e.emit(outputs.bodies);moveView(e,end.snapshot());s.saved.pump(s.view,s.readBudget);
+            // Track against previously queued batches, never a batch being marked sent this turn.
+            if(s.orb!=null)e.emit(s.orb.observe(end.snapshot(),s.view));
             var center=chunk(end.snapshot());
             for(var batch:s.view.next(center,false))e.emit(batch.packets());
             var alive=e.liveness.tick(now);

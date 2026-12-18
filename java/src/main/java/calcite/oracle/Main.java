@@ -3,6 +3,7 @@ package calcite.oracle;
 import calcite.runtime.TicketsOracle;
 import calcite.runtime.TicksOracle;
 import calcite.world.BlockStateOracle;
+import calcite.world.ChunkNbtOracle;
 import calcite.world.ChunkOracle;
 import calcite.world.EntityPoiOracle;
 import calcite.world.LevelDataOracle;
@@ -35,7 +36,7 @@ public final class Main {
     private static final Map<String, Integer> PROBES = Map.ofEntries(
             Map.entry("ping", 1), Map.entry("math", 2), Map.entry("strictmath", 2), Map.entry("mth", 2),
             Map.entry("rng", 1), Map.entry("ticks", 1), Map.entry("tickets", 1), Map.entry("palette", 1),
-            Map.entry("collections", 1), Map.entry("allow_list", 1), Map.entry("levels", 1), Map.entry("block_state", 1), Map.entry("noise", 1), Map.entry("chunk", 1), Map.entry("light", 1), Map.entry("level_data", 1), Map.entry("spawn", 1), Map.entry("stats", 1), Map.entry("region", 1), Map.entry("entities_poi", 1));
+            Map.entry("collections", 1), Map.entry("allow_list", 1), Map.entry("levels", 1), Map.entry("block_state", 1), Map.entry("noise", 1), Map.entry("chunk", 1), Map.entry("chunk_nbt", 1), Map.entry("light", 1), Map.entry("level_data", 1), Map.entry("spawn", 1), Map.entry("stats", 1), Map.entry("region", 1), Map.entry("entities_poi", 1));
     private Main() {}
 
     public static void main(String[] args) throws IOException {
@@ -164,6 +165,11 @@ public final class Main {
                     if (!f.blobs.isEmpty()) throw new IllegalArgumentException("stats takes no blobs");
                     h.put("output", StatisticsOracle.run(input));
                     yield new Frame(h, List.of());
+                }
+                case "chunk_nbt" -> {
+                    if (!f.blobs.isEmpty()) throw new IllegalArgumentException("`chunk_nbt` takes no blobs");
+                    h.put("output", Map.of());
+                    yield new Frame(h, List.of(ChunkNbtOracle.run(input)));
                 }
                 case "palette" -> {
                     if (!f.blobs.isEmpty()) throw new IllegalArgumentException("palette takes no blobs");

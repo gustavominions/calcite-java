@@ -7,9 +7,9 @@ Functional equivalence comes first. Performance is a later, separately measured 
 
 Use the percentage of the published, sealed cases that match the **original Calcite
 adapter**, including its platform-specific cases in the total. The baseline is
-**3,500 / 85,976 (4.07%)**: 82,095 are unimplemented and 381 Windows-only cases
+**3,765 / 85,976 (4.38%)**: 81,830 are unimplemented and 381 Windows-only cases
 are not verified on Linux. The suite does not represent a known fraction of the
-server's code or functionality. Java/vanilla and Java/Calcite are distinct comparisons.
+server's code or functionality. This count includes 265 published legacy inputs that all return no chunk; excluding that group leaves 3,500 matches. The [corrected supplemental corpus](JAVA-CHUNK-NBT-ORACLE.md) is verified separately, not added to this total. Java/vanilla and Java/Calcite are distinct comparisons.
 
 Run the [full replay inventory](JAVA-ORACLE.md#full-parity-inventory) for the latest
 counts. A result marked not run, unsupported, native error, platform-excluded or
