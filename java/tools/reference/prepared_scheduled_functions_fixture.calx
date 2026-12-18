@@ -1,0 +1,124 @@
+module prepared_scheduled_functions_fixture
+
+import nbt.snbt.{parse_compound}
+import nbt.tag.{Tag}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import server.regions.{Regions, WholeTick}
+import server.tick_rate.{TickRate}
+import std.bytes.{hex}
+import storage.chunk.{SavedTick}
+import storage.level.{LevelData}
+import test.support.region_sim.{Bodies}
+import world.pos.{ChunkPos}
+import world.scheduled.{Scheduled, ScheduledEvents}
+import world.ticks.{ChunkTicks, LevelTicks}
+
+fn compound(input: str) -> JavaHashMap<String,Tag> {
+    let Tag.Compound(root) = parse_compound(input)! else panic("fixture must be a compound")
+    return root
+}
+
+fn function(path: str) -> Scheduled {
+    return Scheduled.Function(Identifier{namespace:"test",path:String(path)})
+}
+
+fn callback_label(callback: Scheduled) -> String {
+    return match callback {
+        Scheduled.Function(f) => "function {f.to_string()}",
+        Scheduled.Tag(t) => "tag {t.to_string()}",
+    }
+}
+
+fn emit(label: str, tag: Tag) {
+    var bytes = List<u8>()
+    tag.write_unnamed(mut bytes)
+    println("{label} {hex(bytes)}")
+}
+
+struct Owner {
+    rate: TickRate = TickRate{frozen:true}
+    scheduled: ScheduledEvents
+    blocks: LevelTicks
+    fluids: LevelTicks
+    center: i64
+    game_time: i64
+    attempt: u64 = 0
+}
+
+impl WholeTick for Owner {
+    fn packet_phase(mut self, now: u64) -> bool {
+        self.attempt = now
+        let ready = now > 1
+        println("gate {now} {ready} {self.game_time} {self.rate.stepping()}")
+        if not ready { return false }
+        if now >= 4 { self.rate.frozen = false }
+        self.rate.tick()
+        return true
+    }
+
+    fn global_phase(mut self, now: u64) {
+        _ = now
+    }
+
+    fn world_phase(mut self, now: u64) {
+        if not self.rate.runs {
+            println("frozen {now} {self.game_time}")
+            return
+        }
+        self.game_time += 1
+        let time = self.game_time
+        while let callback = self.scheduled.next_due(time) {
+            let event = callback_label(callback)
+            println("due {time} {event}")
+            if event == "function test:first" {
+                self.scheduled.schedule("appended",time+1,function("appended"))
+            }
+        }
+        var ready = OpenHashSet<i64>()
+        ready.insert(self.center)
+        for tick in self.blocks.collect_fast(time,65536,ready.copy()) {
+            println("block {time} {tick.kind} {tick.trigger}")
+        }
+        for tick in self.fluids.collect_fast(time,65536,ready) {
+            println("fluid {time} {tick.kind} {tick.trigger}")
+        }
+    }
+
+    fn barrier(mut self) {
+        var ids = self.scheduled.ids()
+        ids.sort()
+        println("barrier {self.attempt} {self.game_time} {self.scheduled.dirty} [{ids.join(",")}]")
+        if self.attempt == 2 {
+            println("clear overdue {self.scheduled.remove("late")}")
+            emit("after_step",self.scheduled.packed())
+        }
+    }
+}
+
+pub fn main() {
+    let level = LevelData.parse(compound(#"{Time:41L}"#))
+    var logs = List<Entry>()
+    let empty = ScheduledEvents.load(compound(#"{data:{events:[]}}"#),mut logs)
+    var scheduled = ScheduledEvents.load(compound(##"{data:{events:[{trigger_time:44L,id:"last",callback:{type:"function",id:"test:last"}},{trigger_time:42L,id:"pair",callback:{type:"minecraft:function",id:"test:first"}},{trigger_time:40L,id:"late",callback:{type:":function",id:"old"}},{trigger_time:42L,id:"#group",callback:{type:"function_tag",id:":group"}},{trigger_time:42L,id:"pair",callback:{type:"function",id:"test:duplicate"}},{trigger_time:43L,id:"next",callback:{type:"function",id:"test:next"}}]}}"##),mut logs)
+    assert(logs.is_empty())
+    println("initial {ScheduledEvents.fresh().dirty} {empty.dirty} {scheduled.dirty}")
+    emit("initial_data",scheduled.pack())
+    scheduled.schedule("pair",42,function("another_duplicate"))
+    println("duplicate {scheduled.dirty}")
+    let center = ChunkPos{x:0,z:0}.pack()
+    var blocks = LevelTicks.new()
+    var fluids = LevelTicks.new()
+    blocks.add_container(center,ChunkTicks.saved([SavedTick{kind:3,x:3,y:64,z:0,delay:1,priority:0}]))
+    fluids.add_container(center,ChunkTicks.saved([SavedTick{kind:5,x:5,y:64,z:0,delay:1,priority:0}]))
+    blocks.unpack(center,level.time)
+    fluids.unpack(center,level.time)
+    var owner = Owner{scheduled:scheduled,game_time:level.time,blocks:blocks,fluids:fluids,center:center}
+    assert(owner.rate.step(1))
+    var completed = 0
+    for i in 1u64..6 {
+        if Regions<Bodies,i64>.tick_whole(mut owner,i) { completed += 1 }
+    }
+    emit("final_data",owner.scheduled.pack())
+    println("complete {completed} {owner.scheduled.dirty}")
+}

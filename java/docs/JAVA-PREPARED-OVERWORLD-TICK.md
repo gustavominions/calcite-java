@@ -131,3 +131,31 @@ The blocked first attempt leaves game time and the queued single step intact.
 The center unpacks against 41, then runs due work at 43 once entities are
 ready; the neighbor became ready for unpacking at 42 and still runs at 44.
 No world file, host, actual chunk promotion or entity loading is involved.
+
+## Saved function timers
+
+The original startup reads `scheduled_events.dat` as a separate saved-data
+payload (`calcite.calx`, `ScheduledEvents.load`), not from `LevelData.Time` or
+either chunk queue. `SavedScheduledFunctions` takes that already-decoded,
+valid `data` compound. It preserves time order and tie order, ignores duplicate
+name/time pairs, and packs the canonical named and typed function or tag
+references again. A missing payload starts dirty; a saved empty list stays
+clean. `packed` observes it without marking it clean; `pack` clears dirty as
+the original saver does.
+
+`PreparedOverworldTick.tickTime` advances game time before it drains this queue.
+No events are removed on a blocked or frozen tick. Once a tick runs, it
+delivers the due references in order before subsequent block and fluid work,
+even when the separate world-clock rule is off. It preserves the vanilla
+quirk that the name of an overdue event can still be cleared after it ran.
+
+The 25-line `PreparedScheduledFunctionsTest` trace matches
+`tools/reference/prepared_scheduled_functions_fixture.calx` at the pinned
+revision, including identical NBT bytes before the tick, after the step and
+after draining. The fixture uses original `Regions.tick_whole`,
+`ScheduledEvents` and `LevelTicks` under a synthetic owner.
+Trace SHA-256: `02ebc48abdedad1cfbae8ad5bed138a0c1f5b6b8ef488bfca0e0a4c253fb93db`.
+
+The callbacks here identify functions; looking them up in a data pack,
+executing game commands, logging partially damaged events, and connecting
+the prepared owner to startup are outside this slice.

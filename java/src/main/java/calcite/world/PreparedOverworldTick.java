@@ -14,6 +14,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.IntUnaryOperator;
 import java.util.function.LongConsumer;
@@ -91,6 +92,12 @@ public final class PreparedOverworldTick {
     /** The Overworld's level bumps shared game time even when the clock game rule is off. */
     public void tickTime(boolean runsNormally, LongConsumer dueFunctions) {
         if (runsNormally) dueFunctions.accept(++gameTime);
+    }
+
+    /** The saved timer queue drains at the new game time, before block and fluid work. */
+    public void tickTime(boolean runsNormally, SavedScheduledFunctions scheduled,
+                         BiConsumer<Long, SavedScheduledFunctions.Callback> dueFunction) {
+        tickTime(runsNormally, now -> scheduled.runDue(now, callback -> dueFunction.accept(now, callback)));
     }
 
     /** The prepared save fields at this owner boundary, without unloading queues or marking clocks clean. */
