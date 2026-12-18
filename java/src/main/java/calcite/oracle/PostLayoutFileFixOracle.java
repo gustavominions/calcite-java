@@ -2,11 +2,14 @@ package calcite.oracle;
 
 import calcite.wire.NbtCodec.CompoundTag;
 import calcite.world.CommandSnbtPrefix;
+import calcite.world.LegacyWorldSavedDataPaths;
 import calcite.world.PostLayoutWorldFileFix;
 import calcite.world.SavedGameRulesFileFix;
 import calcite.world.SplitLevelMetadataFileFix;
 
 import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -63,7 +66,7 @@ final class PostLayoutFileFixOracle {
     }
 
     private static Map<String, Object> legacy(Map<String, Object> input, List<byte[]> blobs) {
-        var fixture = read(input, blobs, LEVEL_FILES, true);
+        var fixture = readLegacy(input, blobs);
         boolean backup = !fixture.files.containsKey(LEVEL);
         var packed = LegacyLevelFileFixOracle.pack(fixture.files.get(backup ? BACKUP : LEVEL));
         var plan = packed.plan();
@@ -71,6 +74,41 @@ final class PostLayoutFileFixOracle {
         var startup = backup ? List.of("WARN Failed to load world data from world/level.dat",
                 "INFO Attempting to use fallback world/level.dat_old") : List.<String>of();
         return upgrade(fixture.tree, plan.level(), plan.info(), startup, packed.diagnostics());
+    }
+
+    private static Fixture readLegacy(Map<String, Object> input, List<byte[]> blobs) {
+        if (!(input.get("files") instanceof List<?> files) || files.size() > 66) throw outside();
+        var sources = new HashSet<String>();
+        var levels = new ArrayList<>();
+        var data = new TreeMap<String, Map<String, Object>>();
+        boolean relocated = false;
+        for (Object item : files) {
+            if (!(item instanceof Map<?, ?> row) || !(row.get("path") instanceof String path) || !sources.add(path))
+                throw outside();
+            if (LEVEL_FILES.contains(path)) {
+                levels.add(row);
+                continue;
+            }
+            var destination = LegacyWorldSavedDataPaths.destination(path);
+            if (destination.isEmpty() && !(path.equals("data/maps.dat")
+                    || path.startsWith("data/map_") || path.startsWith("data/command_storage_"))) throw outside();
+            String kind = path.endsWith(".dat") ? "snbt" : path.endsWith(".txt") ? "text" : "";
+            if (kind.isEmpty() || !row.keySet().equals(Set.of("path", kind)) || !(row.get(kind) instanceof String value)
+                    || value.length() > 65_536) throw outside();
+            String target = "world/" + destination.orElse(path);
+            String output = kind.equals("snbt") ? CommandSnbtPrefix.print(compound(value)) : value;
+            if (data.put(target, Map.of("path", target, kind, output)) != null) throw outside();
+            relocated |= destination.isPresent();
+        }
+        if (!data.isEmpty() && !relocated) throw outside();
+        var onlyLevels = new LinkedHashMap<>(input);
+        onlyLevels.put("files", levels);
+        var fixture = read(onlyLevels, blobs, LEVEL_FILES, true);
+        data.forEach((path, row) -> {
+            parents(fixture.tree, path);
+            fixture.tree.put(path, row);
+        });
+        return fixture;
     }
 
     private record Fixture(Map<String, CompoundTag> files, TreeMap<String, Map<String, Object>> tree) {}

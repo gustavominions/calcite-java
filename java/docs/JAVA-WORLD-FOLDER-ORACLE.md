@@ -97,8 +97,8 @@ literal boss labels, stock noise world generation settings and the
 typed `level.dat_old` fallback when the primary file is missing.
 A raw world generation tag is preserved, with its original read
 diagnostic when the historical codec attempted to read it as a map.
-Custom or incomplete dimension maps, auxiliary files and region
-conversion are outside this profile.
+Custom or incomplete dimension maps and region conversion are outside
+this profile.
 
 ```sh
 python3 tools/parity_inventory.py --upstream "$PINNED_UPSTREAM" \
@@ -113,7 +113,14 @@ the nil player's typed scalar state, including the versioned fall
 distance and empty equipment defaults. Inventories, equipped items,
 entities and malformed player tags remain unimplemented.
 
-Eight more sealed cases match both full references: `bare-4189`, `little-4189`,
-`only-old-4189`, three raw 4189 world generation settings, `hardcore-4189`
-and `player-unversioned-4189`. With all three virtual metadata profiles,
-21 of 175 filefix cases match.
+The legacy profile also moves recognized top-level global saved data:
+maps (keeping leading zeros), the map counter, command storage,
+scoreboards, stopwatches and random sequences. The virtual tree keeps
+each file's existing NBT and data version. Nonmatching map or command
+storage names stay in place. Dimension data, regions, and other
+auxiliary paths are not accepted by this path slice.
+
+Nine more sealed cases match both full references: `bare-4189`, `little-4189`,
+`only-old-4189`, three raw 4189 world generation settings, `hardcore-4189`,
+`player-unversioned-4189` and `names-4189`. With all three virtual
+metadata profiles, 22 of 175 filefix cases match.
