@@ -301,21 +301,10 @@ public final class ClimateRouter {
     }
 
     private Sampler blended(List<?> n) {
-        double xz=684.412*decimal(n,1), ys=684.412*decimal(n,2), scaleX=decimal(n,3), scaleY=decimal(n,4);
-        double spread=ys*decimal(n,5), centerX=xz/scaleX, centerY=ys/scaleY;
+        var parameters = new DensityBlended.Parameters(decimal(n,1), decimal(n,2), decimal(n,3), decimal(n,4), decimal(n,5));
         WorldgenRandomBits random=legacy?new WorldgenRandom.Legacy(seed):modern.fromHashOf("minecraft:terrain");
-        var min=TerrainNoise.fbm(random,-15,spread,0.99998474f);
-        var max=TerrainNoise.fbm(random,-15,spread,0.99998474f);
-        var center=TerrainNoise.fbm(random,-7,spread/scaleY,12.75);
-        return (c,x,y,z)->{
-            float central=c.isVolume?center.volumePoint(x,y,z,centerX,centerY,1f):center.sample(x*centerX,y*centerY,z*centerX);
-            float alpha=Math.clamp(central+.5f,0f,1f);
-            if(alpha==0f) return c.isVolume?min.volumePoint(x,y,z,xz,ys,1f):min.sample(x*xz,y*ys,z*xz);
-            if(alpha==1f) return c.isVolume?max.volumePoint(x,y,z,xz,ys,1f):max.sample(x*xz,y*ys,z*xz);
-            float a=c.isVolume?min.volumePoint(x,y,z,xz,ys,1f):min.sample(x*xz,y*ys,z*xz);
-            float b=c.isVolume?max.volumePoint(x,y,z,xz,ys,1f):max.sample(x*xz,y*ys,z*xz);
-            return a+alpha*(b-a);
-        };
+        var sampler = new DensityBlended(random, parameters);
+        return (c,x,y,z)->c.isVolume ? sampler.inVolume(x,y,z) : sampler.sample(x,y,z);
     }
 
     private static float linearGrid(Context c,int src,int sx,int sy,int sz,int x,int y,int z) {

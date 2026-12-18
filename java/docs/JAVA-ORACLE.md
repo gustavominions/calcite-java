@@ -104,6 +104,7 @@ These flags are for the framed oracle, not the server.
 `--density-power-slice` opts in to [stock power replay](JAVA-TERRAIN-DENSITY.md#power-density-slice).
 `--density-selector-slice` opts in to [stock selector replay](JAVA-TERRAIN-DENSITY.md#selector-density-slice).
 `--density-noise-slice` opts in to [stock named noise and shift replay](JAVA-TERRAIN-DENSITY.md#named-noise-and-shift-slice).
+`--density-blended-slice` opts in to [old blended noise and base terrain replay](JAVA-TERRAIN-DENSITY.md#old-blended-noise-slice).
 
 ### Literal and object text slice
 

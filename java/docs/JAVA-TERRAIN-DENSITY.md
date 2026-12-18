@@ -296,3 +296,32 @@ In the complete selected density sweep, this flag adds 26 exact matches
 The previous six flags still match the same 343 IDs. With all seven,
 369 of 842 cases match and 473 remain unimplemented. Without a density
 flag the adapter does not advertise density.
+
+## Old blended noise slice
+
+`DensityBlendedSlice` evaluates stock `old_blended_noise` or the
+three built-in Overworld, Nether, and End `base_3d_noise` references.
+The existing terrain router shares the same three seeded octave stacks,
+binary32 blend, and distinct scalar/volume arithmetic. Its metadata
+uses the lower stack's stock range; the aliases use their exact
+26.4.1 pack parameters.
+
+The standalone test covers 14 sealed cases (47,545 samples, including
+two generated trees) with strict-math Vanilla and the receipt-verified
+native adapter. Two further
+native-authored cases (420 samples) cover the stock aliases, signed
+seed and block limits, and minimum/maximum codec scales. No general
+density references, settings or new live generation paths are enabled.
+
+`--density-blended-slice` enables one such root in the default context.
+
+```sh
+python3 tools/parity_inventory.py --upstream "$PINNED_UPSTREAM" \
+  --native-adapter "$NATIVE_ADAPTER" --native-receipt "$NATIVE_RECEIPT" \
+  --density-blended-slice --probe density --gate observe --report target/density-blended.json
+```
+
+The selected replay confirms that the previous seven flags still match
+the same 369 IDs with unchanged hashes. With all eight, 383 of 842
+cases match on both references and 459 remain unimplemented. The
+adapter still does not advertise density by default.
