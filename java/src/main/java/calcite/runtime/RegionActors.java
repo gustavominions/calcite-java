@@ -37,6 +37,7 @@ public final class RegionActors<C extends RegionActors.Contents<I>,I,M> implemen
         public C contents(){return state.contents;}
         public RegionLayout.Snapshot ownership(){return turn.layout();}
         public List<RegionScheduler.Mail<M>> inbox(){return turn.inbox();}
+        public Optional<RegionScheduler.Mail<M>> nextMail(){return turn.nextMail();}
         public void send(long to,M message){turn.send(to,message);}
         public void handOff(long to,I item){state.sent.add(new Handoff<>(to,item));}
         public void escalate(long sequence,M message){turn.escalate(sequence,message);}

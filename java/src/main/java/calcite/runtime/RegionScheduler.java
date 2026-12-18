@@ -22,16 +22,21 @@ public final class RegionScheduler<M> implements AutoCloseable {
     public static final class Turn<M> {
         private final long actor;
         private final RegionLayout.Snapshot layout;
-        private final List<Mail<M>> inbox;
+        private final Deque<Mail<M>> inbox;
         private final ArrayList<Delivery<M>> outbox=new ArrayList<>();
         private final ArrayList<Escalation<M>> escalated=new ArrayList<>();
         private boolean active;
         private Turn(long actor,RegionLayout.Snapshot layout,List<Mail<M>> inbox) {
-            this.actor=actor;this.layout=layout;this.inbox=List.copyOf(inbox);
+            this.actor=actor;this.layout=layout;this.inbox=new ArrayDeque<>(inbox);
         }
         public long actor(){return actor;}
         public RegionLayout.Snapshot layout(){return layout;}
-        public List<Mail<M>> inbox(){return inbox;}
+        /** Copy of the unread notes. Taking a snapshot does not consume them. */
+        public List<Mail<M>> inbox(){return List.copyOf(inbox);}
+        public Optional<Mail<M>> nextMail(){
+            if(!active)throw new IllegalStateException("take mail only during an actor turn");
+            return Optional.ofNullable(inbox.pollFirst());
+        }
         public void send(long target,M message){outbox.add(new Delivery<>(target,Objects.requireNonNull(message)));}
         public void escalate(long sequence,M message){
             if(!active)throw new IllegalStateException("escalate only during an actor turn");
@@ -93,7 +98,7 @@ public final class RegionScheduler<M> implements AutoCloseable {
             phase(turns,work::world);
             Placement placement=Objects.requireNonNull(work.barrier());
             var delivered=new TreeMap<Long,List<Mail<M>>>();
-            for(var t:turns)delivered.put(t.actor,new ArrayList<>());
+            for(var t:turns)delivered.put(t.actor,new ArrayList<>(t.inbox));
             for(var t:turns)for(var e:t.outbox)
                 delivered.getOrDefault(e.to,delivered.get(RegionLayout.GLOBAL)).add(new Mail<>(t.actor,e.note));
             // Immutable placement records can be reused across stationary ticks without sorting.

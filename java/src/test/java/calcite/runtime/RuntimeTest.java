@@ -85,7 +85,9 @@ public final class RuntimeTest {
             var work=new RegionScheduler.Work<String>(){
                 public void packets(RegionScheduler.Turn<String> t){
                     t.escalate(3-t.actor(),"cmd"+t.actor());
-                    if(!t.inbox().isEmpty())synchronized(log){log.put(t.actor(),t.inbox().stream().map(RegionScheduler.Mail::note).toList());}
+                    var notes=new ArrayList<String>();
+                    for(var mail=t.nextMail();mail.isPresent();mail=t.nextMail())notes.add(mail.orElseThrow().note());
+                    if(!notes.isEmpty())synchronized(log){log.put(t.actor(),List.copyOf(notes));}
                     if(tick[0]==1){t.send(2,"A"+t.actor());t.send(2,"B"+t.actor());}
                 }
                 public void global(List<RegionScheduler.Escalation<String>> es,RegionLayout.Snapshot l){
