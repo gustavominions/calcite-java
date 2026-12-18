@@ -17,6 +17,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * Read-only source of Play packets for existing, fully generated, already lit 26.4.1 chunks.
@@ -63,17 +64,42 @@ public final class SavedChunkFeed {
     }
 
     public Optional<ChunkPacket> read(ChunkPos position) throws IOException {
+        return readLoaded(position).map(LoadedChunk::packet);
+    }
+
+    Dimension dimension() { return dimension; }
+
+    boolean usesVanillaRegistries() {
+        var vanilla = VanillaWorldRegistries.v26_4_1();
+        return properties == ChunkProperties.vanilla26_4_1()
+                && blocks == vanilla.blockStates() && biomes == vanilla.biomes();
+    }
+
+    record LoadedChunk(ChunkPos position, WorldChunk world, List<NibbleLayer> sky, List<NibbleLayer> block,
+                       List<ChunkPacket.BlockEntity> projected, Set<BlockPos> entityPositions) {
+        LoadedChunk {
+            sky = Collections.unmodifiableList(new ArrayList<>(sky)); // null marks absent light
+            block = Collections.unmodifiableList(new ArrayList<>(block));
+            projected = List.copyOf(projected);
+            entityPositions = Set.copyOf(entityPositions);
+        }
+        ChunkPacket packet() { return ChunkPacket.fromWorld(position, world, ChunkPacket.Light.fromLayers(sky, block), projected); }
+    }
+
+    Optional<LoadedChunk> readLoaded(ChunkPos position) throws IOException {
         AnvilRegionFile file;
         try { file = AnvilRegionFile.openReadOnly(regionFolder, position.regionX(), position.regionZ()); }
         catch (NoSuchFileException missingRegion) { return Optional.empty(); }
         try (file) {
             var document = ChunkNbtDocument.readFrom(file, position);
             if (document.isEmpty()) return Optional.empty();
-            return Optional.of(fromDocument(document.get()));
+            return Optional.of(decode(document.get()));
         }
     }
 
-    public ChunkPacket fromDocument(ChunkNbtDocument document) throws IOException {
+    public ChunkPacket fromDocument(ChunkNbtDocument document) throws IOException { return decode(document).packet(); }
+
+    private LoadedChunk decode(ChunkNbtDocument document) throws IOException {
         try {
             var root = document.tag().children();
             if (!(root.get("DataVersion") instanceof IntTag version) || version.value() != ChunkNbtDocument.DATA_VERSION_26_4_1)
@@ -117,13 +143,15 @@ public final class SavedChunkFeed {
             }
             world.primeHeightmaps(required);
             var pos = document.position();
-            return ChunkPacket.fromWorld(pos, world, ChunkPacket.Light.fromLayers(sky, block), entities(pos, root.get("block_entities")));
+            var positions = new HashSet<BlockPos>();
+            var projected = entities(pos, root.get("block_entities"), positions);
+            return new LoadedChunk(pos, world, sky, block, projected, positions);
         } catch (IllegalArgumentException malformed) {
             throw new IOException("invalid 26.4.1 chunk data", malformed);
         }
     }
 
-    private List<ChunkPacket.BlockEntity> entities(ChunkPos pos, Tag blockEntities) throws IOException {
+    private List<ChunkPacket.BlockEntity> entities(ChunkPos pos, Tag blockEntities, Set<BlockPos> positions) throws IOException {
         if (!(blockEntities instanceof ListTag list) || list.elements().isEmpty()) return List.of();
         var out = new ArrayList<ChunkPacket.BlockEntity>();
         for (Tag item : list.elements()) {
@@ -133,6 +161,7 @@ public final class SavedChunkFeed {
                     || !(tags.get("z") instanceof IntTag z)) continue;
             if ((x.value() >> 4) != pos.x() || (z.value() >> 4) != pos.z()
                     || y.value() < dimension.minY || y.value() >= dimension.maxY()) continue;
+            positions.add(new BlockPos(x.value(), y.value(), z.value()));
             var projected = projection.forClient(pos, entity);
             if (projected.isPresent()) {
                 var sent = projected.get();

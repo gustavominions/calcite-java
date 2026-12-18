@@ -152,6 +152,26 @@ public final class LoginConfigurationSession {
             this.tags = ConfigurationPackets.writeTags(tags);
         }
 
+        /**
+         * Build only from a locally generated, verified 26.4.1 snapshot. This does not
+         * enable an online listener or provide inventory, commands, or world data.
+         */
+        public static Configuration fromPinnedVanilla(PinnedVanillaRegistrySnapshot snapshot,String brand) throws IOException {
+            return new Configuration(Objects.requireNonNull(snapshot),brand);
+        }
+
+        private Configuration(PinnedVanillaRegistrySnapshot snapshot,String brand) throws IOException {
+            offeredPacks=snapshot.knownPacks();
+            opening=List.of(ConfigurationPackets.writeBrand(CLIENTBOUND,brand),
+                    ConfigurationPackets.writeEnabledFeatures(List.of("minecraft:vanilla")),snapshot.offerPacket());
+            knownRegistryPackets=snapshot.compactPackets();
+            fullRegistryPackets=snapshot.fullPackets();
+            tags=snapshot.tagPacket();
+            conduct=List.of();
+            resourcePackRequired=false;
+            resourcePack=null;
+        }
+
         private RegistryReconfiguration reload(Result original,java.util.function.BooleanSupplier alive) {
             return new RegistryReconfiguration(original,offeredPacks,opening.getLast(),knownRegistryPackets,
                     fullRegistryPackets,tags,resourcePackRequired,alive);

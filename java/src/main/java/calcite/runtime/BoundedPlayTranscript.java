@@ -10,6 +10,7 @@ import calcite.wire.ProtocolException;
 import calcite.world.ChunkPos;
 import java.io.IOException;
 import java.io.InterruptedIOException;
+import java.lang.ref.WeakReference;
 import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.*;
@@ -64,6 +65,7 @@ public final class BoundedPlayTranscript {
         private final AuthoritativeMovement.Snapshot initial;
         private final OwnerObservation observed;
         private final PlayInventoryIngress inventory;
+        private final PlayHeldIngress held;
 
         /** Actual admitted snapshot and matching motion controller, not packet defaults. */
         public Session(PlayMotionBinding motion,PlayerChunkView view,SavedChunkViewSource saved,
@@ -74,6 +76,12 @@ public final class BoundedPlayTranscript {
         public Session(PlayMotionBinding motion,PlayerChunkView view,SavedChunkViewSource saved,
                        int radius,int readBudget,AuthoritativeMovement.Snapshot initial,OwnerObservation observed,
                        PlayInventoryIngress inventory){
+            this(motion,view,saved,radius,readBudget,initial,observed,inventory,null);
+        }
+        /** Optional independent owner-bound inventory and held input, absent in old transcripts. */
+        public Session(PlayMotionBinding motion,PlayerChunkView view,SavedChunkViewSource saved,
+                       int radius,int readBudget,AuthoritativeMovement.Snapshot initial,OwnerObservation observed,
+                       PlayInventoryIngress inventory,PlayHeldIngress held){
             this.motion=Objects.requireNonNull(motion);this.view=Objects.requireNonNull(view);
             this.saved=Objects.requireNonNull(saved);this.initial=Objects.requireNonNull(initial);
             this.observed=Objects.requireNonNull(observed);
@@ -81,7 +89,8 @@ public final class BoundedPlayTranscript {
                 throw new IllegalArgumentException("invalid Play transcript view limits");
             this.radius=radius;this.readBudget=readBudget;
             if(inventory!=null)inventory.attach();
-            this.inventory=inventory;
+            if(held!=null)held.attach();
+            this.inventory=inventory;this.held=held;
         }
         @Override public void close(){saved.close();}
     }
@@ -93,6 +102,19 @@ public final class BoundedPlayTranscript {
     private final AtomicReference<Exchange> lease=new AtomicReference<>();
     private volatile boolean stopped;
 
+    /** An opaque sink for transient swings for one live connection, not for a profile or future lease. */
+    public static final class SwingViewer {
+        private final WeakReference<Exchange> lease;
+        private final Thread owner;
+        private SwingViewer(Exchange exchange,Thread owner){this.lease=new WeakReference<>(exchange);this.owner=owner;}
+        void offer(byte[] body){
+            if(Thread.currentThread()!=owner)return;
+            var exchange=lease.get();
+            if(exchange==null||!exchange.canTrack())return;
+            // A saturated remote viewer does not disconnect or block the sender. Only this animation can be dropped.
+            try{exchange.emit(List.of(body));}catch(IOException saturated){/* transient output only */}
+        }
+    }
     private static final class Exchange {
         final Result authenticated;
         final PacketChannel channel;
@@ -105,7 +127,9 @@ public final class BoundedPlayTranscript {
         Session session;    // owner only
         AuthoritativeMovement.Snapshot latest;
         ConnectionKeepAlive liveness;
+        SwingViewer viewer;
         boolean closing;
+        boolean canTrack(){return !eof&&!closing&&!finished&&reported.get()==null;}
         Exchange(Result auth,PacketChannel channel,int in,int out){
             authenticated=auth;this.channel=channel;inbound=new ArrayBlockingQueue<>(in);outbound=new ArrayBlockingQueue<>(out);
         }
@@ -132,6 +156,13 @@ public final class BoundedPlayTranscript {
         this.inboundCount=inboundCount;this.outboundGroups=outboundGroups;drainNanos=drainTimeout.toNanos();
     }
     public boolean connected(){return lease.get()!=null;}
+
+    /** Only the current owner may resolve an expressly chosen tracking recipient. */
+    public Optional<SwingViewer> swingViewer(){
+        if(Thread.currentThread()!=owner.get())throw new IllegalStateException("Play swing viewer is owner only");
+        var e=lease.get();
+        return e!=null&&e.canTrack()?Optional.ofNullable(e.viewer):Optional.empty();
+    }
 
     /** Network-reader thread entry point, with an independent bounded writer. */
     public void run(Result authenticated,PacketChannel channel)throws IOException {
@@ -192,6 +223,7 @@ public final class BoundedPlayTranscript {
                 if(e.eof&&e.inbound.isEmpty()){finish(e,CloseReason.PEER_EOF);return;}
                 e.session=Objects.requireNonNull(host.open(e.authenticated));
                 e.latest=e.session.initial;
+                e.viewer=new SwingViewer(e,Thread.currentThread());
                 e.liveness=new ConnectionKeepAlive(now);
                 // The pre-chunk tail already emitted the initial center field.
                 e.session.view.track(new PlayerChunkView.View(chunk(e.session.initial),e.session.radius),e.session.initial.profile().body().alive());
@@ -207,8 +239,10 @@ public final class BoundedPlayTranscript {
                     if(!e.liveness.answer(ConnectionKeepAlive.challenge(PLAY,d,packet),now))throw new ProtocolException(ConnectionKeepAlive.TIMEOUT_TRANSLATION);
                 }else if(PlayMotionBinding.supports(id))apply(e,s.motion.receive(packet),outputs);
                 else if(s.inventory!=null&&PlayInventoryIngress.supports(id))s.inventory.receive(id,packet,outputs::add);
+                else if(s.held!=null&&PlayHeldIngress.supports(id))s.held.receive(packet,outputs::add,e.viewer);
                 else throw new ProtocolException("unsupported Play transcript packet "+id);
             }
+            if(s.held!=null)s.held.tick();
             var end=s.motion.endOwnerTick(true);apply(e,end,outputs);
             if(s.inventory!=null)s.inventory.broadcast(outputs::add);
             if(e.eof&&e.inbound.isEmpty()){e.emit(outputs.bodies);finish(e,CloseReason.PEER_EOF);return;}

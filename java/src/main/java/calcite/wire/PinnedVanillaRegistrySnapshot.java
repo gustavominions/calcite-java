@@ -1,0 +1,125 @@
+package calcite.wire;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.HexFormat;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.OptionalInt;
+
+/**
+ * Local, operator-generated registry packet data from the exact original and vanilla 26.4.1 jar.
+ * Retains validated original NBT bytes, because reencoding an ordinary Java map could change them.
+ * No Mojang content is bundled and no file is opened unless the caller explicitly asks to load it.
+ */
+public final class PinnedVanillaRegistrySnapshot {
+    private static final int MAGIC=0x43524731; // CRG1
+    static final int MAX_BYTES=8*1024*1024;
+    private static final String SHA256="23269e4e495411686293e79d9365b9b39c0846f425fd1a3cd8384aaf42232dd1";
+    private static final List<ConfigurationPackets.KnownPack> CORE=List.of(
+            new ConfigurationPackets.KnownPack("minecraft","core","26.4.1"));
+    /** ID order is part of the pinned protocol, not a set that can be sorted by a caller. */
+    public static final List<String> REGISTRY_ORDER=List.of(
+            "worldgen/biome","chat_type","trim_pattern","trim_material","wolf_variant","wolf_sound_variant",
+            "pig_variant","pig_sound_variant","frog_variant","cat_variant","cat_sound_variant","cow_variant",
+            "cow_sound_variant","chicken_variant","chicken_sound_variant","zombie_nautilus_variant","painting_variant",
+            "sulfur_cube_archetype","dimension_type","damage_type","banner_pattern","enchantment","jukebox_song",
+            "instrument","test_environment","test_instance","dialog","world_clock","timeline","decorated_pot_pattern",
+            "block_transformer","worldgen/block_state_provider","block_sound_set","dispense_behavior"
+    ).stream().map(n->"minecraft:"+n).toList();
+
+    private final byte[] offer,tags;
+    private final List<byte[]> compact,complete;
+    private final Map<String,Map<String,Integer>> index;
+
+    private PinnedVanillaRegistrySnapshot(byte[] offer,byte[] tags,List<byte[]> compact,List<byte[]> complete,
+                                         Map<String,Map<String,Integer>> index) {
+        this.offer=offer; this.tags=tags; this.compact=List.copyOf(compact); this.complete=List.copyOf(complete);
+        this.index=Map.copyOf(index);
+    }
+
+    public static PinnedVanillaRegistrySnapshot load(Path local) throws IOException {
+        try(var stream=Files.newInputStream(local)) { return load(stream); }
+    }
+    /** Read and authenticate the entire local snapshot with a fixed digest before trusting its packet bodies. */
+    public static PinnedVanillaRegistrySnapshot load(InputStream source) throws IOException {
+        byte[] bytes=source.readNBytes(MAX_BYTES+1);
+        if(bytes.length>MAX_BYTES) throw new ProtocolException("registry snapshot exceeds 8 MiB");
+        if(!sha256(bytes).equals(SHA256)) throw new ProtocolException("registry snapshot SHA-256 differs from pinned vanilla 26.4.1 data");
+        return decode(bytes);
+    }
+
+    public OptionalInt networkId(String registry,String entry) {
+        var ids=index.get(registry); if(ids==null) return OptionalInt.empty();
+        var value=ids.get(entry); return value==null?OptionalInt.empty():OptionalInt.of(value);
+    }
+    public int entryCount(String registry) {
+        var ids=index.get(registry); if(ids==null) throw new IllegalArgumentException("unknown synchronized registry");
+        return ids.size();
+    }
+    List<ConfigurationPackets.KnownPack> knownPacks() { return CORE; }
+    byte[] offerPacket() { return offer.clone(); }
+    byte[] tagPacket() { return tags.clone(); }
+    List<byte[]> compactPackets() { return compact.stream().map(byte[]::clone).toList(); }
+    List<byte[]> fullPackets() { return complete.stream().map(byte[]::clone).toList(); }
+
+    // Also tested directly with deliberately invalid and synthetic bytes; load() authenticates the
+    // export first and foreign/custom pack data is not admitted through the pinned public factory.
+    static PinnedVanillaRegistrySnapshot decode(byte[] data) throws IOException {
+        if(data.length>MAX_BYTES) throw new ProtocolException("registry snapshot exceeds 8 MiB");
+        var r=new PacketReader(data);
+        if(r.i32()!=MAGIC || r.i32()!=MinecraftProtocol.PROTOCOL_VERSION)
+            throw new ProtocolException("not a registry snapshot for protocol 779");
+        byte[] offer=r.byteArray(TcpFrameCodec.MAX_INFLATED_BYTES);
+        if(!ConfigurationPackets.readKnownPacks(PacketRegistry.Direction.CLIENTBOUND,offer).equals(CORE))
+            throw new ProtocolException("wrong vanilla known pack offer");
+        int n=r.i32();
+        if(n!=REGISTRY_ORDER.size()) throw new ProtocolException("wrong synchronized registry count");
+        var compact=new ArrayList<byte[]>(n);
+        var complete=new ArrayList<byte[]>(n);
+        var indexes=new LinkedHashMap<String,Map<String,Integer>>();
+        for(int i=0;i<n;i++) {
+            byte[] small=r.byteArray(TcpFrameCodec.MAX_INFLATED_BYTES), large=r.byteArray(TcpFrameCodec.MAX_INFLATED_BYTES);
+            var a=ConfigurationPackets.readRegistry(small);
+            var b=ConfigurationPackets.readRegistry(large);
+            String name=REGISTRY_ORDER.get(i);
+            if(!a.id().equals(name) || !b.id().equals(name) || a.entries().size()!=b.entries().size())
+                throw new ProtocolException("registry pairing or ordering mismatch at slot "+i);
+            var seen=new LinkedHashMap<String,Integer>(b.entries().size());
+            for(int entry=0;entry<b.entries().size();entry++) {
+                var shortEntry=a.entries().get(entry); var fullEntry=b.entries().get(entry);
+                if(!shortEntry.id().equals(fullEntry.id()) || shortEntry.data()!=null ||
+                        fullEntry.data()==null || fullEntry.data()==NbtCodec.End.INSTANCE)
+                    throw new ProtocolException("registry mode or entry order mismatch at "+name+" #"+entry);
+                if(seen.put(fullEntry.id(),entry)!=null) throw new ProtocolException("duplicate registry entry at "+name);
+            }
+            indexes.put(name,Map.copyOf(seen));
+            compact.add(small); complete.add(large);
+        }
+        byte[] tags=r.byteArray(TcpFrameCodec.MAX_INFLATED_BYTES);
+        r.finish();
+        var groups=new HashSet<String>();
+        for(var group:ConfigurationPackets.readTags(tags)) {
+            if(!groups.add(group.registry())) throw new ProtocolException("duplicate tag registry");
+            var ids=indexes.get(group.registry());
+            var names=new HashSet<String>();
+            for(var tag:group.tags()) {
+                if(!names.add(tag.name())) throw new ProtocolException("duplicate tag identifier");
+                if(ids!=null) for(int member:tag.ids()) if(member<0 || member>=ids.size())
+                    throw new ProtocolException("tag refers to an out-of-range synchronized registry ID");
+            }
+        }
+        return new PinnedVanillaRegistrySnapshot(offer,tags,compact,complete,indexes);
+    }
+    static String sha256(byte[] bytes) {
+        try { return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)); }
+        catch(NoSuchAlgorithmException impossible) { throw new IllegalStateException(impossible); }
+    }
+}

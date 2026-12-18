@@ -48,6 +48,8 @@ public final class PlayerReconnectTest {
         final ConcurrentLinkedQueue<Peer> peers=new ConcurrentLinkedQueue<>();
         final Map<UUID,CompletableFuture<Void>> pendingSaves=new ConcurrentHashMap<>();
         final AtomicBoolean holdFirstSave=new AtomicBoolean(true);
+        final AtomicReference<BoundedPlayTranscript.SwingViewer> originalOtherViewer=new AtomicReference<>();
+        volatile boolean useStaleTracker;
         final CountDownLatch firstSaveEntered=new CountDownLatch(1), firstSaveRelease=new CountDownLatch(1), reconnectWaiting=new CountDownLatch(1);
         Fixture(Path root, ExecutorService disk)throws Exception{
             this.disk=disk;
@@ -187,6 +189,69 @@ public final class PlayerReconnectTest {
         }
     }
 
+    private static final class FixtureHeld implements PlayerHeldInput.World<PlayLevelInfoPackets.Stack> {
+        final Peer peer;
+        final PlayerHeldInput<PlayLevelInfoPackets.Stack> input=new PlayerHeldInput<>(this);
+        final AtomicInteger chosen=new AtomicInteger(), raw=new AtomicInteger(-1), activity=new AtomicInteger();
+        final AtomicInteger warns=new AtomicInteger(), epoch=new AtomicInteger(), stopUse=new AtomicInteger();
+        final AtomicInteger swings=new AtomicInteger(), resetAttack=new AtomicInteger();
+        final AtomicBoolean crouching=new AtomicBoolean();
+        final AtomicReference<PlayLevelInfoPackets.Stack> marked=new AtomicReference<>();
+        PlayHeldIngress.Effects effects;
+        FixtureHeld(Peer peer){this.peer=peer;}
+        PlayHeldIngress route(){
+            onOwner();
+            return new PlayHeldIngress(peer.entity,out->{effects=out;return input;},entity->{
+                eq(entity,peer.entity);
+                if(peer.f.useStaleTracker)return List.of(Objects.requireNonNull(peer.f.originalOtherViewer.get()));
+                var tracked=new ArrayList<BoundedPlayTranscript.SwingViewer>();
+                for(var observer:peer.f.peers){
+                    if(!observer.play.connected())continue;
+                    observer.play.swingViewer().ifPresent(viewer->{
+                        if(observer.profile.equals(B))peer.f.originalOtherViewer.compareAndSet(null,viewer);
+                        // Exercise explicit self exclusion and duplicates even with a sloppy tracker.
+                        tracked.add(viewer);tracked.add(viewer);
+                    });
+                }
+                return tracked;
+            });
+        }
+        void onOwner(){peer.inventory.onOwner();}
+        public int selectedSlot(){onOwner();return chosen.get();}
+        public void selectSlot(int slot){onOwner();chosen.set(slot);}
+        public void advanceHandEpoch(){onOwner();epoch.incrementAndGet();}
+        public PlayerBlockUse.Hand usedItemHand(){return PlayerBlockUse.Hand.MAIN;}
+        public void stopUsing(){onOwner();stopUse.incrementAndGet();}
+        public boolean clientLoaded(){onOwner();return peer.movement.snapshot().loaded();}
+        public void rememberInput(int flags){onOwner();raw.set(flags);}
+        public boolean sneaking(){onOwner();return crouching.get();}
+        public void setSneaking(boolean value){onOwner();crouching.set(value);}
+        public void acted(){onOwner();activity.incrementAndGet();}
+        public void resetAttackStrength(){onOwner();resetAttack.incrementAndGet();}
+        public int entityId(){return peer.entity;}
+        public PlayLevelInfoPackets.Stack markedHeld(PlayerBlockUse.Hand hand){
+            onOwner();
+            return hand==PlayerBlockUse.Hand.MAIN?peer.inventory.slots.selected(chosen.get()):null;
+        }
+        public NbtCodec.Tag animationComponent(PlayerBlockUse.Hand hand,String key){
+            if(chosen.get()!=1||markedHeld(hand)==null||!key.equals(PlayerHeldInput.ATTACK_ANIMATION))return null;
+            // Optional registry hook is a fixture; verify that the *actual* selected stack enables its output.
+            return new NbtCodec.CompoundTag(Map.of("type",new NbtCodec.StringTag("stab"),"duration",new NbtCodec.IntTag(9)));
+        }
+        public boolean listensForSlotChange(){return true;}
+        public boolean cancelSlotChange(int old,int next){onOwner();eq(old,chosen.get());return next==8;}
+        public boolean listensForSwing(){return true;}
+        public void playerSwing(PlayerBlockUse.Hand hand,boolean sneak,PlayLevelInfoPackets.Stack stack){
+            onOwner();eq(hand,PlayerBlockUse.Hand.MAIN);eq(sneak,crouching.get());marked.set(stack);
+        }
+        public void warnInvalidSlot(int value){onOwner();eq(value,-1);warns.incrementAndGet();}
+        public void sendHeldSlot(int slot){onOwner();effects.correctSelected(slot);}
+        public void sendSwing(int entity,PlayerBlockUse.Hand hand,PlayerHeldInput.Animation animation,boolean selfAlso){
+            onOwner();require(!selfAlso,"punch already predicted by source");effects.swing(entity,hand,animation,selfAlso);
+            swings.incrementAndGet();
+        }
+    }
+
     private static final class Peer implements ConfigSpawnBridge.Host,BoundedPlayTranscript.Host {
         final Fixture f;
         final LoginPackets.Profile profile;
@@ -197,11 +262,17 @@ public final class PlayerReconnectTest {
         volatile PlayPreChunkJoin tail;
         final AtomicInteger closed=new AtomicInteger();
         AuthoritativeMovement movement;
-        final boolean hasInventory;
+        final boolean hasInventory,hasHeld;
         volatile FixtureInventory inventory;
+        volatile FixtureHeld held;
+        int entity;
         volatile BoundedPlayTranscript.CloseReason expectedClose=BoundedPlayTranscript.CloseReason.PEER_EOF;
         Peer(Fixture f,LoginPackets.Profile profile){this(f,profile,false);}
-        Peer(Fixture f,LoginPackets.Profile profile,boolean hasInventory){this.f=f;this.profile=profile;this.hasInventory=hasInventory;}
+        Peer(Fixture f,LoginPackets.Profile profile,boolean hasInventory){this(f,profile,hasInventory,false);}
+        Peer(Fixture f,LoginPackets.Profile profile,boolean hasInventory,boolean hasHeld){
+            this.f=f;this.profile=profile;this.hasInventory=hasInventory;this.hasHeld=hasHeld;
+            require(!hasHeld||hasInventory,"held fixture shares the admitted inventory");
+        }
         public PlayerPlacement begin(Result authenticated)throws IOException{
             eq(authenticated.profile(),profile);
             return PlayerPlacement.begin(profile.id(),new PlayerPlacement.Settings(PlayJoinPackets.GameMode.SURVIVAL,false,10),f,
@@ -210,6 +281,7 @@ public final class PlayerReconnectTest {
         public void recheckAdmission(Result finalOptions){eq(finalOptions.profile(),profile);}
         public int nextEntityId(){return f.numbers.getAndIncrement();}
         public PlayJoinBootstrap.Bootstrap bootstrap(Result auth,PlayerPlacement.Join joined)throws IOException{
+            entity=joined.entityId();
             var p=joined.position();var r=joined.rotation();
             var prefix=JoinWirePrefix.of(joined,List.of(new JoinWirePrefix.Dimension(DIM,0,-63,PlayJoinPackets.Difficulty.NORMAL,true,false)),
                     new JoinWirePrefix.Settings(false,2,2,2,false,false,false,true,false));
@@ -227,6 +299,7 @@ public final class PlayerReconnectTest {
             var self=new PlayPlayerListPacket.Entry(profile.id(),profile.name(),profile.properties(),Optional.empty(),
                     joined.mode(),true,0,Optional.empty(),0,true);
             if(hasInventory)inventory=profile.equals(A)?new FixtureInventory(0,5):new FixtureInventory(7,7);
+            if(hasHeld)held=new FixtureHeld(this);
             tail=new PlayPreChunkJoin(List.of(),self,new PlayLevelInfoPackets.Border(0,0,59999968,59999968,0,29999984,5,15),
                     new PlayLevelInfoPackets.Time(0,List.of()),new PlayLevelInfoPackets.Spawn(new PlayJoinPackets.GlobalPos(DIM,SPAWN),0,0),
                     List.of(),new PlayLevelInfoPackets.TickingState(20,false),0,new PlayWorldPackets.ChunkCenter(0,0),List.of(),
@@ -244,7 +317,7 @@ public final class PlayerReconnectTest {
             var chunks=new SavedChunkViewSource(f.feed,2);
             return new BoundedPlayTranscript.Session(new PlayMotionBinding(movement,()->AuthoritativeMovement.Rules.DEFAULT,()->true),
                     new PlayerChunkView(chunks,PlayerChunkView.Rate.vanilla(),PlayerChunkView.DEFAULT_BYTES_PER_TICK),
-                    chunks,2,2,movement.snapshot(),(a,reply)->latest.set(reply.snapshot()),inventory==null?null:inventory.route());
+                    chunks,2,2,movement.snapshot(),(a,reply)->latest.set(reply.snapshot()),inventory==null?null:inventory.route(),held==null?null:held.route());
         }
         public void closed(Result auth,BoundedPlayTranscript.CloseInfo end){
             eq(auth.profile(),profile);
@@ -290,16 +363,19 @@ public final class PlayerReconnectTest {
         final Future<Result> completion;
         int entity;
         Client(ServerSocket listener,ExecutorService pipe,Peer expected)throws Exception{
+            this(listener,pipe,expected,true);
+        }
+        Client(ServerSocket listener,ExecutorService pipe,Peer expected,boolean loaded)throws Exception{
             expected.f.peers.add(expected);
             completion=pipe.submit(()->{try(var server=listener.accept()){return expected.serve(server);}});
             socket.connect(listener.getLocalSocketAddress(),5000);socket.setSoTimeout(9000);
-            in=socket.getInputStream();out=socket.getOutputStream();join(expected.profile);
+            in=socket.getInputStream();out=socket.getOutputStream();join(expected.profile,loaded);
         }
         byte[] read()throws IOException{
             byte[] p=frames.read(in);if(p==null)throw new EOFException("missing expected packet");return p;
         }
         void send(byte[] body)throws IOException{frames.write(out,body);out.flush();}
-        void join(LoginPackets.Profile profile)throws Exception{
+        void join(LoginPackets.Profile profile,boolean loaded)throws Exception{
             send(LoginPackets.writeHello(new LoginPackets.Hello(profile.name(),CLAIMED)));
             var challenge=LoginPackets.readServerKey(read());var key=SessionCrypto.generateKey();
             var crypto=SessionCrypto.derive(779,challenge.salt(),true,false,key,profile.name(),challenge.publicKey(),challenge.serverId());
@@ -314,6 +390,7 @@ public final class PlayerReconnectTest {
             send(ConfigurationPackets.writeKnownPacks(SERVERBOUND,List.of(CORE)));ConfigurationPackets.readTags(read());
             require(Arrays.equals(read(),ConfigurationPackets.finish()),"configuration ready only after spawn gate");
             send(ConfigurationPackets.acceptedFinish());
+            if(!loaded)send(PlayHeldInputPackets.write(new PlayHeldInputPackets.Input(PlayerHeldInput.SHIFT)));
             for(int i=0;i<22;i++){
                 byte[] packet=read();String name=PacketRegistry.name(PLAY,CLIENTBOUND,new PacketReader(packet).varInt());
                 if(i==0)entity=PlayJoinPackets.readLogin(packet).entityId();
@@ -323,7 +400,7 @@ public final class PlayerReconnectTest {
             PlayWorldPackets.readBatchStart(read());eq(ChunkPacket.decode(read()).position(),CHUNK);
             eq(PlayWorldPackets.readBatchFinish(read()),1);send(PlayWorldPackets.writeBatchAcknowledged(30));
             send(PlayMovementPackets.write(new PlayMovementPackets.TeleportAccepted(pos.teleportId(),pos.x(),pos.y(),pos.z(),pos.yaw(),pos.pitch())));
-            send(PlayMovementPackets.write(new PlayMovementPackets.PlayerLoaded()));
+            if(loaded)send(PlayMovementPackets.write(new PlayMovementPackets.PlayerLoaded()));
         }
         void leave(LoginPackets.Profile profile)throws Exception{
             socket.shutdownOutput();eq(completion.get(8,TimeUnit.SECONDS).profile(),profile);
@@ -447,6 +524,68 @@ public final class PlayerReconnectTest {
         });
     }
 
+    private static void select(Client client,int slot)throws IOException{
+        client.send(PlayHeldInputPackets.write(new PlayHeldInputPackets.Carried((short)slot)));
+    }
+
+    private static void punch(Client client)throws IOException{
+        client.send(PlayHeldInputPackets.write(new PlayHeldInputPackets.Punch()));
+    }
+
+    private static void runHeld(Path folder)throws Exception{
+        withPeers(folder,(f,listener,pipe)->{
+            f.holdFirstSave.set(false);
+            var first=new Peer(f,A,true,true);var other=new Peer(f,B,true,true);
+            try(var a=new Client(listener,pipe,first,false)){
+                // Sent before reading the Play tail. The real loaded marker is not yet sent.
+                until(()->first.held.raw.get()==PlayerHeldInput.SHIFT);
+                require(!first.held.crouching.get(),"unloaded input must not set the shared crouch flag");
+                eq(first.held.activity.get(),0);
+                a.send(PlayMovementPackets.write(new PlayMovementPackets.PlayerLoaded()));
+                a.send(PlayHeldInputPackets.write(new PlayHeldInputPackets.Input(PlayerHeldInput.SHIFT|4)));
+                until(()->first.held.crouching.get());
+                eq(first.held.raw.get(),PlayerHeldInput.SHIFT|4);eq(first.held.activity.get(),1);
+                try(var b=new Client(listener,pipe,other)){
+                    eq(f.active,Set.of(A.id(),B.id()));
+                    // Use actual clicks to change the selected inventory stack that the swing callback later observes.
+                    a.send(FixtureInventory.click(1,36,0,0,5));
+                    a.send(FixtureInventory.click(1,37,0,5,0));
+                    select(a,1);select(a,-1);select(a,8);
+                    eq(PlayJoinPackets.readHeldSlot(a.read()),1);
+                    eq(first.held.chosen.get(),1);eq(first.held.epoch.get(),1);eq(first.held.stopUse.get(),1);
+                    eq(first.held.warns.get(),1);
+                    eq(other.held.chosen.get(),0);eq(other.held.epoch.get(),0);require(!other.held.crouching.get(),"A cannot crouch B");
+
+                    punch(a);
+                    eq(PlayHeldInputPackets.readSwing(b.read()),new PlayHeldInputPackets.SwingAnimation(a.entity,0,2,9));
+                    eq(first.held.marked.get(),FixtureInventory.stack(5));until(()->first.held.resetAttack.get()==1);
+                    select(b,8);
+                    // A duplicate swing must not precede B's own held-slot correction.
+                    eq(PlayJoinPackets.readHeldSlot(b.read()),0);
+                    punch(b);
+                    // A did not receive its own predicted swing; B independently swings the default animation.
+                    eq(PlayHeldInputPackets.readSwing(a.read()),new PlayHeldInputPackets.SwingAnimation(b.entity,0,1,6));
+                    eq(other.held.marked.get(),FixtureInventory.stack(7));until(()->other.held.resetAttack.get()==1);
+                    b.leave(B);
+                }
+                var newB=new Peer(f,B,true,true);
+                f.useStaleTracker=true;
+                try(var resumed=new Client(listener,pipe,newB)){
+                    var before=first.latest.get().tick();
+                    until(()->first.latest.get().tick()>before+9);
+                    punch(a);
+                    until(()->first.held.swings.get()==2);
+                    select(resumed,8);
+                    eq(PlayJoinPackets.readHeldSlot(resumed.read()),0); // old recipient handle must not follow UUID into new connection
+                    require(resumed.entity!=other.entity,"reconnect needs a new entity ID");
+                    resumed.leave(B);
+                }
+                a.leave(A);require(f.active.isEmpty(),"held input peers drained");
+                until(()->f.peers.stream().allMatch(p->p.spawn.pending()==0&&!p.play.connected()));
+            }
+        });
+    }
+
     private static void inventoryOutputScope()throws Exception{
         var fixture=new FixtureInventory(0,5);var route=fixture.route();
         try{route.broadcast(p->{});throw new AssertionError("unattached inventory route broadcast");}
@@ -466,9 +605,10 @@ public final class PlayerReconnectTest {
     public static void main(String[] args)throws Exception{
         inventoryOutputScope();
         var dir=Files.createTempDirectory("calcite-player-reconnect");
-        try{run(dir.resolve("reconnect"));runInventory(dir.resolve("inventory"));}
+        try{run(dir.resolve("reconnect"));runInventory(dir.resolve("inventory"));runHeld(dir.resolve("held"));}
         finally{try(var files=Files.walk(dir)){for(var file:files.sorted(Comparator.reverseOrder()).toList())Files.delete(file);}}
         System.out.println("Two-peer reconnect: independent verified fixture identities, real TCP/Anvil/GZIP, persisted authoritative pose and isolated cleanup passed");
         System.out.println("Two-peer container zero: initial snapshot, silent prediction, ordered slot/cursor repair, stale-state full refresh, close and malformed-peer isolation passed");
+        System.out.println("Two-peer held input: loaded gate, own selected stack, observer-only swings and no stale viewer transfer on reconnect passed");
     }
 }

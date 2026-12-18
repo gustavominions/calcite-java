@@ -217,9 +217,8 @@ public final class InventoryMenuTest {
         equal(List.of("plugin:36", "close-open", "close-open", "close-inventory"), w.events, "close ordering");
         w.events.clear();
         w.listens = false;
-        w.special = ActionOutcome.THREW;
         equal(Outcome.THREW, m.click(header(0, 10, -1, 0, Input.SWAP.ordinal()), EMPTY), "native-style click exception");
-        equal(List.of("moving", "mark", "special:SWAP", "finish:THREW", "suppressed-error"), w.events, "exception runs local effects then logs");
+        equal(List.of("moving", "mark", "finish:THREW", "suppressed-error"), w.events, "exception runs local effects then logs");
         equal(true, m.remoteSuppressed(), "exception leaves remote held");
         w.events.clear();
         w.inv.setMenuSlot(36, new Stack(STONE, 1));
@@ -274,7 +273,6 @@ public final class InventoryMenuTest {
         final List<Stack> thrown = new ArrayList<>();
         boolean ready = true, listens, cancelled, switchMenu, placement = true, fits = true;
         float health = 20;
-        ActionOutcome special = ActionOutcome.UNSUPPORTED;
         Stack cursor;
         Open open;
         @Override public boolean ready() { return ready; }
@@ -316,7 +314,7 @@ public final class InventoryMenuTest {
         @Override public void finishClick(Header h, ActionOutcome action) { events.add("finish:" + action); }
         @Override public void suppressClickError(Header h, Predictions p) { events.add("suppressed-error"); }
         @Override public void inventoryChanged(int n, Stack stack) { events.add("listener:" + n + ":" + stack); }
-        @Override public ActionOutcome specialClick(Header h) { events.add("special:" + h.input()); return special; }
+        @Override public ActionOutcome specialClick(Header h) { events.add("special:" + h.input()); return ActionOutcome.UNSUPPORTED; }
         @Override public void closeOpenContainer() { events.add("close-open"); open = null; }
         @Override public void closeInventory() { events.add("close-inventory"); }
     }

@@ -9,7 +9,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
 
-/** Player inventory menu (container zero): authoritative ordinary pickup plus remote prediction reconciliation. */
+/** Player inventory menu (container zero): authoritative ordinary pickup/quick-craft and remote prediction reconciliation. */
 public final class InventoryMenu<S> {
     public static final int OUTSIDE = -999;
     private static final int SIZE = PlayerInventory.MENU_SLOTS;
@@ -51,6 +51,13 @@ public final class InventoryMenu<S> {
         default void handMoving() {}
         default void markCarried() {}
         default boolean ordinaryPickup(int n) { return n >= 9; }
+        /** Exclude result, bundle-sensitive, or other slots whose swap requires an owner action. */
+        default boolean ordinarySwapSlot(int n) { return ordinaryPickup(n); }
+        /** The raw inventory key slot is written before the clicked slot's set-by-player callback. */
+        default void putSwapSource(int n, S stack) { setSlot(n, stack); }
+        default boolean infiniteMaterials() { return false; }
+        /** Reject nonordinary slots unless the owner supplies their live placement and mutation rules. */
+        default boolean mayQuickCraft(int n, S stack) { return ordinaryPickup(n); }
         default boolean fitsItemEntity(S stack) { return true; }
         default void throwFromCursor(S stack) {}
         default void taken(int n, S stack) {}
@@ -74,6 +81,7 @@ public final class InventoryMenu<S> {
     private final World<S> world;
     private final List<Remote<S>> remote = new ArrayList<>(Collections.nCopies(SIZE, null));
     private final List<S> last = new ArrayList<>(Collections.nCopies(SIZE, null));
+    private final QuickCraft<S> quickCraft = new QuickCraft<>();
     private Remote<S> remoteCursor;
     private int state;
     private boolean suppressed, synced;
@@ -87,6 +95,7 @@ public final class InventoryMenu<S> {
     public World<S> world() { return world; }
     public int state() { return state; }
     public boolean remoteSuppressed() { return suppressed; }
+    QuickCraft.State quickCraftSnapshot() { return quickCraft.snapshot(); }
 
     /** Call at the beginning of the serverbound click branch, before the registry payload is read. */
     public boolean beginClick() {
@@ -121,7 +130,7 @@ public final class InventoryMenu<S> {
             boolean cancelled = world.inventoryClickCancelled(h, contents());
             if (world.open() != null) return Outcome.IGNORED;
             if (cancelled) {
-                world.resetQuickCraft();
+                resetQuickCraft();
                 sendAll();
                 return Outcome.CANCELLED;
             }
@@ -222,9 +231,18 @@ public final class InventoryMenu<S> {
         if (n >= 5) world.inventoryChanged(n, current);
     }
 
+    private void resetQuickCraft() {
+        quickCraft.reset();
+        world.resetQuickCraft();
+    }
+
     private ActionOutcome doClick(Header h) {
-        if (h.input() != Input.QUICK_CRAFT && world.quickCraftInProgress()) {
-            world.resetQuickCraft();
+        if (h.input() == Input.QUICK_CRAFT) {
+            return quickCraft.click(world, h.slot(), h.button(), (slot, button) ->
+                    doClick(new Header(h.container(), h.state(), (short) slot, (byte) button, Input.PICKUP.ordinal())));
+        }
+        if (quickCraft.active() || world.quickCraftInProgress()) {
+            resetQuickCraft();
             return ActionOutcome.DONE;
         }
         boolean placement = h.input() == Input.PICKUP || h.input() == Input.QUICK_MOVE;
@@ -238,6 +256,10 @@ public final class InventoryMenu<S> {
                 }
             }
             return ActionOutcome.DONE;
+        }
+        if (h.input() == Input.SWAP) {
+            ActionOutcome swap = HotbarSwap.execute(world, h.slot(), h.button());
+            return swap == ActionOutcome.UNSUPPORTED ? world.specialClick(h) : swap;
         }
         if (h.input() != Input.PICKUP) return world.specialClick(h);
         if (h.button() != 0 && h.button() != 1) return ActionOutcome.DONE;

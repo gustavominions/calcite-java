@@ -1,0 +1,22 @@
+# Official 26.4.1 InventoryMenu.clicked: normal player-inventory SWAP
+# case<TAB>initial slot:item signs<TAB>carried<TAB>target<TAB>button<TAB>result:carried:observed slots:offhand changes
+to-hotbar	20:-4	0	20	0	ok:0:0:0:0:-4:0:0:0:0:0:0:0:0:0:
+from-hotbar	36:7	0	20	0	ok:0:7:0:0:0:0:0:0:0:0:0:0:0:0:
+both-full-carry	20:-4,36:7	3	20	0	ok:3:7:0:0:-4:0:0:0:0:0:0:0:0:0:
+both-empty		0	20	0	ok:0:0:0:0:0:0:0:0:0:0:0:0:0:0:
+hotbar-to-hotbar	36:7,41:-8	0	41	0	ok:0:0:0:0:-8:0:0:0:0:7:0:0:0:0:
+last-hotbar	44:12,22:-3	0	22	8	ok:0:0:0:12:0:0:0:0:0:0:0:0:-3:0:
+same-slot-full	39:15	2	39	3	ok:2:0:0:0:0:0:0:15:0:0:0:0:0:0:
+same-slot-empty		0	39	3	ok:0:0:0:0:0:0:0:0:0:0:0:0:0:0:
+take-to-offhand	20:-4	0	20	40	ok:0:0:0:0:0:0:0:0:0:0:0:0:0:-4:
+from-offhand	45:10	0	20	40	ok:0:10:0:0:0:0:0:0:0:0:0:0:0:0:
+swap-offhand-onto-occupied	45:10,20:-2	4	20	40	ok:4:10:0:0:0:0:0:0:0:0:0:0:0:-2:
+target-offhand	45:-2,36:10	4	45	0	ok:4:0:0:0:-2:0:0:0:0:0:0:0:0:10:-2>10
+target-offhand-to-empty-source	45:9	0	45	0	ok:0:0:0:0:9:0:0:0:0:0:0:0:0:0:9>0
+target-offhand-from-full-source	36:8	0	45	0	ok:0:0:0:0:0:0:0:0:0:0:0:0:0:8:0>8
+partial-to-empty	36:71	0	20	0	ok:0:64:0:0:7:0:0:0:0:0:0:0:0:0:
+bad-button-negative	20:2,36:5	1	20	-1	ok:1:2:0:0:5:0:0:0:0:0:0:0:0:0:
+bad-button-nine	20:2,36:5	1	20	9	ok:1:2:0:0:5:0:0:0:0:0:0:0:0:0:
+bad-button-forty-one	20:2,45:5	1	20	41	ok:1:2:0:0:0:0:0:0:0:0:0:0:0:5:
+negative-target	36:5	0	-1	0	x:0:0:0:0:5:0:0:0:0:0:0:0:0:0:
+outside-target	45:5	0	-999	40	x:0:0:0:0:0:0:0:0:0:0:0:0:0:5:

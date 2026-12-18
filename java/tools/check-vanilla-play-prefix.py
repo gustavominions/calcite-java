@@ -76,6 +76,29 @@ public final class EmitPlayPrefix {
 }
 """
 
+REGISTRY_EMITTER = """package calcite.wire;
+import java.io.*;
+import java.nio.file.*;
+public final class EmitPlayPrefix {
+    public static void main(String[] args) throws Exception {
+        var snapshot = PinnedVanillaRegistrySnapshot.load(Path.of(args[1]));
+        try (var d = new DataOutputStream(Files.newOutputStream(Path.of(args[0])))) {
+            write(d,snapshot.offerPacket());
+            var compact=snapshot.compactPackets();
+            var full=snapshot.fullPackets();
+            for(int i=0;i<compact.size();i++) {
+                write(d,compact.get(i));
+                write(d,full.get(i));
+            }
+            write(d,snapshot.tagPacket());
+        }
+    }
+    private static void write(DataOutputStream d,byte[] body) throws IOException {
+        d.writeByte(3); d.writeInt(body.length); d.write(body);
+    }
+}
+"""
+
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
@@ -86,6 +109,7 @@ def main():
     choice.add_argument("--bootstrap", action="store_true", help="check 21 additional clientbound and serverbound fixtures")
     choice.add_argument("--tail", action="store_true", help="check 13 Java-emitted level and tab-list fixtures")
     choice.add_argument("--chat", action="store_true", help="check the seven synthetic signed-chat fixtures")
+    choice.add_argument("--registries", type=Path, help="locally generated pinned registry-wire-779.bin")
     p.add_argument("--ecj", type=Path, help="local Eclipse Java compiler when --jdk25 points to a JRE")
     p.add_argument("--build", type=Path, default=Path(__file__).resolve().parents[1] / "target/jdk-build",
                    help="directory with classes and test-classes after ./build.sh test")
@@ -114,11 +138,14 @@ def main():
                 if entry.startswith(("META-INF/libraries/", "META-INF/versions/")) and entry.endswith(".jar"):
                     with (jars / Path(entry).name).open("xb") as jar:
                         jar.write(bundle.read(entry))
-        emit = tmp / "EmitPlayPrefix.java"; emit.write_text(BOOTSTRAP_EMITTER if a.bootstrap else TAIL_EMITTER if a.tail else CHAT_EMITTER if a.chat else EMITTER, encoding="utf-8")
+        emit = tmp / "EmitPlayPrefix.java"
+        mode = (BOOTSTRAP_EMITTER if a.bootstrap else TAIL_EMITTER if a.tail else CHAT_EMITTER if a.chat
+                else REGISTRY_EMITTER if a.registries else EMITTER)
+        emit.write_text(mode, encoding="utf-8")
         local = os.pathsep.join(map(str, [out, build/"classes", build/"test-classes"]))
         check(*compile_java, "-proc:none", "-cp", local, "-d", out, emit, cwd=tmp)
         data = tmp / "java-prefix.bin"
-        check(jdk/"java", "-cp", local, "calcite.wire.EmitPlayPrefix", data, cwd=tmp)
+        check(jdk/"java", "-cp", local, "calcite.wire.EmitPlayPrefix", data, *([a.registries.resolve()] if a.registries else []), cwd=tmp)
         vanilla = os.pathsep.join(map(str, [out, *sorted(jars.glob("*.jar"))]))
         ref = source / prefix
         dual = a.bootstrap or a.chat
@@ -126,8 +153,11 @@ def main():
         adapter_files = [ref/"calcite/rig/vanilla"/(name+".java") for name in
                          ["RegistriesProbe", "Probe", "Result", "Args", "CaseError"]]
         probe_src = Path(__file__).resolve().parent/"reference/BootstrapCodecCheck.java" if dual else ref/"calcite/rig/vanilla/PacketCheck.java"
-        check(*compile_java, "-proc:none", "-cp", vanilla, "-d", out, *adapter_files, probe_src, cwd=tmp)
-        check(jdk/"java", "-Xmx768m", "-cp", vanilla, "calcite.rig.vanilla."+probe, data, * (["chat"] if a.chat else []), cwd=tmp)
+        extra = [Path(__file__).resolve().parent/"reference/RegistrySnapshotCheck.java"] if a.registries else []
+        check(*compile_java, "-proc:none", "-cp", vanilla, "-d", out, *adapter_files, probe_src, *extra, cwd=tmp)
+        check(jdk/"java", "-Xmx768m", "-cp", vanilla, "calcite.rig.vanilla."+probe, data, *(["chat"] if a.chat else []), cwd=tmp)
+        if a.registries:
+            check(jdk/"java", "-Xmx768m", "-cp", vanilla, "calcite.rig.vanilla.RegistrySnapshotCheck", data, cwd=tmp)
 
 
 if __name__ == "__main__":

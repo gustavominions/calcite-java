@@ -1,0 +1,35 @@
+/// Offline vanilla registry snapshot exporter. This program never fetches data.
+module export_registry_wire
+
+import pack.vanilla.{vanilla_jar, vanilla_language, vanilla_only}
+import registry.load.{load_registries}
+import resources.identifier.{Identifier}
+import server.configuration.{Configuration}
+import server.log.{Entry}
+import protocol.wire.{Writer}
+import std.fs.{write}
+
+pub fn main() {
+    var logs=List<Entry>()
+    // vanilla_jar checks the pinned outer SHA-1 and nested SHA-256.
+    let zip=vanilla_jar("server-26.4.1.jar")!
+    let language=vanilla_language(zip,mut logs)!
+    let resource=vanilla_only(zip)
+    let registries=load_registries(resource,some(language),mut logs) else panic("cannot load pinned vanilla registries")
+    let cfg=Configuration.new("calcite",[],[Identifier.parse("vanilla")!],registries,resource.pack_info())
+    if cfg.synced.len()!=cfg.full.len() or cfg.full.is_empty() { panic("registry mode counts differ") }
+    let n=cfg.full.len()-1
+    if cfg.synced[n]!=cfg.full[n] { panic("update_tags differs by known pack mode") }
+    var out=Writer.new()
+    out.i32(0x43524731) // CRG1
+    out.i32(779)
+    out.byte_array(cfg.offer)
+    out.i32(i32.wrap(n))
+    for i in 0..n {
+        out.byte_array(cfg.synced[i])
+        out.byte_array(cfg.full[i])
+    }
+    out.byte_array(cfg.full[n])
+    write("registry-wire-779.bin",out.into_bytes())!
+    println("Exported {n} ordered registry pairs plus known packs and tags; keep the binary local.")
+}

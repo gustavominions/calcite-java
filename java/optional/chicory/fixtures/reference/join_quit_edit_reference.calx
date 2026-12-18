@@ -1,0 +1,115 @@
+module join_quit_edit_reference
+import nbt.tag.{Tag}
+import plugin.abi_v1.{CtxToken, HostV1, Memory, SCOPE_REGION, dispatch}
+import plugin.host.{Bindings, EventCall, HostBox, collect_effects, frame_event}
+import std.bytes.{hex}
+
+const PLAYER: u64 = 0x0100000300000007
+const OLD: str = "0a0800076d65737361676500036f6c64040006706c61796572010000030000000700"
+const NEW: str = "0a0800076d65737361676500036e6577040006706c61796572010000030000000700"
+const OMIT: str = "0a040006706c61796572010000030000000700"
+
+struct Buffer { bytes: List<u8> }
+impl Memory for Buffer {
+    fn fits(self, ptr: u64, len: u64) -> bool {
+        let size = u64(self.bytes.len())
+        return len == 0 or (ptr <= size and len <= size - ptr)
+    }
+    fn read(self, ptr: u64, len: u64) -> List<u8>? {
+        if len == 0 { return some([]) }
+        if not self.fits(ptr, len) { return none }
+        return some(self.bytes[usize.wrap(ptr)..usize.wrap(ptr + len)])
+    }
+    fn write(mut self, ptr: u64, data: List<u8>) -> bool {
+        if not self.fits(ptr, u64(data.len())) { return false }
+        for i in 0..data.len() { self.bytes[usize.wrap(ptr) + i] = data[i] }
+        return true
+    }
+}
+
+fn same(actual: i32, expected: i32) {
+    if actual != expected { panic("expected {expected}, got {actual}") }
+}
+
+fn start(host: mut HostBox, binding: own Bindings, observe: bool, event: u32 = 3) -> CtxToken {
+    var fields = JavaHashMap<String, Tag>()
+    fields.insert(String("player"), Tag.Long(i64.wrap(PLAYER)))
+    fields.insert(String("message"), Tag.Str(String("old")))
+    let bytes = frame_event(fields)!
+    if hex(bytes) != OLD { panic("original frame bytes") }
+    let ctx = host.begin(SCOPE_REGION, false, bytes)
+    var b = binding
+    b.event = some(EventCall { event: event, cancelled: false, writable: false, mutable: not observe })
+    _ = host.attach(b)
+    return ctx
+}
+fn write(tag: Tag) -> List<u8> {
+    var data = List<u8>()
+    tag.write_any(mut data)!
+    return data
+}
+fn set(h: mut dyn HostV1, mem: mut dyn Memory, ctx: CtxToken, name: String, data: List<u8>) -> i32 {
+    let size = u64(name.len())
+    if not mem.write(0, name.to_bytes()) or not mem.write(16, data) { panic("fixture value") }
+    return dispatch(mut h, mut mem, 77, ctx, [0, size, 16, u64(data.len())])
+}
+pub fn main() {
+    var host = HostBox.new(String("edit-fixture"), 0, 1)
+    var checked = Bindings.empty(none)
+    checked.prepare_text()
+    var payload = JavaHashMap<String, Tag>()
+    payload.insert(String("text"), Tag.Str(String("new")))
+    let message = write(Tag.Compound(payload))
+    var mem: dyn Memory = Buffer { bytes: [0u8; 70000] }
+    let ctx = start(mut host, checked.copy(), false)
+    var h = host.wasm_host()
+    _ = mem.write(4, [255u8])
+    same(dispatch(mut h, mut mem, 77, ctx, [4, 1, u64.MAX, 1]), -13)
+    same(dispatch(mut h, mut mem, 77, ctx, [u64.MAX, 1, 0, 0]), -1)
+    _ = mem.write(0, "unknown".to_bytes())
+    same(dispatch(mut h, mut mem, 77, ctx, [0, 7, u64.MAX, 1]), -1)
+    same(set(mut h, mut mem, ctx, String("unknown"), [99u8]), -9)
+    same(set(mut h, mut mem, ctx, String("player"), []), -10)
+    same(set(mut h, mut mem, ctx, String("message"), [8u8]), -14)
+    same(set(mut h, mut mem, ctx, String("message"), [8u8,0,1,97,0]), -14)
+    same(set(mut h, mut mem, ctx, String("message"), write(Tag.Int(7))), -1)
+    same(dispatch(mut h, mut mem, 6, ctx, [u64.MAX, 0]), 34)
+    same(set(mut h, mut mem, ctx, String("message"), message), 0)
+    same(dispatch(mut h, mut mem, 135, ctx, [100, 60]), 34)
+    if hex(mem.read(100,34)!) != OLD { panic("lost retained old frame") }
+    same(dispatch(mut h, mut mem, 6, ctx, [100, 60]), 34)
+    if hex(mem.read(100,34)!) != NEW { panic("normalized frame differs") }
+    let keep = collect_effects(host.state_addr(), true)
+    if hex(keep.event_input) != NEW or keep.touched != [String("message")] { panic("committed field effects differ") }
+    host.end()
+    let no_codec = start(mut host, Bindings.empty(none), false, 4)
+    same(set(mut h, mut mem, no_codec, String("message"), message), -6)
+    same(set(mut h, mut mem, no_codec, String("message"), []), 0)
+    same(dispatch(mut h, mut mem, 6, no_codec, [100, 60]), 19)
+    if hex(mem.read(100,19)!) != OMIT { panic("suppressed optional field") }
+    let suppressed = collect_effects(host.state_addr(), true)
+    if hex(suppressed.event_input) != OMIT or suppressed.touched != [String("message")] { panic("suppression effects differ") }
+    host.end()
+    let failed = start(mut host, checked.copy(), false)
+    same(set(mut h, mut mem, failed, String("message"), message), 0)
+    same(dispatch(mut h, mut mem, 6, failed, [100, 60]), 34)
+    if hex(mem.read(100,34)!) != NEW { panic("call cannot see live edit") }
+    let refused = collect_effects(host.state_addr(), false)
+    if not refused.event_input.is_empty() or not refused.touched.is_empty() { panic("failed edit was committed") }
+    host.end()
+    let observe = start(mut host, checked.copy(), true)
+    same(set(mut h, mut mem, observe, String("message"), [99u8]), -10)
+    same(set(mut h, mut mem, observe, String("message"), []), -10)
+    same(set(mut h, mut mem, observe, String("unknown"), [99u8]), -9)
+    same(dispatch(mut h, mut mem, 6, observe, [100, 60]), 34)
+    if hex(mem.read(100,34)!) != OLD { panic("observer altered event") }
+    host.end()
+    let budget = start(mut host, checked, false)
+    let large = write(Tag.Str(String("x").repeat(60000)))
+    for _ in 0..139 { same(set(mut h, mut mem, budget, String("message"), large), 0) }
+    same(set(mut h, mut mem, budget, String("message"), large), -15)
+    let spent = collect_effects(host.state_addr(), true)
+    if spent.reserved != 139usize * (60031 + 263) { panic("unexpected byte accounting: {spent.reserved}") }
+    host.end()
+    println("original optional message: normalized wire, suppression, rollback, observer denial and 8 MiB quota")
+}

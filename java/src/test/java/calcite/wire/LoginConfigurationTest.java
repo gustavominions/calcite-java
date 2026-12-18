@@ -395,6 +395,30 @@ public final class LoginConfigurationTest {
         }
     }
 
+    static void pinnedSnapshotLoopback(PinnedVanillaRegistrySnapshot snapshot) throws Exception {
+        var verified=new AtomicInteger();
+        var configuration=LoginConfigurationSession.Configuration.fromPinnedVanilla(snapshot,"calcite");
+        var flow=new LoginConfigurationSession((name,digest,peer)->{
+            verified.incrementAndGet(); return Optional.of(AUTHENTICATED);
+        },configuration,SERVER_SESSION_ID,80,true);
+        for(boolean known:new boolean[]{false,true}) {
+            try(var fixture=new Fixture(flow)) {
+                var client=fixture.client;
+                client.begin(false); client.awaitEncryption(); client.awaitConfiguration(80,snapshot.knownPacks());
+                client.send(ConfigurationPackets.writeKnownPacks(SERVERBOUND,known?snapshot.knownPacks():List.of()));
+                var expected=known?snapshot.compactPackets():snapshot.fullPackets();
+                for(byte[] p:expected) check(Arrays.equals(client.receive(),p),"native registry body retained in encrypted login");
+                check(Arrays.equals(client.receive(),snapshot.tagPacket()),"native tags retained in encrypted login");
+                check(Arrays.equals(client.receive(),ConfigurationPackets.finish()),"configuration completion after native registry bodies");
+                client.send(ConfigurationPackets.acceptedFinish());
+                var result=fixture.result.get(8,TimeUnit.SECONDS);
+                check(result.profile().equals(AUTHENTICATED)&&result.acceptedAllKnownPacks()==known,"both official pack branches");
+                check(client.receive()==null,"config-only official snapshot test does not enter Play");
+            }
+        }
+        check(verified.get()==2,"one authority verification per local connection");
+    }
+
     private static List<byte[]> configReference() throws Exception {
         return vectors("/wire/configuration-tasks-779.hex");
     }
@@ -657,7 +681,9 @@ public final class LoginConfigurationTest {
             in = new CipherInputStream(in, keys.cipher(true, false));
             out = new CipherOutputStream(out, keys.cipher(false, true));
         }
-        private void awaitConfiguration(int threshold) throws Exception {
+        private void awaitConfiguration(int threshold) throws Exception { awaitConfiguration(threshold,PACKS); }
+
+        private void awaitConfiguration(int threshold,List<ConfigurationPackets.KnownPack> expectedPacks) throws Exception {
             if (threshold >= 0) check(LoginPackets.readCompression(receive()) == threshold, "deferred compression setup");
             var finish = LoginPackets.readFinished(receive());
             check(finish.profile().equals(AUTHENTICATED) && finish.sessionId().equals(SERVER_SESSION_ID), "authority profile finish");
@@ -668,7 +694,7 @@ public final class LoginConfigurationTest {
             check(brand.channel().equals("minecraft:brand") && new PacketReader(brand.bytes()).string(32767).equals("calcite"),
                     "brand opens configuration");
             check(ConfigurationPackets.readEnabledFeatures(receive()).equals(List.of("minecraft:vanilla")), "features");
-            check(ConfigurationPackets.readKnownPacks(CLIENTBOUND, receive()).equals(PACKS), "known pack offer");
+            check(ConfigurationPackets.readKnownPacks(CLIENTBOUND, receive()).equals(expectedPacks), "known pack offer");
         }
         private void send(byte[] payload) throws Exception { frames.write(out, payload); out.flush(); }
         private byte[] receive() throws Exception { return frames.read(in); }

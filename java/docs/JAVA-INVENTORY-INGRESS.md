@@ -23,10 +23,12 @@ commit `2246d8100a78d9ab7784a3907e5d95fb0e051c80`.
 
 An authenticated owner must provide its inventory, cursor, gameplay rules,
 registry sizes, hash of each exact client-visible component patch, and
-packet callbacks. Crafting and result slots, bundles, quick-craft,
+packet callbacks. Crafting and result slots, bundles,
 specialized input actions, actual container open/click behavior, and
-inventory return/drop upon close remain owner hooks. The ordinary pickup
-hook must exclude slots/actions whose special behavior overrides pickup.
+inventory return/drop upon close remain owner hooks. Ordinary-slot drags
+are covered by [quick-craft](JAVA-QUICK-CRAFT.md) and key-driven exchanges
+by [hotbar swap](JAVA-HOTBAR-SWAP.md). The ordinary pickup hook
+must exclude slots/actions whose special behavior overrides pickup.
 An unsupported action makes no assertion about client predictions and
 requests resynchronization. The owner must not mutate slots when it returns
 `UNSUPPORTED` for an action. These are local, partial inventory behaviors,
