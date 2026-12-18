@@ -84,6 +84,48 @@ public final class PlayerStatus {
 
     public Experience experience() { return new Experience(xpProgress, xpLevel, xpTotal); }
 
+    public static int experienceToNextLevel(int level) {
+        if (level >= 30) return 112 + (level - 30) * 9;
+        if (level >= 15) return 37 + (level - 15) * 5;
+        return 7 + level * 2;
+    }
+
+    /** Player.giveExperiencePoints; level-up sounds belong to the level owner. */
+    public void giveExperiencePoints(int points) {
+        if (points == 0) return;
+        score += points;
+        xpProgress += (float) points / experienceToNextLevel(xpLevel);
+        xpTotal = Math.max(0, xpTotal + points);
+        while (xpProgress < 0F) {
+            float remaining = xpProgress * experienceToNextLevel(xpLevel);
+            if (xpLevel > 0) {
+                giveExperienceLevels(-1);
+                xpProgress = 1F + remaining / experienceToNextLevel(xpLevel);
+            } else {
+                giveExperienceLevels(-1);
+                xpProgress = 0F;
+            }
+        }
+        while (xpProgress >= 1F) {
+            xpProgress = (xpProgress - 1F) * experienceToNextLevel(xpLevel);
+            giveExperienceLevels(1);
+            xpProgress /= experienceToNextLevel(xpLevel);
+        }
+        sentXp = -1;
+    }
+
+    /** Player.giveExperienceLevels, without the owner's level-up sound. */
+    public void giveExperienceLevels(int levels) {
+        if (levels == 0) return;
+        xpLevel = (int) Math.clamp((long) xpLevel + levels, Integer.MIN_VALUE, Integer.MAX_VALUE);
+        if (xpLevel < 0) {
+            xpLevel = 0;
+            xpProgress = 0F;
+            xpTotal = 0;
+        }
+        sentXp = -1;
+    }
+
     public void setHealth(float health, float maxHealth) {
         this.health = Math.min(Math.max(health, 0F), maxHealth);
     }
@@ -153,7 +195,7 @@ public final class PlayerStatus {
         return Optional.of(new Health(health, food, saturation));
     }
 
-    /** Total XP, not its level or fractional progress, triggers a periodic update. */
+    /** Observe total XP, including explicit invalidation by the experience grant methods. */
     public Optional<Experience> pollExperience() {
         if (xpTotal == sentXp) return Optional.empty();
         sentXp = xpTotal;

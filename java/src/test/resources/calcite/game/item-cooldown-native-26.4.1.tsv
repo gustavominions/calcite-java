@@ -1,0 +1,48 @@
+add	fixture:slot_0	5
+add	fixture:slot_1	5
+add	fixture:slot_2	5
+add	fixture:slot_3	5
+add	fixture:slot_4	5
+add	fixture:slot_5	5
+add	fixture:slot_6	5
+add	fixture:slot_7	5
+add	fixture:slot_8	5
+add	fixture:slot_9	5
+add	fixture:slot_10	5
+add	fixture:slot_11	5
+add	fixture:slot_12	5
+add	minecraft:ender_pearl	8
+add	minecraft:snowball	0
+sample	minecraft:snowball	nan	false
+tick	[minecraft:snowball]
+sample	minecraft:ender_pearl	1063256064	true
+sample	minecraft:snowball	0	false
+remove	fixture:slot_1
+remove	fixture:absent
+add	fixture:slot_1	4
+add	fixture:slot_4	4
+restore	00000001000000200e0e666978747572653a736c6f745f3000000000000000050e666978747572653a736c6f745f3200000000000000050e666978747572653a736c6f745f3300000000000000050e666978747572653a736c6f745f3400000001000000050e666978747572653a736c6f745f3500000000000000050e666978747572653a736c6f745f3600000000000000050e666978747572653a736c6f745f3700000000000000050e666978747572653a736c6f745f3800000000000000050e666978747572653a736c6f745f3900000000000000050f666978747572653a736c6f745f313000000000000000050f666978747572653a736c6f745f313100000000000000050f666978747572653a736c6f745f31320000000000000005156d696e6563726166743a656e6465725f706561726c00000000000000080e666978747572653a736c6f745f310000000100000005
+tick	[]
+tick	[]
+tick	[]
+tick	[fixture:slot_2,fixture:slot_3,fixture:slot_4,fixture:slot_5,fixture:slot_6,fixture:slot_7,fixture:slot_8,fixture:slot_9,fixture:slot_0,fixture:slot_1,fixture:slot_12,fixture:slot_11,fixture:slot_10]
+sample	minecraft:ender_pearl	1052770304	true
+tick	[]
+tick	[]
+tick	[minecraft:ender_pearl]
+restore	000000080000002000
+clock	16777216
+add	fixture:short	1
+add	fixture:long	3
+sample	fixture:short	0	false
+sample	fixture:long	1065353216	true
+tick	[fixture:short]
+restore	0100000100000010010c666978747572653a6c6f6e670100000001000003
+sample	fixture:long	1065353216	true
+tick	[]
+sample	fixture:long	1059760811	true
+tick	[fixture:long]
+restore	010000030000001000
+seconds	0.049999997	0
+seconds	0.07	1
+seconds	0.375	7

@@ -32,6 +32,19 @@ python3 tools/gameplay-fixtures.py /path/to/upstream/calcite .
 
 The block-action packet vectors are in `src/test/resources/calcite/game/digging-native-26.4.1.tsv`. To regenerate, compile `tools/DiggingPacketVectors.java` against the pinned official Minecraft 26.4.1 server and its libraries, using the upstream vanilla adapter's `calcite.rig.vanilla.RegistriesProbe` and a Java 25 runtime. Run `calcite.rig.vanilla.DiggingPacketVectors <output.tsv>` on that same classpath. The default Java 21 tests only consume the small text fixture; neither proprietary classes nor external network access are needed to run them.
 
+## Item cooldown lifecycle
+
+`ItemCooldownReferenceTest` replays 48 operations from the pinned original
+`world/cooldowns.calx`: map growth before simultaneous expiry, replacement
+and removal, a zero-duration fraction, and float rounding after tick
+16,777,216. At four checkpoints it decodes the original state in the test
+and checks the Java snapshot and continued sequence. This does not add a
+production hot-restart codec or live cooldown dispatch.
+
+To regenerate `src/test/resources/calcite/game/item-cooldown-native-26.4.1.tsv`,
+copy `tools/reference/item_cooldown_fixture.calx` into `src/rig/` of the pinned
+original checkout and run `calx run src/rig/item_cooldown_fixture.calx` with
+the pinned Calx compiler. It does not need game assets.
 
 ## Effects and potions
 
@@ -87,3 +100,20 @@ gamerule. Its channel is an in-memory fixture, not a separate TCP/login
 check. Active effects, damage, exhaustion caused by movement, non-idle
 gameplay and player metadata replication to other clients are outside
 this scope.
+
+## Experience progression
+
+`PlayerStatus` applies the original level costs, point and level grants,
+score and total arithmetic, fractional overflow into adjacent levels,
+and explicit experience update invalidation. It retains the XP seed
+and saved fields. Orb pickup, Mending and the level-up sound are
+owner behavior; the model does not create an award by observing an orb.
+
+`PlayerExperienceTest` compares bit-exact results with
+`src/test/resources/calcite/game/player-experience-native-26.4.1.tsv`.
+Run `tools/reference/build-player-experience-fixture.py` with the
+original `src/server/network.calx` as its argument, save stdout to
+`src/rig/player_experience_fixture.calx` in that original checkout,
+then run it with Calx. The generator extracts the original progression
+methods and replaces only the score field access and world sound
+delivery with a synthetic in-memory fixture.

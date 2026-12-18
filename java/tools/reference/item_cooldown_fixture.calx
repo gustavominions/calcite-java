@@ -1,0 +1,79 @@
+module rig.item_cooldown_fixture
+
+import world.cooldowns.{ItemCooldowns, cooldown_ticks}
+
+fn add(c: mut ItemCooldowns, group: String, time: i32) {
+    c.add(group.copy(), time)
+    println("add\t{group}\t{time}")
+}
+
+fn remove(c: mut ItemCooldowns, group: String) {
+    c.remove(group.copy())
+    println("remove\t{group}")
+}
+
+fn tick(c: mut ItemCooldowns) {
+    var order = String()
+    for group in c.tick() {
+        if not order.is_empty() { order.push_str(",") }
+        order.push_str(group)
+    }
+    println("tick\t[{order}]")
+}
+
+fn sample(c: ItemCooldowns, group: String) {
+    let part = c.left(group.copy())
+    let bits = if part != part { String("nan") } else { "{part.to_bits()}" }
+    println("sample\t{group}\t{bits}\t{c.on_cooldown(group)}")
+}
+
+fn restore(c: ItemCooldowns) -> ItemCooldowns {
+    let handed = c.handed()
+    let digits: [rune; 16] = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f']
+    var hex = String()
+    for b in handed {
+        hex.push(digits[usize(u32(b) >> 4)])
+        hex.push(digits[usize(b & 15)])
+    }
+    println("restore\t{hex}")
+    return ItemCooldowns.from_handed(handed) ?? panic("cooldowns did not restore")
+}
+
+pub fn main() {
+    var c = ItemCooldowns()
+    for i in 0..13 { add(mut c, "fixture:slot_{i}", 5) }
+    add(mut c, String("minecraft:ender_pearl"), 8)
+    add(mut c, String("minecraft:snowball"), 0)
+    sample(c, String("minecraft:snowball"))
+    tick(mut c)
+    sample(c, String("minecraft:ender_pearl"))
+    sample(c, String("minecraft:snowball"))
+    remove(mut c, String("fixture:slot_1"))
+    remove(mut c, String("fixture:absent"))
+    add(mut c, String("fixture:slot_1"), 4)
+    add(mut c, String("fixture:slot_4"), 4)
+    c = restore(c)
+    for _ in 0..4 { tick(mut c) }
+    sample(c, String("minecraft:ender_pearl"))
+    for _ in 0..3 { tick(mut c) }
+    c = restore(c)
+
+    c = ItemCooldowns()
+    c.ticks = 16777216
+    println("clock\t{c.ticks}")
+    add(mut c, String("fixture:short"), 1)
+    add(mut c, String("fixture:long"), 3)
+    sample(c, String("fixture:short"))
+    sample(c, String("fixture:long"))
+    tick(mut c)
+    c = restore(c)
+    sample(c, String("fixture:long"))
+    tick(mut c)
+    sample(c, String("fixture:long"))
+    tick(mut c)
+    c = restore(c)
+
+    println("seconds\t0.049999997\t{cooldown_ticks(0.049999997f32)}")
+    println("seconds\t0.07\t{cooldown_ticks(0.07f32)}")
+    println("seconds\t0.375\t{cooldown_ticks(0.375f32)}")
+}
