@@ -172,28 +172,7 @@ public final class PreparedWorldLifecycleTest {
                 equal(ORIGINAL, joined.position());
                 equal(PlayJoinPackets.GameMode.SURVIVAL, joined.mode());
                 column.set(saved.packet(COLUMN).orElseThrow().encode());
-                var prefix = registry != null ? saved.prefix(registry, ADMITTED, joined, 1, 2, 2, false)
-                        : JoinWirePrefix.of(joined, List.of(new JoinWirePrefix.Dimension(
-                                OVERWORLD, 0, 63, PlayJoinPackets.Difficulty.HARD, true, false)),
-                                new JoinWirePrefix.Settings(true, 1, 2, 2, true, false, true, false, true));
-                var tab = new PlayRecipePackets.BookTab(false, false);
-                var cmd = new CommandTreePacket.Node(new CommandTreePacket.Root(), false, false, List.of(), OptionalInt.empty());
-                var empty = PlayRecipePackets.RegistryEntries.empty();
-                var bootstrap = new PlayJoinBootstrap.Bootstrap(prefix, new PlayRecipePackets.Update(List.of(), empty),
-                        new PlayJoinBootstrap.EntityEvent(joined.entityId(), (byte) 24),
-                        new CommandTreePacket.Tree(List.of(cmd), 0), new PlayRecipePackets.BookSettings(tab, tab, tab, tab),
-                        new PlayRecipePackets.BookAdd(empty, true), position,
-                        new PlayJoinBootstrap.ServerData(new StringTag(world.metadata().name()), Optional.empty()));
-                var profile = ADMITTED.profile();
-                var self = new PlayPlayerListPacket.Entry(profile.id(), profile.name(), profile.properties(),
-                        Optional.empty(), joined.mode(), true, 0, Optional.empty(), 0, true);
-                var time = registry != null ? world.time(registry) : initialTime();
-                var emptyStack = PlayLevelInfoPackets.Stack.empty();
-                var tail = new PlayPreChunkJoin(List.of(), self, saved.border(ADMITTED, joined), time,
-                        world.worldSpawn(), List.of(), new PlayLevelInfoPackets.TickingState(20, false), 0,
-                        new PlayWorldPackets.ChunkCenter(COLUMN.x(), COLUMN.z()), List.of(),
-                        new PlayLevelInfoPackets.Content(0, editable ? 1 : 0, Collections.nCopies(46, emptyStack), emptyStack));
-                return new PreparedWorldPlay.Presentation(bootstrap, tail);
+                return presentation(world, ADMITTED, saved, joined, position, registry, editable);
             };
             var entities = (java.util.function.IntSupplier) () -> 605 + allocations.incrementAndGet();
             try (var play = storage.submit(() -> editable
@@ -260,6 +239,33 @@ public final class PreparedWorldLifecycleTest {
                 return column.get();
             }
         }
+    }
+
+    static PreparedWorldPlay.Presentation presentation(SavedWorldStart world, Result admitted,
+            SavedWorldStart.Prepared saved, PlayerPlacement.Join joined, PlayJoinBootstrap.PlayerPosition position,
+            PinnedVanillaRegistrySnapshot registry, boolean editable) throws IOException {
+        var prefix = registry != null ? saved.prefix(registry, admitted, joined, 1, 2, 2, false)
+                : JoinWirePrefix.of(joined, List.of(new JoinWirePrefix.Dimension(
+                        OVERWORLD, 0, 63, PlayJoinPackets.Difficulty.HARD, true, false)),
+                        new JoinWirePrefix.Settings(true, 1, 2, 2, true, false, true, false, true));
+        var tab = new PlayRecipePackets.BookTab(false, false);
+        var cmd = new CommandTreePacket.Node(new CommandTreePacket.Root(), false, false, List.of(), OptionalInt.empty());
+        var empty = PlayRecipePackets.RegistryEntries.empty();
+        var bootstrap = new PlayJoinBootstrap.Bootstrap(prefix, new PlayRecipePackets.Update(List.of(), empty),
+                new PlayJoinBootstrap.EntityEvent(joined.entityId(), (byte) 24),
+                new CommandTreePacket.Tree(List.of(cmd), 0), new PlayRecipePackets.BookSettings(tab, tab, tab, tab),
+                new PlayRecipePackets.BookAdd(empty, true), position,
+                new PlayJoinBootstrap.ServerData(new StringTag(world.metadata().name()), Optional.empty()));
+        var profile = admitted.profile();
+        var self = new PlayPlayerListPacket.Entry(profile.id(), profile.name(), profile.properties(),
+                Optional.empty(), joined.mode(), true, 0, Optional.empty(), 0, true);
+        var time = registry != null ? world.time(registry) : initialTime();
+        var emptyStack = PlayLevelInfoPackets.Stack.empty();
+        var tail = new PlayPreChunkJoin(List.of(), self, saved.border(admitted, joined), time,
+                world.worldSpawn(), List.of(), new PlayLevelInfoPackets.TickingState(20, false), 0,
+                new PlayWorldPackets.ChunkCenter(COLUMN.x(), COLUMN.z()), List.of(),
+                new PlayLevelInfoPackets.Content(0, editable ? 1 : 0, Collections.nCopies(46, emptyStack), emptyStack));
+        return new PreparedWorldPlay.Presentation(bootstrap, tail);
     }
 
     private static PlayLevelInfoPackets.Time initialTime() {

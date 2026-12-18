@@ -39,3 +39,22 @@ For pinned interoperability evidence, point `CALCITE_TEST_PLAYER_CONTINUITY_EXPO
 fixture:deep: -0.3, 64.0, -0.55; 35.0, 7.0
 fixture:deep: -0.5, 64.0, -0.5; -45.0, 12.0
 ```
+
+## Packaged local lifecycle
+
+`PreparedLocalService` is a separate headless supervisor, not a mode of
+`ServerMain`. A trusted caller hands it the preparation factory and local
+peer; there is no command-line profile, credential or listener path. It
+holds the selected world lease while the storage lane prepares, feeds
+monotonic milliseconds to Play from the owning `TickLoop`, and stops the
+owner before waiting for the peer/writer to drain. Only a clean stop reaches
+the storage flush, before the world lock is released.
+
+`PreparedLocalServiceTest` can be run with the packaged JAR on the classpath
+and the same JAR as its argument. When supplied, it verifies the manifest
+and that production classes actually loaded from the artifact, with only
+fixture classes/resources on the rest of the classpath. The test stages
+one local edit then checks the saved terrain, stock and pose after reopening.
+A tick-driver failure after the in-memory stock debit leaves both files
+unchanged. This verifies the JAR's internal lifecycle, not an official
+client session or a new `java -jar` launch option.

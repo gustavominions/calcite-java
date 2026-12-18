@@ -208,6 +208,8 @@ public final class PreparedWorldPlay implements AutoCloseable {
 
     public boolean playing() { return play.connected(); }
 
+    boolean belongsTo(SavedWorldStart save) { return world == save; }
+
     /** Stage a trusted local action for the next owner turn, not a peer packet route. */
     public void placeOnNextTick(PlayBlockUsePackets.UseItemOn use) {
         if (Thread.currentThread() != owner.get() || stopped || editable == null)
