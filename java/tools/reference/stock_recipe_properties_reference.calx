@@ -1,9 +1,10 @@
-/// Original stock property-set section or complete stock UpdateRecipes packet.
+/// Original stock properties, complete UpdateRecipes or freshly saved empty recipe book.
 module stock_recipe_properties_reference
 
 import json.tree.{Json, Member, as_string, get, parse}
+import nbt.tag.{Tag}
 import pack.vanilla.{vanilla_jar, vanilla_only}
-import protocol.play.{ClientboundUpdateRecipes, ItemSet}
+import protocol.play.{BookRecipes, BookTab, ClientboundRecipeBookAdd, ClientboundRecipeBookSettings, ClientboundUpdateRecipes, ItemSet}
 import protocol.state.{State}
 import protocol.wire.{Writer, write_packet}
 import registry.codec.{Codecs, Refs}
@@ -17,7 +18,7 @@ import resources.identifier.{Identifier}
 import server.log.{Entry}
 import std.bytes.{hex}
 import std.env.{args}
-import world.recipes.{Recipes}
+import world.recipes.{RecipeBook, Recipes}
 import world.states.{StateCodec}
 
 fn ingredient(value: Json) -> String {
@@ -46,10 +47,42 @@ fn potion(row: List<Member>, key: str) -> String {
     return named(item, "item")
 }
 
+fn tab(book: RecipeBook, at: usize) -> BookTab {
+    let (open, filtering) = book.tab(at)
+    return BookTab { open: open, filtering: filtering }
+}
+
+fn saved_book(label: str, before: RecipeBook, recipes: Recipes) {
+    let packed = before.pack(recipes)
+    var player = JavaHashMap<String, Tag>()
+    player.insert("recipeBook", packed.copy())
+    var saved = List<u8>()
+    Tag.Compound(player).write_any(mut saved)!
+    println("{label}-saved\t{hex(saved)}")
+
+    var logs = List<Entry>()
+    let book = RecipeBook.loaded(recipes, packed, mut logs)
+    assert(logs.is_empty(), "fresh book should load without warnings")
+    var settings = Writer.new()
+    write_packet(ClientboundRecipeBookSettings {
+        crafting: tab(book, 0), furnace: tab(book, 1), blast_furnace: tab(book, 2), smoker: tab(book, 3),
+    }, State.Play, mut settings)
+    println("{label}-settings\t{hex(settings.into_bytes())}")
+
+    var known = Writer.new()
+    let count = book.write_known(recipes, mut known)
+    assert(count == 0 and known.problem() == none, "fresh book must not have learned recipes")
+    let entries = BookRecipes { count: count, bytes: known.into_bytes(), problem: none }
+    var add = Writer.new()
+    write_packet(ClientboundRecipeBookAdd { recipes: entries, replace: true }, State.Play, mut add)
+    println("{label}-add\t{hex(add.into_bytes())}")
+}
+
 pub fn main() {
     let given = args()
-    let complete = given.len() == 2 and given[1] == "--update"
-    assert(given.len() == 1 or complete, "supply the exact local bundle, optionally followed by --update")
+    let fresh = given.len() == 2 and given[1] == "--fresh-book"
+    let complete = fresh or (given.len() == 2 and given[1] == "--update")
+    assert(given.len() == 1 or complete, "supply the exact local bundle, optionally followed by --update or --fresh-book")
     let resources = vanilla_only(vanilla_jar(given[0].copy())!)
     var logs = List<Entry>()
     let files = resources.list("recipe", ".json", mut logs)!
@@ -110,6 +143,21 @@ pub fn main() {
     r.reloadable.push(registry)
     let recipes = Recipes.of(r, Streams.new(), mut logs)
     assert(recipes.item_sets.len() == 9 and logs.is_empty(), "stock properties changed")
+    if fresh {
+        saved_book("fresh", RecipeBook(), recipes)
+        var tabs = RecipeBook()
+        tabs.set_tab(0, true, false)
+        tabs.set_tab(1, false, true)
+        tabs.set_tab(2, true, true)
+        tabs.set_tab(3, false, false)
+        saved_book("tabs", tabs, recipes)
+        tabs.set_tab(0, false, true)
+        tabs.set_tab(1, true, false)
+        tabs.set_tab(2, false, false)
+        tabs.set_tab(3, true, true)
+        saved_book("other-tabs", tabs, recipes)
+        return
+    }
     var sets = List<ItemSet>()
     for (key, values) in recipes.item_sets {
         sets.push(ItemSet { key: key.copy(), items: values.copy() })
