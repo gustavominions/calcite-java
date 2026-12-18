@@ -69,3 +69,26 @@ To measure the stock slice locally, from the Java directory:
       --native-receipt /path/to/native-rig.json --gate observe --report /tmp/items-stock-report.json
 
 The original adapter needs the exact bundle from the pinned Calcite manifest at oracle/jars/server-26.4.1.jar. Neither the build nor the comparison downloads it. For independently reproducible prediction checks, compile tools/StockItemHashVectors.java against the pinned official server implementation and bundled classes, with calcite.rig.vanilla.RegistriesProbe from the original vanilla adapter available. Its single argument is the TSV output path. It starts no server and uses the official HashOps.CRC32C_INSTANCE dynamic codec. StockItemDataTest verifies those three official hash vectors, empty stacks, an exact wire conversion, an unsupported component refusal and a saved NBT round trip.
+
+## Stock item presentation defaults
+
+The detached item probe projects four stock fields together: plain
+`item_name` literals or single translation keys, `item_model` resource
+identifiers, the four `rarity` values, and `break_sound` references from
+the pinned sound registry. The fixture supplies each of the 1,686
+stock item defaults and all 2,049 sound identifiers. A patch equal to
+a prototype is elided, while explicitly removing the default is
+distinct. The code does not resolve translations, load models, play
+sounds, or accept direct sound records and rich names.
+
+`StockPresentationTest` compares exact original item wire/NBT/hash
+outputs and round trips from seven pinned native stacks, including distinct patch orders. To regenerate,
+run `tools/reference/stock_presentation_fixture.calx` under `src/rig/`
+of the pinned original checkout with the verified 26.4.1 bundle. The
+`R`, `C`, `S` and `D` rows are the registry fixture; its `V` rows are
+the test vectors.
+
+Against both original Calcite and official vanilla the sealed
+detached items comparison rises from 440 to 462/1,155 matches, with
+693 unsupported and no mismatch or error. The existing live and
+creative codecs and the default gate are unchanged.

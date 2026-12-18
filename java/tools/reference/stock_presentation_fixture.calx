@@ -1,0 +1,105 @@
+module rig.stock_presentation_fixture
+
+import json.tree.{Json, Member, write_object}
+import nbt.tag.{Tag}
+import rig.frame.{Outcome}
+import rig.items.{ItemProbeCache, run_items_cached}
+import rig.nbt.{load_language}
+import rig.registries.{load_vanilla}
+import registry.registries.{Registries}
+
+fn hex(bytes: List<u8>) -> String {
+    let digits: [rune; 16] = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f']
+    var out = String()
+    for b in bytes {
+        out.push(digits[usize(u32(b) >> 4)])
+        out.push(digits[usize(b & 15)])
+    }
+    return out
+}
+
+fn probe(cache: mut ItemProbeCache, registries: Registries, form: str, value: String, blobs: List<List<u8>>, to: str) -> Outcome {
+    let input: List<Member> = [Member { key: "from", value: Json.Str(String(form)) },
+        Member { key: "value", value: Json.Str(value.copy()) },
+        Member { key: "to", value: Json.Str(String(to)) }]
+    return run_items_cached(input, blobs, registries, mut cache)
+}
+
+fn sample(cache: mut ItemProbeCache, registries: Registries, name: str, form: str, value: String, blobs: List<List<u8>> = []) {
+    let Outcome.Done { output: ho, .. } = probe(mut cache, registries, form, value.copy(), blobs.copy(), "hash") else panic("hash probe")
+    let Outcome.Done { blobs: wb, .. } = probe(mut cache, registries, form, value.copy(), blobs.copy(), "wire") else panic("wire probe")
+    let Outcome.Done { blobs: nb, .. } = probe(mut cache, registries, form, value.copy(), blobs.copy(), "nbt") else panic("NBT probe")
+    if wb.len() != 1 or nb.len() != 1 { panic("missing item output") }
+    let wire = hex(wb[0])
+    let nbt = hex(nb[0])
+    var raw = List<u8>()
+    write_object(mut raw, ho)
+    let hashes = String.from_utf8(raw)!
+    println("V\t{name}\t{wire}\t{nbt}\t{hashes}")
+}
+
+
+fn atom(t: Tag?) -> String {
+    if let Tag.Str(s) = t.copy() ?? Tag.End { return s.copy() }
+    if t == none { return String("-") }
+    panic("unexpected stock presentation default")
+}
+
+pub fn main() {
+    let loaded = load_vanilla()!
+    let r = loaded.registries
+    let item_index = r.find_builtin(String("item")) else panic("missing item registry")
+    let component_index = r.find_builtin(String("data_component_type")) else panic("missing component registry")
+    let sound_index = r.find_builtin(String("sound_event")) else panic("missing sound registry")
+    let items = r.builtin[item_index].entries.copy()
+    let sounds = r.builtin[sound_index].entries.copy()
+    let component_count = r.builtin[component_index].entries.len()
+    println("R\t26.4.1\t{items.len()}\t{component_count}\t{sounds.len()}")
+    for name in ["minecraft:item_name", "minecraft:item_model", "minecraft:rarity", "minecraft:break_sound"] {
+        let id = loaded.items.value.builtin_id("data_component_type", String(name)) else panic("missing component")
+        println("C\t{id}\t{name}")
+    }
+    for i in 0..sounds.len() {
+        let name = sounds[i].to_string()
+        println("S\t{i}\t{name}")
+    }
+    for i in 0..items.len() {
+        let item = items[i].to_string()
+        var data = JavaHashMap<String, Tag>()
+        data.insert(String("id"), Tag.Str(item.copy()))
+        let stack = Tag.Compound(data)
+        let rarity = atom(loaded.items.value.component(stack.copy(), String("minecraft:rarity")))
+        let model = atom(loaded.items.value.component(stack.copy(), String("minecraft:item_model")))
+        let sound = atom(loaded.items.value.component(stack.copy(), String("minecraft:break_sound")))
+        let title = loaded.items.value.component(stack, String("minecraft:item_name"))
+        var shape = String("-")
+        var label = String("-")
+        match title ?? Tag.End {
+            Tag.Str(s) => {
+                shape = String("literal")
+                label = s.copy()
+            },
+            Tag.Compound(m) => {
+                if m.len() == 1 and m.contains("translate") {
+                    shape = String("translate")
+                    label = atom(some(m["translate"].copy()))
+                } else {
+                    shape = String("unsupported")
+                    label = String("?")
+                }
+            },
+            Tag.End => {},
+            _ => panic("unknown stock name tag"),
+        }
+        println("D\t{i}\t{rarity}\t{model}\t{shape}\t{label}\t{sound}")
+    }
+
+    var cache = ItemProbeCache.new(r, load_language()!)!
+    sample(mut cache, r, "same", "json", String("\{\"id\":\"paper\",\"components\":\{\"rarity\":\"common\",\"item_model\":\"paper\",\"item_name\":\{\"translate\":\"item.minecraft.paper\"\},\"break_sound\":\"entity.item.break\"\}\}"))
+    sample(mut cache, r, "other", "json", String("\{\"id\":\"paper\",\"components\":\{\"item_model\":\"stone\",\"item_name\":\{\"translate\":\"block.minecraft.paper\"\},\"rarity\":\"rare\",\"repair_cost\":1\}\}"))
+    sample(mut cache, r, "block", "json", String("\{\"id\":\"stone\",\"components\":\{\"item_name\":\{\"translate\":\"block.minecraft.stone\"\},\"custom_name\":\"S\"\}\}"))
+    sample(mut cache, r, "literal", "json", String("\{\"id\":\"paper\",\"components\":\{\"item_name\":\"Example name\",\"break_sound\":\"minecraft:block.stone.break\"\}\}"))
+    sample(mut cache, r, "removed", "json", String("\{\"id\":\"paper\",\"components\":\{\"!item_name\":\{\},\"!item_model\":\{\},\"!rarity\":\{\},\"!break_sound\":\{\}\}\}"))
+    sample(mut cache, r, "rarity", "json", String("\{\"id\":\"paper\",\"components\":\{\"rarity\":\"epic\"\}\}"))
+    sample(mut cache, r, "saved-order", "snbt", String("\{id:paper,components:\{item_name:\{translate:\"block.minecraft.paper\"\},item_model:\"minecraft:stone\",rarity:rare,repair_cost:1\}\}"))
+}

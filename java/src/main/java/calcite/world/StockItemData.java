@@ -94,8 +94,8 @@ public final class StockItemData {
             if (!(e.getKey() instanceof String key)) return Read.unsupported("component map key");
             boolean remove = key.startsWith("!");
             Component type = COMPONENTS.get(whole(remove ? key.substring(1) : key));
-            if (type == null || !detached && (type == Component.FOOD || type == Component.POTION_CONTENTS
-                    || type == Component.BEES || type == Component.WRITABLE_BOOK || type == Component.WRITTEN_BOOK)) return Read.unsupported("stock item component is outside the scalar subset");
+            if (type == null || !detached && detachedOnly(type))
+                return Read.unsupported("stock item component is outside the scalar subset");
             if (!seen.add(type)) return Read.unsupported("ambiguous duplicate stock component");
             Object value = e.getValue();
             Value typed = null;
@@ -195,6 +195,24 @@ public final class StockItemData {
                     }
                     typed = new EnchantmentValue(index, level);
                 }
+            } else if (type == Component.ITEM_NAME) {
+                typed = readItemName(value);
+                if (typed == null) return Read.unsupported("only stock plain names and translation keys are projected");
+            } else if (type == Component.ITEM_MODEL) {
+                String id = string(value);
+                if (id == null || !ScalarItemStacks.stockModelId(whole(id)))
+                    return Read.unsupported("item model requires a stock identifier shape");
+                typed = new ItemModel(whole(id));
+            } else if (type == Component.RARITY) {
+                String rarity = string(value);
+                if (rarity == null) return Read.unsupported("item rarity requires a stock enum name");
+                typed = ItemRarity.fromSaved(rarity);
+                if (typed == null) why = "Unknown element name: " + rarity;
+            } else if (type == Component.BREAK_SOUND) {
+                String sound = string(value);
+                int id = sound == null ? -1 : REGISTRY.stockBreakSoundId(whole(sound));
+                if (id < 0) return Read.unsupported("break sound requires a named stock sound");
+                typed = new BreakSound(id);
             } else if (type == Component.WRITABLE_BOOK || type == Component.WRITTEN_BOOK) {
                 var book = StockBooks.read(value, nbt, type == Component.WRITTEN_BOOK);
                 if (book == null) return Read.unsupported("only plain stock book title and pages are projected");
@@ -231,6 +249,29 @@ public final class StockItemData {
             } else changes.add(new Change(type, typed));
         }
         return diagnostic != null ? Read.invalid(diagnostic, true) : Read.ok(new Stack(item, count, changes));
+    }
+
+    private static boolean detachedOnly(Component type) {
+        return switch (type) {
+            case FOOD, POTION_CONTENTS, BEES, WRITABLE_BOOK, WRITTEN_BOOK, ITEM_NAME, ITEM_MODEL, RARITY, BREAK_SOUND -> true;
+            default -> false;
+        };
+    }
+
+    private static ItemName readItemName(Object value) {
+        var text = string(value);
+        var compound = record(value);
+        boolean translated = false;
+        if (text == null && compound != null && compound.size() == 1) {
+            text = string(compound.get("text"));
+            if (text == null) {
+                text = string(compound.get("translate"));
+                translated = true;
+            }
+        }
+        if (text == null) return null;
+        var name = new ItemName(text, translated);
+        return ScalarItemStacks.itemNameAllowed(name) ? name : null;
     }
 
     /** Unnamed root as used by ItemStack.CODEC; this is not validateStrict or a creative grant. */
@@ -271,6 +312,10 @@ public final class StockItemData {
                         yield new ListTag(entries.isEmpty() ? 0 : 10, entries);
                     }
                     case ItemLiteral text -> text.saved();
+                    case ItemName name -> name.saved();
+                    case ItemModel model -> new StringTag(model.id());
+                    case ItemRarity rarity -> new StringTag(rarity.saved());
+                    case BreakSound sound -> new StringTag(REGISTRY.stockBreakSoundName(sound.soundId()));
                     case ItemLore lore -> {
                         var entries = new ArrayList<Tag>(lore.lines().size());
                         for (String line : lore.lines()) entries.add(new StringTag(line));
@@ -354,14 +399,14 @@ public final class StockItemData {
 
     static byte[] toClientboundStack(Stack stack, boolean detached) throws ProtocolException {
         var w = new PacketWriter();
-        (detached ? REGISTRY.stockBookCodec() : REGISTRY.stockLiteralCodec()).write(w, stack);
+        (detached ? REGISTRY.stockPresentationCodec() : REGISTRY.stockLiteralCodec()).write(w, stack);
         return w.toByteArray();
     }
 
     public static Stack fromClientboundStack(PacketReader r) throws ProtocolException { return fromClientboundStack(r, false); }
 
     static Stack fromClientboundStack(PacketReader r, boolean detached) throws ProtocolException {
-        return (detached ? REGISTRY.stockBookCodec() : REGISTRY.stockLiteralCodec()).read(r);
+        return (detached ? REGISTRY.stockPresentationCodec() : REGISTRY.stockLiteralCodec()).read(r);
     }
 
     private static Stack normalize(Stack raw, boolean detached) throws ProtocolException {
@@ -412,6 +457,15 @@ public final class StockItemData {
                 }
                 h.update(5);
             }
+            case ItemName name -> {
+                if (!name.translated()) return hashString(name.text());
+                var fields = new ArrayList<HashEntry>();
+                fields.add(new HashEntry(hashString("translate"), hashString(name.text())));
+                return hashMap(fields);
+            }
+            case ItemModel model -> { return hashString(model.id()); }
+            case ItemRarity rarity -> { return hashString(rarity.saved()); }
+            case BreakSound sound -> { return hashString(REGISTRY.stockBreakSoundName(sound.soundId())); }
             case ItemLiteral text -> {
                 if (text.siblings().isEmpty()) return hashString(text.text());
                 var fields = new ArrayList<HashEntry>();
