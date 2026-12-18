@@ -1,0 +1,27 @@
+/// Exact bytes for the pinned client's hotbar event fields, without HostBox or a guest.
+module hotbar_event_reference
+
+import nbt.tag.{Tag}
+import std.bytes.{hex}
+
+const PLAYER: u64 = 0x0100000300000008
+
+fn frame(old: i32, next: i32) {
+    // Network.SetCarriedItem supplies the slots and client_player_event adds player.
+    var fields = JavaHashMap<String, Tag>()
+    fields.insert(String("old_slot"), Tag.Int(old))
+    fields.insert(String("new_slot"), Tag.Int(next))
+    fields.insert(String("player"), Tag.Long(i64.wrap(PLAYER)))
+    var bytes = List<u8>()
+    Tag.Compound(fields).write_any(mut bytes)!
+    println("{old}\t{next}\t{hex(bytes)}")
+}
+
+pub fn main() {
+    frame(0, 8)
+    frame(8, 0)
+    frame(4, 7)
+    frame(7, 3)
+    frame(6, 2)
+    frame(1, 5)
+}

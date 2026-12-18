@@ -1,0 +1,20 @@
+/// ABI acceptance data for the hotbar event; no HostBox, game, or plugin.
+module hotbar_registration_reference
+
+import plugin.abi_v1.{AbiHandle, CtxToken, EVENT_PLAYER_SLOT_CHANGE, HANDLE_SUBSCRIPTION, Invocation, SCOPE_GLOBAL, SCOPE_REGION, check_call, event_field, event_info}
+
+fn gate(scope: u32, load: bool, granted: u64, features: u64) -> i32 {
+    let token = CtxToken.make(scope, load, 12u32, 0u32)
+    return check_call(74u32, token, Invocation { token: token, granted: granted, features: features })
+}
+
+pub fn main() {
+    let event = event_info(EVENT_PLAYER_SLOT_CHANGE)!
+    println("{event.id}\t{event.name}\t{event.scopes}\t{event.cancellable}\t{event.feature}\t{event.since_minor}")
+    for name in ["player", "old_slot", "new_slot"] {
+        let field = event_field(event.id, String(name))!
+        println("{name}\t{field.ty}\t{field.mutable}\t{field.optional}")
+    }
+    println("{gate(SCOPE_GLOBAL, true, 1, 1)}\t{gate(SCOPE_REGION, true, 1, 1)}\t{gate(SCOPE_GLOBAL, false, 1, 1)}\t{gate(SCOPE_GLOBAL, true, 1, 0)}\t{gate(SCOPE_GLOBAL, true, 0, 1)}")
+    println("{AbiHandle.make(HANDLE_SUBSCRIPTION, 291u32, 1u32).raw}\t{AbiHandle.make(HANDLE_SUBSCRIPTION, 292u32, 1u32).raw}")
+}

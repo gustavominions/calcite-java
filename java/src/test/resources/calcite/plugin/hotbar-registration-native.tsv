@@ -1,0 +1,6 @@
+55	player_slot_change	1	true	0	1
+player	handle:player	false	false
+old_slot	i32	false	false
+new_slot	i32	false	false
+0	-5	-6	-4	-7
+1008806320825958691	1008806320825958692
