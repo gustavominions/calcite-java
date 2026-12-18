@@ -80,7 +80,9 @@ public final class ServerMain {
             plugins=new PluginHost(opts.data.resolve("plugin-data"),opts.trusted.keySet());
             var status=new WireServer.Status(0,0,"Calcite Java development server (status/ping only; login closed)");
             wire=new WireServer(address,()->status);
-            loop=new TickLoop(new TickRate(),this::tick);
+            loop=new TickLoop(new TickRate(),this::tick,warning->System.err.println(
+                "Can't keep up! Is the server overloaded? Running "+warning.behindMillis()
+                +"ms or "+warning.skippedTicks()+" ticks behind"));
         }
         synchronized void start()throws IOException {
             if(closed||started)throw new IllegalStateException("already closed or started");
