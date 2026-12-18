@@ -331,6 +331,11 @@ final class FeatureRegion {
     Decorated handoff(ChunkPos pos, Map<ChunkPos, List<RuntimePalette>> quartNeighborhood) {
         var chunk = chunk(Math.multiplyExact(pos.x(), 16), Math.multiplyExact(pos.z(), 16));
         if (chunk == null) throw new IllegalArgumentException("feature column outside the region");
+        return handoff(pos, chunk, seed, quartNeighborhood);
+    }
+
+    static Decorated handoff(ChunkPos pos, Chunk chunk, long seed,
+                             Map<ChunkPos, List<RuntimePalette>> quartNeighborhood) {
         if (!chunk.blockEntities.isEmpty() || !chunk.entities.isEmpty())
             throw new UnsupportedOperationException("feature handoff with entities is not yet supported");
         var filled = new NoiseTerrain.Chunk(chunk.level, chunk.blocks, chunk.baseFloor, chunk.baseSurface, chunk.post);

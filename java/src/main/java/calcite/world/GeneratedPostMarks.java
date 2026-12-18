@@ -48,6 +48,18 @@ final class GeneratedPostMarks {
         this.facts = Objects.requireNonNull(facts);
     }
 
+    private GeneratedPostMarks(FeatureRegion.Decorated generated, WorldLighting light) {
+        this.generated = generated;
+        this.light = light;
+        owner = null;
+        facts = null;
+    }
+
+    static Optional<GeneratedPostMarks> withoutMarks(FeatureRegion.Decorated generated, WorldLighting light) {
+        if (generated.terrain().postProcessing().stream().anyMatch(marks -> !marks.isEmpty())) return Optional.empty();
+        return Optional.of(new GeneratedPostMarks(generated, light));
+    }
+
     /** The owner reads this column and routes its writes through the same light service. */
     Optional<Pending> takeAfterMarks() {
         var terrain = generated.terrain();

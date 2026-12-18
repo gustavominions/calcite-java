@@ -23,6 +23,23 @@ final class StockEndDecoration {
     private final StructureStarts resolver;
     private final Set<ChunkPos> unchecked;
     private boolean rejected, consumed;
+    private Map<ChunkPos, FeatureRegion.Decorated> lightColumns;
+
+    static final class Initialized {
+        private final WorldLighting light;
+        private final Optional<GeneratedPostMarks> unmarked;
+
+        private Initialized(WorldLighting light, FeatureRegion.Decorated center) {
+            this.light = light;
+            unmarked = GeneratedPostMarks.withoutMarks(center, light);
+        }
+
+        WorldLighting light() { return light; }
+
+        Optional<GeneratedPostMarks.Pending> takeUnmarkedTicks() {
+            return unmarked.flatMap(GeneratedPostMarks::takeAfterMarks);
+        }
+    }
 
     StockEndDecoration(ChunkPos center, long seed, FeatureFacts facts, SurfaceAssets surfaces,
                        CarverAssets carvers, StructureAssets structures) {
@@ -78,8 +95,26 @@ final class StockEndDecoration {
         }
         for (var body : bodies.values())
             if (!body.blockEntities.isEmpty() || !body.entities.isEmpty()) return Optional.empty();
-        // transferred detached bodies, not a readiness receipt for any of the neighbors
+        var snapshots = new HashMap<ChunkPos, FeatureRegion.Decorated>();
+        for (var position : around(center, 1)) {
+            var neighborhood = new HashMap<ChunkPos, List<RuntimePalette>>();
+            for (var near : around(position, 1)) neighborhood.put(near, quarts.get(near));
+            snapshots.put(position, FeatureRegion.handoff(position, bodies.get(position), seed, neighborhood));
+        }
+        lightColumns = Map.copyOf(snapshots);
+        // the light snapshots own separate bodies; these detached originals can no longer edit them.
         return Optional.of(Map.copyOf(bodies));
+    }
+
+    Optional<Initialized> initializeLight() {
+        if (lightColumns == null) return Optional.empty();
+        var decorated = lightColumns;
+        lightColumns = null;
+        var columns = new HashMap<ChunkPos, WorldChunk>();
+        decorated.forEach((pos, column) -> columns.put(pos, column.terrain().column()));
+        // the pinned stock End dimension has skylight. neighboring snapshots are not finished chunks.
+        return Optional.of(new Initialized(WorldLighting.initializeFreshNeighborhood(center, columns, true),
+                decorated.get(center)));
     }
 
     private static List<ChunkPos> around(ChunkPos position, int radius) {

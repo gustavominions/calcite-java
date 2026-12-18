@@ -51,5 +51,15 @@ seed 42 at (64, 0), the native `structures` probe confirms all 441 empty
 starts. The native shared structured `features` frame matches 205,708
 bytes over 25 columns, with 351 chorus blocks and no post-processing
 marks, ticks, entities, block entities or POI edits. The test refuses an
-incomplete halo and an actual End city start at (124, 44). Neither test
-case lights, admits, or saves terrain.
+incomplete halo and an actual End city start at (124, 44).
+
+The successful cohort captures a separate 3×3 of ordinary columns for a
+one-time fresh light initialization. The test feeds the native decoration
+output back into the pinned `light` probe: the initialized neighborhood
+matches 60 bytes, and distinct center propagation and drain match 20,567
+bytes and 4,611 drained entries. Editing a returned detached body cannot
+change that captured input. Only the same center after drain may hand
+off unmarked pending ticks; a separate fixture refuses that path for
+actual marked blocks. The two queues are empty in this stock case and
+match native `ticks` before unpack or any tick callback. This does not
+light neighboring centers or make any chunk ready, admitted, or saved.

@@ -206,6 +206,7 @@ public final class GeneratedFeatureHandoffTest {
         var columns = columns(generated, biome, center);
         var light = WorldLighting.initializeFreshNeighborhood(CENTER, columns, true);
         var owner = new StockWaterPostProcessTest.ChunkWaterOwner(CENTER, centerColumn, light);
+        require(GeneratedPostMarks.withoutMarks(center, light).isEmpty(), "unmarked route accepted real marks");
         var pass = new GeneratedPostMarks(center, light, owner, facts);
         require(pass.takeAfterMarks().isEmpty() && owner.edits.isEmpty(), "initialized is not lit");
         var onlyEnabled = WorldLighting.initializeFreshNeighborhood(CENTER, columns, true);
