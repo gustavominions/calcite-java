@@ -97,7 +97,7 @@ public final class LegacyLevelFileFixOracleTest {
         for (String text : List.of(LEVEL.replace("4189", "2229"), LEVEL.replace("4189", "2550"),
                 LEVEL.replace("4189", "2729"), LEVEL.replace("4189", "4770"),
                 beforeUuidAndPreset.replace("DragonUUIDLeast:-6L", "DragonUUIDLeast:0L"),
-                beforeUuidAndPreset.replace("\"largeBiomes\"", "\"buffet\""),
+                beforeUuidAndPreset.replace("\"largeBiomes\"", "\"buffet\",generatorOptions:{biome_source:{type:\"minecraft:checkerboard\"}}"),
                 beforeUuidAndPreset.replace("DimensionData:{\"1\"", "DimensionData:{\"demo:custom\""),
                 "{Data:{DataVersion:4189,Player:{},Time:1L}}",
                 "{Data:{DataVersion:4189,WorldGenSettings:{dimensions:{\"demo:custom\":{generator:{type:\"demo:custom\"}}}}}}"))

@@ -104,7 +104,10 @@ historical 64-block air layer and writes modern structure placements
 without losing Nether or End seeds. For 1343–1451 it also accepts
 the stock v2 numeric and v3 named text forms for a bounded table of
 blocks, their old metadata variants, biomes and village/stronghold
-options. Other textual schemas, versions 2550–2729, buffet presets
+options. Stock buffet level metadata from 1343–2549 also accepts
+simple strict JSON before 1506 and typed settings afterward: fixed
+or layered biome sources and stock surface/cave/floating-island
+setup. Other textual schemas, versions 2550–2729, checkerboard buffet
 and custom dimensions are outside the slice.
 A raw world generation tag is preserved, with its original read
 diagnostic when the historical codec attempted to read it as a map.
@@ -139,11 +142,11 @@ is not safe to infer from a partial listing of a real world: with
 regions present, the fix requires reading Anvil sectors and compressed
 NBT, the 1493 chunk conversion, and migration of starts and references.
 
-Fourteen more sealed cases match both full references: `legacy-structures-no-chunks-1343`,
+Fifteen more sealed cases match both full references: `buffet-1343`, `legacy-structures-no-chunks-1343`,
 `flat-1343`, `flat-1519`, `bare-2230`, `bare-2730`, `bare-4189`, `little-4189`,
 `only-old-4189`, three raw 4189 world generation settings, `hardcore-4189`,
 `player-unversioned-4189` and `names-4189`. With all three virtual
-metadata profiles, 27 of 175 filefix cases match.
+metadata profiles, 28 of 175 filefix cases match.
 
 ### Generated template directory rename
 

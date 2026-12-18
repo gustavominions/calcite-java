@@ -1,5 +1,6 @@
 package calcite.oracle;
 
+import calcite.wire.NbtCodec.StringTag;
 import calcite.world.CommandSnbtPrefix;
 import calcite.world.LegacyWorldgenSettings;
 
@@ -9,6 +10,10 @@ final class LegacyWorldgenDataFixOracle {
     private LegacyWorldgenDataFixOracle() {}
 
     static Map<String, Object> run(SavedDataFixOracle.Input decoded) {
-        return Map.of("snbt", CommandSnbtPrefix.print(LegacyWorldgenSettings.upgrade(decoded.root(), decoded.version())));
+        var preset = decoded.root().children().get("generatorName");
+        var settings = preset instanceof StringTag name && name.value().equalsIgnoreCase("buffet")
+                ? LegacyBuffetWorldgen.upgrade(decoded.root(), decoded.version())
+                : LegacyWorldgenSettings.upgrade(decoded.root(), decoded.version());
+        return Map.of("snbt", CommandSnbtPrefix.print(settings));
     }
 }

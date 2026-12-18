@@ -176,8 +176,11 @@ both datafix flags together matches 64 of 1,701 cases on each axis.
 from old non-flat world settings saved at data versions 1519–2549.
 It carries the seed and feature/chest flags into the upgraded settings,
 including amplified, large-biome, customized, debug and default/fallback
-presets. It does not write a save or generate terrain. Flat and buffet
-options and already-structured dimensions stay outside this slice.
+presets. The typed stock buffet subset covers fixed or layered biome
+sources, surface/cave/floating-island generators, and stock defaults.
+It does not write a save or generate terrain. Flat, checkerboard,
+non-string biome lists and already-structured dimensions are outside
+this slice.
 
 ```sh
 python3 tools/parity_inventory.py --upstream "$PINNED_UPSTREAM" \
@@ -185,9 +188,10 @@ python3 tools/parity_inventory.py --upstream "$PINNED_UPSTREAM" \
   --datafix-legacy-worldgen-slice --probe datafix --gate observe --report target/datafix-legacy-worldgen.json
 ```
 
-Both references match 28 actual migrations. Neither needs the local game
+Both references match 32 actual migrations, including four stock buffet
+cases. Neither needs the local game
 bundle. The post-2832 flat settings flag still matches its same 24 inputs;
-with all seven datafix flags, 211 of 1,701 cases match and 1,490 remain
+with all seven datafix flags, 215 of 1,701 cases match and 1,486 remain
 unimplemented.
 
 ### Typed noise world settings slice
@@ -207,8 +211,8 @@ python3 tools/parity_inventory.py --upstream "$PINNED_UPSTREAM" \
 ```
 
 Both references match 23 additional changed world settings cases without
-the local game bundle. All eight datafix flags together match 234 of 1,701
-cases, with 1,467 still unimplemented.
+the local game bundle. All eight datafix flags together match 238 of 1,701
+cases, with 1,463 still unimplemented.
 
 ### Historical structure palette slice
 
@@ -306,7 +310,7 @@ python3 tools/parity_inventory.py --upstream "$PINNED_UPSTREAM" \
 
 Both references match all 12 changed map cases without a local game
 bundle. The other 12 map cases are unchanged. All nine datafix flags
-together match 246 of 1,701 cases and leave 1,455 unimplemented.
+together match 250 of 1,701 cases and leave 1,451 unimplemented.
 
 
 The build checks the exact source revision, tracked cleanliness, and the
