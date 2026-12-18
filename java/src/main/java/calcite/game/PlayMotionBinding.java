@@ -91,6 +91,9 @@ public final class PlayMotionBinding {
         return controller.changeRealm(destination,to,look);
     }
 
+    public Teleport respawn(AuthoritativeMovement.World destination,Vec3 to,Angles look){
+        return controller.respawn(destination,to,look);
+    }
     public AuthoritativeMovement.Snapshot snapshot() { return controller.snapshot(); }
 
     public static byte[] encodeTeleport(Teleport teleport) {

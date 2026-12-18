@@ -78,7 +78,7 @@ public final class StockPlayerSlots {
         return new CompoundTag(result);
     }
 
-    private static void ordinary(Stack stack) throws ProtocolException {
+    static void ordinary(Stack stack) throws ProtocolException {
         for (var change : stack.patch()) {
             if (change.component() == Component.BUNDLE_CONTENTS || change.component() == Component.CONTAINER
                     || change.component() == Component.PROFILE) {

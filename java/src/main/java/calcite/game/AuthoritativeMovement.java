@@ -213,6 +213,20 @@ public final class AuthoritativeMovement {
         return result;
     }
 
+    /** A new ordinary survival body, retaining the connection's next teleport ID and tick counter. */
+    public Teleport respawn(World destination,Vec3 to,Angles look){
+        Objects.requireNonNull(destination);Objects.requireNonNull(to);Objects.requireNonNull(look);
+        if(disconnected!=null||profile.body().alive()||profile.mode()!=Mode.SURVIVAL||
+                !profile.posture().waitingForRespawn()||invalid(to,look))
+            throw new IllegalStateException("movement owner does not have a normal dead survival player");
+        world=destination;profile=Profile.SURVIVAL;resetClientLoadTimer();
+        physics=new Physics(physics.position(),ZERO,false,false,false,false,null,false);
+        knownMovement=ZERO;positionThisClientTick=false;movedThisClientTick=false;floating=false;floatingTicks=0;
+        var result=teleport(to,look);
+        beginServerTick();
+        return result;
+    }
+
     public Teleport teleport(Vec3 to, Angles toFacing) { return teleportRelative(to, toFacing, 0); }
 
     /** Native Relative flags: protocol fields stay relative even as the resulting server state is absolute. */

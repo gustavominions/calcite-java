@@ -144,6 +144,17 @@ public final class NoiseTerrain {
         return new Column(low,blocks,floor,surface);
     }
 
+    final class CarveFluids {
+        private final TerrainAquifer local;
+        CarveFluids(int bx,int low,int bz,int high) {
+            local=settings.localAquifer?aquifer(bx,low,bz,bx+15,high-1,bz+15):null;
+        }
+        int at(int x,int y,int z) { return local==null?material(y,0f):local.substance(x,y,z,0f); }
+        boolean marks() { return local!=null&&local.marksFluid(); }
+    }
+
+    CarveFluids carveFluids(int bx,int low,int bz,int high) { return new CarveFluids(bx,low,bz,high); }
+
     private TerrainAquifer aquifer(int minX,int minY,int minZ,int maxX,int maxY,int maxZ) {
         return new TerrainAquifer(density,seed,settings.sea,AIR,fluid,LAVA,STONE,minX,minY,minZ,maxX,maxY,maxZ);
     }

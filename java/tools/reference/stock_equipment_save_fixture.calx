@@ -1,0 +1,41 @@
+module rig.stock_equipment_save_fixture
+
+import nbt.snbt.{parse}
+import nbt.tag.{Tag}
+import rig.registries.{load_vanilla}
+import std.env.{args}
+import std.fs.{read_text}
+import world.inventory.{Inventory}
+
+fn lowercase_hex(bytes: List<u8>) -> String {
+    let digits: [rune; 16] = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f']
+    var out = String()
+    for b in bytes {
+        out.push(digits[usize(u32(b) >> 4)])
+        out.push(digits[usize(b & 15)])
+    }
+    return out
+}
+
+pub fn main() {
+    let argv = args()
+    let input = read_text(argv[0].copy())!!
+    let loaded = load_vanilla()!
+    let items = loaded.items.value.copy()
+    for line in input.split("\n") {
+        if line == "" or line.starts_with("#") { continue }
+        let f = line.split("\t")
+        let Tag.Compound(data) = parse(f[1].copy())! else panic("fixture is not player data")
+        let selected = if let s = data.find(String("SelectedItemSlot")) { s.number_int() ?? 0 } else { 0 }
+        let inv = Inventory.read(data, items)
+        let held = inv.selected_id(selected)
+        var fields = JavaHashMap<String, Tag>()
+        inv.write(mut fields, selected)
+        fields.insert(String("SelectedItemSlot"), Tag.Int(selected))
+        var bytes = List<u8>()
+        Tag.Compound(fields).write_any(mut bytes)!
+        let hex = lowercase_hex(bytes)
+        let hand = if held == "" { String("minecraft:air") } else { held.copy() }
+        println("{f[0]}\t{hex}\t{hand}")
+    }
+}

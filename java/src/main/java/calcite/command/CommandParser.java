@@ -253,7 +253,7 @@ public final class CommandParser {
             case "gamemode" -> enumeration(r,"argument.gamemode.invalid","survival","creative","adventure","spectator");
             case "swing_animation" -> enumeration(r,"argument.swing_animation.invalid","none","whack","stab");
             case "feature" -> feature(r);
-            case "particle" -> CommandParticleArgument.parse(r,grammar);
+            case "particle" -> CommandParticleArgument.parse(r,grammar,snapshotNames);
             case "team_color" -> {
                 String name=r.word();
                 if (!COLORS.contains(name)) throw r.error("argument.color.invalid",name);
@@ -298,7 +298,11 @@ public final class CommandParser {
         }
         r.at=before;
         Tag supplied=r.snbt(false);
-        if (supplied instanceof NbtCodec.CompoundTag) throw new UnsupportedArgument("inline feature codec");
+        if (supplied instanceof NbtCodec.CompoundTag feature) {
+            String error=CommandFeatureCodec.error(feature,grammar);
+            if (error!=null) throw r.error("argument.resource_or_id.failed_to_parse",error);
+            return;
+        }
         throw r.error("argument.resource_or_id.failed_to_parse","Not a map: "+
                 calcite.world.CommandSnbtPrefix.print(supplied));
     }

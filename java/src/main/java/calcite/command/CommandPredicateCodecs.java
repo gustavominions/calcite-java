@@ -110,7 +110,7 @@ final class CommandPredicateCodecs {
                 .field("size",CommandPredicateCodecs::ints).finish();
     }
 
-    private String holders(Tag value,String registry) {
+    String holders(Tag value,String registry) {
         Set<String> names=grammar.registries.get(registry);
         if (names==null) names=snapshot.apply(registry);
         if (value instanceof StringTag tag && tag.value().startsWith("#")) {

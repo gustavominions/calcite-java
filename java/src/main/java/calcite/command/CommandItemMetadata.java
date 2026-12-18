@@ -36,10 +36,10 @@ final class CommandItemMetadata {
             case "lodestone_tracker" -> lodestone(value);
             case "can_break","can_place_on" -> blockPredicates(value);
             case "written_book_content","writable_book_content" -> book(value,grammar,id.endsWith("written_book_content"));
-            case "use_remainder","sulfur_cube_content" -> stackTemplate(value,grammar);
-            case "charged_projectiles" -> list(value,tag -> stackTemplate(tag,grammar),1024);
+            case "use_remainder","sulfur_cube_content" -> CommandStackTemplate.error(value,grammar,snapshot);
+            case "charged_projectiles" -> list(value,tag -> CommandStackTemplate.error(tag,grammar,snapshot),1024);
             case "container" -> list(value,tag -> new Row(tag).required("slot",slot -> range(slot,0,255))
-                    .required("item",item -> stackTemplate(item,grammar)).finish(),256);
+                    .required("item",item -> CommandStackTemplate.error(item,grammar,snapshot)).finish(),256);
             case "instrument" -> instrument(value,grammar,snapshot);
             case "consumable" -> consumable(value,grammar);
             default -> throw new CommandParser.UnsupportedArgument("item component "+id);
@@ -139,19 +139,6 @@ final class CommandItemMetadata {
         throw new CommandParser.UnsupportedArgument("bounded string diagnostic");
     }
 
-    private static String stackTemplate(Tag tag,CommandGrammar grammar) {
-        if (tag instanceof StringTag id && grammar.registries.get("minecraft:item").contains(qualified(id.value())))
-            return null;
-        if (!(tag instanceof CompoundTag values)) throw new CommandParser.UnsupportedArgument("stack template codec");
-        if (!(values.children().get("id") instanceof StringTag name) ||
-                !grammar.registries.get("minecraft:item").contains(qualified(name.value())))
-            throw new CommandParser.UnsupportedArgument("stack template registry diagnostic");
-        if (values.children().containsKey("components"))
-            throw new CommandParser.UnsupportedArgument("nested stack template components");
-        Tag amount=values.children().get("count");
-        return amount==null ? null : range(amount,1,99);
-    }
-
     private static String instrument(Tag data,CommandGrammar grammar,Function<String,Set<String>> snapshot) {
         if (data instanceof StringTag id) {
             Set<String> live=snapshot.apply("minecraft:instrument");
@@ -206,8 +193,7 @@ final class CommandItemMetadata {
             String error=element.apply(unwrap(item));
             if (error!=null) errors.add(error);
         }
-        if (!errors.isEmpty()) throw new CommandParser.UnsupportedArgument("list partial-value diagnostic");
-        return null;
+        return errors.isEmpty() ? null : String.join("; ",errors.reversed());
     }
 
     private record Row(CompoundTag map,List<String> errors) {

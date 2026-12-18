@@ -19,7 +19,9 @@ public final class CommandPredicateParticleTest {
         diagnostic("particle minecraft:vibration{destination:{type:\"minecraft:entity\",source_entity:[I;1,2,3,4]},arrival_in_ticks:7}",
                 "Entity position sources are not allowed");
         unsupported("clear @s *[container~{items:{contains:[{components:{custom_data:{x:1}}}]}}]","nested item predicate component matchers");
-        unsupported("particle minecraft:item{item:{id:\"minecraft:stick\",count:2}}","particle item template");
+        valid("particle minecraft:item{item:{id:\"minecraft:stick\",count:2}}");
+        unsupported("particle minecraft:item{item:{id:\"minecraft:stick\",components:{max_stack_size:2}}}",
+                "nested stack template components");
     }
 
     private static void diagnostic(String source,String detail) throws IOException {

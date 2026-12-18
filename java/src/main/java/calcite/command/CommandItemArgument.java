@@ -62,10 +62,12 @@ final class CommandItemArgument {
             CommandComponentArgument.require(value,grammar.entities);
             return;
         }
-        if (CommandItemValueCodecs.handles(component) || CommandItemMetadata.handles(component)) {
+        if (CommandItemValueCodecs.handles(component) || CommandItemMetadata.handles(component) ||
+                CommandItemVariants.handles(component)) {
             String error=CommandItemValueCodecs.handles(component)
                     ? CommandItemValueCodecs.error(component,value,grammar,snapshot)
-                    : CommandItemMetadata.error(component,value,grammar,snapshot);
+                    : CommandItemMetadata.handles(component) ? CommandItemMetadata.error(component,value,grammar,snapshot)
+                    : CommandItemVariants.error(component,value,grammar,snapshot);
             if (error!=null) {
                 r.at=at;
                 throw r.error(PREFIX+"malformed",component,error);

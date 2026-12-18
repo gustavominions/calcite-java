@@ -33,7 +33,8 @@ public final class BoundedPlayTranscript {
             bodies.add(packet);
         }
     }
-    private static final int EGRESS_BYTE_LIMIT=32<<20, PACKET_LIMIT=16<<10, CHUNK_ACK=id("chunk_batch_received"), KEEP_ALIVE=id("keep_alive"), TELEPORT_ACK=id("accept_teleportation");
+    private static final int EGRESS_BYTE_LIMIT=32<<20, PACKET_LIMIT=16<<10, CHUNK_ACK=id("chunk_batch_received"), KEEP_ALIVE=id("keep_alive"), TELEPORT_ACK=id("accept_teleportation"),
+            CLIENT_COMMAND=id("client_command");
     private static final MinecraftProtocol.State PLAY=MinecraftProtocol.State.PLAY;
     private static int id(String name){return PacketRegistry.id(MinecraftProtocol.State.PLAY,PacketRegistry.Direction.SERVERBOUND,name);}
 
@@ -76,6 +77,8 @@ public final class BoundedPlayTranscript {
         private final PlayDigIngress digging;
         private final PlayOrbTracking orb;
         private SavedDistanceOwner.Member distance;
+        private final PlaySavedRespawn respawn;
+        private boolean didRespawn;
         private PlaySavedRealmTransfer.Anchor realm;
         private int awaitingRealmAck=-1;
         private long realmAckBegan=Long.MIN_VALUE;
@@ -120,6 +123,12 @@ public final class BoundedPlayTranscript {
                        int radius,int readBudget,AuthoritativeMovement.Snapshot initial,OwnerObservation observed,
                        PlayInventoryIngress inventory,PlayHeldIngress held,PlayDigIngress digging,PlayOrbTracking orb,
                        PlaySavedRealmTransfer.Anchor realm,SavedDistanceOwner.Member distance){
+            this(motion,view,saved,radius,readBudget,initial,observed,inventory,held,digging,orb,realm,distance,null);
+        }
+        public Session(PlayMotionBinding motion,PlayerChunkView view,SavedChunkViewSource saved,
+                       int radius,int readBudget,AuthoritativeMovement.Snapshot initial,OwnerObservation observed,
+                       PlayInventoryIngress inventory,PlayHeldIngress held,PlayDigIngress digging,PlayOrbTracking orb,
+                       PlaySavedRealmTransfer.Anchor realm,SavedDistanceOwner.Member distance,PlaySavedRespawn respawn){
             this.motion=Objects.requireNonNull(motion);this.view=Objects.requireNonNull(view);
             this.saved=Objects.requireNonNull(saved);this.initial=Objects.requireNonNull(initial);
             this.observed=Objects.requireNonNull(observed);
@@ -130,7 +139,9 @@ public final class BoundedPlayTranscript {
                 throw new IllegalArgumentException("realm move requires a clean bounded session");
             if(distance!=null&&(inventory!=null||held!=null||digging!=null||orb!=null))
                 throw new IllegalArgumentException("saved distance requires a clean bounded session");
-            this.realm=realm;this.distance=distance;
+            if(respawn!=null&&(realm==null||(distance==null)!=(respawn.targetDistance()==null)))
+                throw new IllegalArgumentException("saved respawn requires a checked source, and both ticket graphs or neither");
+            this.realm=realm;this.distance=distance;this.respawn=respawn;
             if(distance!=null)saved.restrictTo(distance::eligible);
             if(inventory!=null)inventory.attach();
             if(held!=null)held.attach();
@@ -380,7 +391,8 @@ public final class BoundedPlayTranscript {
                 else if(id==KEEP_ALIVE){
                     var d=PacketRegistry.Direction.SERVERBOUND;
                     if(!e.liveness.answer(ConnectionKeepAlive.challenge(PLAY,d,packet),now))throw new ProtocolException(ConnectionKeepAlive.TIMEOUT_TRANSLATION);
-                }else if(PlayMotionBinding.supports(id))apply(e,s.motion.receive(packet),outputs);
+                }else if(id==CLIENT_COMMAND&&s.respawn!=null)respawn(e,packet,outputs);
+                else if(PlayMotionBinding.supports(id))apply(e,s.motion.receive(packet),outputs);
                 else if(s.inventory!=null&&PlayInventoryIngress.supports(id))s.inventory.receive(id,packet,outputs::add);
                 else if(s.held!=null&&PlayHeldIngress.supports(id))s.held.receive(packet,outputs::add,e.viewer);
                 else if(s.digging!=null&&s.digging.supports(id))s.digging.receive(id,packet,outputs::add,s.view::sent);
@@ -409,6 +421,37 @@ public final class BoundedPlayTranscript {
             finish(e,failed instanceof ProtocolException?CloseReason.REJECTED_PACKET:CloseReason.OWNER_FAILURE);
         }
     }
+    private void respawn(Exchange e,byte[] packet,TickOutput outputs)throws IOException{
+        if(calcite.wire.PlayRespawnPackets.readClientCommand(packet)!=calcite.wire.PlayRespawnPackets.ClientCommand.PERFORM_RESPAWN)
+            throw new ProtocolException("only ordinary respawn is supported on this saved route");
+        var s=e.session;var before=s.motion.snapshot();
+        if(s.didRespawn||before.profile().body().alive())return;
+        if(before.profile().mode()!=AuthoritativeMovement.Mode.SURVIVAL||!before.profile().posture().waitingForRespawn()||
+                before.profile().posture().credits())throw new ProtocolException("not an ordinary dead survival player");
+        var request=s.respawn;var landing=request.target().landing();var warp=s.motion.nextTeleportId();
+        var packets=request.packets(e.authenticated,s.realm,before,warp);
+        var next=s.realm.arrive(landing.dimension());var nextView=landing.view(request.viewRadius());
+        var arrived=s.distance==null?null:request.targetDistance().arrival(s.distance,e.authenticated,landing,s.realm,next,
+                request.viewRadius(),AuthoritativeMovement.Mode.SURVIVAL.name());
+        try{
+            // Original PlayerList consumes a construction ID for the new entity but publishes its former ID.
+            int drawn=request.reserveConstructionEntity().getAsInt();
+            if(drawn<0||drawn==s.realm.entity())throw new IllegalStateException("invalid reserved respawn construction ID");
+            var spawn=request.target().defaultSpawn();
+            var placed=s.motion.respawn(landing.collision(),landing.position(),new AuthoritativeMovement.Angles(spawn.yaw(),spawn.pitch()));
+            if(placed.id()!=warp)throw new IllegalStateException("saved respawn teleport ID changed");
+            e.latest=s.motion.snapshot();
+            s.reenter(nextView,e.latest,arrived);
+            if(arrived!=null){s.distance.close();s.distance=arrived;s.distance.enter(e.latest);}
+            s.realm=next;s.didRespawn=true;s.awaitingRealmAck=warp;s.realmAckBegan=Long.MIN_VALUE;
+            for(var p:packets)outputs.add(p);
+            outputs.add(calcite.wire.PlayRespawnPackets.writeHealth(new calcite.wire.PlayRespawnPackets.Health(20,20,5)));
+        }catch(RuntimeException failed){
+            if(arrived!=null&&s.distance!=arrived)arrived.close();
+            throw failed;
+        }
+    }
+
     private void registryTick(Exchange e,long now)throws IOException{
         var plan=e.reload;var machine=plan.machine();
         if(e.reloadRequested){

@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.HashSet;
+import java.util.function.Supplier;
 
 import static calcite.world.SurfaceAssets.bool;
 import static calcite.world.SurfaceAssets.i;
@@ -20,7 +21,7 @@ import static calcite.world.SurfaceAssets.text;
 public final class SurfaceTerrain {
     private static final int NONE=-1;
     private static final int AIR=state("minecraft:air"), STONE=state("minecraft:stone"),
-            WATER=state("minecraft:water"), PACKED_ICE=state("minecraft:packed_ice"), SNOW=state("minecraft:snow_block");
+            WATER=state("minecraft:water"), DIRT=state("minecraft:dirt"), PACKED_ICE=state("minecraft:packed_ice"), SNOW=state("minecraft:snow_block");
     private static final ChunkProperties BLOCKS=ChunkProperties.vanilla26_4_1();
     private static final int WS=WorldChunk.Heightmap.WORLD_SURFACE.mask();
     private static final int OF=WorldChunk.Heightmap.OCEAN_FLOOR.mask();
@@ -61,12 +62,25 @@ public final class SurfaceTerrain {
         root=compileRule(custom==null?settings.rule():custom,0);
     }
 
+    record CarvePlan(CarvingGeometry.Mask mask,Set<Integer> protectedStates) {}
+
     public NoiseTerrain.Chunk chunk(int cx,int cz,NoiseTerrain.Level level) {
-        SurfaceBiomeEdge.verify(climate,cx,cz,level);
+        return chunk(cx,cz,level,null);
+    }
+
+    NoiseTerrain.Chunk chunk(int cx,int cz,NoiseTerrain.Level level,Supplier<CarvePlan> carve) {
+        return chunk(cx,cz,level,level,carve);
+    }
+
+    NoiseTerrain.Chunk chunk(int cx,int cz,NoiseTerrain.Level level,NoiseTerrain.Level biomeLevel,Supplier<CarvePlan> carve) {
+        SurfaceBiomeEdge.verify(climate,cx,cz,biomeLevel);
         var from=terrain.chunk(cx,cz,level);
         int lo=Math.max(level.minY(),settings.minY());
         int hi=Math.min(level.topExclusive(),settings.minY()+settings.height());
         if(hi<=lo) return from;
+        CarvePlan plan=carve==null?null:carve.get();
+        if(plan!=null&&plan.mask.size()==0) plan=null;
+        var carvedFluids=plan==null?null:terrain.carveFluids(cx<<4,lo,cz<<4,hi);
         if(missingRuleNoise!=null) throw new IllegalStateException(
                 "Missing element ResourceKey[minecraft:worldgen/noise / "+missingRuleNoise+"]");
         int n=level.height()*256;
@@ -83,7 +97,7 @@ public final class SurfaceTerrain {
         Map<BiomeZoom.Quart,String> biomes=new HashMap<>();
         // As the original material run does, read block biomes through the quart zoom.
         var context=density.context();
-        var c=new Cursor(context,biomes,level.minY()>>2,(level.topExclusive()-1)>>2);
+        var c=new Cursor(context,biomes,biomeLevel.minY()>>2,(biomeLevel.topExclusive()-1)>>2);
         int[] ceiling=new int[hi-lo];
         for(int x=0;x<16;x++) for(int z=0;z<16;z++) {
             int at=(z<<4)|x, bx=(cx<<4)+x, bz=(cz<<4)+z;
@@ -102,20 +116,42 @@ public final class SurfaceTerrain {
                 ceiling[y-lo]=bottom;
             }
             int above=0, water=Integer.MIN_VALUE;
+            boolean carvedTop=false;
             for(int y=top-1;y>=lo;y--) {
                 int idx=((y-level.minY())<<8)|at, old=blocks[idx];
-                if(BLOCKS.air(old)) { above=0; water=Integer.MIN_VALUE; }
-                else if(BLOCKS.fluid(old)) { if(water==Integer.MIN_VALUE) water=y+1; }
-                else {
+                boolean carved=plan!=null&&plan.mask.carved(x,y,z);
+                if(BLOCKS.air(old)) {
+                    above=0; water=Integer.MIN_VALUE;
+                    if(!carved) carvedTop=false;
+                } else if(BLOCKS.fluid(old)) {
+                    if(water==Integer.MIN_VALUE) water=y+1;
+                    if(!carved) carvedTop=false;
+                } else {
                     c.y=y; c.above=++above; c.below=y-ceiling[y-lo]+1; c.water=water;
                     int next=root.choose(c);
+                    if(carved&&(next==NONE||!plan.protectedStates.contains(next))) {
+                        int removed=carvedFluids.at(bx,y,bz);
+                        if(removed!=STONE) {
+                            carvedTop|=c.above==1;
+                            blocks[idx]=removed;
+                            if(removed!=AIR&&carvedFluids.marks()) needsFluid[idx]=true;
+                            continue;
+                        }
+                    }
+                    if(carvedTop) {
+                        if(next==DIRT) {
+                            c.above=1;
+                            next=root.choose(c);
+                        }
+                        carvedTop=false;
+                    }
                     if(next==NONE) next=AIR;
                     blocks[idx]=next;
                     if(BLOCKS.fluid(next)) needsFluid[idx]=true;
                 }
             }
             if(topBiome.equals("minecraft:frozen_ocean")||topBiome.equals("minecraft:deep_frozen_ocean"))
-                iceberg(blocks,at,bx,bz,initial,c.preliminary(),topBiome,level);
+                iceberg(blocks,at,bx,bz,initial,c.preliminary(),topBiome,level,plan==null?null:plan.mask);
         }
         // ProtoChunk.getBlockState reads canonical air from a section with no non-air blocks,
         // even when that section's palette contains an explicit cave-air state.
@@ -160,7 +196,7 @@ public final class SurfaceTerrain {
         return height;
     }
 
-    private void iceberg(int[] blocks,int column,int x,int z,int initial,int lowest,String biome,NoiseTerrain.Level level) {
+    private void iceberg(int[] blocks,int column,int x,int z,int initial,int lowest,String biome,NoiseTerrain.Level level,CarvingGeometry.Mask mask) {
         double surface=Math.abs((double)noise("minecraft:iceberg_surface").sample(x,0,z)*8.25);
         double pillar=noise("minecraft:iceberg_pillar").sample(x*1.28,0,z*1.28)*15.0f;
         double buffer=Math.min(surface,pillar);
@@ -180,7 +216,8 @@ public final class SurfaceTerrain {
             if(ice) {
                 int rock=PACKED_ICE;
                 if(count<=maxSnow&&y>minSnow) { rock=SNOW; count++; }
-                if(y>=level.minY()&&y<level.topExclusive()) blocks[((y-level.minY())<<8)|column]=rock;
+                if(y>=level.minY()&&y<level.topExclusive()&&(mask==null||!mask.carved(x&15,y,z&15)))
+                    blocks[((y-level.minY())<<8)|column]=rock;
             }
         }
     }
@@ -222,7 +259,7 @@ public final class SurfaceTerrain {
             return biomeCache.computeIfAbsent(key,k->climate.biomeAtQuart(k.x(),k.y(),k.z()));
         }
         int preliminary() {
-            if(minSurface==Integer.MIN_VALUE) minSurface=(int)Math.floor(density.preliminarySurface(densityScratch,x,z))+surfaceDepth-8;
+            if(minSurface==Integer.MIN_VALUE) minSurface=(int)Math.floor(density.preliminaryForTerrain(densityScratch,x,z))+surfaceDepth-8;
             return minSurface;
         }
     }

@@ -50,7 +50,11 @@ final class CommandGrammar {
                 raw.add(new Raw(Integer.parseInt(item[2]),Integer.parseInt(item[3]),
                         Integer.parseInt(item[4]),item[5],item[6],HexFormat.of().parseHex(item[7])));
             }
-            if (raw.size()!=2471 || registries.size()!=13 || registries.get("minecraft:entity_type").size()<160) throw new IllegalStateException("incomplete command grammar");
+            if (raw.size()!=2471 || registries.size()!=15
+                    || registries.getOrDefault("minecraft:entity_type",Set.of()).size()<160
+                    || registries.getOrDefault("minecraft:worldgen/feature_type",Set.of()).size()!=59
+                    || registries.getOrDefault("minecraft:worldgen/block_state_provider_type",Set.of()).size()!=10)
+                throw new IllegalStateException("incomplete command grammar");
             var children=new ArrayList<ArrayList<Integer>>();
             for (int i=0;i<raw.size();i++) children.add(new ArrayList<>());
             for (int i=1;i<raw.size();i++) {

@@ -1,0 +1,110 @@
+/// Original sign editor packet order and original sign/block-entity update projection.
+module sign_wire_fixture
+
+import nbt.tag.{Tag}
+import protocol.play.{ClientboundBlockEntityData,ClientboundBlockUpdate,ClientboundOpenSignEditor,ServerboundSignUpdate}
+import protocol.state.{State}
+import protocol.wire.{Writer,write_packet}
+import server.configuration.{strip_color}
+import std.bytes.{hex}
+import world.block_entity_updates.{block_entity_ids,sends_update_packet,update_tag}
+import world.block_use.{sign_lines_of,styled_line}
+import world.pos.{BlockPos}
+
+fn emit(w:own Writer){
+    if let e=w.problem(){panic(e)}
+    let out=hex(w.into_bytes())
+    println(out)
+}
+fn open(pos:BlockPos,state:i32,front:bool){
+    var update=Writer.new()
+    write_packet(ClientboundBlockUpdate{pos:pos,state:state},State.Play,mut update)
+    emit(update)
+    var editor=Writer.new()
+    write_packet(ClientboundOpenSignEditor{pos:pos,slot:if front {1}else{0}},State.Play,mut editor)
+    emit(editor)
+}
+fn edit(pos:BlockPos,front:bool,lines:List<String>){
+    assert(lines.len()==4)
+    var w=Writer.new()
+    write_packet(ServerboundSignUpdate{pos:pos,line0:lines[0].copy(),line1:lines[1].copy(),line2:lines[2].copy(),
+        line3:lines[3].copy(),slot:if front {1}else{0}},State.Play,mut w)
+    emit(w)
+}
+fn metadata(kind:String,pos:BlockPos)->JavaHashMap<String,Tag>{
+    var s=JavaHashMap<String,Tag>()
+    s.insert("id",Tag.Str(kind.copy()))
+    s.insert("x",Tag.Int(pos.x))
+    s.insert("y",Tag.Int(pos.y))
+    s.insert("z",Tag.Int(pos.z))
+    s.insert("keepPacked",Tag.Byte(0))
+    s.insert("components",Tag.Compound(JavaHashMap<String,Tag>()))
+    return s
+}
+fn side(lines:List<Tag>)->JavaHashMap<String,Tag>{
+    var s=JavaHashMap<String,Tag>()
+    s.insert("messages",Tag.List(lines.copy()))
+    return s
+}
+fn change(side0:JavaHashMap<String,Tag>,raw:List<String>,filtered:List<String>)->Tag{
+    let original=sign_lines_of(side0,false)
+    var message=List<Tag>()
+    var filtered_message=List<Tag>()
+    for i in 0..raw.len(){
+        message.push(styled_line(original[i].copy(),strip_color(raw[i].copy())))
+        filtered_message.push(styled_line(original[i].copy(),filtered[i].copy()))
+    }
+    var s=side0.copy()
+    s.insert("messages",Tag.List(message.copy()))
+    if message==filtered_message {
+        _=s.remove("filtered_messages")
+    } else {
+        s.insert("filtered_messages",Tag.List(filtered_message))
+    }
+    return Tag.Compound(s)
+}
+fn send_tag(kind:String,pos:BlockPos,saved:JavaHashMap<String,Tag>){
+    assert(sends_update_packet(kind.copy()))
+    let ids=block_entity_ids()
+    let id=ids[kind.copy()]
+    let tag=Tag.Compound(update_tag(kind,saved,false,none))
+    var w=Writer.new()
+    write_packet(ClientboundBlockEntityData{pos:pos,kind:id,tag:tag},State.Play,mut w)
+    emit(w)
+}
+pub fn main(){
+    let oak=BlockPos{x:-17,y:-51,z:136}
+    let hanging=BlockPos{x:300,y:81,z:-301}
+    let lines:List<String>=["§aGuides","Nørth 🧭","","Shore"]
+    let rear:List<String>=["Rear","South","Entry",""]
+    let empty:List<Tag>=[Tag.Str(""),Tag.Str(""),Tag.Str(""),Tag.Str("")]
+    open(oak,6908,true)
+    edit(oak,true,lines.copy())
+    var style=JavaHashMap<String,Tag>()
+    style.insert("text",Tag.Str("Old"))
+    style.insert("color",Tag.Str("gold"))
+    var front=side([Tag.Compound(style),Tag.Str(""),Tag.Str(""),Tag.Str("")])
+    front.insert("color",Tag.Str("blue"))
+    front.insert("has_glowing_text",Tag.Byte(1))
+    var saved=metadata("minecraft:sign",oak)
+    saved.insert("front_text",change(front,lines,["Guides","Nørth 🧭","","Shore"]))
+    saved.insert("back_text",Tag.Compound(side(empty.copy())))
+    saved.insert("is_waxed",Tag.Byte(0))
+    send_tag("minecraft:sign",oak,saved)
+
+    open(hanging,7552,false)
+    edit(hanging,false,rear.copy())
+    var rear_saved=metadata("minecraft:hanging_sign",hanging)
+    rear_saved.insert("front_text",Tag.Compound(side(empty.copy())))
+    rear_saved.insert("back_text",change(side(empty.copy()),rear,["Rear","","Entry",""]))
+    rear_saved.insert("is_waxed",Tag.Byte(0))
+    send_tag("minecraft:hanging_sign",hanging,rear_saved)
+
+    let statue=BlockPos{x:2,y:72,z:4}
+    send_tag("minecraft:copper_golem_statue",statue,metadata("minecraft:copper_golem_statue",statue))
+
+    var long=String()
+    for _ in 0..382 {long.push('x')}
+    long.push('🧭')
+    edit(oak,false,[long,"123","","four"])
+}

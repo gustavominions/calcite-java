@@ -226,6 +226,12 @@ Use a separate process or a metered runtime before accepting untrusted plugins.
   description/translation references against exact header names. It
   does not validate an archive, trust a source path, or load a resource.
   See [original metadata fixture](../optional/chicory/fixtures/reference/RESOURCE-METADATA.md).
+- The Wasm directory import preview lists ordered imports directly from
+  bounded caller-supplied bytes. It verifies section framing and UTF-8
+  names using original import-kind decoding and limits. It is not module
+  validation, grant selection or a loader; other section payloads are
+  skipped and guest code is never run. See
+  [original import reader fixture](../optional/chicory/fixtures/reference/WASM-IMPORTS.md).
 - `calcite.plugin.PluginHostTest` builds and loads real fixture JARs with a full
   JDK. `LegacyBundleTest` exercises metadata validation and path rejection
   without extraction. `CalciteV1CoreTest` checks wire golden vectors and

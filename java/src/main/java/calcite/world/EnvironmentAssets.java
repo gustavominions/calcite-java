@@ -30,7 +30,10 @@ final class EnvironmentAssets {
     private static final String DATA = "data/minecraft/";
     private static final Set<String> COMMAND_REGISTRIES = Set.of("worldgen/feature","worldgen/structure",
             "worldgen/template_pool","world_clock","timeline","damage_type","enchantment","dialog",
-            "worldgen/biome","trim_pattern","trim_material","jukebox_song","test_instance","test_environment");
+             "worldgen/biome","trim_pattern","trim_material","jukebox_song","test_instance","test_environment",
+            "cat_variant","cat_sound_variant","wolf_variant","wolf_sound_variant","pig_variant","pig_sound_variant",
+            "cow_variant","cow_sound_variant","chicken_variant","chicken_sound_variant","frog_variant",
+            "zombie_nautilus_variant","painting_variant","banner_pattern","block_transformer","instrument","decorated_pot_pattern");
 
     record Dimension(Map<?,?> attributes, List<Map<?,?>> timelines) {}
 

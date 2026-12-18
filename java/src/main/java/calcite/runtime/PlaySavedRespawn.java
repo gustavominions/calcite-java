@@ -1,0 +1,59 @@
+package calcite.runtime;
+
+import calcite.game.AuthoritativeMovement;
+import calcite.wire.*;
+import calcite.wire.LoginConfigurationSession.Result;
+import calcite.world.BlockPos;
+import calcite.world.ChunkPos;
+import calcite.world.SavedWorldStart;
+import java.io.IOException;
+import java.util.*;
+import java.util.function.IntSupplier;
+
+/** Narrow original default-world survival respawn. Combat/loot and optional gameplay adapters are external. */
+public record PlaySavedRespawn(SavedWorldStart.WorldRespawn target,PinnedVanillaRegistrySnapshot registry,
+                               Optional<PlayJoinPackets.GameMode> previous,CommandTreePacket.Tree commands,
+                               int permission,int viewRadius,IntSupplier reserveConstructionEntity,SavedDistanceOwner targetDistance) {
+    public PlaySavedRespawn {
+        Objects.requireNonNull(target);Objects.requireNonNull(registry);Objects.requireNonNull(previous);
+        Objects.requireNonNull(commands);Objects.requireNonNull(reserveConstructionEntity);
+        if(permission<0||permission>4||viewRadius<1||viewRadius>3)throw new IllegalArgumentException("invalid bounded respawn settings");
+    }
+
+    List<byte[]> packets(Result verified,PlaySavedRealmTransfer.Anchor from,AuthoritativeMovement.Snapshot deceased,int id)
+            throws IOException{
+        var landing=target.landing();
+        if(!from.permits(verified,landing)||from.dimension().equals(landing.dimension()))
+            throw new ProtocolException("ordinary bounded respawn requires its verified saved destination in a different realm");
+        int type=registry.networkId("minecraft:dimension_type",landing.dimensionType())
+                .orElseThrow(()->new ProtocolException("respawn destination type is not registered"));
+        var level=landing.catalogue().stream().filter(d->d.instance().equals(landing.dimension())).findFirst().orElseThrow();
+        var old=deceased.position();var next=landing.position();
+        var center=ChunkPos.containing(next.x(),next.z());
+        var spawn=new PlayJoinPackets.SpawnInfo(type,landing.dimension(),PlayJoinPackets.GameMode.SURVIVAL,previous,level.flat(),
+                Optional.of(new PlayJoinPackets.GlobalPos(from.dimension(),new BlockPos((int)Math.floor(old.x()),
+                        (int)Math.floor(old.y()),(int)Math.floor(old.z())))),0,level.seaLevel());
+        var worldSpawn=target.defaultSpawn();
+        var empty=PlayLevelInfoPackets.Stack.empty();
+        var out=new ArrayList<byte[]>();
+        out.add(PlayJoinPackets.writeAbilities(PlayJoinPackets.Abilities.of(PlayJoinPackets.GameMode.SURVIVAL)));
+        out.add(PlayRespawnPackets.writeRespawn(PlayRespawnPackets.Respawn.afterDeath(spawn)));
+        out.add(PlayJoinBootstrap.writePosition(new PlayJoinBootstrap.PlayerPosition(id,next.x(),next.y(),next.z(),0,0,0,
+                worldSpawn.yaw(),worldSpawn.pitch(),0)));
+        out.add(PlayLevelInfoPackets.writeSpawn(worldSpawn));
+        out.add(PlayJoinPackets.writeDifficulty(new PlayJoinPackets.DifficultyChange(target.difficulty(),target.difficultyLocked())));
+        out.add(PlayRespawnPackets.writeExperience(new PlayRespawnPackets.Experience(0,0,0)));
+        out.add(PlayLevelInfoPackets.writePostEffects(List.of()));
+        out.add(PlayLevelInfoPackets.writeBorder(target.border()));
+        out.add(PlayLevelInfoPackets.writeTime(target.time(registry)));
+        out.add(PlayLevelInfoPackets.writeSpawn(worldSpawn));
+        out.add(PlayLevelInfoPackets.writeGameEvent(new PlayLevelInfoPackets.GameEvent(13,0)));
+        out.add(PlayLevelInfoPackets.writeTickingState(new PlayLevelInfoPackets.TickingState(20,false)));
+        out.add(PlayLevelInfoPackets.writeTickingStep(0));
+        out.add(PlayJoinBootstrap.writeEntityEvent(new PlayJoinBootstrap.EntityEvent(from.entity(),(byte)(24+permission))));
+        out.add(CommandTreePacket.write(commands));
+        out.add(PlayWorldPackets.writeChunkCenter(new PlayWorldPackets.ChunkCenter(center.x(),center.z())));
+        out.add(PlayLevelInfoPackets.writeContent(new PlayLevelInfoPackets.Content(0,1,Collections.nCopies(46,empty),empty)));
+        return List.copyOf(out);
+    }
+}

@@ -17,7 +17,7 @@ final class CommandParticleArgument {
     private static final Set<String> BLOCK=Set.of("block","block_marker","falling_dust","dust_pillar","block_crumble");
     private CommandParticleArgument() {}
 
-    static void parse(CommandReader r,CommandGrammar grammar) {
+    static void parse(CommandReader r,CommandGrammar grammar,Function<String,Set<String>> snapshot) {
         String id=r.identifier();
         if (!grammar.registries.get("minecraft:particle_type").contains(id))
             throw r.error("particle.notFound",id);
@@ -65,11 +65,7 @@ final class CommandParticleArgument {
                     fields.require("burst_impulse_base",CommandParticleArgument::numberError);
             }
             case "item" -> {
-                fields.require("item",value -> {
-                    if (value instanceof StringTag item && grammar.registries.get("minecraft:item").contains(qualified(item.value())))
-                        return null;
-                    throw new CommandParser.UnsupportedArgument("particle item template codec");
-                });
+                fields.require("item",value -> CommandStackTemplate.error(value,grammar,snapshot));
             }
             default -> {}
         }

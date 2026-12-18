@@ -87,12 +87,16 @@ public final class SavedDistanceOwner {
         members.put(who.entity(),selected);return selected;
     }
     Member arrival(Member leaving,Result verified,PlaySavedRealmTransfer requested,PlaySavedRealmTransfer.Anchor into)throws ProtocolException{
-        check();leaving.checkRealm(verified,requested.source());
+        return arrival(leaving,verified,requested.landing(),requested.source(),into,requested.viewRadius(),requested.actor().mode().name());
+    }
+    Member arrival(Member leaving,Result verified,SavedWorldStart.Landing landing,PlaySavedRealmTransfer.Anchor from,
+                   PlaySavedRealmTransfer.Anchor into,int radius,String mode)throws ProtocolException{
+        check();leaving.checkRealm(verified,from);
         var old=leaving.graphOwner();
-        if(old==this||requested.landing()!=approvedLanding||old.viewRange!=viewRange||old.simulationRange!=simulationRange||
-                old.spectatorsGenerateChunks!=spectatorsGenerateChunks||requested.viewRadius()!=viewRange||!requested.source().sameAdmission(into))
+        if(old==this||landing!=approvedLanding||old.viewRange!=viewRange||old.simulationRange!=simulationRange||
+                old.spectatorsGenerateChunks!=spectatorsGenerateChunks||radius!=viewRange||!from.sameAdmission(into))
             throw new ProtocolException("distance handoff target must be the exact prepared landing and owner ranges");
-        var visit=new Visit(verified.profile().id(),into.entity(),approvedLanding.position(),requested.actor().mode().name(),into.dimension(),
+        var visit=new Visit(verified.profile().id(),into.entity(),approvedLanding.position(),mode,into.dimension(),
                 approvedLanding.dimensionType());
         vacant(visit);
         return issue(visit,null,null,into);

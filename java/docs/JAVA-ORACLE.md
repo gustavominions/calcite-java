@@ -77,13 +77,13 @@ the game bundle. Pass the optional inputs explicitly to expand Java replay:
 python3 tools/parity_inventory.py --upstream /tmp/calcite-oracle \
   --native-adapter /tmp/calcite-native-rig --native-receipt /tmp/calcite-native-rig.json \
   --registry-snapshot "$LOCAL_REGISTRY_EXPORT" --vanilla-bundle "$LOCAL_VANILLA_BUNDLE" \
-  --surface-assets "$LOCAL_GENERATED_SURFACE_EXPORT" \
+  --surface-assets "$LOCAL_GENERATED_SURFACE_EXPORT" --carver-assets "$LOCAL_CARVER_EXPORT" \
   --gate native-full --report target/parity-inventory-assets.json
 ```
 
 The [registry export](JAVA-REGISTRIES-ORACLE.md),
 [game bundle](JAVA-ENVIRONMENT-ORACLE.md), and
-[material graph export](JAVA-SURFACE-MATERIALS.md) may be supplied independently. With
+[material graph export](JAVA-SURFACE-MATERIALS.md) may be supplied independently. The [carver export](JAVA-CARVERS.md) also requires the material graph export. With
 an input omitted, its probe is unadvertised and its cases are still in the
 denominator. The [parity status matrix](JAVA-PARITY-STATUS.md) lists outcomes
 for each option. Windows-only cases remain unverified on Linux.

@@ -19,6 +19,11 @@ public final class TerrainDensity {
 
     public float preliminarySurface(ClimateRouter.Context context,int blockX,int blockZ) {
         requireAxis(blockX,1,1); requireAxis(blockZ,1,1);
+        return preliminaryForTerrain(context,blockX,blockZ);
+    }
+
+    // Internal generation uses the packed-int world and is not a public density volume request.
+    float preliminaryForTerrain(ClimateRouter.Context context,int blockX,int blockZ) {
         return graph.terrainValue(context,SURFACE,blockX,0,blockZ,false);
     }
 

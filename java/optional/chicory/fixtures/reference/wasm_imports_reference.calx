@@ -1,0 +1,111 @@
+// Pinned directory import reader on inert caller bytes, with no engine or guest execution.
+module wasm_imports_reference
+import plugin.wasm_imports.{IMPORTS_MAX, NAME_MAX, NAMES_MAX, wasm_imports}
+import std.bytes.{from_hex}
+
+fn check(condition: bool, what: String) {
+    if not condition { panic(what) }
+}
+
+fn good(label: String, hex: String, modules: List<String>, names: List<String>, kinds: List<u8>) {
+    let imports = wasm_imports(from_hex(hex)!)!
+    check(imports.len() == modules.len(), "count {label}")
+    for j in 0..imports.len() {
+        check(imports[j].from == modules[j] and imports[j].name == names[j] and imports[j].kind == kinds[j],
+              "import {j} of {label}")
+    }
+    println("{label} ok {imports.len()}")
+}
+
+fn error(label: String, bytes: List<u8>, expected: String) {
+    match wasm_imports(bytes) {
+        ok(_) => panic("unexpected acceptance {label}"),
+        err(problem) => {
+            check(problem == expected, "problem {label}: {problem}")
+            println("{label} error {problem}")
+        }
+    }
+}
+
+fn leb(bytes: mut List<u8>, n: u32) {
+    var value = n
+    while value >= 128 {
+        bytes.push(u8.wrap(value & 127) | 128)
+        value >>= 7
+    }
+    bytes.push(u8.wrap(value))
+}
+
+fn section(payload: List<u8>) -> List<u8> {
+    var bytes = from_hex("0061736d0100000002")!
+    leb(mut bytes, u32.wrap(payload.len()))
+    bytes.extend(payload)
+    return bytes
+}
+
+fn bounded() {
+    check(NAME_MAX == 1024 and NAMES_MAX == 1048576 and IMPORTS_MAX == 100000,
+          "exact upstream bounds")
+    var dense: List<u8> = []
+    leb(mut dense, IMPORTS_MAX)
+    for _ in 0u32..IMPORTS_MAX {
+        dense.extend([0,0,0,0])
+    }
+    let zeros = wasm_imports(section(dense))!
+    check(zeros.len() == 100000 and zeros[0].from == "" and zeros[99999].name == "", "exactly 100000 imports")
+    println("count_boundary ok {zeros.len()}")
+
+    for extra in [false,true] {
+        var payload: List<u8> = []
+        leb(mut payload, if extra { 513 } else { 512 })
+        for _ in 0..512 {
+            for _ in 0..2 {
+                leb(mut payload, 1024)
+                for _ in 0..1024 { payload.push(0x61) }
+            }
+            payload.extend([0,0])
+        }
+        if extra {
+            payload.extend([1,0x61,0,0,0])
+            error("names_over", section(payload), "its import names are over 1048576 bytes")
+        } else {
+            let full = wasm_imports(section(payload))!
+            check(full.len() == 512 and full[0].from == String("a").repeat(1024)
+                  and full[511].name == String("a").repeat(1024), "aggregate name ceiling allowed")
+            println("names_boundary ok {full.len()}")
+        }
+    }
+}
+
+pub fn main() {
+    good("no_imports", "0061736d01000000", [], [], [])
+    good("padded_zero", "0061736d010000000282008000", [], [], [])
+    good("skip_payload", "0061736d01000000ff02ffff0a027fff", [], [], [])
+    good("mixed", "0061736d01000000026a080a63616c636974655f7631036c6f6700ffffffff0f03656e760a63616c785f777269746500000178017401700102030178016d0207ffffffffffffffffff010001780167037b010178016504000002cf8004f09090b7000003656e760a63616c785f77726974650000", ["calcite_v1","env","x","x","x","x","π","env"], ["log","calx_write","t","m","g","e","𐐷","calx_write"], [0,0,1,2,3,4,0,0])
+    error("no_header", from_hex("00")!, "not a WebAssembly module")
+    error("future_header", from_hex("0061736d02000000")!, "not a version 1 WebAssembly module")
+    error("section_cut", from_hex("0061736d010000000280")!, "ends early at byte 10")
+    error("u32_high", from_hex("0061736d01000000028080808010")!, "a number at byte 9 is too big")
+    error("u32_continuation", from_hex("0061736d01000000028080808080")!, "a number at byte 9 is too long")
+    error("section_oversize", from_hex("0061736d010000000201")!, "section 2 at byte 10 runs past the end")
+    error("section_unsigned", from_hex("0061736d01000000ffffffffff0f")!, "section 255 at byte 14 runs past the end")
+    error("duplicate_section", from_hex("0061736d01000000020100020100")!, "more than one import section")
+    error("count_unsigned", from_hex("0061736d010000000205ffffffff0f")!, "4294967295 imports, more than 100000")
+    error("count_over", from_hex("0061736d010000000203a18d06")!, "100001 imports, more than 100000")
+    error("empty_section", from_hex("0061736d010000000200")!, "ends early at byte 10")
+    error("trailing", from_hex("0061736d01000000020200ff")!, "the import section has 1 bytes after its last import")
+    error("name_over", from_hex("0061736d010000000203018108")!, "a name at byte 11 is longer than 1024 bytes")
+    error("name_runs_past_section", from_hex("0061736d0100000002020101000100")!, "ends early at byte 12")
+    error("bad_utf8", from_hex("0061736d0100000002070102c080000000")!, "a name at byte 11 isn't UTF-8")
+    error("bad_surrogate", from_hex("0061736d0100000002080103eda080000000")!, "a name at byte 11 isn't UTF-8")
+    error("unknown_kind", from_hex("0061736d0100000002060101780179ff")!, "import `x.y` has unknown kind 255")
+    error("table_repr", from_hex("0061736d0100000002070101780179016e")!, "unsupported table type 110 at byte 16")
+    error("limits_flags", from_hex("0061736d01000000020701017801790208")!, "unknown limits flags 8 at byte 16")
+    error("u64_high", from_hex("0061736d0100000002110101780179020480808080808080808002")!, "a number at byte 17 is too big")
+    error("u64_continuation", from_hex("0061736d0100000002110101780179020480808080808080808080")!, "a number at byte 17 is too long")
+    error("value_type", from_hex("0061736d0100000002070101780179036e")!, "unsupported value type 110 at byte 16")
+    error("mutability", from_hex("0061736d0100000002080101780179037f02")!, "global import `x.y` has mutability 2")
+    error("tag_attribute", from_hex("0061736d01000000020701017801790401")!, "tag import `x.y` has attribute 1")
+    error("proper_stream_required", from_hex("0061736d010000000208010178017900001f")!, "the import section has 1 bytes after its last import")
+    bounded()
+}

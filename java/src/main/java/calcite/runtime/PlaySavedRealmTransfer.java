@@ -37,6 +37,7 @@ public record PlaySavedRealmTransfer(PinnedVanillaRegistrySnapshot registry, Sav
         public String dimension(){return dimension;}
         public int entity(){return entity;}
         public boolean sameAdmission(Anchor other){return other!=null&&admission==other.admission;}
+        boolean permits(Result verified,SavedWorldStart.Landing destination){return destination.matches(verified,world);}
         Anchor arrive(String target){return new Anchor(world,target,entity,admission);}
     }
     public PlaySavedRealmTransfer {

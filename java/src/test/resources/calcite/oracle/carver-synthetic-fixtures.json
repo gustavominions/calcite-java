@@ -1,0 +1,226 @@
+[
+  {
+    "id": "paths",
+    "source": {
+      "seed": "-88762531",
+      "settings": "minecraft:overworld",
+      "level": [
+        -64,
+        96
+      ],
+      "source": {
+        "type": "minecraft:fixed",
+        "biome": "minecraft:plains"
+      },
+      "ops": [
+        [
+          "carve",
+          7,
+          -11
+        ],
+        [
+          "carve",
+          8,
+          -11
+        ]
+      ],
+      "carvers": [
+        {
+          "type": "minecraft:cave",
+          "probability": 0.9,
+          "y": {
+            "type": "minecraft:uniform",
+            "min_inclusive": {
+              "absolute": -28
+            },
+            "max_inclusive": {
+              "absolute": 21
+            }
+          },
+          "count": 5,
+          "thickness": {
+            "type": "minecraft:uniform",
+            "min_inclusive": 1.1,
+            "max_exclusive": 3.75
+          },
+          "weird_thickness_bias": true,
+          "room_vertical_radius_multiplier": 1.8,
+          "horizontal_radius_multiplier": 1.25,
+          "vertical_radius_multiplier": 0.95,
+          "start_vertical_radius_multiplier": 1.1,
+          "floor_level": -0.7
+        },
+        {
+          "type": "minecraft:canyon",
+          "probability": 0.63,
+          "y": {
+            "absolute": 12
+          },
+          "vertical_rotation": {
+            "type": "minecraft:uniform",
+            "min_inclusive": -0.21,
+            "max_exclusive": 0.32
+          },
+          "shape": {
+            "distance_factor": 0.85,
+            "thickness": 3.4,
+            "width_smoothness": 3,
+            "horizontal_radius_factor": 1.24,
+            "vertical_radius_default_factor": 0.65,
+            "vertical_radius_center_factor": 0.4,
+            "y_scale": 2.25
+          }
+        }
+      ]
+    },
+    "sha256": "81ff3254f549e89e3a8cb0b1205b915b3a586e3771236ba2174f7b9103c79284"
+  },
+  {
+    "id": "native-biome-list",
+    "source": {
+      "seed": "9831231",
+      "settings": "minecraft:nether",
+      "level": [
+        0,
+        64
+      ],
+      "source": {
+        "type": "minecraft:fixed",
+        "biome": "minecraft:basalt_deltas"
+      },
+      "ops": [
+        [
+          "carve",
+          -10,
+          14
+        ]
+      ]
+    },
+    "sha256": "a3e455cf8775352ad7d8c77e2b969f6eab35b41c9507bcc2bea8729d34ed9096"
+  },
+  {
+    "id": "legacy-upper-chunk",
+    "source": {
+      "seed": "-88762531",
+      "settings": "minecraft:overworld",
+      "level": [
+        -64,
+        96
+      ],
+      "source": {
+        "type": "minecraft:fixed",
+        "biome": "minecraft:plains"
+      },
+      "ops": [
+        [
+          "carve",
+          9,
+          -53
+        ]
+      ],
+      "carvers": [
+        {
+          "type": "minecraft:cave",
+          "probability": 0.9,
+          "y": {
+            "type": "minecraft:uniform",
+            "min_inclusive": {
+              "absolute": -28
+            },
+            "max_inclusive": {
+              "absolute": 21
+            }
+          },
+          "count": 5,
+          "thickness": {
+            "type": "minecraft:uniform",
+            "min_inclusive": 1.1,
+            "max_exclusive": 3.75
+          },
+          "weird_thickness_bias": true,
+          "room_vertical_radius_multiplier": 1.8,
+          "horizontal_radius_multiplier": 1.25,
+          "vertical_radius_multiplier": 0.95,
+          "start_vertical_radius_multiplier": 1.1,
+          "floor_level": -0.7
+        },
+        {
+          "type": "minecraft:canyon",
+          "probability": 0.63,
+          "y": {
+            "absolute": 12
+          },
+          "vertical_rotation": {
+            "type": "minecraft:uniform",
+            "min_inclusive": -0.21,
+            "max_exclusive": 0.32
+          },
+          "shape": {
+            "distance_factor": 0.85,
+            "thickness": 3.4,
+            "width_smoothness": 3,
+            "horizontal_radius_factor": 1.24,
+            "vertical_radius_default_factor": 0.65,
+            "vertical_radius_center_factor": 0.4,
+            "y_scale": 2.25
+          }
+        }
+      ],
+      "retrogen": {
+        "layers": [
+          [
+            0,
+            0,
+            "minecraft:bedrock"
+          ],
+          [
+            1,
+            4,
+            "minecraft:dirt"
+          ],
+          [
+            20,
+            20,
+            "minecraft:water"
+          ]
+        ],
+        "blocks": [
+          [
+            2,
+            4,
+            12,
+            "minecraft:bedrock"
+          ],
+          [
+            2,
+            5,
+            12,
+            "minecraft:bedrock"
+          ],
+          [
+            0,
+            19,
+            0,
+            "minecraft:stone"
+          ]
+        ],
+        "missing_bedrock": [
+          [
+            0,
+            0
+          ],
+          [
+            15,
+            15
+          ],
+          [
+            3,
+            7
+          ]
+        ],
+        "target_status": "minecraft:features"
+      }
+    },
+    "sha256": "9a8e5694498dbb35111c58707841afbfaa6c88a7b04ada2dfe7b60ca97a8a822"
+  }
+]

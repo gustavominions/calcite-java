@@ -29,7 +29,7 @@ final class CommandItemValueCodecs {
                 if (value instanceof CompoundTag) yield null;
                 throw new CommandParser.UnsupportedArgument("bucket entity SNBT literal codec");
             }
-            case "minecraft:bundle_contents" -> bundle(value,grammar);
+            case "minecraft:bundle_contents" -> bundle(value,grammar,snapshot);
             default -> throw new IllegalStateException("unrecognized item validator");
         };
     }
@@ -91,21 +91,16 @@ final class CommandItemValueCodecs {
         return errors.isEmpty() ? null : String.join("; ",errors.reversed());
     }
 
-    private static String bundle(Tag value,CommandGrammar grammar) {
+    private static String bundle(Tag value,CommandGrammar grammar,Function<String,Set<String>> snapshot) {
         if (!(value instanceof ListTag list)) return "Not a list: "+show(value);
+        var errors=new ArrayList<String>();
         for (Tag entry:list.elements()) {
-            if (!(entry instanceof CompoundTag map) || !(map.children().get("id") instanceof StringTag id))
-                throw new CommandParser.UnsupportedArgument("bundle stack record codec");
-            String name=qualified(id.value());
-            if (name.equals("minecraft:air") || !grammar.registries.get("minecraft:item").contains(name))
-                throw new CommandParser.UnsupportedArgument("bundle stack registry diagnostic");
-            if (map.children().containsKey("components"))
-                throw new CommandParser.UnsupportedArgument("bundle nested component codec");
-            Tag count=map.children().get("count");
-            if (count!=null && (!(count instanceof IntTag n) || n.value()<1 || n.value()>99))
-                throw new CommandParser.UnsupportedArgument("bundle stack count diagnostic");
+            if (entry instanceof CompoundTag map && map.children().size()==1 && map.children().containsKey(""))
+                entry=map.children().get("");
+            String error=CommandStackTemplate.error(entry,grammar,snapshot);
+            if (error!=null) errors.add(error);
         }
-        return null;
+        return errors.isEmpty() ? null : String.join("; ",errors.reversed());
     }
 
     static String entryError(String raw,Set<String> names,String registry,boolean fixed) {

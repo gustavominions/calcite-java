@@ -51,18 +51,17 @@ python3 tools/parity_inventory.py --upstream "$UPSTREAM" \
   --report /tmp/calcite-command-parse-parity.json
 ```
 
-With only `--experimental-command-parse`, the slice matches **72,883/74,813
-sealed parser cases** on both axes, with 1,930 explicitly unimplemented. Add
+With only `--experimental-command-parse`, the slice matches **72,942/74,813
+sealed parser cases** on both axes, with 1,871 explicitly unimplemented. Add
 `--registry-snapshot PATH` to the same command to read synchronized names from
 the authenticated local 26.4.1 packet snapshot already used by the independent
-registry probe; with both flags **74,016/74,813** match, with 797 unimplemented.
+registry probe; with both flags **74,116/74,813** match, with 697 unimplemented.
 Neither configuration uses a Mojang bundle, and both have zero mismatches.
 With all three explicit flags, including `--vanilla-bundle PATH`, the same
 checksum-verified bundle used by the environment reader supplies world-registry
-names. This configuration matches **74,618/74,813**, with 195 unimplemented
+names. This configuration matches **74,736/74,813**, with 77 unimplemented
 and no mismatches. The parser reads archive entry names only and does not ship
-Mojang archive bytes. Inline configured-feature and complex item-template particle codecs
-remain unimplemented. A targeted supplemental suite also checks fresh Mojang 26.4.1 diagnostic/UTF-16
+Mojang archive bytes. A verified subset of inline configured-feature codecs is available; other feature codecs, complex item-template arguments, and some typed particle arguments remain unimplemented. A targeted supplemental suite also checks fresh Mojang 26.4.1 diagnostic/UTF-16
 results and expected refusals; those examples are not counted in the sealed
 numbers. The general native and Vanilla full gates do not pass. The strict
 slice gate also deliberately fails when this incomplete probe is selected

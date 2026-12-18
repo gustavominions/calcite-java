@@ -49,7 +49,7 @@ public final class SavedWorldStart implements AutoCloseable {
     private final List<PinnedJoinWire.NamedClock> clocks;
     private final PlayLevelInfoPackets.Border border;
     private final int searchRadius;
-    private final boolean reducedDebug, immediateRespawn, limitedCrafting;
+    private final boolean reducedDebug, immediateRespawn, limitedCrafting, keepInventory;
     private volatile boolean closed;
 
     public record Realm(String name,String type,SavedChunkFeed.Dimension bounds,boolean ceiling,boolean flat,int seaLevel) {}
@@ -90,6 +90,7 @@ public final class SavedWorldStart implements AutoCloseable {
         reducedDebug=flag(rule(rules,"reduced_debug_info"),false);
         immediateRespawn=flag(rule(rules,"immediate_respawn"),false);
         limitedCrafting=flag(rule(rules,"limited_crafting"),false);
+        keepInventory=flag(rule(rules,"keep_inventory"),false);
         difficulty=PlayJoinPackets.Difficulty.valueOf(level.difficulty().name().toUpperCase(Locale.ROOT));
         players=PlayerSaveFiles.readOnly(directory("players/data",false));
     }
@@ -152,6 +153,52 @@ public final class SavedWorldStart implements AutoCloseable {
         var terrain=new SpawnTerrain((x,z)->columns.get(new ChunkPos(x,z)).terrain());
         if(!terrain.fits(feet.x(),feet.y(),feet.z()))throw new IOException("saved realm landing is obstructed");
         return new Landing(verified.profile(),target,feet,columns);
+    }
+
+    /** Off-owner preparation for the bounded default-world death respawn. No saved pose is reused. */
+    public synchronized WorldRespawn prepareWorldRespawn(Result verified)throws IOException{
+        active();Objects.requireNonNull(verified);
+        var spawn=level.spawn();var realm=realm(spawn.dimension()).orElseThrow();
+        int x=spawn.pos().x(),z=spawn.pos().z();
+        var saved=players.load(verified.profile().id()).map(PlayerSaveFiles.Loaded::data);
+        if(level.difficulty().hardcore()||level.gameType()!=0||keepInventory||immediateRespawn||realm.ceiling()||
+                PlayerPlacement.searchRadius(searchRadius,distanceToBorder(x,z))!=0||
+                saved.filter(d->d.children().containsKey("respawn")).isPresent())
+            throw new IOException("saved respawn requires ordinary survival, radius zero and no configured bed or anchor");
+        if(saved.isPresent()){
+            var state=saved.get().children();
+            for(String key:List.of("Inventory","equipment","active_effects","post_effects","attributes")){
+                var value=state.get(key);
+                if(value!=null&&!(value instanceof ListTag ls&&ls.elements().isEmpty())&&
+                        !(value instanceof CompoundTag cp&&cp.children().isEmpty()))
+                    throw new IOException("saved respawn cannot discard nonempty gameplay data: "+key);
+            }
+            if(finite(state.get("XpP"),0)!=0||integer(state.get("XpLevel"),0)!=0||integer(state.get("XpTotal"),0)!=0)
+                throw new IOException("saved respawn cannot discard saved experience");
+        }
+        var weather=readData(directory("data/minecraft",true).resolve("weather.dat"),false);
+        if(flag(weather.children().get("raining"),false)||flag(weather.children().get("thundering"),false))
+            throw new IOException("saved respawn requires clear weather");
+        var columns=load(realm,x,z,0,false).columns();
+        var terrain=new SpawnTerrain((cx,cz)->columns.get(new ChunkPos(cx,cz)).terrain());
+        int y=terrain.safeColumnY(x,z).orElseThrow(()->new IOException("saved respawn spawn column is obstructed or has no safe floor"));
+        if(y<realm.bounds().minY()||y>=realm.bounds().maxY()-1)
+            throw new IOException("saved respawn is outside destination world height");
+        return new WorldRespawn(new Landing(verified.profile(),realm,new BlockPos(x,y,z),columns));
+    }
+
+    /** Explicit verified death destination, distinct from an administrator's arbitrary realm landing. */
+    public final class WorldRespawn {
+        private final Landing landing;
+        private WorldRespawn(Landing landing){this.landing=landing;}
+        public Landing landing(){active();return landing;}
+        public PlayLevelInfoPackets.Spawn defaultSpawn(){active();return worldSpawn();}
+        public PlayLevelInfoPackets.Border border(){active();return SavedWorldStart.this.border();}
+        public PlayLevelInfoPackets.Time time(PinnedVanillaRegistrySnapshot registry)throws ProtocolException{
+            return SavedWorldStart.this.time(registry);
+        }
+        public PlayJoinPackets.Difficulty difficulty(){active();return difficulty;}
+        public boolean difficultyLocked(){active();return level.difficulty().locked();}
     }
 
     /** The already-decoded target. Chunk bodies can safely cross to a read worker; collision stays on the owner. */

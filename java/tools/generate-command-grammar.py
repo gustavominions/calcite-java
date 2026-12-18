@@ -65,7 +65,8 @@ def main() -> None:
     assert len(transient)==3
     projected = {}
     for name in ("entity_type","item","data_component_type","attribute","mob_effect","point_of_interest_type",
-                 "particle_type","environment_attribute","custom_stat","data_component_predicate_type","potion","villager_type"):
+                 "particle_type","environment_attribute","custom_stat","data_component_predicate_type","potion","villager_type",
+                 "worldgen/feature_type","worldgen/block_state_provider_type"):
         projected[name] = [entry for entry in builtin_entries(builtin,registry_names.index(name))
                            if name!="data_component_type" or entry not in transient]
     projected["any_data_component_type"] = builtin_entries(builtin,registry_names.index("data_component_type"))

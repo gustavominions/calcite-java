@@ -1,0 +1,86 @@
+/// Original GameRuleMap shown() projection and both directions of the stock screen protocol.
+module rules_wire_fixture
+
+import protocol.play.{ClientboundChangeDifficulty,ClientboundGameRuleValues,GameRuleValue,RuleEntry,ServerboundChangeDifficulty,ServerboundLockDifficulty,ServerboundSetGameRule}
+import protocol.state.{State}
+import protocol.wire.{Writer,write_packet}
+import registry.builtin.{builtin_entries}
+import resources.identifier.{Identifier}
+import std.bytes.{hex}
+import world.game_rule_map.{GameRuleMap}
+import world.modes.{Difficulty}
+
+fn emit(w:own Writer) {
+    if let p=w.problem(){panic(p)}
+    let row=hex(w.into_bytes())
+    println(row)
+}
+fn rule(path:String)->Identifier {
+    return Identifier { namespace:"minecraft",path:path.copy() }
+}
+fn show(values:List<GameRuleValue>) {
+    var w=Writer.new()
+    write_packet(ClientboundGameRuleValues{values:values.copy()},State.Play,mut w)
+    emit(w)
+}
+fn snapshot(map:GameRuleMap) {
+    var values=List<GameRuleValue>()
+    for (id,value) in map.shown() {
+        values.push(GameRuleValue{id:id.copy(),value:value.copy()})
+    }
+    show(values)
+}
+fn edit(entries:List<RuleEntry>) {
+    var w=Writer.new()
+    write_packet(ServerboundSetGameRule{entries:entries.copy()},State.Play,mut w)
+    emit(w)
+}
+fn difficulty(d:Difficulty,locked:bool) {
+    var w=Writer.new()
+    write_packet(ServerboundChangeDifficulty{difficulty:d},State.Play,mut w)
+    emit(w)
+    var client=Writer.new()
+    write_packet(ClientboundChangeDifficulty{difficulty:d,locked:locked},State.Play,mut client)
+    emit(client)
+}
+fn lock(locked:bool) {
+    var w=Writer.new()
+    write_packet(ServerboundLockDifficulty{locked:locked},State.Play,mut w)
+    emit(w)
+}
+pub fn main() {
+    let regular=GameRuleMap.fresh(false)
+    assert(regular.shown().len()==58)
+    snapshot(regular)
+    var experimental=GameRuleMap.fresh(true)
+    experimental.set("fire_spread_radius_around_player",-1)
+    experimental.set("keep_inventory",1)
+    experimental.set("max_minecart_speed",1000)
+    experimental.set("random_tick_speed",17)
+    assert(experimental.shown().len()==59)
+    snapshot(experimental)
+    show([GameRuleValue{id:rule("keep_inventory"),value:"true"}])
+    show([])
+    difficulty(Difficulty.Peaceful,false)
+    difficulty(Difficulty.Easy,true)
+    difficulty(Difficulty.Normal,false)
+    difficulty(Difficulty.Hard,true)
+    lock(false)
+    lock(true)
+    edit([])
+    var long=String()
+    for _ in 0..62 {long.push('x')}
+    long.push('👋')
+    edit([RuleEntry{rule:rule("random_tick_speed"),value:"17"},
+        RuleEntry{rule:rule("keep_inventory"),value:"\"true\""},
+        RuleEntry{rule:rule("keep_inventory"),value:"false"},
+        RuleEntry{rule:rule("fire_spread_radius_around_player"),value:"-1"},
+        RuleEntry{rule:rule("advance_time"),value:long.copy()}])
+    let names=builtin_entries(66)
+    assert(names.len()==59)
+    var batch=List<RuleEntry>()
+    for i in 0usize..256 {
+        batch.push(RuleEntry{rule:rule(names[i%names.len()].copy()),value:"{i}"})
+    }
+    edit(batch)
+}
