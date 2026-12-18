@@ -1,0 +1,8 @@
+saved	10.0	1	50	100
+no-player-tick	10.0	1	50	100
+normal	11.0	1	49	99
+world-frozen	11.0	1	48	98
+restored	11.0	1	48	98
+promoted	12.0	0	50	-1
+heals	13.0	0	49	-1
+expired	13.0	-1	-1	-1
