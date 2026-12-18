@@ -34,12 +34,16 @@ final class FeatureRegion {
     private static final int UPDATE_KNOWN_SHAPE=16;
     private final List<Chunk> chunks;
     private final FeatureFacts facts;
+    private final SurfaceAssets surface;
+    private final int sea;
     private final NoiseTerrain.Level level;
     private final int cx,cz;
     private final BiomeZoom zoom;
     private final ClimateBiomeSource.Resolver biomes;
     private final List<Poi> poi=new ArrayList<>();
     private int placementBudget=1<<20;
+    private FeatureSchedule placementSchedule;
+    private String placementName;
 
     static final class Chunk {
         final NoiseTerrain.Level level;
@@ -130,11 +134,24 @@ final class FeatureRegion {
         }
     }
 
-    FeatureRegion(int cx,int cz,FeatureFacts facts,List<Chunk> chunks,long seed,ClimateBiomeSource.Resolver biomes) {
+    FeatureRegion(int cx,int cz,FeatureFacts facts,List<Chunk> chunks,long seed,ClimateBiomeSource.Resolver biomes,SurfaceAssets surface,int sea) {
         if(chunks.size()!=9) throw new IllegalArgumentException("a feature region needs nine freshly generated chunks");
-        this.cx=cx; this.cz=cz; this.facts=facts; this.chunks=List.copyOf(chunks); this.biomes=biomes; zoom=BiomeZoom.forSeed(seed);
+        this.cx=cx; this.cz=cz; this.facts=facts; this.surface=surface; this.sea=sea; this.chunks=List.copyOf(chunks); this.biomes=biomes; zoom=BiomeZoom.forSeed(seed);
         level=chunks.getFirst().level;
         for(var c:chunks) if(!level.equals(c.level)) throw new IllegalArgumentException("feature chunk heights differ");
+    }
+
+    boolean whilePlacing(FeatureSchedule schedule,String name,java.util.function.BooleanSupplier work) {
+        FeatureSchedule previous=placementSchedule; String old=placementName;
+        placementSchedule=schedule; placementName=name;
+        try { return work.getAsBoolean(); }
+        finally { placementSchedule=previous; placementName=old; }
+    }
+
+    boolean allowsBiome(Pos where) {
+        if(placementSchedule==null||placementName==null)
+            throw new IllegalStateException("Tried to biome check an unregistered feature, or a feature that should not restrict the biome");
+        return placementSchedule.enabled(biome(where),placementName);
     }
 
     void placementStep() {
@@ -143,6 +160,7 @@ final class FeatureRegion {
 
     NoiseTerrain.Level level() { return level; }
     FeatureFacts facts() { return facts; }
+    boolean cold(String biome,Pos at) { return SurfaceTemperatures.at(surface,biome,at.x,at.y,at.z,sea)<.15f; }
     boolean outside(int y) { return y<level.minY()||y>=level.topExclusive(); }
 
     int state(Pos at) {

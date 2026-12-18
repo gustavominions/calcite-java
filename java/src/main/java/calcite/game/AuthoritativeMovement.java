@@ -146,6 +146,27 @@ public final class AuthoritativeMovement {
         return result(Outcome.ACCEPTED);
     }
 
+    /** Original updatePlayerPose in the explicitly dry normal on-foot Survival cohort. */
+    void updateOnFootPose(boolean shift){
+        var posture=profile.posture();var body=profile.body();
+        if(disconnected!=null||profile.mode()!=Mode.SURVIVAL||!body.alive()||body.noPhysics()||
+                posture.credits()||posture.riding()||posture.sleeping()||posture.waitingForRespawn()||
+                posture.changingDimension()||body.spinning()||body.gliding()||profile.abilities().flying()||
+                body.pose()!=PlayerPose.STANDING&&body.pose()!=PlayerPose.CROUCHING&&body.pose()!=PlayerPose.SWIMMING)
+            return;
+        var current=snapshot();
+        if(!fitsOnFoot(current,PlayerPose.SWIMMING))return;
+        var desired=shift?PlayerPose.CROUCHING:PlayerPose.STANDING;
+        var pose=fitsOnFoot(current,desired)?desired:
+                fitsOnFoot(current,PlayerPose.CROUCHING)?PlayerPose.CROUCHING:PlayerPose.SWIMMING;
+        if(pose!=body.pose())profile=new Profile(profile.mode(),profile.abilities(),posture,new Body(pose,body.scale(),
+                body.stepHeight(),body.noPhysics(),body.gliding(),body.spinning(),body.levitation(),body.impulseGrace(),body.gravity(),body.alive()));
+    }
+
+    private boolean fitsOnFoot(Snapshot current,PlayerPose pose){
+        return world.boxFree(current,pose.box(current.position(),current.profile().body().scale()).deflate(1.0e-7));
+    }
+
     public void clientTickEnd() {
         if (!movedThisClientTick) knownMovement = ZERO;
         movedThisClientTick = false;

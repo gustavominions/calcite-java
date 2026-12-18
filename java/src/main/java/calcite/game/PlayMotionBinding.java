@@ -8,9 +8,11 @@ import calcite.game.AuthoritativeMovement.Teleport;
 import calcite.wire.MinecraftProtocol;
 import calcite.wire.PacketRegistry;
 import calcite.wire.PlayJoinBootstrap;
+import calcite.wire.PlayHeldInputPackets;
 import calcite.wire.PlayMovementPackets;
 import calcite.wire.ProtocolException;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
@@ -26,6 +28,10 @@ public final class PlayMotionBinding {
     private final AuthoritativeMovement controller;
     private final Supplier<Rules> rules;
     private final BooleanSupplier runs;
+    private final boolean onFootInput;
+    private int inputFlags;
+    private boolean shift;
+    public record OnFootInput(int lastFlags,boolean shift) {}
 
     /** A null result means the load/tick marker was applied without a motion outcome. */
     public record Reply(Result result, AuthoritativeMovement.Snapshot snapshot) {
@@ -36,9 +42,27 @@ public final class PlayMotionBinding {
     }
 
     public PlayMotionBinding(AuthoritativeMovement controller, Supplier<Rules> rules, BooleanSupplier runs) {
+        this(controller,rules,runs,false);
+    }
+
+    /** Explicit dry, ordinary Survival input ownership; do not combine with a held ingress input owner. */
+    public PlayMotionBinding(AuthoritativeMovement controller, Supplier<Rules> rules, BooleanSupplier runs,boolean onFootInput) {
         this.controller = Objects.requireNonNull(controller);
         this.rules = Objects.requireNonNull(rules);
         this.runs = Objects.requireNonNull(runs);
+        this.onFootInput=onFootInput;
+    }
+
+    public boolean ownsOnFootInput(){return onFootInput;}
+    public Optional<OnFootInput> onFootInput(){return onFootInput?Optional.of(new OnFootInput(inputFlags,shift)):Optional.empty();}
+    public Reply receiveOnFootInput(byte[] body)throws ProtocolException{
+        if(!onFootInput)throw new IllegalStateException("motion owner has no on-foot input route");
+        var decoded=PlayHeldInputPackets.read(body);
+        if(!(decoded instanceof PlayHeldInputPackets.Input input))throw new ProtocolException("not ordinary on-foot input");
+        inputFlags=input.flags();
+        var snapshot=controller.snapshot();
+        if(snapshot.loaded())shift=(inputFlags&PlayerHeldInput.SHIFT)!=0;
+        return new Reply(null,snapshot); // Dimensions change on the player's tick, not through the wire flag.
     }
 
     public static boolean supports(int playPacketId) { return IDS.contains(playPacketId); }
@@ -70,6 +94,7 @@ public final class PlayMotionBinding {
     public void beginOwnerTick() { controller.beginServerTick(); }
 
     public Reply endOwnerTick(boolean playerTickRan) {
+        if(onFootInput&&playerTickRan)controller.updateOnFootPose(shift);
         var result = controller.endServerTick(playerTickRan);
         return new Reply(result, controller.snapshot());
     }
@@ -92,7 +117,9 @@ public final class PlayMotionBinding {
     }
 
     public Teleport respawn(AuthoritativeMovement.World destination,Vec3 to,Angles look){
-        return controller.respawn(destination,to,look);
+        var moved=controller.respawn(destination,to,look);
+        inputFlags=0;shift=false;
+        return moved;
     }
     public AuthoritativeMovement.Snapshot snapshot() { return controller.snapshot(); }
 

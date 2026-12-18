@@ -1,0 +1,77 @@
+// Pinned Calcite stock save and 779 codec witness for an authored ordinary-placement scenario.
+module rig.stock_held_placement_wire
+
+import nbt.tag.{Tag}
+import protocol.play.{ClientboundBlockChangedAck, ClientboundBlockUpdate, ClientboundContainerSetSlot, ServerboundSetCarriedItem, ServerboundUseItemOn}
+import protocol.state.{State}
+import protocol.wire.{Packet, Wire, Writer, write_packet}
+import registry.components.{ItemCodecs}
+import registry.streams.{Streams}
+import rig.registries.{load_vanilla}
+import std.bytes.{hex}
+import world.inventory.{Inventory}
+import world.item.{ItemStack}
+import world.menu.{menu_of}
+import world.pos.{BlockPos}
+import world.states.{StateCodec}
+
+fn emit<T: Wire + Packet>(label: String, packet: T) {
+    var out = Writer.new()
+    write_packet(packet, State.Play, mut out)
+    if let why = out.problem() { panic(why) }
+    println("{label}\t{hex(out.into_bytes())}")
+}
+
+fn stock(count: i32, named: bool, items: ItemCodecs) -> Tag {
+    var raw = JavaHashMap<String, Tag>()
+    raw.insert(String("id"), Tag.Str(String("minecraft:glowstone")))
+    raw.insert(String("count"), Tag.Int(count))
+    if named {
+        var components = JavaHashMap<String, Tag>()
+        components.insert(String("minecraft:custom_name"), Tag.Str(String("Outside narrow stock placement")))
+        raw.insert(String("components"), Tag.Compound(components))
+    }
+    return items.stack(Tag.Compound(raw), true)!
+}
+
+fn write_stock(label: String, count: i32, named: bool, items: ItemCodecs) {
+    var inv = Inventory.empty()
+    inv.set_menu_slot(menu_of(2), some(stock(count, named, items)))
+    var saved = JavaHashMap<String, Tag>()
+    inv.write(mut saved, 2)
+    let Tag.List(rows) = saved["Inventory"] else panic("one slotted stock")
+    assert(rows.len() == 1, "exactly one persisted ordinary stock")
+    var bytes = List<u8>()
+    rows[0].write_any(mut bytes)!
+    println("{label}\t{hex(bytes)}")
+}
+
+pub fn main() {
+    let loaded = load_vanilla()!
+    let registry = loaded.registries
+    let items = loaded.items.value.copy()
+    let block = registry.find_builtin(String("block"))!
+    let states = StateCodec.new(registry.builtin[block])
+    let stone = i32.wrap(states.decode(Tag.Str(String("minecraft:stone")))!)
+    let glowstone = i32.wrap(states.decode(Tag.Str(String("minecraft:glowstone")))!)
+    let air = i32.wrap(states.decode(Tag.Str(String("minecraft:air")))!)
+    let support = BlockPos { x: -3, y: 63, z: -2 }
+    let target = BlockPos { x: -3, y: 64, z: -2 }
+    let far = BlockPos { x: -11, y: 63, z: -11 }
+    write_stock(String("stock-before"), 2, false, items)
+    write_stock(String("stock-after"), 1, false, items)
+    write_stock(String("named"), 2, true, items)
+    emit(String("invalid-selection"), ServerboundSetCarriedItem { slot: 9i16 })
+    emit(String("select"), ServerboundSetCarriedItem { slot: 2i16 })
+    for seq in 20..27 {
+        emit("use-{seq}", ServerboundUseItemOn { hand: if seq == 22 { 1 } else { 0 },
+             pos: if seq == 25 { far } else { support }, direction: 1,
+             cursor_x: 0.5, cursor_y: 1.0, cursor_z: 0.5, inside: false, border: false, sequence: seq })
+        emit("ack-{seq}", ClientboundBlockChangedAck { sequence: seq })
+    }
+    emit(String("support"), ClientboundBlockUpdate { pos: support, state: stone })
+    emit(String("empty"), ClientboundBlockUpdate { pos: target, state: air })
+    emit(String("placed"), ClientboundBlockUpdate { pos: target, state: glowstone })
+    emit(String("consumed-slot"), ClientboundContainerSetSlot { container_id: 0, state_id: 2, slot: 38i16,
+        stack: ItemStack.from_saved(stock(1, false, items)).sent(Streams.new(), registry) })
+}

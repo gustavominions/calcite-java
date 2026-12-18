@@ -72,16 +72,23 @@ def main():
         source_table = fact.split(f"pub fn {field}()",1)[1].split("\n}",1)[0]
         tables[field] = [names[i] if i<len(names) else "" for i in array(source_table, "classes")]
     tags = dict(tables)
+    tags["precipitation"] = {}
+    tags["biome_features"] = {}
     with ZipFile(args.bundle) as outer, ZipFile(io.BytesIO(outer.read("META-INF/versions/26.4.1/server-26.4.1.jar"))) as inner:
         for path in sorted(inner.namelist()):
             if not path.startswith("data/") or not path.endswith(".json"):
                 continue
             prefix, key = path[5:-5].split("/", 1)
+            if key.startswith("worldgen/biome/"):
+                entry = json.loads(inner.read(path))
+                name = prefix + ":" + key.removeprefix("worldgen/biome/")
+                tags["precipitation"][name] = entry["has_precipitation"]
+                tags["biome_features"][name] = entry["features"]
             for category in ("placed_feature", "block_state_provider", "feature"):
                 directory = f"worldgen/{category}/"
                 if key.startswith(directory):
                     tags.setdefault(category, {})[prefix + ":" + key.removeprefix(directory)] = json.loads(inner.read(path))
-            for name in ("block", "fluid", "worldgen/biome"):
+            for name in ("block", "fluid", "worldgen/biome", "worldgen/placed_feature"):
                 root = f"tags/{name}/"
                 if key.startswith(root):
                     tags.setdefault(name, {})[prefix + ":" + key.removeprefix(root)] = json.loads(inner.read(path))["values"]

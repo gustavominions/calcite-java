@@ -261,6 +261,17 @@ Use a separate process or a metered runtime before accepting untrusted plugins.
   Taking a due task produces only a descriptor; no callback, ABI call
   route, owner following or actual tick is installed. See
   [original global task fixture](../optional/chicory/fixtures/reference/GLOBAL-TASKS.md).
+- Detached global and player mail reproduces the original order of
+  retained messages, global messages and each region's FIFO. It uses
+  supplied online-owner facts and bounded offline retry. Results are
+  delivery descriptions only, with no callback, send or live owner binding.
+  See [original mail fixture](../optional/chicory/fixtures/reference/PLAYER-MAIL.md).
+- A detached provisional player-task cancel preview keeps the original
+  region authority check: a matching plugin in the issuing region may
+  cancel, while a different region must also match the full player UUID
+  and exact session handle. A failed call publishes no cancellation
+  proposals and no task is actually canceled. See
+  [original provisional task fixture](../optional/chicory/fixtures/reference/PENDING-PLAYER-TASKS.md).
 - `calcite.plugin.PluginHostTest` builds and loads real fixture JARs with a full
   JDK. `LegacyBundleTest` exercises metadata validation and path rejection
   without extraction. `CalciteV1CoreTest` checks wire golden vectors and

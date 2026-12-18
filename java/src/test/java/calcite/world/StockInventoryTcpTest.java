@@ -362,7 +362,7 @@ public final class StockInventoryTcpTest {
                 new SavedPlayerPosition.Position(ORIGIN.x(), ORIGIN.y(), ORIGIN.z()), new SavedPlayerPosition.Rotation(-45, 12));
     }
 
-    static final class Peer implements ConfigSpawnBridge.Host, BoundedPlayTranscript.Host {
+    static class Peer implements ConfigSpawnBridge.Host, BoundedPlayTranscript.Host {
         final Path root;
         final SavedWorldStart world;
         final PlayerSaveFiles files;
@@ -426,8 +426,12 @@ public final class StockInventoryTcpTest {
             return bootstrap;
         }
 
+        PlayerInventory<Stack> stockInventory() { return stock.items; }
+        PlayInventoryIngress inventoryRoute() { return stock.route(); }
+        int selectedForSave() { return 5; }
+
         @Override public BoundedPlayTranscript.Session open(Result authenticated) throws IOException {
-            return base.open(authenticated, stock.route());
+            return base.open(authenticated, inventoryRoute());
         }
 
         @Override public void closed(Result authenticated, BoundedPlayTranscript.CloseInfo ending) throws IOException {
@@ -436,9 +440,16 @@ public final class StockInventoryTcpTest {
             if (ending.reason() != BoundedPlayTranscript.CloseReason.PEER_EOF) return;
             require(stock.carried() == null, "fixture does not authoritatively discard a cursor item");
             require(stock.drops == null || stock.drops.pending() == 0, "fixture must retire accepted stock to its world owner before save");
-            var stable = StockPlayerSlots.write(initial, stock.items, 5);
+            int selected = selectedForSave();
+            var stable = StockPlayerSlots.write(initial, stock.items, selected);
+            if (!new IntTag(selected).equals(stable.children().get("SelectedItemSlot"))) {
+                var tags = new LinkedHashMap<>(stable.children());
+                tags.put("SelectedItemSlot", new IntTag(selected));
+                stable = new CompoundTag(tags);
+            }
+            var snapshot = stable;
             storage.submit(() -> {
-                try { files.save(authenticated.profile().id(), stable); saved.complete(null); }
+                try { files.save(authenticated.profile().id(), snapshot); saved.complete(null); }
                 catch (IOException e) { saved.completeExceptionally(e); }
             });
         }

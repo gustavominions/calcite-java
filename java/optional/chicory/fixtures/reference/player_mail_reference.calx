@@ -1,0 +1,146 @@
+// Pure upstream Post with synthetic owner snapshots; descriptions only, no delivery calls.
+module player_mail_reference
+import java.uuid.{Uuid}
+import plugin.services.{Delivery, Finder, KEEP_OFFLINE, LOAD_CHUNK, Message, Place, Post, PostSnapshot, Target}
+import std.bytes.{hex}
+
+struct Owners {
+    players: List<(Uuid, u32)> = []
+}
+
+impl Finder for Owners {
+    fn place_of(self, target: Target) -> Place {
+        if target == Target.Global { return Place.Global }
+        if let Target.Player(id) = target {
+            for (known, region) in self.players {
+                if id == known { return Place.Region(region) }
+            }
+            return Place.Offline
+        }
+        return Place.Gone
+    }
+}
+
+fn message(channel: u32, target: Target, flags: u32, payload: List<u8>) -> Message {
+    return Message { plugin: "to", from_plugin: "from", target: target.copy(), channel: channel, payload: payload.copy(), flags: flags }
+}
+
+fn sample(channel: u32, target: Target, flags: u32 = 0) -> Message {
+    return message(channel, target, flags, [0xff, u8.wrap(channel)])
+}
+
+fn source(from: u32?) -> String {
+    return if let region = from { "{region}" } else { String("g") }
+}
+
+fn listed(label: String, list: List<Delivery>, want: String) {
+    var seen: List<String> = []
+    for d in list {
+        if d.message.plugin != "to" or d.message.from_plugin != "from" { panic("message identity changed") }
+        let place = match d.to {
+            Place.Global => String("g"),
+            Place.Region(r) => "{r}",
+            _ => panic("unexpected output route {label}"),
+        }
+        let given = source(d.from)
+        let data = hex(d.message.payload)
+        seen.push("{d.message.channel}:{given}>{place}:{data}")
+    }
+    let text = seen.join(",")
+    if text != want { panic("wrong delivery order for {label}: {text}") }
+    println("{label} deliveries={text}")
+}
+
+fn waiting(label: String, p: Post, want: String, dropped: u64) {
+    let snapshot = p.snapshot()!
+    var seen: List<String> = []
+    for (s, m) in snapshot.kept {
+        let from = source(s)
+        seen.push("{m.channel}:{from}")
+    }
+    let text = if seen.is_empty() { String("-") } else { seen.join(",") }
+    if snapshot.dropped != dropped or text != want { panic("wrong retry order for {label}: {text}") }
+    println("{label} retained={text} dropped={snapshot.dropped}")
+}
+
+fn order_and_movement() {
+    let a = Uuid.new(0, 1)
+    let b = Uuid.new(0, 2)
+    let nobody: dyn Finder = Owners {}
+    var p = Post.new()
+    p.send(some(2), sample(10, Target.Player(a), KEEP_OFFLINE))
+    p.send(some(1), sample(11, Target.Player(b)))
+    p.send(none, sample(12, Target.Global))
+    p.send(some(u32.MAX), sample(u32.MAX, Target.Global))
+    p.send(some(0x80000000), sample(14, Target.Global))
+    p.send(some(2), sample(15, Target.Global))
+    p.send(some(1), sample(16, Target.Global))
+    p.send(none, sample(17, Target.Player(a), KEEP_OFFLINE))
+    p.send(some(1), sample(18, Target.Player(a), LOAD_CHUNK))
+    p.send(some(1), sample(19, Target.Global))
+    listed("first", p.deliver(nobody), "12:g>g:ff0c,16:1>g:ff10,19:1>g:ff13,15:2>g:ff0f,14:2147483648>g:ff0e,4294967295:4294967295>g:ffff")
+    waiting("first", p, "17:g,10:2", 2)
+
+    p.send(none, sample(20, Target.Global))
+    p.send(some(1), sample(21, Target.Player(a)))
+    p.send(some(0), sample(22, Target.Player(a)))
+    let online: dyn Finder = Owners { players: [(a, 7u32)] }
+    let d = p.deliver(online)
+    listed("online", d.copy(), "17:g>7:ff11,10:2>7:ff0a,20:g>g:ff14,22:0>7:ff16,21:1>7:ff15")
+    waiting("online", p, "-", 2)
+    p.offline(d[1].copy())
+    p.offline(d[4].copy())
+    waiting("disconnected", p, "10:2", 3)
+
+    p.send(none, sample(30, Target.Global))
+    let moved: dyn Finder = Owners { players: [(a, 99u32)] }
+    listed("moved", p.deliver(moved), "10:2>99:ff0a,30:g>g:ff1e")
+    waiting("moved", p, "-", 3)
+}
+
+fn capacity() {
+    let nobody: dyn Finder = Owners {}
+    let target = Target.Player(Uuid.new(0, 1))
+    var slots = Post.new()
+    for ch in 0u32..1025 {
+        slots.send(none, message(ch, target.copy(), KEEP_OFFLINE, []))
+    }
+    if not slots.deliver(nobody).is_empty() { panic("offline slot deliveries") }
+    let full = slots.snapshot()!
+    if full.kept.len() != 1024 or full.dropped != 1 or full.kept[0].1.channel != 0 or full.kept[1023].1.channel != 1023 {
+        panic("retained oldest slot limits")
+    }
+    slots.send(none, message(2000, target.copy(), KEEP_OFFLINE, []))
+    _ = slots.deliver(nobody)
+    let full_again = slots.snapshot()!
+    if full_again.kept[1023].1.channel != 1023 or full_again.dropped != 2 { panic("older retry lost slot") }
+    println("count oldest=0 newest=1023 retained={full_again.kept.len()} dropped={full_again.dropped}")
+
+    var size = Post.new()
+    var large: List<u8> = []
+    large.reserve(1048576)
+    for _ in 0..1048576 { large.push(0u8) }
+    for ch in 0u32..8 {
+        size.send(none, message(ch, target.copy(), KEEP_OFFLINE, large.copy()))
+    }
+    size.send(none, message(8, target.copy(), KEEP_OFFLINE, [1u8]))
+    size.send(none, message(9, target.copy(), KEEP_OFFLINE, []))
+    _ = size.deliver(nobody)
+    let bytes = size.snapshot()!
+    if bytes.kept.len() != 9 or bytes.kept[8].1.channel != 9 or bytes.dropped != 1 { panic("retained bytes limit") }
+    var sum: usize = 0
+    for (_, m) in bytes.kept { sum += m.payload.len() }
+    if sum != 8388608 { panic("retained bytes count") }
+    println("bytes={sum} zero-byte-last=9 retained={bytes.kept.len()} dropped={bytes.dropped}")
+
+    var wrap = Post.new()
+    if not wrap.restore(PostSnapshot { kept: [], dropped: u64.MAX }) { panic("couldn't restore inert drop count") }
+    wrap.send(none, message(0, target, 0, []))
+    _ = wrap.deliver(nobody)
+    waiting("wrap", wrap, "-", 0)
+}
+
+pub fn main() {
+    order_and_movement()
+    capacity()
+}

@@ -9,7 +9,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-/** An unadvertised slice of explicit placed features; refuses decoration or structured cases. */
+/** An unadvertised slice of explicit features and stock unstructured biome decoration. */
 public final class PlacedFeatureOracle {
     private PlacedFeatureOracle() {}
 
@@ -31,26 +31,35 @@ public final class PlacedFeatureOracle {
         ClimateBiomeSource source;
         try { source=ClimateBiomeSource.read(input.get("source")); }
         catch(IllegalArgumentException bad) { return invalid("source"); }
-        var placed=new PlacedBlockFeature(input.get("feature"),facts,generation);
+        var placed=input.containsKey("feature")?new PlacedBlockFeature(input.get("feature"),facts,generation):null;
         var terrain=new CarverTerrain(surface,carvers,name,seed,source,null,null);
-        var biomes=source.resolver(new ClimateRouter(name,seed));
+        var router=new ClimateRouter(name,seed);
+        var biomes=source.resolver(router);
         var bytes=new ByteArrayOutputStream();
         var terrainChunks=new HashMap<ChunkPos,NoiseTerrain.Chunk>();
         try(var out=new DataOutputStream(bytes)) {
+            StockDecorator stock=null;
             for(var raw:operations) {
                 var op=ClimateRouter.list(raw);
-                if(op.size()!=7||!"place".equals(op.getFirst())) throw new UnsupportedOperationException("feature slice needs explicit place operations");
+                boolean place=op.size()==7&&"place".equals(op.getFirst());
+                if(!place&&!(op.size()==3&&"decorate".equals(op.getFirst())))
+                    throw new UnsupportedOperationException("structured feature generation is not yet ported");
                 int cx=SurfaceAssets.i(op.get(1)),cz=SurfaceAssets.i(op.get(2));
-                var center=new Pos(SurfaceAssets.i(op.get(3)),SurfaceAssets.i(op.get(4)),SurfaceAssets.i(op.get(5)));
-                long local=Long.parseLong(SurfaceAssets.text(op.get(6)));
                 var chunks=new ArrayList<FeatureRegion.Chunk>();
                 for(int dz=-1;dz<=1;dz++) for(int dx=-1;dx<=1;dx++) {
                     var k=new ChunkPos(cx+dx,cz+dz);
                     chunks.add(new FeatureRegion.Chunk(terrainChunks.computeIfAbsent(k,p->terrain.chunk(p.x(),p.z(),level))));
                 }
-                var region=new FeatureRegion(cx,cz,facts,chunks,seed,biomes);
-                var rng=WorldgenRandom.xoroshiro(0L); rng.setSeed(local);
-                placed.place(region,rng,center);
+                var region=new FeatureRegion(cx,cz,facts,chunks,seed,biomes,surface,settings.sea());
+                if(place) {
+                    if(placed==null) throw new IllegalStateException("no feature");
+                    var center=new Pos(SurfaceAssets.i(op.get(3)),SurfaceAssets.i(op.get(4)),SurfaceAssets.i(op.get(5)));
+                    var rng=WorldgenRandom.xoroshiro(0L); rng.setSeed(Long.parseLong(SurfaceAssets.text(op.get(6))));
+                    placed.place(region,rng,center);
+                } else {
+                    if(stock==null) stock=new StockDecorator(facts,source,router,generation);
+                    stock.decorate(region,cx,cz,seed);
+                }
                 region.emit(out);
             }
         } catch(FeatureRegion.OutOfRegion bad) {

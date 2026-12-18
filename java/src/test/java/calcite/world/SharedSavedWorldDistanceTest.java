@@ -2,6 +2,8 @@ package calcite.world;
 
 import calcite.game.ChunkDistanceManager.EntityReadiness;
 import calcite.game.Vec3;
+import calcite.game.PlayerPose;
+import calcite.game.PlayMotionBinding;
 import calcite.runtime.*;
 import calcite.runtime.SavedPlayerPosition.Position;
 import calcite.runtime.SavedPlayerPosition.Rotation;
@@ -25,7 +27,7 @@ public final class SharedSavedWorldDistanceTest {
     private static final Profile A=new Profile(new LoginPackets.Profile(new UUID(501,1),"LoadedPlayer",List.of()),301,SAVED);
     private static final Profile B=new Profile(new LoginPackets.Profile(new UUID(501,177),"SecondPlayer",List.of()),302,new Vec3(-.5,64,-2.5));
     private static final ChunkPos NEW_CENTER=new ChunkPos(0,-1), PROBE=new ChunkPos(2,-1);
-    private static final Vec3 B_MOVED=new Vec3(.25,64,-2.5);
+    private static final Vec3 B_MOVED=new Vec3(.25,64,-2.5), UNDER_CEILING=new Vec3(-.5,64,-1.5);
     private static final UUID CLAIMED=new UUID(2934,889);
     private record Trace(int players,int holders,SavedDistanceOwner.Levels source,SavedDistanceOwner.Levels next,
                          SavedDistanceOwner.Levels frontier) {}
@@ -150,18 +152,20 @@ public final class SharedSavedWorldDistanceTest {
                     level,new PlayRegistryResume.View(c->{throw new AssertionError("resume tried an unproved replacement chunk reader");},
                     PlayerChunkView.Rate.vanilla(),2,1,1,PlayerChunkView.DEFAULT_BYTES_PER_TICK));
         }
-        Client start(Socket socket,ServerSocket listener,byte[] initial)throws Exception{
+        Client start(Socket socket,ServerSocket listener,byte[] initial,byte[] preloadedInput,PlayJoinPackets.GameMode expectedMode)throws Exception{
             socket.connect(listener.getLocalSocketAddress(),6000);socket.setSoTimeout(12000);
             var client=new Client(socket);
             client.configure(profile.verified(),listener.getLocalPort(),CLAIMED,nonce);
             require(Arrays.equals(client.read(),ConfigurationPackets.finish()),"before-ACK admission gate");
             equal(host.allocated.get(),0);client.send(ConfigurationPackets.acceptedFinish());
-            var join=readJoin(client,profile.verified(),profile.entity(),profile.origin());
+            if(preloadedInput!=null)client.send(preloadedInput);
+            var join=readJoin(client,profile.verified(),profile.entity(),profile.origin(),expectedMode);
             originalWarp.set(join);
             PlayWorldPackets.readBatchStart(client.read());
             require(Arrays.equals(client.read(),initial),"different shared source chunk");
             equal(PlayWorldPackets.readBatchFinish(client.read()),1);
-            ack(client,join);client.send(PlayMovementPackets.write(new PlayMovementPackets.PlayerLoaded()));
+            ack(client,join);
+            if(preloadedInput==null)client.send(PlayMovementPackets.write(new PlayMovementPackets.PlayerLoaded()));
             return client;
         }
     }
@@ -241,15 +245,51 @@ public final class SharedSavedWorldDistanceTest {
             try(var files=Files.walk(root)){for(var p:files.sorted(Comparator.reverseOrder()).toList())Files.delete(p);}
         }
     }
+    static void onFootFixtures(PinnedVanillaRegistrySnapshot registry)throws Exception{
+        var root=Files.createTempDirectory("calcite-on-foot-pose-");
+        try{
+            SavedWorldStartTest.setUp(root);addTerrain(root);
+            var saves=new PlayerSaveFiles(root.resolve("players/data"),Clock.systemUTC());
+            var loaded=saves.load(A.verified().id()).orElseThrow();
+            var data=new LinkedHashMap<>(loaded.data().children());
+            data.put("playerGameType",new NbtCodec.IntTag(0));
+            saves.save(A.verified().id(),new NbtCodec.CompoundTag(data));
+            seedSecond(root);buildCeiling(root);
+            var before=bytesByRelativePath(root);
+            run(root,registry,Reload.OFF,null,true);
+            checkSavedBytes(root,before);
+        }finally{
+            try(var files=Files.walk(root)){for(var p:files.sorted(Comparator.reverseOrder()).toList())Files.delete(p);}
+        }
+    }
+    private static void buildCeiling(Path root)throws IOException{
+        var path=root.resolve("dimensions/fixture/deep/region");
+        var names=VanillaWorldRegistries.v26_4_1();
+        var states=names.blockStates();
+        var slab=BlockStateSyntax.parse(names,"minecraft:stone_slab[type=top,waterlogged=false]",false).state();
+        try(var file=AnvilRegionFile.open(path,CENTER.regionX(),CENTER.regionZ(),false)){
+            var doc=ChunkNbtDocument.readFrom(file,CENTER).orElseThrow();
+            var lower=doc.section(3).orElseThrow();var upper=doc.section(4).orElseThrow();
+            var floor=lower.palette(RuntimePalette.Kind.BLOCK_STATES,states).orElseThrow();
+            var ceiling=upper.palette(RuntimePalette.Kind.BLOCK_STATES,states).orElseThrow();
+            floor.set(15,15,14,1);ceiling.set(15,1,14,slab);
+            doc.withSection(lower.withPalette(RuntimePalette.Kind.BLOCK_STATES,states,floor))
+                    .withSection(upper.withPalette(RuntimePalette.Kind.BLOCK_STATES,states,ceiling)).writeTo(file,AnvilCompression.DEFLATE,412);
+        }
+    }
     private static void run(Path root,PinnedVanillaRegistrySnapshot registry,Reload reload)throws Exception{
         run(root,registry,reload,null);
     }
     private static void run(Path root,PinnedVanillaRegistrySnapshot registry,Reload reload,Watchdog watchdog)throws Exception{
+        run(root,registry,reload,watchdog,false);
+    }
+    private static void run(Path root,PinnedVanillaRegistrySnapshot registry,Reload reload,Watchdog watchdog,boolean pose)throws Exception{
         byte[] source=feed(root).read(CENTER).orElseThrow().encode(), frontier=feed(root).read(PROBE).orElseThrow().encode();
         var worldOwner=new WorldOwner();var stopping=new AtomicBoolean();
         try(var saved=SavedWorldStart.open(root);var listener=new ServerSocket();var aSocket=new Socket();var bSocket=new Socket();
             var network=Executors.newVirtualThreadPerTaskExecutor();var storage=Executors.newSingleThreadExecutor();var tick=Executors.newSingleThreadExecutor()){
             var a=new Peer(saved,registry,worldOwner,A,reload);var b=new Peer(saved,registry,worldOwner,B,reload==Reload.OFF?Reload.OFF:Reload.CUSTOM);var peers=List.of(a,b);
+            if(pose)a.host.enableFixtureOnFootInput();
             listener.bind(new InetSocketAddress(InetAddress.getLoopbackAddress(),0));listener.setSoTimeout(10000);
             var coordinator=tick.submit(()->{
                 try{
@@ -263,7 +303,7 @@ public final class SharedSavedWorldDistanceTest {
                         }
                         worldOwner.settle();
                         if(watchdog!=null)watchdog.visited.set(now);
-                        Thread.sleep(2);
+                        Thread.sleep(pose?14:2);
                     }
                 }finally{
                     for(var p:peers){p.play.shutdownOnCoordinator();p.bridge.shutdownOnCoordinator();}
@@ -273,16 +313,24 @@ public final class SharedSavedWorldDistanceTest {
             });
             try{
                 var watchingA=network.submit(()->a.accept(listener,storage,root));
-                var clientA=a.start(aSocket,listener,source);
+                var expectedMode=pose?PlayJoinPackets.GameMode.SURVIVAL:PlayJoinPackets.GameMode.CREATIVE;
+                List<byte[]> nativePose=pose?nativePoseFrames():List.of();
+                var clientA=a.start(aSocket,listener,source,pose?nativePose.getFirst():null,expectedMode);
+                if(pose)beforeOnFoot(a,clientA,nativePose);
                 until(()->worldOwner.snapshot.get()!=null&&worldOwner.snapshot.get().players()==1);
                 var alone=worldOwner.snapshot.get();
                 equal(alone.source().simulation(),29);equal(alone.source().holder().orElseThrow().readiness(),EntityReadiness.READY);
                 var watchingB=network.submit(()->b.accept(listener,storage,root));
-                var clientB=b.start(bSocket,listener,source);
+                var clientB=b.start(bSocket,listener,source,null,expectedMode);
                 until(()->worldOwner.snapshot.get()!=null&&worldOwner.snapshot.get().players()==2);
                 var shared=worldOwner.snapshot.get();
                 equal(shared.source(),alone.source());equal(shared.next(),alone.next());equal(shared.frontier(),alone.frontier());
                 equal(shared.holders(),alone.holders());equal(worldOwner.duplicateDenied.get(),1);
+                if(pose){
+                    onFoot(a,clientA,nativePose);
+                    require(b.play.connected()&&b.host.inputSeen.get()==null,"A's pose input leaked into B's owner");
+                    equal(b.host.latest.get().profile().body().pose(),PlayerPose.STANDING);equal(worldOwner.snapshot.get(),shared);
+                }
 
                 if(reload!=Reload.OFF)reconfigure(a,b,clientA,clientB,aSocket,worldOwner,source,shared);
                 if(watchdog!=null){
@@ -336,6 +384,48 @@ public final class SharedSavedWorldDistanceTest {
                 }
             }finally{if(watchdog!=null)watchdog.release();stopping.set(true);coordinator.get(8,TimeUnit.SECONDS);}
         }
+    }
+
+    private static List<byte[]> nativePoseFrames()throws IOException{
+        List<byte[]> nativeFrames;
+        try(var in=Objects.requireNonNull(SharedSavedWorldDistanceTest.class.getResourceAsStream("/saved-on-foot-pose-779.hex"))){
+            nativeFrames=new String(in.readAllBytes(),java.nio.charset.StandardCharsets.US_ASCII)
+                    .lines().map(HexFormat.of()::parseHex).toList();
+        }
+        equal(nativeFrames.size(),6);
+        return nativeFrames;
+    }
+    private static void beforeOnFoot(Peer a,Client client,List<byte[]> nativeFrames)throws Exception {
+        until(()->a.host.latest.get()!=null&&!a.host.latest.get().awaitingTeleport());
+        byte[] shift=nativeFrames.get(0),loaded=nativeFrames.get(2);
+        equal(PlayHeldInputPackets.read(shift),new PlayHeldInputPackets.Input(160));
+        until(()->a.host.beforeFirstInputTick.get()!=null);
+        var before=a.host.beforeFirstInputTick.get();
+        require(!before.loaded(),"recorded first input ran after initial load gate");
+        equal(before.profile().body().pose(),PlayerPose.STANDING);
+        equal(a.host.inputSeen.get(),new PlayMotionBinding.OnFootInput(160,false));
+        client.send(loaded);
+        until(()->a.host.latest.get().loaded());
+        equal(a.host.inputSeen.get(),new PlayMotionBinding.OnFootInput(160,false));
+        equal(a.host.latest.get().profile().body().pose(),PlayerPose.STANDING);
+    }
+    private static void onFoot(Peer a,Client client,List<byte[]> nativeFrames)throws Exception {
+        byte[] shift=nativeFrames.get(0),release=nativeFrames.get(1),tick=nativeFrames.get(3);
+        equal(PlayHeldInputPackets.read(release),new PlayHeldInputPackets.Input(0));
+        equal(a.host.inputSeen.get(),new PlayMotionBinding.OnFootInput(160,false));
+        equal(a.host.latest.get().profile().body().pose(),PlayerPose.STANDING);
+        client.send(shift);
+        until(()->a.host.latest.get().profile().body().pose()==PlayerPose.CROUCHING);
+        equal(a.host.inputSeen.get(),new PlayMotionBinding.OnFootInput(160,true));
+        client.send(nativeFrames.get(4));client.send(tick);
+        until(()->a.host.latest.get().position().equals(UNDER_CEILING));
+        var before=a.host.latest.get().tick();
+        client.send(release);client.send(tick);
+        until(()->a.host.inputSeen.get().equals(new PlayMotionBinding.OnFootInput(0,false))&&a.host.latest.get().tick()>before+2);
+        equal(a.host.latest.get().position(),UNDER_CEILING);
+        equal(a.host.latest.get().profile().body().pose(),PlayerPose.CROUCHING);
+        client.send(nativeFrames.get(5));client.send(tick);
+        until(()->a.host.latest.get().position().equals(A.origin())&&a.host.latest.get().profile().body().pose()==PlayerPose.STANDING);
     }
 
     private static void watchdog(Watchdog clock,Peer a,Peer b,Socket socketA,Socket socketB,

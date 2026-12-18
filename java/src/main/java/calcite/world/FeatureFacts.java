@@ -20,8 +20,8 @@ import java.util.zip.GZIPInputStream;
 
 /** Versioned local static predicates and registry holder tags for detached features. */
 final class FeatureFacts {
-    private static final String FILE_SHA="ebc57454976877257fac3c6d8a8f59c658e2df1ef90616d5c6da234e49b9caba";
-    private static final String PAYLOAD_SHA="22eaf35255a42e09276231655c54071844610cddf69ce4b514bfeba07060a812";
+    private static final String FILE_SHA="80612244ad1dd530254ea09c0f8ef9de2ec49d791d56325863de83d25cb0f765";
+    private static final String PAYLOAD_SHA="2a3f87c79c79a01c6bc0f08c86811d44e99f7a9fc2ec322a9f2c83f528003885";
     private static final int LIMIT=1024*1024,STATE_COUNT=37840;
     private static final VanillaWorldRegistries REGISTRY=VanillaWorldRegistries.v26_4_1();
     private final int[] flags=new int[STATE_COUNT];
@@ -53,6 +53,8 @@ final class FeatureFacts {
     boolean collisionEmpty(int state) { return (flags[state]&4)!=0; }
     boolean sturdy(int state,int face) { return ((flags[state]>>>(7+face))&1)!=0; }
     boolean sturdyCenter(int state,int face) { return ((flags[state]>>>(13+face))&1)!=0; }
+    boolean collisionFace(int state,int face) { return ((flags[state]>>>(25+face))&1)!=0; }
+    boolean precipitates(String biome) { return Boolean.TRUE.equals(SurfaceAssets.map(tags.get("precipitation")).get(biome)); }
     boolean liquid(int state) { return (flags[state]&16)!=0; }
     String survive(int state) { return SurfaceAssets.text(ClimateRouter.list(tags.get("survive_classes")).get(blockId(state))); }
     String mayPlaceOn(int state) { return SurfaceAssets.text(ClimateRouter.list(tags.get("place_on_classes")).get(blockId(state))); }
@@ -100,6 +102,10 @@ final class FeatureFacts {
             if(found>=0) target=found;
         }
         return target;
+    }
+
+    List<?> biomeSteps(String biome) {
+        return ClimateRouter.list(SurfaceAssets.map(tags.get("biome_features")).get(ClimateRouter.qualified(biome)));
     }
 
     Object definition(String type,String name) {

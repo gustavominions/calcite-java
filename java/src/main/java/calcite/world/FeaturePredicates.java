@@ -141,7 +141,7 @@ final class FeaturePredicates {
                 int below=w.state(pos.move(0,-1,0));
                 if(member(below,"minecraft:cannot_support_snow_layer")) yield false;
                 if(member(below,"minecraft:support_override_snow_layer")) yield true;
-                yield facts.sturdy(below,1)||below==SurfaceAssets.state(Map.of("id","minecraft:snow","properties",Map.of("layers","8")));
+                yield facts.collisionFace(below,1)||below==SurfaceAssets.state(Map.of("id","minecraft:snow","properties",Map.of("layers","8")));
             }
             case "SoulFireBlock" -> member(w.state(pos.move(0,-1,0)),"minecraft:soul_fire_base_blocks");
             default -> throw new UnsupportedOperationException("feature block survival not yet ported: "+behavior);

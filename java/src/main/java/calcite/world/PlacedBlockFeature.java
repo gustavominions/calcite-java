@@ -35,7 +35,10 @@ final class PlacedBlockFeature {
         builder=readFeature(m.get("feature"),nesting);
     }
 
-    boolean place(FeatureRegion world,WorldgenRandom r,Pos at) { return visit(world,r,at,0); }
+    boolean place(FeatureRegion world,WorldgenRandom r,Pos at) { return world.whilePlacing(null,null,()->visit(world,r,at,0)); }
+    boolean registered(FeatureRegion world,WorldgenRandom r,Pos at,FeatureSchedule schedule,String name) {
+        return world.whilePlacing(schedule,name,()->visit(world,r,at,0));
+    }
     private boolean visit(FeatureRegion world,WorldgenRandom r,Pos at,int index) {
         world.placementStep();
         if(index==steps.size()) return builder.place(world,r,at);
@@ -79,6 +82,18 @@ final class PlacedBlockFeature {
             case "minecraft:scattered_ore" -> new OreFeatures(m,facts)::scatter;
             case "minecraft:replace_single_block" -> new OreFeatures(m,facts)::replace;
             case "minecraft:spring_feature" -> spring(m);
+            case "minecraft:freeze_top_layer" -> (w,r,p)->freezeTop(w,p);
+            case "minecraft:end_island" -> PlacedBlockFeature::endIsland;
+            case "minecraft:void_start_platform" -> (w,r,p)->voidPlatform(w,p);
+            case "minecraft:end_platform" -> (w,r,p)->endPlatform(w,p);
+            case "minecraft:overlay" -> {
+                var options=ClimateRouter.list(m.get("features")).stream().map(each->nested(each,nesting)).toList();
+                yield (w,r,p)->{
+                    boolean changed=false;
+                    for(var item:options) changed|=item.place(w,r,p);
+                    return changed;
+                };
+            }
             case "minecraft:fill_layer" -> {
                 int h=SurfaceAssets.i(m.get("height")),state=SurfaceAssets.state(m.get("state"));
                 if(h<0||h>4064) throw new IllegalArgumentException("fill layer is outside codec range");
@@ -278,6 +293,61 @@ final class PlacedBlockFeature {
         };
     }
 
+    private static boolean endIsland(FeatureRegion world,WorldgenRandom random,Pos at) {
+        int stone=SurfaceAssets.state("minecraft:end_stone");
+        float size=random.nextInt(3)+4.0f;
+        for(int dy=0;size>0.5f;dy--) {
+            int start=(int)Math.floor(-size),end=(int)Math.ceil(size);
+            float limit=(size+1.0f)*(size+1.0f);
+            for(int dx=start;dx<=end;dx++) for(int dz=start;dz<=end;dz++)
+                if(dx*dx+dz*dz<=limit) world.set(at.move(dx,dy,dz),stone,3);
+            size-=random.nextInt(2)+0.5f;
+        }
+        return true;
+    }
+
+    private static boolean voidPlatform(FeatureRegion world,Pos at) {
+        int cx=at.x()>>4,cz=at.z()>>4;
+        if(cx< -1||cx>1||cz< -1||cz>1) return true;
+        int center=SurfaceAssets.state("minecraft:cobblestone"),stone=SurfaceAssets.state("minecraft:stone");
+        for(int z=cz*16;z<cz*16+16;z++) for(int x=cx*16;x<cx*16+16;x++)
+            if(Math.max(Math.abs(8-x),Math.abs(8-z))<=16)
+                world.set(new Pos(x,at.y()+3,z),x==8&&z==8?center:stone,2);
+        return true;
+    }
+
+    private static boolean endPlatform(FeatureRegion world,Pos at) {
+        int obsidian=SurfaceAssets.state("minecraft:obsidian");
+        for(int dz=-2;dz<=2;dz++) for(int dx=-2;dx<=2;dx++) for(int dy=-1;dy<=2;dy++) {
+            var target=at.move(dx,dy,dz);
+            int state=dy==-1?obsidian:FeatureRegion.AIR;
+            if(FeatureFacts.blockId(world.state(target))!=FeatureFacts.blockId(state)) world.set(target,state,3);
+        }
+        return true;
+    }
+
+    private boolean freezeTop(FeatureRegion w,Pos origin) {
+        int ice=SurfaceAssets.state("minecraft:ice"),snow=SurfaceAssets.state("minecraft:snow");
+        for(int dx=0;dx<16;dx++) for(int dz=0;dz<16;dz++) {
+            int x=origin.x()+dx,z=origin.z()+dz,y=w.height(WorldChunk.Heightmap.MOTION_BLOCKING,x,z);
+            var top=new Pos(x,y,z); var below=top.move(0,-1,0);
+            String biome=w.biome(top);
+            if(w.cold(biome,below)&&!w.outside(below.y())) {
+                int surface=w.state(below);
+                if(FeatureFacts.block(surface).equals("minecraft:water")&&facts.fluidSource(surface)) w.set(below,ice,2);
+            }
+            if(facts.precipitates(biome)&&w.cold(biome,top)&&!w.outside(y)) {
+                int occupied=w.state(top);
+                if((PROPERTIES.air(occupied)||FeatureFacts.block(occupied).equals("minecraft:snow"))&&predicates.survives(w,top,snow)) {
+                    w.set(top,snow,2);
+                    int placed=FeatureFacts.property(w.state(below),"snowy","true");
+                    if(placed>=0) w.set(below,placed,2);
+                }
+            }
+        }
+        return true;
+    }
+
     private static int waterlogged(FeatureRegion region,Pos pos,int state) {
         int copy=FeatureFacts.property(state,"waterlogged",Boolean.toString(region.facts().fluid(region.state(pos))==1));
         return copy<0?state:copy;
@@ -423,7 +493,7 @@ final class PlacedBlockFeature {
                 yield (w,r,p,y)->{ if(w.height(WorldChunk.Heightmap.WORLD_SURFACE,p.x(),p.z())
                         -w.height(WorldChunk.Heightmap.OCEAN_FLOOR,p.x(),p.z())<=max) y.visit(p); };
             }
-            case "minecraft:biome" -> (w,r,p,y)->{ throw new IllegalStateException("Tried to biome check an unregistered feature, or a feature that should not restrict the biome"); };
+            case "minecraft:biome" -> (w,r,p,y)->{ if(w.allowsBiome(p)) y.visit(p); };
             default -> throw new UnsupportedOperationException("feature placement modifier not yet ported: "+type);
         };
     }

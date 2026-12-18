@@ -61,6 +61,9 @@ public final class SavedWorldTcpAdmissionTest {
         final AtomicReference<AuthoritativeMovement.Snapshot> latest=new AtomicReference<>();
         final AtomicReference<AuthoritativeMovement.Result> movement=new AtomicReference<>();
         final AtomicReference<BoundedPlayTranscript.CloseInfo> closed=new AtomicReference<>();
+        final AtomicReference<PlayMotionBinding.OnFootInput> inputSeen=new AtomicReference<>();
+        final AtomicReference<AuthoritativeMovement.Snapshot> beforeFirstInputTick=new AtomicReference<>();
+        private boolean onFootInput;
         private Thread owner;
         private AuthoritativeMovement player;
         private PlayerPlacement.Join join;
@@ -79,6 +82,10 @@ public final class SavedWorldTcpAdmissionTest {
                  TicketProbe tickets,DistanceEnrolment shared,int entity,Vec3 origin){
             this.world=world;this.registries=registries;this.profile=profile;this.tickets=tickets;
             this.shared=shared;this.entity=entity;this.origin=origin;
+        }
+        void enableFixtureOnFootInput(){
+            if(owner!=null)throw new IllegalStateException("fixture actor already bound");
+            onFootInput=true;
         }
         private void checkOwner(){
             if(owner==null)owner=Thread.currentThread();
@@ -122,6 +129,10 @@ public final class SavedWorldTcpAdmissionTest {
             return player.snapshot().loaded() && !player.snapshot().awaitingTeleport();
         }
         BoundedPlayTranscript.Session open(Result authenticated,PlayInventoryIngress inventory)throws IOException{
+            return open(authenticated, inventory, null, null);
+        }
+        BoundedPlayTranscript.Session open(Result authenticated, PlayInventoryIngress inventory,
+                                           calcite.runtime.PlayHeldIngress held, calcite.runtime.PlayDigIngress digging)throws IOException{
             checkOwner();equal(authenticated.profile(),profile);equal(opens.incrementAndGet(),1);
             // Prepared.packet belongs to the coordinator. Only its detached cached packet crosses to the worker.
             var detached=ready.get().prepared().packet(join.chunk()).orElseThrow();
@@ -136,12 +147,19 @@ public final class SavedWorldTcpAdmissionTest {
                 return pos.equals(CENTER)||pos.equals(EDGE)?reader.read(pos):Optional.empty();
             },1);
             var view=new PlayerChunkView(source,PlayerChunkView.Rate.vanilla(),PlayerChunkView.DEFAULT_BYTES_PER_TICK);
-            return new BoundedPlayTranscript.Session(new PlayMotionBinding(player,()->AuthoritativeMovement.Rules.DEFAULT,()->true),
+            var motion=new PlayMotionBinding(player,()->AuthoritativeMovement.Rules.DEFAULT,()->true,onFootInput);
+            return new BoundedPlayTranscript.Session(motion,
                     view,source,2,1,player.snapshot(),(result,reply)->{
-                checkOwner();equal(result.profile(),profile);latest.set(reply.snapshot());
+                checkOwner();equal(result.profile(),profile);
+                if(onFootInput){
+                    var input=motion.onFootInput().orElseThrow();
+                    if(input.lastFlags()!=0)beforeFirstInputTick.compareAndSet(null,reply.snapshot());
+                    inputSeen.set(input);
+                }
+                latest.set(reply.snapshot());
                 if(reply.result()!=null&&(reply.result().outcome()==AuthoritativeMovement.Outcome.BLOCKED
                         ||reply.result().acted()))movement.set(reply.result());
-            },inventory,null,null,null,null,member);
+            },inventory,held,digging,null,null,member);
         }
         void betweenTicks(){
             checkOwner();
@@ -440,6 +458,10 @@ public final class SavedWorldTcpAdmissionTest {
         return readJoin(client,profile,ENTITY,SAVED);
     }
     static PlayJoinBootstrap.PlayerPosition readJoin(Client client,LoginPackets.Profile profile,int entity,Vec3 origin)throws Exception{
+        return readJoin(client,profile,entity,origin,PlayJoinPackets.GameMode.CREATIVE);
+    }
+    static PlayJoinBootstrap.PlayerPosition readJoin(Client client,LoginPackets.Profile profile,int entity,Vec3 origin,
+                                                       PlayJoinPackets.GameMode expectedMode)throws Exception{
         PlayJoinBootstrap.PlayerPosition position=null;
         for(int i=0;i<PLAY_ORDER.size();i++){
             String name=PLAY_ORDER.get(i);var body=client.read();
@@ -449,7 +471,7 @@ public final class SavedWorldTcpAdmissionTest {
                     var login=PlayJoinPackets.readLogin(body);
                     equal(login.entityId(),entity);equal(login.dimensions(),List.of(OVERWORLD,END,DEEP));
                     equal(login.spawn().dimension(),DEEP);equal(login.spawn().dimensionType(),3);equal(login.spawn().seaLevel(),32);
-                    equal(login.spawn().portalCooldown(),9);equal(login.spawn().mode(),PlayJoinPackets.GameMode.CREATIVE);
+                    equal(login.spawn().portalCooldown(),9);equal(login.spawn().mode(),expectedMode);
                 }
                 case "change_difficulty" -> equal(PlayJoinPackets.readDifficulty(body),new PlayJoinPackets.DifficultyChange(PlayJoinPackets.Difficulty.HARD,true));
                 case "set_held_slot" -> equal(PlayJoinPackets.readHeldSlot(body),5);

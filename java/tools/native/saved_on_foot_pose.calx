@@ -1,0 +1,116 @@
+module saved_on_foot_pose
+
+import registry.builtin.{builtin_entries}
+import registry.registry.{Registry, Tag as RegistryTag}
+import resources.identifier.{Identifier}
+import world.chunk.{BlockStates}
+import world.collision.{CollisionBlocks,scaled_pose_box}
+import world.movement.{MovementStates,Mover}
+import worldgen.facts.{Facts}
+import world.entity_data.{STANDING,CROUCHING,SWIMMING}
+import protocol.play.{ServerboundPlayerInput,ServerboundPlayerLoaded,ServerboundClientTickEnd,ServerboundMovePlayerPosRot}
+import protocol.state.{State}
+import protocol.wire.{Packet,Wire,Writer,write_packet}
+
+fn full(name: String) -> Identifier {
+    if let c = name.find(":") {
+        return Identifier { namespace: name[..c], path: name[c + 1..] }
+    }
+    return Identifier { namespace: "minecraft", path: name.copy() }
+}
+
+fn registry(index: usize, name: str) -> Registry {
+    var r = Registry.new(full(String(name)), false)
+    for e in builtin_entries(index) {
+        r.add(full(e), none)
+    }
+    return r
+}
+
+fn facts() -> Facts {
+    // Vanilla's `#invalid_spawn_inside`, which a player isn't put in (CAL-1306).
+    var blocks = registry(5, "block")
+    var inside = List<i32>()
+    for n in ["end_portal", "end_gateway"] {
+        let id = blocks.id(full(String(n))) else panic("no {n}")
+        inside.push(id)
+    }
+    blocks.tags.push(RegistryTag { name: full(String("invalid_spawn_inside")), values: inside })
+    return match Facts.new(blocks, registry(2, "fluid"), BlockStates.new([1], [1], 1)) {
+        ok(f) => f,
+        err(e) => panic("the block facts: {e}"),
+    }
+}
+
+fn state(f: Facts, name: str) -> u32 {
+    let block = f.block_named(String(name)) else panic("no block {name}")
+    return f.default_state(block)
+}
+
+// A world of blocks: stone at y 0 and below, air above, but for the blocks placed.
+struct World {
+    ground: u32
+    placed: Map<i64, u32>
+}
+
+fn key(x: i32, y: i32, z: i32) -> i64 {
+    return (i64(x) & 0xFFFFF) << 40 | (i64(y) & 0xFFFFF) << 20 | (i64(z) & 0xFFFFF)
+}
+
+impl CollisionBlocks for World {
+    fn collision_state(self, x: i32, y: i32, z: i32) -> u32? {
+        let k = key(x, y, z)
+        if self.placed.contains(k) {
+            return some(self.placed[k])
+        }
+        if y <= 63 {
+            return some(self.ground)
+        }
+        return some(0)
+    }
+}
+
+
+fn fits(f:Facts,m:MovementStates,room:World,pose:i32,z:f64,shift:bool)->bool {
+    let b=scaled_pose_box(pose,1.0f32,-0.5,64.0,z).deflate(1.0e-7)
+    return m.colliders(f,room,b,Mover {y:64.0,fall:0.0,descending:shift}).is_empty()
+}
+
+fn choose(f:Facts,m:MovementStates,room:World,old:i32,z:f64,shift:bool)->i32 {
+    if not fits(f,m,room,SWIMMING,z,shift) { return old }
+    let wanted=if shift {CROUCHING} else {STANDING}
+    if fits(f,m,room,wanted,z,shift) { return wanted }
+    return if fits(f,m,room,CROUCHING,z,shift) {CROUCHING} else {SWIMMING}
+}
+
+fn emit<T:Wire+Packet>(p:T) {
+    var w=Writer.new()
+    write_packet(p,State.Play,mut w)
+    if let problem=w.problem() { panic(problem) }
+    let digits:[rune;16]=['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f']
+    var line=String()
+    for b in w.into_bytes() { line.push(digits[usize(b/16)]); line.push(digits[usize(b&15)]) }
+    println(line)
+}
+
+pub fn main(){
+    let f=facts()
+    let m=MovementStates.new(f)
+    let stone=state(f,"stone")
+    let slab=f.with_name(state(f,"stone_slab"),String("type"),String("top"))!
+    assert(not f.get_bool(slab,"waterlogged"),"fixture slab must be dry")
+    var room=World {ground:stone,placed:Map<i64,u32>()}
+    room.placed.insert(key(-1,65,-2),slab)
+    assert(choose(f,m,room,STANDING,-0.5,false)==STANDING,"wrong initial pose")
+    assert(choose(f,m,room,STANDING,-0.5,true)==CROUCHING,"should crouch before the slab")
+    assert(not fits(f,m,room,STANDING,-1.5,false),"standing incorrectly fits top slab")
+    assert(choose(f,m,room,CROUCHING,-1.5,true)==CROUCHING,"held crouch must fit top slab")
+    assert(choose(f,m,room,CROUCHING,-1.5,false)==CROUCHING,"release must not stand through top slab")
+    assert(choose(f,m,room,CROUCHING,-0.5,false)==STANDING,"should stand outside")
+    emit(ServerboundPlayerInput {flags:160u8})
+    emit(ServerboundPlayerInput {flags:0u8})
+    emit(ServerboundPlayerLoaded {})
+    emit(ServerboundClientTickEnd {})
+    emit(ServerboundMovePlayerPosRot {x:-0.5,y:64.0,z:-1.5,y_rot:9.0,x_rot:1.0,flags:1u8})
+    emit(ServerboundMovePlayerPosRot {x:-0.5,y:64.0,z:-0.5,y_rot:13.0,x_rot:2.0,flags:1u8})
+}

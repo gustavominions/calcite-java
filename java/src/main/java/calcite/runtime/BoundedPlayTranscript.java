@@ -8,6 +8,7 @@ import calcite.wire.MinecraftProtocol;
 import calcite.wire.NbtCodec;
 import calcite.wire.PacketReader;
 import calcite.wire.PacketRegistry;
+import calcite.wire.PlayHeldInputPackets;
 import calcite.wire.ProtocolException;
 import calcite.wire.RegistryReconfiguration;
 import calcite.world.ChunkPos;
@@ -143,6 +144,7 @@ public final class BoundedPlayTranscript {
                 throw new IllegalArgumentException("saved distance requires a clean bounded session");
             if(respawn!=null&&(realm==null||(distance==null)!=(respawn.targetDistance()==null)))
                 throw new IllegalArgumentException("saved respawn requires a checked source, and both ticket graphs or neither");
+            if(held!=null&&motion.ownsOnFootInput())throw new IllegalArgumentException("two owner routes for player input");
             this.realm=realm;this.distance=distance;this.respawn=respawn;
             if(distance!=null)saved.restrictTo(distance::eligible);
             if(inventory!=null)inventory.attach();
@@ -417,6 +419,7 @@ public final class BoundedPlayTranscript {
                     }
                 }else if(id==CLIENT_COMMAND&&s.respawn!=null)respawn(e,packet,outputs);
                 else if(PlayMotionBinding.supports(id))apply(e,s.motion.receive(packet),outputs);
+                else if(id==PlayHeldInputPackets.INPUT&&s.motion.ownsOnFootInput())apply(e,s.motion.receiveOnFootInput(packet),outputs);
                 else if(s.inventory!=null&&PlayInventoryIngress.supports(id))s.inventory.receive(id,packet,outputs::add);
                 else if(s.held!=null&&PlayHeldIngress.supports(id))s.held.receive(packet,outputs::add,e.viewer);
                 else if(s.digging!=null&&s.digging.supports(id))s.digging.receive(id,packet,outputs::add,s.view::sent);

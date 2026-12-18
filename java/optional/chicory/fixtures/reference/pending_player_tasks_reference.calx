@@ -1,0 +1,64 @@
+// Original regional Scheduler cancellation on inert provisional task rows; no callback is run.
+module pending_player_tasks_reference
+import java.uuid.{Uuid}
+import plugin.services.{Follows, Scheduler, TaskBatch}
+
+const ORIGIN: u32 = 0x80000007
+const DESTINATION: u32 = 4
+const LIVE_SESSION: u64 = 0x0100000200000042
+const OLD_SESSION: u64 = 0x0100000100000042
+
+fn reserve(s: mut Scheduler, plugin: String, player: Uuid, region: u32, session: u64?) -> u64 {
+    var batch = TaskBatch {}
+    let (status, id) = s.stage(mut batch, plugin, Follows.Player(player), 0, 0, 0, 3, [], some(region))
+    if status != 0 { panic("fixture task didn't reserve") }
+    s.accept(batch, plugin, some(region), session)
+    println("reserved {plugin} id={id} origin={region}")
+    return id
+}
+
+fn result(label: String, got: i32, want: i32) {
+    if got != want { panic("changed provisional cancellation: {label} ({got})") }
+    println("{label} status={got}")
+}
+
+pub fn main() {
+    let player = Uuid.new(0, 1)
+    let stranger = Uuid.new(9, 1)
+    var s = Scheduler.new(4)
+    let first = reserve(mut s, "a", player, ORIGIN, some(LIVE_SESSION))
+    let no_session = reserve(mut s, "a", player, ORIGIN, none)
+    let other = reserve(mut s, "b", stranger, u32.MAX, some(201u64))
+    let right = some((LIVE_SESSION, player))
+    let old_session = some((OLD_SESSION, player))
+    let wrong_player = some((LIVE_SESSION, stranger))
+
+    var rejected = TaskBatch {}
+    result("foreign-origin", s.stage_cancel(mut rejected, "b", first, some(ORIGIN), right), -9)
+    result("foreign-destination", s.stage_cancel(mut rejected, "b", first, some(DESTINATION), right), -9)
+    result("global-no-region", s.stage_cancel(mut rejected, "a", first, none, right), -9)
+    result("remote-no-guard", s.stage_cancel(mut rejected, "a", first, some(DESTINATION), none), -9)
+    result("remote-old-session", s.stage_cancel(mut rejected, "a", first, some(DESTINATION), old_session), -9)
+    result("remote-wrong-player", s.stage_cancel(mut rejected, "a", first, some(DESTINATION), wrong_player), -9)
+    result("remote-no-submitted-session", s.stage_cancel(mut rejected, "a", no_session, some(DESTINATION), right), -9)
+    result("unknown-id", s.stage_cancel(mut rejected, "a", first + (4u64 << 32), some(DESTINATION), right), -9)
+
+    {
+        var discarded = TaskBatch {}
+        result("remote-matching", s.stage_cancel(mut discarded, "a", first, some(DESTINATION), right), 0)
+        result("duplicate-in-call", s.stage_cancel(mut discarded, "a", first, some(DESTINATION), right), -9)
+    }
+    var accepted = TaskBatch {}
+    result("after-failed-call", s.stage_cancel(mut accepted, "a", first, some(DESTINATION), right), 0)
+    s.accept(accepted, "a", some(DESTINATION))
+    var near = TaskBatch {}
+    result("origin-ignores-guard", s.stage_cancel(mut near, "a", no_session, some(ORIGIN), wrong_player), 0)
+    s.accept(near, "a", some(ORIGIN))
+
+    var post_cancel = TaskBatch {}
+    result("after-accepted", s.stage_cancel(mut post_cancel, "a", first, some(DESTINATION), right), -9)
+    if not s.ready(1).is_empty() or not s.barrier().is_empty() { panic("unexpected regional state") }
+    if s.ready(1) != [(other,false)] { panic("the unrelated originating queue was affected") }
+    let f = s.take_due(1, other)!
+    if f.plugin != "b" or f.follows != Follows.Player(stranger) { panic("unrelated firing changed") }
+}
