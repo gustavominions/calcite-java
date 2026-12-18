@@ -10,7 +10,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
-/** Metadata preparation (4771) and extraction (4772) for worlds without embedded players. */
+/** Metadata preparation (4771) and extraction (4772). */
 public final class SplitLevelMetadataFileFix {
     private static final int LAYOUT = 4772;
     private static final List<String> DIFFICULTIES = List.of("peaceful", "easy", "normal", "hard");
@@ -37,7 +37,7 @@ public final class SplitLevelMetadataFileFix {
     public static Plan plan(CompoundTag levelFile, long now) {
         if (!(levelFile.children().get("Data") instanceof CompoundTag original)) throw outside();
         int from = ChunkSidecarNbt.version(original, -1);
-        if (from < 4770 || from >= LAYOUT || original.children().containsKey("Player")) throw outside();
+        if (from < 4770 || from >= LAYOUT) throw outside();
 
         var level = new HashMap<>(original.children());
         if (from == 4770) prepare(level);
@@ -53,7 +53,13 @@ public final class SplitLevelMetadataFileFix {
             for (String dim : List.of("overworld", "the_nether", "the_end"))
                 saved.put(dimensionData(dim, "world_border"), saved(border(border, dim.equals("the_nether") ? 8.0 : 1.0)));
         }
-        if (saved.isEmpty()) throw outside();
+        var player = level.remove("Player");
+        if (player != null) {
+            var extracted = EmbeddedPlayerFileFix.plan(player);
+            level.put("singleplayer_uuid", extracted.uuid());
+            extracted.nilFile().ifPresent(state -> saved.put(EmbeddedPlayerFileFix.NIL_PATH, state));
+        }
+        if (saved.isEmpty() && player == null) throw outside();
 
         level.put("DataVersion", new IntTag(LAYOUT));
         var rules = Optional.ofNullable(saved.get(SavedGameRulesFileFix.PATH));

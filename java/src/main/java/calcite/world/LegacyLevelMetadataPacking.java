@@ -15,12 +15,12 @@ public final class LegacyLevelMetadataPacking {
     public static int version(CompoundTag levelFile) {
         if (levelFile.children().get("Data") instanceof CompoundTag data) {
             int version = ChunkSidecarNbt.version(data, -1);
-            if (version >= 4189 && version < 4770 && !data.children().containsKey("Player")) return version;
+            if (version >= 4189 && version < 4770) return version;
         }
         throw new UnsupportedOperationException("outside the 4189–4769 metadata packing slice");
     }
 
-    /** Leaves boss labels and world generation data to their own typed fixers. */
+    /** Leaves boss labels, world generation data and embedded players to their own typed fixers. */
     public static CompoundTag pack(CompoundTag levelFile) {
         int from = version(levelFile);
         var level = new HashMap<>(((CompoundTag)levelFile.children().get("Data")).children());

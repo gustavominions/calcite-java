@@ -83,10 +83,10 @@ python3 tools/parity_inventory.py --upstream "$PINNED_UPSTREAM" \
 
 Four more sealed cases match both references in full: `bare-4771`
 moves boss events and three other cases move raw world generation
-settings. With both metadata flags, 13 of 175 filefix cases match.
-The split rejects stamp-only cases, embedded players, pre-existing
-sidecars, other layouts and all region files. It produces only a virtual
-tree and does not open, stage or change an actual world.
+settings. With the post-layout and split flags, 13 of 175 filefix cases match.
+The split rejects stamp-only cases, pre-existing sidecars, other layouts
+and all region files. It produces only a virtual tree and does not open,
+stage or change an actual world.
 
 ### Virtual legacy level metadata
 
@@ -97,8 +97,8 @@ literal boss labels, stock noise world generation settings and the
 typed `level.dat_old` fallback when the primary file is missing.
 A raw world generation tag is preserved, with its original read
 diagnostic when the historical codec attempted to read it as a map.
-Custom or incomplete dimension maps, embedded players, auxiliary files
-and region conversion are outside this profile.
+Custom or incomplete dimension maps, auxiliary files and region
+conversion are outside this profile.
 
 ```sh
 python3 tools/parity_inventory.py --upstream "$PINNED_UPSTREAM" \
@@ -106,6 +106,14 @@ python3 tools/parity_inventory.py --upstream "$PINNED_UPSTREAM" \
   --filefix-legacy-level-slice --probe filefix --gate observe --report target/filefix-legacy-level.json
 ```
 
-Six more sealed cases match both full references: `bare-4189`, `little-4189`,
-`only-old-4189` and three raw 4189 world generation settings. With all
-three virtual metadata profiles, 19 of 175 filefix cases match.
+Both the legacy and split profiles can extract a plain saved player.
+A typed UUID becomes `singleplayer_uuid`; a pre-2514 nonzero long
+pair first becomes four ints. Without a UUID, the virtual tree receives
+the nil player's typed scalar state, including the versioned fall
+distance and empty equipment defaults. Inventories, equipped items,
+entities and malformed player tags remain unimplemented.
+
+Eight more sealed cases match both full references: `bare-4189`, `little-4189`,
+`only-old-4189`, three raw 4189 world generation settings, `hardcore-4189`
+and `player-unversioned-4189`. With all three virtual metadata profiles,
+21 of 175 filefix cases match.
