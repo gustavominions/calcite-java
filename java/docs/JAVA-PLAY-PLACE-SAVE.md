@@ -51,3 +51,16 @@ saves the block, light, selected stock and resulting pose. The reopened stock
 row and prediction acknowledgement match records from the pinned Calx
 fixture. A second run aborts after the in-memory edit: the failed scope stays
 fenced, and neither the inventory file nor the Anvil region changes.
+
+`PreparedWorldPlay.prepareEditable` shares its one placement, saved-player
+reservation and motion owner with this edit path. It publishes real stock in
+the 22-body join, then the original center batch. The local owner can stage a
+typed placement for the next turn after that column is sent. The peer cannot
+initiate a placement through the transcript's packet dispatcher. The held
+slot update uses the same stock snapshot, and the acknowledgement goes out
+on the next turn. No menu, realm transfer, registry reload or listener is
+opened by this mode.
+
+`PreparedWorldLifecycleTest` verifies that same join through movement,
+placement, slot debit, block/light update, ACK, owner drain, explicit
+storage flush and reopen. It also continues to test the unedited route.

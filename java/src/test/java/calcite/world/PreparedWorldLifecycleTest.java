@@ -5,6 +5,7 @@ import calcite.game.Vec3;
 import calcite.runtime.JoinWirePrefix;
 import calcite.runtime.PlayerPlacement;
 import calcite.runtime.PreparedWorldPlay;
+import calcite.runtime.StockPlayerSlots;
 import calcite.runtime.PlayerSaveFiles;
 import calcite.runtime.SavedPlayerPosition.Position;
 import calcite.runtime.SavedPlayerPosition.Rotation;
@@ -18,6 +19,8 @@ import calcite.wire.NbtCodec.IntTag;
 import calcite.wire.NbtCodec.StringTag;
 import calcite.wire.PacketReader;
 import calcite.wire.PacketRegistry;
+import calcite.wire.PlayBlockUsePackets;
+import calcite.wire.PlayContainerPackets;
 import calcite.wire.PlayJoinBootstrap;
 import calcite.wire.PlayJoinPackets;
 import calcite.wire.PlayLevelInfoPackets;
@@ -26,6 +29,7 @@ import calcite.wire.PlayPlayerListPacket;
 import calcite.wire.PlayPreChunkJoin;
 import calcite.wire.PlayRecipePackets;
 import calcite.wire.PinnedVanillaRegistrySnapshot;
+import calcite.wire.ScalarItemStacks;
 import calcite.wire.PlayWorldPackets;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -67,42 +71,62 @@ public final class PreparedWorldLifecycleTest {
             ConfigurationPackets.ClientInformation.defaults(), Optional.empty(), true);
 
     public static void main(String[] args) throws Exception {
-        Path root = Files.createTempDirectory("calcite-prepared-lifecycle");
+        Path parent = Files.createTempDirectory("calcite-prepared-lifecycle");
         try {
-            SavedWorldStartTest.setUp(root);
-            var players = root.resolve("players/data");
-            var player = players.resolve(PLAYER + ".dat");
-            var level = root.resolve("level.dat");
-            var region = root.resolve("dimensions/minecraft/overworld/region/r.0.0.mca");
-            var marker = new StringTag("retained");
-            var data = new CompoundTag(Map.of("FixtureExtra", marker, "SelectedItemSlot", new IntTag(3)));
-            var files = new PlayerSaveFiles(players, Clock.fixed(Instant.ofEpochSecond(26041), ZoneOffset.UTC));
-            files.save(PLAYER, PlayerSaveFiles.withPose(data, OVERWORLD, ORIGINAL, new Rotation(90, 0)));
-            byte[] original = Files.readAllBytes(player), levelBefore = Files.readAllBytes(level), regionBefore = Files.readAllBytes(region);
-
-            cancelBeforeAcknowledgement(root);
-            bytes(original, Files.readAllBytes(player));
-            byte[] column = playAndSave(root, player, original);
-            equal(false, Arrays.equals(original, Files.readAllBytes(player)));
-            bytes(original, Files.readAllBytes(players.resolve(PLAYER + ".dat_old")));
-            try (var world = SavedWorldStart.open(root)) {
-                var prepared = world.prepare(ADMITTED);
-                var joined = join(prepared, 607);
-                equal(607, joined.entityId());
-                equal(MOVED, joined.position());
-                equal(LOOK, joined.rotation());
-                equal(marker, joined.savedData().children().get("FixtureExtra"));
-                equal(3, joined.selectedSlot());
-                bytes(column, prepared.packet(COLUMN).orElseThrow().encode());
-            }
-            bytes(levelBefore, Files.readAllBytes(level));
-            bytes(regionBefore, Files.readAllBytes(region));
-            System.out.println("Prepared world lifecycle: 22 join bodies, native level info, four Play ticks and durable pose");
+            cycle(Files.createDirectory(parent.resolve("pose")), false);
+            cycle(Files.createDirectory(parent.resolve("edit")), true);
+            System.out.println("Prepared world lifecycle: same 22-body join through move, place, debit and durable reopen");
         } finally {
-            try (var paths = Files.walk(root)) {
+            try (var paths = Files.walk(parent)) {
                 for (var p : paths.sorted(Comparator.reverseOrder()).toList()) Files.delete(p);
             }
         }
+    }
+
+    private static void cycle(Path root, boolean editable) throws Exception {
+        var marker = new StringTag("retained");
+        if (editable) PreparedWorldEditTest.seed(root, PLAYER);
+        else {
+            SavedWorldStartTest.setUp(root);
+            var data = new CompoundTag(Map.of("FixtureExtra", marker, "SelectedItemSlot", new IntTag(3)));
+            var files = new PlayerSaveFiles(root.resolve("players/data"), Clock.fixed(Instant.ofEpochSecond(26041), ZoneOffset.UTC));
+            files.save(PLAYER, PlayerSaveFiles.withPose(data, OVERWORLD, ORIGINAL, new Rotation(90, 0)));
+        }
+        var players = root.resolve("players/data");
+        var player = players.resolve(PLAYER + ".dat");
+        var level = root.resolve("level.dat");
+        var regions = root.resolve("dimensions/minecraft/overworld/region");
+        var region = regions.resolve("r.0.0.mca");
+        byte[] original = Files.readAllBytes(player), levelBefore = Files.readAllBytes(level), regionBefore = Files.readAllBytes(region);
+        if (!editable) cancelBeforeAcknowledgement(root);
+        bytes(original, Files.readAllBytes(player));
+        byte[] column = playAndSave(root, player, original, editable);
+        equal(false, Arrays.equals(original, Files.readAllBytes(player)));
+        bytes(original, Files.readAllBytes(players.resolve(PLAYER + ".dat_old")));
+        try (var world = SavedWorldStart.open(root)) {
+            var prepared = world.prepare(ADMITTED);
+            var joined = join(prepared, 607);
+            equal(607, joined.entityId());
+            equal(MOVED, joined.position());
+            equal(LOOK, joined.rotation());
+            equal(marker, joined.savedData().children().get("FixtureExtra"));
+            equal(editable ? PreparedWorldEditTest.SLOT : 3, joined.selectedSlot());
+            byte[] reopened = prepared.packet(COLUMN).orElseThrow().encode();
+            if (editable) {
+                var feed = SavedChunkFeed.vanilla(regions, PreparedWorldEditTest.BOUNDS, (p, e) -> Optional.empty());
+                var terrain = feed.readLoaded(COLUMN).orElseThrow();
+                var target = PreparedWorldEditTest.TARGET;
+                var light = PreparedWorldEditTest.LIGHT;
+                equal(PreparedWorldEditTest.STATE, terrain.world().block(target.x(), target.y(), target.z()));
+                var layer = terrain.block().get((light.y() >> 4) - (PreparedWorldEditTest.BOUNDS.minSection() - 1));
+                equal(14, layer.get(light.x() & 15, light.y() & 15, light.z() & 15));
+                equal(1, StockPlayerSlots.restore(joined.savedData()).selected(joined.selectedSlot()).count());
+                bytes(feed.read(COLUMN).orElseThrow().encode(), reopened);
+                equal(false, Arrays.equals(column, reopened));
+            } else bytes(column, reopened);
+        }
+        bytes(levelBefore, Files.readAllBytes(level));
+        equal(!editable, Arrays.equals(regionBefore, Files.readAllBytes(region)));
     }
 
     private static void cancelBeforeAcknowledgement(Path root) throws Exception {
@@ -135,88 +159,106 @@ public final class PreparedWorldLifecycleTest {
         }
     }
 
-    private static byte[] playAndSave(Path root, Path player, byte[] original) throws Exception {
+    private static byte[] playAndSave(Path root, Path player, byte[] original, boolean editable) throws Exception {
         var allocations = new AtomicInteger();
         var column = new AtomicReference<byte[]>();
         String asset = System.getenv("CALCITE_TEST_REGISTRY_SNAPSHOT");
         var registry = asset == null ? null : PinnedVanillaRegistrySnapshot.load(Path.of(asset));
-        try (var world = SavedWorldStart.openWithPlayerPoseContinuity(root);
+        try (var world = editable ? SavedWorldStart.openWithEditablePlayerContinuity(root)
+                                  : SavedWorldStart.openWithPlayerPoseContinuity(root);
              var storage = Executors.newSingleThreadExecutor();
-             var peer = Executors.newSingleThreadExecutor();
-             var play = storage.submit(() -> PreparedWorldPlay.prepare(world, ADMITTED, () -> 17,
-                     () -> 605 + allocations.incrementAndGet(), (saved, joined, position) -> {
-                         equal(ORIGINAL, joined.position());
-                         equal(PlayJoinPackets.GameMode.SURVIVAL, joined.mode());
-                         column.set(saved.packet(COLUMN).orElseThrow().encode());
-                         var prefix = registry != null ? saved.prefix(registry, ADMITTED, joined, 1, 2, 2, false)
-                                 : JoinWirePrefix.of(joined, List.of(new JoinWirePrefix.Dimension(
-                                         OVERWORLD, 0, 63, PlayJoinPackets.Difficulty.HARD, true, false)),
-                                         new JoinWirePrefix.Settings(true, 1, 2, 2, true, false, true, false, true));
-                         var tab = new PlayRecipePackets.BookTab(false, false);
-                         var cmd = new CommandTreePacket.Node(new CommandTreePacket.Root(), false, false, List.of(), OptionalInt.empty());
-                         var empty = PlayRecipePackets.RegistryEntries.empty();
-                         var bootstrap = new PlayJoinBootstrap.Bootstrap(prefix, new PlayRecipePackets.Update(List.of(), empty),
-                                 new PlayJoinBootstrap.EntityEvent(joined.entityId(), (byte) 24),
-                                 new CommandTreePacket.Tree(List.of(cmd), 0), new PlayRecipePackets.BookSettings(tab, tab, tab, tab),
-                                 new PlayRecipePackets.BookAdd(empty, true), position,
-                                 new PlayJoinBootstrap.ServerData(new StringTag(world.metadata().name()), Optional.empty()));
-                         var profile = ADMITTED.profile();
-                         var self = new PlayPlayerListPacket.Entry(profile.id(), profile.name(), profile.properties(),
-                                 Optional.empty(), joined.mode(), true, 0, Optional.empty(), 0, true);
-                         var time = registry != null ? world.time(registry) : initialTime();
-                         var emptyStack = PlayLevelInfoPackets.Stack.empty();
-                         var tail = new PlayPreChunkJoin(List.of(), self, saved.border(ADMITTED, joined), time,
-                                 world.worldSpawn(), List.of(), new PlayLevelInfoPackets.TickingState(20, false), 0,
-                                 new PlayWorldPackets.ChunkCenter(COLUMN.x(), COLUMN.z()), List.of(),
-                                 new PlayLevelInfoPackets.Content(0, 0, Collections.nCopies(46, emptyStack), emptyStack));
-                         return new PreparedWorldPlay.Presentation(bootstrap, tail);
-                     })).get(10, TimeUnit.SECONDS)) {
-            var channel = new Channel();
-            var running = peer.submit(() -> { play.runLocal(channel); return null; });
-            try {
-                configurationTicks(play, () -> channel.prepared.getCount() == 0);
-                equal(0, allocations.get());
-                equal(Optional.empty(), play.snapshot());
-                equal(false, play.playing());
-                equal(0, channel.out.size());
-                channel.ack.countDown();
-                configurationTicks(play, () -> channel.bootstrap.get() != null);
-                equal(1, allocations.get());
-                var bootstrap = channel.bootstrap.get();
-                equal(22, channel.out.size());
-                equal(false, play.playing());
-                equal(606, PlayJoinPackets.readLogin(channel.out.element()).entityId());
-                var warp = bootstrap.position();
-                equal(ORIGINAL, new Position(warp.x(), warp.y(), warp.z()));
-                channel.beginPlay.countDown();
-                channel.reading();
-                play.tick(0);
-                equal(true, play.snapshot().orElseThrow().awaitingTeleport());
-                channel.offer(new PlayMovementPackets.TeleportAccepted(warp.teleportId(), warp.x(), warp.y(), warp.z(), warp.yaw(), warp.pitch()),
-                        new PlayMovementPackets.PlayerLoaded());
-                play.tick(50);
-                var loaded = play.snapshot().orElseThrow();
-                equal(true, loaded.loaded());
-                equal(false, loaded.awaitingTeleport());
-                equal(new Vec3(ORIGINAL.x(), ORIGINAL.y(), ORIGINAL.z()), loaded.position());
-                channel.offer(new PlayMovementPackets.PositionRotation(MOVED.x(), MOVED.y(), MOVED.z(), LOOK.yaw(), LOOK.pitch(), 1),
-                        new PlayMovementPackets.TickEnd());
-                play.tick(100);
-                play.tick(150);
-                var last = play.snapshot().orElseThrow();
-                equal(4, last.tick());
-                equal(new Vec3(MOVED.x(), MOVED.y(), MOVED.z()), last.position());
-                equal(new AuthoritativeMovement.Angles(LOOK.yaw(), LOOK.pitch()), last.facing());
-            } finally {
-                channel.ack.countDown();
-                channel.beginPlay.countDown();
-                play.close();
+             var peer = Executors.newSingleThreadExecutor()) {
+            PreparedWorldPlay.JoinPackets presentation = (saved, joined, position) -> {
+                equal(ORIGINAL, joined.position());
+                equal(PlayJoinPackets.GameMode.SURVIVAL, joined.mode());
+                column.set(saved.packet(COLUMN).orElseThrow().encode());
+                var prefix = registry != null ? saved.prefix(registry, ADMITTED, joined, 1, 2, 2, false)
+                        : JoinWirePrefix.of(joined, List.of(new JoinWirePrefix.Dimension(
+                                OVERWORLD, 0, 63, PlayJoinPackets.Difficulty.HARD, true, false)),
+                                new JoinWirePrefix.Settings(true, 1, 2, 2, true, false, true, false, true));
+                var tab = new PlayRecipePackets.BookTab(false, false);
+                var cmd = new CommandTreePacket.Node(new CommandTreePacket.Root(), false, false, List.of(), OptionalInt.empty());
+                var empty = PlayRecipePackets.RegistryEntries.empty();
+                var bootstrap = new PlayJoinBootstrap.Bootstrap(prefix, new PlayRecipePackets.Update(List.of(), empty),
+                        new PlayJoinBootstrap.EntityEvent(joined.entityId(), (byte) 24),
+                        new CommandTreePacket.Tree(List.of(cmd), 0), new PlayRecipePackets.BookSettings(tab, tab, tab, tab),
+                        new PlayRecipePackets.BookAdd(empty, true), position,
+                        new PlayJoinBootstrap.ServerData(new StringTag(world.metadata().name()), Optional.empty()));
+                var profile = ADMITTED.profile();
+                var self = new PlayPlayerListPacket.Entry(profile.id(), profile.name(), profile.properties(),
+                        Optional.empty(), joined.mode(), true, 0, Optional.empty(), 0, true);
+                var time = registry != null ? world.time(registry) : initialTime();
+                var emptyStack = PlayLevelInfoPackets.Stack.empty();
+                var tail = new PlayPreChunkJoin(List.of(), self, saved.border(ADMITTED, joined), time,
+                        world.worldSpawn(), List.of(), new PlayLevelInfoPackets.TickingState(20, false), 0,
+                        new PlayWorldPackets.ChunkCenter(COLUMN.x(), COLUMN.z()), List.of(),
+                        new PlayLevelInfoPackets.Content(0, editable ? 1 : 0, Collections.nCopies(46, emptyStack), emptyStack));
+                return new PreparedWorldPlay.Presentation(bootstrap, tail);
+            };
+            var entities = (java.util.function.IntSupplier) () -> 605 + allocations.incrementAndGet();
+            try (var play = storage.submit(() -> editable
+                    ? PreparedWorldPlay.prepareEditable(world, ADMITTED, () -> 17, entities, presentation, (hit, to, box) ->
+                            hit.hit().pos().pack() == PreparedWorldEditTest.SUPPORT.pack() && to.equals(PreparedWorldEditTest.TARGET))
+                    : PreparedWorldPlay.prepare(world, ADMITTED, () -> 17, entities, presentation)).get(10, TimeUnit.SECONDS)) {
+                if (editable) {
+                    try (var duplicate = world.reserveEditablePlayer(ADMITTED)) {
+                        throw new AssertionError("prepared join did not hold the editable reservation");
+                    } catch (IOException expected) {
+                        if (!expected.getMessage().contains("still in progress")) throw expected;
+                    }
+                }
+                var region = root.resolve("dimensions/minecraft/overworld/region/r.0.0.mca");
+                var savedRegion = Files.readAllBytes(region);
+                var channel = new Channel();
+                var running = peer.submit(() -> { play.runLocal(channel); return null; });
+                try {
+                    configurationTicks(play, () -> channel.prepared.getCount() == 0);
+                    equal(0, allocations.get());
+                    equal(Optional.empty(), play.snapshot());
+                    equal(false, play.playing());
+                    equal(0, channel.out.size());
+                    channel.ack.countDown();
+                    configurationTicks(play, () -> channel.bootstrap.get() != null);
+                    equal(1, allocations.get());
+                    var bootstrap = channel.bootstrap.get();
+                    equal(22, channel.out.size());
+                    equal(false, play.playing());
+                    equal(606, PlayJoinPackets.readLogin(channel.out.element()).entityId());
+                    var warp = bootstrap.position();
+                    equal(ORIGINAL, new Position(warp.x(), warp.y(), warp.z()));
+                    channel.beginPlay.countDown();
+                    channel.reading();
+                    play.tick(0);
+                    equal(true, play.snapshot().orElseThrow().awaitingTeleport());
+                    channel.offer(new PlayMovementPackets.TeleportAccepted(warp.teleportId(), warp.x(), warp.y(), warp.z(), warp.yaw(), warp.pitch()),
+                            new PlayMovementPackets.PlayerLoaded());
+                    play.tick(50);
+                    var loaded = play.snapshot().orElseThrow();
+                    equal(true, loaded.loaded());
+                    equal(false, loaded.awaitingTeleport());
+                    equal(new Vec3(ORIGINAL.x(), ORIGINAL.y(), ORIGINAL.z()), loaded.position());
+                    channel.offer(new PlayMovementPackets.PositionRotation(MOVED.x(), MOVED.y(), MOVED.z(), LOOK.yaw(), LOOK.pitch(), 1),
+                            new PlayMovementPackets.TickEnd());
+                    if (editable) play.placeOnNextTick(new PlayBlockUsePackets.UseItemOn(0,
+                            PreparedWorldEditTest.SUPPORT.pack(), 1, .5f, 1, .5f, false, false, 23));
+                    play.tick(100);
+                    play.tick(150);
+                    var last = play.snapshot().orElseThrow();
+                    equal(4, last.tick());
+                    equal(new Vec3(MOVED.x(), MOVED.y(), MOVED.z()), last.position());
+                    equal(new AuthoritativeMovement.Angles(LOOK.yaw(), LOOK.pitch()), last.facing());
+                } finally {
+                    channel.ack.countDown();
+                    channel.beginPlay.countDown();
+                    play.close();
+                }
+                running.get(10, TimeUnit.SECONDS);
+                checkPresentation(List.copyOf(channel.out), column.get(), editable);
+                bytes(original, Files.readAllBytes(player));
+                bytes(savedRegion, Files.readAllBytes(region)); // owner drain is not a disk write
+                storage.submit(() -> { play.flush(); return null; }).get(10, TimeUnit.SECONDS);
+                return column.get();
             }
-            running.get(10, TimeUnit.SECONDS);
-            checkPresentation(List.copyOf(channel.out), column.get());
-            bytes(original, Files.readAllBytes(player)); // owner drain is not a disk write
-            storage.submit(() -> { play.flush(); return null; }).get(10, TimeUnit.SECONDS);
-            return column.get();
         }
     }
 
@@ -226,7 +268,7 @@ public final class PreparedWorldLifecycleTest {
                 new PlayLevelInfoPackets.Clock(1, 120, .75f, 0f)));
     }
 
-    private static void checkPresentation(List<byte[]> packets, byte[] column) throws Exception {
+    private static void checkPresentation(List<byte[]> packets, byte[] column, boolean editable) throws Exception {
         var names = new ArrayList<String>();
         for (var packet : packets) names.add(PacketRegistry.name(MinecraftProtocol.State.PLAY, PacketRegistry.Direction.CLIENTBOUND,
                 new PacketReader(packet).varInt()));
@@ -234,7 +276,17 @@ public final class PreparedWorldLifecycleTest {
                 "entity_event", "commands", "recipe_book_settings", "recipe_book_add", "player_position",
                 "server_data", "player_info_update", "player_info_update", "initialize_border", "set_time",
                 "set_default_spawn_position", "game_event", "ticking_state", "ticking_step", "set_chunk_cache_center",
-                "post_effects", "container_set_content", "chunk_batch_start", "level_chunk_with_light", "chunk_batch_finished"), names);
+                "post_effects", "container_set_content", "chunk_batch_start", "level_chunk_with_light", "chunk_batch_finished"),
+                names.subList(0, 25));
+        if (editable) {
+            equal(List.of("block_update", "light_update", "block_update", "block_update", "container_set_slot", "block_changed_ack"),
+                    names.subList(25, names.size()));
+            var stock = PlayContainerPackets.readContent(packets.get(21), ScalarItemStacks.builtin().stockLiteralCodec());
+            equal(1, stock.state());
+            equal(2, stock.slots().get(36 + PreparedWorldEditTest.SLOT).count());
+            bytes(PreparedWorldEditTest.nativeBody("consumed-slot"), packets.get(29));
+            bytes(PreparedWorldEditTest.nativeBody("ack-23"), packets.get(30));
+        } else equal(25, names.size());
         equal(initialTime(), PlayLevelInfoPackets.readTime(packets.get(14)));
         equal(new PlayWorldPackets.ChunkCenter(0, 0), PlayWorldPackets.readChunkCenter(packets.get(19)));
         try (var fixture = Objects.requireNonNull(PreparedWorldLifecycleTest.class

@@ -11,9 +11,11 @@ import calcite.game.Vec3;
 import calcite.wire.LoginConfigurationSession.Result;
 import calcite.wire.NbtCodec.StringTag;
 import calcite.wire.PlayBlockUsePackets;
+import calcite.wire.PlayContainerPackets;
 import calcite.wire.PlayJoinPackets;
 import calcite.wire.PlayLevelInfoPackets;
 import calcite.wire.PlayMovementPackets;
+import calcite.wire.ScalarItemStacks;
 import calcite.wire.ScalarItemStacks.Stack;
 import calcite.world.BlockPos;
 import calcite.world.ChunkPacket;
@@ -29,7 +31,9 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 import java.util.function.LongSupplier;
+import java.util.function.Predicate;
 
 /** A local, already admitted Survival player with fixed stock and one prepared editable column. */
 public final class PreparedWorldEdit implements AutoCloseable {
@@ -55,6 +59,9 @@ public final class PreparedWorldEdit implements AutoCloseable {
     private ChunkPos center;
     private IOException failure;
     private boolean closed;
+    private PlayBlockUsePackets.UseItemOn queuedUse;
+    private Stack lastSent;
+    private int contentState;
 
     /** Claim and read the editable cohort on the storage lane. Never opens a connection or verifies a profile. */
     public static PreparedWorldEdit prepare(SavedWorldStart world, Result admission, SavedOrdinaryPlacement.Site approvedSite)
@@ -65,8 +72,8 @@ public final class PreparedWorldEdit implements AutoCloseable {
         catch (IOException | RuntimeException error) { lease.close(); throw error; }
     }
 
-    private PreparedWorldEdit(SavedWorldStart world, Result admission, SavedWorldStart.PlayerSession lease,
-                              SavedWorldStart.Prepared saved, SavedOrdinaryPlacement.Site approvedSite) {
+    PreparedWorldEdit(SavedWorldStart world, Result admission, SavedWorldStart.PlayerSession lease,
+                      SavedWorldStart.Prepared saved, SavedOrdinaryPlacement.Site approvedSite) {
         this.world = world;
         this.admission = admission;
         this.lease = lease;
@@ -80,11 +87,23 @@ public final class PreparedWorldEdit implements AutoCloseable {
         var placement = saved.begin(admission, random);
         if (placement.tick() != PlayerPlacement.State.READY) throw new IOException("editable local spawn is not prepared");
         var joined = placement.commit(() -> entity);
+        var p = joined.position();
+        var pos = new Vec3(p.x(), p.y(), p.z());
+        var angles = new AuthoritativeMovement.Angles(joined.rotation().yaw(), joined.rotation().pitch());
+        var player = new AuthoritativeMovement(saved.collision(admission, joined), pos, angles);
+        var warp = player.teleport(pos, angles);
+        prepareCommitted(joined, player);
+        activate(joined);
+        return new Join(warp, saved.packet(center).orElseThrow());
+    }
+
+    void prepareCommitted(PlayerPlacement.Join joined, AuthoritativeMovement player) throws IOException {
+        bindOwner();
         if (!joined.dimension().equals(OVERWORLD) || joined.mode() != PlayJoinPackets.GameMode.SURVIVAL ||
-                !joined.abilities().equals(PlayJoinPackets.Abilities.of(PlayJoinPackets.GameMode.SURVIVAL)))
+                !joined.abilities().equals(PlayJoinPackets.Abilities.of(PlayJoinPackets.GameMode.SURVIVAL)) ||
+                closed || center != null)
             throw new IOException("editable local owner requires ordinary Overworld survival");
         center = joined.chunk();
-        var packet = saved.packet(center).orElseThrow();
         bounds = world.realms().stream().filter(r -> r.name().equals(OVERWORLD)).findFirst().orElseThrow().bounds();
         border = saved.border(admission, joined);
         stock = StockPlayerSlots.restore(joined.savedData());
@@ -92,16 +111,68 @@ public final class PreparedWorldEdit implements AutoCloseable {
         hand = new StockHeldPlacement(stock, joined.selectedSlot(), cohort.lighting(), (click, destination, box) ->
                 click.state() == STONE && owns(destination) && insideBorder(destination) &&
                         approvedSite.allows(click, destination, box));
-        var p = joined.position();
-        var pos = new Vec3(p.x(), p.y(), p.z());
-        var angles = new AuthoritativeMovement.Angles(joined.rotation().yaw(), joined.rotation().pitch());
-        var player = new AuthoritativeMovement(saved.collision(admission, joined), pos, angles);
-        var warp = player.teleport(pos, angles);
         motion = new PlayMotionBinding(player, () -> AuthoritativeMovement.Rules.DEFAULT, () -> true);
         dig = PlayDigIngress.savedPlacement(cohort, this::blockUse);
+    }
+
+    PlaySavedRealmTransfer.Anchor activate(PlayerPlacement.Join joined) throws IOException {
+        bindOwner();
         dig.attach();
-        anchor = saved.realmAnchor(admission, joined);
-        return new Join(warp, packet);
+        return anchor = saved.realmAnchor(admission, joined);
+    }
+
+    PlayMotionBinding movement() { live(); return motion; }
+
+    void installProjection(PlaySavedRealmTransfer.Anchor same, PlayMotionBinding movement, SavedChunkViewSource chunks) {
+        live();
+        if (same != anchor || motion != movement || !dig.boundSavedEdit(same))
+            throw new IllegalArgumentException("editable local playback differs from the committed owner");
+        dig.bindSavedProjection(chunks);
+    }
+
+    PlayContainerPackets.ContentUpdate<Stack> initialStock() {
+        bindOwner();
+        if (contentState != 0) throw new IllegalStateException("editable stock content already initialized");
+        var slots = new ArrayList<Stack>(PlayerInventory.MENU_SLOTS);
+        for (int i = 0; i < PlayerInventory.MENU_SLOTS; i++) slots.add(stock.menuSlot(i));
+        contentState = 1;
+        lastSent = stock.selected(hand.selected());
+        return new PlayContainerPackets.ContentUpdate<>(0, contentState, slots, null);
+    }
+
+    void stage(PlayBlockUsePackets.UseItemOn use) {
+        live();
+        if (queuedUse != null) throw new IllegalStateException("one editable local use per Play tick");
+        queuedUse = Objects.requireNonNull(use);
+    }
+
+    void beginPlayback(Consumer<byte[]> out, Predicate<ChunkPos> sent) {
+        dig.beginNetworkTick(out, sent);
+    }
+
+    void applyStaged(Consumer<byte[]> out, Predicate<ChunkPos> sent) throws IOException {
+        if (queuedUse == null) return;
+        var use = queuedUse;
+        queuedUse = null;
+        if (!sent.test(center)) throw new IOException("editable local use requires its sent center column");
+        dig.receive(PlayBlockUsePackets.USE_ITEM_ON_PACKET_ID, PlayBlockUsePackets.write(use), out, sent);
+    }
+
+    void broadcastStock(Consumer<byte[]> out) throws IOException {
+        // No other slot or menu can mutate in this fixed-hand route.
+        var current = stock.selected(hand.selected());
+        if (!Objects.equals(lastSent, current)) {
+            contentState = (contentState + 1) & 32767;
+            out.accept(PlayContainerPackets.writeSlot(new PlayContainerPackets.SlotUpdate<>(
+                    0, contentState, (short) (36 + hand.selected()), current), ScalarItemStacks.builtin().stockLiteralCodec()));
+            lastSent = current;
+        }
+    }
+
+    void drainPlayback(Result source, BoundedPlayTranscript.CloseInfo close) throws IOException {
+        live();
+        closed = true;
+        lease.drainedEditedStock(source, close, stock, null, hand.selected());
     }
 
     /** One local owner turn with already supplied typed inputs. Only center-column block updates and ACKs are exposed. */
@@ -131,10 +202,14 @@ public final class PreparedWorldEdit implements AutoCloseable {
 
     private void checkMove(PlayMotionBinding.Reply reply, List<byte[]> out) throws IOException {
         if (reply.disconnectKey() != null) throw new IOException(reply.disconnectKey());
-        var pos = reply.snapshot().position();
-        if (!center.equals(ChunkPos.containing(pos.x(), pos.z()))) throw new IOException("editable player left the center column");
+        checkCenter(reply.snapshot());
         var correction = reply.correctionPacket();
         if (correction != null) out.add(correction);
+    }
+
+    void checkCenter(AuthoritativeMovement.Snapshot player) throws IOException {
+        var pos = player.position();
+        if (!center.equals(ChunkPos.containing(pos.x(), pos.z()))) throw new IOException("editable player left the center column");
     }
 
     private PlayerBlockUse<StockHeldPlacement.Held, Void> blockUse(PlayDigIngress.Effects effects) {

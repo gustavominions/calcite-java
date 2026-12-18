@@ -49,7 +49,7 @@ public record PlayPreChunkJoin(List<PlayPlayerListPacket.Entry> others, PlayPlay
     }
 
     /** The admitted entity owns all active effects; stock inventory only replaces the last body. */
-    List<byte[]> encode(LoginPackets.Profile authenticated, int entity,
+    public List<byte[]> encode(LoginPackets.Profile authenticated, int entity,
                         PlayContainerPackets.ContentUpdate<ScalarItemStacks.Stack> stock) throws IOException {
         if(!self.id().equals(authenticated.id()) || !self.name().equals(authenticated.name())
                 || !self.properties().equals(authenticated.properties()))

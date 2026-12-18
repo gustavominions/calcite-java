@@ -91,6 +91,7 @@ public final class BoundedPlayTranscript {
         private SavedDistanceOwner.Member distance;
         private final PlaySavedRespawn respawn;
         private PlayPlayerStatus vitals;
+        private PreparedWorldEdit localEdit;
         private boolean didRespawn,sameRealmRespawnPending,anchorLive;
         private PlaySavedRealmTransfer.Anchor realm;
         private int awaitingRealmAck=-1;
@@ -195,11 +196,21 @@ public final class BoundedPlayTranscript {
 
         /** opt an admitted stationary peaceful saved player into the original food and vitals tick */
         public Session withPlayerStatus(PlayPlayerStatus status)throws ProtocolException{
-            if(view.layout().isPresent()||vitals!=null||realm==null||optionsSetup!=null||inventory!=null||
+            if(view.layout().isPresent()||vitals!=null||localEdit!=null||realm==null||optionsSetup!=null||inventory!=null||
                     held!=null||digging!=null||orb!=null||respawn!=null)
                 throw new ProtocolException("saved peaceful vitals require a clean fixed-realm Play owner");
             Objects.requireNonNull(status).attach(realm,initial);
             vitals=status;
+            return this;
+        }
+
+        /** A typed headless owner may stage placement; the peer's packet dispatch remains unchanged. */
+        Session withPreparedLocalEdit(PreparedWorldEdit edit) throws ProtocolException {
+            if(view.layout().isPresent()||realm==null||localEdit!=null||vitals!=null||distance!=null||
+                    optionsSetup!=null||inventory!=null||held!=null||digging!=null||orb!=null||respawn!=null)
+                throw new ProtocolException("prepared local editing requires a fixed headless session");
+            edit.installProjection(realm,motion,saved);
+            localEdit=edit;
             return this;
         }
 
@@ -314,7 +325,8 @@ public final class BoundedPlayTranscript {
     public boolean requestRegistryReload(){
         if(Thread.currentThread()!=owner.get())throw new IllegalStateException("registry reload is owner only");
         var e=lease.get();
-        if(e==null||!e.canTrack()||e.session==null||e.session.awaitingRealmAck>=0||e.session.vitals!=null||e.reload==null||
+        if(e==null||!e.canTrack()||e.session==null||e.session.awaitingRealmAck>=0||e.session.vitals!=null||
+                e.session.localEdit!=null||e.reload==null||
                 e.reload.machine().phase()!=RegistryReconfiguration.Phase.NEW)return false;
         if(e.session.distance!=null&&e.session.inventory!=null)return false; // Fixed saved inventory has no replacement-view proof.
         if(e.session.distance!=null&&!e.session.distance.mayResume(e.authenticated,e.reload,e.session.motion.snapshot()))return false;
@@ -333,7 +345,8 @@ public final class BoundedPlayTranscript {
         if(Thread.currentThread()!=owner.get())throw new IllegalStateException("saved realm transfer is owner only");
         Objects.requireNonNull(requested);
         var e=lease.get();
-        if(e==null||!e.canTrack()||e.session==null||e.session.realm==null||e.session.inventory!=null||e.session.vitals!=null||e.session.awaitingRealmAck>=0)return false;
+        if(e==null||!e.canTrack()||e.session==null||e.session.realm==null||e.session.inventory!=null||
+                e.session.vitals!=null||e.session.localEdit!=null||e.session.awaitingRealmAck>=0)return false;
         var s=e.session;var current=s.motion.snapshot();
         var prior=current.profile().abilities();var onto=requested.actor().abilities();var posture=current.profile().posture();
         if(!current.loaded()||current.awaitingTeleport()||!current.profile().body().alive()||
@@ -464,6 +477,7 @@ public final class BoundedPlayTranscript {
             }
             var outputs=new TickOutput();s.motion.beginOwnerTick();
             if(s.digging!=null)s.digging.beginNetworkTick(outputs::add,s.view::sent);
+            if(s.localEdit!=null)s.localEdit.beginPlayback(outputs::add,s.view::sent);
             // Do not process any packet concurrently with the mutable gameplay or chunk view.
             for(int i=0;i<inboundCount;i++){
                 byte[] packet=e.inbound.poll();if(packet==null)break;
@@ -517,8 +531,10 @@ public final class BoundedPlayTranscript {
             }
             if(s.held!=null)s.held.tick();
             if(s.digging!=null)s.digging.tickGameMode(outputs::add,s.view::sent);
+            if(s.localEdit!=null)s.localEdit.applyStaged(outputs::add,s.view::sent);
             var end=s.motion.endOwnerTick(true);apply(e,end,outputs);
             if(s.inventory!=null)s.inventory.broadcast(outputs::add);
+            if(s.localEdit!=null)s.localEdit.broadcastStock(outputs::add);
             if(s.vitals!=null)s.vitals.tick(end.snapshot(),outputs::add);
             if(e.eof&&e.inbound.isEmpty()){e.emit(outputs.bodies);finish(e,CloseReason.PEER_EOF);return;}
             moveView(s,end.snapshot(),outputs);
@@ -664,6 +680,7 @@ public final class BoundedPlayTranscript {
 
     private static void apply(Exchange e,PlayMotionBinding.Reply reply,TickOutput outputs)throws IOException{
         if(e.session.vitals!=null)e.session.vitals.checkPose(reply.snapshot());
+        if(e.session.localEdit!=null)e.session.localEdit.checkCenter(reply.snapshot());
         e.latest=reply.snapshot();
         if(e.session.distance!=null)e.session.distance.moved(e.latest);
         e.session.observed.accepted(e.authenticated,reply);

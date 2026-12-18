@@ -4,6 +4,7 @@ import calcite.game.AuthoritativeMovement;
 import calcite.game.PlayMotionBinding;
 import calcite.game.Vec3;
 import calcite.wire.LoginConfigurationSession.Result;
+import calcite.wire.PlayBlockUsePackets;
 import calcite.wire.PlayJoinBootstrap;
 import calcite.wire.PlayJoinPackets;
 import calcite.wire.PlayLevelInfoPackets;
@@ -48,6 +49,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
     private final SavedWorldStart world;
     private final SavedWorldStart.PlayerSession lease;
     private final SavedWorldStart.Prepared prepared;
+    private final PreparedWorldEdit editable;
     private final ConfigSpawnBridge spawn;
     private final BoundedPlayTranscript play;
     private final AtomicBoolean peerUsed = new AtomicBoolean();
@@ -58,18 +60,32 @@ public final class PreparedWorldPlay implements AutoCloseable {
     /** Reserve and decode on the caller's storage lane, before starting any owner or peer work. */
     public static PreparedWorldPlay prepare(SavedWorldStart world, Result admitted, LongSupplier random,
                                             IntSupplier entityIds, JoinPackets packets) throws IOException {
+        return prepare(world, admitted, random, entityIds, packets, null);
+    }
+
+    /** One headless lease owns both join and editing. The caller supplies an empty inventory envelope with state 1. */
+    public static PreparedWorldPlay prepareEditable(SavedWorldStart world, Result admitted, LongSupplier random,
+                                                    IntSupplier entityIds, JoinPackets packets,
+                                                    SavedOrdinaryPlacement.Site approvedSite) throws IOException {
+        return prepare(world, admitted, random, entityIds, packets, Objects.requireNonNull(approvedSite));
+    }
+
+    private static PreparedWorldPlay prepare(SavedWorldStart world, Result admitted, LongSupplier random,
+                                             IntSupplier entityIds, JoinPackets packets,
+                                             SavedOrdinaryPlacement.Site approvedSite) throws IOException {
         Objects.requireNonNull(random); Objects.requireNonNull(entityIds); Objects.requireNonNull(packets);
-        var lease = world.reservePlayer(admitted);
-        try { return new PreparedWorldPlay(world, admitted, lease, lease.prepare(), random, entityIds, packets); }
+        var lease = approvedSite == null ? world.reservePlayer(admitted) : world.reserveEditablePlayer(admitted);
+        try { return new PreparedWorldPlay(world, admitted, lease, lease.prepare(), random, entityIds, packets, approvedSite); }
         catch (IOException | RuntimeException e) { lease.close(); throw e; }
     }
 
     private PreparedWorldPlay(SavedWorldStart world, Result admitted, SavedWorldStart.PlayerSession lease, SavedWorldStart.Prepared prepared,
-                              LongSupplier random, IntSupplier entityIds, JoinPackets packets) {
+                              LongSupplier random, IntSupplier entityIds, JoinPackets packets, SavedOrdinaryPlacement.Site approvedSite) {
         this.world = world;
         this.admitted = admitted;
         this.lease = lease;
         this.prepared = prepared;
+        editable = approvedSite == null ? null : new PreparedWorldEdit(world, admitted, lease, prepared, approvedSite);
         spawn = new ConfigSpawnBridge(new ConfigSpawnBridge.Host() {
             @Override public PlayerPlacement begin(Result source) throws IOException { return prepared.begin(source, random); }
             @Override public void recheckAdmission(Result source) throws IOException {
@@ -83,7 +99,8 @@ public final class PreparedWorldPlay implements AutoCloseable {
         play = new BoundedPlayTranscript(new BoundedPlayTranscript.Host() {
             @Override public BoundedPlayTranscript.Session open(Result source) throws IOException { return openPlay(source); }
             @Override public void closed(Result source, BoundedPlayTranscript.CloseInfo close) throws IOException {
-                lease.drained(source, close);
+                if (editable == null) lease.drained(source, close);
+                else editable.drainPlayback(source, close);
             }
         }, 8, 8, WAIT);
     }
@@ -114,7 +131,11 @@ public final class PreparedWorldPlay implements AutoCloseable {
                 !matchesSavedTime(tail.time()) || !tail.others().isEmpty() || tail.self().mode() != joined.mode())
             throw new IOException("headless pre-chunk presentation differs from the prepared level");
         var beforeChunks = new ArrayList<>(bootstrap.encode());
-        beforeChunks.addAll(tail.encode(source.profile(), joined.entityId()));
+        if (editable == null) beforeChunks.addAll(tail.encode(source.profile(), joined.entityId()));
+        else {
+            editable.prepareCommitted(joined, motion);
+            beforeChunks.addAll(tail.encode(source.profile(), joined.entityId(), editable.initialStock()));
+        }
         entry = new Entry(joined, motion, List.copyOf(beforeChunks));
         return bootstrap;
     }
@@ -149,14 +170,17 @@ public final class PreparedWorldPlay implements AutoCloseable {
         var columns = prepared.distanceCohort(joined);
         var center = columns.get(joined.chunk());
         if (center == null) throw new IOException("prepared view has no admitted center");
-        var chunks = new SavedChunkViewSource(p -> Optional.ofNullable(columns.get(p)), 1, center);
+        var chunks = new SavedChunkViewSource(p -> Optional.ofNullable(columns.get(p)), 1);
         try {
             var view = new PlayerChunkView(chunks, PlayerChunkView.Rate.vanilla(), PlayerChunkView.DEFAULT_BYTES_PER_TICK);
-            var anchor = prepared.realmAnchor(source, joined);
-            return new BoundedPlayTranscript.Session(
-                    new PlayMotionBinding(motion, () -> AuthoritativeMovement.Rules.DEFAULT, () -> true),
-                    view, chunks, VIEW_RADIUS, 1, motion.snapshot(), (ignored, reply) -> {},
-                    null, null, null, null, anchor);
+            var anchor = editable == null ? prepared.realmAnchor(source, joined) : editable.activate(joined);
+            var binding = editable == null ? new PlayMotionBinding(motion, () -> AuthoritativeMovement.Rules.DEFAULT, () -> true)
+                    : editable.movement();
+            var session = new BoundedPlayTranscript.Session(binding, view, chunks, VIEW_RADIUS, 1, motion.snapshot(),
+                    (ignored, reply) -> {}, null, null, null, null, anchor);
+            if (editable != null) session.withPreparedLocalEdit(editable);
+            chunks.seedPrepared(center);
+            return session;
         } catch (IOException | RuntimeException e) { chunks.close(); throw e; }
     }
 
@@ -183,6 +207,13 @@ public final class PreparedWorldPlay implements AutoCloseable {
     }
 
     public boolean playing() { return play.connected(); }
+
+    /** Stage a trusted local action for the next owner turn, not a peer packet route. */
+    public void placeOnNextTick(PlayBlockUsePackets.UseItemOn use) {
+        if (Thread.currentThread() != owner.get() || stopped || editable == null)
+            throw new IllegalStateException("placement requires the active local editable owner");
+        editable.stage(use);
+    }
 
     public Optional<AuthoritativeMovement.Snapshot> snapshot() {
         if (Thread.currentThread() != owner.get()) throw new IllegalStateException("headless snapshot is owner only");

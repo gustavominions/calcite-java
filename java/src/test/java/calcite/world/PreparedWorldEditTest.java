@@ -42,12 +42,12 @@ import java.util.concurrent.TimeUnit;
 public final class PreparedWorldEditTest {
     private static final String OVERWORLD = "minecraft:overworld";
     private static final String GLOWSTONE = "minecraft:glowstone";
-    private static final int SLOT = 2;
+    static final int SLOT = 2;
     private static final int ITEM = StockItemData.id(GLOWSTONE);
-    private static final int STATE = VanillaWorldRegistries.v26_4_1().blockStates().decode(new StringTag(GLOWSTONE));
-    private static final SavedChunkFeed.Dimension BOUNDS = new SavedChunkFeed.Dimension(-64, 24, true);
-    private static final BlockPos SUPPORT = new BlockPos(10, 63, 8), TARGET = new BlockPos(10, 64, 8);
-    private static final BlockPos LIGHT = new BlockPos(10, 64, 9);
+    static final int STATE = VanillaWorldRegistries.v26_4_1().blockStates().decode(new StringTag(GLOWSTONE));
+    static final SavedChunkFeed.Dimension BOUNDS = new SavedChunkFeed.Dimension(-64, 24, true);
+    static final BlockPos SUPPORT = new BlockPos(10, 63, 8), TARGET = new BlockPos(10, 64, 8);
+    static final BlockPos LIGHT = new BlockPos(10, 64, 9);
     private static final ChunkPos CHUNK = TARGET.chunk();
     private static final Position ORIGINAL = new Position(8.5, 64, 8.5), MOVED = new Position(8.375, 64, 8.625);
     private static final Rotation LOOK = new Rotation(31, -9);
@@ -58,7 +58,7 @@ public final class PreparedWorldEditTest {
     public static void main(String[] args) throws Exception {
         Path root = Files.createTempDirectory("calcite-prepared-edit");
         try {
-            seed(root);
+            seed(root, ID);
             Path player = root.resolve("players/data/" + ID + ".dat");
             Path level = root.resolve("level.dat");
             Path region = regions(root).resolve("r.0.0.mca");
@@ -160,7 +160,7 @@ public final class PreparedWorldEditTest {
         catch (IOException invalid) { throw new AssertionError(invalid); }
     }
 
-    private static void seed(Path root) throws Exception {
+    static void seed(Path root, UUID player) throws Exception {
         SavedWorldStartTest.setUp(root);
         var states = VanillaWorldRegistries.v26_4_1().blockStates();
         try (var region = AnvilRegionFile.open(regions(root), CHUNK.regionX(), CHUNK.regionZ(), false)) {
@@ -176,10 +176,10 @@ public final class PreparedWorldEditTest {
         var data = new CompoundTag(Map.of("Inventory", new ListTag(10, List.of(new CompoundTag(item))),
                 "SelectedItemSlot", new IntTag(SLOT), "FixtureExtra", new StringTag("retained")));
         var files = new PlayerSaveFiles(root.resolve("players/data"), Clock.systemUTC());
-        files.save(ID, PlayerSaveFiles.withPose(data, OVERWORLD, ORIGINAL, new Rotation(90, 0)));
+        files.save(player, PlayerSaveFiles.withPose(data, OVERWORLD, ORIGINAL, new Rotation(90, 0)));
     }
 
-    private static byte[] nativeBody(String label) throws IOException {
+    static byte[] nativeBody(String label) throws IOException {
         try (var input = Objects.requireNonNull(PreparedWorldEditTest.class
                 .getResourceAsStream("/calcite/world/stock-held-placement-calcite-26.4.1.tsv"))) {
             String prefix = label + "\t";
