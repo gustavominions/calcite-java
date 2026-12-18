@@ -1,0 +1,95 @@
+/// In-memory inputs for Repository.select/reselect, with no pack loading or discovery.
+module pack_selection_fixture
+
+import pack.repository.{Found, Repository, Setup, Source, fixture_repository}
+import protocol.wire.{Reader, Writer}
+import server.log.{Entry, Level}
+import storage.level.{DataPacks}
+
+fn source_code(source: Source) -> u8 {
+    return match source {
+        Source.BuiltIn => 0u8, Source.Feature => 1u8, Source.World => 2u8, Source.Plugin => 3u8,
+    }
+}
+
+fn found(id: String, source: Source, features: u32) -> Found {
+    var w = Writer.new()
+    w.raw_string(id)
+    w.u8(source_code(source))
+    w.raw_string("\"fixture\"")
+    w.u8(3)
+    w.varint(i32.wrap(features))
+    w.count(0)
+    w.u8(0)
+    w.bool(false)
+    var r = Reader.new(w.into_bytes())
+    return Found.read(mut r, 512)!
+}
+
+fn joined(names: List<String>, sep: String) -> String {
+    if names.is_empty() { return "-" }
+    var s = String()
+    for name in names {
+        if not s.is_empty() { s.push_str(sep) }
+        s.push_str(name)
+    }
+    return s
+}
+
+fn run(label: String, repo: Repository, enabled: List<String>, disabled: List<String>, features: u32, init: bool, safe: bool, reload: bool) {
+    let setup = Setup {
+        datapacks: "", make: false, safe: safe, init: init,
+        config: DataPacks { enabled: enabled.copy(), disabled: disabled.copy() }, features: features,
+    }
+    var logs = List<Entry>()
+    let result = if reload { repo.reselect(enabled) } else { repo.select(setup, mut logs) }
+    var inputs = List<String>()
+    for p in repo.packs {
+        inputs.push("{source_code(p.source)}:{p.meta.features}:{p.id}")
+    }
+    var indices = List<String>()
+    for i in result.order {
+        indices.push("{i}")
+    }
+    var diagnostics = List<String>()
+    for line in logs {
+        let level = match line.level { Level.Info => "INFO", Level.Warn => "WARN", Level.Error => "ERROR" }
+        diagnostics.push("{level}: {line.message}")
+    }
+    let mode = if reload { "reload" } else { "select" }
+    println("{label}\t{mode}\t{joined(inputs, ",")}\t{joined(enabled, ",")}\t{joined(disabled, ",")}\t{features}\t{init}\t{safe}\t{joined(indices, ",")}\t{joined(result.packs.enabled, ",")}\t{joined(result.packs.disabled, ",")}\t{result.features}\t{joined(diagnostics, "|")}")
+}
+
+pub fn main() {
+    let v = found("vanilla", Source.BuiltIn, 1)
+    let f = found("trade_rebalance", Source.Feature, 2)
+    let r = found("redstone_experiments", Source.Feature, 4)
+    let m = found("minecart_improvements", Source.Feature, 8)
+    let a = found("file/a", Source.World, 0)
+    let b = found("file/b", Source.World, 2)
+    let he = found("file/mixed", Source.World, 14)
+    let both = found("feature_combo", Source.Feature, 6)
+    let c = found("plugin/chat", Source.Plugin, 0)
+    let h = found("plugin/homes", Source.Plugin, 0)
+    let repo = fixture_repository([a.copy(), b.copy(), m.copy(), r.copy(), f.copy(), v.copy(), h.copy(), c.copy()])
+    run("new-world-auto", repo, ["vanilla"], [], 1, true, false, false)
+    run("saved-world-auto", repo, ["vanilla"], [], 1, false, false, false)
+    run("saved-world-force", repo, ["vanilla"], ["trade_rebalance"], 15, false, false, false)
+    run("saved-world-satisfied", repo, ["file/b", "vanilla"], [], 3, false, false, false)
+    run("new-world-explicit-feature", repo, ["vanilla", "trade_rebalance"], ["file/b"], 1, true, false, false)
+    run("missing-and-repeated", repo, ["absent", "vanilla", "absent", "vanilla", "file/b", "file/b"], [], 1, false, false, false)
+    run("safe-new-world", repo, ["file/b"], [], 1, true, true, false)
+    run("safe-saved-world", repo, ["file/b"], [], 15, false, true, false)
+    run("plugin-order", repo, ["plugin/chat", "file/a", "plugin/homes"], [], 1, false, false, false)
+    run("conflicting-config", repo, ["file/b", "vanilla"], ["file/b", "plugin/chat"], 1, false, false, false)
+    run("no-packs-selected", repo, [], ["file/a", "file/b", "vanilla", "plugin/homes", "plugin/chat"], 1, false, false, false)
+    run("reselect-explicit", repo, ["plugin/chat", "vanilla", "plugin/homes", "plugin/chat", "missing", "file/b"], [], 0, false, false, true)
+    run("reselect-empty", repo, [], [], 0, false, false, true)
+    run("reselect-no-vanilla", repo, ["file/a"], [], 0, false, false, true)
+    let mixed = fixture_repository([both, he, r, f, v])
+    run("feature-combination", mixed, [], [], 7, false, false, false)
+    run("feature-combination-not-subset", mixed, [], [], 3, false, false, false)
+    let empty = fixture_repository([])
+    run("empty-repository", empty, ["missing"], [], 15, false, false, false)
+    run("empty-repository-safe", empty, [], [], 1, false, true, false)
+}

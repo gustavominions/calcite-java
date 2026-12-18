@@ -1,0 +1,74 @@
+/// In-memory pack IDs for rebuild_selected, new_packs and default_place. No discovery or loading.
+module pack_order_fixture
+
+import pack.repository.{Found, Source, default_place, new_packs, rebuild_selected}
+import protocol.wire.{Reader, Writer}
+
+fn source_code(source: Source) -> u8 {
+    return match source {
+        Source.BuiltIn => 0u8, Source.Feature => 1u8, Source.World => 2u8, Source.Plugin => 3u8,
+    }
+}
+
+// Found's public reader accepts this minimal cached descriptor. The place is never opened.
+fn found(id: String, source: Source) -> Found {
+    var w = Writer.new()
+    w.raw_string(id)
+    w.u8(source_code(source))
+    w.raw_string("\"fixture\"")
+    w.u8(3)
+    w.varint(0)
+    w.count(0)
+    w.u8(0)
+    w.bool(false)
+    var r = Reader.new(w.into_bytes())
+    return Found.read(mut r, 512)!
+}
+
+fn field(names: List<String>) -> String {
+    if names.is_empty() { return "-" }
+    var s = String()
+    for name in names {
+        if not s.is_empty() { s.push_str(",") }
+        s.push_str(name)
+    }
+    return s
+}
+
+fn run(packs: List<Found>, selected: List<String>, disabled: List<String>) {
+    var descriptors = List<String>()
+    for p in packs {
+        descriptors.push("{source_code(p.source)}:{p.id}")
+    }
+    let given = field(descriptors)
+    let on = field(selected)
+    let off = field(disabled)
+    let kept = field(rebuild_selected(selected, packs))
+    let next = field(new_packs(selected, packs, disabled))
+    println("rebuild\t{given}\t{on}\t{off}\t{kept}")
+    println("reload\t{given}\t{on}\t{off}\t{next}")
+}
+
+pub fn main() {
+    let v = found("vanilla", Source.BuiltIn)
+    let f = found("trade_rebalance", Source.Feature)
+    let a = found("file/a", Source.World)
+    let b = found("file/b", Source.World)
+    let h = found("plugin/homes", Source.Plugin)
+    let c = found("plugin/chat", Source.Plugin)
+    let packs: List<Found> = [v.copy(), f.copy(), a.copy(), b.copy(), h.copy(), c.copy()]
+    run([], [], [])
+    run([], ["missing", "plugin/gone"], [])
+    run(packs, [], [])
+    run(packs, ["file/b", "file/a", "file/b", "absent"], [])
+    run(packs, ["plugin/chat", "vanilla", "plugin/homes", "plugin/chat"], ["file/b"])
+    run(packs, ["file/b", "plugin/chat", "absent", "plugin/missing"], ["file/b", "plugin/chat", "trade_rebalance"])
+    run([c.copy(), b.copy(), h.copy(), v.copy(), a.copy(), f.copy()], ["plugin/homes", "vanilla"], ["file/a"])
+    run([v.copy(), a.copy(), a.copy(), h.copy()], ["file/a", "file/a"], ["plugin/homes"])
+    run([v.copy(), f.copy()], [], ["trade_rebalance", "vanilla"])
+    for source in [Source.BuiltIn, Source.Feature, Source.World, Source.Plugin] {
+        for n in [0usize, 1usize, 5usize] {
+            println("place\t{source_code(source)}\t{n}\t-\t{default_place(source, n)}")
+        }
+    }
+}
