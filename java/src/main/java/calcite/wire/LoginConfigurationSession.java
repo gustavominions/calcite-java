@@ -7,6 +7,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.InetAddress;
+import java.net.Socket;
 import java.security.GeneralSecurityException;
 import java.security.PublicKey;
 import java.security.SecureRandom;
@@ -395,6 +396,17 @@ public final class LoginConfigurationSession {
     public Result runWithPreparedPlay(InputStream input,OutputStream output,InetAddress peer,
                                       VerifiedSpawnPreparation preparation,StopPlayRead stopReading)throws IOException {
         return runInternal(input,output,peer,null,Objects.requireNonNull(preparation),null,Objects.requireNonNull(stopReading));
+    }
+
+    /**
+     * Takes an accepted loopback socket after the validated LOGIN handshake, read without buffering ahead.
+     * The socket must have a finite read timeout. The caller drives the owner and can close the socket on deadline.
+     * This does not open a listener.
+     */
+    public Result runWithPreparedLoopback(Socket accepted,VerifiedSpawnPreparation preparation)throws IOException {
+        try(var transport=PreparedLoopbackTransport.claim(accepted)) {
+            return runWithPreparedPlay(transport.input(),transport.output(),transport.peer(),preparation,transport::stopReading);
+        }
     }
 
     private static final class ScopedPlayChannel implements ActivePlayChannel {

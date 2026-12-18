@@ -86,3 +86,12 @@ time/spawn/center bodies in the 22-body prelude, pre-ACK cleanup, the first
 chunk batch, movement and persistence after input shutdown, and no write on
 output failure. This is not wired to the default server or a network
 listener and does not test authentication or official client admission.
+
+`runWithPreparedLoopback` binds this same session to an already accepted
+loopback socket. The caller must validate the protocol 779 LOGIN handshake
+without reading ahead, set a finite socket read timeout, and drive the owner.
+The adapter takes ownership of the socket and shuts down only its input on
+owner stop; the writer stays alive through drain, and the adapter closes the
+socket on return or failure. The caller still needs a connection deadline.
+`PreparedLoopbackTransportTest` checks the read stop and final Play frame
+over a same-machine connection. There is no new listener or login default.
