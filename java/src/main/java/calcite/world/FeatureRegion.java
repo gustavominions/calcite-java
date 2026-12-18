@@ -47,7 +47,9 @@ final class FeatureRegion {
     private final NoiseTerrain.Level level;
     private final int cx,cz;
     private final BiomeZoom zoom;
-    private final ClimateBiomeSource.Resolver biomes;
+    @FunctionalInterface
+    interface QuartBiomes { String at(int x, int y, int z); }
+    private final QuartBiomes biomes;
     private final List<Poi> poi=new ArrayList<>();
     private int placementBudget=1<<20;
     private FeatureSchedule placementSchedule;
@@ -151,6 +153,15 @@ final class FeatureRegion {
     }
 
     FeatureRegion(int cx,int cz,FeatureFacts facts,List<Chunk> chunks,long seed,ClimateBiomeSource.Resolver biomes,SurfaceAssets surface,int sea,int genDepth) {
+        this(cx,cz,facts,chunks,seed,biomes==null?null:biomes::biomeAtQuart,surface,sea,genDepth);
+    }
+
+    static FeatureRegion withRetainedBiomes(int cx,int cz,FeatureFacts facts,List<Chunk> chunks,long seed,
+                                            QuartBiomes biomes,SurfaceAssets surface,int sea,int genDepth) {
+        return new FeatureRegion(cx,cz,facts,chunks,seed,biomes,surface,sea,genDepth);
+    }
+
+    private FeatureRegion(int cx,int cz,FeatureFacts facts,List<Chunk> chunks,long seed,QuartBiomes biomes,SurfaceAssets surface,int sea,int genDepth) {
         if(chunks.size()!=9) throw new IllegalArgumentException("a feature region needs nine freshly generated chunks");
         this.cx=cx; this.cz=cz; this.facts=facts; this.surface=surface; this.sea=sea; this.seed=seed; this.genDepth=genDepth; this.chunks=List.copyOf(chunks); this.biomes=biomes; zoom=BiomeZoom.forSeed(seed);
         level=chunks.getFirst().level;
@@ -216,7 +227,7 @@ final class FeatureRegion {
         int y=Math.clamp(at.y,level.minY(),level.topExclusive()-1);
         var corner=zoom.corner(at.x,y,at.z);
         int quartY=Math.clamp(corner.y(),level.minY()>>2,(level.topExclusive()-1)>>2);
-        return biomes.biomeAtQuart(corner.x(),quartY,corner.z());
+        return biomes.at(corner.x(),quartY,corner.z());
     }
 
     boolean set(Pos at,int state,int flags) {

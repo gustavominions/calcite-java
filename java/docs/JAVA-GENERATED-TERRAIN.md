@@ -33,3 +33,23 @@ The same cursor supports marked stock grass block, podzol and mycelium via the n
 The post cursor now yields position-bound queues once. The prepared owner can stage both as pending only if neither container already exists, without unpacking or changing the generation status. The same offered queues cannot be registered again, even in another owner. This does not provide the holder, loaded-entity or sendability signals that active ticking still requires.
 
 The optional `ExplicitEndClosureTest` follows one entity-free, complete-height End cohort through nine explicit passes, fresh light initialization and propagation, one real snowy-ground mark and pending block/fluid registration. It matches the native feature transcript for the nine output columns and native light and pending tick frames. The known stock End noise settings disable original generation mobs; the fixture does not infer live entity readiness from that setting or from an empty entity list. No tick callback, network send, status promotion or save is part of the test.
+
+
+The detached stock End cohort uses the ordinary End biome source and the
+stock feature schedule, not the fixed-barrens fixture. It runs nine X/Z
+passes over shared fresh terrain, choosing features from each pass's nine
+retained quart columns and applying biome filters with their retained
+Voronoi samples. Before it constructs terrain, its own structure resolver
+must find no starts in all 441 chunks of the 21×21 halo. A missing cell
+waits, a nonempty one disqualifies the cohort, and no later input can reopen
+it. It declines block entities, entities and POI edits without publishing
+their temporary changes. This is a detached finite cohort, not the live
+scheduler or a claim that its neighbor columns are finished.
+
+`StockEndDecorationTest` also needs `CALCITE_TEST_STRUCTURE_ASSETS`. For
+seed 42 at (64, 0), the native `structures` probe confirms all 441 empty
+starts. The native shared structured `features` frame matches 205,708
+bytes over 25 columns, with 351 chorus blocks and no post-processing
+marks, ticks, entities, block entities or POI edits. The test refuses an
+incomplete halo and an actual End city start at (124, 44). Neither test
+case lights, admits, or saves terrain.

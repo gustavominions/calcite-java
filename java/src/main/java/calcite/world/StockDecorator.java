@@ -1,8 +1,10 @@
 package calcite.world;
 
+import calcite.wire.NbtCodec.StringTag;
 import calcite.world.FeatureRegion.Pos;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -29,6 +31,26 @@ final class StockDecorator {
                     biomes.chunk(k,region.level().minY(),region.level().height())));
             if(dx>=-1&&dx<=1&&dz>=-1&&dz<=1) present.addAll(quarts);
         }
+        place(region,cx,cz,seed,present);
+    }
+
+    void decorateRetained(FeatureRegion region,int cx,int cz,long seed,List<List<RuntimePalette>> quarts) {
+        if(quarts.size()!=9) throw new IllegalArgumentException("expected nine retained quart columns");
+        var presentIds=new HashSet<Integer>();
+        for(var column:quarts) {
+            if(column.size()!=region.level().height()/16) throw new IllegalArgumentException("retained biome height mismatch");
+            for(var section:column) {
+                if(section.kind()!=RuntimePalette.Kind.NOISE_BIOMES) throw new IllegalArgumentException("expected noise biomes");
+                for(int cell=0;cell<64;cell++) presentIds.add(section.get(cell));
+            }
+        }
+        var registry=VanillaWorldRegistries.v26_4_1().biomes();
+        var present=new HashSet<String>();
+        for(int id:presentIds) present.add(((StringTag) registry.encode(id)).value());
+        place(region,cx,cz,seed,present);
+    }
+
+    private void place(FeatureRegion region,int cx,int cz,long seed,Set<String> present) {
         var random=WorldgenRandom.xoroshiro(0L);
         var origin=new Pos(cx<<4,region.level().minY(),cz<<4);
         long decorationSeed=random.setDecorationSeed(seed,origin.x(),origin.z());
