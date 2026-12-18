@@ -1,0 +1,144 @@
+package calcite.runtime;
+
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.regex.Pattern;
+
+/** Registry vocabulary and numeric IDs for base 26.4.1 statistics, not custom data packs. */
+public final class StatisticRegistry {
+    private static final Pattern NAMESPACE = Pattern.compile("[a-z0-9_.-]*");
+    private static final Pattern PATH = Pattern.compile("[a-z0-9/_.-]*");
+    private static final String CUSTOM_TYPE = "minecraft:custom";
+    private static final List<String> REGISTRY_ORDER = List.of("stat_type", "block", "item", "entity_type", "custom_stat");
+    private static final List<Integer> EXPECTED_SIZES = List.of(9, 1311, 1686, 163, 78);
+    private static final List<String> TYPE_REGISTRIES = List.of(
+            "block", "item", "item", "item", "item", "item", "entity_type", "entity_type", "custom_stat");
+
+    public static final StatisticRegistry VANILLA_26_4_1 = new StatisticRegistry();
+
+    private final Map<String, Map<String, Integer>> ids;
+    private final List<String> types;
+
+    private StatisticRegistry() {
+        var tables = new LinkedHashMap<String, Map<String,Integer>>();
+        try (var resource = StatisticRegistry.class.getResourceAsStream("stat-registries-26.4.1.txt");
+             var reader = new BufferedReader(new InputStreamReader(
+                     Objects.requireNonNull(resource, "26.4.1 statistic registry"), StandardCharsets.US_ASCII))) {
+            Map<String, Integer> current = null;
+            String line;
+            while ((line = reader.readLine()) != null) {
+                if (line.startsWith("#")) continue;
+                if (line.startsWith("[") && line.endsWith("]")) {
+                    current = new LinkedHashMap<>();
+                    if (tables.putIfAbsent(line.substring(1, line.length() - 1), current) != null)
+                        throw new IOException("repeated statistics registry");
+                } else {
+                    if (line.isEmpty() || current == null || current.putIfAbsent(identifier(line, ':'), current.size()) != null)
+                        throw new IOException("invalid statistics registry key");
+                }
+            }
+        } catch (IOException ex) {
+            throw new IllegalStateException("cannot load built-in 26.4.1 statistics registries", ex);
+        }
+        if (!List.copyOf(tables.keySet()).equals(REGISTRY_ORDER)) throw new IllegalStateException("invalid statistics registries");
+        for (int i = 0; i < REGISTRY_ORDER.size(); i++) {
+            if (tables.get(REGISTRY_ORDER.get(i)).size() != EXPECTED_SIZES.get(i))
+                throw new IllegalStateException("invalid statistics registry size");
+        }
+        types = List.copyOf(tables.get("stat_type").keySet());
+        ids = new HashMap<>();
+        tables.forEach((key, entries) -> ids.put(key, Map.copyOf(entries)));
+    }
+
+    public record Ids(int type, int value) {}
+
+    /** Numeric IDs from the corresponding base registries, with canonical full ID inputs. */
+    public Optional<Ids> find(String type, String value) {
+        int typeId = lookup("stat_type", type);
+        if (typeId < 0) return Optional.empty();
+        int valueId = lookup(TYPE_REGISTRIES.get(typeId), value);
+        return valueId < 0 ? Optional.empty() : Optional.of(new Ids(typeId, valueId));
+    }
+
+    public String customValue(String path) {
+        String key = "minecraft:" + path;
+        if (find(CUSTOM_TYPE, key).isEmpty()) throw new IllegalArgumentException("unknown custom statistic " + path);
+        return key;
+    }
+
+    public static String name(String type, String value) {
+        return type.replace(':', '.') + ":" + value.replace(':', '.');
+    }
+
+    /** Translate a scoreboard stat criterion to its canonical name if its two entries exist. */
+    public Optional<String> criterion(String criterion) {
+        int split = criterion.indexOf(':');
+        if (split < 0) return Optional.empty();
+        String type = identifier(criterion.substring(0, split), '.');
+        if (lookup("stat_type", type) < 0) return Optional.empty();
+        String value = identifier(criterion.substring(split + 1), '.');
+        return find(type, value).map(ignored -> name(type, value));
+    }
+
+    List<String> types() { return types; }
+
+    String registryOf(String canonicalType) { return TYPE_REGISTRIES.get(lookup("stat_type", canonicalType)); }
+
+    String requireCodecKey(String registry, String raw) {
+        final String id;
+        try {
+            id = identifier(raw, ':');
+        } catch (IllegalArgumentException ex) {
+            throw new IllegalArgumentException("Not a valid resource location: " + raw + " " + ex.getMessage(), ex);
+        }
+        if (lookup(registry, id) < 0)
+            throw new IllegalArgumentException("Unknown registry key in ResourceKey[minecraft:root / minecraft:" + registry + "]: " + id);
+        return id;
+    }
+
+    private int lookup(String table, String key) { return ids.get(table).getOrDefault(key, -1); }
+
+    private static String identifier(String text, char separator) {
+        int i = text.indexOf(separator);
+        String namespace = i <= 0 ? "minecraft" : text.substring(0, i);
+        String path = i < 0 ? text : text.substring(i + 1);
+        String joined = namespace + ":" + path;
+        if (namespace.equals("..") || !NAMESPACE.matcher(namespace).matches())
+            throw new IllegalArgumentException(escaped("Non [a-z0-9_.-] character in namespace of identifier: " + joined));
+        if (!PATH.matcher(path).matches())
+            throw new IllegalArgumentException(escaped("Non [a-z0-9/._-] character in path of location: " + joined));
+        return joined;
+    }
+
+    private static String escaped(String value) {
+        var out = new StringBuilder();
+        String hex = "0123456789ABCDEF";
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            switch (c) {
+                case '"' -> out.append("\\\"");
+                case '\\' -> out.append("\\\\");
+                case '\n' -> out.append("\\n");
+                case '\r' -> out.append("\\r");
+                case '\t' -> out.append("\\t");
+                case '\b' -> out.append("\\b");
+                case '\f' -> out.append("\\f");
+                default -> {
+                    if (c < 32 || c > 127) {
+                        out.append("\\u");
+                        for (int j = 12; j >= 0; j -= 4) out.append(hex.charAt((c >> j) & 15));
+                    } else out.append(c);
+                }
+            }
+        }
+        return out.toString();
+    }
+}

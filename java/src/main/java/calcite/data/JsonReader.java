@@ -1,0 +1,188 @@
+package calcite.data;
+
+import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+
+/** Strict lexical JSON with separate frame and persisted-document profiles. */
+public final class JsonReader {
+    /** A validated JSON number preserved for document diagnostics and version checks. */
+    public record NumberToken(String text) {}
+
+    private final String text;
+    private final boolean document;
+    private int cursor;
+
+    private JsonReader(String text, boolean document) {
+        this.text = text;
+        this.document = document;
+    }
+
+    /** Framed rig JSON rejects duplicate keys, mixed documents and overflow of signed longs. */
+    public static Object parseFrame(String text) { return new JsonReader(text, false).parse(); }
+
+    /**
+     * Player progress document JSON, with Gson's last-key-wins policy and exact number text.
+     * An empty file is null; a leading BOM and Gson's top-level null early return are supported.
+     */
+    public static Object parseDocument(String text) { return new JsonReader(text, true).parse(); }
+
+    private Object parse() {
+        if (document && !text.isEmpty() && text.charAt(0) == '\ufeff') cursor++;
+        white();
+        if (document && cursor == text.length()) return null;
+        Object value = value(0);
+        if (document && value == null) return null;
+        white();
+        if (cursor != text.length()) throw error("trailing input");
+        return value;
+    }
+
+    private Object value(int depth) {
+        if (depth > (document ? 255 : 128)) throw error("too deeply nested");
+        white();
+        if (cursor == text.length()) throw error("missing value");
+        return switch (text.charAt(cursor)) {
+            case '{' -> {
+                if (document && depth == 255) throw error("too deeply nested");
+                cursor++;
+                var out = new LinkedHashMap<String,Object>();
+                white();
+                if (!take('}')) {
+                    do {
+                        white();
+                        String key = string();
+                        white();
+                        expect(':');
+                        if (!document && out.containsKey(key)) throw error("duplicate object key");
+                        out.put(key, value(depth + 1));
+                        white();
+                    } while (take(','));
+                    expect('}');
+                }
+                yield out;
+            }
+            case '[' -> {
+                if (document && depth == 255) throw error("too deeply nested");
+                cursor++;
+                var out = new ArrayList<>();
+                white();
+                if (!take(']')) {
+                    do {
+                        out.add(value(depth + 1));
+                        white();
+                    } while (take(','));
+                    expect(']');
+                }
+                yield out;
+            }
+            case '"' -> string();
+            case 't' -> literal("true", true);
+            case 'f' -> literal("false", false);
+            case 'n' -> literal("null", null);
+            default -> number();
+        };
+    }
+
+    private Object literal(String expected, Object result) {
+        if (!text.startsWith(expected, cursor)) throw error("invalid literal");
+        cursor += expected.length();
+        return result;
+    }
+
+    private Object number() {
+        int start = cursor;
+        take('-');
+        if (cursor >= text.length() || !digit(text.charAt(cursor))) throw error("expected number");
+        if (!take('0')) while (cursor < text.length() && digit(text.charAt(cursor))) cursor++;
+        boolean decimal = take('.');
+        if (decimal) digits();
+        if (take('e') || take('E')) {
+            decimal = true;
+            if (!take('+')) take('-');
+            digits();
+        }
+        String token = text.substring(start, cursor);
+        if (document) {
+            if (token.length() >= 1024) throw error("number too long");
+            return new NumberToken(token);
+        }
+        try {
+            if (decimal) return new BigDecimal(token);
+            return Long.parseLong(token);
+        } catch (NumberFormatException ex) { throw error("invalid or out-of-range number"); }
+    }
+
+    private void digits() {
+        if (cursor >= text.length() || !digit(text.charAt(cursor))) throw error("expected digits");
+        while (cursor < text.length() && digit(text.charAt(cursor))) cursor++;
+    }
+
+    private static boolean digit(char c) { return c >= '0' && c <= '9'; }
+
+    private String string() {
+        expect('"');
+        var s = new StringBuilder();
+        while (cursor < text.length()) {
+            char c = text.charAt(cursor++);
+            if (c == '"') {
+                if (document) verifySurrogates(s);
+                return s.toString();
+            }
+            if (c < 0x20) throw error("unescaped control character");
+            if (c != '\\') {
+                s.append(c);
+                continue;
+            }
+            if (cursor == text.length()) throw error("unfinished escape");
+            switch (text.charAt(cursor++)) {
+                case '\\' -> s.append('\\');
+                case '"' -> s.append('"');
+                case '/' -> s.append('/');
+                case 'b' -> s.append('\b');
+                case 'f' -> s.append('\f');
+                case 'n' -> s.append('\n');
+                case 'r' -> s.append('\r');
+                case 't' -> s.append('\t');
+                case 'u' -> {
+                    if (cursor + 4 > text.length()) throw error("incomplete Unicode escape");
+                    int code = 0;
+                    for (int i = 0; i < 4; i++) {
+                        char hex = text.charAt(cursor++);
+                        int d = hex < 128 ? Character.digit(hex, 16) : -1;
+                        if (d < 0) throw error("invalid Unicode escape");
+                        code = (code << 4) | d;
+                    }
+                    s.append((char)code);
+                }
+                default -> throw error("unknown escape");
+            }
+        }
+        throw error("unterminated string");
+    }
+
+    private void verifySurrogates(CharSequence value) {
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (Character.isHighSurrogate(c)) {
+                if (++i == value.length() || !Character.isLowSurrogate(value.charAt(i)))
+                    throw error("unpaired high surrogate");
+            } else if (Character.isLowSurrogate(c)) throw error("unpaired low surrogate");
+        }
+    }
+
+    private void white() {
+        while (cursor < text.length() && " \n\r\t".indexOf(text.charAt(cursor)) >= 0) cursor++;
+    }
+    private boolean take(char c) {
+        if (cursor < text.length() && text.charAt(cursor) == c) { cursor++; return true; }
+        return false;
+    }
+    private void expect(char c) {
+        if (!take(c)) throw error("expected " + c);
+    }
+    private IllegalArgumentException error(String reason) {
+        return new IllegalArgumentException(reason + " at character " + cursor);
+    }
+
+}

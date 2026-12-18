@@ -419,6 +419,30 @@ public final class LoginConfigurationTest {
         check(verified.get()==2,"one authority verification per local connection");
     }
 
+    static void pinnedMetadataLoopback(PinnedVanillaRegistrySnapshot snapshot,List<byte[]> expected) throws Exception {
+        var configuration=LoginConfigurationSession.Configuration.fromPinnedVanilla(snapshot,"calcite");
+        var asked=new AtomicInteger();
+        var flow=new LoginConfigurationSession((name,digest,peer)->{
+            asked.incrementAndGet(); return Optional.of(AUTHENTICATED);
+        },configuration,SERVER_SESSION_ID,80,true);
+        for(boolean known:new boolean[]{false,true}) {
+            try(var fixture=new Fixture(flow,null,auth->new PinnedPlayMetadataTest.Prepared(snapshot,auth))) {
+                var client=fixture.client;
+                client.begin(false); client.awaitEncryption(); client.awaitConfiguration(80,snapshot.knownPacks());
+                client.send(ConfigurationPackets.writeKnownPacks(SERVERBOUND,known?snapshot.knownPacks():List.of()));
+                for(byte[] p:known?snapshot.compactPackets():snapshot.fullPackets())
+                    check(Arrays.equals(client.receive(),p),"real configuration registry packet");
+                check(Arrays.equals(client.receive(),snapshot.tagPacket()),"real configuration tags");
+                check(Arrays.equals(client.receive(),ConfigurationPackets.finish()),"spawn prepared before server finish");
+                client.send(ConfigurationPackets.acceptedFinish());
+                for(byte[] p:expected) check(Arrays.equals(client.receive(),p),"exact authoritative initial Play metadata");
+                check(client.receive()==null,"initial metadata sends no chunks");
+                check(fixture.result.get(8,TimeUnit.SECONDS).profile().id().equals(VERIFIED),"same verified identity");
+            }
+        }
+        check(asked.get()==2,"each local connection separately verified");
+    }
+
     private static List<byte[]> configReference() throws Exception {
         return vectors("/wire/configuration-tasks-779.hex");
     }

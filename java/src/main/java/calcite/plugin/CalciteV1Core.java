@@ -16,7 +16,7 @@ import java.util.Objects;
 import java.util.UUID;
 
 /**
- * Standalone byte-array implementation of thirty calcite_v1 calls.
+ * Standalone byte-array implementation of thirty-one calcite_v1 calls.
  * Not an engine, and does not advertise or implement the entire core feature.
  */
 public final class CalciteV1Core implements AutoCloseable {
@@ -46,6 +46,7 @@ public final class CalciteV1Core implements AutoCloseable {
     private final CalciteV1AdmissionView admission;
     private final boolean joinQuitEvent;
     private final CalciteV1JoinQuit.EditState eventEdits;
+    private final CalciteV1EventRegistration.Stage registration;
     private final ScratchSequence scratchSequence;
     private final Map<Long, byte[]> scratch;
     private int scratchLeft = SCRATCH_BYTES;
@@ -113,6 +114,14 @@ public final class CalciteV1Core implements AutoCloseable {
                   CalciteV1ChunkView chunkView, ScratchSequence scratchSequence, CalciteV1WorldView worldView,
                   CalciteV1PlayerView playerView, CalciteV1AdmissionView admission, boolean joinQuitEvent,
                   CalciteV1JoinQuit.EditState eventEdits) {
+        this(invocation, pluginId, input, targets, chunkView, scratchSequence, worldView, playerView,
+                admission, joinQuitEvent, eventEdits, null);
+    }
+
+    CalciteV1Core(CalciteV1.Invocation invocation, String pluginId, byte[] input, byte[] targets,
+                  CalciteV1ChunkView chunkView, ScratchSequence scratchSequence, CalciteV1WorldView worldView,
+                  CalciteV1PlayerView playerView, CalciteV1AdmissionView admission, boolean joinQuitEvent,
+                  CalciteV1JoinQuit.EditState eventEdits, CalciteV1EventRegistration.Stage registration) {
         this.invocation = Objects.requireNonNull(invocation, "invocation");
         if (invocation.token().raw() == 0) throw new IllegalArgumentException("invocation token is null");
         this.pluginId = utf8(pluginId);
@@ -124,6 +133,7 @@ public final class CalciteV1Core implements AutoCloseable {
         this.admission = admission;
         this.joinQuitEvent = joinQuitEvent;
         this.eventEdits = eventEdits;
+        this.registration = registration;
         this.scratchSequence = chunkView == null ? null : Objects.requireNonNull(scratchSequence, "scratch sequence");
         scratch = chunkView == null ? null : new HashMap<>();
     }
@@ -157,7 +167,7 @@ public final class CalciteV1Core implements AutoCloseable {
             case 76 -> 0;
             case 8 -> 5;
             case 3, 5, 6, 7, 12, 33, 38, 67, 135, 170, 174 -> 2;
-            case 4, 25, 26, 27, 28, 31, 36, 51, 52 -> 3;
+            case 4, 25, 26, 27, 28, 31, 36, 51, 52, 74 -> 3;
             case 66, 77 -> 4;
             default -> -1;
         };
@@ -189,6 +199,7 @@ public final class CalciteV1Core implements AutoCloseable {
             case 52 -> worldName(memory, args[0], args[1], args[2]);
             case 66 -> chunkAt(memory, args[0], (int)args[1], (int)args[2], args[3]);
             case 67 -> chunkNbtRead(memory, args[0], args[1]);
+            case 74 -> eventSubscribe(memory, args[0], args[1], args[2]);
             case 75 -> args[0] != 0 && args[0] != 1 ? BAD_ARGUMENT
                     : joinQuitEvent ? DENIED : CalciteV1.WRONG_PHASE;
             case 76 -> joinQuitEvent ? 0 : CalciteV1.WRONG_PHASE;
@@ -239,6 +250,20 @@ public final class CalciteV1Core implements AutoCloseable {
         if (raw == TARGETS) return CalciteV1.UNSUPPORTED;
         // Free removes the lookup, not a retained result or the cumulative allocation charge.
         return scratch != null && scratch.remove(raw) != null ? CalciteV1.OK : STALE_HANDLE;
+    }
+
+    private int eventSubscribe(byte[] memory, long event, long priority, long outputPtr) {
+        if (!CalciteV1EventRegistration.validEvent(event) || priority < 0 || priority > 3) return BAD_ARGUMENT;
+        if (!fits(memory, outputPtr, Long.BYTES)) return BAD_ARGUMENT;
+        long features = invocation.features();
+        if (registration == null) {
+            if (event >= CalciteV1EventRegistration.PLUGIN_EVENT_BASE)
+                return (features & (1L << 10)) == 0 ? CalciteV1.UNSUPPORTED : NOT_FOUND;
+            return CalciteV1.WRONG_PHASE;
+        }
+        var result = registration.subscribe(event, (int) priority, features);
+        if (result.status() == CalciteV1.OK) writeWord(memory, outputPtr, result.raw());
+        return result.status();
     }
 
     private int eventSetField(byte[] memory, long fieldPtr, long fieldLen, long valuePtr, long valueLen) {

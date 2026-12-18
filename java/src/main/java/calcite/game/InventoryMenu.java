@@ -53,8 +53,15 @@ public final class InventoryMenu<S> {
         default boolean ordinaryPickup(int n) { return n >= 9; }
         /** Exclude result, bundle-sensitive, or other slots whose swap requires an owner action. */
         default boolean ordinarySwapSlot(int n) { return ordinaryPickup(n); }
-        /** The raw inventory key slot is written before the clicked slot's set-by-player callback. */
+        /** Raw inventory write without the clicked slot's set-by-player equipment callback. */
         default void putSwapSource(int n, S stack) { setSlot(n, stack); }
+        /** A special slot/owner may restrict otherwise matching stacks; the result slot is always excluded. */
+        default boolean mayCollectIntoCursor(int n, S cursor, S donor) { return true; }
+        /** Full removal is a player slot clear; a partial split must not synthesize an equipment change. */
+        default void removeForPickupAll(int n, S before, S removed, S remainder) {
+            if (remainder == null) setSlot(n, null);
+            else putSwapSource(n, remainder);
+        }
         default boolean infiniteMaterials() { return false; }
         /** Reject nonordinary slots unless the owner supplies their live placement and mutation rules. */
         default boolean mayQuickCraft(int n, S stack) { return ordinaryPickup(n); }
@@ -260,6 +267,10 @@ public final class InventoryMenu<S> {
         if (h.input() == Input.SWAP) {
             ActionOutcome swap = HotbarSwap.execute(world, h.slot(), h.button());
             return swap == ActionOutcome.UNSUPPORTED ? world.specialClick(h) : swap;
+        }
+        if (h.input() == Input.PICKUP_ALL) {
+            PickupAll.execute(world, h.slot(), h.button());
+            return ActionOutcome.DONE;
         }
         if (h.input() != Input.PICKUP) return world.specialClick(h);
         if (h.button() != 0 && h.button() != 1) return ActionOutcome.DONE;

@@ -1,0 +1,87 @@
+/// Clean Play metadata fixture. Registry IDs are loaded from the verified local vanilla pack.
+module pinned_play_metadata_fixture
+
+import auth.profile.{ProfileProperty}
+import chat.component.{Component}
+import java.uuid.{Uuid}
+import pack.vanilla.{vanilla_jar,vanilla_language,vanilla_only}
+import protocol.common.{ClientboundPostEffects}
+import protocol.play.{Abilities, BookRecipes, BookTab, ClientboundChangeDifficulty, ClientboundCommands, ClientboundContainerSetContent, ClientboundEntityEvent, ClientboundGameEvent, ClientboundInitializeBorder, ClientboundLogin, ClientboundPlayerAbilities, ClientboundPlayerInfoUpdate, ClientboundPlayerPosition, ClientboundRecipeBookAdd, ClientboundRecipeBookSettings, ClientboundServerData, ClientboundSetChunkCacheCenter, ClientboundSetDefaultSpawnPosition, ClientboundSetHeldSlot, ClientboundSetTime, ClientboundTickingState, ClientboundTickingStep, ClientboundUpdateRecipes, ClockUpdate, CommandNode, GlobalPos, NodeKind, PlayerEntry, PlayerInfo, SpawnInfo}
+import protocol.state.{State}
+import protocol.wire.{Packet,Wire,Writer,write_packet}
+import registry.load.{load_registries}
+import registry.registries.{Registries}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import world.item.{SentStack}
+import world.modes.{Difficulty,GameType,PreviousGameType}
+import world.pos.{BlockPos}
+import world.recipes.{Stonecutting}
+
+fn emit<T: Wire + Packet>(p:T) {
+    var w=Writer.new()
+    write_packet(p,State.Play,mut w)
+    if let problem=w.problem() { panic(problem) }
+    let digits: [rune;16]=['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f']
+    var line=String()
+    for b in w.into_bytes() {
+        line.push(digits[usize(b / 16)])
+        line.push(digits[usize(b & 15)])
+    }
+    println(line)
+}
+
+fn id(r:Registries,registry:String,name:String)->i32 {
+    let at=r.find(registry) else panic("missing fixture registry")
+    return r.synced[at].id_named(name) ?? panic("missing fixture identifier")
+}
+
+pub fn main() {
+    var logs=List<Entry>()
+    let zip=vanilla_jar("server-26.4.1.jar")!
+    let lang=vanilla_language(zip,mut logs)!
+    let registries=load_registries(vanilla_only(zip),some(lang),mut logs) else panic("couldn't load pinned vanilla pack")
+    let nether_type=id(registries,"dimension_type","minecraft:the_nether")
+    let overworld_clock=id(registries,"world_clock","minecraft:overworld")
+    let end_clock=id(registries,"world_clock","minecraft:the_end")
+    let overworld=Identifier.parse("minecraft:overworld")!
+    let deep=Identifier.parse("fixture:deep")!
+    let spawn=SpawnInfo { dimension_type:nether_type, dimension:deep.copy(), game_type:GameType.Creative,
+        previous_game_type:PreviousGameType { mode:some(GameType.Adventure) }, is_flat:true,
+        last_death_location:some(GlobalPos { dimension:overworld.copy(), pos:BlockPos { x:-13,y:64,z:17 } }),
+        portal_cooldown:25, sea_level:32 }
+    emit(ClientboundLogin { player_id:217, hardcore:false, levels:[overworld.copy(),deep], max_players:20, chunk_radius:3,
+        simulation_distance:5, reduced_debug_info:false, show_death_screen:true, do_limited_crafting:false, spawn:spawn,
+        online_mode:true, enforces_secure_chat:false })
+    emit(ClientboundChangeDifficulty { difficulty:Difficulty.Hard, locked:true })
+    emit(ClientboundPlayerAbilities { abilities:Abilities.of(GameType.Creative) })
+    emit(ClientboundSetHeldSlot { slot:5 })
+    emit(ClientboundUpdateRecipes { item_sets:[], stonecutter:Stonecutting() })
+    emit(ClientboundEntityEvent { entity_id:217, event:26 })
+    emit(ClientboundCommands { nodes:[CommandNode { kind:NodeKind.Root, children:[] }], root:0 })
+    emit(ClientboundRecipeBookSettings { crafting:BookTab { open:false,filtering:false },
+        furnace:BookTab { open:false,filtering:false }, blast_furnace:BookTab { open:false,filtering:false },
+        smoker:BookTab { open:false,filtering:false } })
+    emit(ClientboundRecipeBookAdd { recipes:BookRecipes {}, replace:true })
+    emit(ClientboundPlayerPosition { teleport_id:1, x:-12.5,y:64.0,z:-3.5,delta_x:0.0,delta_y:0.0,delta_z:0.0,
+        y_rot:-45.0,x_rot:12.0,relatives:0 })
+    emit(ClientboundServerData { motd:Component.literal("Pinned join"),icon:none })
+    let peer=Uuid.parse("00000000-0000-0000-0000-000000000077") else panic("fixture peer")
+    emit(ClientboundPlayerInfoUpdate { info:PlayerInfo.initializing([PlayerEntry { id:peer,name:"Peer",listed:true,show_hat:true }]) })
+    let self_id=Uuid.parse("00000000-0000-0000-0000-000000000002") else panic("fixture local profile")
+    emit(ClientboundPlayerInfoUpdate { info:PlayerInfo.initializing([PlayerEntry { id:self_id,name:"Player",
+        properties:[ProfileProperty { name:"textures",value:"demo",signature:some("signature") }],
+        game_type:GameType.Creative,listed:true,show_hat:true }]) })
+    emit(ClientboundInitializeBorder.default())
+    emit(ClientboundSetTime { game_time:1024,clocks:[ClockUpdate { clock:overworld_clock,total_ticks:6000,partial_tick:0.25,rate:1.0 },
+        ClockUpdate { clock:end_clock,total_ticks:4096,partial_tick:0.5,rate:0.0 }] })
+    emit(ClientboundSetDefaultSpawnPosition { pos:GlobalPos { dimension:overworld,pos:BlockPos { x:12,y:65,z:15 } }, yaw:90.0,pitch:0.0 })
+    emit(ClientboundGameEvent { event:13,param:0.0 })
+    emit(ClientboundTickingState { tick_rate:20.0,frozen:false })
+    emit(ClientboundTickingStep { steps:0 })
+    emit(ClientboundSetChunkCacheCenter { x:-1,z:-1 })
+    emit(ClientboundPostEffects { effects:[] })
+    var inventory=List<SentStack>()
+    for _ in 0..46 { inventory.push(SentStack.empty()) }
+    emit(ClientboundContainerSetContent { container_id:0,state_id:0,items:inventory,carried:SentStack.empty() })
+}

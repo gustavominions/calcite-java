@@ -84,7 +84,7 @@ Use a separate process or a metered runtime before accepting untrusted plugins.
   capability and feature bits, and five lifecycle export declarations.
   `CalciteV1` ports wire bit layouts and call-gate ordering. A passed gate
   indicates admissibility only, not a Java implementation. `CalciteV1Core`
-  additionally ports thirty calls (IDs 0–9, 12, 25–29, 31, 33, 36, 38, 51–52, 66–67, 75–77, 135, 170 and 174) in a standalone
+  additionally ports thirty-one calls (IDs 0–9, 12, 25–29, 31, 33, 36, 38, 51–52, 66–67, 74–77, 135, 170 and 174) in a standalone
   byte-array adapter: ABI version/capability queries, invocation I/O, strict
   UTF-8 and log quotas, a reserved read-only scratch target map, and stable
   retained-result retry. This is not an
@@ -134,6 +134,14 @@ Use a separate process or a metered runtime before accepting untrusted plugins.
   text objects; full registry-aware rich-text parity and production hooks are not claimed.
   See the original-host checks for [reading](../optional/chicory/fixtures/reference/JOIN-QUIT.md)
   and [editing](../optional/chicory/fixtures/reference/JOIN-QUIT-EDIT.md).
+- The explicit ABI event registration transaction accepts validated load-only
+  subscriptions, preserves priority masks and their little-endian handles, charges
+  conflicts against the host effect budget, and drops failed loads. The host lends any
+  live custom-event owners; this adapter does not define those events. Committed
+  plans can be ordered by priority then authoritative plugin load position for
+  join/quit, but do not install listeners or execute callbacks. The sequence fails
+  closed instead of wrapping at its unsigned 32-bit boundary.
+  See [original-host check](../optional/chicory/fixtures/reference/EVENT-REGISTRATION.md).
 - `calcite.plugin.PluginHostTest` builds and loads real fixture JARs with a full
   JDK. `LegacyBundleTest` exercises metadata validation and path rejection
   without extraction. `CalciteV1CoreTest` checks wire golden vectors and

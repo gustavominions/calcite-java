@@ -1,0 +1,136 @@
+// The original registration dispatcher and transaction, with no executable plugin or listener.
+module event_registration_reference
+import plugin.abi_v1.{CtxToken, Memory, SCOPE_GLOBAL, SCOPE_REGION, dispatch}
+import plugin.host.{Bindings, HostBox, collect_effects, services_at}
+import plugin.service_host.{ServiceHost, Snapshot}
+import std.bytes.{u64_le}
+
+const OWN: u32 = 65536
+const FOREIGN: u32 = 65537
+const HANDLE: u64 = 0x0e00000100000123
+
+struct Buffer { bytes: List<u8> }
+impl Memory for Buffer {
+    fn fits(self, ptr: u64, len: u64) -> bool {
+        let size = u64(self.bytes.len())
+        return len == 0 or (ptr <= size and len <= size - ptr)
+    }
+    fn read(self, ptr: u64, len: u64) -> List<u8>? {
+        if len == 0 { return some([]) }
+        if not self.fits(ptr, len) { return none }
+        return some(self.bytes[usize.wrap(ptr)..usize.wrap(ptr + len)])
+    }
+    fn write(mut self, ptr: u64, data: List<u8>) -> bool {
+        if not self.fits(ptr, u64(data.len())) { return false }
+        for i in 0..data.len() { self.bytes[usize.wrap(ptr) + i] = data[i] }
+        return true
+    }
+}
+
+fn same(actual: i32, expected: i32) {
+    if actual != expected { panic("expected {expected}, got {actual}") }
+}
+
+fn word(expected: u64, mem: dyn Memory, offset: u64) {
+    if u64_le(mem.read(offset, 8)!, 0) != expected { panic("wire subscription handle") }
+}
+fn seed_event(host: mut ServiceHost, plugin: String, expected: u32) {
+    let ctx = host.begin(plugin, SCOPE_GLOBAL, none, true, [])
+    var id = 0u32
+    same(host.event_define(ctx, String("fixture"), [10u8, 0u8], mut id), 0)
+    if id != expected { panic("custom event fixture ID") }
+    _ = host.end(ctx)
+}
+fn gate(scope: u32, load: bool, granted: u64, features: u64, expected: i32) {
+    var host = HostBox.new(String("gate"), granted, features)
+    let ctx = host.begin(scope, load, [])
+    var h = host.wasm_host()
+    var mem: dyn Memory = Buffer { bytes: [] }
+    same(dispatch(mut h, mut mem, 74, ctx, [u64.MAX,u64.MAX,u64.MAX]), expected)
+    host.end()
+}
+pub fn main() {
+    var events = ServiceHost.new(String("."), String("."), 0, false, Snapshot {})
+    seed_event(mut events, String("first"), OWN)
+    seed_event(mut events, String("custom-owner"), FOREIGN)
+    let at = unsafe { u64(Box(events).into_ptr().addr()) }
+    var binding = Bindings.empty(none)
+    binding.next_subscription = 0x123
+    binding.services = at
+    var host = HostBox.new(String("first"), 1, 1 | (1u64 << 10))
+    let ctx = host.begin_load()
+    _ = host.attach(binding.copy())
+    var h = host.wasm_host()
+    var mem: dyn Memory = Buffer { bytes: [0u8; 32] }
+    same(dispatch(mut h, mut mem, 74, CtxToken { raw: 0 }, [3,0,0]), -8)
+    same(dispatch(mut h, mut mem, 74, ctx, [58,0,0]), -1)
+    same(dispatch(mut h, mut mem, 74, ctx, [0xffff,0,0]), -1)
+    same(dispatch(mut h, mut mem, 74, ctx, [0x100000000,0,0]), -1)
+    same(dispatch(mut h, mut mem, 74, ctx, [3,0x100000000,0]), -1)
+    same(dispatch(mut h, mut mem, 74, ctx, [3,4,0]), -1)
+    same(dispatch(mut h, mut mem, 74, ctx, [3,0,25]), -1)
+    same(dispatch(mut h, mut mem, 74, ctx, [u64(OWN),0,0]), -10)
+    same(dispatch(mut h, mut mem, 74, ctx, [u64(FOREIGN) + 1,0,0]), -9)
+    same(dispatch(mut h, mut mem, 74, ctx, [3,3,24]), 0)
+    word(HANDLE, mem, 24)
+    same(dispatch(mut h, mut mem, 74, ctx, [3,3,0]), -12)
+    word(0, mem, 0)
+    same(dispatch(mut h, mut mem, 74, ctx, [3,0,0]), 0)
+    word(HANDLE + 1, mem, 0)
+    same(dispatch(mut h, mut mem, 74, ctx, [4,1,0]), 0)
+    word(HANDLE + 2, mem, 0)
+    same(dispatch(mut h, mut mem, 74, ctx, [57,1,0]), 0)
+    word(HANDLE + 3, mem, 0)
+    same(dispatch(mut h, mut mem, 74, ctx, [u64(FOREIGN),1,0]), 0)
+    word(HANDLE + 4, mem, 0)
+    let effects = collect_effects(host.state_addr(), true)
+    let reg = effects.load!
+    if reg.events.get(3) != some(9u32) or reg.events.get(4) != some(2u32) or
+        reg.events.get(57) != some(2u32) or reg.events.get(FOREIGN) != some(2u32) { panic("registration masks differ") }
+    if effects.reserved != 6usize * 256 { panic("duplicate charges differ") }
+    var committed = binding.copy()
+    committed.commit(reg.copy())
+    if committed.next_subscription != 0x128 { panic("subscription sequence") }
+    host.end()
+    var second = HostBox.new(String("second"), 1, 1)
+    let ctx2 = second.begin_load()
+    _ = second.attach(committed)
+    var next_host = second.wasm_host()
+    same(dispatch(mut next_host, mut mem, 74, ctx2, [3,0,0]), 0)
+    word(HANDLE + 5, mem, 0)
+    same(dispatch(mut next_host, mut mem, 74, ctx2, [3,1,0]), 0)
+    let second_effects = collect_effects(second.state_addr(), true)
+    let second_registration = second_effects.load!
+    if second_registration.events.get(3) != some(3u32) { panic("second mask") }
+    second.end()
+
+    let failed = host.begin_load()
+    _ = host.attach(binding.copy())
+    same(dispatch(mut h, mut mem, 74, failed, [3,0,0]), 0)
+    word(HANDLE, mem, 0)
+    if collect_effects(host.state_addr(), false).load != none { panic("failed load leaked registrations") }
+    host.end()
+    let unbound = host.begin_load()
+    same(dispatch(mut h, mut mem, 74, unbound, [3,0,0]), -6)
+    same(dispatch(mut h, mut mem, 74, unbound, [u64(FOREIGN),0,0]), -9)
+    host.end()
+
+    var bounded = HostBox.new(String("bounded"), 1, 1)
+    let budget = bounded.begin_load()
+    _ = bounded.attach(binding)
+    var q = bounded.wasm_host()
+    same(dispatch(mut q, mut mem, 74, budget, [u64(FOREIGN),0,0]), -4)
+    same(dispatch(mut q, mut mem, 74, budget, [3,0,0]), 0)
+    for _ in 1..32768 { same(dispatch(mut q, mut mem, 74, budget, [3,0,0]), -12) }
+    same(dispatch(mut q, mut mem, 74, budget, [4,0,0]), -15)
+    if collect_effects(bounded.state_addr(), true).reserved != 8 * 1048576 { panic("registration quota") }
+    bounded.end()
+
+    gate(SCOPE_REGION, true, 1, 1, -5)
+    gate(SCOPE_GLOBAL, false, 1, 1, -6)
+    gate(SCOPE_GLOBAL, true, 0, 0, -4)
+    gate(SCOPE_GLOBAL, true, 0, 1, -7)
+    let released = unsafe { services_at(at) }
+    _ = released
+    println("original registration: handles, priority masks, custom-owner checks, rollback and call quota")
+}

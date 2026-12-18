@@ -1,26 +1,16 @@
 package calcite.oracle;
 
 import java.math.BigDecimal;
-import java.util.ArrayList;
+import calcite.data.JsonReader;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
 /** Minimal JSON for the rig contract. Integers remain signed longs; decimals use BigDecimal. */
 final class Json {
-    private static final int MAX_DEPTH = 128;
-    private final String text;
-    private int cursor;
+    private Json() {}
 
-    private Json(String text) { this.text = text; }
-
-    static Object parse(String text) {
-        var parser = new Json(text);
-        var value = parser.value(0);
-        parser.white();
-        if (parser.cursor != text.length()) throw parser.error("trailing input");
-        return value;
-    }
+    static Object parse(String text) { return JsonReader.parseFrame(text); }
 
     static Map<String, Object> object(Object value) {
         if (!(value instanceof Map<?, ?> map)) throw new IllegalArgumentException("expected object");
@@ -30,134 +20,6 @@ final class Json {
             copy.put(key, item.getValue());
         }
         return copy;
-    }
-
-    private Object value(int depth) {
-        if (depth > MAX_DEPTH) throw error("too deeply nested");
-        white();
-        if (cursor == text.length()) throw error("missing value");
-        return switch (text.charAt(cursor)) {
-            case '{' -> {
-                cursor++;
-                var out = new LinkedHashMap<String,Object>();
-                white();
-                if (!take('}')) {
-                    do {
-                        white();
-                        String key = string();
-                        white();
-                        expect(':');
-                        if (out.containsKey(key)) throw error("duplicate object key");
-                        out.put(key, value(depth + 1));
-                        white();
-                    } while (take(','));
-                    expect('}');
-                }
-                yield out;
-            }
-            case '[' -> {
-                cursor++;
-                var out = new ArrayList<>();
-                white();
-                if (!take(']')) {
-                    do {
-                        out.add(value(depth + 1));
-                        white();
-                    } while (take(','));
-                    expect(']');
-                }
-                yield out;
-            }
-            case '"' -> string();
-            case 't' -> literal("true", true);
-            case 'f' -> literal("false", false);
-            case 'n' -> literal("null", null);
-            default -> number();
-        };
-    }
-
-    private Object literal(String expected, Object result) {
-        if (!text.startsWith(expected, cursor)) throw error("invalid literal");
-        cursor += expected.length();
-        return result;
-    }
-
-    private Number number() {
-        int start = cursor;
-        take('-');
-        if (cursor >= text.length() || !digit(text.charAt(cursor))) throw error("expected number");
-        if (!take('0')) while (cursor < text.length() && digit(text.charAt(cursor))) cursor++;
-        boolean decimal = take('.');
-        if (decimal) digits();
-        if (take('e') || take('E')) {
-            decimal = true;
-            if (!take('+')) take('-');
-            digits();
-        }
-        String token = text.substring(start, cursor);
-        try {
-            if (decimal) return new BigDecimal(token);
-            return Long.parseLong(token);
-        } catch (NumberFormatException ex) { throw error("invalid or out-of-range number"); }
-    }
-
-    private void digits() {
-        if (cursor >= text.length() || !digit(text.charAt(cursor))) throw error("expected digits");
-        while (cursor < text.length() && digit(text.charAt(cursor))) cursor++;
-    }
-
-    private static boolean digit(char c) { return c >= '0' && c <= '9'; }
-
-    private String string() {
-        expect('"');
-        var s = new StringBuilder();
-        while (cursor < text.length()) {
-            char c = text.charAt(cursor++);
-            if (c == '"') return s.toString();
-            if (c < 0x20) throw error("unescaped control character");
-            if (c != '\\') {
-                s.append(c);
-                continue;
-            }
-            if (cursor == text.length()) throw error("unfinished escape");
-            switch (text.charAt(cursor++)) {
-                case '\\' -> s.append('\\');
-                case '"' -> s.append('"');
-                case '/' -> s.append('/');
-                case 'b' -> s.append('\b');
-                case 'f' -> s.append('\f');
-                case 'n' -> s.append('\n');
-                case 'r' -> s.append('\r');
-                case 't' -> s.append('\t');
-                case 'u' -> {
-                    if (cursor + 4 > text.length()) throw error("incomplete Unicode escape");
-                    int code = 0;
-                    for (int i = 0; i < 4; i++) {
-                        char hex = text.charAt(cursor++);
-                        int d = hex < 128 ? Character.digit(hex, 16) : -1;
-                        if (d < 0) throw error("invalid Unicode escape");
-                        code = (code << 4) | d;
-                    }
-                    s.append((char)code);
-                }
-                default -> throw error("unknown escape");
-            }
-        }
-        throw error("unterminated string");
-    }
-
-    private void white() {
-        while (cursor < text.length() && " \n\r\t".indexOf(text.charAt(cursor)) >= 0) cursor++;
-    }
-    private boolean take(char c) {
-        if (cursor < text.length() && text.charAt(cursor) == c) { cursor++; return true; }
-        return false;
-    }
-    private void expect(char c) {
-        if (!take(c)) throw error("expected " + c);
-    }
-    private IllegalArgumentException error(String reason) {
-        return new IllegalArgumentException(reason + " at character " + cursor);
     }
 
     static String stringify(Object value) {
