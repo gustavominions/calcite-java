@@ -379,6 +379,7 @@ def main():
     parser.add_argument("--experimental-world-folder", action="store_true",
                         help="Opt in to the Linux-only detached world_folder save trace oracle")
     parser.add_argument("--items-stock-slice", action="store_true", help="Opt in to measuring the incomplete items probe")
+    parser.add_argument("--text-literal-slice", action="store_true", help="Opt in to detached literal text replay")
     parser.add_argument("--registry-snapshot", type=Path, help="Explicit authenticated local production 26.4.1 registry export")
     parser.add_argument("--vanilla-bundle", type=Path, help="Explicit checksum-verified 26.4.1 bundle for environment assets")
     parser.add_argument("--surface-assets", type=Path, help="Explicit checksum-verified generated 26.4.1 material export")
@@ -436,6 +437,8 @@ def main():
                 java_command.append("--experimental-world-folder")
             if a.items_stock_slice:
                 java_command.append("--items-stock-slice")
+            if a.text_literal_slice:
+                java_command.append("--text-literal-slice")
             if a.vanilla_bundle is not None:
                 java_command.extend(("--vanilla-bundle", str(a.vanilla_bundle.resolve())))
             if a.surface_assets is not None:
@@ -497,6 +500,8 @@ def main():
         }
         if a.cases_per_session is not None:
             result["cases_per_adapter_session"] = a.cases_per_session
+        if a.text_literal_slice:
+            result["explicit_literal_text_slice"] = True
         if inputs is not None:
             result["replay_inputs"] = inputs
         a.report.write_text(json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8")

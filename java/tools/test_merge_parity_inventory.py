@@ -3,7 +3,7 @@ import sys
 import unittest
 
 sys.dont_write_bytecode = True
-from merge_parity_inventory import ASSETS, AXES, FLAGS, SYSTEMS, merge
+from merge_parity_inventory import ASSETS, AXES, FLAGS, LITERAL_TEXT, SYSTEMS, merge
 from parity_inventory import Axis, VERSION
 
 
@@ -62,6 +62,14 @@ class MergeInventoryTest(unittest.TestCase):
         linux["native_build_receipt_verified"] = False
         with self.assertRaisesRegex(ValueError, "verified native adapter"):
             self.merged(linux)
+
+    def test_literal_text_option_does_not_merge_with_legacy_default_off(self):
+        linux, windows = self.report("linux"), self.report("windows")
+        windows[LITERAL_TEXT] = False
+        self.assertTrue(self.merged(linux, windows)["original_calcite"]["full_match"])
+        windows[LITERAL_TEXT] = True
+        with self.assertRaisesRegex(ValueError, "different Java bytes, assets or options"):
+            self.merged(linux, windows)
 
     def test_missing_or_duplicate_case_ids_cannot_be_inferred_as_matches(self):
         report = self.report("linux", {"portable": "mismatch"})

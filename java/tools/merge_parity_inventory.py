@@ -19,6 +19,7 @@ NO_EVIDENCE = {"not_selected", "platform_excluded", "native_not_run"}
 FAILURES = {"mismatch", "java_error", "reference_error", "native_error"}
 FLAGS = ("explicit_stock_items_slice", "experimental_command_parse", "experimental_block_entity",
          "experimental_world_folder", "explicit_stock_features_slice")
+LITERAL_TEXT = "explicit_literal_text_slice"
 ASSETS = {"registry_snapshot", "vanilla_bundle", "surface_assets", "carver_assets", "structure_assets", "feature_facts"}
 
 
@@ -35,8 +36,10 @@ def report_profile(report, reference):
     assets = inputs["java_assets_sha256"]
     require(digest(inputs["java_tree_sha256"]) and assets.keys() == ASSETS
             and all(value is None or digest(value) for value in assets.values()), "invalid Java fingerprint")
-    require(all(type(report[name]) is bool for name in FLAGS), "invalid replay flags")
-    return system, (inputs["java_tree_sha256"], assets, tuple(report[name] for name in FLAGS),
+    flags = {name: report[name] for name in FLAGS}
+    flags[LITERAL_TEXT] = report.get(LITERAL_TEXT, False)
+    require(all(type(flag) is bool for flag in flags.values()), "invalid replay flags")
+    return system, (inputs["java_tree_sha256"], assets, flags,
                     report["native_local_game_data"])
 
 
@@ -117,7 +120,7 @@ def merge(reports, reference, expected, scopes):
                          "full_match": totals.get("match", 0) == len(scopes)}
     java_tree, assets, flags, native_data = profile
     inputs = {"java_tree_sha256": java_tree, "java_assets_sha256": assets,
-              "options": dict(zip(FLAGS, flags)), "native_local_game_data": native_data}
+              "options": flags, "native_local_game_data": native_data}
     return {"reference": reference, "systems_with_reports": sorted(seen), "replay_inputs": inputs,
             "axes": results, "server_parity_claim": False}
 

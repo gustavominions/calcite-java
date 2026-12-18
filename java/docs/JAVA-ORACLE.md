@@ -97,6 +97,25 @@ and carver exports, the block entity probe requires the official bundle, and
 the world folder option is Linux-only. Unported cases remain in the denominator.
 These flags are for the framed oracle, not the server.
 
+### Literal text slice
+
+`--text-literal-slice` enables detached `text` v1 for JSON and SNBT literal
+strings and literal-only component trees with ordinary styles and siblings.
+The slice excludes translation, actions, hover content, registry-dependent
+content, and unsupported input syntax. It compares stable JSON, plain text
+and ordered network NBT; it does not change the existing saved or live text
+paths. The pinned run matches **22 of 363** cases against both original
+Calcite and the published Vanilla hashes. The other 341 stay unimplemented.
+
+```sh
+python3 tools/parity_inventory.py --upstream "$PINNED_UPSTREAM" \
+  --native-adapter "$NATIVE_ADAPTER" --native-receipt "$NATIVE_RECEIPT" \
+  --text-literal-slice --probe text --gate observe --report target/text-slice.json
+```
+
+Java's slice needs no game assets. For native comparison, the pinned
+reference checkout needs the verified local server bundle as described above.
+
 
 The build checks the exact source revision, tracked cleanliness, and the
 compiler's version; the receipt binds the released adapter target to a

@@ -23,12 +23,20 @@ final class Json {
     }
 
     static String stringify(Object value) {
+        return stringify(value, false);
+    }
+
+    static String stringifyStableComponent(Object sortedValue) {
+        return stringify(sortedValue, true);
+    }
+
+    private static String stringify(Object value, boolean component) {
         var out = new StringBuilder();
-        write(out, value);
+        write(out, value, component);
         return out.toString();
     }
 
-    private static void write(StringBuilder out, Object value) {
+    private static void write(StringBuilder out, Object value, boolean component) {
         if (value instanceof String s) {
             out.append('"');
             for (int i = 0; i < s.length(); i++) {
@@ -42,7 +50,7 @@ final class Json {
                     case '\r' -> out.append("\\r");
                     case '\t' -> out.append("\\t");
                     default -> {
-                        if (c < 0x20 || Character.isSurrogate(c)) {
+                        if (c < 0x20 || (component ? c == '\u2028' || c == '\u2029' : Character.isSurrogate(c))) {
                             out.append("\\u");
                             for (int shift = 12; shift >= 0; shift -= 4)
                                 out.append("0123456789abcdef".charAt((c >> shift) & 15));
@@ -61,9 +69,9 @@ final class Json {
             for (var item : map.entrySet()) {
                 if (separated) out.append(',');
                 separated = true;
-                write(out, item.getKey());
+                write(out, item.getKey(), component);
                 out.append(':');
-                write(out, item.getValue());
+                write(out, item.getValue(), component);
             }
             out.append('}');
         } else if (value instanceof List<?> list) {
@@ -72,7 +80,7 @@ final class Json {
             for (var item : list) {
                 if (separated) out.append(',');
                 separated = true;
-                write(out, item);
+                write(out, item, component);
             }
             out.append(']');
         } else throw new IllegalArgumentException("unsupported JSON value " + value.getClass());

@@ -3,7 +3,6 @@ package calcite.wire;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import static calcite.wire.ConfigurationPackets.ChatVisibility;
@@ -17,8 +16,7 @@ import static calcite.wire.PlayPacketSupport.*;
  */
 public final class PlayChatPresentation {
     private static final int SYSTEM = id(CLIENTBOUND,"system_chat");
-    private static final NbtCodec.CompoundTag FILTERED_FULL =
-            new NbtCodec.CompoundTag(Map.of("translate",new NbtCodec.StringTag("chat.filtered_full")));
+    private static final NbtCodec.CompoundTag FILTERED_FULL = new TranslatableText("chat.filtered_full").toNbt();
 
     private PlayChatPresentation() {}
 
