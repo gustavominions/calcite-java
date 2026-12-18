@@ -1,0 +1,32 @@
+module storage_wire_reference
+
+import plugin.storage_wire.{Revision, StorageRequest, encode_request}
+import std.bytes.{hex}
+import storage.store.{RecordKind}
+import world.pos.{ChunkPos}
+
+pub fn main() {
+    let pos = ChunkPos { x: -2, z: 513 }
+    let seq = 0x0102030405060708u64
+    let none_revision: Revision = [0; 16]
+    let base: Revision = [6; 16]
+    let next: Revision = [7; 16]
+    let nine: Revision = [9; 16]
+    let requests = [
+        StorageRequest.Open(none_revision, String("d"), 7, 42),
+        StorageRequest.Open(base, String("é:world"), u32.MAX, u64.MAX),
+        StorageRequest.Close,
+        StorageRequest.Read(RecordKind.Entities, pos),
+        StorageRequest.Save(RecordKind.Poi, pos, seq, none, nine, [42, 43]),
+        StorageRequest.Delete(RecordKind.Poi, pos, seq, some(base), next),
+        StorageRequest.Flush(seq),
+        StorageRequest.Presence(RecordKind.Entities, pos),
+        StorageRequest.Scan(RecordKind.Chunk),
+        StorageRequest.ReadSections(pos),
+        StorageRequest.SaveSections(pos, 1, some(base), next, false, [42]),
+        StorageRequest.SaveSections(pos, 1, some(base), next, true, [42]),
+    ]
+    for request in requests {
+        println(hex(encode_request(request)))
+    }
+}
