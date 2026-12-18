@@ -25,6 +25,7 @@ import calcite.plugin.CalciteV1TaskInvalidation.Session;
 final class CalciteV1TaskRehearsal {
     private static final int BAD_ARGUMENT = -1, BAD_HANDLE = -2, STALE_HANDLE = -3;
     private static final int PLAYER = 1, PLAYER_KIND = 1, TASK_KIND = 7, CALL_KIND_TASK = 2;
+    private static final int LOG_WARN = 3;
     private static final int LAST_REGION_SERIAL = 0xff_fffe, MAX_FIXTURE_TASKS = 64;
     private final Thread owner = Thread.currentThread();
     private final String plugin;
@@ -42,6 +43,7 @@ final class CalciteV1TaskRehearsal {
     private int tokenSerial;
     private long order;
     private boolean busy;
+    private boolean revoked;
 
     record Binding(long handle, int region) {
         Binding {
@@ -50,6 +52,16 @@ final class CalciteV1TaskRehearsal {
         }
     }
     record Delivery(int kind, long target, int inputLength, int region, long sessionHandle) {}
+    record BarrierWarning(String plugin, long id) {
+        long handle() {
+            return CalciteV1.Handle.make(TASK_KIND, id, (int)(id >>> 32) + 1).raw();
+        }
+
+        CalciteV1Core.Log log() {
+            return new CalciteV1Core.Log(LOG_WARN,
+                    "Task " + Long.toUnsignedString(handle()) + " rejected at the barrier: plugin task limit reached");
+        }
+    }
     private record Draft(long id, long due, int period, int callback, byte[] captures, long session) {}
     private static final class Batch {
         final List<Draft> pending = new ArrayList<>();
@@ -73,18 +85,20 @@ final class CalciteV1TaskRehearsal {
 
     void publish(Binding current) {
         requireIdle();
+        requireEnabled();
         var next = CalciteV1TaskInvalidation.publish(lifetime, Map.of(player, current.handle()), Set.of(), Set.of());
         lifetime = next.next();
-        if (next.ended().contains(player)) discardPlayerTasks();
+        if (next.ended().contains(player)) discardTasks();
         binding = current;
     }
 
     void finishQuit(long handle) {
         requireIdle();
+        if (revoked) return;
         var next = CalciteV1TaskInvalidation.finishQuit(lifetime, new Session(player, handle));
         lifetime = next.next();
         if (next.ended().contains(player)) {
-            discardPlayerTasks();
+            discardTasks();
             binding = null;
         }
     }
@@ -95,6 +109,7 @@ final class CalciteV1TaskRehearsal {
 
     int lend(long tick, byte[] input, FixtureCode code) {
         requireIdle();
+        requireEnabled();
         Objects.requireNonNull(code);
         if (binding == null) throw new IllegalStateException("no synthetic owner");
         var at = binding;
@@ -117,8 +132,26 @@ final class CalciteV1TaskRehearsal {
         }
     }
 
+    /**
+     * Retires this single plugin between loans. Unlike a player quit, a new owner snapshot
+     * cannot reopen the lane. Ready IDs and accepted provisional rows both lose authority.
+     */
+    void revokePlugin() {
+        requireIdle();
+        if (revoked) return;
+        revoked = true;
+        discardTasks();
+        lifetime = new Owners(Map.of(), Map.of());
+        binding = null;
+    }
+
     /** Commits inert regional proposals in unsigned region and submission order. */
     List<Long> barrier() {
+        return settleBarrier().stream().map(BarrierWarning::id).toList();
+    }
+
+    /** Returns the owner warnings for provisional tasks lost to the shared quota this barrier. */
+    List<BarrierWarning> settleBarrier() {
         requireIdle();
         var next = new HashMap<>(schedule.tasks());
         for (var ids : canceled.values()) {
@@ -128,11 +161,11 @@ final class CalciteV1TaskRehearsal {
             }
         }
         canceled.clear();
-        var dropped = new ArrayList<Long>();
+        var warnings = new ArrayList<BarrierWarning>();
         for (var rows : queued.values()) {
             for (var task : rows) {
                 if (next.size() >= limit) {
-                    dropped.add(task.id());
+                    warnings.add(new BarrierWarning(plugin, task.id()));
                     continue;
                 }
                 next.put(task.id(), new Task(task.id(), ++order, task.due(), task.period(), task.callback(), Optional.of(player)));
@@ -141,7 +174,7 @@ final class CalciteV1TaskRehearsal {
         }
         queued.clear();
         schedule = new Snapshot(next);
-        return List.copyOf(dropped);
+        return List.copyOf(warnings);
     }
 
     List<Long> ready(long tick, boolean configuring) {
@@ -250,12 +283,16 @@ final class CalciteV1TaskRehearsal {
         return new CalciteV1.Invocation(ctx, 0, 1);
     }
 
-    private void discardPlayerTasks() {
-        // All rows of this deliberately single-player rehearsal follow that player.
+    private void discardTasks() {
+        // Every row belongs to both the single plugin and the single player.
         queued.clear();
         canceled.clear();
         captures.clear();
         schedule = new Snapshot(Map.of());
+    }
+
+    private void requireEnabled() {
+        if (revoked) throw new IllegalStateException("fixture plugin has been revoked");
     }
 
     private void requireIdle() {

@@ -1,0 +1,9 @@
+issued	8589934590,12884901886,4294967305,8589934601,12884901897,6442450944
+before	-
+fixture	6442450944	504403169002913792	3	Task 504403169002913792 rejected at the barrier: plugin task limit reached
+fixture	8589934590	504403171150397438	3	Task 504403171150397438 rejected at the barrier: plugin task limit reached
+fixture	12884901886	504403175445364734	3	Task 504403175445364734 rejected at the barrier: plugin task limit reached
+ready	8589934601,12884901897
+repeat	0
+take-rejected	false	false	false
+take-aborted	false

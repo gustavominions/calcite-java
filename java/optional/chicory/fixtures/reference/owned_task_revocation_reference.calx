@@ -1,0 +1,43 @@
+/// Original scheduler revocation at the ready/region/barrier boundaries, no host or plugin.
+module owned_task_revocation_reference
+
+import java.uuid.{Uuid}
+import plugin.services.{Follows, Scheduler, TaskBatch}
+
+const PLAYER: u64 = 0x0100000100000042
+
+fn schedule(s: mut Scheduler, id: Uuid, tick: i64, region: u32, callback: u32) -> u64 {
+    var batch = TaskBatch {}
+    let (status, issued) = s.stage(mut batch, "fixture", Follows.Player(id), tick, 0, 2, callback, [0u8, 9u8], some(region))
+    if status != 0 { panic("fixture reserve failed") }
+    s.accept(batch, "fixture", some(region), some(PLAYER))
+    return issued
+}
+
+fn rendered(s: Scheduler, tick: i64) -> String {
+    var ids = List<String>()
+    for (id, _) in s.ready(tick) { ids.push("{id}") }
+    return if ids.is_empty() { "-" } else { ids.join(",") }
+}
+
+pub fn main() {
+    let owner = Uuid.new(0, 1)
+    var s = Scheduler.new(4)
+    let committed = schedule(mut s, owner, 10, 9, 7)
+    let before = rendered(s, 11)
+    let first = s.barrier().len()
+    let ready = rendered(s, 11)
+    let pending = schedule(mut s, owner, 11, 22, 8)
+    let prior = rendered(s, 12)
+
+    // ServiceHost.remove_plugin calls this after releasing the active owner invocation.
+    s.drop_plugin("fixture")
+    let stopped = rendered(s, 12)
+    let take = s.take_due(12, committed) != none
+    let reject = s.barrier().len()
+    let after = rendered(s, 12)
+    let late = s.take_due(12, pending) != none
+    s.drop_plugin("fixture")
+    let final = rendered(s, 20)
+    println("{committed}\t{pending}\t{before}\t{first}\t{ready}\t{prior}\t{stopped}\t{take}\t{reject}\t{after}\t{late}\t{final}")
+}

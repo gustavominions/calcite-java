@@ -1,0 +1,47 @@
+// Original scheduler barrier and the exact warning projection from ServiceHost.settle_tasks.
+module owned_task_barrier_reference
+
+import java.uuid.{Uuid}
+import plugin.abi_v1.{AbiHandle, HANDLE_TASK, LOG_LEVEL_WARN}
+import plugin.services.{Follows, Scheduler, TaskBatch}
+
+const PLAYER: u64 = 0x0100000100000042
+const HIGH: u32 = 0xfffffffe
+const MIDDLE: u32 = 0x80000000
+const LOW: u32 = 9
+
+fn propose(s: mut Scheduler, player: Uuid, region: u32, callback: u32, accept: bool) -> u64 {
+    var batch = TaskBatch {}
+    let (status, id) = s.stage(mut batch, "fixture", Follows.Player(player), 10, 0, 0, callback, [], some(region))
+    if status != 0 { panic("fixture reserve failed") }
+    if accept { s.accept(batch, "fixture", some(region), some(PLAYER)) }
+    return id
+}
+
+fn ready(s: Scheduler) -> String {
+    var ids = List<String>()
+    for (id, _) in s.ready(11) { ids.push("{id}") }
+    return if ids.is_empty() { "-" } else { ids.join(",") }
+}
+
+pub fn main() {
+    let player = Uuid.new(0, 1)
+    var s = Scheduler.new(2)
+    let hi_first = propose(mut s, player, HIGH, 0, true)
+    let hi_second = propose(mut s, player, HIGH, 1, true)
+    let failed = propose(mut s, player, LOW, 2, false)
+    let low_first = propose(mut s, player, LOW, 3, true)
+    let low_second = propose(mut s, player, LOW, 4, true)
+    let mid = propose(mut s, player, MIDDLE, 5, true)
+
+    println("issued\t{hi_first},{hi_second},{failed},{low_first},{low_second},{mid}")
+    println("before\t{ready(s)}")
+    for (plugin, id) in s.barrier() {
+        let handle = AbiHandle.make(HANDLE_TASK, u32.wrap(id), u32.wrap(id >> 32) + 1)
+        println("{plugin}\t{id}\t{handle.raw}\t{LOG_LEVEL_WARN}\tTask {handle.raw} rejected at the barrier: plugin task limit reached")
+    }
+    println("ready\t{ready(s)}")
+    println("repeat\t{s.barrier().len()}")
+    println("take-rejected\t{s.take_due(11, hi_first) != none}\t{s.take_due(11, hi_second) != none}\t{s.take_due(11, mid) != none}")
+    println("take-aborted\t{s.take_due(11, failed) != none}")
+}
