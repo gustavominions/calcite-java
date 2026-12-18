@@ -66,17 +66,20 @@ public final class RegistryTags {
     public static RegistryTags fromStacks(String group, List<PackResourceStacks.Stack<Declaration>> stacks,
                                           IntFunction<String> packName) {
         var fragments = new ArrayList<Fragment>();
-        String prefix = group + "/";
         for (var stack : stacks) {
-            String path = stack.id().path();
-            if (!path.startsWith(prefix) || !path.endsWith(".json") || path.length() < prefix.length() + 5)
-                throw new IllegalArgumentException("stack is outside its registry tag group");
-            var name = new Id(stack.id().namespace(), path.substring(prefix.length(), path.length() - 5));
+            var name = stackName(group, stack.id());
             for (var layer : stack.resources()) {
                 fragments.add(new Fragment(name, layer.reference(), packName.apply(layer.pack())));
             }
         }
         return merge(fragments);
+    }
+
+    static Id stackName(String group, Id id) {
+        String prefix = group + "/", path = id.path();
+        if (!path.startsWith(prefix) || !path.endsWith(".json") || path.length() < prefix.length() + 5)
+            throw new IllegalArgumentException("stack is outside its registry tag group");
+        return new Id(id.namespace(), path.substring(prefix.length(), path.length() - 5));
     }
 
     /** Flattens declarations without checking that the registry holds their entries. */

@@ -5,35 +5,36 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.Optional;
 
-/** Strict lexical JSON with separate frame and persisted-document profiles. */
+/** Strict lexical JSON for frame, persisted-document, and ordinary tree readers. */
 public final class JsonReader {
     /** A validated JSON number preserved for document diagnostics and version checks. */
     public record NumberToken(String text) {}
 
     private final String text;
-    private final boolean document;
+    private enum Profile { FRAME, DOCUMENT, TREE }
+    private final Profile profile;
     private int cursor;
 
-    private JsonReader(String text, boolean document) {
+    private JsonReader(String text, Profile profile) {
         this.text = text;
-        this.document = document;
+        this.profile = profile;
     }
 
     /** Framed rig JSON rejects duplicate keys, mixed documents and overflow of signed longs. */
-    public static Object parseFrame(String text) { return new JsonReader(text, false).parse(); }
+    public static Object parseFrame(String text) { return new JsonReader(text, Profile.FRAME).parse(); }
 
     /**
      * Player progress document JSON, with Gson's last-key-wins policy and exact number text.
      * An empty file is null; a leading BOM and Gson's top-level null early return are supported.
      */
-    public static Object parseDocument(String text) { return new JsonReader(text, true).parse(); }
+    public static Object parseDocument(String text) { return new JsonReader(text, Profile.DOCUMENT).parse(); }
 
     /** The first strict in-memory document value; empty input and a JSON null are distinct. */
     public record FirstValue(Object value) {}
 
     /** Pack metadata reads its first value and leaves any trailing text untouched. */
     public static Optional<FirstValue> parseFirstDocument(String text) {
-        var reader = new JsonReader(text, true);
+        var reader = new JsonReader(text, Profile.DOCUMENT);
         if (!text.isEmpty() && text.charAt(0) == '\ufeff') reader.cursor++;
         reader.white();
         if (reader.cursor == text.length()) return Optional.empty();
@@ -45,7 +46,11 @@ public final class JsonReader {
         return Optional.of(new FirstValue(value));
     }
 
+    /** One complete Calcite JSON tree: duplicate keys are last-wins and a BOM is not whitespace. */
+    public static Object parseTree(String text) { return new JsonReader(text, Profile.TREE).parse(); }
+
     private Object parse() {
+        boolean document = profile == Profile.DOCUMENT;
         if (document && !text.isEmpty() && text.charAt(0) == '\ufeff') cursor++;
         white();
         if (document && cursor == text.length()) return null;
@@ -57,12 +62,12 @@ public final class JsonReader {
     }
 
     private Object value(int depth) {
-        if (depth > (document ? 255 : 128)) throw error("too deeply nested");
+        if (profile == Profile.FRAME && depth > 128) throw error("too deeply nested");
         white();
         if (cursor == text.length()) throw error("missing value");
         return switch (text.charAt(cursor)) {
             case '{' -> {
-                if (document && depth == 255) throw error("too deeply nested");
+                if ((profile == Profile.DOCUMENT && depth == 255) || (profile == Profile.TREE && depth == 64)) throw error("too deeply nested");
                 cursor++;
                 var out = new LinkedHashMap<String,Object>();
                 white();
@@ -72,7 +77,7 @@ public final class JsonReader {
                         String key = string();
                         white();
                         expect(':');
-                        if (!document && out.containsKey(key)) throw error("duplicate object key");
+                        if (profile == Profile.FRAME && out.containsKey(key)) throw error("duplicate object key");
                         out.put(key, value(depth + 1));
                         white();
                     } while (take(','));
@@ -81,7 +86,7 @@ public final class JsonReader {
                 yield out;
             }
             case '[' -> {
-                if (document && depth == 255) throw error("too deeply nested");
+                if ((profile == Profile.DOCUMENT && depth == 255) || (profile == Profile.TREE && depth == 64)) throw error("too deeply nested");
                 cursor++;
                 var out = new ArrayList<>();
                 white();
@@ -121,8 +126,8 @@ public final class JsonReader {
             digits();
         }
         String token = text.substring(start, cursor);
-        if (document) {
-            if (token.length() >= 1024) throw error("number too long");
+        if (profile != Profile.FRAME) {
+            if (profile == Profile.DOCUMENT && token.length() >= 1024) throw error("number too long");
             return new NumberToken(token);
         }
         try {
@@ -150,7 +155,8 @@ public final class JsonReader {
         while (cursor < text.length()) {
             char c = text.charAt(cursor++);
             if (c == '"') {
-                if (document) verifySurrogates(s);
+                if (profile == Profile.DOCUMENT) verifySurrogates(s);
+                if (profile == Profile.TREE) replaceUnpairedSurrogates(s);
                 return s.toString();
             }
             if (c < 0x20) throw error("unescaped control character");
@@ -183,6 +189,15 @@ public final class JsonReader {
             }
         }
         throw error("unterminated string");
+    }
+
+    private static void replaceUnpairedSurrogates(StringBuilder text) {
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (!Character.isSurrogate(c)) continue;
+            if (Character.isHighSurrogate(c) && i + 1 < text.length() && Character.isLowSurrogate(text.charAt(i + 1))) i++;
+            else text.setCharAt(i, '\ufffd');
+        }
     }
 
     private void verifySurrogates(CharSequence value) {

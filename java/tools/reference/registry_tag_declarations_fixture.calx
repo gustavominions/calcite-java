@@ -1,0 +1,115 @@
+
+// Append to src/registry/tags.calx in a disposable checkout.
+import pack.resources.{fixture_fluid_pack}
+
+fn fixture_hex(bytes: List<u8>) -> String {
+    let digits = "0123456789abcdef"
+    var out = String()
+    for b in bytes {
+        out.push(rune(digits.byte_at(usize(b / 16))))
+        out.push(rune(digits.byte_at(usize(b % 16))))
+    }
+    return out
+}
+
+fn fixture_join(parts: List<String>, sep: String) -> String {
+    return if parts.is_empty() { "-" } else { parts.join(sep) }
+}
+
+fn fixture_run(label: String, bytes: List<u8>) {
+    let input = fixture_hex(bytes)
+    let text = decode_lossy(bytes, 0, bytes.len())
+    let value = parse(text) else {
+        println("D\t{label}\t{input}\tINVALID_JSON\t-\t-")
+        return
+    }
+    let decoded = read_file(value, String("fixture")) else {
+        println("D\t{label}\t{input}\tINVALID_DECLARATION\t-\t-")
+        return
+    }
+    var refs = List<String>()
+    for ref in decoded.entries {
+        let mark = if ref.tag { "#" } else { "" }
+        let optional = if ref.required { "" } else { "?" }
+        refs.push("{mark}{ref.id.to_string()}{optional}")
+    }
+    println("D\t{label}\t{input}\tDECODED\t{decoded.replace}\t{fixture_join(refs, ",")}")
+}
+
+fn fixture_text(label: String, text: String) {
+    fixture_run(label, text.to_bytes())
+}
+
+fn fixture_stack() {
+    let lo = fixture_fluid_pack("base", [
+        [("minecraft:tags/block/forest.json", #"{"values":["oak"]}"#),
+         ("minecraft:tags/block/wrong-shape.json", #"{"values":true}"#),
+         ("minecraft:tags/block/no-tag.json", #"{"values":"#),
+         ("minecraft:tags/block/keep.json", #"{"values":["oak"]}"#),
+         ("minecraft:tags/block/untouched.json", #"{"values":["birch"]}"#)]], none)
+    let hi = fixture_fluid_pack("upper", [
+        [("minecraft:tags/block/forest.json", #"{"replace":true,"values":["birch",{"id":"spruce","required":false}]}"#),
+         ("minecraft:tags/block/keep.json", #"{"values":[],"replace":"yes"}"#),
+         ("minecraft:tags/block/untouched.json", #"{"values":["birch",]}"#)]], none)
+    var logs = List<Entry>()
+    let resources = Resources.new([], [lo, hi], mut logs)
+    var reg = Registry.new(Identifier.parse("minecraft:block")!, false)
+    reg.add(Identifier.parse("oak")!, none)
+    reg.add(Identifier.parse("birch")!, none)
+    let unbound = load_tags(resources, mut reg, mut logs)!
+    if not unbound.is_empty() { panic("unexpected built-in unbound result") }
+    var tags = List<String>()
+    for tag in reg.tags {
+        var nums = List<String>()
+        for n in tag.values { nums.push("{n}") }
+        tags.push("{tag.name.to_string()}={fixture_join(nums, ",")}")
+    }
+    var warnings = List<String>()
+    for e in logs { warnings.push(e.message.copy()) }
+    println("S\tstack\t{fixture_join(tags, ";")}\t{fixture_join(warnings, "|")}")
+}
+
+pub fn main() {
+    fixture_text("empty", "")
+    fixture_text("whitespace", " \t\n ")
+    fixture_text("null", "null")
+    fixture_text("null-tail", "null trailing")
+    fixture_text("array-root", "[]")
+    fixture_text("object-empty", #"{}"#)
+    fixture_text("syntax-truncated", #"{"values":"#)
+    fixture_text("syntax-trailing", #"{"values":[]} other"#)
+    fixture_text("syntax-trailing-comma", #"{"values":["water",]}"#)
+    fixture_text("syntax-unquoted", #"{values:[]}"#)
+    fixture_text("empty-tag", #"{"values":[]}"#)
+    fixture_text("required-and-optional", ##"{"values":["water",{"id":"fixture:lava","required":false},{"id":"#fruit"},{"id":"#:ocean","required":false},{"id":"other:tree","required":true}]}"##)
+    fixture_text("retain-duplicates", #"{"values":["water","water","minecraft:water"]}"#)
+    fixture_text("replacement", #"{"replace":true,"values":[]}"#)
+    fixture_text("default-null-replace", #"{"replace":null,"values":[{"id":"lava","required":null}]}"#)
+    fixture_text("wrong-replace", #"{"replace":"true","values":[]}"#)
+    fixture_text("wrong-required", #"{"values":[{"id":"lava","required":1}]}"#)
+    fixture_text("wrong-id", #"{"values":[{"id":null}]}"#)
+    fixture_text("wrong-entry", #"{"values":["water",null]}"#)
+    fixture_text("wrong-values", #"{"values":null}"#)
+    fixture_text("no-partial", #"{"values":["water","Uppercase"]}"#)
+    fixture_text("default-namespace", ##"{"values":[":lava","#:fruit","water","other:branch/leaf"]}"##)
+    fixture_text("invalid-name", #"{"values":["Fixture:water"]}"#)
+    fixture_text("last-key-wins", #"{"values":[null],"replace":true,"values":[{"required":"wrong","id":"water","required":false}],"replace":false}"#)
+    fixture_text("escaped-identifier", #"{"values":["\u0077ater"]}"#)
+    fixture_text("lone-surrogate-id", #"{"values":["\uD800water"]}"#)
+    fixture_text("lone-surrogate-ignored", #"{"ignored":"\uD800","values":["water"]}"#)
+    fixture_text("surrogate-pair-ignored", #"{"ignored":"\uD83C\uDF3F","values":["water"]}"#)
+    let regular = #"{"values":["water"]}"#
+    fixture_text("bom-not-white", "\u{FEFF}{regular}")
+    var malformed = #"{"comment":""#.to_bytes()
+    malformed.push(255u8)
+    for b in #"","values":["water"]}"#.to_bytes() { malformed.push(b) }
+    fixture_run("replace-bad-utf8", malformed)
+    var nested = String(#"{"ignored":"#)
+    for _ in 0..63 { nested.push('[') }
+    nested.push_str("null")
+    for _ in 0..63 { nested.push(']') }
+    nested.push_str(#","values":[]}"#)
+    fixture_text("tree-depth-at-limit", nested)
+    fixture_text("tree-depth-over-limit", "[{nested}]")
+    fixture_stack()
+}

@@ -89,3 +89,33 @@ separate map key keeps that tie order without changing the sorted listings.
 The fixtures cover equal hashes across namespaces and resizing beyond a
 default table's threshold. The collision packet and error-order checks fail
 without the key distinction.
+
+## Supplied tag declarations
+
+`RegistryTagDeclarations.decode` accepts raw bytes already supplied by a
+caller, without opening any source. It reads complete JSON using the pinned
+Calcite tree policy (last key wins, no leading BOM, at most 64 containers,
+lossy UTF-8 and escaped-surrogate replacement). Plain strings are required
+references; object entries can make them optional. Optional `replace` and
+`required` values use the original null/default behavior.
+
+`collect` consumes stacks of those supplied buffers. Invalid JSON records a
+diagnostic without creating a tag; valid JSON with the wrong declaration
+shape records the same diagnostic but does create the tag if none existed.
+The wrong shape never clears or appends to an earlier valid declaration.
+
+`RegistryTagDeclarationsTest` compares 32 decoder cases and one two-pack
+stack case against pinned `parse`, `read_file`, and `load_tags`. For the
+stack fixture, append `fluid_projection_resources_fixture.calx` to
+`src/pack/resources.calx` in a disposable pinned checkout; the helper
+provides only in-memory buffers, with no archive and no fallback paths.
+Then append `registry_tag_declarations_fixture.calx` to `src/registry/tags.calx`.
+Both fixtures are in `java/tools/reference/`.
+
+```sh
+calx build src/registry/tags.calx -o /tmp/calcite-registry-tag-declaration-reference
+/tmp/calcite-registry-tag-declaration-reference > registry-tag-declarations-native.tsv
+```
+
+This adds no discovery, resource fetches, runtime registry activation,
+or sealed pack case coverage.
