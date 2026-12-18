@@ -1,0 +1,168 @@
+// Original Scheduler invalidation methods; loader identity predicates projected over inert facts.
+module task_invalidation_reference
+import java.uuid.{Uuid}
+import plugin.services.{Follows, Scheduler, TaskBatch}
+
+const OLD: u64 = 0x0100000100000042
+const NEW: u64 = 0x0100000200000042
+const OTHER: u64 = 0x0100000100000053
+
+struct Owners {
+    present: Map<Uuid, u64>
+    waiting: Map<Uuid, u64>
+}
+
+struct Transition {
+    next: Owners
+    ended: List<Uuid>
+    began: List<Uuid>
+}
+
+fn identities(pairs: List<(Uuid, u64)>) -> Map<Uuid, u64> {
+    var out = Map<Uuid, u64>()
+    for (id, raw) in pairs { out.insert(id, raw) }
+    return out
+}
+
+// This projects the session tests of Loader.publish_services, not the loader or data operations.
+fn publish(previous: Owners, playing: List<(Uuid, u64)>, configuring: List<u64>, quitting: List<(Uuid, u64)>) -> Transition {
+    var now = identities(playing)
+    for (id, handle) in quitting {
+        if not now.contains(id) and previous.present.get(id) == some(handle) { now.insert(id, handle) }
+    }
+    var ended: List<Uuid> = []
+    for (id, handle) in previous.present {
+        if now.get(id) != some(handle) { ended.push(id) }
+    }
+    var waiting = Map<Uuid, u64>()
+    for (id, handle) in previous.waiting {
+        if now.get(id) == some(handle) { continue }
+        if not now.contains(id) and (configuring.contains(handle) or quitting.contains((id, handle))) {
+            waiting.insert(id, handle)
+        } else {
+            ended.push(id)
+        }
+    }
+    var began: List<Uuid> = []
+    for (id, handle) in playing {
+        if previous.present.get(id) != some(handle) { began.push(id) }
+    }
+    return Transition { next: Owners { present: now, waiting: waiting }, ended: ended, began: began }
+}
+
+// The identity test in Loader.finish_quit, without world/store operations.
+fn quit(previous: Owners, id: Uuid, handle: u64) -> Transition {
+    var present = previous.present.copy()
+    var ended: List<Uuid> = []
+    if present.get(id) == some(handle) {
+        _ = present.remove(id)
+        ended.push(id)
+    }
+    return Transition { next: Owners { present: present, waiting: previous.waiting.copy() }, ended: ended, began: [] }
+}
+
+fn yes(value: bool) -> u32 { return if value { 1 } else { 0 } }
+
+fn check_step(label: String, step: Transition, player: Uuid, ended: bool, began: bool, present: u64?, waiting: u64?) {
+    let observed_end = step.ended.contains(player)
+    let observed_begin = step.began.contains(player)
+    let p = step.next.present.get(player)
+    let w = step.next.waiting.get(player)
+    if observed_end != ended or observed_begin != began or p != present or w != waiting {
+        panic("player lifecycle facts changed: {label}")
+    }
+    let raw = if let v = p { "{v}" } else { String("-") }
+    let wait = if let v = w { "{v}" } else { String("-") }
+    println("{label} ended={yes(observed_end)} began={yes(observed_begin)} present={raw} waiting={wait}")
+}
+
+fn invalidate(s: mut Scheduler, step: Transition) {
+    for id in step.ended { s.drop_owner(Follows.Player(id)) }
+}
+
+fn all_tasks(label: String, s: Scheduler, expected: List<u64>) {
+    var inspect = s.copy()
+    if not inspect.barrier().is_empty() { panic("fixture quota conflict") }
+    let snapshot = inspect.snapshot()!
+    var ids: List<u64> = []
+    var terms: List<String> = []
+    for (id, _) in snapshot.tasks {
+        ids.push(id)
+        terms.push("{id}")
+    }
+    if ids != expected { panic("scheduler ownership changed: {label}") }
+    println("{label} tasks={terms.join(",")}")
+}
+
+fn add(s: mut Scheduler, plugin: String, follows: Follows, region: u32?, session: u64?, want: u64) -> u64 {
+    var batch = TaskBatch {}
+    let (status, id) = s.stage(mut batch, plugin, follows, 0, 1, 0, 0, [], region)
+    if status != 0 or id != want { panic("unexpected scheduler reservation") }
+    s.accept(batch, plugin, region, session)
+    return id
+}
+
+fn ordinary() {
+    let a = Uuid.new(0, 1)
+    let b = Uuid.new(9, 1)
+    let both: List<(Uuid, u64)> = [(a, OLD), (b, OTHER)]
+    let original = Owners { present: identities(both.copy()), waiting: identities([]) }
+    var s = Scheduler.new(12)
+    _ = add(mut s, "one", Follows.Player(a), none, none, 1)
+    _ = add(mut s, "two", Follows.Player(a), none, none, 2)
+    _ = add(mut s, "one", Follows.Player(b), none, none, 3)
+    _ = add(mut s, "one", Follows.Global, none, none, 4)
+    _ = add(mut s, "two", Follows.Player(b), none, none, 5)
+    let provisional = add(mut s, "one", Follows.Player(a), some(9), some(OLD), 4294967305)
+    _ = add(mut s, "one", Follows.Player(b), some(9), some(OTHER), 8589934601)
+    _ = add(mut s, "two", Follows.Player(b), some(11), some(OTHER), 4294967307)
+    _ = add(mut s, "two", Follows.Player(a), some(11), some(OLD), 8589934603)
+
+    let transfer = publish(original, both, [], [])
+    check_step("same-handle-transfer", transfer, a, false, false, some(OLD), none)
+    invalidate(mut s, transfer)
+    all_tasks("transfer-keeps", s, [1,2,3,4,5,4294967305,4294967307,8589934601,8589934603])
+    {
+        var probe = TaskBatch {}
+        let stale = s.stage_cancel(mut probe, "one", provisional, some(6), some((NEW, a)))
+        let moved = s.stage_cancel(mut probe, "one", provisional, some(6), some((OLD, a)))
+        if stale != -9 or moved != 0 { panic("unexpected provisional session gate") }
+        println("provisional-new={stale} provisional-moved={moved}")
+        // The probe is not accepted; it cannot alter the fixture's tasks.
+    }
+
+    let closing = publish(transfer.next, [(b, OTHER)], [], [(a, OLD)])
+    check_step("closing-keeps-records", closing, a, false, false, some(OLD), none)
+    let reconnect = publish(closing.next, [(a, NEW), (b, OTHER)], [OLD], [(a, OLD)])
+    check_step("same-uuid-new-session", reconnect, a, true, true, some(NEW), none)
+    invalidate(mut s, reconnect)
+    all_tasks("reconnect-drops-old", s, [3,4,5,4294967307,8589934601])
+    _ = add(mut s, "two", Follows.Player(a), none, none, 6)
+    _ = add(mut s, "two", Follows.Player(a), some(11), some(NEW), 12884901899)
+
+    let late = quit(reconnect.next, a, OLD)
+    check_step("late-old-quit", late, a, false, false, some(NEW), none)
+    invalidate(mut s, late)
+    all_tasks("late-quit-keeps-new", s, [3,4,5,6,4294967307,8589934601,12884901899])
+    let finish = quit(late.next, a, NEW)
+    check_step("matching-quit", finish, a, true, false, none, none)
+    invalidate(mut s, finish)
+    all_tasks("quit-drops-new", s, [3,4,5,4294967307,8589934601])
+    s.drop_plugin("one")
+    all_tasks("stopped-plugin", s, [5,4294967307])
+}
+
+fn carried() {
+    let a = Uuid.new(0, 1)
+    let held = Owners { present: identities([]), waiting: identities([(a, OLD)]) }
+    check_step("held-configuring", publish(held, [], [OLD], []), a, false, false, none, some(OLD))
+    check_step("held-closing", publish(held, [], [], [(a, OLD)]), a, false, false, none, some(OLD))
+    check_step("held-stale-close", publish(held, [], [], [(a, NEW)]), a, true, false, none, none)
+    check_step("held-first-play", publish(held, [(a, OLD)], [], []), a, false, true, some(OLD), none)
+    check_step("held-new-session", publish(held, [(a, NEW)], [OLD], []), a, true, true, some(NEW), none)
+}
+
+pub fn main() {
+    ordinary()
+    carried()
+}

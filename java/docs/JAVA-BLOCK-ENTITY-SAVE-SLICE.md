@@ -1,33 +1,55 @@
 # Detached block-entity saved-data slice
 
-The library projects supported saved block-entity values through the matching
+The library projects supported saved block-entity values through matching
 load/save field codecs and optionally reports the original ordered load
-problems. It does not instantiate a game block entity, open an interface,
-execute command text or click/hover events, change a block, or accept a live
-packet. It is **not advertised as the complete `block_entity` oracle**.
+problems. It does not instantiate a live block entity, open an interface,
+evaluate a lock, roll loot, execute commands or text events, change a block,
+or accept a live packet. It is **not the complete `block_entity` oracle**.
 
-There are 154 sealed cases of 348 in the 21 implemented type groups: jigsaw,
-structure block, test block, conduit, end gateway, creaking heart, potent
-sulfur, comparator, daylight detector, bell, ender chest, end portal, sign,
-hanging sign, banner, skull, enchanting table, command block, beehive, moving
-piston and beacon saves.
-The Java results match the pinned Calcite executable and recorded Mojang
-hashes, as well as a freshly executed original Mojang harness in every one
-of those 154 cases. Six additional richer text cases, six static cases,
-and three typed cases matched both executed references outside that count. Other sealed cases
-remain outside this slice and must not be credited. A type's implementation
-does not imply complete support for arbitrary future inputs.
+There are 257 sealed cases of 348 across 38 supported type groups. The Java
+results match the pinned Calcite executable and recorded Mojang hashes, as
+well as a freshly executed original Mojang harness, in all 257. No other
+sealed cases are credited by this detached library. This does not claim
+arbitrary unsealed input coverage or production server compatibility.
 
-The key boundaries include raw getter numeric conversion versus typed codec
-conversion; canonical four-line sign text and filtering; reported partial
-color/text decoding; literal/translation/object names; profile names and
-supported skin metadata without lookups; false/default field handling; and
-round-tripping recognized inert events; bee occupant slots and partial entity
-data; validate-only piston block-state properties; and allowlisted beacon
-effect IDs. No stored action is run; these codecs do not model occupation,
-piston motion or beacon functionality. Named banner patterns require an
-authenticated registry name lookup supplied by the caller. Inline banner
-records, unsupported profile properties, locks and text codecs, nonempty global
-block component maps, and other unported shapes explicitly refuse. Mojang
-assets, compiled oracle references and fixture outputs are not distributed
-by this implementation.
+## Boundary
+
+- Static saves: jigsaw, structure block, test block, conduit, end gateway,
+  creaking heart, potent sulfur, comparator, daylight detector, bell, ender
+  chest and end portal.
+- Text-bearing saves: sign, hanging sign, banner, skull, enchanting table and
+  command block. Text is inert data. Named banner patterns use authenticated
+  local registry names when supplied. Inline banner records and unmodeled
+  profile properties remain unsupported.
+- Typed saves: beehive occupants, moving piston block state and beacon
+  effects. The port does not execute bee, piston or beacon behavior.
+- Containers and related saves: chest, trapped chest, barrel, hopper, shulker,
+  dispenser, dropper, crafter, furnace, blast furnace, smoker, campfire, brewing
+  stand, shelf, chiseled bookshelf, brushable block and decorated pot.
+  Save projection includes ordered bounded slots, later duplicate slots,
+  loot table precedence, item counts and supported stack/template patches,
+  bounded lock data (not lock evaluation), timers, furnace recipe counts and
+  sherd templates. Tag-based lock names need supplied authenticated registry
+  names; unmodeled item components and lock predicate schemas refuse explicitly.
+  Global block component maps are decoded and diagnosed after the block's own
+  fields but are not emitted in this probe's projected saved data.
+
+Raw tick/timer getters and typed item codecs deliberately use different numeric
+conversions. A stack strips effective default component changes; a nested
+template preserves them. Default component presence and rarity come from
+pinned MIT upstream source, not sampled fixture results. Regenerate with:
+
+```sh
+python3 tools/generate-saved-item-defaults.py \
+  /path/to/pinned-calcite/src/world/item_defaults.calx \
+  src/main/resources/calcite/world/saved-item-defaults-26.4.1.tsv
+```
+
+No proprietary archive, compiled oracle or fixture responses are distributed.
+The 15 earlier additional static/text/typed fixtures matched both executed
+references. Six further container fixtures matched pinned Calcite; five also
+matched Mojang. In the remaining unsealed fixture both retain the same first
+normalized furnace recipe count, but Mojang formats the duplicate key as
+`ResourceKey[minecraft:recipe / minecraft:dirt]`; Calcite's diagnostic uses
+`minecraft:dirt`. Java preserves Calcite's diagnostic and does not count that
+as a Mojang match.

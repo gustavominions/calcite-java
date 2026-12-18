@@ -277,6 +277,11 @@ Use a separate process or a metered runtime before accepting untrusted plugins.
   It rechecks the supplied phase facts between ready and take and
   returns only descriptions, not callbacks. See
   [original Configuration/Play task fixture](../optional/chicory/fixtures/reference/PLAYER-TASK-PLAY.md).
+- Detached scheduler lifetime facts distinguish a same-session transfer
+  from reconnecting with a new session handle. A late quit for the old
+  handle does not end the replacement owner. Ended owners and stopped
+  plugins filter only supplied task descriptions, including provisional
+  ones. See [original task invalidation fixture](../optional/chicory/fixtures/reference/TASK-INVALIDATION.md).
 - `calcite.plugin.PluginHostTest` builds and loads real fixture JARs with a full
   JDK. `LegacyBundleTest` exercises metadata validation and path rejection
   without extraction. `CalciteV1CoreTest` checks wire golden vectors and

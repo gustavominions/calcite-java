@@ -83,7 +83,61 @@ final class PlacedBlockFeature {
             case "minecraft:replace_single_block" -> new OreFeatures(m,facts)::replace;
             case "minecraft:spring_feature" -> spring(m);
             case "minecraft:freeze_top_layer" -> (w,r,p)->freezeTop(w,p);
+            case "minecraft:underwater_magma" -> OverworldDecoration.Magma.read(m)::place;
+            case "minecraft:monster_room" -> DungeonDecoration::place;
+            case "minecraft:geode" -> new GeodeDecoration(m,providers,facts)::place;
+            case "minecraft:lake" -> OverworldDecoration.Lake.read(m,providers,predicates)::place;
+            case "minecraft:multiface_growth" -> OverworldDecoration.Multiface.read(m,facts)::place;
             case "minecraft:end_island" -> PlacedBlockFeature::endIsland;
+            case "minecraft:random_neighbor_spread" -> NetherDecoration.Spread.read(m,providers,predicates,facts)::place;
+            case "minecraft:delta_feature" -> NetherDecoration.Delta.read(m)::place;
+            case "minecraft:netherrack_replace_blobs" -> NetherDecoration.Blobs.read(m)::place;
+            case "minecraft:stepped_column_cluster" -> NetherDecoration.Columns.read(m,providers,predicates,facts)::place;
+            case "minecraft:huge_fungus" -> NetherDecoration.Fungus.read(m,predicates)::place;
+            case "minecraft:single_block_pillar" -> {
+                var provider=providers.read(m.get("block"));
+                FeaturePredicates.Test replace=m.containsKey("can_replace")?predicates.read(m.get("can_replace")):(w,p)->true;
+                int step=switch(SurfaceAssets.text(m.get("direction"))) {
+                    case "up" -> 1;
+                    case "down" -> -1;
+                    default -> throw new IllegalArgumentException("Expected a vertical direction");
+                };
+                float chance=m.containsKey("chance_to_continue")?(float)SurfaceAssets.number(m.get("chance_to_continue")):1.0f;
+                if(chance<0||chance>1) throw new IllegalArgumentException("pillar chance outside codec range");
+                var cap=m.containsKey("cap_feature")?nested(m.get("cap_feature"),nesting):null;
+                yield (w,r,p)->{
+                    var at=p;
+                    while(replace.at(w,at)&&r.nextFloat()<chance&&!w.outside(at.y())) {
+                        w.placementStep();
+                        w.set(at,provider.get(w,r,at),2);
+                        at=at.move(0,step,0);
+                    }
+                    if(cap!=null) cap.place(w,r,at.move(0,-step,0));
+                    return true;
+                };
+            }
+            case "minecraft:projected_random_patchy_square" -> {
+                var provider=providers.read(m.get("block"));
+                var through=predicates.read(m.get("project_through"));
+                var size=CarverProviders.integer(m.get("size"),1,16).sample();
+                int max=SurfaceAssets.i(m.get("max_projection_height"));
+                if(max<0) throw new IllegalArgumentException("negative patch projection height");
+                yield (w,r,p)->{
+                    int range=size.draw(r),bound=range*range+1;
+                    for(int dx=-range;dx<=range;dx++) for(int dz=-range;dz<=range;dz++) {
+                        if(r.nextInt(bound)>=bound-Math.abs(dx)*Math.abs(dz)) continue;
+                        var at=p.move(dx,0,dz);
+                        int drops=max;
+                        while(through.at(w,at.move(0,-1,0))) {
+                            w.placementStep();
+                            at=at.move(0,-1,0);
+                            if(--drops<=0) break;
+                        }
+                        w.set(at,provider.get(w,r,at),2);
+                    }
+                    return true;
+                };
+            }
             case "minecraft:chorus_plant" -> EndDecoration::chorus;
             case "minecraft:end_gateway" -> {
                 var gateway=EndDecoration.Gateway.read(m);

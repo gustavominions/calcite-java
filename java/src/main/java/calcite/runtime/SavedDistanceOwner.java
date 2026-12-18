@@ -30,7 +30,7 @@ public final class SavedDistanceOwner {
     private final int viewRange,simulationRange;
     private Member first;
     private final Map<Integer,Member> members=new LinkedHashMap<>();
-    private boolean dirty=true;
+    private boolean dirty=true,reapAfterDeparture;
 
     public SavedDistanceOwner(SavedWorldStart.Prepared terrain,PlayerPlacement.Join joined,
                               int viewRange,int simulationRange,boolean spectatorsGenerateChunks)throws ProtocolException{
@@ -140,7 +140,15 @@ public final class SavedDistanceOwner {
             for(long key:graph.waitingChunks()){
                 if(fullAround(ChunkPos.unpack(key))&&graph.markEntityReady(key,true))changed=true;
             }
-            if(!changed){graph.promote();dirty=false;return;}
+            if(!changed){
+                dirty=false;
+                // A real level runs tick_unload with other players still present. This saved cohort
+                // has no dirty chunks or asynchronous unload/save side effects; retire only holders
+                // already marked for dropping, after outgoing/incoming membership has settled.
+                if(reapAfterDeparture){reapAfterDeparture=false;reclaimUnloaded();}
+                else graph.promote();
+                return;
+            }
         }
         throw new IllegalStateException("bounded distance level did not settle");
     }
@@ -238,7 +246,9 @@ public final class SavedDistanceOwner {
             check();
             if(!ended){
                 ended=true;
-                if(holds){holds=false;graph.removePlayer(section.pack(),visit.entity());dirty=true;}
+                if(holds){
+                    holds=false;graph.removePlayer(section.pack(),visit.entity());dirty=true;reapAfterDeparture=true;
+                }
                 members.remove(visit.entity(),this);
             }
         }

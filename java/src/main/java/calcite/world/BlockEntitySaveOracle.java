@@ -18,6 +18,11 @@ public final class BlockEntitySaveOracle {
     private static final Set<String> TYPES=Set.of("jigsaw","structure_block","test_block","conduit","end_gateway",
             "creaking_heart","potent_sulfur","comparator","daylight_detector","bell","ender_chest","end_portal",
             "sign","hanging_sign","banner","skull","enchanting_table","command_block","beehive","piston","beacon");
+    private static final Set<String> CONTAINERS=Set.of("barrel","chest","trapped_chest","dispenser","dropper",
+            "hopper","shulker_box","crafter");
+    private static final Set<String> FURNACES=Set.of("furnace","blast_furnace","smoker");
+    private static final Set<String> OTHER_CONTAINERS=Set.of("decorated_pot","brushable_block","brewing_stand",
+            "campfire","shelf","chiseled_bookshelf");
     private static final Set<String> DYES=Set.of("white","orange","magenta","light_blue","yellow","lime","pink","gray",
             "light_gray","cyan","purple","blue","brown","green","red","black");
     private static final Set<String> ROTATION=Set.of("NONE","CLOCKWISE_90","CLOCKWISE_180","COUNTERCLOCKWISE_90");
@@ -31,7 +36,9 @@ public final class BlockEntitySaveOracle {
     private BlockEntitySaveOracle() {}
 
     public static boolean supports(String id) {
-        return id.startsWith("minecraft:")&&TYPES.contains(id.substring(10));
+        if (!id.startsWith("minecraft:")) return false;
+        String type=id.substring(10);
+        return TYPES.contains(type)||CONTAINERS.contains(type)||FURNACES.contains(type)||OTHER_CONTAINERS.contains(type);
     }
 
     public static Map<String,Object> run(Map<String,Object> input) {
@@ -47,8 +54,6 @@ public final class BlockEntitySaveOracle {
                 !snbt.substring(parsed.end()).isBlank())
             throw new IllegalArgumentException("`snbt` doesn't parse");
         Tag components=compound.children().get("components");
-        if (components!=null && (!(components instanceof CompoundTag map) || !map.children().isEmpty()))
-            throw new UnsupportedOperationException("nonempty block entity component map codec");
         var data=new Reader(compound.children());
         var result=new HashMap<String,Tag>();
         switch(id.substring(10)) {
@@ -67,15 +72,176 @@ public final class BlockEntitySaveOracle {
             case "banner" -> banner(result,data,authenticatedNames);
             case "beehive" -> beehive(result,data);
             case "piston" -> piston(result,data);
-            case "beacon" -> beacon(result,data);
+            case "beacon" -> beacon(result,data,authenticatedNames);
             case "daylight_detector","bell","ender_chest","end_portal" -> { /* Empty saved additional data. */ }
-            default -> throw new AssertionError(id);
+            default -> containers(id.substring(10),result,data,authenticatedNames);
+        }
+        // The probe compares saveWithoutMetadata's additional NBT only. Global load components
+        // are independently decoded and reported, but not written to this projection.
+        if(components!=null) {
+            var read=BlockSavedItems.components(components);
+            if(read.error()!=null) data.failed("components",components,read.error());
         }
         String saved=print(new CompoundTag(result));
         if (Boolean.TRUE.equals(input.get("problems")))
             return Map.of("snbt",saved,"problems",data.problems.stream().map(p -> "|"+p).toList());
         return Map.of("snbt",saved);
     }
+    private static void containers(String type,Map<String,Tag> result,Reader data,
+                                   Function<String,Set<String>> authenticatedNames) {
+        if(CONTAINERS.contains(type) || FURNACES.contains(type) || type.equals("brewing_stand")) {
+            savedLock(result,data,authenticatedNames);
+            component(result,data,"CustomName");
+        }
+        if(CONTAINERS.contains(type) || type.equals("decorated_pot") || type.equals("brushable_block")) {
+            if(type.equals("decorated_pot")) sherds(result,data);
+            int ticks=type.equals("crafter") ? data.integer("crafting_ticks_remaining",0) : 0;
+            String table=data.identifier("LootTable",null);
+            long seed=data.longValue("LootTableSeed",0);
+            ListTag kept=new ListTag(0,List.of());
+            if(table!=null) {
+                result.put("LootTable",new StringTag(table));
+                if(seed!=0) result.put("LootTableSeed",new LongTag(seed));
+            } else if(CONTAINERS.contains(type)) {
+                int size=switch(type) {
+                    case "hopper" -> 5; case "dispenser","dropper","crafter" -> 9; default -> 27;
+                };
+                kept=containerItems(data,size);
+                if(!type.equals("shulker_box") || !kept.elements().isEmpty()) result.put("Items",kept);
+            } else {
+                Tag item=data.tags.get("item");
+                if(item!=null) {
+                    var saved=BlockSavedItems.stack(item);
+                    if(saved.error()!=null) data.failed("item",item,saved.error());
+                    if(saved.value()!=null) result.put("item",saved.value());
+                }
+            }
+            if(type.equals("hopper")) result.put("TransferCooldown",new IntTag(data.integer("TransferCooldown",-1)));
+            if(type.equals("brushable_block")) {
+                Tag direction=data.tags.get("hit_direction");
+                if(direction!=null && number(direction)==null) data.failed("hit_direction",direction,"Not a number");
+            }
+            if(type.equals("crafter")) {
+                result.put("crafting_ticks_remaining",new IntTag(ticks));
+                boolean[] enabled=new boolean[9];
+                for(Tag stack:kept.elements()) {
+                    var slot=(ByteTag)((CompoundTag)stack).children().get("Slot");
+                    enabled[Byte.toUnsignedInt(slot.value())]=true;
+                }
+                int[] disabled=data.intArray("disabled_slots");
+                result.put("disabled_slots",new IntArrayTag(disabled==null ? new int[0] : Arrays.stream(disabled)
+                        .filter(slot -> slot>=0 && slot<9 && !enabled[slot]).distinct().sorted().toArray()));
+                result.put("triggered",new IntTag(data.integer("triggered",0)));
+            }
+            return;
+        }
+        if(FURNACES.contains(type)) {
+            result.put("Items",containerItems(data,3));
+            for(String key:List.of("cooking_time_spent","cooking_total_time","lit_time_remaining","lit_total_time"))
+                result.put(key,new IntTag(data.integer(key,0)));
+            result.put("speed_multiplier",new FloatTag(data.floatValue("speed_multiplier",1)));
+            result.put("RecipesUsed",recipesUsed(data));
+            return;
+        }
+        switch(type) {
+            case "brewing_stand" -> {
+                result.put("Items",containerItems(data,5));
+                result.put("BrewTime",new IntTag(data.integer("BrewTime",0)));
+                result.put("total_brew_time",new IntTag(data.integer("total_brew_time",400)));
+                result.put("Fuel",new IntTag(data.integer("Fuel",0)));
+                result.put("total_fuel",new IntTag(data.integer("total_fuel",20)));
+                result.put("speed_multiplier",new FloatTag(data.floatValue("speed_multiplier",1)));
+            }
+            case "campfire" -> {
+                result.put("Items",containerItems(data,4));
+                for(String key:List.of("CookingTimes","CookingTotalTimes")) {
+                    int[] arr=data.intArray(key);
+                    result.put(key,new IntArrayTag(arr==null?new int[4]:Arrays.copyOf(arr,4)));
+                }
+            }
+            case "shelf" -> {
+                result.put("Items",containerItems(data,3));
+                result.put("align_items_to_bottom",flag(data.bool("align_items_to_bottom",false)));
+            }
+            case "chiseled_bookshelf" -> {
+                result.put("Items",containerItems(data,6));
+                result.put("last_interacted_slot",new IntTag(data.integer("last_interacted_slot",-1)));
+            }
+            default -> throw new IllegalArgumentException("Unsupported detached container type "+type);
+        }
+    }
+
+    private static void savedLock(Map<String,Tag> result,Reader data,Function<String,Set<String>> authenticatedNames) {
+        Tag value=data.tags.get("lock");
+        if(value==null) return;
+        var read=BlockSavedItems.lock(value,authenticatedNames);
+        if(read.error()!=null) data.failed("lock",value,read.error());
+        if(read.value()!=null) result.put("lock",read.value());
+    }
+
+    private static ListTag containerItems(Reader data,int size) {
+        Tag raw=data.tags.get("Items");
+        if(raw==null) return new ListTag(0,List.of());
+        if(!(raw instanceof ListTag list)) {
+            data.wrongType("Items","LIST",raw);
+            return new ListTag(0,List.of());
+        }
+        if(list.elements().size()>4096) throw new UnsupportedOperationException("detached item list size");
+        Tag[] slots=new Tag[size];
+        int index=0;
+        for(Tag entry:list.elements()) {
+            Tag value=BlockSavedText.unwrap(entry);
+            var stack=BlockSavedItems.slotted(value);
+            if(stack.error()!=null) data.problems.add("Failed to decode value '"+print(value)
+                    +"' from field 'Items' at index "+index+"': "+stack.error());
+            if(stack.value() instanceof CompoundTag tag && tag.children().get("Slot") instanceof ByteTag byteTag) {
+                int slot=Byte.toUnsignedInt(byteTag.value());
+                if(slot<size) slots[slot]=tag;
+            }
+            index++;
+        }
+        var kept=Arrays.stream(slots).filter(java.util.Objects::nonNull).toList();
+        return new ListTag(kept.isEmpty()?0:10,kept);
+    }
+
+    private static Tag recipesUsed(Reader data) {
+        var result=new HashMap<String,Tag>();
+        Tag raw=data.tags.get("RecipesUsed");
+        if(raw instanceof CompoundTag map) {
+            var errors=new ArrayList<String>();
+            var missed=new HashMap<String,Tag>();
+            for(var e:map.children().entrySet()) {
+                var name=parseId(e.getKey());
+                Number count=number(e.getValue());
+                String error=name.error==null ? null : BlockSavedItems.identifierError(e.getKey(),name);
+                if(count==null) error=error==null ? "Not a number" : "Not a number; "+error;
+                if(error==null && result.putIfAbsent(name.id,new IntTag(count.intValue()))!=null)
+                    error="Duplicate entry for key: '"+name.id+"'";
+                if(error!=null) {
+                    errors.add(error);
+                    missed.put(e.getKey(),e.getValue());
+                }
+            }
+            if(!errors.isEmpty()) data.failed("RecipesUsed",raw,BlockSavedItems.mapError(errors,missed));
+        } else if(raw!=null) data.failed("RecipesUsed",raw,BlockSavedItems.notMap(raw));
+        return new CompoundTag(result);
+    }
+
+    private static void sherds(Map<String,Tag> result,Reader data) {
+        Tag raw=data.tags.get("sherds");
+        if(raw==null) return;
+        if(!(raw instanceof CompoundTag map)) {
+            data.failed("sherds",raw,BlockSavedItems.notMap(raw));
+            return;
+        }
+        var out=new HashMap<String,Tag>();
+        var errors=new ArrayList<String>();
+        for(String side:List.of("back","left","right","front")) if(map.children().containsKey(side))
+            BlockSavedItems.put(out,errors,side,BlockSavedItems.template(map.children().get(side)));
+        if(!out.isEmpty()) result.put("sherds",new CompoundTag(out));
+        if(!errors.isEmpty()) data.failed("sherds",raw,BlockSavedItems.join(errors));
+    }
+
     private static void putVector(Map<String,Tag> result,Reader data,String field,int size) {
         int[] value=data.vector(field,size);
         if (value!=null) result.put(field,new IntArrayTag(value));
@@ -369,7 +535,7 @@ public final class BlockEntitySaveOracle {
         return new Saved(states.encode(states.decode(new CompoundTag(fixed))),null);
     }
 
-    private static void beacon(Map<String,Tag> result,Reader data) {
+    private static void beacon(Map<String,Tag> result,Reader data,Function<String,Set<String>> authenticatedNames) {
         result.put("Levels",new IntTag(0));
         var allowed=Set.of("minecraft:speed","minecraft:haste","minecraft:resistance","minecraft:jump_boost",
                 "minecraft:strength","minecraft:regeneration");
@@ -381,9 +547,9 @@ public final class BlockEntitySaveOracle {
             else if(effect.value instanceof StringTag name && allowed.contains(name.value())) result.put(key,name);
         }
         component(result,data,"CustomName");
-        if(data.tags.containsKey("lock")) throw new UnsupportedOperationException("saved beacon lock predicate codec");
+        savedLock(result,data,authenticatedNames);
     }
-    private static List<Tag> elements(Tag raw) {
+    static List<Tag> elements(Tag raw) {
         if(raw instanceof ListTag list) return list.elements();
         var result=new ArrayList<Tag>();
         if(raw instanceof IntArrayTag list) for(int e:list.value()) result.add(new IntTag(e));
@@ -392,13 +558,24 @@ public final class BlockEntitySaveOracle {
         else return null;
         return result;
     }
-    private static String either(String a,String b) { return "Failed to parse either. First: "+a+"; Second: "+b; }
-    private static String missing(CompoundTag map,String key) { return "No key "+key+" in MapLike["+print(map)+"]"; }
+    static String either(String a,String b) { return "Failed to parse either. First: "+a+"; Second: "+b; }
+    static String missing(CompoundTag map,String key) { return "No key "+key+" in MapLike["+print(map)+"]"; }
 
     private static final class Reader {
         private final Map<String,Tag> tags;
         private final List<String> problems=new ArrayList<>();
         private Reader(Map<String,Tag> tags) { this.tags=tags; }
+
+        private void wrongType(String key,String want,Tag actual) {
+            problems.add("Expected field '"+key+"' to contain value of type "+want+", but got "+NBT_NAMES.get(actual.type()));
+        }
+        private int[] intArray(String key) {
+            Tag value=tags.get(key);
+            if(value==null) return null;
+            if(value instanceof IntArrayTag a) return a.value();
+            wrongType(key,"INT[]",value);
+            return null;
+        }
 
         private Number numeric(String key) {
             Tag value=tags.get(key);
@@ -496,8 +673,8 @@ public final class BlockEntitySaveOracle {
             problems.add("Failed to decode value '"+print(value)+"' from field '"+key+"': "+reason);
         }
     }
-    private record Id(String id,String error) {}
-    private static Id parseId(String raw) {
+    record Id(String id,String error) {}
+    static Id parseId(String raw) {
         int at=raw.indexOf(':');
         String namespace=at<=0 ? "minecraft":raw.substring(0,at);
         String path=at<0 ? raw:raw.substring(at+1);
@@ -523,12 +700,13 @@ public final class BlockEntitySaveOracle {
         }
         return out.toString();
     }
-    private static Number number(Tag value) {
+    static Number number(Tag value) {
         return switch (value) {
+            case null -> null;
             case ByteTag n -> n.value(); case ShortTag n -> n.value(); case IntTag n -> n.value(); case LongTag n -> n.value();
             case FloatTag n -> n.value(); case DoubleTag n -> n.value(); default -> null;
         };
     }
-    private static ByteTag flag(boolean value) { return new ByteTag((byte)(value?1:0)); }
-    private static String print(Tag value) { return CommandSnbtPrefix.print(value); }
+    static ByteTag flag(boolean value) { return new ByteTag((byte)(value?1:0)); }
+    static String print(Tag value) { return CommandSnbtPrefix.print(value); }
 }

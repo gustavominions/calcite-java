@@ -31,16 +31,16 @@ public final class BlockEntitySaveOracleTest {
         assert BlockEntitySaveOracle.run(Map.of("id","minecraft:comparator","snbt","{}")).equals(Map.of("snbt","{OutputSignal:0}"));
 
         try {
-            load("jigsaw","{components:{\"minecraft:custom_data\":{x:1}}}");
+            load("jigsaw","{components:{food:{nutrition:1}}}");
             throw new AssertionError("guessed unported component map validation");
         } catch (UnsupportedOperationException expected) {
-            assert expected.getMessage().contains("component map");
+            assert expected.getMessage().contains("food component");
         }
         try {
-            load("chest","{}");
+            load("vault","{}");
             throw new AssertionError("guessed an unsupported type");
         } catch (UnsupportedOperationException expected) {
-            assert expected.getMessage().contains("minecraft:chest");
+            assert expected.getMessage().contains("minecraft:vault");
         }
     }
     private static Map<String,Object> load(String kind,String data) {

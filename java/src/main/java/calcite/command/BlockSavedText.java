@@ -351,7 +351,8 @@ public final class BlockSavedText {
             t=unwrap(t);
             if(primitives && numeric(t)) { result.add(t);continue; }
             var p=read(t,depth);
-            add(errors,p.error);
+            add(errors,primitives && p.tag==null && p.error!=null
+                    ? either("This value needs to be parsed as component",p.error) : p.error);
             if(p.tag!=null) result.add(p.tag);
         }
         return new Projection(list(result),join(errors));

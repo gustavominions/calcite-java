@@ -329,6 +329,44 @@ public final class SharedSavedWorldDistanceTest {
                     .withSection(upper.withPalette(RuntimePalette.Kind.BLOCK_STATES,states,ceiling)).writeTo(file,AnvilCompression.DEFLATE,412);
         }
     }
+    static void crossQuitFixtures(PinnedVanillaRegistrySnapshot registry)throws Exception{
+        var root=Files.createTempDirectory("calcite-saved-cross-chunk-quit-");
+        try{
+            SavedWorldStartTest.setUp(root);addTerrain(root);seedSecond(root);
+            var before=bytesByRelativePath(root);
+            run(root,registry,Reload.OFF,null,false,false,true);
+            checkSavedBytes(root,before);
+        }finally{
+            try(var files=Files.walk(root)){for(var p:files.sorted(Comparator.reverseOrder()).toList())Files.delete(p);}
+        }
+    }
+
+    private record NativeQuit(int sourceSim,int adjacentSim,int sourceLoad,int adjacentLoad,int holders,
+                              int dropping,int sourceTickets,int adjacentTickets) {
+        static Map<String,NativeQuit> read()throws IOException{
+            var trace=new LinkedHashMap<String,NativeQuit>();
+            try(var in=Objects.requireNonNull(SharedSavedWorldDistanceTest.class.getResourceAsStream("/saved-cross-chunk-quit-distance.txt"))){
+                for(var line:new String(in.readAllBytes(),java.nio.charset.StandardCharsets.US_ASCII).lines().toList()){
+                    var words=line.split(" ");
+                    equal(words.length,9);
+                    int[] n=new int[8];for(int i=0;i<n.length;i++)n[i]=Integer.parseInt(words[i+1]);
+                    require(trace.put(words[0],new NativeQuit(n[0],n[1],n[2],n[3],n[4],n[5],n[6],n[7]))==null,"duplicate native phase");
+                }
+            }
+            equal(trace.keySet(),Set.of("one","two","cross","quit","reaped","last"));
+            var old=trace.get("quit");var reaped=trace.get("reaped");
+            require(old.dropping()>0&&old.holders()-reaped.holders()==old.dropping()&&reaped.dropping()==0,
+                    "native did not reap precisely the retired holders");
+            equal(old.sourceSim(),reaped.sourceSim());equal(old.adjacentSim(),reaped.adjacentSim());
+            equal(old.sourceTickets(),1);equal(old.adjacentTickets(),0);
+            return Map.copyOf(trace);
+        }
+        void compare(Trace actual){
+            equal(actual.source().simulation(),sourceSim);equal(actual.next().simulation(),adjacentSim);
+            equal(actual.source().loading(),sourceLoad);equal(actual.next().loading(),adjacentLoad);
+            equal(actual.holders(),holders);
+        }
+    }
     private static void run(Path root,PinnedVanillaRegistrySnapshot registry,Reload reload)throws Exception{
         run(root,registry,reload,null);
     }
@@ -339,6 +377,11 @@ public final class SharedSavedWorldDistanceTest {
         run(root,registry,reload,watchdog,pose,false);
     }
     private static void run(Path root,PinnedVanillaRegistrySnapshot registry,Reload reload,Watchdog watchdog,boolean pose,boolean border)throws Exception{
+        run(root,registry,reload,watchdog,pose,border,false);
+    }
+    private static void run(Path root,PinnedVanillaRegistrySnapshot registry,Reload reload,Watchdog watchdog,boolean pose,
+                            boolean border,boolean crossQuit)throws Exception{
+        Map<String,NativeQuit> reference=crossQuit?NativeQuit.read():Map.of();
         byte[] source=feed(root).read(CENTER).orElseThrow().encode(), frontier=feed(root).read(PROBE).orElseThrow().encode();
         var worldOwner=new WorldOwner();var stopping=new AtomicBoolean();
         try(var saved=SavedWorldStart.open(root);var listener=new ServerSocket();var aSocket=new Socket();var bSocket=new Socket();
@@ -375,11 +418,13 @@ public final class SharedSavedWorldDistanceTest {
                 if(pose)beforeOnFoot(a,clientA,nativePose);
                 until(()->worldOwner.snapshot.get()!=null&&worldOwner.snapshot.get().players()==1);
                 var alone=worldOwner.snapshot.get();
+                if(crossQuit)reference.get("one").compare(alone);
                 equal(alone.source().simulation(),29);equal(alone.source().holder().orElseThrow().readiness(),EntityReadiness.READY);
                 var watchingB=network.submit(()->b.accept(listener,storage,root));
                 var clientB=b.start(bSocket,listener,source,null,expectedMode);
                 until(()->worldOwner.snapshot.get()!=null&&worldOwner.snapshot.get().players()==2);
                 var shared=worldOwner.snapshot.get();
+                if(crossQuit)reference.get("two").compare(shared);
                 equal(shared.source(),alone.source());equal(shared.next(),alone.next());equal(shared.frontier(),alone.frontier());
                 equal(shared.holders(),alone.holders());equal(worldOwner.duplicateDenied.get(),1);
                 if(pose){
@@ -388,6 +433,20 @@ public final class SharedSavedWorldDistanceTest {
                     equal(b.host.latest.get().profile().body().pose(),PlayerPose.STANDING);equal(worldOwner.snapshot.get(),shared);
                 }
 
+                if(crossQuit){
+                    until(()->a.host.latest.get()!=null&&a.host.latest.get().loaded()&&!a.host.latest.get().awaitingTeleport()&&
+                            b.host.latest.get()!=null&&b.host.latest.get().loaded()&&!b.host.latest.get().awaitingTeleport());
+                    var moved=new Vec3(.25,64,-.5);move(clientA,moved,54,8);
+                    until(()->a.host.latest.get().position().equals(moved));
+                    until(()->worldOwner.snapshot.get().next().simulation()==29);
+                    reference.get("cross").compare(worldOwner.snapshot.get());
+                    equal(b.host.latest.get().position(),B.origin());
+                    equal(PlayWorldPackets.readChunkCenter(clientA.read()),new PlayWorldPackets.ChunkCenter(0,-1));
+                    for(int z=-4;z<=2;z++){
+                        var r=new PacketReader(clientA.read());equal(r.varInt(),PacketRegistry.id(PLAY,CLIENTBOUND,"forget_level_chunk"));
+                        equal(ChunkPos.unpack(r.i64()),new ChunkPos(-4,z));r.finish();
+                    }
+                }
                 if(border)moveAtBorder(a,b,clientA,shared,worldOwner);
                 if(reload!=Reload.OFF)reconfigure(a,b,clientA,clientB,aSocket,worldOwner,source,shared);
                 if(watchdog!=null){
@@ -404,6 +463,7 @@ public final class SharedSavedWorldDistanceTest {
                     equal(watchingA.get(8,TimeUnit.SECONDS).auth().profile(),A.verified());
                 }
                 until(()->worldOwner.snapshot.get().players()==1);
+                if(crossQuit)reference.get("reaped").compare(worldOwner.snapshot.get());
                 equal(worldOwner.snapshot.get(),alone); // includes original holder serial, simulation and total holders
                 require(b.play.connected()&&b.host.closed.get()==null,"A released B's connection");
 
@@ -433,6 +493,7 @@ public final class SharedSavedWorldDistanceTest {
                 bSocket.shutdownOutput();
                 equal(watchingB.get(8,TimeUnit.SECONDS).auth().profile(),B.verified());
                 until(()->worldOwner.snapshot.get().players()==0&&worldOwner.snapshot.get().holders()==0);
+                if(crossQuit)reference.get("last").compare(worldOwner.snapshot.get());
                 equal(worldOwner.snapshot.get().source().loading(),45);equal(worldOwner.snapshot.get().source().simulation(),33);
                 equal(a.host.closed.get().reason(),watchdog!=null?BoundedPlayTranscript.CloseReason.KEEP_ALIVE_FAILED:
                         reload==Reload.WRONG_REALM?BoundedPlayTranscript.CloseReason.REJECTED_PACKET:BoundedPlayTranscript.CloseReason.PEER_EOF);

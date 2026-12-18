@@ -18,7 +18,7 @@ public final class BlockEntityTypedSaveTest {
         assert text(beacon).contains("Levels:0")&&!text(beacon).contains("primary_effect") && text(beacon).contains("minecraft:regeneration");
 
         try {
-            load("beacon","{lock:{items:\"minecraft:stick\"}}");
+            load("beacon","{lock:{predicates:{food:{nutrition:1}}}}");
             throw new AssertionError("guessed unsupported lock codec");
         } catch(UnsupportedOperationException expected) {
             assert expected.getMessage().contains("lock predicate");

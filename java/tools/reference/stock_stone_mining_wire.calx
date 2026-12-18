@@ -1,0 +1,115 @@
+module rig.stock_stone_mining_wire
+
+import json.tree.{Json, get, parse, as_i32, as_string}
+import nbt.tag.{Tag}
+import pack.vanilla.{vanilla_jar}
+import protocol.play.{ClientboundBlockChangedAck, ClientboundBlockDestruction, ClientboundBlockUpdate, ServerboundPlayerAction, ServerboundSetCarriedItem}
+import protocol.state.{State}
+import protocol.wire.{Packet, Wire, Writer, write_packet}
+import registry.components.{ItemCodecs}
+import resources.identifier.{Identifier}
+import rig.registries.{load_vanilla}
+import std.bytes.{hex}
+import world.digging.{damage_per_block, destroy_speed, has_correct_tool, item_damage_applied, java_int, mining_speed}
+import world.inventory.{Inventory}
+import world.menu.{menu_of}
+import world.pos.{BlockPos}
+import world.states.{StateCodec}
+
+fn packet<T: Wire + Packet>(label: String, value: T) {
+    var out = Writer.new()
+    write_packet(value, State.Play, mut out)
+    if let problem = out.problem() { panic(problem) }
+    println("{label}\t{hex(out.into_bytes())}")
+}
+
+fn tag(label: String, value: Tag) {
+    var bytes = List<u8>()
+    value.write_any(mut bytes)!
+    println("{label}\t{hex(bytes)}")
+}
+
+fn stack(id: String, damage: i32, items: ItemCodecs) -> Tag {
+    var raw = JavaHashMap<String, Tag>()
+    raw.insert(String("id"), Tag.Str(id.copy()))
+    raw.insert(String("count"), Tag.Int(1))
+    if damage >= 0 {
+        var patch = JavaHashMap<String, Tag>()
+        patch.insert(String("minecraft:damage"), Tag.Int(damage))
+        raw.insert(String("components"), Tag.Compound(patch))
+    }
+    return items.stack(Tag.Compound(raw), true)!
+}
+
+fn tool(label: String, item: Tag, slot: i32) {
+    var inventory = Inventory.empty()
+    inventory.set_menu_slot(menu_of(usize.wrap(slot)), some(item.copy()))
+    var data = JavaHashMap<String, Tag>()
+    inventory.write(mut data, slot)
+    let Tag.List(list) = data["Inventory"] else panic("slotted stock")
+    assert(list.len() == 1, "one selected tool row")
+    tag(label, list[0])
+}
+
+fn ordinary_drop() -> String {
+    let zip = vanilla_jar(String("oracle/jars/server-26.4.1.jar"))!
+    let data = zip.read_named(String("data/minecraft/loot_table/blocks/stone.json"))!
+    let Json.Object(root) = parse(String.from_utf8(data)!)! else panic("native loot data")
+    let Json.Array(pools) = get(root, "pools")! else panic("pools")
+    let Json.Object(pool) = pools[0] else panic("pool")
+    assert(pools.len() == 1 and as_i32(get(pool, "rolls")!)! == 1, "single ordinary loot roll")
+    let Json.Array(entries) = get(pool, "entries")! else panic("entries")
+    let Json.Object(alternatives) = entries[0] else panic("alternatives")
+    let Json.Array(branches) = get(alternatives, "children")! else panic("branches")
+    let Json.Object(silk) = branches[0] else panic("silk branch")
+    let Json.Object(fallback) = branches[1] else panic("plain branch")
+    let Json.Object(survives) = get(fallback, "condition")! else panic("no explosion case")
+    assert(branches.len() == 2 and as_string(get(silk, "condition")!)! == "minecraft:tool/can_silk_touch"
+        and as_string(get(survives, "type")!)! == "minecraft:survives_explosion", "ordinary scenario excludes Silk Touch and explosions")
+    return as_string(get(fallback, "name")!)!
+}
+
+pub fn main() {
+    let loaded = load_vanilla()!
+    let registries = loaded.registries
+    let blocks = registries.builtin[registries.find_builtin(String("block"))!].copy()
+    let stone = blocks.id(Identifier.parse("minecraft:stone")!)!
+    let states = StateCodec.new(blocks)
+    let stone_state = i32.wrap(states.default_state(u32.wrap(stone)))
+    let items = loaded.items.value.copy()
+    let start = stack(String("minecraft:iron_pickaxe"), 3, items)
+    let chosen = stack(String("minecraft:iron_pickaxe"), 7, items)
+    let speed = mining_speed(some(chosen.copy()), stone, items)
+    let hardness = destroy_speed(stone)
+    let wear = damage_per_block(some(chosen.copy()), items)!
+    let maximum = items.component(chosen.copy(), String("minecraft:max_damage"))!.number_int()!
+    let correct = has_correct_tool(some(chosen.copy()), stone, items)
+    var metrics = Writer.new()
+    metrics.f32(speed)
+    metrics.f32(hardness)
+    metrics.i32(wear)
+    metrics.i32(maximum)
+    metrics.i32(if correct { 1 } else { 0 })
+    println("metrics\t{hex(metrics.into_bytes())}")
+    tool(String("start-tool"), start, 4)
+    tool(String("chosen-tool"), chosen, 2)
+    let (worn, change, broke) = item_damage_applied(chosen, wear, items)!
+    assert(change == 1 and not broke, "actual original ordinary selected-tool damage")
+    tool(String("worn-tool"), worn, 2)
+    tag(String("drop"), stack(ordinary_drop(), -1, items))
+    let at = BlockPos { x: -2, y: 64, z: -1 }
+    let other = BlockPos { x: -3, y: 64, z: -2 }
+    packet(String("selected"), ServerboundSetCarriedItem { slot: 2i16 })
+    for seq in 40..44 {
+        packet("action-{seq}", ServerboundPlayerAction { action: if seq % 2 == 0 { 0 } else { 3 },
+            pos: if seq < 42 { at } else { other }, direction: 1u8, sequence: seq })
+        packet("ack-{seq}", ClientboundBlockChangedAck { sequence: seq })
+    }
+    let progress = speed / hardness / 30.0f32
+    assert(progress * 5.0f32 < 0.7f32 and progress * 6.0f32 >= 0.7f32, "actual unaided stone STOP threshold")
+    packet(String("start-stage"), ClientboundBlockDestruction { entity_id: 82, pos: at,
+        progress: u8.wrap(java_int(progress * 10.0f32)) })
+    packet(String("clear-stage"), ClientboundBlockDestruction { entity_id: 82, pos: at, progress: 255u8 })
+    packet(String("broke"), ClientboundBlockUpdate { pos: at, state: 0 })
+    packet(String("unchanged"), ClientboundBlockUpdate { pos: other, state: stone_state })
+}

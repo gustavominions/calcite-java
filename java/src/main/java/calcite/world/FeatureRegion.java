@@ -5,6 +5,8 @@ import calcite.wire.NbtCodec.CompoundTag;
 import calcite.wire.NbtCodec.ByteTag;
 import calcite.wire.NbtCodec.IntArrayTag;
 import calcite.wire.NbtCodec.LongTag;
+import calcite.wire.NbtCodec.ShortTag;
+import calcite.wire.NbtCodec.ListTag;
 import calcite.wire.NbtCodec.IntTag;
 import calcite.wire.NbtCodec.StringTag;
 import calcite.wire.NbtCodec.Tag;
@@ -38,7 +40,7 @@ final class FeatureRegion {
     private final List<Chunk> chunks;
     private final FeatureFacts facts;
     private final SurfaceAssets surface;
-    private final int sea;
+    private final int sea,genDepth;
     private final long seed;
     private final NoiseTerrain.Level level;
     private final int cx,cz;
@@ -146,9 +148,9 @@ final class FeatureRegion {
         }
     }
 
-    FeatureRegion(int cx,int cz,FeatureFacts facts,List<Chunk> chunks,long seed,ClimateBiomeSource.Resolver biomes,SurfaceAssets surface,int sea) {
+    FeatureRegion(int cx,int cz,FeatureFacts facts,List<Chunk> chunks,long seed,ClimateBiomeSource.Resolver biomes,SurfaceAssets surface,int sea,int genDepth) {
         if(chunks.size()!=9) throw new IllegalArgumentException("a feature region needs nine freshly generated chunks");
-        this.cx=cx; this.cz=cz; this.facts=facts; this.surface=surface; this.sea=sea; this.seed=seed; this.chunks=List.copyOf(chunks); this.biomes=biomes; zoom=BiomeZoom.forSeed(seed);
+        this.cx=cx; this.cz=cz; this.facts=facts; this.surface=surface; this.sea=sea; this.seed=seed; this.genDepth=genDepth; this.chunks=List.copyOf(chunks); this.biomes=biomes; zoom=BiomeZoom.forSeed(seed);
         level=chunks.getFirst().level;
         for(var c:chunks) if(!level.equals(c.level)) throw new IllegalArgumentException("feature chunk heights differ");
     }
@@ -174,6 +176,7 @@ final class FeatureRegion {
     FeatureFacts facts() { return facts; }
     boolean cold(String biome,Pos at) { return SurfaceTemperatures.at(surface,biome,at.x,at.y,at.z,sea)<.15f; }
     long seed() { return seed; }
+    int genDepth() { return genDepth; }
 
     boolean outside(int y) { return y<level.minY()||y>=level.topExclusive(); }
 
@@ -237,17 +240,48 @@ final class FeatureRegion {
         return true;
     }
 
-    void gatewayExit(Pos p,int[] exit,boolean exact) {
+    boolean blockEntity(Pos p,String block) {
         var c=resolve(p.x,p.z);
-        if(c==null||!c.blockEntities.containsKey(p)||!FeatureFacts.block(state(p)).equals("minecraft:end_gateway")) return;
+        return c!=null&&c.blockEntities.containsKey(p)&&FeatureFacts.block(state(p)).equals(block);
+    }
+
+    private void setBlockEntity(Pos p,String kind,HashMap<String,Tag> fields) {
+        var c=resolve(p.x,p.z);
+        if(c==null||!c.blockEntities.containsKey(p)) return;
+        fields.put("components",new CompoundTag(Map.of()));
+        fields.put("id",new StringTag(kind));
+        fields.put("x",new IntTag(p.x)); fields.put("y",new IntTag(p.y)); fields.put("z",new IntTag(p.z));
+        c.blockEntities.put(p,new BlockEntity(new CompoundTag(fields),true));
+    }
+
+    void gatewayExit(Pos p,int[] exit,boolean exact) {
+        if(!blockEntity(p,"minecraft:end_gateway")) return;
         var tags=new HashMap<String,Tag>();
         tags.put("Age",new LongTag(0));
         tags.put("exit_portal",new IntArrayTag(exit));
         if(exact) tags.put("ExactTeleport",new ByteTag((byte)1));
-        tags.put("components",new CompoundTag(Map.of()));
-        tags.put("id",new StringTag("minecraft:end_gateway"));
-        tags.put("x",new IntTag(p.x)); tags.put("y",new IntTag(p.y)); tags.put("z",new IntTag(p.z));
-        c.blockEntities.put(p,new BlockEntity(new CompoundTag(tags),true));
+        setBlockEntity(p,"minecraft:end_gateway",tags);
+    }
+
+    void chestLoot(Pos p,long seed) {
+        var fields=new HashMap<String,Tag>();
+        fields.put("LootTable",new StringTag("minecraft:chests/simple_dungeon"));
+        if(seed!=0L) fields.put("LootTableSeed",new LongTag(seed));
+        setBlockEntity(p,"minecraft:chest",fields);
+    }
+
+    void spawner(Pos p,String mob) {
+        var fields=new HashMap<String,Tag>();
+        fields.put("Delay",new ShortTag((short)20));
+        fields.put("MinSpawnDelay",new ShortTag((short)200));
+        fields.put("MaxSpawnDelay",new ShortTag((short)800));
+        fields.put("SpawnCount",new ShortTag((short)4));
+        fields.put("MaxNearbyEntities",new ShortTag((short)6));
+        fields.put("RequiredPlayerRange",new ShortTag((short)16));
+        fields.put("SpawnRange",new ShortTag((short)4));
+        fields.put("SpawnPotentials",new ListTag(0,List.of()));
+        fields.put("SpawnData",new CompoundTag(Map.of("entity",new CompoundTag(Map.of("id",new StringTag(mob))))));
+        setBlockEntity(p,"minecraft:mob_spawner",fields);
     }
 
     void addEntity(Pos p,Tag nbt) {

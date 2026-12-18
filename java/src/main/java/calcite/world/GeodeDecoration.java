@@ -1,0 +1,136 @@
+package calcite.world;
+
+import calcite.world.FeatureRegion.Pos;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/** Scalar noise shells, cracks, and oriented crystal buds for a detached geode. */
+final class GeodeDecoration {
+    private static final ChunkProperties PROPERTIES=ChunkProperties.vanilla26_4_1();
+    private static final int WATER=FeatureFacts.blockId(SurfaceAssets.state("minecraft:water"));
+    private final FeatureProviders.Provider filling,inner,alternate,middle,outer;
+    private final int[] crystals;
+    private final Set<String> protectedBlocks,invalid;
+    private final double innerAir,innerLayer,middleLayer,outerLayer,crackChance,crackSize,chance,alternateChance,noiseAmount;
+    private final boolean requireAlternate;
+    private final CarverProviders.IntegerRange wall,distribution,offset;
+    private final int crackOffset,min,max,invalidLimit;
+
+    GeodeDecoration(Map<?,?> raw,FeatureProviders providers,FeatureFacts facts) {
+        var blocks=SurfaceAssets.map(raw.get("blocks"));
+        var layers=SurfaceAssets.map(raw.get("layers"));
+        var crack=SurfaceAssets.map(raw.get("crack"));
+        filling=providers.read(blocks.get("filling_provider")); inner=providers.read(blocks.get("inner_layer_provider"));
+        alternate=providers.read(blocks.get("alternate_inner_layer_provider"));
+        middle=providers.read(blocks.get("middle_layer_provider")); outer=providers.read(blocks.get("outer_layer_provider"));
+        crystals=ClimateRouter.list(blocks.get("inner_placements")).stream().mapToInt(SurfaceAssets::state).toArray();
+        if(crystals.length==0) throw new IllegalArgumentException("List must have contents");
+        protectedBlocks=Set.copyOf(facts.resolve("block",blocks.get("cannot_replace")));
+        invalid=Set.copyOf(facts.resolve("block",blocks.get("invalid_blocks")));
+        innerAir=number(layers,"filling",.01,50,1.7);
+        innerLayer=number(layers,"inner_layer",.01,50,2.2);
+        middleLayer=number(layers,"middle_layer",.01,50,3.2);
+        outerLayer=number(layers,"outer_layer",.01,50,4.2);
+        crackChance=number(crack,"generate_crack_chance",0,1,1);
+        crackSize=number(crack,"base_crack_size",0,5,2);
+        crackOffset=(int)number(crack,"crack_point_offset",0,10,2);
+        chance=number(raw,"use_potential_placements_chance",0,1,.35);
+        alternateChance=number(raw,"use_alternate_layer0_chance",0,1,0);
+        requireAlternate=!raw.containsKey("placements_require_layer0_alternate")||SurfaceAssets.bool(raw.get("placements_require_layer0_alternate"));
+        wall=provider(raw,"outer_wall_distance",1,20,4,5);
+        distribution=provider(raw,"distribution_points",1,20,3,4);
+        offset=provider(raw,"point_offset",0,10,1,2);
+        min=raw.containsKey("min_gen_offset")?SurfaceAssets.i(raw.get("min_gen_offset")):-16;
+        max=raw.containsKey("max_gen_offset")?SurfaceAssets.i(raw.get("max_gen_offset")):16;
+        if(min< -64||min>64||max< -64||max>64||(long)(max-min+1)*(max-min+1)*(max-min+1)>1_000_000)
+            throw new UnsupportedOperationException("geode grid exceeds detached region budget");
+        noiseAmount=number(raw,"noise_multiplier",0,1,.05);
+        invalidLimit=SurfaceAssets.i(raw.get("invalid_blocks_threshold"));
+    }
+
+    boolean place(FeatureRegion world,WorldgenRandom random,Pos p) {
+        int count=distribution.sample().draw(random);
+        var noise=TerrainNoise.normal(new WorldgenRandom.Legacy(world.seed()),
+                   new TerrainNoise.NormalParameters(1,-4,1,TerrainNoise.Normalization.LEGACY,List.of(1.0)),false);
+        double adjustment=(double)count/wall.max(),fillThreshold=inverse(innerAir),innerThreshold=inverse(innerLayer+adjustment),
+                middleThreshold=inverse(middleLayer+adjustment),outerThreshold=inverse(outerLayer+adjustment);
+        double crackThreshold=inverse(crackSize+random.nextDouble()/2.0+(count>3?adjustment:0.0));
+        boolean cracked=(double)random.nextFloat()<crackChance;
+        var points=new ArrayList<Pos>(count); var rest=new ArrayList<Integer>(count);
+        int failures=0;
+        for(int i=0;i<count;i++) {
+            Pos at=p.move(wall.sample().draw(random),wall.sample().draw(random),wall.sample().draw(random));
+            int state=world.state(at);
+            if((PROPERTIES.air(state)||invalid.contains(FeatureFacts.block(state)))&&++failures>invalidLimit) return false;
+            points.add(at);
+            rest.add(offset.sample().draw(random));
+        }
+        List<Pos> crackPoints=List.of();
+        if(cracked) {
+            int which=random.nextInt(4),span=count*2+1;
+            int dx=which==0||which==2?span:0,dz=which==1||which==2?span:0;
+            crackPoints=List.of(p.move(dx,7,dz),p.move(dx,5,dz),p.move(dx,1,dz));
+        }
+        var budding=new ArrayList<Pos>();
+        for(int z=min;z<=max;z++) for(int y=min;y<=max;y++) for(int x=min;x<=max;x++) {
+            world.placementStep();
+            var at=p.move(x,y,z);
+            double noisy=(double)noise.sample(at.x(),at.y(),at.z())*noiseAmount,shell=0;
+            for(int i=0;i<points.size();i++) shell+=inverse(distance2(at,points.get(i),rest.get(i)))+noisy;
+            if(shell<outerThreshold) continue;
+            if(shell>=fillThreshold) {
+                safe(world,at,filling.get(world,random,at));
+                continue;
+            }
+            double gap=0;
+            for(var site:crackPoints) gap+=inverse(distance2(at,site,crackOffset))+noisy;
+            if(cracked&&gap>=crackThreshold) {
+                safe(world,at,FeatureRegion.AIR);
+                for(var dir:NetherDecoration.SIDES) {
+                    var near=NetherDecoration.moved(at,dir); int fluid=world.facts().fluid(world.state(near));
+                    if(fluid!=0) world.schedule(true,fluid,near,0);
+                }
+            } else if(shell>=innerThreshold) {
+                boolean choose=(double)random.nextFloat()<alternateChance;
+                safe(world,at,(choose?alternate:inner).get(world,random,at));
+                if((!requireAlternate||choose)&&(double)random.nextFloat()<chance) budding.add(at);
+            } else if(shell>=middleThreshold) safe(world,at,middle.get(world,random,at));
+            else safe(world,at,outer.get(world,random,at));
+        }
+        for(var site:budding) {
+            int bud=crystals[random.nextInt(crystals.length)];
+            for(int d=0;d<NetherDecoration.SIDES.length;d++) {
+                int facing=FeatureFacts.property(bud,"facing",FeaturePredicates.direction(d));
+                if(facing>=0) bud=facing;
+                var at=NetherDecoration.moved(site,NetherDecoration.SIDES[d]); int state=world.state(at);
+                int wet=FeatureFacts.property(bud,"waterlogged",world.facts().fluidSource(state)?"true":"false");
+                if(wet>=0) bud=wet;
+                if(PROPERTIES.air(state)||(FeatureFacts.blockId(state)==WATER&&world.facts().fluidAmount(state)==8)) {
+                    safe(world,at,bud);
+                    break;
+                }
+            }
+        }
+        return true;
+    }
+
+    private void safe(FeatureRegion world,Pos at,int state) {
+        if(!protectedBlocks.contains(FeatureFacts.block(world.state(at)))) world.set(at,state,2);
+    }
+    private static double inverse(double x) { return 1/Math.sqrt(x); }
+    private static double distance2(Pos a,Pos b,int offset) {
+        double x=a.x()-b.x(),y=a.y()-b.y(),z=a.z()-b.z();
+        return x*x+(y*y+z*z+offset);
+    }
+    private static double number(Map<?,?> m,String key,double min,double max,double fallback) {
+        double result=m.containsKey(key)?SurfaceAssets.number(m.get(key)):fallback;
+        if(!(result>=min&&result<=max)) throw new IllegalArgumentException(key+" outside geode codec range");
+        return result;
+    }
+    private static CarverProviders.IntegerRange provider(Map<?,?> m,String key,int min,int max,int lo,int hi) {
+        Object value=m.containsKey(key)?m.get(key):Map.of("type","minecraft:uniform","min_inclusive",(long)lo,"max_inclusive",(long)hi);
+        return CarverProviders.integer(value,min,max);
+    }
+}

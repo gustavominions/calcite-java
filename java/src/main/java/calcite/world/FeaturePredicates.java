@@ -144,6 +144,13 @@ final class FeaturePredicates {
                 yield facts.collisionFace(below,1)||below==SurfaceAssets.state(Map.of("id","minecraft:snow","properties",Map.of("layers","8")));
             }
             case "SoulFireBlock" -> member(w.state(pos.move(0,-1,0)),"minecraft:soul_fire_base_blocks");
+            case "FireBlock" -> {
+                if(facts.sturdy(w.state(pos.move(0,-1,0)),1)) yield true;
+                boolean supports=false;
+                for(var d:NetherDecoration.SIDES) if(facts.canBurn(w.state(NetherDecoration.moved(pos,d)))) { supports=true; break; }
+                yield supports;
+            }
+            case "MushroomBlock" -> facts.sturdyCenter(w.state(pos.move(0,-1,0)),1);
             default -> throw new UnsupportedOperationException("feature block survival not yet ported: "+behavior);
         };
     }
@@ -153,6 +160,8 @@ final class FeaturePredicates {
         return switch(facts.mayPlaceOn(state)) {
             case "VegetationBlock" -> member(below,"minecraft:supports_vegetation");
             case "DryVegetationBlock" -> member(below,"minecraft:supports_dry_vegetation");
+            case "NetherSproutsBlock" -> member(below,"minecraft:supports_nether_sprouts");
+            case "NetherFungusBlock","NetherRootsBlock" -> member(below,"minecraft:supports_"+FeatureFacts.block(state).substring("minecraft:".length()));
             default -> throw new UnsupportedOperationException("feature planting substrate not yet ported: "+facts.mayPlaceOn(state));
         };
     }

@@ -63,6 +63,7 @@ def main():
     traits = table(fact, "state_facts")
     state_fluids = table(fact, "state_fluids")
     flags = table(flag, "state_flags")
+    occlusion = table(fact, "state_occlusion")
     pairs = array(fact.split("pub fn poi_states()",1)[1].split("\n}",1)[0], "pairs")
     types = dict(zip(pairs[::2], pairs[1::2]))
     raw_names = fact.split("pub fn class_names()", 1)[1].split("\n}", 1)[0]
@@ -72,6 +73,7 @@ def main():
         source_table = fact.split(f"pub fn {field}()",1)[1].split("\n}",1)[0]
         tables[field] = [names[i] if i<len(names) else "" for i in array(source_table, "classes")]
     tags = dict(tables)
+    tags["flammable"] = array(fact.split("pub fn flammable_blocks()",1)[1].split("\n}",1)[0], "blocks")
     tags["precipitation"] = {}
     tags["biome_features"] = {}
     with ZipFile(args.bundle) as outer, ZipFile(io.BytesIO(outer.read("META-INF/versions/26.4.1/server-26.4.1.jar"))) as inner:
@@ -94,9 +96,9 @@ def main():
                     tags.setdefault(name, {})[prefix + ":" + key.removeprefix(root)] = json.loads(inner.read(path))["values"]
     result = io.BytesIO()
     result.write(struct.pack(">II", 0x43464631, COUNT))
-    # Static facts, fluid kind/amount, block entity marker flag and optional point-of-interest type.
+    # Static facts, fluid kind/amount, packed block entity marker/face occlusion and optional point-of-interest type.
     for i in range(COUNT):
-        result.write(struct.pack(">IBBh", traits[i], state_fluids[i], int(bool(flags[i] & 256)), types.get(i, -1)))
+        result.write(struct.pack(">IBBh", traits[i], state_fluids[i], int(bool(flags[i] & 256)) | (occlusion[i] << 1) | (flags[i] & 128), types.get(i, -1)))
     result.write(json.dumps(tags,separators=(",",":"),sort_keys=True,ensure_ascii=True).encode("ascii"))
     payload = result.getvalue()
     with args.output.open("wb") as f, gzip.GzipFile(filename="", mode="wb", fileobj=f, mtime=0) as out:
