@@ -255,6 +255,12 @@ Use a separate process or a metered runtime before accepting untrusted plugins.
   custom subscriptions do not keep a built-in hook active. A miss skips
   detached route construction; the existing priority and load order are
   preserved on a hit. See [original hooks fixture](../optional/chicory/fixtures/reference/ACTIVE-BUILTIN-HOOKS.md).
+- The detached global task queue mirrors the original scheduler's staged
+  cancellation and replacement, due/order selection, and periodic timing.
+  Unaccepted batches leave allocation gaps but publish no task changes.
+  Taking a due task produces only a descriptor; no callback, ABI call
+  route, owner following or actual tick is installed. See
+  [original global task fixture](../optional/chicory/fixtures/reference/GLOBAL-TASKS.md).
 - `calcite.plugin.PluginHostTest` builds and loads real fixture JARs with a full
   JDK. `LegacyBundleTest` exercises metadata validation and path rejection
   without extraction. `CalciteV1CoreTest` checks wire golden vectors and

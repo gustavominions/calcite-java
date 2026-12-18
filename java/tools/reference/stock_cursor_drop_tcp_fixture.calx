@@ -1,0 +1,143 @@
+module rig.stock_cursor_drop_tcp_fixture
+
+import nbt.tag.{Accounter, Tag, read_any}
+import protocol.play.{ClientboundContainerSetContent, ClientboundSetCursorItem, ServerboundContainerClick}
+import protocol.state.{State}
+import protocol.wire.{Packet, Reader, Wire, Writer, write_packet}
+import registry.components.{ItemCodecs}
+import registry.registries.{Registries}
+import registry.streams.{Streams}
+import rig.registries.{load_vanilla}
+import std.bytes.{from_hex, hex}
+import std.env.{args}
+import std.fs.{read_text}
+import world.inventory.{Inventory}
+import world.item.{ItemStack, SentStack}
+import world.menu.{Clicker, Effect, HashedStack, Menu, PICKUP, Slots, count_of}
+
+fn sent(stack: Tag?, streams: Streams, registries: Registries) -> SentStack {
+    return if let t = stack { ItemStack.from_saved(t).sent(streams, registries) } else { SentStack.empty() }
+}
+
+fn emit<T: Wire + Packet>(label: String, packet: T) {
+    var out = Writer.new()
+    write_packet(packet, State.Play, mut out)
+    if let why = out.problem() { panic(why) }
+    println("{label}\t{hex(out.into_bytes())}")
+}
+
+fn full(label: String, state: i32, menu: mut Menu, slots: Slots, streams: Streams, registries: Registries) {
+    var contents = List<SentStack>()
+    for n in 0usize..46 {
+        contents.push(sent(slots.inv.menu_slot(n), streams, registries))
+    }
+    emit(label, ClientboundContainerSetContent { container_id: 0, state_id: state, items: contents,
+        carried: sent(menu.carried.copy(), streams, registries) })
+    menu.sent_all(slots)
+}
+
+fn size(r: Registries, key: String) -> usize {
+    let i = r.find_builtin(key)!
+    return r.builtin[i].entries.len()
+}
+
+fn click(raw: List<u8>, menu: mut Menu, slots: mut Slots, items: ItemCodecs, r: Registries,
+        refused: bool, expected_dropped: i32) -> (i32, Tag?) {
+    var body = Reader.new(raw.copy())
+    assert(body.varint()! == ServerboundContainerClick.id(State.Play), "native container_click id")
+    let p = ServerboundContainerClick.read(mut body)!
+    assert(p.container_id == 0 and p.input == PICKUP and body.left() == 0, "ordinary stock cursor throw")
+    let ni = size(r, String("item"))
+    let nt = size(r, String("data_component_type"))
+    var data = Reader.new(p.rest.copy())
+    let count = data.varint()!
+    assert(count >= 0 and count <= 128, "fixture bounded changed-slot list")
+    var indices = List<i32>()
+    var hashes = List<HashedStack>()
+    for _ in 0..usize.wrap(count) {
+        indices.push(i32(data.i16()!))
+        hashes.push(HashedStack.read(mut data, ni, nt)!)
+    }
+    let cursor = HashedStack.read(mut data, ni, nt)!
+    assert(data.left() == 0, "exhaust official prediction bytes before executing")
+    var effects = List<Effect>()
+    if not refused {
+        menu.suppress()
+        assert(menu.click(mut slots, items, Clicker { selected: 5 }, i32(p.slot), i32(p.button), p.input, mut effects),
+            "original menu action succeeded")
+    }
+    // The refusal cases witness only synchronization without the action: the original menu has no queue.
+    var dropped: Tag? = none
+    for e in effects {
+        let Effect.Thrown(item) = e else panic("unexpected non-throw effect")
+        assert(dropped == none, "single original predicted throw")
+        dropped = some(item.copy())
+    }
+    assert(count_of(dropped) == expected_dropped, "exact original throw count")
+    for i in 0..indices.len() {
+        menu.receive(indices[i], hashes[i])
+    }
+    menu.receive_carried(cursor)
+    menu.resume()
+    return (p.state_id, dropped)
+}
+
+fn repair(label: String, menu: mut Menu, slots: Slots, items: ItemCodecs, streams: Streams, registries: Registries) {
+    let changes = menu.changes(slots, items)
+    assert(changes.len() == 1 and changes[0].0 == -1, "only rejected cursor prediction requires repair")
+    emit(label, ClientboundSetCursorItem { stack: sent(changes[0].1, streams, registries) })
+}
+
+fn effect(label: String, dropped: Tag?) {
+    let item = dropped.copy()!
+    var bytes = List<u8>()
+    item.write_any(mut bytes)!
+    println("{label}\t{hex(bytes)}")
+}
+
+pub fn main() {
+    let input = read_text(args()[0].copy())!!
+    var packets = JavaHashMap<String, List<u8>>()
+    for line in input.split("\n") {
+        if line == "" or line.starts_with("#") { continue }
+        let fields = line.split("\t")
+        packets.insert(fields[0].copy(), from_hex(fields[1].copy())!)
+    }
+    let loaded = load_vanilla()!
+    let registries = loaded.registries
+    let items = loaded.items.value.copy()
+    let streams = Streams.new()
+    var accounter = Accounter.unlimited()
+    var offset: usize = 0
+    let Tag.Compound(saved) = read_any(packets["saved-before"], mut offset, mut accounter)! else panic("native Inventory shape")
+    var slots = Slots { inv: Inventory.read(saved, items) }
+    var menu = Menu()
+    full(String("join"), 1, mut menu, slots, streams, registries)
+    let (pickup, _) = click(packets["pickup"], mut menu, mut slots, items, registries, false, 0)
+    assert(pickup == 1 and menu.changes(slots, items).is_empty(), "predicted pickup is silent")
+    let (one, first) = click(packets["throw-one"], mut menu, mut slots, items, registries, false, 1)
+    assert(one == 1 and menu.changes(slots, items).is_empty(), "predicted single drop is silent")
+    effect(String("drop-one"), first)
+    let (full_state, _) = click(packets["full-request"], mut menu, mut slots, items, registries, true, 0)
+    assert(full_state == 1 and count_of(menu.carried) == 4, "synthetic handoff refusal keeps the stock")
+    repair(String("full-cursor"), mut menu, slots, items, streams, registries)
+    let (stale, rest) = click(packets["throw-all"], mut menu, mut slots, items, registries, false, 4)
+    assert(stale != 1 and menu.carried == none, "stale actual throw clears only the accepted rest")
+    full(String("stale-full"), 2, mut menu, slots, streams, registries)
+    effect(String("drop-all"), rest)
+    let (other, _) = click(packets["pickup-other"], mut menu, mut slots, items, registries, false, 0)
+    assert(other == 2 and menu.changes(slots, items).is_empty(), "predicted unrelated pickup silent")
+    let (closed, _) = click(packets["closed-request"], mut menu, mut slots, items, registries, true, 0)
+    assert(closed == 2 and count_of(menu.carried) == 7, "synthetic closed handoff keeps the other stack")
+    repair(String("closed-cursor"), mut menu, slots, items, streams, registries)
+    let (put_back, _) = click(packets["put-back"], mut menu, mut slots, items, registries, false, 0)
+    assert(put_back == 2 and menu.carried == none and menu.changes(slots, items).is_empty(), "item returned without extra effects")
+    var saved_out = JavaHashMap<String, Tag>()
+    slots.inv.write(mut saved_out, 5)
+    assert(not saved_out.contains("equipment"), "no selected stock or equipment remains")
+    var bytes = List<u8>()
+    Tag.Compound(saved_out.copy()).write_any(mut bytes)!
+    println("saved-after\t{hex(bytes)}")
+    var reopened = Menu()
+    full(String("reconnect"), 1, mut reopened, Slots { inv: Inventory.read(saved_out, items) }, streams, registries)
+}

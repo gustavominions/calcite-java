@@ -1,0 +1,445 @@
+package calcite.world;
+
+import calcite.world.FeatureRegion.Pos;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/** Explicitly placed simple blocks through the actual depth-first placement modifier chain. */
+final class PlacedBlockFeature {
+    @FunctionalInterface private interface Yield { void visit(Pos p); }
+    @FunctionalInterface private interface Modifier { void apply(FeatureRegion w,WorldgenRandom r,Pos p,Yield next); }
+    @FunctionalInterface private interface Builder { boolean place(FeatureRegion w,WorldgenRandom r,Pos p); }
+    private static final int MAX_BRANCHES=1<<16;
+    private static final TerrainNoise INFO=TerrainNoise.simplex(TerrainNoise.RandomKind.LEGACY,2345,true);
+    private final List<Modifier> steps;
+    private final Builder builder;
+    private final FeaturePredicates predicates;
+    private final FeatureProviders providers;
+    private final FeatureFacts facts;
+    private final CarverProviders.Bounds bounds;
+
+    PlacedBlockFeature(Object raw,FeatureFacts facts,CarverProviders.Bounds bounds) { this(raw,facts,bounds,0); }
+
+    private PlacedBlockFeature(Object raw,FeatureFacts facts,CarverProviders.Bounds bounds,int nesting) {
+        if(nesting>48) throw new IllegalArgumentException("placed feature nesting exceeded");
+        this.bounds=bounds; this.facts=facts; predicates=new FeaturePredicates(facts,bounds); providers=new FeatureProviders(facts,predicates);
+        var m=SurfaceAssets.map(raw instanceof String name?facts.definition("placed_feature",name):raw);
+        var modifiers=new ArrayList<Modifier>();
+        for(var d:ClimateRouter.list(m.get("placement"))) {
+            if(modifiers.size()==64) throw new IllegalArgumentException("too many feature placement modifiers");
+            modifiers.add(readModifier(d));
+        }
+        steps=List.copyOf(modifiers);
+        builder=readFeature(m.get("feature"),nesting);
+    }
+
+    boolean place(FeatureRegion world,WorldgenRandom r,Pos at) { return visit(world,r,at,0); }
+    private boolean visit(FeatureRegion world,WorldgenRandom r,Pos at,int index) {
+        world.placementStep();
+        if(index==steps.size()) return builder.place(world,r,at);
+        boolean[] success={false};
+        steps.get(index).apply(world,r,at,next->{ if(visit(world,r,next,index+1)) success[0]=true; });
+        return success[0];
+    }
+
+    private PlacedBlockFeature nested(Object raw,int nesting) {
+        return new PlacedBlockFeature(raw,facts,bounds,nesting+1);
+    }
+
+    private Builder readFeature(Object raw,int nesting) {
+        var m=SurfaceAssets.map(raw instanceof String name?facts.definition("feature",name):raw);
+        return switch(ClimateRouter.qualified(SurfaceAssets.text(m.get("type")))) {
+            case "minecraft:simple_block" -> {
+                var provider=providers.read(m.get("to_place"));
+                boolean scheduled=m.containsKey("schedule_tick")&&SurfaceAssets.bool(m.get("schedule_tick"));
+                yield (w,r,p)->{
+                    int state=provider.get(w,r,p);
+                    if(state<0||!predicates.survives(w,p,state)) return false;
+                    String block=FeatureFacts.block(state);
+                    if(block.equals("minecraft:pale_moss_carpet"))
+                        throw new UnsupportedOperationException("pale moss carpet feature placement not ported");
+                    int lower=FeatureFacts.property(state,"half","lower"),upper=FeatureFacts.property(state,"half","upper");
+                    if(lower>=0&&upper>=0) {
+                        var above=p.move(0,1,0);
+                        int replacement=w.state(above);
+                        if(!ChunkProperties.vanilla26_4_1().air(replacement)&&!(w.facts().fluid(state)==w.facts().fluid(replacement)
+                                &&w.facts().fluidAmount(state)==w.facts().fluidAmount(replacement)&&w.facts().replaceable(replacement))) return false;
+                        w.set(p,waterlogged(w,p,lower),2);w.set(above,waterlogged(w,above,upper),2);
+                    } else w.set(p,state,2);
+                    if(scheduled) w.schedule(false,FeatureFacts.blockId(w.state(p)),p,0);
+                    return true;
+                };
+            }
+            case "minecraft:block_pile" -> blockPile(providers.read(m.get("state_provider")));
+            case "minecraft:block_column" -> blockColumn(m);
+            case "minecraft:disk" -> disk(m);
+            case "minecraft:ore" -> new OreFeatures(m,facts)::vein;
+            case "minecraft:scattered_ore" -> new OreFeatures(m,facts)::scatter;
+            case "minecraft:replace_single_block" -> new OreFeatures(m,facts)::replace;
+            case "minecraft:spring_feature" -> spring(m);
+            case "minecraft:fill_layer" -> {
+                int h=SurfaceAssets.i(m.get("height")),state=SurfaceAssets.state(m.get("state"));
+                if(h<0||h>4064) throw new IllegalArgumentException("fill layer is outside codec range");
+                yield (w,r,p)->{
+                    int y=w.level().minY()+h;
+                    for(int x=0;x<16;x++) for(int z=0;z<16;z++) {
+                        var at=new Pos(p.x()+x,y,p.z()+z);
+                        if(PROPERTIES.air(w.state(at))) w.set(at,state,2);
+                    }
+                    return true;
+                };
+            }
+            case "minecraft:no_op" -> (w,r,p)->true;
+            case "minecraft:random_boolean_selector" -> {
+                var yes=nested(m.get("feature_true"),nesting);
+                var no=nested(m.get("feature_false"),nesting);
+                yield (w,r,p)->(r.nextBoolean()?yes:no).place(w,r,p);
+            }
+            case "minecraft:simple_random_selector","minecraft:sequence" -> {
+                var options=ClimateRouter.list(m.get("features")).stream().map(each->nested(each,nesting)).toList();
+                if(options.isEmpty()) throw new IllegalArgumentException("Holder set must not be empty");
+                if("minecraft:sequence".equals(ClimateRouter.qualified(SurfaceAssets.text(m.get("type"))))) {
+                    yield (w,r,p)->{
+                        for(var item:options) if(!item.place(w,r,p)) return false;
+                        return true;
+                    };
+                }
+                yield (w,r,p)->options.get(r.nextInt(options.size())).place(w,r,p);
+            }
+            case "minecraft:random_selector" -> {
+                record Selection(PlacedBlockFeature placed,float chance) {}
+                var options=new ArrayList<Selection>();
+                for(var row:ClimateRouter.list(m.get("features"))) {
+                    var entry=SurfaceAssets.map(row);
+                    options.add(new Selection(nested(entry.get("feature"),nesting),(float)SurfaceAssets.number(entry.get("chance"))));
+                }
+                var fallback=nested(m.get("default"),nesting);
+                yield (w,r,p)->{
+                    for(var choice:options) if(r.nextFloat()<choice.chance) return choice.placed.place(w,r,p);
+                    return fallback.place(w,r,p);
+                };
+            }
+            case "minecraft:weighted_random_selector" -> {
+                record Selection(PlacedBlockFeature placed,int weight) {}
+                var options=new ArrayList<Selection>();
+                long sum=0;
+                for(var row:ClimateRouter.list(m.get("features"))) {
+                    var entry=SurfaceAssets.map(row);
+                    int weight=SurfaceAssets.i(entry.get("weight"));
+                    if(weight<0) throw new IllegalArgumentException("negative placed feature weight");
+                    options.add(new Selection(nested(entry.get("data"),nesting),weight));
+                    sum+=weight;
+                }
+                if(sum>Integer.MAX_VALUE) throw new IllegalArgumentException("Sum of weights must be <= 2147483647");
+                int bound=(int)sum;
+                yield (w,r,p)->{
+                    if(bound==0) return false;
+                    int chosen=r.nextInt(bound);
+                    for(var choice:options) if((chosen-=choice.weight)<0) return choice.placed.place(w,r,p);
+                    throw new IllegalStateException("weighted placed feature escaped its range");
+                };
+            }
+            default -> throw new UnsupportedOperationException("configured feature not yet ported: "+m.get("type"));
+        };
+    }
+
+    private static final ChunkProperties PROPERTIES=ChunkProperties.vanilla26_4_1();
+    private static final int[][] OFFSETS={{0,-1,0},{0,1,0},{0,0,-1},{0,0,1},{-1,0,0},{1,0,0}};
+
+    private static Builder blockPile(FeatureProviders.Provider provider) {
+        return (w,r,p)->{
+            if(p.y()<w.level().minY()+5) return false;
+            int xr=2+r.nextInt(2),zr=2+r.nextInt(2);
+            for(int z=-zr;z<=zr;z++) for(int y=0;y<2;y++) for(int x=-xr;x<=xr;x++) {
+                if((float)(x*x+z*z)>r.nextFloat()*10f-r.nextFloat()*6f&&(double)r.nextFloat()>=.031) continue;
+                var at=p.move(x,y,z);
+                if(!PROPERTIES.air(w.state(at))) continue;
+                int below=w.state(at.move(0,-1,0));
+                if(FeatureFacts.block(below).equals("minecraft:dirt_path")?r.nextBoolean():w.facts().sturdy(below,1)) {
+                    int state=provider.get(w,r,at);
+                    if(state<0) throw new IllegalStateException("BlockStateProvider produced no state");
+                    w.set(at,state,260);
+                }
+            }
+            return true;
+        };
+    }
+
+    private Builder blockColumn(Map<?,?> raw) {
+        var draws=new ArrayList<CarverProviders.IntDraw>();
+        var choices=new ArrayList<FeatureProviders.Provider>();
+        for(var one:ClimateRouter.list(raw.get("layers"))) {
+            var m=SurfaceAssets.map(one);
+            draws.add(CarverProviders.integer(m.get("height"),0,Integer.MAX_VALUE).sample());
+            choices.add(providers.read(m.get("provider")));
+        }
+        var test=predicates.read(raw.get("allowed_placement"));
+        int[] d=OFFSETS[FeaturePredicates.direction(SurfaceAssets.text(raw.get("direction")))];
+        boolean tip=SurfaceAssets.bool(raw.get("prioritize_tip"));
+        return (w,r,p)->{
+            int[] height=new int[draws.size()];
+            int sum=0;
+            for(int i=0;i<height.length;i++) {
+                height[i]=draws.get(i).draw(r);
+                if(height[i]>MAX_BRANCHES-sum) throw new IllegalArgumentException("placed column exceeds block budget");
+                sum+=height[i];
+            }
+            if(sum==0) return false;
+            for(int i=0;i<sum;i++) {
+                int s=i+1;
+                if(test.at(w,p.move(s*d[0],s*d[1],s*d[2]))) continue;
+                for(int remove=sum-i,k=tip?0:height.length-1;remove>0&&k>=0&&k<height.length;k+=tip?1:-1) {
+                    int take=Math.min(remove,height[k]);
+                    height[k]-=take; remove-=take;
+                }
+                break;
+            }
+            for(int layer=0;layer<height.length;layer++) for(int i=0;i<height[layer];i++) {
+                int next=choices.get(layer).get(w,r,p);
+                if(next<0) throw new IllegalStateException("BlockStateProvider produced no state");
+                w.set(p,next,2); p=p.move(d[0],d[1],d[2]);
+            }
+            return true;
+        };
+    }
+
+    private Builder disk(Map<?,?> m) {
+        var provider=providers.read(m.get("state_provider"));
+        var target=predicates.read(m.get("target"));
+        var radius=CarverProviders.integer(m.get("radius"),0,8).sample();
+        int half=SurfaceAssets.i(m.get("half_height"));
+        if(half<0||half>4) throw new IllegalArgumentException("feature disk height");
+        return (w,r,p)->{
+            int n=radius.draw(r); boolean changed=false;
+            for(int z=-n;z<=n;z++) for(int x=-n;x<=n;x++) {
+                if(x*x+z*z>n*n) continue;
+                boolean above=false;
+                for(int y=half;y>=-half;y--) {
+                    var at=p.move(x,y,z);
+                    if(target.at(w,at)) {
+                        int state=provider.get(w,r,at);
+                        if(state<0) continue;
+                        w.set(at,state,2); changed=true;
+                        if(!above) for(int offset=1;offset<=2;offset++) {
+                            var mark=at.move(0,offset,0);
+                            if(PROPERTIES.air(w.state(mark))) break;
+                            w.mark(mark);
+                        }
+                        above=true;
+                    } else above=false;
+                }
+            }
+            return changed;
+        };
+    }
+
+    private Builder spring(Map<?,?> m) {
+        var state=SurfaceAssets.map(m.get("state"));
+        String id=ClimateRouter.qualified(SurfaceAssets.text(state.get("id")));
+        int fluid=switch(id) {
+            case "minecraft:empty" -> 0;
+            case "minecraft:water" -> 1;
+            case "minecraft:lava" -> 2;
+            default -> throw new UnsupportedOperationException("unsupported spring fluid "+id);
+        };
+        int legacy=FeatureRegion.AIR;
+        if(fluid!=0) {
+            boolean source=true; int amount=8;
+            if(state.containsKey("properties")) {
+                var props=SurfaceAssets.map(state.get("properties"));
+                source=!"false".equals(props.get("source"));
+                if(props.get("level") instanceof String txt) try {
+                    int value=Integer.parseInt(txt);
+                    if(value>=1&&value<=8) amount=value;
+                } catch(NumberFormatException ignored) { }
+            }
+            int blockLevel=source?0:(amount==8?8:8-amount);
+            legacy=FeatureFacts.property(SurfaceAssets.state(id),"level",Integer.toString(blockLevel));
+        }
+        int replacement=legacy;
+        boolean needsBelow=!m.containsKey("requires_block_below")||SurfaceAssets.bool(m.get("requires_block_below"));
+        int rock=m.containsKey("rock_count")?SurfaceAssets.i(m.get("rock_count")):4;
+        int hole=m.containsKey("hole_count")?SurfaceAssets.i(m.get("hole_count")):1;
+        var valid=Set.copyOf(facts.resolve("block",m.get("valid_blocks")));
+        return (w,r,p)->{
+            if(!valid.contains(FeatureFacts.block(w.state(p.move(0,1,0))))) return false;
+            if(needsBelow&&!valid.contains(FeatureFacts.block(w.state(p.move(0,-1,0))))) return false;
+            int stateHere=w.state(p);
+            if(!PROPERTIES.air(stateHere)&&!valid.contains(FeatureFacts.block(stateHere))) return false;
+            int[] around={w.state(p.move(-1,0,0)),w.state(p.move(1,0,0)),w.state(p.move(0,0,-1)),
+                    w.state(p.move(0,0,1)),w.state(p.move(0,-1,0))};
+            int rocks=0,holes=0;
+            for(int one:around) { if(valid.contains(FeatureFacts.block(one))) rocks++; if(PROPERTIES.air(one)) holes++; }
+            if(rocks!=rock||holes!=hole) return false;
+            w.set(p,replacement,2); w.schedule(true,fluid,p,0);
+            return true;
+        };
+    }
+
+    private static int waterlogged(FeatureRegion region,Pos pos,int state) {
+        int copy=FeatureFacts.property(state,"waterlogged",Boolean.toString(region.facts().fluid(region.state(pos))==1));
+        return copy<0?state:copy;
+    }
+
+    private Modifier readModifier(Object raw) { return readModifier(raw,0); }
+
+    private Modifier readModifier(Object raw,int depth) {
+        if(depth>48) throw new IllegalArgumentException("nested feature modifier depth");
+        var m=SurfaceAssets.map(raw);
+        String type=ClimateRouter.qualified(SurfaceAssets.text(m.get("type")));
+        return switch(type) {
+            case "minecraft:in_square" -> (w,r,p,y)->y.visit(p.move(r.nextInt(16),0,r.nextInt(16)));
+            case "minecraft:count" -> {
+                var count=CarverProviders.integer(m.get("count"),0,4096).sample();
+                yield (w,r,p,y)->{ for(int i=0,n=count.draw(r);i<n;i++) y.visit(p); };
+            }
+            case "minecraft:height_range" -> {
+                var height=CarverProviders.height(m.get("height"));
+                yield (w,r,p,y)->y.visit(new Pos(p.x(),height.draw(r,bounds),p.z()));
+            }
+            case "minecraft:heightmap" -> {
+                var kind=FeaturePredicates.heightmap(m.get("heightmap"));
+                yield (w,r,p,y)->{
+                    int h=w.height(kind,p.x(),p.z());
+                    if(h>w.level().minY()) y.visit(new Pos(p.x(),h,p.z()));
+                };
+            }
+            case "minecraft:block_predicate_filter" -> {
+                var condition=predicates.read(m.get("predicate"));
+                yield (w,r,p,y)->{ if(condition.at(w,p)) y.visit(p); };
+            }
+            case "minecraft:rarity_filter" -> {
+                int chance=SurfaceAssets.i(m.get("chance"));
+                if(chance<=0) throw new IllegalArgumentException("invalid feature rarity");
+                yield (w,r,p,y)->{ if(r.nextFloat()<1f/chance) y.visit(p); };
+            }
+            case "minecraft:random_chance" -> {
+                float probability=(float)SurfaceAssets.number(m.get("chance"));
+                yield (w,r,p,y)->{ if(r.nextFloat()<probability) y.visit(p); };
+            }
+            case "minecraft:offset" -> {
+                var x=CarverProviders.integer(m.get("x"),-16,16).sample();
+                var y=CarverProviders.integer(m.get("y"),-16,16).sample();
+                var z=CarverProviders.integer(m.get("z"),-16,16).sample();
+                yield (w,r,p,next)->next.visit(p.move(x.draw(r),y.draw(r),z.draw(r)));
+            }
+            case "minecraft:randomly_selected" -> {
+                var options=ClimateRouter.list(m.get("placements")).stream().map(v->readModifier(v,depth+1)).toList();
+                if(options.isEmpty()) throw new IllegalArgumentException("empty choice of modifiers");
+                yield (w,r,p,next)->options.get(r.nextInt(options.size())).apply(w,r,p,next);
+            }
+            case "minecraft:fixed_placement" -> {
+                var absolute=new ArrayList<Pos>();
+                for(var rawPos:ClimateRouter.list(m.get("positions"))) {
+                    var p=ClimateRouter.list(rawPos);
+                    if(p.size()!=3) throw new IllegalArgumentException("Input is not a list of 3 ints");
+                    absolute.add(new Pos(SurfaceAssets.i(p.get(0)),SurfaceAssets.i(p.get(1)),SurfaceAssets.i(p.get(2))));
+                }
+                yield (w,r,p,next)->{
+                    for(var to:absolute) if((p.x()>>4)==(to.x()>>4)&&(p.z()>>4)==(to.z()>>4)) next.visit(to);
+                };
+            }
+            case "minecraft:environment_scan" -> {
+                int direction=switch(SurfaceAssets.text(m.get("direction_of_search"))) {
+                    case "up" -> 1; case "down" -> -1; default -> throw new IllegalArgumentException("Expected a vertical direction");
+                };
+                var target=predicates.read(m.get("target_condition"));
+                FeaturePredicates.Test allowed=m.containsKey("allowed_search_condition")?predicates.read(m.get("allowed_search_condition")):(w,p)->true;
+                int count=SurfaceAssets.i(m.get("max_steps"));
+                if(count<1||count>32) throw new IllegalArgumentException("feature scan step limit");
+                yield (w,r,p,next)->{
+                    if(!allowed.at(w,p)) return;
+                    for(int i=0;i<count;i++) {
+                        if(target.at(w,p)) { next.visit(p); return; }
+                        p=p.move(0,direction,0);
+                        if(w.outside(p.y())) return;
+                        if(!allowed.at(w,p)) break;
+                    }
+                    if(target.at(w,p)) next.visit(p);
+                };
+            }
+            case "minecraft:noise_based_count" -> {
+                int ratio=SurfaceAssets.i(m.get("noise_to_count_ratio"));
+                double factor=SurfaceAssets.number(m.get("noise_factor")),offset=m.containsKey("noise_offset")?SurfaceAssets.number(m.get("noise_offset")):0d;
+                yield (w,r,p,next)->{
+                    int count=(int)Math.ceil(((double)INFO.sample(p.x()/factor,p.z()/factor)+offset)*ratio);
+                    for(int i=0;i<count;i++) next.visit(p);
+                };
+            }
+            case "minecraft:noise_threshold_count" -> {
+                int below=SurfaceAssets.i(m.get("below_noise")),above=SurfaceAssets.i(m.get("above_noise"));
+                double threshold=SurfaceAssets.number(m.get("noise_level"));
+                yield (w,r,p,next)->{
+                    int count=(double)INFO.sample(p.x()/200d,p.z()/200d)<threshold?below:above;
+                    for(int i=0;i<count;i++) next.visit(p);
+                };
+            }
+            case "minecraft:count_on_every_layer" -> {
+                var provider=CarverProviders.integer(m.get("count"),0,256).sample();
+                yield (w,r,p,next)->{
+                    var output=new ArrayList<Pos>();
+                    for(int layer=0;layer<w.level().height();layer++) {
+                        boolean found=false;
+                        for(int i=0;i<provider.draw(r);i++) {
+                            int x=p.x()+r.nextInt(16),z=p.z()+r.nextInt(16);
+                            int y=layer(w,x,z,w.height(WorldChunk.Heightmap.MOTION_BLOCKING,x,z),layer);
+                            if(y!=Integer.MAX_VALUE) {
+                                found=true;
+                                if(output.size()>=MAX_BRANCHES) throw new IllegalArgumentException("feature layer expansion budget exceeded");
+                                output.add(new Pos(x,y,z));
+                            }
+                        }
+                        if(!found) break;
+                    }
+                    for(var at:output) next.visit(at);
+                };
+            }
+            case "minecraft:cuboid" -> {
+                var xz=CarverProviders.integer(m.get("xz_size"),1,16).sample();
+                var ys=CarverProviders.integer(m.get("y_size"),1,16).sample();
+                boolean edge=!m.containsKey("include_edges")||SurfaceAssets.bool(m.get("include_edges"));
+                boolean interior=!m.containsKey("include_interior")||SurfaceAssets.bool(m.get("include_interior"));
+                yield (w,r,p,next)->{
+                    int sy=ys.draw(r),sx=xz.draw(r),sz=xz.draw(r);
+                    for(int x=0;x<sx;x++) for(int y=0;y<sy;y++) for(int z=0;z<sz;z++) {
+                        int faces=(x==0||x==sx-1?1:0)+(y==0||y==sy-1?1:0)+(z==0||z==sz-1?1:0);
+                        if((edge||faces<2)&&(interior||faces>0)) next.visit(p.move(x,y,z));
+                    }
+                };
+            }
+            case "minecraft:surface_relative_threshold_filter" -> {
+                var kind=FeaturePredicates.heightmap(m.get("heightmap"));
+                int min=m.containsKey("min_inclusive")?SurfaceAssets.i(m.get("min_inclusive")):Integer.MIN_VALUE;
+                int max=m.containsKey("max_inclusive")?SurfaceAssets.i(m.get("max_inclusive")):Integer.MAX_VALUE;
+                yield (w,r,p,y)->{
+                    long h=w.height(kind,p.x(),p.z());
+                    if(p.y()>=h+min&&p.y()<=h+max) y.visit(p);
+                };
+            }
+            case "minecraft:surface_water_depth_filter" -> {
+                int max=SurfaceAssets.i(m.get("max_water_depth"));
+                yield (w,r,p,y)->{ if(w.height(WorldChunk.Heightmap.WORLD_SURFACE,p.x(),p.z())
+                        -w.height(WorldChunk.Heightmap.OCEAN_FLOOR,p.x(),p.z())<=max) y.visit(p); };
+            }
+            case "minecraft:biome" -> (w,r,p,y)->{ throw new IllegalStateException("Tried to biome check an unregistered feature, or a feature that should not restrict the biome"); };
+            default -> throw new UnsupportedOperationException("feature placement modifier not yet ported: "+type);
+        };
+    }
+
+    private static int layer(FeatureRegion region,int x,int z,int start,int seek) {
+        int current=region.state(new Pos(x,start,z)),at=0;
+        for(int y=start;y>region.level().minY();y--) {
+            int below=region.state(new Pos(x,y-1,z));
+            if(!layerEmpty(below)&&layerEmpty(current)&&!FeatureFacts.block(below).equals("minecraft:bedrock")&&at++==seek) return y;
+            current=below;
+        }
+        return Integer.MAX_VALUE;
+    }
+
+    private static boolean layerEmpty(int state) {
+        String block=FeatureFacts.block(state);
+        return ChunkProperties.vanilla26_4_1().air(state)||block.equals("minecraft:water")||block.equals("minecraft:lava");
+    }
+}

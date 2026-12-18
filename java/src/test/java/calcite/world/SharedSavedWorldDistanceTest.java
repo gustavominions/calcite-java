@@ -55,6 +55,20 @@ public final class SharedSavedWorldDistanceTest {
     }
     private enum Reload { OFF, PINNED, CUSTOM, WRONG_REALM }
     private record Connection(Result auth) {}
+
+    private static final class Watchdog {
+        static final long START=100_000,FIRST=115_000,SECOND=130_000;
+        final boolean wrongEcho;
+        final AtomicLong now=new AtomicLong(START),visited=new AtomicLong(),pauseAt=new AtomicLong(Long.MIN_VALUE);
+        Watchdog(boolean wrongEcho){this.wrongEcho=wrongEcho;}
+        boolean paused(){return visited.get()==now.get()&&now.get()==pauseAt.get();}
+        void advance(long point)throws Exception{
+            require(point>=now.get(),"fixture owner clock regressed");now.set(point);
+            until(()->visited.get()==point);
+        }
+        void release(){pauseAt.set(Long.MIN_VALUE);}
+    }
+
     private static final class Peer {
         final Headless host;
         final BoundedPlayTranscript play;
@@ -215,7 +229,22 @@ public final class SharedSavedWorldDistanceTest {
             try(var files=Files.walk(root)){for(var p:files.sorted(Comparator.reverseOrder()).toList())Files.delete(p);}
         }
     }
+    static void watchdogFixtures(PinnedVanillaRegistrySnapshot registry)throws Exception{
+        var root=Files.createTempDirectory("calcite-saved-watchdog-");
+        try{
+            SavedWorldStartTest.setUp(root);addTerrain(root);seedSecond(root);
+            var before=bytesByRelativePath(root);
+            run(root,registry,Reload.OFF,new Watchdog(false));
+            run(root,registry,Reload.OFF,new Watchdog(true));
+            checkSavedBytes(root,before);
+        }finally{
+            try(var files=Files.walk(root)){for(var p:files.sorted(Comparator.reverseOrder()).toList())Files.delete(p);}
+        }
+    }
     private static void run(Path root,PinnedVanillaRegistrySnapshot registry,Reload reload)throws Exception{
+        run(root,registry,reload,null);
+    }
+    private static void run(Path root,PinnedVanillaRegistrySnapshot registry,Reload reload,Watchdog watchdog)throws Exception{
         byte[] source=feed(root).read(CENTER).orElseThrow().encode(), frontier=feed(root).read(PROBE).orElseThrow().encode();
         var worldOwner=new WorldOwner();var stopping=new AtomicBoolean();
         try(var saved=SavedWorldStart.open(root);var listener=new ServerSocket();var aSocket=new Socket();var bSocket=new Socket();
@@ -225,13 +254,15 @@ public final class SharedSavedWorldDistanceTest {
             var coordinator=tick.submit(()->{
                 try{
                     while(!stopping.get()){
-                        long now=System.nanoTime()/1_000_000;
+                        if(watchdog!=null&&watchdog.paused()){Thread.sleep(2);continue;}
+                        long now=watchdog==null?System.nanoTime()/1_000_000:watchdog.now.get();
                         for(var p:peers){
                             p.bridge.tick();
                             if(p.reloadRequested.compareAndSet(true,false))p.reloadAccepted.set(p.play.requestRegistryReload());
                             p.play.tick(now);
                         }
                         worldOwner.settle();
+                        if(watchdog!=null)watchdog.visited.set(now);
                         Thread.sleep(2);
                     }
                 }finally{
@@ -254,7 +285,12 @@ public final class SharedSavedWorldDistanceTest {
                 equal(shared.holders(),alone.holders());equal(worldOwner.duplicateDenied.get(),1);
 
                 if(reload!=Reload.OFF)reconfigure(a,b,clientA,clientB,aSocket,worldOwner,source,shared);
-                if(reload==Reload.WRONG_REALM){
+                if(watchdog!=null){
+                    watchdog(watchdog,a,b,aSocket,bSocket,clientA,clientB,shared,worldOwner);
+                    try{watchingA.get(8,TimeUnit.SECONDS);throw new AssertionError("failed keep-alive returned as clean EOF");}
+                    catch(ExecutionException expected){require(expected.getCause() instanceof calcite.wire.ProtocolException p&&
+                            ConnectionKeepAlive.TIMEOUT_TRANSLATION.equals(p.getMessage()),"unrelated watchdog failure "+expected.getCause());}
+                }else if(reload==Reload.WRONG_REALM){
                     try{watchingA.get(8,TimeUnit.SECONDS);throw new AssertionError("wrong realm resumed");}
                     catch(ExecutionException expected){require(expected.getCause() instanceof calcite.wire.ProtocolException p&&
                             p.getMessage().contains("admitted saved realm"),"wrong reentry denial "+expected.getCause());}
@@ -287,15 +323,85 @@ public final class SharedSavedWorldDistanceTest {
                 equal(watchingB.get(8,TimeUnit.SECONDS).auth().profile(),B.verified());
                 until(()->worldOwner.snapshot.get().players()==0&&worldOwner.snapshot.get().holders()==0);
                 equal(worldOwner.snapshot.get().source().loading(),45);equal(worldOwner.snapshot.get().source().simulation(),33);
-                equal(a.host.closed.get().reason(),reload==Reload.WRONG_REALM?BoundedPlayTranscript.CloseReason.REJECTED_PACKET:
-                        BoundedPlayTranscript.CloseReason.PEER_EOF);
+                equal(a.host.closed.get().reason(),watchdog!=null?BoundedPlayTranscript.CloseReason.KEEP_ALIVE_FAILED:
+                        reload==Reload.WRONG_REALM?BoundedPlayTranscript.CloseReason.REJECTED_PACKET:BoundedPlayTranscript.CloseReason.PEER_EOF);
+                if(watchdog!=null){
+                    equal(a.host.closed.get().snapshot().position(),A.origin());
+                    equal(a.host.closed.get().failure().orElseThrow().getMessage(),ConnectionKeepAlive.TIMEOUT_TRANSLATION);
+                }
                 equal(b.host.closed.get().snapshot().position(),B_MOVED);
                 for(var peer:peers){
                     equal(peer.authenticates.get(),1);equal(peer.host.opens.get(),1);equal(peer.host.allocated.get(),1);
                     require(!peer.play.connected(),"socket lease retained after close");
                 }
-            }finally{stopping.set(true);coordinator.get(8,TimeUnit.SECONDS);}
+            }finally{if(watchdog!=null)watchdog.release();stopping.set(true);coordinator.get(8,TimeUnit.SECONDS);}
         }
+    }
+
+    private static void watchdog(Watchdog clock,Peer a,Peer b,Socket socketA,Socket socketB,
+                                 Client clientA,Client clientB,Trace both,WorldOwner world)throws Exception{
+        List<byte[]> nativeFrames;
+        try(var in=Objects.requireNonNull(SharedSavedWorldDistanceTest.class.getResourceAsStream("/saved-play-liveness-779.hex"))){
+            nativeFrames=new String(in.readAllBytes(),java.nio.charset.StandardCharsets.US_ASCII)
+                    .lines().map(HexFormat.of()::parseHex).toList();
+        }
+        equal(nativeFrames.size(),4);
+        until(()->a.host.latest.get()!=null&&a.host.latest.get().loaded()&&!a.host.latest.get().awaitingTeleport()&&
+                b.host.latest.get()!=null&&b.host.latest.get().loaded()&&!b.host.latest.get().awaitingTeleport());
+        clock.advance(Watchdog.FIRST-1);
+        quiet(socketA,clientA,"early challenge for A");
+        quiet(socketB,clientB,"early challenge for B");
+        clock.advance(Watchdog.FIRST);
+        challenge(clientA,nativeFrames.get(0),Watchdog.FIRST);
+        challenge(clientB,nativeFrames.get(0),Watchdog.FIRST);
+
+        clock.advance(Watchdog.FIRST+125);
+        clientB.send(nativeFrames.get(3));
+        clientB.send(PlayMovementPackets.write(new PlayMovementPackets.Rotation(11,3,1)));
+        clientB.send(PlayMovementPackets.write(new PlayMovementPackets.TickEnd()));
+        until(()->b.host.latest.get().facing().yaw()==11);
+        equal(world.snapshot.get(),both);
+
+        if(clock.wrongEcho){
+            clientA.send(ConnectionPackets.keepAlive(PLAY,SERVERBOUND,Watchdog.FIRST-1));
+            timeoutFrame(clientA,nativeFrames.get(2));
+            equal(clientA.next(),null);
+            clock.advance(Watchdog.SECOND);
+            challenge(clientB,nativeFrames.get(1),Watchdog.SECOND);
+        }else{
+            clock.advance(Watchdog.SECOND-1);
+            quiet(socketA,clientA,"A closed before exact outstanding deadline");
+            quiet(socketB,clientB,"B sent second challenge before exact interval");
+            clock.pauseAt.set(Watchdog.SECOND);
+            clock.advance(Watchdog.SECOND); // exactly one owner pass, pre-quit but no more active input
+            timeoutFrame(clientA,nativeFrames.get(2));
+            challenge(clientB,nativeFrames.get(1),Watchdog.SECOND);
+            equal(world.snapshot.get(),both);
+            require(a.play.connected()&&a.host.closed.get()==null,"owner retired A before the next pass");
+            quiet(socketA,clientA,"unexpected output/EOF before next owner cleanup pass");
+            clock.release();
+            equal(clientA.next(),null);
+        }
+        clientB.send(ConnectionPackets.keepAlive(PLAY,SERVERBOUND,Watchdog.SECOND));
+        require(b.play.connected()&&b.host.closed.get()==null,"watchdog contaminated independent session");
+    }
+
+    private static void quiet(Socket socket,Client client,String error)throws IOException{
+        socket.setSoTimeout(100);
+        try{client.next();throw new AssertionError(error);}
+        catch(SocketTimeoutException expected){/* no packet and no EOF */}
+        finally{socket.setSoTimeout(10000);}
+    }
+    private static void challenge(Client client,byte[] reference,long timestamp)throws IOException{
+        var packet=client.read();
+        require(Arrays.equals(packet,reference),"native keep-alive body differs");
+        equal(ConnectionPackets.readKeepAlive(PLAY,CLIENTBOUND,packet),timestamp);
+    }
+    private static void timeoutFrame(Client client,byte[] reference)throws IOException{
+        var packet=client.read();
+        require(Arrays.equals(packet,reference),"native terminal timeout body differs");
+        equal(ConnectionPackets.readDisconnect(PLAY,packet),
+                new NbtCodec.CompoundTag(Map.of("translate",new NbtCodec.StringTag(ConnectionKeepAlive.TIMEOUT_TRANSLATION))));
     }
 
     private static final List<String> RESUME_ORDER=List.of(

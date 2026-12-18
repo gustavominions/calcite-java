@@ -71,6 +71,11 @@ public final class InventoryMenu<S> {
         default boolean mayQuickCraft(int n, S stack) { return ordinaryPickup(n); }
         default boolean fitsItemEntity(S stack) { return true; }
         default void throwFromCursor(S stack) {}
+        /** Optional authoritative handoff; rejection keeps the entire cursor stack. */
+        default boolean commitCursorThrow(S stack) {
+            throwFromCursor(stack); // Preserve the legacy owner callback when no scoped sink is used.
+            return true;
+        }
         /** Queues the predicted, player-thrown stack with its owner; does not synthesize a cursor move. */
         default void throwFromSlot(int slot, S stack) { throwFromCursor(stack); }
         default void taken(int n, S stack) {}
@@ -270,8 +275,9 @@ public final class InventoryMenu<S> {
                 S carried = world.carried();
                 if (carried != null && world.fitsItemEntity(carried)) {
                     boolean all = h.button() == 0;
-                    world.throwFromCursor(all ? carried : size(carried, 1));
-                    world.setCarried(all ? null : size(carried, amount(carried) - 1));
+                    S thrown = all ? carried : size(carried, 1);
+                    if (world.commitCursorThrow(thrown))
+                        world.setCarried(all ? null : size(carried, amount(carried) - 1));
                 }
             }
             return ActionOutcome.DONE;

@@ -1,0 +1,237 @@
+package calcite.world;
+
+import calcite.wire.NbtCodec;
+import calcite.wire.NbtCodec.CompoundTag;
+import calcite.wire.NbtCodec.IntTag;
+import calcite.wire.NbtCodec.StringTag;
+import calcite.wire.NbtCodec.Tag;
+import static calcite.world.WorldChunk.Heightmap.*;
+
+import java.io.DataOutputStream;
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/** Mutable detached 3×3 worldgen write zone, with exact independent generation and final heightmaps. */
+final class FeatureRegion {
+    static final class OutOfRegion extends RuntimeException {
+        OutOfRegion() { super("Exception generating new chunk"); }
+    }
+    record Pos(int x,int y,int z) {
+        Pos move(int a,int b,int c) { return new Pos(x+a,y+b,z+c); }
+    }
+    record Poi(Pos pos,int before,int after) {}
+    record Tick(int kind,Pos pos,int priority) {}
+    private record TickKey(int kind,Pos pos) {}
+    private record BlockEntity(Tag data,boolean real) {}
+    private static final ChunkProperties PROPERTIES=ChunkProperties.vanilla26_4_1();
+    static final int AIR=SurfaceAssets.state("minecraft:air"),VOID=SurfaceAssets.state("minecraft:void_air");
+    private static final int UPDATE_KNOWN_SHAPE=16;
+    private final List<Chunk> chunks;
+    private final FeatureFacts facts;
+    private final NoiseTerrain.Level level;
+    private final int cx,cz;
+    private final BiomeZoom zoom;
+    private final ClimateBiomeSource.Resolver biomes;
+    private final List<Poi> poi=new ArrayList<>();
+    private int placementBudget=1<<20;
+
+    static final class Chunk {
+        final NoiseTerrain.Level level;
+        final int[] blocks,baseFloor=new int[256],baseSurface=new int[256],nonAir;
+        final List<List<Integer>> post=new ArrayList<>();
+        final int[][] finalHeights=new int[WorldChunk.Heightmap.values().length][];
+        final Map<Pos,BlockEntity> blockEntities=new HashMap<>();
+        final Map<TickKey,Tick> blocksScheduled=new LinkedHashMap<>(),fluidsScheduled=new LinkedHashMap<>();
+        final List<Tag> entities=new ArrayList<>();
+        Chunk(NoiseTerrain.Chunk base) {
+            level=base.level();
+            blocks=new int[level.height()*256]; nonAir=new int[level.height()/16];
+            for(int y=level.minY();y<level.topExclusive();y++) for(int z=0;z<16;z++) for(int x=0;x<16;x++) {
+                int state=base.state(x,y,z);
+                blocks[((y-level.minY())<<8)|(z<<4)|x]=state;
+                if(!PROPERTIES.air(state)) nonAir[(y-level.minY())>>4]++;
+            }
+            for(int z=0;z<16;z++) for(int x=0;x<16;x++) {
+                baseFloor[(z<<4)|x]=base.oceanFloor(x,z); baseSurface[(z<<4)|x]=base.worldSurface(x,z);
+            }
+            for(int i=0;i<level.height()/16;i++) post.add(new ArrayList<>(base.fluidUpdates((level.minY()>>4)+i)));
+        }
+        int state(Pos at) {
+            int sy=at.y-level.minY();
+            return nonAir[sy>>4]==0?AIR:blocks[(sy<<8)|((at.z&15)<<4)|(at.x&15)];
+        }
+        int store(Pos at,int state) {
+            int sy=at.y-level.minY(),local=(sy<<8)|((at.z&15)<<4)|(at.x&15),section=sy>>4;
+            if(nonAir[section]==0&&state==AIR) return AIR;
+            int old=blocks[local];
+            blocks[local]=state;
+            nonAir[section]+= (PROPERTIES.air(old)?0:-1)+(PROPERTIES.air(state)?0:1);
+            return old;
+        }
+        int height(WorldChunk.Heightmap kind,int x,int z) {
+            int at=((z&15)<<4)|(x&15);
+            if(kind==WORLD_SURFACE_WG) return baseSurface[at];
+            if(kind==OCEAN_FLOOR_WG) return baseFloor[at];
+            return prime(kind)[at];
+        }
+        int peek(WorldChunk.Heightmap kind,int x,int z) {
+            int at=((z&15)<<4)|(x&15);
+            if(kind==WORLD_SURFACE_WG||kind==OCEAN_FLOOR_WG||finalHeights[kind.ordinal()]!=null)
+                return height(kind,x,z);
+            return measure(kind,at);
+        }
+        private int measure(WorldChunk.Heightmap kind,int at) {
+            for(int y=level.height()-1;y>=0;y--) if(PROPERTIES.height(blocks[(y<<8)|at],kind.mask()))
+                return level.minY()+y+1;
+            return level.minY();
+        }
+        private int[] prime(WorldChunk.Heightmap kind) {
+            int i=kind.ordinal();
+            if(finalHeights[i]==null) {
+                int[] result=new int[256];
+                for(int at=0;at<256;at++) result[at]=measure(kind,at);
+                finalHeights[i]=result;
+            }
+            return finalHeights[i];
+        }
+        void update(Pos p) {
+            int column=((p.z&15)<<4)|(p.x&15);
+            for(var kind:new WorldChunk.Heightmap[]{WORLD_SURFACE,OCEAN_FLOOR,MOTION_BLOCKING,MOTION_BLOCKING_NO_LEAVES}) {
+                var prior=finalHeights[kind.ordinal()];
+                if(prior==null) prime(kind);
+                else prior[column]=measure(kind,column);
+            }
+        }
+        void emit(DataOutputStream out) throws IOException {
+            int[] states=blocks.clone();
+            for(int i=0;i<nonAir.length;i++) if(nonAir[i]==0) Arrays.fill(states,i*4096,(i+1)*4096,AIR);
+            TerrainOracle.writeChunk(new NoiseTerrain.Chunk(level,states,baseFloor,baseSurface,post),out);
+            for(var kind:new WorldChunk.Heightmap[]{WORLD_SURFACE,OCEAN_FLOOR,MOTION_BLOCKING,MOTION_BLOCKING_NO_LEAVES})
+                for(int z=0;z<16;z++) for(int x=0;x<16;x++) out.writeInt(height(kind,x,z));
+            var entries=blockEntities.entrySet().stream().sorted(Map.Entry.comparingByKey(Comparator.comparingInt(Pos::y)
+                    .thenComparingInt(Pos::z).thenComparingInt(Pos::x))).toList();
+            out.writeInt(entries.size());
+            for(var row:entries) { writePos(out,row.getKey()); out.write(NbtCodec.writeNetwork(row.getValue().data)); }
+            writeTicks(out,blocksScheduled); writeTicks(out,fluidsScheduled);
+            out.writeInt(entities.size());
+            for(var row:entities) out.write(NbtCodec.writeNetwork(row));
+        }
+        private void writeTicks(DataOutputStream out,Map<TickKey,Tick> ticks) throws IOException {
+            out.writeInt(ticks.size());
+            for(var value:ticks.values()) {
+                out.writeInt(value.kind); writePos(out,value.pos); out.writeInt(value.priority);
+            }
+        }
+    }
+
+    FeatureRegion(int cx,int cz,FeatureFacts facts,List<Chunk> chunks,long seed,ClimateBiomeSource.Resolver biomes) {
+        if(chunks.size()!=9) throw new IllegalArgumentException("a feature region needs nine freshly generated chunks");
+        this.cx=cx; this.cz=cz; this.facts=facts; this.chunks=List.copyOf(chunks); this.biomes=biomes; zoom=BiomeZoom.forSeed(seed);
+        level=chunks.getFirst().level;
+        for(var c:chunks) if(!level.equals(c.level)) throw new IllegalArgumentException("feature chunk heights differ");
+    }
+
+    void placementStep() {
+        if(--placementBudget<0) throw new IllegalArgumentException("feature region expansion budget exhausted");
+    }
+
+    NoiseTerrain.Level level() { return level; }
+    FeatureFacts facts() { return facts; }
+    boolean outside(int y) { return y<level.minY()||y>=level.topExclusive(); }
+
+    int state(Pos at) {
+        var c=resolve(at.x,at.z);
+        if(outside(at.y)) return VOID;
+        return c==null?AIR:c.state(at);
+    }
+
+    int height(WorldChunk.Heightmap kind,int x,int z) {
+        var c=resolve(x,z);
+        return c==null?level.minY():c.height(kind,x,z);
+    }
+
+    int peekHeight(WorldChunk.Heightmap kind,int x,int z) {
+        var c=resolve(x,z);
+        return c==null?level.minY():c.peek(kind,x,z);
+    }
+
+    int section(Pos p) {
+        if(outside(p.y)) return AIR;
+        var c=resolve(p.x,p.z);
+        return c==null?AIR:c.blocks[((p.y-level.minY())<<8)|((p.z&15)<<4)|(p.x&15)];
+    }
+
+    boolean canWrite(Pos p) { return !outside(p.y)&&chunk(p.x,p.z)!=null; }
+
+    void direct(Pos p,int state) {
+        var c=chunk(p.x,p.z);
+        if(c!=null&&!outside(p.y)) c.store(p,state);
+    }
+
+    String biome(Pos at) {
+        if(chunk(at.x,at.z)==null) throw new OutOfRegion();
+        int y=Math.clamp(at.y,level.minY(),level.topExclusive()-1);
+        var corner=zoom.corner(at.x,y,at.z);
+        int quartY=Math.clamp(corner.y(),level.minY()>>2,(level.topExclusive()-1)>>2);
+        return biomes.biomeAtQuart(corner.x(),quartY,corner.z());
+    }
+
+    boolean set(Pos at,int state,int flags) {
+        var c=chunk(at.x,at.z);
+        if(c==null||state<0||state>=PROPERTIES.stateCount()) return false;
+        if(outside(at.y)) return true;
+        int before=c.store(at,state);
+        c.update(at);
+        int oldPoi=facts.poi(before),newPoi=facts.poi(state);
+        if(before!=state&&oldPoi!=newPoi) poi.add(new Poi(at,oldPoi,newPoi));
+        if(facts.blockEntity(state)) {
+            var existing=c.blockEntities.get(at);
+            if(existing==null||!existing.real) {
+                var data=new HashMap<String,Tag>();
+                data.put("x",new IntTag(at.x)); data.put("y",new IntTag(at.y)); data.put("z",new IntTag(at.z)); data.put("id",new StringTag("DUMMY"));
+                c.blockEntities.put(at,new BlockEntity(new CompoundTag(data),false));
+            }
+        } else if(facts.blockEntity(before)) c.blockEntities.remove(at);
+        if((flags&UPDATE_KNOWN_SHAPE)==0) switch(FeatureFacts.block(state)) {
+            case "minecraft:brown_mushroom","minecraft:red_mushroom" -> mark(at);
+            case "minecraft:soul_sand","minecraft:magma_block" -> mark(at.move(0,1,0));
+        }
+        return true;
+    }
+
+    void mark(Pos at) {
+        var c=chunk(at.x,at.z);
+        if(c!=null&&!outside(at.y))
+            c.post.get((at.y-level.minY())>>4).add((at.x&15)|((at.y&15)<<4)|((at.z&15)<<8));
+    }
+
+    void schedule(boolean fluid,int kind,Pos at,int priority) {
+        var c=chunk(at.x,at.z);
+        if(c!=null) (fluid?c.fluidsScheduled:c.blocksScheduled).putIfAbsent(new TickKey(kind,at),new Tick(kind,at,priority));
+    }
+
+    void emit(DataOutputStream out) throws IOException {
+        for(var c:chunks) c.emit(out);
+        out.writeInt(poi.size());
+        for(var p:poi) { writePos(out,p.pos); out.writeInt(p.before); out.writeInt(p.after); }
+    }
+
+    private Chunk chunk(int x,int z) {
+        int dx=(x>>4)-cx+1,dz=(z>>4)-cz+1;
+        return dx>=0&&dx<3&&dz>=0&&dz<3?chunks.get(dz*3+dx):null;
+    }
+
+    private Chunk resolve(int x,int z) {
+        int dx=(x>>4)-cx,dz=(z>>4)-cz;
+        if(dx< -8||dx>8||dz< -8||dz>8) throw new OutOfRegion();
+        return chunk(x,z);
+    }
+
+    private static void writePos(DataOutputStream out,Pos p) throws IOException { out.writeInt(p.x); out.writeInt(p.y); out.writeInt(p.z); }
+}

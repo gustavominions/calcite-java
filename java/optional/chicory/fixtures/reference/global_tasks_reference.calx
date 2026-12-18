@@ -1,0 +1,99 @@
+// Actual pinned global Scheduler / TaskBatch, inert synthetic facts and no execution of callbacks.
+module global_tasks_reference
+import plugin.services.{Firing, Follows, Scheduler, TaskBatch}
+import std.bytes.{hex}
+
+fn ticket(label: String, got: (i32, u64), wanted_status: i32, id: u64) {
+    if got != (wanted_status, id) { panic("task reservation changed: {label}") }
+    println("{label} status={got.0} id={got.1}")
+}
+
+fn status(label: String, got: i32, want: i32) {
+    if got != want { panic("task cancel changed: {label}") }
+    println("{label} status={got}")
+}
+
+fn ready(label: String, s: Scheduler, tick: i64, want: List<u64>) {
+    var found: List<u64> = []
+    var ids: List<String> = []
+    for (id, global) in s.ready(tick) {
+        if not global { panic("nonglobal task in fixture") }
+        found.push(id)
+        ids.push("{id}")
+    }
+    if found != want { panic("task order changed: {label}") }
+    println("{label} ready={if ids.is_empty() { String("-") } else { ids.join(",") }}")
+}
+
+fn absent(label: String, got: Firing?) {
+    if got != none { panic("unexpected firing {label}") }
+    println("{label} absent")
+}
+
+fn firing(label: String, got: Firing?, plugin: String, id: u64, callback: u32, captures: List<u8>) {
+    let value = got else panic("missing firing: {label}")
+    if value.plugin != plugin or value.id != id or value.callback != callback or value.follows != Follows.Global or value.captures != captures {
+        panic("altered firing: {label}")
+    }
+    let bytes = if value.captures.is_empty() { String("-") } else { hex(value.captures) }
+    println("{label} firing={value.plugin}:{value.id}:{value.callback}:{bytes}")
+}
+
+pub fn main() {
+    var s = Scheduler.new(2)
+    var cap: List<u8> = [0,255]
+    var a = TaskBatch {}
+    ticket("a-repeat", s.stage(mut a, "a", Follows.Global, 100, 0, 3, 11, cap.copy(), none), 0, 1)
+    cap[0] = 5
+    ticket("a-late", s.stage(mut a, "a", Follows.Global, 100, 2, 0, 12, [], none), 0, 2)
+    ticket("a-limit", s.stage(mut a, "a", Follows.Global, 100, 1, 0, 90, [], none), -1, 0)
+    s.accept(a, "a", none)
+    var b = TaskBatch {}
+    status("foreign-cancel", s.stage_cancel(mut b, "b", 1, none), -9)
+    ticket("b-first", s.stage(mut b, "b", Follows.Global, 100, 1, 0, 21, [], none), 0, 3)
+    s.accept(b, "b", none)
+    {
+        var aborted = TaskBatch {}
+        status("abort-cancel", s.stage_cancel(mut aborted, "a", 2, none), 0)
+        ticket("abort-replacement", s.stage(mut aborted, "a", Follows.Global, 100, 0, 0, 91, [], none), 0, 4)
+    }
+    ready("zero-delay", s, 100, [])
+    ready("one-tick", s, 101, [1,3])
+    ready("still-kept", s, 102, [1,3,2])
+    absent("not-yet-due", s.take_due(100, 1))
+    {
+        var replacement = TaskBatch {}
+        status("commit-cancel", s.stage_cancel(mut replacement, "a", 2, none), 0)
+        status("duplicate-cancel", s.stage_cancel(mut replacement, "a", 2, none), -9)
+        ticket("replacement", s.stage(mut replacement, "a", Follows.Global, 100, 0, 0, 13, [0xAA], none), 0, 5)
+        ticket("replacement-limit", s.stage(mut replacement, "a", Follows.Global, 100, 0, 0, 92, [], none), -1, 0)
+        s.accept(replacement, "a", none)
+    }
+    {
+        var pending = TaskBatch {}
+        ticket("pending", s.stage(mut pending, "b", Follows.Global, 100, 1, 0, 93, [], none), 0, 6)
+        status("cancel-pending", s.stage_cancel(mut pending, "b", 6, none), 0)
+        ticket("next-pending", s.stage(mut pending, "b", Follows.Global, 100, 1, 0, u32.MAX, [], none), 0, 7)
+        s.accept(pending, "b", none)
+    }
+    ready("ordered", s, 101, [1,3,5,7])
+    status("cancel-after-ready", s.cancel("b", 3), 0)
+    absent("canceled-before-take", s.take_due(101, 3))
+    absent("aborted-id", s.take_due(101, 4))
+    ready("overdue", s, 103, [1,5,7])
+    firing("take-repeat", s.take_due(103, 1), "a", 1, 11, [0,255])
+    firing("take-replacement", s.take_due(103, 5), "a", 5, 13, [0xAA])
+    firing("take-unsigned-callback", s.take_due(103, 7), "b", 7, u32.MAX, [])
+    absent("take-once", s.take_due(103, 5))
+    ready("no-catch-up", s, 105, [])
+    ready("next-repeat", s, 106, [1])
+    firing("repeat-keeps-id", s.take_due(106, 1), "a", 1, 11, [0,255])
+
+    var big = Scheduler.new(1)
+    ticket("unsigned-delay", big.schedule("c", Follows.Global, 0, u32.MAX, u32.MAX, 99, []), 0, 1)
+    ready("unsigned-before", big, 4294967294, [])
+    firing("unsigned-take", big.take_due(4294967295, 1), "c", 1, 99, [])
+    ready("unsigned-repeat", big, 8589934590, [1])
+    var zero = Scheduler.new(0)
+    ticket("zero-limit", zero.schedule("c", Follows.Global, 0, 0, 0, 0, []), -1, 0)
+}

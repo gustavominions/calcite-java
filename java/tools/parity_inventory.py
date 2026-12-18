@@ -160,6 +160,54 @@ def failure(axis_pdf, status, case_id, probe, reason=None):
     axis_pdf.add(probe, case_id, status, **({"reason": str(reason)} if reason else {}))
 
 
+class ReplayAdapterBatches:
+    """Recreate verified processes at explicit case boundaries, never on a failed request."""
+
+    def __init__(self, java_command, native_command, upstream, limit, fingerprint=None):
+        self.java_command = java_command
+        self.native_command = native_command
+        self.upstream = upstream
+        self.limit = limit
+        self.fingerprint = fingerprint
+        self.children = None
+        self.hello = None
+        self.processes = None
+        self.cases = 0
+
+    def __enter__(self):
+        self._open()
+        return self
+
+    def __exit__(self, *failure):
+        if self.children is not None:
+            return self.children.__exit__(*failure)
+        return False
+
+    def _open(self):
+        if self.children is not None:
+            previous, self.children = self.children, None
+            previous.close()
+        if self.native_command is not None and self.fingerprint is not None:
+            require(sha(Path(self.native_command[0]).read_bytes()) == self.fingerprint,
+                    "pinned native executable changed before restarting oracle session")
+        with ExitStack() as fresh:
+            java, j_hello = fresh.enter_context(adapter(self.java_command, self.upstream, "calcite-java"))
+            native, n_hello = (fresh.enter_context(adapter(self.native_command, self.upstream, "calcite"))
+                               if self.native_command is not None else (None, None))
+            expected = (j_hello, n_hello)
+            require(self.hello is None or self.hello == expected, "restarted oracle Hello changed")
+            self.hello = expected
+            self.processes = (java, native)
+            self.children = fresh.pop_all()
+            self.cases = 0
+
+    def next_case(self):
+        if self.cases == self.limit:
+            self._open()
+        self.cases += 1
+        return self.processes
+
+
 class SweepProgress:
     """Optional stderr-only progress; numbers count classified selected cases, not matches."""
 
@@ -193,7 +241,7 @@ class SweepProgress:
         self.completed += self.size
 
 
-def sweep(upstream, expected, selected, jp, j_hello, native, n_hello, selected_native, progress=None):
+def sweep(upstream, expected, selected, jp, j_hello, native, n_hello, selected_native, progress=None, before_case=None):
     gold = Axis()
     original = Axis()
     request_id = 0
@@ -225,6 +273,8 @@ def sweep(upstream, expected, selected, jp, j_hello, native, n_hello, selected_n
             if case.get("system", platform.system().lower()) != platform.system().lower():
                 both("platform_excluded", case["system"])
                 continue
+            if before_case is not None:
+                jp, native = before_case()
             request_id += 1
             frame = {"type": "run", "id": request_id, "probe": probe, "case": ident, "input": case["input"]}
             payload = [blob(x) for x in case.get("blobs", [])]
@@ -305,10 +355,14 @@ def main():
     parser.add_argument("--native-probe", action="append", help="Native subset (default: selected, Java-advertised probes)")
     parser.add_argument("--gate", default="vanilla-full", choices=("vanilla-full", "native-full", "vanilla-slice",
                         "native-slice", "observe"))
+    parser.add_argument("--cases-per-session", type=int,
+                        help="Split the isolated structures probe into sessions of this many replayed cases")
     parser.add_argument("--progress", action="store_true", help="Report completed case counts and elapsed time to stderr")
     parser.add_argument("--report", required=True, type=Path)
     a = parser.parse_args()
     try:
+        require(a.cases_per_session is None or 1 <= a.cases_per_session <= 10000,
+                "cases per session must be between 1 and 10000")
         require(not a.carver_assets or a.surface_assets, "carver assets require a local surface export")
         require(not a.structure_assets or (a.surface_assets and a.vanilla_bundle),
                 "structure assets require both a local surface export and the verified official bundle")
@@ -316,6 +370,8 @@ def main():
         manifest, expected, quarantined, manifest_hash = load_reference(upstream)
         denominator = manifest["recorded_cases"]
         selected = set(a.probe or expected)
+        require(a.cases_per_session is None or selected == {"structures"},
+                "case batches require the independently replayable structures probe by itself")
         selected_native = set(a.native_probe or selected)
         require(selected <= expected.keys(), "unknown selected probe")
         require(selected_native <= selected, "native probes must be in the selected probe set")
@@ -340,10 +396,21 @@ def main():
                 java_command.extend(("--carver-assets", str(a.carver_assets.resolve())))
             if a.structure_assets is not None:
                 java_command.extend(("--structure-assets", str(a.structure_assets.resolve())))
-            jp, j_hello = stack.enter_context(adapter(java_command, upstream, "calcite-java"))
-            native, n_hello = stack.enter_context(adapter([str(native_binary)], upstream, "calcite")) if native_binary else (None, None)
+            native_command = [str(native_binary)] if native_binary else None
+            before_case = None
+            if a.cases_per_session is not None:
+                batches = stack.enter_context(ReplayAdapterBatches(
+                    java_command, native_command, upstream, a.cases_per_session, native_hash))
+                jp, native = batches.processes
+                j_hello, n_hello = batches.hello
+                before_case = batches.next_case
+            else:
+                jp, j_hello = stack.enter_context(adapter(java_command, upstream, "calcite-java"))
+                native, n_hello = (stack.enter_context(adapter(native_command, upstream, "calcite"))
+                                   if native_command is not None else (None, None))
             progress = SweepProgress(expected, selected, sys.stderr) if a.progress else None
-            gold, original = sweep(upstream, expected, selected, jp, j_hello, native, n_hello, selected_native, progress)
+            gold, original = sweep(upstream, expected, selected, jp, j_hello, native, n_hello,
+                                   selected_native, progress, before_case)
         gv = gold.report(denominator)
         nv = original.report(denominator)
         differences = annotate_divergences(gv, nv, json.loads(DIVERGENCES.read_text()), native_verified)
@@ -376,6 +443,8 @@ def main():
             "gates": gates, "requested_gate": a.gate,
             "server_parity_claim": False,
         }
+        if a.cases_per_session is not None:
+            result["cases_per_adapter_session"] = a.cases_per_session
         a.report.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         for name, axis in result["axes"].items():
             counts = ", ".join(f"{k}={v}" for k, v in sorted(axis["totals"].items()))

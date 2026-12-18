@@ -11,6 +11,7 @@ import calcite.runtime.PlayInventoryIngress;
 import calcite.runtime.SavedPlayerPosition;
 import calcite.runtime.StockPlayerSlots;
 import calcite.runtime.StockCursorReturn;
+import calcite.runtime.StockCursorDrops;
 import calcite.wire.LoginConfigurationSession;
 import calcite.wire.LoginConfigurationSession.Result;
 import calcite.wire.LoginPackets;
@@ -369,6 +370,7 @@ public final class StockInventoryTcpTest {
         final PinnedVanillaRegistrySnapshot registry;
         final LoginPackets.Profile profile;
         final boolean stockCloseOutputs;
+        final int dropCapacity;
         final SavedWorldTcpAdmissionTest.Headless base;
         final ConfigSpawnBridge spawn;
         final BoundedPlayTranscript play;
@@ -385,6 +387,11 @@ public final class StockInventoryTcpTest {
 
         Peer(Path root, SavedWorldStart world, PinnedVanillaRegistrySnapshot registry, PlayerSaveFiles files,
              ExecutorService storage, LoginPackets.Profile profile, int entity, boolean stockCloseOutputs) {
+            this(root, world, registry, files, storage, profile, entity, stockCloseOutputs, 0);
+        }
+
+        Peer(Path root, SavedWorldStart world, PinnedVanillaRegistrySnapshot registry, PlayerSaveFiles files,
+             ExecutorService storage, LoginPackets.Profile profile, int entity, boolean stockCloseOutputs, int dropCapacity) {
             this.root = root;
             this.world = world;
             this.registry = registry;
@@ -392,6 +399,7 @@ public final class StockInventoryTcpTest {
             this.storage = storage;
             this.profile = profile;
             this.stockCloseOutputs = stockCloseOutputs;
+            this.dropCapacity = dropCapacity;
             this.base = new SavedWorldTcpAdmissionTest.Headless(world, registry, profile, null, null, entity, ORIGIN);
             spawn = new ConfigSpawnBridge(this, 1, Duration.ofSeconds(8));
             play = new BoundedPlayTranscript(this, 16, 4, Duration.ofSeconds(4));
@@ -399,6 +407,7 @@ public final class StockInventoryTcpTest {
 
         int inventoryActions() { return stock.actions.get(); }
         int failedInventoryActions() { return stock.actionErrors.get(); }
+        StockCursorDrops dropOwner() { return Objects.requireNonNull(stock.drops); }
 
         @Override public PlayerPlacement begin(Result authenticated) throws IOException { return base.begin(authenticated); }
         @Override public void recheckAdmission(Result authenticated) { base.recheckAdmission(authenticated); }
@@ -407,7 +416,8 @@ public final class StockInventoryTcpTest {
         @Override public PlayJoinBootstrap.Bootstrap bootstrap(Result authenticated, PlayerPlacement.Join joined) throws IOException {
             var bootstrap = base.bootstrap(authenticated, joined);
             equal(joined.mode(), PlayJoinPackets.GameMode.SURVIVAL);
-            stock = new StockOwner(StockPlayerSlots.restore(initial), base::inventoryReady, stockCloseOutputs);
+            stock = new StockOwner(StockPlayerSlots.restore(initial), base::inventoryReady, stockCloseOutputs,
+                    dropCapacity == 0 ? null : new StockCursorDrops(authenticated.profile().id(), dropCapacity));
             var existing = base.tail;
             base.tail = new PlayPreChunkJoin(existing.others(), existing.self(), existing.border(), existing.time(), existing.spawn(),
                     existing.weather(), existing.ticking(), existing.steps(), existing.view(), existing.postEffects(),
@@ -425,6 +435,7 @@ public final class StockInventoryTcpTest {
             equal(ending.reason(), expected);
             if (ending.reason() != BoundedPlayTranscript.CloseReason.PEER_EOF) return;
             require(stock.carried() == null, "fixture does not authoritatively discard a cursor item");
+            require(stock.drops == null || stock.drops.pending() == 0, "fixture must retire accepted stock to its world owner before save");
             var stable = StockPlayerSlots.write(initial, stock.items, 5);
             storage.submit(() -> {
                 try { files.save(authenticated.profile().id(), stable); saved.complete(null); }
@@ -515,16 +526,18 @@ public final class StockInventoryTcpTest {
         final BooleanSupplier ready;
         final boolean stockCloseOutputs;
         final InventoryMenu<Stack> menu;
+        final StockCursorDrops drops;
         final AtomicInteger actions = new AtomicInteger();
         final AtomicInteger actionErrors = new AtomicInteger();
         final PlayContainerPackets.ContentUpdate<Stack> initial;
         private PlayContainerPackets.ContentUpdate<Stack> bootstrap;
         private Stack held;
         private Consumer<byte[]> send;
-        StockOwner(PlayerInventory<Stack> items, BooleanSupplier ready, boolean stockCloseOutputs) {
+        StockOwner(PlayerInventory<Stack> items, BooleanSupplier ready, boolean stockCloseOutputs, StockCursorDrops drops) {
             this.items = items;
             this.ready = ready;
             this.stockCloseOutputs = stockCloseOutputs;
+            this.drops = drops;
             menu = new InventoryMenu<>(this, 0);
             menu.initialize();
             initial = Objects.requireNonNull(bootstrap);
@@ -582,6 +595,10 @@ public final class StockInventoryTcpTest {
             owner();
             try { send.accept(PlayContainerPackets.writeCursor(cursor, CODEC)); }
             catch (ProtocolException e) { throw new UncheckedIOException(e); }
+        }
+        @Override public boolean commitCursorThrow(Stack stock) {
+            owner();
+            return drops == null ? InventoryMenu.World.super.commitCursorThrow(stock) : drops.offer(stock);
         }
         @Override public void closeInventory() {
             owner();

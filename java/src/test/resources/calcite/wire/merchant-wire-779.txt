@@ -1,0 +1,23 @@
+m villager 36c80105be030600018c0800000000000000000000000c0000000a000000023d4ccccd00000005be03060004860800000000000000020000001000000005fffffff83d4ccccdfffffffa8c08050003950800000001000000080000000800000007000000003e00000000000000890a0f0006c208000001920902000000000000000000030000000c000000003dcccccd0000000a8009010002920900000000000000000000000400000001000000083e8000000000000404ac020101
+m wandering 3609028009010002920900000000000000000000000400000001000000083e80000000000004be030600018c0800000000000000000000000c0000000a000000023d4ccccd0000000500000000
+m wire_empty 36000000000000
+s first 3400
+s correct 3403
+s negative 34ffffffff0f
+s absent 348010
+v empty 0 minecraft:air 0 minecraft:air 0 -1 minecraft:air 0
+v baseline 0 minecraft:pumpkin 9 minecraft:air 0 0 minecraft:emerald 1
+v floor_boundary 0 minecraft:pumpkin 8 minecraft:air 0 1 minecraft:apple 4
+v negative_or_zero_hint -1 minecraft:pumpkin 9 minecraft:air 0 0 minecraft:emerald 1
+v picked_nonzero 1 minecraft:pumpkin 9 minecraft:air 0 1 minecraft:apple 4
+v discount_lower_cap 1 minecraft:pumpkin 1 minecraft:air 0 1 minecraft:apple 4
+v above_hint_scans 99 minecraft:pumpkin 9 minecraft:air 0 0 minecraft:emerald 1
+v mismatch_no_scan 3 minecraft:pumpkin 9 minecraft:air 0 -1 minecraft:air 0
+v out_of_stock 2 minecraft:emerald 5 minecraft:air 0 2 minecraft:air 0
+v two_costs 3 minecraft:ender_pearl 16 minecraft:book 2 3 minecraft:bread 6
+v below_limited_stack 3 minecraft:ender_pearl 15 minecraft:book 2 -1 minecraft:air 0
+v swap_payments 3 minecraft:book 2 minecraft:ender_pearl 16 3 minecraft:bread 6
+v short_second_cost 3 minecraft:ender_pearl 16 minecraft:book 1 -1 minecraft:air 0
+v second_slot_only 0 minecraft:air 0 minecraft:pumpkin 9 0 minecraft:emerald 1
+v requires_second_slot_empty 0 minecraft:pumpkin 9 minecraft:book 1 -1 minecraft:air 0
+v nonstackable_cap 4 minecraft:water_bucket 1 minecraft:air 0 4 minecraft:book 2

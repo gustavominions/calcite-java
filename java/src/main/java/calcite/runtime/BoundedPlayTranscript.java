@@ -2,8 +2,10 @@ package calcite.runtime;
 
 import calcite.game.AuthoritativeMovement;
 import calcite.game.PlayMotionBinding;
+import calcite.wire.ConnectionPackets;
 import calcite.wire.LoginConfigurationSession.Result;
 import calcite.wire.MinecraftProtocol;
+import calcite.wire.NbtCodec;
 import calcite.wire.PacketReader;
 import calcite.wire.PacketRegistry;
 import calcite.wire.ProtocolException;
@@ -50,7 +52,7 @@ public final class BoundedPlayTranscript {
         /** Owner only, exactly once for a successfully installed session; not a socket callback. */
         default void closed(Result authenticated, CloseInfo info)throws IOException {}
     }
-    public enum CloseReason { PEER_EOF, REJECTED_PACKET, TRANSPORT_FAILURE, OWNER_FAILURE, OWNER_SHUTDOWN }
+    public enum CloseReason { PEER_EOF, REJECTED_PACKET, TRANSPORT_FAILURE, OWNER_FAILURE, OWNER_SHUTDOWN, KEEP_ALIVE_FAILED }
     public record CloseInfo(CloseReason reason, AuthoritativeMovement.Snapshot snapshot,
                             Optional<IOException> failure, Optional<PlaySavedRealmTransfer.Anchor> savedRealm) {
         public CloseInfo(CloseReason reason,AuthoritativeMovement.Snapshot snapshot,Optional<IOException> failure){
@@ -203,13 +205,16 @@ public final class BoundedPlayTranscript {
         final CountDownLatch done=new CountDownLatch(1);
         final AtomicReference<IOException> reported=new AtomicReference<>();
         volatile boolean eof,finished,transportLeft;
+        // Single small owner-selected terminal body; no ordinary traffic can occupy this reservation.
+        // Once installed, the writer drains previously published groups then owns the terminal write.
+        volatile byte[] terminal;
         Session session;    // owner only
         AuthoritativeMovement.Snapshot latest;
         ConnectionKeepAlive liveness;
         SwingViewer viewer;
         boolean closing, reloadRequested, reconfiguring;
         long reconfigurationBegan;
-        boolean canTrack(){return !eof&&!closing&&!finished&&!reloadRequested&&!reconfiguring&&reported.get()==null;}
+        boolean canTrack(){return !eof&&!closing&&!finished&&terminal==null&&!reloadRequested&&!reconfiguring&&reported.get()==null;}
         Exchange(Result auth,PacketChannel channel,int in,int out,PlayRegistryResume reload){
             authenticated=auth;this.channel=channel;this.reload=reload;inbound=new ArrayBlockingQueue<>(in);outbound=new ArrayBlockingQueue<>(out);
         }
@@ -340,11 +345,13 @@ public final class BoundedPlayTranscript {
     }
     private void send(Exchange e){
         try{
-            while(!e.finished||!e.outbound.isEmpty()){
+            while((!e.finished&&e.terminal==null)||!e.outbound.isEmpty()){
                 var group=e.outbound.poll(20,TimeUnit.MILLISECONDS);
                 if(group!=null)try{for(byte[] p:group.bodies)e.channel.send(p);}
                 finally{e.outboundBytes.addAndGet(-group.bytes);}
             }
+            var terminal=e.terminal;
+            if(terminal!=null)e.channel.send(terminal);
         }catch(IOException io){e.stopInput(io);}
         catch(InterruptedException stop){Thread.currentThread().interrupt();}
     }
@@ -356,6 +363,8 @@ public final class BoundedPlayTranscript {
     /** One authoritative tick; time is recorded monotonic milliseconds. */
     public void tick(long now){
         bindOwner();var e=lease.get();if(e==null||e.finished)return;
+        // Original close marks/rejects input this turn. Its next connection pass removes the player.
+        if(e.terminal!=null){finish(e,CloseReason.KEEP_ALIVE_FAILED);return;}
         if(e.reported.get()!=null){
             finish(e,e.reported.get() instanceof ProtocolException?CloseReason.REJECTED_PACKET:CloseReason.TRANSPORT_FAILURE);
             return;
@@ -402,7 +411,10 @@ public final class BoundedPlayTranscript {
                 if(id==CHUNK_ACK)s.view.batchReceived(packet);
                 else if(id==KEEP_ALIVE){
                     var d=PacketRegistry.Direction.SERVERBOUND;
-                    if(!e.liveness.answer(ConnectionKeepAlive.challenge(PLAY,d,packet),now))throw new ProtocolException(ConnectionKeepAlive.TIMEOUT_TRANSLATION);
+                    if(!e.liveness.answer(ConnectionKeepAlive.challenge(PLAY,d,packet),now)){
+                        moveView(s,e.latest,outputs);
+                        endKeepAlive(e,outputs);return;
+                    }
                 }else if(id==CLIENT_COMMAND&&s.respawn!=null)respawn(e,packet,outputs);
                 else if(PlayMotionBinding.supports(id))apply(e,s.motion.receive(packet),outputs);
                 else if(s.inventory!=null&&PlayInventoryIngress.supports(id))s.inventory.receive(id,packet,outputs::add);
@@ -415,24 +427,37 @@ public final class BoundedPlayTranscript {
             var end=s.motion.endOwnerTick(true);apply(e,end,outputs);
             if(s.inventory!=null)s.inventory.broadcast(outputs::add);
             if(e.eof&&e.inbound.isEmpty()){e.emit(outputs.bodies);finish(e,CloseReason.PEER_EOF);return;}
-            // View center changes precede subsequent chunk batches, not gameplay correction packets.
+            moveView(s,end.snapshot(),outputs);
+            var alive=e.liveness.tick(now);
+            if(alive.kind()==ConnectionKeepAlive.Kind.TIMEOUT){endKeepAlive(e,outputs);return;}
+            // The Play listener's liveness follows gameplay outputs and precedes the regional chunk barrier.
             e.emit(outputs.bodies);
+            if(alive.kind()==ConnectionKeepAlive.Kind.CHALLENGE)e.emit(List.of(ConnectionKeepAlive.packet(PLAY,PacketRegistry.Direction.CLIENTBOUND,alive.challenge())));
             // Clean saved-realm handoff waits for an ACK before publishing a target batch; no old ACK can fill its window.
             if(s.awaitingRealmAck<0){
-                moveView(e,end.snapshot());s.saved.pump(s.view,s.readBudget);
+                s.saved.pump(s.view,s.readBudget);
                 // Track against previously queued batches, never a batch being marked sent this turn.
                 if(s.orb!=null)e.emit(s.orb.observe(end.snapshot(),s.view));
                 var center=chunk(end.snapshot());
                 for(var batch:s.view.next(center,false))e.emit(batch.packets());
             }
-            var alive=e.liveness.tick(now);
-            if(alive.kind()==ConnectionKeepAlive.Kind.TIMEOUT)throw new ProtocolException(ConnectionKeepAlive.TIMEOUT_TRANSLATION);
-            if(alive.kind()==ConnectionKeepAlive.Kind.CHALLENGE)e.emit(List.of(ConnectionKeepAlive.packet(PLAY,PacketRegistry.Direction.CLIENTBOUND,alive.challenge())));
         }catch(IOException|RuntimeException failed){
             e.stopInput(failed instanceof IOException io?io:new IOException("owner could not process Play",failed));
             finish(e,failed instanceof ProtocolException?CloseReason.REJECTED_PACKET:CloseReason.OWNER_FAILURE);
         }
     }
+    private static void endKeepAlive(Exchange e,TickOutput preceding)throws IOException {
+        var key=ConnectionKeepAlive.TIMEOUT_TRANSLATION;
+        var reason=new NbtCodec.CompoundTag(Map.of("translate",new NbtCodec.StringTag(key)));
+        byte[] body=ConnectionPackets.disconnect(PLAY,reason);
+        var failure=new ProtocolException(key);
+        try{e.emit(preceding.bodies);}
+        catch(IOException saturated){failure.addSuppressed(saturated);} // Existing queue still drains.
+        e.reported.compareAndSet(null,failure);
+        e.terminal=body;
+        e.stopInput(null);
+    }
+
     private void respawn(Exchange e,byte[] packet,TickOutput outputs)throws IOException{
         if(calcite.wire.PlayRespawnPackets.readClientCommand(packet)!=calcite.wire.PlayRespawnPackets.ClientCommand.PERFORM_RESPAWN)
             throw new ProtocolException("only ordinary respawn is supported on this saved route");
@@ -518,8 +543,10 @@ public final class BoundedPlayTranscript {
         byte[] correction=reply.correctionPacket();if(correction!=null)outputs.add(correction);
     }
     private static ChunkPos chunk(AuthoritativeMovement.Snapshot pos){return ChunkPos.containing(pos.position().x(),pos.position().z());}
-    private static void moveView(Exchange e,AuthoritativeMovement.Snapshot snapshot)throws IOException{
-        e.emit(e.session.view.track(new PlayerChunkView.View(chunk(snapshot),e.session.radius),snapshot.profile().body().alive()).packets());
+    private static void moveView(Session s,AuthoritativeMovement.Snapshot snapshot,TickOutput outputs)throws IOException{
+        if(s.awaitingRealmAck>=0)return;
+        for(var packet:s.view.track(new PlayerChunkView.View(chunk(snapshot),s.radius),snapshot.profile().body().alive()).packets())
+            outputs.add(packet);
     }
     private void finish(Exchange e, CloseReason reason){
         if(e.finished||e.closing)return;
@@ -542,6 +569,6 @@ public final class BoundedPlayTranscript {
     public void shutdownOnCoordinator(){
         bindOwner();stopped=true;
         var e=lease.get();if(e==null||e.finished)return;
-        e.stopInput(null);finish(e,CloseReason.OWNER_SHUTDOWN);
+        e.stopInput(null);finish(e,e.terminal!=null?CloseReason.KEEP_ALIVE_FAILED:CloseReason.OWNER_SHUTDOWN);
     }
 }

@@ -1,0 +1,89 @@
+/// Protocol 779 merchant preview and packets using real original offers and merchant menu logic.
+module merchant_wire_fixture
+import nbt.snbt.{parse}
+import nbt.tag.{Tag}
+import protocol.play.{ClientboundMerchantOffers,ServerboundSelectTrade}
+import protocol.state.{State}
+import protocol.wire.{Writer,write_packet}
+import registry.components.{ItemCodecs}
+import registry.registries.{Registries,builtin_registries}
+import registry.streams.{Streams}
+import std.bytes.{hex}
+import world.inventory.{Inventory}
+import world.item.{SentOffers}
+import world.menu.{Effect,Slots,count_of,MERCHANT_MENU,select_trade,update_sell}
+
+fn tag(text:str)->Tag{return parse(String(text))!}
+fn emit(w:own Writer,kind:str,label:str){
+    if let failure=w.problem(){panic(failure)}
+    println("{kind} {label} {hex(w.into_bytes())}")
+}
+fn packet(stacks:List<Tag>,r:Registries,label:str,id:i32,level:i32,xp:i32,villager:bool){
+    var w=Writer.new()
+    let sent=SentOffers.of(stacks,Streams.new(),r)
+    write_packet(ClientboundMerchantOffers{container_id:id,offers:sent,level:level,xp:xp,show_progress:villager,can_restock:villager},State.Play,mut w)
+    emit(w,"m",label)
+}
+fn stack(id:str,count:i32)->Tag?{
+    if count==0{return none}
+    var m=JavaHashMap<String,Tag>()
+    m.insert("id",Tag.Str(String(id)))
+    m.insert("count",Tag.Int(count))
+    return some(Tag.Compound(m))
+}
+fn stack_id(t:own Tag?)->String{
+    let Tag.Compound(m)=t ?? Tag.End else return String("minecraft:air")
+    if let Tag.Str(id)=m["id"]{return id.copy()}
+    return String("minecraft:air")
+}
+fn preview(offers:List<Tag>,items:ItemCodecs,label:str,hint:i32,a:str,an:i32,b:str,bn:i32){
+    var s=Slots{inv:Inventory.empty(),container:[stack(a,an),stack(b,bn),none],kind:MERCHANT_MENU,offers:offers.copy(),hint:hint}
+    var effects=List<Effect>()
+    update_sell(mut s,items,mut effects)
+    let result=s.container[2].copy()
+    println("v {label} {hint} {a} {an} {b} {bn} {s.active} {stack_id(result.copy())} {count_of(result)}")
+}
+fn select(items:ItemCodecs,offers:List<Tag>,id:i32,label:str){
+    var w=Writer.new()
+    let request=ServerboundSelectTrade{item:id}
+    write_packet(request,State.Play,mut w)
+    emit(w,"s",label)
+    // Exercise original select_trade in an empty, disposable menu. No real player or inventory is used.
+    var s=Slots{inv:Inventory.empty(),container:[none,none,none],kind:MERCHANT_MENU,offers:offers.copy()}
+    var effects=List<Effect>()
+    select_trade(mut s,id,items,mut effects)
+    assert(s.hint==id and s.active==-1 and s.container[2]==none)
+}
+pub fn main(){
+    let r=Registries{synced:[],builtin:builtin_registries()}
+    let items=ItemCodecs.new(Shared(r.copy()))
+    let offers:List<Tag> = [tag("\{buy:\{id:'minecraft:pumpkin',count:6\},sell:\{id:'minecraft:emerald'\},maxUses:12,xp:10,priceMultiplier:0.05f,specialPrice:2,demand:5\}"),
+      tag("\{buy:\{id:'minecraft:pumpkin',count:6\},sell:\{id:'minecraft:apple',count:4\},uses:2,maxUses:16,xp:5,priceMultiplier:0.05f,specialPrice:-8,demand:-6\}"),
+      tag("\{buy:\{id:'minecraft:emerald',count:5\},sell:\{id:'minecraft:gold_ingot',count:3\},uses:8,maxUses:8,xp:7,priceMultiplier:0.125f,specialPrice:0,demand:0\}"),
+      tag("\{buy:\{id:'minecraft:ender_pearl',count:15\},buyB:\{id:'minecraft:book',count:2\},sell:\{id:'minecraft:bread',count:6\},maxUses:3,xp:12,priceMultiplier:0.1f,specialPrice:0,demand:10\}"),
+      tag("\{buy:\{id:'minecraft:water_bucket'\},sell:\{id:'minecraft:book',count:2\},xp:1,priceMultiplier:0.25f,specialPrice:8,demand:4\}")]
+    packet(offers,r,"villager",200,4,300,true)
+    packet([offers[4].copy(),offers[0].copy()],r,"wandering",9,0,0,false)
+    // A low-level empty codec witness, not emitted by Network.send_offers.
+    packet([],r,"wire_empty",0,0,0,false)
+    select(items,offers,0,"first")
+    select(items,offers,3,"correct")
+    select(items,offers,-1,"negative")
+    select(items,offers,2048,"absent")
+    preview(offers,items,"empty",0,"minecraft:air",0,"minecraft:air",0)
+    preview(offers,items,"baseline",0,"minecraft:pumpkin",9,"minecraft:air",0)
+    preview(offers,items,"floor_boundary",0,"minecraft:pumpkin",8,"minecraft:air",0)
+    preview(offers,items,"negative_or_zero_hint", -1,"minecraft:pumpkin",9,"minecraft:air",0)
+    preview(offers,items,"picked_nonzero",1,"minecraft:pumpkin",9,"minecraft:air",0)
+    preview(offers,items,"discount_lower_cap",1,"minecraft:pumpkin",1,"minecraft:air",0)
+    preview(offers,items,"above_hint_scans",99,"minecraft:pumpkin",9,"minecraft:air",0)
+    preview(offers,items,"mismatch_no_scan",3,"minecraft:pumpkin",9,"minecraft:air",0)
+    preview(offers,items,"out_of_stock",2,"minecraft:emerald",5,"minecraft:air",0)
+    preview(offers,items,"two_costs",3,"minecraft:ender_pearl",16,"minecraft:book",2)
+    preview(offers,items,"below_limited_stack",3,"minecraft:ender_pearl",15,"minecraft:book",2)
+    preview(offers,items,"swap_payments",3,"minecraft:book",2,"minecraft:ender_pearl",16)
+    preview(offers,items,"short_second_cost",3,"minecraft:ender_pearl",16,"minecraft:book",1)
+    preview(offers,items,"second_slot_only",0,"minecraft:air",0,"minecraft:pumpkin",9)
+    preview(offers,items,"requires_second_slot_empty",0,"minecraft:pumpkin",9,"minecraft:book",1)
+    preview(offers,items,"nonstackable_cap",4,"minecraft:water_bucket",1,"minecraft:air",0)
+}

@@ -41,9 +41,15 @@ python3 tools/parity_inventory.py --upstream "$PINNED_UPSTREAM" \
   --native-adapter "$PINNED_NATIVE_RIG" --native-receipt "$PINNED_NATIVE_RECEIPT" \
   --structure-assets "$STRUCTURE_ASSETS" --surface-assets "$SURFACE_ASSETS" \
   --vanilla-bundle "$VANILLA_BUNDLE" --probe structures --gate native-slice \
-  --progress --report /tmp/calcite-structures-parity.json
+  --cases-per-session 8 --progress --report /tmp/calcite-structures-parity.json
 ```
 
 The report's recorded Mojang and native slice gates are distinct. They are not
 the full server gates. Omit the structure asset flag to measure the
 non-advertised default without enabling the oracle.
+
+The optional `--cases-per-session 8` is scoped to this independently
+replayable structures probe. It starts fresh adapters between fixed batches
+and verifies their identity, Hello and native executable fingerprint. It
+does not retry failed cases, skip cases, change goldens or relax either gate.
+The default long-lived scorer remains unchanged when the flag is omitted.

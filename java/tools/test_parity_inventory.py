@@ -6,9 +6,10 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+from contextlib import contextmanager
 
 sys.dont_write_bytecode = True
-from parity_inventory import Axis, SweepProgress, annotate_divergences, checked_file, sha, slice_match, sweep, verify_native_receipt
+from parity_inventory import Axis, ReplayAdapterBatches, SweepProgress, annotate_divergences, checked_file, sha, slice_match, sweep, verify_native_receipt
 from score_oracle import digest
 from oracle_unordered import sorted_registry_contents
 from test_unordered_registry_nbt import compound, frame, entry, record
@@ -73,6 +74,51 @@ class InventoryTest(unittest.TestCase):
             "parity: missing 0/1 started; selected 2/3 classified; 8.0s elapsed",
             "parity: missing 1/1 finished; selected 3/3 classified; 8.0s elapsed",
         ])
+
+    def test_batch_restarts_at_the_fixed_case_limit_with_same_hello(self):
+        opened, closed = [], []
+        @contextmanager
+        def fake(argv, cwd, ident):
+            proc = (ident, len(opened))
+            opened.append(proc)
+            try:
+                yield proc, {"adapter": ident, "probes": {"structures": 2}}
+            finally:
+                closed.append(proc)
+        with patch("parity_inventory.adapter", side_effect=fake):
+            with ReplayAdapterBatches(["java"], ["native"], pathlib.Path("."), 2) as batch:
+                first = batch.next_case()
+                self.assertEqual(first, batch.next_case())
+                second = batch.next_case()
+                self.assertNotEqual(first, second)
+                self.assertEqual(second, batch.next_case())
+                self.assertEqual(len(opened), 4)
+            self.assertCountEqual(opened, closed)
+
+    def test_batch_changed_hello_cannot_silently_resume(self):
+        yields = iter((2, 9))
+        @contextmanager
+        def fake(argv, cwd, ident):
+            yield "java", {"adapter": ident, "probes": {"structures": next(yields)}}
+        with patch("parity_inventory.adapter", side_effect=fake):
+            with ReplayAdapterBatches(["java"], None, pathlib.Path("."), 1) as batch:
+                batch.next_case()
+                with self.assertRaisesRegex(ValueError, "restarted oracle Hello changed"):
+                    batch.next_case()
+
+    def test_batch_refuses_a_changed_pinned_native_executable(self):
+        with tempfile.TemporaryDirectory() as temp:
+            native = pathlib.Path(temp) / "native"
+            native.write_bytes(b"pinned")
+            @contextmanager
+            def fake(argv, cwd, ident):
+                yield ident, {"adapter": ident, "probes": {"structures": 2}}
+            with patch("parity_inventory.adapter", side_effect=fake):
+                with ReplayAdapterBatches(["java"], [str(native)], native.parent, 1, sha(b"pinned")) as batch:
+                    self.assertEqual(batch.next_case(), ("calcite-java", "calcite"))
+                    native.write_bytes(b"substitution")
+                    with self.assertRaisesRegex(ValueError, "pinned native executable changed"):
+                        batch.next_case()
 
     def test_vanilla_normalization_does_not_hide_native_byte_difference(self):
         null_name = entry(1, b"\xc0\x80", b"\x13")

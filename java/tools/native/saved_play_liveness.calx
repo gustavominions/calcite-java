@@ -1,0 +1,30 @@
+module saved_play_liveness
+
+import chat.component.{Component}
+import protocol.common.{ClientboundKeepAlive,ServerboundKeepAlive,ClientboundDisconnect}
+import protocol.state.{State}
+import protocol.wire.{Wire,Packet,Writer,write_packet}
+
+fn emit<T: Wire + Packet>(p:T,state:State) {
+    var w=Writer.new()
+    write_packet(p,state,mut w)
+    if let problem=w.problem() { panic(problem) }
+    let digits: [rune;16]=['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f']
+    var line=String()
+    for b in w.into_bytes() {
+        line.push(digits[usize(b / 16)])
+        line.push(digits[usize(b & 15)])
+    }
+    println(line)
+}
+// Original KEEP_ALIVE_MS=15,000, with a fixture listener opened at 100,000.
+pub fn main() {
+    let start=100000i64
+    let interval=15000i64
+    let first=start+interval
+    let second=first+interval
+    emit(ClientboundKeepAlive { challenge:first },State.Play)
+    emit(ClientboundKeepAlive { challenge:second },State.Play)
+    emit(ClientboundDisconnect { reason:Component.translatable("disconnect.timeout",[]) },State.Play)
+    emit(ServerboundKeepAlive { challenge:first },State.Play)
+}
