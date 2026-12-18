@@ -1,0 +1,11 @@
+# pinned source 2246d8100a78d9ab7784a3907e5d95fb0e051c80: world/clocks.calx
+fresh	true	0	0	{"minecraft:overworld":{total_ticks:0L},"minecraft:the_end":{total_ticks:0L}}
+empty	false	0	0	{"minecraft:overworld":{total_ticks:0L},"minecraft:the_end":{total_ticks:0L}}
+loaded	false	1061158912	3196059648	{"minecraft:overworld":{partial_tick:0.75f,rate:0.5f,total_ticks:1000L},"minecraft:the_end":{partial_tick:-0.25f,paused:1b,rate:1.25f,total_ticks:-5L}}
+frozen	false	1061158912	3196059648	{"minecraft:overworld":{partial_tick:0.75f,rate:0.5f,total_ticks:1000L},"minecraft:the_end":{partial_tick:-0.25f,paused:1b,rate:1.25f,total_ticks:-5L}}
+rule-off	false	1061158912	3196059648	{"minecraft:overworld":{partial_tick:0.75f,rate:0.5f,total_ticks:1000L},"minecraft:the_end":{partial_tick:-0.25f,paused:1b,rate:1.25f,total_ticks:-5L}}
+step-1	true	1048576000	3196059648	{"minecraft:overworld":{partial_tick:0.25f,rate:0.5f,total_ticks:1001L},"minecraft:the_end":{partial_tick:-0.25f,paused:1b,rate:1.25f,total_ticks:-5L}}
+step-2	true	1061158912	3196059648	{"minecraft:overworld":{partial_tick:0.75f,rate:0.5f,total_ticks:1001L},"minecraft:the_end":{partial_tick:-0.25f,paused:1b,rate:1.25f,total_ticks:-5L}}
+step-3	true	1048576000	3196059648	{"minecraft:overworld":{partial_tick:0.25f,rate:0.5f,total_ticks:1002L},"minecraft:the_end":{partial_tick:-0.25f,paused:1b,rate:1.25f,total_ticks:-5L}}
+all-paused	true	0	0	{"minecraft:overworld":{paused:1b,total_ticks:3L},"minecraft:the_end":{paused:1b,total_ticks:4L}}
+floor-float	true	1063256064	1056964608	{"minecraft:overworld":{partial_tick:0.875f,rate:0.125f,total_ticks:2L},"minecraft:the_end":{partial_tick:0.5f,rate:1.5f,total_ticks:11L}}

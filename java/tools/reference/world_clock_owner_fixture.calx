@@ -1,0 +1,50 @@
+module world_clock_owner_fixture
+
+import nbt.snbt.{parse_compound}
+import nbt.tag.{Tag}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import world.clocks.{Clocks}
+
+fn names() -> List<Identifier> {
+    return [Identifier {namespace:"minecraft",path:"overworld"},Identifier {namespace:"minecraft",path:"the_end"}]
+}
+
+fn decoded(s: str) -> Clocks {
+    let Tag.Compound(root) = parse_compound(s)! else panic("fixture root")
+    var lines = List<Entry>()
+    let clocks = Clocks.load(names(),root,mut lines)
+    assert(lines.is_empty())
+    return clocks
+}
+
+fn row(label: str, clocks: Clocks) {
+    println("{label}\t{clocks.dirty}\t{clocks.clocks[0].partial_tick.to_bits()}\t{clocks.clocks[1].partial_tick.to_bits()}\t{clocks.pack().to_snbt()}")
+}
+
+fn owner_tick(clocks: mut Clocks,runs: bool,advance: bool) {
+    if runs { clocks.tick(advance) }
+}
+
+pub fn main() {
+    row("fresh",Clocks.fresh(names()))
+    row("empty",decoded(#"{data:{}}"#))
+    var normal = decoded(#"{data:{overworld:{total_ticks:1000L,partial_tick:0.75f,rate:0.5f},"minecraft:the_end":{total_ticks:-5L,partial_tick:-0.25f,rate:1.25f,paused:1b}}}"#)
+    row("loaded",normal)
+    owner_tick(mut normal,false,true)
+    row("frozen",normal)
+    owner_tick(mut normal,true,false)
+    row("rule-off",normal)
+    owner_tick(mut normal,true,true)
+    row("step-1",normal)
+    owner_tick(mut normal,true,true)
+    row("step-2",normal)
+    owner_tick(mut normal,true,true)
+    row("step-3",normal)
+    var paused = decoded(#"{data:{"minecraft:overworld":{total_ticks:3L,paused:1b},"minecraft:the_end":{total_ticks:4L,paused:1b}}}"#)
+    owner_tick(mut paused,true,true)
+    row("all-paused",paused)
+    var edge = decoded(#"{data:{"minecraft:overworld":{total_ticks:4L,partial_tick:-1.25f,rate:0.125f},"minecraft:the_end":{total_ticks:9L,partial_tick:0.99999994f,rate:1.5f}}}"#)
+    owner_tick(mut edge,true,true)
+    row("floor-float",edge)
+}
