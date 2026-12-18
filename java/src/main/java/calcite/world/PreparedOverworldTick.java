@@ -6,6 +6,7 @@ package calcite.world;
 import calcite.game.BlockPos.ChunkPos;
 import calcite.game.ScheduledBlockTicks;
 import calcite.game.ScheduledBlockTicks.Owned;
+import calcite.game.ScheduledBlockTicks.Saved;
 import calcite.wire.NbtCodec.CompoundTag;
 import calcite.wire.NbtCodec.LongTag;
 import java.util.HashMap;
@@ -68,6 +69,23 @@ public final class PreparedOverworldTick {
             blocks.unpack(chunk, gameTime);
             fluids.unpack(chunk, gameTime);
         }
+    }
+
+    /** Stage the position-bound proto ticks from a completed mark pass, without making it tick. */
+    boolean registerGeneratedPending(GeneratedPostMarks.Pending pending) {
+        var position = pending.position();
+        var owner = new ChunkPos(position.x(), position.z());
+        if (blocks == fluids || blocks.loaded(owner) || fluids.loaded(owner)) return false;
+        var ticks = pending.ticks();
+        if (!ownedProtoTicks(owner, ticks.blocks()) || !ownedProtoTicks(owner, ticks.fluids())) return false;
+        if (!pending.claim()) return false;
+        blocks.register(owner, ticks.blocks());
+        fluids.register(owner, ticks.fluids());
+        return true;
+    }
+
+    private static boolean ownedProtoTicks(ChunkPos owner, List<Saved> ticks) {
+        return ticks.stream().allMatch(tick -> tick.delay() == 0 && tick.position().chunk().equals(owner));
     }
 
     public long gameTime() { return gameTime; }

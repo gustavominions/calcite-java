@@ -67,6 +67,51 @@ impl WholeTick for Owner {
     fn barrier(mut self) {}
 }
 
+struct Cadence {
+    rate: TickRate = TickRate()
+    accepted: u64 = 0
+    attempt: u64 = 0
+    time: i64 = 40
+    global: Clocks
+    end: Clocks
+    late: Clocks
+}
+
+impl WholeTick for Cadence {
+    fn packet_phase(mut self, now: u64) -> bool {
+        self.attempt = now / 50000000
+        if self.attempt == 20 or self.attempt == 41 {
+            println("hold {self.attempt} {self.accepted} {self.time}")
+            return false
+        }
+        self.rate.frozen = self.attempt >= 21 and self.attempt < 41
+        // Network.advance_after_packets advances the server count before TickRate.tick.
+        self.accepted += 1
+        self.rate.tick()
+        return true
+    }
+
+    fn global_phase(mut self, now: u64) {
+        if self.rate.runs {
+            self.global.tick(true)
+            self.end.tick(true)
+            self.late.tick(true)
+        }
+        // The exact phase boundary for the age-only sync; no encoding or dispatch.
+        if self.accepted % 20 == 0 {
+            println("age {self.attempt} {self.accepted} {now} {self.time} {reading(self.global)} {reading(self.end)} {self.rate.runs}")
+        }
+    }
+
+    fn world_phase(mut self, now: u64) {
+        _ = now
+        if self.rate.runs { self.time += 1 }
+        if self.accepted % 20 == 0 { println("after age {self.accepted} {self.time}") }
+    }
+
+    fn barrier(mut self) {}
+}
+
 pub fn main() {
     var owner = Owner{
         global:make_bank(#"{data:{overworld:{total_ticks:1000L,partial_tick:0.75f,rate:0.5f}}}"#),
@@ -79,4 +124,13 @@ pub fn main() {
         if Regions<Bodies,i64>.tick_whole(mut owner,t*50000000) { done += 1 }
     }
     println("complete {done} {owner.time}")
+    var cadence = Cadence{
+        global:make_bank(#"{data:{overworld:{total_ticks:1000L,partial_tick:0.75f,rate:0.5f}}}"#),
+        end:make_bank(#"{data:{overworld:{total_ticks:900L,partial_tick:0.5f,rate:2f}}}"#),
+        late:make_bank(#"{data:{overworld:{total_ticks:70L,partial_tick:0.25f,rate:1.5f}}}"#),
+    }
+    for t in 1u64..43 {
+        _ = Regions<Bodies,i64>.tick_whole(mut cadence,t*50000000)
+    }
+    println("cadence complete {cadence.accepted} {cadence.time}")
 }

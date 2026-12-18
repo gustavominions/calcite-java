@@ -235,7 +235,7 @@ public final class GeneratedFeatureHandoffTest {
             require(queues.isEmpty() && owner.state(second) == 0, "unknown mark was consumed or yielded ticks");
             return;
         }
-        var known = queues.orElseThrow();
+        var known = queues.orElseThrow().ticks();
         replayTicks(known.blocks(), "76d2383c0dc31bea98e39b9e0fb5b2edafb6839846b8fc3a14a73b6338b5956c");
         replayTicks(known.fluids(), "aadb9f55d771bb134f9fe2a78688ea00ac9b8312bfeaf0152b71005f5163a85c");
         verifyTickOwner(known);
@@ -273,7 +273,7 @@ public final class GeneratedFeatureHandoffTest {
                     "unknown support did not stop at the completed prefix");
         } else {
             require(owner.state(dryRed) == red, "firm static support must preserve red mushroom");
-            require(queues.orElseThrow().equals(center.ticks()) && center.ticks().blocks().size() == 1,
+            require(queues.orElseThrow().ticks().equals(center.ticks()) && center.ticks().blocks().size() == 1,
                     "fully processed mushrooms did not release the original queue");
             require(owner.edits.equals(List.of(new StockWaterPostProcessTest.Edit(dryBrown, 0, 276))) && owner.state(dryBrown) == 0,
                     "unsupported mushroom must clear to air once with native post flags");
@@ -307,7 +307,7 @@ public final class GeneratedFeatureHandoffTest {
             var podzolEdit = new StockWaterPostProcessTest.Edit(podzol, 13, 276);
             require(owner.edits.equals(List.of(grassEdit, podzolEdit)) && owner.state(podzol) == 13,
                     "snowy property writes did not follow native mark order");
-            require(queues.orElseThrow().equals(center.ticks()), "snowy marks lost the original tick queue");
+            require(queues.orElseThrow().ticks().equals(center.ticks()), "snowy marks lost the original tick queue");
             for (String cover : List.of("snow", "snow_block", "powder_snow")) {
                 int above = SurfaceAssets.state("minecraft:" + cover);
                 require(StockSnowyPostProcess.after(facts, 11066, above) == 11065, "mycelium snow tag missed " + cover);

@@ -74,7 +74,7 @@ public final class ExplicitFeatureCohortTest {
         require(column.height(WORLD_SURFACE, 15, 6) == 16 && column.height(OCEAN_FLOOR, 15, 6) == finalFloor,
                 "neighbor pass did not update final maps");
 
-        String hash = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(snapshot(receipt)));
+        String hash = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(snapshot(receipt, CENTER)));
         require(hash.equals(nativeHash), "nine native columns differ: " + hash);
         var bodies = new HashMap<ChunkPos, WorldChunk>();
         receipt.columns().forEach((pos, decorated) -> bodies.put(pos, decorated.terrain().column()));
@@ -111,15 +111,15 @@ public final class ExplicitFeatureCohortTest {
     }
 
     // Native shared features output, restricted to the nine transferred columns with blocks expanded.
-    private static byte[] snapshot(ExplicitFeatureCohort.Receipt receipt) throws Exception {
+    static byte[] snapshot(ExplicitFeatureCohort.Receipt receipt, ChunkPos center) throws Exception {
         var bytes = new ByteArrayOutputStream();
         var out = new DataOutputStream(bytes);
-        for (int cz = 2; cz <= 4; cz++) for (int cx = -3; cx <= -1; cx++) {
+        for (int cz = center.z() - 1; cz <= center.z() + 1; cz++) for (int cx = center.x() - 1; cx <= center.x() + 1; cx++) {
             var result = receipt.columns().get(new ChunkPos(cx, cz));
             var column = result.terrain().column();
             out.writeInt(cx);
             out.writeInt(cz);
-            for (int y = 0; y < 16; y++) for (int z = 0; z < 16; z++) for (int x = 0; x < 16; x++)
+            for (int y = column.minY(); y < column.maxYExclusive(); y++) for (int z = 0; z < 16; z++) for (int x = 0; x < 16; x++)
                 out.writeInt(column.block(x, y, z));
             heights(out, column, List.of(OCEAN_FLOOR_WG, WORLD_SURFACE_WG));
             for (var marks : result.terrain().postProcessing()) {

@@ -42,7 +42,30 @@ age. A late-active dimension sees its two accumulated clock steps on its
 first visit. The original `Regions.tick_whole`, `TickRate` and `Clocks`
 run in `tools/reference/whole_level_clock_banks_fixture.calx`, with just
 the relevant global and level sequencing projected from pinned
-`Network.global_phase` and `tick_level`. The 27-line traces match:
+`Network.global_phase` and `tick_level`. The first 27 lines match:
 `5bcfc21deac5e65b80e7f2e22ce43bae7bc810065c0b5d8e534899371ea16856`.
 
 No existing launch owner or gameplay callback is wired to this operation.
+
+## World age cadence on the owner
+
+In a phased loop, `completedTicks() + 1` is the accepted server-tick
+ordinal inside its global, world, barrier and finish callbacks, before
+the tick returns to the loop.
+`completedTicks()` alone is still the previous count, and attempt count or
+the monotonic timestamp would include rejections. An accepted frozen tick
+counts toward the cadence even though the world age and banks do not advance.
+
+At a multiple of 20, the original samples its shared game age from the
+global phase after the clock step, before the Overworld can increment it.
+That periodic age sample is not a full clock view. A future presentation
+provider must read the current age and the selected raw clock bank together
+on the actual owner at the requested snapshot boundary, not reconstruct
+them from an earlier periodic sample.
+
+The same fixture rejects attempts 20 and 41. Accepted tick 20 occurs frozen
+on attempt 21. Accepted tick 40 occurs on attempt 42 with the updated bank
+but the same pre-level world age, 59, which then becomes 60. This section
+tests phase order on the real Java loop and original detached Calx tick
+phase, without packet encoding. All 34 lines match:
+`ad0aef925635ce51b4c21818836d6d90217919de4e1c5168ee4cbe3f5d24e6d8`.

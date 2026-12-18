@@ -13,6 +13,26 @@ final class GeneratedPostMarks {
     private static final int STONE = SurfaceAssets.state("minecraft:stone"), DEEPSLATE = SurfaceAssets.state("minecraft:deepslate");
     private static final int MAGMA = SurfaceAssets.state("minecraft:magma_block"), SOUL_SAND = SurfaceAssets.state("minecraft:soul_sand");
 
+    static final class Pending {
+        private final ChunkPos position;
+        private final SavedChunkTicks.Queues ticks;
+        private boolean claimed;
+
+        private Pending(ChunkPos position, SavedChunkTicks.Queues ticks) {
+            this.position = position;
+            this.ticks = ticks;
+        }
+
+        ChunkPos position() { return position; }
+        SavedChunkTicks.Queues ticks() { return ticks; }
+
+        synchronized boolean claim() {
+            if (claimed) return false;
+            claimed = true;
+            return true;
+        }
+    }
+
     private final FeatureRegion.Decorated generated;
     private final WorldLighting light;
     private final StockWaterPostProcess.World owner;
@@ -29,7 +49,7 @@ final class GeneratedPostMarks {
     }
 
     /** The owner reads this column and routes its writes through the same light service. */
-    Optional<SavedChunkTicks.Queues> takeAfterMarks() {
+    Optional<Pending> takeAfterMarks() {
         var terrain = generated.terrain();
         if (taken || !light.settledFreshCenter(terrain)) return Optional.empty();
 
@@ -50,7 +70,7 @@ final class GeneratedPostMarks {
         }
         if (!light.settledFreshCenter(terrain)) return Optional.empty();
         taken = true;
-        return Optional.of(generated.ticks());
+        return Optional.of(new Pending(at, generated.ticks()));
     }
 
     private boolean apply(WorldChunk column, BlockPos pos) {
