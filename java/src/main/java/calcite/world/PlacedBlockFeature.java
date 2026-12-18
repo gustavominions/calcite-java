@@ -75,6 +75,8 @@ final class PlacedBlockFeature {
                     return true;
                 };
             }
+            case "minecraft:huge_brown_mushroom","minecraft:huge_red_mushroom" ->
+                    HugeMushroomDecoration.read(m,providers,predicates,facts)::place;
             case "minecraft:block_pile" -> blockPile(providers.read(m.get("state_provider")));
             case "minecraft:block_column" -> blockColumn(m);
             case "minecraft:disk" -> disk(m);
