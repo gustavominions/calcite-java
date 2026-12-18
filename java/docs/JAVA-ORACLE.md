@@ -102,6 +102,7 @@ These flags are for the framed oracle, not the server.
 `--density-arithmetic-slice` opts in to [stock arithmetic and clamp replay](JAVA-TERRAIN-DENSITY.md#arithmetic-density-slice).
 `--density-rounding-slice` opts in to [stock rounding replay](JAVA-TERRAIN-DENSITY.md#rounding-density-slice).
 `--density-power-slice` opts in to [stock power replay](JAVA-TERRAIN-DENSITY.md#power-density-slice).
+`--density-selector-slice` opts in to [stock selector replay](JAVA-TERRAIN-DENSITY.md#selector-density-slice).
 
 ### Literal and object text slice
 

@@ -1,6 +1,8 @@
 package calcite.world;
 
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 /** The shared stock inputs of the bounded density slices. */
@@ -39,6 +41,33 @@ final class DensitySliceReader {
         // A literal base takes precedence over the compiler's constant exponent cases.
         Float fixedExponent = constantValue(base) == null ? constantValue(exponent) : null;
         return DensityPower.compile(b, e, fixedExponent);
+    }
+
+    DirectDensitySlice.Root selector(Map<?,?> node) {
+        return switch (kind(node)) {
+            case "range_choice" -> DensitySelector.rangeChoice(
+                    input(node.get("input"), 1),
+                    literalNumber(node.get("min_inclusive")), literalNumber(node.get("max_exclusive")),
+                    input(node.get("when_in_range"), 1), input(node.get("when_out_of_range"), 1));
+            case "interval_select" -> intervalSelect(node);
+            default -> throw new UnsupportedOperationException("expected a stock density selector");
+        };
+    }
+
+    private DirectDensitySlice.Root intervalSelect(Map<?,?> node) {
+        if (!(node.get("thresholds") instanceof List<?> thresholds) || !(node.get("functions") instanceof List<?> functions)
+                || thresholds.isEmpty() || functions.size() != thresholds.size() + 1 || functions.size() > 64)
+            throw new IllegalArgumentException("expected two to 64 interval functions and one fewer threshold");
+        float[] limits = new float[thresholds.size()];
+        for (int i = 0; i < limits.length; i++) {
+            if (!(thresholds.get(i) instanceof Number value)) throw new IllegalArgumentException("non-numeric interval threshold");
+            limits[i] = literalNumber(value);
+            if (i > 0 && limits[i] < limits[i - 1]) throw new IllegalArgumentException("interval thresholds must be ascending");
+        }
+        var condition = input(node.get("input"), 1);
+        var branches = new ArrayList<DirectDensitySlice.Root>();
+        for (var branch : functions) branches.add(input(branch, 1));
+        return DensitySelector.intervalSelect(condition, limits, List.copyOf(branches));
     }
 
     private DirectDensitySlice.Root arithmetic(Map<?,?> node, int depth) {

@@ -236,7 +236,7 @@ public final class ClimateRouter {
                 float low=floating(n,2), high=floating(n,3);
                 yield (c,x,y,z)->{
                     float v=c.call(src,x,y,z);
-                    return c.call(v>=low && v<high?inside:outside,x,y,z);
+                    return c.call(DensitySelector.inRange(v,low,high)?inside:outside,x,y,z);
                 };
             }
             case "select" -> {
@@ -250,9 +250,7 @@ public final class ClimateRouter {
                 if (limits.length+1!=choices.length) throw new IllegalArgumentException("invalid density select");
                 yield (c,x,y,z)->{
                     float v=c.call(src,x,y,z);
-                    int i=0;
-                    while(i<limits.length && !(v<limits[i])) i++;
-                    return c.call(choices[i],x,y,z);
+                    return c.call(choices[DensitySelector.intervalIndex(v,limits)],x,y,z);
                 };
             }
             case "grid" -> {

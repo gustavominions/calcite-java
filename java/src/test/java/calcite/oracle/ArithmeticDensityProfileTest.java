@@ -39,6 +39,7 @@ public final class ArithmeticDensityProfileTest {
         check(false, envelope(wide));
         rounding();
         power();
+        selectors();
         System.out.println("Arithmetic density profile: disjoint root families, safe expression bounds and default context only");
     }
 
@@ -86,6 +87,32 @@ public final class ArithmeticDensityProfileTest {
         checkPower(false, envelope(Map.of("type", "pow", "base", wide, "exponent", wide)));
     }
 
+    private static void selectors() {
+        var range = Map.of("type", "minecraft:range_choice", "input", binary("add", -1, 0.5),
+                "min_inclusive", -1, "max_exclusive", 1, "when_in_range", 0, "when_out_of_range", 2);
+        checkSelector(true, envelope(range));
+        var interval = Map.of("type", "interval_select", "input", binary("add", 1, 0.5),
+                "thresholds", List.of(-0.0, 0.0), "functions", List.of(0, 1, binary("sub", 2, 5)));
+        checkSelector(true, envelope(interval));
+        var changes = new HashMap<String, Object>(interval);
+        for (var wrong : List.of(List.of(1.0, 0.0), List.of(1.0, true), List.of(0.0), List.of(1.0, 1_000_001.0))) {
+            changes.put("thresholds", wrong);
+            checkSelector(false, envelope(changes));
+        }
+        changes.put("thresholds", java.util.Collections.nCopies(64, 0));
+        changes.put("functions", java.util.Collections.nCopies(65, 1));
+        checkSelector(false, envelope(changes));
+        changes = new HashMap<>(interval);
+        changes.put("functions", List.of(0, 1, range));
+        checkSelector(false, envelope(changes));
+        changes.put("functions", List.of(0, 1, "minecraft:overworld/depth"));
+        checkSelector(false, envelope(changes));
+        var configured = new HashMap<>(envelope(interval));
+        configured.put("settings", "minecraft:overworld");
+        checkSelector(false, configured);
+        checkSelector(false, envelope(binary("add", 1, 1)));
+    }
+
     private static Map<String, Object> binary(String type, Object left, Object right) {
         return Map.of("type", type, "left", left, "right", right);
     }
@@ -108,5 +135,11 @@ public final class ArithmeticDensityProfileTest {
         if (ArithmeticDensityProfile.acceptsPower(input) != expected
                 || (expected && (ArithmeticDensityProfile.accepts(input) || ArithmeticDensityProfile.acceptsRounding(input))))
             throw new AssertionError("unexpected power profile: " + input);
+    }
+
+    private static void checkSelector(boolean expected, Map<String, Object> input) {
+        if (ArithmeticDensityProfile.acceptsSelector(input) != expected || expected && (ArithmeticDensityProfile.accepts(input)
+                || ArithmeticDensityProfile.acceptsRounding(input) || ArithmeticDensityProfile.acceptsPower(input)))
+            throw new AssertionError("unexpected selector profile: " + input);
     }
 }

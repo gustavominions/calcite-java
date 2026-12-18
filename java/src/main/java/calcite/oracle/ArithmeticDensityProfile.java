@@ -20,6 +20,9 @@ final class ArithmeticDensityProfile {
     private static final Set<String> ROUNDING = Set.of("floor", "round", "ceil", "truncate");
     private static final Set<String> ROUNDING_FIELDS = Set.of("type", "input", "multiple");
     private static final Set<String> POWER_FIELDS = Set.of("type", "base", "exponent");
+    private static final Set<String> RANGE_FIELDS = Set.of("type", "input", "min_inclusive", "max_exclusive",
+            "when_in_range", "when_out_of_range");
+    private static final Set<String> INTERVAL_FIELDS = Set.of("type", "input", "thresholds", "functions");
 
     private int children;
 
@@ -41,6 +44,34 @@ final class ArithmeticDensityProfile {
         if (root == null || !kind(root).equals("pow") || !root.keySet().equals(POWER_FIELDS)) return false;
         var bounds = new ArithmeticDensityProfile();
         return bounds.child(root.get("base"), 1) && bounds.child(root.get("exponent"), 1);
+    }
+
+    static boolean acceptsSelector(Map<String, Object> input) {
+        var root = root(input);
+        if (root == null) return false;
+        var bounds = new ArithmeticDensityProfile();
+        return switch (kind(root)) {
+            case "range_choice" -> root.keySet().equals(RANGE_FIELDS)
+                    && scalar(root.get("min_inclusive")) && scalar(root.get("max_exclusive"))
+                    && bounds.child(root.get("input"), 1) && bounds.child(root.get("when_in_range"), 1)
+                    && bounds.child(root.get("when_out_of_range"), 1);
+            case "interval_select" -> root.keySet().equals(INTERVAL_FIELDS)
+                    && bounds.interval(root);
+            default -> false;
+        };
+    }
+
+    private boolean interval(Map<?, ?> node) {
+        if (!(node.get("thresholds") instanceof List<?> thresholds) || !(node.get("functions") instanceof List<?> functions)
+                || thresholds.isEmpty() || functions.size() > 64 || functions.size() != thresholds.size() + 1) return false;
+        float previous = Float.NEGATIVE_INFINITY;
+        for (Object value : thresholds) {
+            if (!(value instanceof Number threshold) || !scalar(threshold) || threshold.floatValue() < previous) return false;
+            previous = threshold.floatValue();
+        }
+        if (!child(node.get("input"), 1)) return false;
+        for (Object branch : functions) if (!child(branch, 1)) return false;
+        return true;
     }
 
     private static Map<?, ?> root(Map<String, Object> input) {

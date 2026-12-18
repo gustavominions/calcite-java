@@ -231,3 +231,35 @@ With the verified local game bundle in the native checkout, the selected
 sweep matches 34 of 842 cases on both axes: 32 dedicated fixtures, one
 generated tree and the infinite-power edge case. With all five density
 flags, 330 match and 512 remain unimplemented.
+
+## Selector density slice
+
+`DensitySelectorSlice` accepts a `range_choice` or `interval_select`
+root over the bounded arithmetic input and branch expressions. Range
+choices include their lower bound and exclude their upper bound. An
+interval selects the first threshold strictly above the input, so
+repeated thresholds do not open a separate interval. NaN takes the
+outside/last branch. Metadata includes all known branch ranges and
+axis flags, even for an untaken branch. Stock routers use the same
+comparisons.
+
+All 13 sealed cases (28,981 samples) match strict-math Vanilla and the
+pinned native adapter, including the 17-layer range choice that repeatedly
+enters and leaves the selected interval. A native-authored matrix checks
+252 additional selectors (29,988 samples) with boundary values, NaN,
+repeated thresholds, 64 branches and strided mixed volumes. There is no
+nested selector, custom settings, or general density codec here.
+
+`--density-selector-slice` enables replay for one such root in the
+default context. Interval thresholds must be numeric, nondecreasing and
+one fewer than the number of functions.
+
+```sh
+python3 tools/parity_inventory.py --upstream "$PINNED_UPSTREAM" \
+  --native-adapter "$NATIVE_ADAPTER" --native-receipt "$NATIVE_RECEIPT" \
+  --density-selector-slice --probe density --gate observe --report target/density-selector.json
+```
+
+With the verified local game bundle in the native checkout, the selected
+sweep matches 13 of 842 cases on both axes. With all six density flags,
+343 match and 499 remain unimplemented.
