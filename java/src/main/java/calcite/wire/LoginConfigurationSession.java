@@ -19,6 +19,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static calcite.wire.MinecraftProtocol.State.CONFIGURATION;
@@ -29,7 +30,7 @@ import static calcite.wire.PacketRegistry.Direction.SERVERBOUND;
 /**
  * Pinned server transcript from Login Hello through the configuration acknowledgement.
  * No socket is opened here. The upstream handshake and transport deadlines belong to the caller.
- * Completing the transcript does not admit a player to a world or start serving Play.
+ * The default run method does not admit a player to a world or start serving Play.
  */
 public final class LoginConfigurationSession {
     private static final int INBOUND_MAX = 128 * 1024;
@@ -258,7 +259,7 @@ public final class LoginConfigurationSession {
 
     /** Call once per connection, after validation of the fresh version-779 LOGIN handshake. */
     public Result run(InputStream input, OutputStream output, InetAddress peer) throws IOException {
-        return runInternal(input, output, peer, null, null, null);
+        return runInternal(input, output, peer, null, null, null, null);
     }
 
     /** A server-owned source of join data. Called only after authenticated configuration is acknowledged. */
@@ -274,7 +275,7 @@ public final class LoginConfigurationSession {
      */
     public Result runWithPlayPrefix(InputStream input, OutputStream output, InetAddress peer,
                                     PlayPrefixSource source) throws IOException {
-        return runInternal(input, output, peer, Objects.requireNonNull(source), null, null);
+        return runInternal(input, output, peer, Objects.requireNonNull(source), null, null, null);
     }
 
     /** Supply a spawn preparation handle after registry sync, before the server sends configuration finish. */
@@ -326,13 +327,16 @@ public final class LoginConfigurationSession {
         Optional<PlayPreChunkJoin> preChunkTail(VerifiedFinish finish)throws IOException;
         default Optional<PlayContainerPackets.ContentUpdate<ScalarItemStacks.Stack>> preChunkStockInventory(
                 VerifiedFinish finish)throws IOException { return Optional.empty(); }
+        default void runPlay(VerifiedPlay play)throws IOException {
+            throw new ProtocolException("prepared spawn does not support active Play");
+        }
         @Override void close()throws IOException;
     }
 
     /** Opt into the verifier-gated Play bootstrap and, if supplied, the pre-chunk tail. Does not run active Play. */
     public Result runWithPlayBootstrap(InputStream input, OutputStream output, InetAddress peer,
                                       SpawnPreparation preparation) throws IOException {
-        return runInternal(input, output, peer, null, Objects.requireNonNull(preparation), null);
+        return runInternal(input, output, peer, null, Objects.requireNonNull(preparation), null, null);
     }
 
     /** Scoped Play transport: one reader on the callback thread and one exclusive writer. */
@@ -362,7 +366,35 @@ public final class LoginConfigurationSession {
      */
     public Result runWithPlayConversation(InputStream input, OutputStream output, InetAddress peer,
                                          SpawnPreparation preparation, PlayConversation play) throws IOException {
-        return runInternal(input,output,peer,null,Objects.requireNonNull(preparation),Objects.requireNonNull(play));
+        return runInternal(input,output,peer,null,Objects.requireNonNull(preparation),Objects.requireNonNull(play),null);
+    }
+
+    @FunctionalInterface public interface StopPlayRead {
+        /** Promptly end pending and future reads across threads; leave the writer open to drain. */
+        void stopReading() throws IOException;
+    }
+
+    /** Only this verifier's committed preparation gets the private post-prelude reader/writer. */
+    public static final class VerifiedPlay {
+        private final VerifiedFinish finish;
+        private final ScopedPlayChannel channel;
+        private final StopPlayRead stop;
+        private final AtomicBoolean readStopped=new AtomicBoolean();
+        private VerifiedPlay(VerifiedFinish finish,ScopedPlayChannel channel,StopPlayRead stop) {
+            this.finish=finish;this.channel=channel;this.stop=stop;
+        }
+        public VerifiedFinish finish() { return finish; }
+        public byte[] receive() throws IOException { return channel.receive(); }
+        public void send(byte[] body) throws IOException { channel.send(body); }
+        public void stopReading() throws IOException {
+            if (!channel.ended&&readStopped.compareAndSet(false,true)) stop.stopReading();
+        }
+    }
+
+    /** A separate opt-in; the caller drives the prepared owner and owns transport deadlines and disposal. */
+    public Result runWithPreparedPlay(InputStream input,OutputStream output,InetAddress peer,
+                                      VerifiedSpawnPreparation preparation,StopPlayRead stopReading)throws IOException {
+        return runInternal(input,output,peer,null,Objects.requireNonNull(preparation),null,Objects.requireNonNull(stopReading));
     }
 
     private static final class ScopedPlayChannel implements ActivePlayChannel {
@@ -416,39 +448,87 @@ public final class LoginConfigurationSession {
             if (preparation instanceof VerifiedSpawnPreparation verified) {
                 var receipt=new VerifiedPreparation(result);
                 var handle=Objects.requireNonNull(verified.prepareVerified(receipt), "missing verified prepared spawn");
-                spawn=new PreparedSpawn(){
-                    private VerifiedFinish acknowledged;
-                    private boolean closed;
-                    public PlayJoinBootstrap.Bootstrap admit(Result finalOptions)throws IOException{
-                        if(closed||acknowledged!=null||!result.profile().equals(finalOptions.profile())||
-                                !result.forwardedAddress().equals(finalOptions.forwardedAddress()))
-                            throw new ProtocolException("configuration ACK belongs to a different verified preparation");
-                        acknowledged=new VerifiedFinish(receipt,finalOptions);
-                        return handle.admit(acknowledged);
-                    }
-                    private VerifiedFinish finish(Result current)throws ProtocolException{
-                        if(closed||acknowledged==null||acknowledged.result()!=current)
-                            throw new ProtocolException("join presentation requires the acknowledged options");
-                        return acknowledged;
-                    }
-                    public Optional<PlayPreChunkJoin> preChunkTail(Result result)throws IOException{
-                        return handle.preChunkTail(finish(result));
-                    }
-                    public Optional<PlayContainerPackets.ContentUpdate<ScalarItemStacks.Stack>> preChunkStockInventory(Result result)throws IOException{
-                        return handle.preChunkStockInventory(finish(result));
-                    }
-                    public void close()throws IOException{
-                        if(!closed){closed=true;handle.close();}
-                    }
-                };
+                spawn=new VerifiedScope(receipt,handle);
             }else if (preparation != null) spawn = Objects.requireNonNull(preparation.prepare(result), "missing prepared spawn");
         }
         PreparedSpawn handle() { return spawn; }
         @Override public void close() throws IOException { if (spawn != null) spawn.close(); }
+
+        private void completePlay(Channel channel,Result result,PlayPrefixSource source,PlayConversation play,
+                                  StopPlayRead stopReading,boolean online,boolean pinned)throws IOException {
+            if(stopReading!=null&&!(spawn instanceof VerifiedScope))
+                throw new ProtocolException("active prepared Play requires a verified spawn");
+            List<byte[]> bodies = List.of();
+            boolean secureChat = false;
+            if (spawn != null) {
+                var bootstrap = Objects.requireNonNull(spawn.admit(result));
+                if (online) requireOnline(bootstrap.prefix());
+                secureChat = bootstrap.prefix().login().enforcesSecureChat();
+                bodies = bootstrap.encode();
+                var tail = Objects.requireNonNull(spawn.preChunkTail(result));
+                var stock = Objects.requireNonNull(spawn.preChunkStockInventory(result));
+                if (tail.isEmpty() && stock.isPresent()) throw new ProtocolException("stock inventory requires a complete pre-chunk tail");
+                if ((play!=null||stopReading!=null) && tail.isEmpty())
+                    throw new ProtocolException("active Play requires the complete pre-chunk tail");
+                if (tail.isPresent()) {
+                    var all = new ArrayList<>(bodies);
+                    all.addAll(tail.get().encode(result.profile(), bootstrap.prefix().login().entityId(), stock.orElse(null)));
+                    bodies = List.copyOf(all);
+                }
+            } else if (source != null) {
+                var prefix = Objects.requireNonNull(source.forPlayer(result));
+                if (online) requireOnline(prefix);
+                bodies = prefix.encode();
+            }
+            for (byte[] packet : bodies) channel.send(packet);
+            if (play!=null||stopReading!=null) {
+                var scoped = new ScopedPlayChannel(channel,result,secureChat,pinned);
+                try {
+                    if (stopReading!=null) ((VerifiedScope)spawn).runPlay(result,scoped,stopReading);
+                    else play.run(result,scoped);
+                }
+                finally { scoped.ended=true; }
+            }
+        }
+    }
+
+    private static final class VerifiedScope implements PreparedSpawn {
+        private final VerifiedPreparation receipt;
+        private final VerifiedPreparedSpawn handle;
+        private VerifiedFinish acknowledged;
+        private boolean closed;
+        VerifiedScope(VerifiedPreparation receipt,VerifiedPreparedSpawn handle) {
+            this.receipt=receipt;this.handle=handle;
+        }
+        @Override public PlayJoinBootstrap.Bootstrap admit(Result finalOptions)throws IOException {
+            var result=receipt.result();
+            if(closed||acknowledged!=null||!result.profile().equals(finalOptions.profile())||
+                    !result.forwardedAddress().equals(finalOptions.forwardedAddress()))
+                throw new ProtocolException("configuration ACK belongs to a different verified preparation");
+            acknowledged=new VerifiedFinish(receipt,finalOptions);
+            return handle.admit(acknowledged);
+        }
+        private VerifiedFinish finish(Result current)throws ProtocolException {
+            if(closed||acknowledged==null||acknowledged.result()!=current)
+                throw new ProtocolException("join presentation requires the acknowledged options");
+            return acknowledged;
+        }
+        @Override public Optional<PlayPreChunkJoin> preChunkTail(Result result)throws IOException {
+            return handle.preChunkTail(finish(result));
+        }
+        @Override public Optional<PlayContainerPackets.ContentUpdate<ScalarItemStacks.Stack>> preChunkStockInventory(Result result)throws IOException {
+            return handle.preChunkStockInventory(finish(result));
+        }
+        void runPlay(Result result,ScopedPlayChannel channel,StopPlayRead stop)throws IOException {
+            handle.runPlay(new VerifiedPlay(finish(result),channel,stop));
+        }
+        @Override public void close()throws IOException {
+            if(!closed){closed=true;handle.close();}
+        }
     }
 
     private Result runInternal(InputStream input, OutputStream output, InetAddress peer, PlayPrefixSource source,
-                               SpawnPreparation preparation, PlayConversation play)
+                               SpawnPreparation preparation, PlayConversation play, StopPlayRead stopReading)
             throws IOException {
         Channel channel = new Channel(input, output);
         var hello = LoginPackets.readHello(channel.receive());
@@ -473,33 +553,7 @@ public final class LoginConfigurationSession {
         if (compressionThreshold != TcpFrameCodec.DISABLED) channel.compress(compressionThreshold);
         try (var prepared = new PreparedScope(preparation)) {
             Result result = configure(channel, profile, prepared, address);
-            List<byte[]> bodies = List.of();
-            boolean secureChat = false;
-            if (prepared.spawn != null) {
-                var bootstrap = Objects.requireNonNull(prepared.spawn.admit(result));
-                if (forwarding == null) requireOnline(bootstrap.prefix());
-                secureChat = bootstrap.prefix().login().enforcesSecureChat();
-                bodies = bootstrap.encode();
-                var tail = Objects.requireNonNull(prepared.spawn.preChunkTail(result));
-                var stock = Objects.requireNonNull(prepared.spawn.preChunkStockInventory(result));
-                if (tail.isEmpty() && stock.isPresent()) throw new ProtocolException("stock inventory requires a complete pre-chunk tail");
-                if (play!=null && tail.isEmpty()) throw new ProtocolException("active Play requires the complete pre-chunk tail");
-                if (tail.isPresent()) {
-                    var all = new ArrayList<>(bodies);
-                    all.addAll(tail.get().encode(result.profile(), bootstrap.prefix().login().entityId(), stock.orElse(null)));
-                    bodies = List.copyOf(all);
-                }
-            } else if (source != null) {
-                var prefix = Objects.requireNonNull(source.forPlayer(result));
-                if (forwarding == null) requireOnline(prefix);
-                bodies = prefix.encode();
-            }
-            for (byte[] packet : bodies) channel.send(packet);
-            if (play!=null) {
-                var scoped = new ScopedPlayChannel(channel,result,secureChat,configuration.checkedVanilla!=null);
-                try { play.run(result,scoped); }
-                finally { scoped.ended=true; }
-            }
+            prepared.completePlay(channel,result,source,play,stopReading,forwarding==null,configuration.checkedVanilla!=null);
             return result;
         }
     }

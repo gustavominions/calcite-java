@@ -71,10 +71,18 @@ and prepare the same player, and the finished receipt's options for its
 join presentation. Closing before the ACK releases the reservation without
 allocating an entity or saving.
 
-The existing session writes the bootstrap and tail; this adapter returns
-typed join data and does not run or claim an active Play channel.
-`PreparedVerifiedSpawnTest` drives the internal post-verifier scope in
-memory with fixture data. It checks late client options, the 22-body
-presentation, native time/spawn/center bodies, and pre-ACK cleanup. It does
-not exercise authentication, open a listener or accept a direct profile as
-network authority.
+`LoginConfigurationSession.runWithPreparedPlay` explicitly hands the same
+prepared handle the private Play channel only after that session writes the
+whole bootstrap and tail. The callback reader stays on its lane and the
+bounded Play writer owns all subsequent writes; neither writes the join
+again. The caller must supply a prompt, connection-specific input stop that
+unblocks reads without closing the output. The transport still needs its
+own deadline and lifetime policy. The verified owner cannot flush before
+the writer drains successfully, or after a failed drain.
+
+`PreparedVerifiedSpawnTest` drives just the internal post-verifier scope with
+in-memory framed streams. It checks late client options, native
+time/spawn/center bodies in the 22-body prelude, pre-ACK cleanup, the first
+chunk batch, movement and persistence after input shutdown, and no write on
+output failure. This is not wired to the default server or a network
+listener and does not test authentication or official client admission.

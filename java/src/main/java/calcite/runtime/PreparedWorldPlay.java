@@ -6,6 +6,7 @@ import calcite.game.Vec3;
 import calcite.wire.LoginConfigurationSession;
 import calcite.wire.LoginConfigurationSession.Result;
 import calcite.wire.LoginConfigurationSession.VerifiedFinish;
+import calcite.wire.LoginConfigurationSession.VerifiedPlay;
 import calcite.wire.LoginConfigurationSession.VerifiedPreparation;
 import calcite.wire.PlayBlockUsePackets;
 import calcite.wire.PlayContainerPackets;
@@ -66,6 +67,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
     private final BoundedPlayTranscript play;
     private final AtomicBoolean peerUsed = new AtomicBoolean();
     private final AtomicReference<Result> finalized = new AtomicReference<>();
+    private volatile boolean verifiedPlayDrained;
     private volatile boolean stopped;
     private final AtomicReference<Thread> owner = new AtomicReference<>();
     private Entry entry;
@@ -243,13 +245,17 @@ public final class PreparedWorldPlay implements AutoCloseable {
     private LoginConfigurationSession.VerifiedPreparedSpawn joinHandle(
             VerifiedPreparation verified, LoginConfigurationSession.PreparedSpawn pending) {
         return new LoginConfigurationSession.VerifiedPreparedSpawn() {
+            private VerifiedFinish committed;
+            private final AtomicBoolean playUsed = new AtomicBoolean();
             @Override public PlayJoinBootstrap.Bootstrap admit(VerifiedFinish finish) throws IOException {
                 if (finish.preparation() != verified || !finalized.compareAndSet(null, finish.result()))
                     throw new IOException("wrong or repeated verified finish");
-                return pending.admit(finish.result());
+                var bootstrap = pending.admit(finish.result());
+                committed = finish;
+                return bootstrap;
             }
             private Entry acknowledged(VerifiedFinish finish) throws IOException {
-                if (finish.preparation() != verified || finish.result() != finalized.get() || entry == null)
+                if (finish != committed || entry == null)
                     throw new IOException("verified join is not committed");
                 return entry;
             }
@@ -259,6 +265,16 @@ public final class PreparedWorldPlay implements AutoCloseable {
             @Override public Optional<PlayContainerPackets.ContentUpdate<Stack>> preChunkStockInventory(VerifiedFinish finish)
                     throws IOException {
                 return Optional.ofNullable(acknowledged(finish).stock());
+            }
+            @Override public void runPlay(VerifiedPlay peer) throws IOException {
+                acknowledged(peer.finish());
+                if (!playUsed.compareAndSet(false, true)) throw new IOException("verified Play already used");
+                play.run(peer.finish().result(), new BoundedPlayTranscript.PacketChannel() {
+                    @Override public byte[] receive() throws IOException { return peer.receive(); }
+                    @Override public void send(byte[] body) throws IOException { peer.send(body); }
+                    @Override public void stopReading() throws IOException { peer.stopReading(); }
+                });
+                verifiedPlayDrained = true;
             }
             @Override public void close() throws IOException {
                 try { pending.close(); }
@@ -309,7 +325,11 @@ public final class PreparedWorldPlay implements AutoCloseable {
     }
 
     /** Commit a drained pose on the caller's storage lane under the original world lease. */
-    public void flush() throws IOException { lease.flush(); }
+    public void flush() throws IOException {
+        if (finalized.get() != null && !verifiedPlayDrained)
+            throw new IOException("verified Play did not finish draining its transport");
+        lease.flush();
+    }
 
     private void bindOwner() {
         var here = Thread.currentThread();
