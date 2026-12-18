@@ -10,6 +10,7 @@ import calcite.game.Vec3;
 import calcite.game.Mining;
 import calcite.game.PlayerDigging;
 import calcite.game.PlayerBlockUse;
+import calcite.game.PlayerEffects;
 import calcite.game.PlayerInventory;
 import calcite.wire.*;
 import calcite.wire.LoginConfigurationSession.Result;
@@ -136,7 +137,7 @@ public final class LoopbackPlayTranscriptTest {
     private static final class Host implements ConfigSpawnBridge.Host,BoundedPlayTranscript.Host {
         private final World world;
         private final DiskWorld disk;
-        private final boolean crossing,digging,placing,orbObserver;
+        private final boolean crossing,digging,placing,orbObserver,joinEffects;
         private final BlockingQueue<PlayOrbTracking.Sample> orbSamples=new ArrayBlockingQueue<>(4);
         private final AtomicBoolean orbPaired=new AtomicBoolean();
         private final AtomicInteger orbCallbacks=new AtomicInteger();
@@ -159,8 +160,9 @@ public final class LoopbackPlayTranscriptTest {
         final AtomicReference<SavedLightingWorld.Edit> edit=new AtomicReference<>();
         final AtomicBoolean saveRequested=new AtomicBoolean();
         final CompletableFuture<SavedWorldWritePlan> savePlan=new CompletableFuture<>();
-        Host(World world,DiskWorld disk,boolean crossing,boolean digging,boolean placing,boolean orbObserver){
+        Host(World world,DiskWorld disk,boolean crossing,boolean digging,boolean placing,boolean orbObserver,boolean joinEffects){
             this.world=world;this.disk=disk;this.crossing=crossing;this.digging=digging;this.placing=placing;this.orbObserver=orbObserver;
+            this.joinEffects=joinEffects;
         }
         private static ExperienceOrbTracking.Pose orbPose(double x,double vx){
             return new ExperienceOrbTracking.Pose(new PackedVelocity.Vec(x,-63,.5),
@@ -219,7 +221,8 @@ public final class LoopbackPlayTranscriptTest {
                     joined.mode(),true,0,Optional.empty(),0,true);
             tail.set(new PlayPreChunkJoin(List.of(),self,new PlayLevelInfoPackets.Border(0,0,59999968,59999968,0,29999984,5,15),
                     new PlayLevelInfoPackets.Time(0,List.of()),new PlayLevelInfoPackets.Spawn(new PlayJoinPackets.GlobalPos(OVERWORLD,ORIGIN),0,0),
-                    List.of(),new PlayLevelInfoPackets.TickingState(20,false),0,new PlayWorldPackets.ChunkCenter(0,0),List.of(),
+                    List.of(),new PlayLevelInfoPackets.TickingState(20,false),0,new PlayWorldPackets.ChunkCenter(0,0),
+                    joinEffects?readJoinEffects():List.of(),List.of(),
                     inventoryContent()));
             var root=new CommandTreePacket.Node(new CommandTreePacket.Root(),false,false,List.of(),OptionalInt.empty());
             var tab=new PlayRecipePackets.BookTab(false,false);
@@ -228,6 +231,16 @@ public final class LoopbackPlayTranscriptTest {
                     new PlayRecipePackets.BookSettings(tab,tab,tab,tab),new PlayRecipePackets.BookAdd(PlayRecipePackets.RegistryEntries.empty(),true),
                     PlayJoinBootstrap.readPosition(PlayMotionBinding.encodeTeleport(teleport)),
                     new PlayJoinBootstrap.ServerData(new NbtCodec.StringTag("local recorded chunk fixture"),Optional.empty()));
+        }
+        private static List<PlayPreChunkJoin.ActiveEffect> readJoinEffects(){
+            var saved=CommandSnbtPrefix.read("""
+                    {active_effects:[{id:"minecraft:night_vision",duration:-1,ambient:1b,show_particles:0b,show_icon:1b,
+                    hidden_effect:{duration:44}},{id:"minecraft:speed",amplifier:2,duration:200}]}
+                    """.strip(),0).orElseThrow();
+            return PlayerEffects.read((NbtCodec.CompoundTag)saved.value()).effects().stream().map(effect->{
+                var d=effect.now();
+                return new PlayPreChunkJoin.ActiveEffect(effect.kind().id(),d.amplifier(),d.duration(),d.ambient(),d.visible(),d.showIcon());
+            }).toList();
         }
         public BoundedPlayTranscript.Session open(Result authenticated)throws IOException{
             owner();eq(authenticated.profile(),PROFILE);eq(opened.incrementAndGet(),1);
@@ -241,6 +254,7 @@ public final class LoopbackPlayTranscriptTest {
         }
         private PlayLevelInfoPackets.Content inventoryContent(){
             var empty=PlayLevelInfoPackets.Stack.empty();
+            if(joinEffects)return new PlayLevelInfoPackets.Content(0,1,Collections.nCopies(PlayerInventory.MENU_SLOTS,empty),empty);
             if(!placing)return new PlayLevelInfoPackets.Content(0,0,List.of(empty),empty);
             var values=new ArrayList<PlayLevelInfoPackets.Stack>();
             for(int n=0;n<PlayerInventory.MENU_SLOTS;n++)values.add(Objects.requireNonNullElse(items.menuSlot(n),empty));
@@ -384,12 +398,13 @@ public final class LoopbackPlayTranscriptTest {
         }
     }
 
-    enum End { HALF_CLOSE, MALFORMED_INGRESS, COORDINATOR_STOP, CROSS_CHUNK, DIG_SAVE, PLACE_SAVE, ORB_TRACKING }
+    enum End { HALF_CLOSE, MALFORMED_INGRESS, COORDINATOR_STOP, CROSS_CHUNK, DIG_SAVE, PLACE_SAVE, ORB_TRACKING, JOIN_EFFECTS }
     private static void run(Path folder, End ending)throws Exception{
         boolean crossing=ending==End.CROSS_CHUNK;
         boolean digging=ending==End.DIG_SAVE,placing=ending==End.PLACE_SAVE;
         var disk=save(folder,crossing,digging,placing);var data=disk.feed.read(CHUNK).orElseThrow();
-        var world=new World(data);var host=new Host(world,disk,crossing,digging,placing,ending==End.ORB_TRACKING);
+        boolean joinEffects=ending==End.JOIN_EFFECTS;
+        var world=new World(data);var host=new Host(world,disk,crossing,digging,placing,ending==End.ORB_TRACKING,joinEffects);
         var bridge=new ConfigSpawnBridge(host,2,Duration.ofSeconds(4));
         var play=new BoundedPlayTranscript(host,32,4,Duration.ofSeconds(3));
         var stop=new AtomicBoolean();
@@ -425,8 +440,12 @@ public final class LoopbackPlayTranscriptTest {
                 var client=new Client(socket);client.configure();eq(host.admitted.get(),0);eq(host.opened.get(),0);
                 client.send(ConfigurationPackets.acceptedFinish());
                 var names=new ArrayList<String>();PlayJoinBootstrap.PlayerPosition position=null;
-                for(int i=0;i<22;i++){
+                var joinReference=joinEffects?joinEffectBodies():List.<byte[]>of();
+                if(joinEffects)eq(joinReference.size(),5);
+                for(int i=0;i<(joinEffects?24:22);i++){
                     var bytes=client.receive();var name=client.name(bytes);names.add(name);
+                    if(joinEffects&&i>=19)
+                        require(Arrays.equals(bytes,joinReference.get(i-19)),"native pre-chunk effects order and bytes "+i);
                     if(i==0){var joined=PlayJoinPackets.readLogin(bytes);eq(joined.entityId(),500);require(joined.onlineMode(),"verifier comes before admission");
                         eq(joined.spawn().mode(),digging?PlayJoinPackets.GameMode.CREATIVE:PlayJoinPackets.GameMode.SURVIVAL);}
                     if(name.equals("player_position"))position=PlayJoinBootstrap.readPosition(bytes);
@@ -436,10 +455,12 @@ public final class LoopbackPlayTranscriptTest {
                     }
                     if(name.equals("set_chunk_cache_center"))eq(PlayWorldPackets.readChunkCenter(bytes),new PlayWorldPackets.ChunkCenter(0,0));
                 }
-                eq(names,List.of("login","change_difficulty","player_abilities","set_held_slot","update_recipes","entity_event","commands",
+                var expectedNames=new ArrayList<>(List.of("login","change_difficulty","player_abilities","set_held_slot","update_recipes","entity_event","commands",
                         "recipe_book_settings","recipe_book_add","player_position","server_data","player_info_update","player_info_update",
                         "initialize_border","set_time","set_default_spawn_position","game_event","ticking_state","ticking_step",
                         "set_chunk_cache_center","post_effects","container_set_content"));
+                if(joinEffects)expectedNames.addAll(20,List.of("update_mob_effect","update_mob_effect"));
+                eq(names,expectedNames);
                 if(position==null)throw new AssertionError("no initial teleport");
                 if(crossing){
                     var observed=new HashSet<ChunkPos>();
@@ -473,7 +494,7 @@ public final class LoopbackPlayTranscriptTest {
                         eq(snapshot.position(),east);eq(snapshot.facing(),new AuthoritativeMovement.Angles(23,7));
                         require(snapshot.loaded()&&!snapshot.awaitingTeleport(),"crossed boundary authoritatively");
                     }
-                    case HALF_CLOSE -> {
+                    case HALF_CLOSE, JOIN_EFFECTS -> {
                         client.send(PlayWorldPackets.writeBatchAcknowledged(25));
                         client.send(PlayMovementPackets.write(new PlayMovementPackets.TeleportAccepted(position.teleportId(),position.x(),position.y(),position.z(),position.yaw(),position.pitch())));
                         client.send(PlayMovementPackets.write(new PlayMovementPackets.PlayerLoaded()));
@@ -608,13 +629,20 @@ public final class LoopbackPlayTranscriptTest {
                 var closed=host.closed.get();
                 require(closed!=null&&host.activePlayers.isEmpty(),"owner open/close paired without a ghost player");
                 eq(closed.reason(),switch(ending){
-                    case CROSS_CHUNK, HALF_CLOSE, DIG_SAVE, PLACE_SAVE, ORB_TRACKING -> BoundedPlayTranscript.CloseReason.PEER_EOF;
+                    case CROSS_CHUNK, HALF_CLOSE, DIG_SAVE, PLACE_SAVE, ORB_TRACKING, JOIN_EFFECTS -> BoundedPlayTranscript.CloseReason.PEER_EOF;
                     case MALFORMED_INGRESS -> BoundedPlayTranscript.CloseReason.REJECTED_PACKET;
                     case COORDINATOR_STOP -> BoundedPlayTranscript.CloseReason.OWNER_SHUTDOWN;
                 });
                 eq(closed.snapshot(),host.snapshot.get());
                 require(closed.failure().isPresent()==(ending==End.MALFORMED_INGRESS),"cleanup failure classification");
             }finally{stop.set(true);tick.get(5,TimeUnit.SECONDS);}
+        }
+    }
+    private static List<byte[]> joinEffectBodies()throws IOException{
+        // Native saved effects and the surrounding cache, post-effect and inventory packet writers.
+        try(var reader=new BufferedReader(new InputStreamReader(Objects.requireNonNull(
+                LoopbackPlayTranscriptTest.class.getResourceAsStream("/wire/join-effects-779.hex"))))){
+            return reader.lines().map(HexFormat.of()::parseHex).toList();
         }
     }
     private static void use(Client client,BlockPos clicked,int sequence)throws IOException{
@@ -650,5 +678,6 @@ public final class LoopbackPlayTranscriptTest {
         System.out.println("Loopback orb: stored chunk precedes tracking, 12 native bodies across pair/move/range-loss/re-pair/removal");
         System.out.println("Loopback saved world edit: creative reach check, glowstone removal, scoped light update and ACK, explicit cross-region save and exact reopen passed");
         System.out.println("Loopback ordinary placement: body/occupancy denial, survival consumption, scoped cross-region light and exact saved reopen passed");
+        System.out.println("Loopback join effects: two native non-blended effect bodies between cache center and post-effects before the first chunk");
     }
 }

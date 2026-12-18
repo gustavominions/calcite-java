@@ -423,7 +423,7 @@ public final class LoginConfigurationSession {
                 if (play!=null && tail.isEmpty()) throw new ProtocolException("active Play requires the complete pre-chunk tail");
                 if (tail.isPresent()) {
                     var all = new ArrayList<>(bodies);
-                    all.addAll(tail.get().encode(result.profile(), stock.orElse(null)));
+                    all.addAll(tail.get().encode(result.profile(), bootstrap.prefix().login().entityId(), stock.orElse(null)));
                     bodies = List.copyOf(all);
                 }
             } else if (source != null) {
