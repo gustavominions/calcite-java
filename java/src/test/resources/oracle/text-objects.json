@@ -1,0 +1,123 @@
+[
+  {
+    "case": "json-object-atlas-default-written",
+    "input": {
+      "json": "{\"object\":\"atlas\",\"atlas\":\"blocks\",\"sprite\":\"block/dirt\"}"
+    },
+    "output": {
+      "json": "{\"sprite\":\"minecraft:block/dirt\"}",
+      "plain": "[block/dirt]"
+    },
+    "nbt": "0a08000673707269746500146d696e6563726166743a626c6f636b2f6469727400"
+  },
+  {
+    "case": "json-object-atlas-other",
+    "input": {
+      "json": "{\"object\":\"atlas\",\"atlas\":\"minecraft:gui\",\"sprite\":\"hud/heart\"}"
+    },
+    "output": {
+      "json": "{\"atlas\":\"minecraft:gui\",\"sprite\":\"minecraft:hud/heart\"}",
+      "plain": "[hud/heart@gui]"
+    },
+    "nbt": "0a08000561746c6173000d6d696e6563726166743a67756908000673707269746500136d696e6563726166743a6875642f686561727400"
+  },
+  {
+    "case": "json-object-fallback",
+    "input": {
+      "json": "{\"object\":\"atlas\",\"sprite\":\"block/dirt\",\"fallback\":{\"text\":\"dirt\",\"color\":\"gold\",\"extra\":[\"!\"]}}"
+    },
+    "output": {
+      "json": "{\"fallback\":{\"color\":\"gold\",\"extra\":[\"!\"],\"text\":\"dirt\"},\"sprite\":\"minecraft:block/dirt\"}",
+      "plain": "dirt!"
+    },
+    "nbt": "0a08000673707269746500146d696e6563726166743a626c6f636b2f646972740a000866616c6c6261636b080005636f6c6f720004676f6c6409000565787472610800000001000121080004746578740004646972740000"
+  },
+  {
+    "case": "json-object-player",
+    "input": {
+      "json": "{\"object\":\"player\",\"player\":{\"name\":\"Steve\"},\"hat\":false}"
+    },
+    "output": {
+      "json": "{\"hat\":false,\"player\":{\"name\":\"Steve\"}}",
+      "plain": "[Steve head]"
+    },
+    "nbt": "0a010003686174000a0006706c617965720800046e616d65000553746576650000"
+  },
+  {
+    "case": "json-object-player-string",
+    "input": {
+      "json": "{\"player\":\"Alex\",\"hat\":true}"
+    },
+    "output": {
+      "json": "{\"player\":{\"name\":\"Alex\"}}",
+      "plain": "[Alex head]"
+    },
+    "nbt": "0a0a0006706c617965720800046e616d650004416c65780000"
+  },
+  {
+    "case": "json-object-player-unknown",
+    "input": {
+      "json": "{\"player\":{\"id\":[1,2,3,4]}}"
+    },
+    "output": {
+      "json": "{\"player\":{\"id\":[1,2,3,4]}}",
+      "plain": "[unknown player head]"
+    },
+    "nbt": "0a0a0006706c617965720b0002696400000004000000010000000200000003000000040000"
+  },
+  {
+    "case": "json-object-sprite",
+    "input": {
+      "json": "{\"object\":\"atlas\",\"atlas\":\"minecraft:blocks\",\"sprite\":\"minecraft:block/stone\"}"
+    },
+    "output": {
+      "json": "{\"sprite\":\"minecraft:block/stone\"}",
+      "plain": "[block/stone]"
+    },
+    "nbt": "0a08000673707269746500156d696e6563726166743a626c6f636b2f73746f6e6500"
+  },
+  {
+    "case": "json-object-sprite-modded",
+    "input": {
+      "json": "{\"sprite\":\"mod:thing\",\"atlas\":\"mod:sheet\"}"
+    },
+    "output": {
+      "json": "{\"atlas\":\"mod:sheet\",\"sprite\":\"mod:thing\"}",
+      "plain": "[mod:thing@mod:sheet]"
+    },
+    "nbt": "0a08000561746c617300096d6f643a736865657408000673707269746500096d6f643a7468696e6700"
+  },
+  {
+    "case": "snbt-object",
+    "input": {
+      "snbt": "{object:\"atlas\",sprite:\"item/apple\"}"
+    },
+    "output": {
+      "json": "{\"sprite\":\"minecraft:item/apple\"}",
+      "plain": "[item/apple]"
+    },
+    "nbt": "0a08000673707269746500146d696e6563726166743a6974656d2f6170706c6500"
+  },
+  {
+    "case": "snbt-player-ids",
+    "input": {
+      "snbt": "{player:{id:[I;1,2,3,4],name:\"Steve\"},hat:0b}"
+    },
+    "output": {
+      "json": "{\"hat\":false,\"player\":{\"id\":[1,2,3,4],\"name\":\"Steve\"}}",
+      "plain": "[Steve head]"
+    },
+    "nbt": "0a010003686174000a0006706c617965720800046e616d65000553746576650b0002696400000004000000010000000200000003000000040000"
+  },
+  {
+    "case": "local-empty-fallback-with-sibling",
+    "input": {
+      "json": "{\"sprite\":\"block/dirt\",\"fallback\":\"\",\"extra\":[{\"player\":{\"name\":\"Alex\"}}]}"
+    },
+    "output": {
+      "json": "{\"extra\":[{\"player\":{\"name\":\"Alex\"}}],\"fallback\":\"\",\"sprite\":\"minecraft:block/dirt\"}",
+      "plain": "[Alex head]"
+    },
+    "nbt": "0a09000565787472610a000000010a0006706c617965720800046e616d650004416c6578000008000673707269746500146d696e6563726166743a626c6f636b2f6469727408000866616c6c6261636b000000"
+  }
+]
