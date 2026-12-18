@@ -34,9 +34,7 @@ public final class StockWaterPostProcess {
 
         // FluidState.tick runs first; LiquidBlock.tick still uses the original state.
         FlowingFluid.tick(world, water, pos);
-        int below = world.state(pos.offset(0, -1, 0));
-        int column = below == PUSH || below == DRAG ? below
-                : below == SOUL_SAND ? PUSH : below == MAGMA ? DRAG : -1;
+        int column = bubbleFrom(world.state(pos.offset(0, -1, 0)));
         if (column >= 0 && canOccupy(world.state(pos))) {
             world.write(pos, column, 2, FlowingFluid.UPDATE_LIMIT);
             for (var above = pos.offset(0, 1, 0); canOccupy(world.state(above)); above = above.offset(0, 1, 0)) {
@@ -44,6 +42,11 @@ public final class StockWaterPostProcess {
             }
         }
         return true;
+    }
+
+    static int bubbleFrom(int below) {
+        return below == PUSH || below == DRAG ? below
+                : below == SOUL_SAND ? PUSH : below == MAGMA ? DRAG : -1;
     }
 
     private static boolean canOccupy(int state) { return state == WATER || state == PUSH || state == DRAG; }

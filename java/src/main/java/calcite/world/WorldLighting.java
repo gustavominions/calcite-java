@@ -27,6 +27,9 @@ public final class WorldLighting {
     private final PersistentSkyLight.SourceChunks sources;
     private final PersistentBlockLight block;
     private final PersistentSkyLight sky;
+    private ChunkPos freshCenter;
+    private FreshPhase freshPhase;
+    private enum FreshPhase { INITIALIZED, PROPAGATED, DRAINED }
 
     public WorldLighting(int minY, int sections, boolean hasSky, LightStates states, Chunks chunks,
                          PersistentSkyLight.SourceChunks sources) {
@@ -75,6 +78,8 @@ public final class WorldLighting {
             light.setLightEnabled(pos, false);
             light.retainData(pos, false);
         }
+        light.freshCenter = center;
+        light.freshPhase = FreshPhase.INITIALIZED;
         return light;
     }
 
@@ -114,6 +119,13 @@ public final class WorldLighting {
     public void propagateChunk(ChunkPos position) {
         block.propagateChunk(position, chunks.get(position));
         if (sky != null) sky.propagateChunk(position);
+        if (position.equals(freshCenter)) freshPhase = FreshPhase.PROPAGATED;
+    }
+
+    boolean settledFreshCenter(TerrainHandoff.Unlit generated) {
+        var pos = generated.position();
+        return pos.equals(freshCenter) && freshPhase == FreshPhase.DRAINED && chunks.get(pos) == generated.column()
+                && lightEnabled(pos) && !hasLightWork();
     }
 
     /** Apply a real edit once and notify the engines only when occupancy or light properties change. */
@@ -144,9 +156,10 @@ public final class WorldLighting {
 
     public Run runLightUpdates() {
         var b = block.runLightUpdates();
-        if (sky == null) return new Run(b.drainedEntries(), b.publication(), Optional.empty());
-        var s = sky.runLightUpdates();
-        return new Run(b.drainedEntries() + s.drainedEntries(), b.publication(), Optional.of(s.publication()));
+        var s = sky == null ? null : sky.runLightUpdates();
+        if (freshPhase == FreshPhase.PROPAGATED) freshPhase = FreshPhase.DRAINED;
+        return s == null ? new Run(b.drainedEntries(), b.publication(), Optional.empty())
+                : new Run(b.drainedEntries() + s.drainedEntries(), b.publication(), Optional.of(s.publication()));
     }
 
     public boolean hasLightWork() { return block.hasLightWork() || sky != null && sky.hasLightWork(); }

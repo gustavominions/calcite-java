@@ -2,6 +2,8 @@ package calcite.world;
 
 import calcite.game.ScheduledBlockTicks;
 import calcite.game.ScheduledBlockTicks.Saved;
+import calcite.wire.NbtCodec.CompoundTag;
+import calcite.wire.NbtCodec.LongTag;
 import calcite.wire.PacketWriter;
 import calcite.world.FeatureRegion.Pos;
 
@@ -14,6 +16,7 @@ import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 
 import static calcite.world.WorldChunk.Heightmap.*;
@@ -40,10 +43,9 @@ public final class GeneratedFeatureHandoffTest {
         var generator = new CarverTerrain(surface, carvers, SETTINGS, SEED, source, null, null);
         var shape = surface.readSettings(SETTINGS);
         var bounds = new CarverProviders.Bounds(LEVEL.minY(), LEVEL.height(), shape.sea());
-        var chunks = new ArrayList<FeatureRegion.Chunk>();
-        for (int z = 2; z <= 4; z++) for (int x = -3; x <= -1; x++)
-            chunks.add(new FeatureRegion.Chunk(generator.chunk(x, z, LEVEL)));
-        var region = new FeatureRegion(CENTER.x(), CENTER.z(), facts, chunks, SEED, biome, surface, shape.sea(), shape.height());
+        var bases = new ArrayList<NoiseTerrain.Chunk>();
+        for (int z = 2; z <= 4; z++) for (int x = -3; x <= -1; x++) bases.add(generator.chunk(x, z, LEVEL));
+        var region = region(bases, facts, biome, surface, shape);
 
         var placed = new PlacedBlockFeature(sequence(), facts, bounds);
         place(placed, region, new Pos(-24, -55, 54), 1);
@@ -54,6 +56,20 @@ public final class GeneratedFeatureHandoffTest {
         replayTicks(result.ticks().blocks(), "76d2383c0dc31bea98e39b9e0fb5b2edafb6839846b8fc3a14a73b6338b5956c");
         replayTicks(result.ticks().fluids(), "29d3b725440b1c1586c62b6922bec14784133d6e48846e564b7bbc15cf160cfa");
         System.out.println("Generated feature handoff: native blocks, six heightmaps, marks, deferred ticks and light");
+
+        var water = region(bases, facts, biome, surface, shape);
+        var marked = new PlacedBlockFeature(markedSequence(), facts, bounds);
+        place(marked, water, new Pos(-24, -55, 54), 1);
+        place(marked, water, new Pos(-28, -54, 52), 2);
+        checkPostLight(water, biome, false);
+        checkPostLight(water, biome, true);
+        System.out.println("Generated water marks: settled fresh light, native mark order, deferred owner ticks and incomplete unknown mark");
+    }
+
+    private static FeatureRegion region(List<NoiseTerrain.Chunk> bases, FeatureFacts facts, ClimateBiomeSource.Resolver biome,
+                                        SurfaceAssets surface, SurfaceAssets.Settings shape) {
+        return new FeatureRegion(CENTER.x(), CENTER.z(), facts,
+                bases.stream().map(FeatureRegion.Chunk::new).toList(), SEED, biome, surface, shape.sea(), shape.height());
     }
 
     private static void place(PlacedBlockFeature placed, FeatureRegion region, Pos pos, long seed) {
@@ -63,13 +79,23 @@ public final class GeneratedFeatureHandoffTest {
     }
 
     private static Map<String, Object> sequence() {
-        var spring = Map.of("type", "minecraft:spring_feature", "state", Map.of("id", "minecraft:water"),
-                "valid_blocks", List.of("minecraft:bedrock", "minecraft:stone", "minecraft:deepslate"),
-                "rock_count", 5L, "hole_count", 0L);
-        var features = List.of(placement(spring, List.of()),
+        var features = List.of(placement(spring(), List.of()),
                 placement(simple("granite", true), offset(2L)), placement(simple("soul_sand", false), offset(4L)),
                 placement(simple("glowstone", false), offset(6L)));
         return placement(Map.of("type", "minecraft:sequence", "features", features), List.of());
+    }
+
+    private static Map<String, Object> markedSequence() {
+        var features = List.of(placement(simple("magma_block", false), List.of()),
+                placement(simple("water", false), List.of(Map.of("type", "minecraft:offset", "x", 0L, "y", 1L, "z", 0L))),
+                placement(simple("granite", true), offset(2L)), placement(spring(), offset(4L)));
+        return placement(Map.of("type", "minecraft:sequence", "features", features), List.of());
+    }
+
+    private static Map<String, Object> spring() {
+        return Map.of("type", "minecraft:spring_feature", "state", Map.of("id", "minecraft:water"),
+                "valid_blocks", List.of("minecraft:bedrock", "minecraft:stone", "minecraft:deepslate"),
+                "rock_count", 5L, "hole_count", 0L);
     }
 
     private static Map<String, Object> simple(String block, boolean tick) {
@@ -123,20 +149,93 @@ public final class GeneratedFeatureHandoffTest {
 
     private static void checkLight(FeatureRegion region, ClimateBiomeSource.Resolver biome,
                                    FeatureRegion.Decorated center) throws Exception {
-        var columns = new HashMap<ChunkPos, WorldChunk>();
-        for (int x = -3; x <= -1; x++) for (int z = 2; z <= 4; z++) {
-            var pos = new ChunkPos(x, z);
-            var decorated = pos.equals(CENTER) ? center : region.handoff(pos, quartNeighborhood(biome, pos));
-            columns.put(pos, decorated.terrain().column());
-        }
         // Seed the native light probe with the nine actual output columns from its features frame.
-        var light = WorldLighting.initializeFreshNeighborhood(CENTER, columns, true);
+        var light = WorldLighting.initializeFreshNeighborhood(CENTER, columns(region, biome, center), true);
         hash("b4b0cd8a32965ec6f2a7722efddd084f22ed13e61ee9aec586c403ec78a615c9", observeLight(light));
         light.propagateChunk(CENTER);
         var bytes = new ByteArrayOutputStream();
         new DataOutputStream(bytes).writeInt(light.runLightUpdates().drainedEntries());
         bytes.writeBytes(observeLight(light));
         hash("5b00041ff12f5ba8d569d06ba6951718bfb0918d0971ed624ab024c366e607d9", bytes.toByteArray());
+    }
+
+    private static void checkPostLight(FeatureRegion generated, ClimateBiomeSource.Resolver biome, boolean unknown) throws Exception {
+        var center = generated.handoff(CENTER, quartNeighborhood(biome, CENTER));
+        hash("5130ef594b47021c386f5600a556982653d2726c51fd288a788756cbe48ec1d5", observe(center));
+        var first = new calcite.game.BlockPos(-24, -54, 54);
+        var second = new calcite.game.BlockPos(-28, -53, 52);
+        var centerColumn = center.terrain().column();
+        if (unknown) centerColumn.setBlock(second.x() & 15, second.y(), second.z() & 15, 0);
+
+        var columns = columns(generated, biome, center);
+        var light = WorldLighting.initializeFreshNeighborhood(CENTER, columns, true);
+        var owner = new StockWaterPostProcessTest.ChunkWaterOwner(CENTER, centerColumn, light);
+        var pass = new GeneratedWaterMarks(center, light, owner);
+        require(pass.takeAfterMarks().isEmpty() && owner.edits.isEmpty(), "initialized is not lit");
+        var onlyEnabled = WorldLighting.initializeFreshNeighborhood(CENTER, columns, true);
+        onlyEnabled.setLightEnabled(CENTER, true);
+        var notPropagated = new GeneratedWaterMarks(center, onlyEnabled, owner);
+        require(notPropagated.takeAfterMarks().isEmpty() && owner.edits.isEmpty(), "manually enabled is not propagated");
+
+        light.propagateChunk(CENTER);
+        require(pass.takeAfterMarks().isEmpty() && owner.edits.isEmpty(), "propagated is not drained");
+        light.runLightUpdates();
+
+        var otherColumn = generated.handoff(CENTER, quartNeighborhood(biome, CENTER)).terrain().column();
+        var wrongOwner = new StockWaterPostProcessTest.ChunkWaterOwner(CENTER, otherColumn, null);
+        require(new GeneratedWaterMarks(center, light, wrongOwner).takeAfterMarks().isEmpty()
+                && owner.state(first) == SurfaceAssets.state("minecraft:water"), "a different column's write yielded ticks");
+
+        var queues = pass.takeAfterMarks();
+        light.runLightUpdates();
+        if (queues.isEmpty()) queues = pass.takeAfterMarks();
+        var actual = owner.edits.stream().map(StockWaterPostProcessTest.Edit::at).toList();
+        require(actual.equals(unknown ? List.of(first) : List.of(first, second)), "mark order or partial replay changed");
+        int dragging = SurfaceAssets.state(Map.of("id", "minecraft:bubble_column", "properties", Map.of("drag", "true")));
+        require(owner.edits.stream().allMatch(e -> e.flags() == 2 && e.state() == dragging), "wrong bubble writes");
+        require(pass.takeAfterMarks().isEmpty(), "tick handoff can only be taken once");
+        require(owner.edits.size() == actual.size(), "completed or blocked marks repeated");
+        if (unknown) {
+            require(queues.isEmpty() && owner.state(second) == 0, "unknown mark was consumed or yielded ticks");
+            return;
+        }
+        var known = queues.orElseThrow();
+        replayTicks(known.blocks(), "76d2383c0dc31bea98e39b9e0fb5b2edafb6839846b8fc3a14a73b6338b5956c");
+        replayTicks(known.fluids(), "aadb9f55d771bb134f9fe2a78688ea00ac9b8312bfeaf0152b71005f5163a85c");
+        verifyTickOwner(known);
+    }
+
+    private static void verifyTickOwner(SavedChunkTicks.Queues pending) {
+        var block = new ScheduledBlockTicks();
+        var fluid = new ScheduledBlockTicks();
+        var pos = new calcite.game.BlockPos.ChunkPos(CENTER.x(), CENTER.z());
+        block.register(pos, pending.blocks());
+        fluid.register(pos, pending.fluids());
+        var level = LevelData.parse(new CompoundTag(Map.of("Time", new LongTag(150))));
+        var owner = new PreparedOverworldTick(level, SavedWorldClocks.load(Optional.empty()), block, fluid);
+        var actual = new ArrayList<String>();
+        var ready = Set.of(pos);
+        owner.runScheduled(true, () -> ready, t -> actual.add("block"), t -> actual.add("fluid"));
+        require(actual.isEmpty(), "queues unpacked before the owner boundary");
+        owner.tickTime(true, ignored -> {});
+        owner.makeSendable(List.of(pos));
+        owner.runScheduled(true, () -> ready, t -> actual.add("block"), t -> actual.add("fluid"));
+        require(owner.gameTime() == 151 && actual.equals(List.of("block", "block", "fluid", "fluid")), "prepared tick owner order");
+    }
+
+    private static void require(boolean match, String context) {
+        if (!match) throw new AssertionError(context);
+    }
+
+    private static Map<ChunkPos, WorldChunk> columns(FeatureRegion generated, ClimateBiomeSource.Resolver biome,
+                                                     FeatureRegion.Decorated center) {
+        var columns = new HashMap<ChunkPos, WorldChunk>();
+        for (int x = -3; x <= -1; x++) for (int z = 2; z <= 4; z++) {
+            var pos = new ChunkPos(x, z);
+            var decorated = pos.equals(CENTER) ? center : generated.handoff(pos, quartNeighborhood(biome, pos));
+            columns.put(pos, decorated.terrain().column());
+        }
+        return columns;
     }
 
     private static byte[] observeLight(WorldLighting light) throws Exception {

@@ -14,11 +14,11 @@ public final class StockWaterPostProcessTest {
     private static final int MAGMA = state("magma_block"), SOUL_SAND = state("soul_sand");
     private static final int DRAG = bubble(true), PUSH = bubble(false);
     private static final int FLOWING = FeatureFacts.property(WATER, "level", "1");
-    private record Edit(BlockPos at, int state, int flags) {}
+    record Edit(BlockPos at, int state, int flags) {}
 
     public static void main(String[] args) {
         // Replays the immediate water and magma cases in pinned src/test/flowing.calx::post_processed.
-        var world = new FlatFixture();
+        var world = new ChunkWaterOwner();
         var source = new BlockPos(4, -60, 4);
         world.raw(source, WATER);
         expect(world.state(source.offset(1, 0, 0)), AIR);
@@ -39,7 +39,7 @@ public final class StockWaterPostProcessTest {
         expect(world.state(pos.offset(0, 2, 0)), AIR);
 
         // The source-derived no-change stop: do not overwrite water beyond an identical bubble.
-        var taller = new FlatFixture();
+        var taller = new ChunkWaterOwner();
         taller.raw(pos.offset(0, -1, 0), SOUL_SAND);
         taller.raw(pos, WATER);
         taller.raw(pos.offset(0, 1, 0), PUSH);
@@ -71,12 +71,15 @@ public final class StockWaterPostProcessTest {
         if (!actual.equals(expected)) throw new AssertionError(actual + " != " + expected);
     }
 
-    /** The native flat fixture, restricted to the one ordinary WorldChunk read by these marks. */
-    private static final class FlatFixture implements StockWaterPostProcess.World {
-        private final WorldChunk column = new WorldChunk(-64, 1, ChunkProperties.vanilla26_4_1());
-        private final List<Edit> edits = new ArrayList<>();
+    /** Restricted to one ordinary in-memory WorldChunk and the blocks used by these fixtures. */
+    static final class ChunkWaterOwner implements StockWaterPostProcess.World {
+        private final ChunkPos position;
+        private final WorldChunk column;
+        private final WorldLighting lighting;
+        final List<Edit> edits = new ArrayList<>();
 
-        FlatFixture() {
+        ChunkWaterOwner() {
+            this(new ChunkPos(0, 0), new WorldChunk(-64, 1, ChunkProperties.vanilla26_4_1()), null);
             for (int z = 0; z < 16; z++) for (int x = 0; x < 16; x++) {
                 column.setBlock(x, -64, z, BEDROCK);
                 for (int y = -63; y < -61; y++) column.setBlock(x, y, z, DIRT);
@@ -84,15 +87,23 @@ public final class StockWaterPostProcessTest {
             }
         }
 
-        void raw(BlockPos pos, int state) { column.setBlock(pos.x(), pos.y(), pos.z(), state); }
+        ChunkWaterOwner(ChunkPos position, WorldChunk column, WorldLighting lighting) {
+            this.position = position;
+            this.column = column;
+            this.lighting = lighting;
+        }
+
+        void raw(BlockPos pos, int state) { column.setBlock(pos.x() & 15, pos.y(), pos.z() & 15, state); }
+        private boolean contains(BlockPos pos) { return pos.chunk().x() == position.x() && pos.chunk().z() == position.z(); }
         @Override public int state(BlockPos pos) {
-            return pos.x() < 0 || pos.x() > 15 || pos.z() < 0 || pos.z() > 15
-                    ? STONE : column.block(pos.x(), pos.y(), pos.z());
+            return contains(pos) ? column.block(pos.x() & 15, pos.y(), pos.z() & 15) : STONE;
         }
         @Override public boolean write(BlockPos pos, int state, int flags, int updateLimit) {
             expect(updateLimit, 512);
-            if (pos.x() < 0 || pos.x() > 15 || pos.z() < 0 || pos.z() > 15) return false;
-            if (column.setBlock(pos.x(), pos.y(), pos.z(), state) < 0) return false;
+            if (!contains(pos)) return false;
+            int old = lighting == null ? column.setBlock(pos.x() & 15, pos.y(), pos.z() & 15, state)
+                    : lighting.editBlock(new calcite.world.BlockPos(pos.x(), pos.y(), pos.z()), state);
+            if (old < 0) return false;
             edits.add(new Edit(pos, state, flags));
             return true;
         }
