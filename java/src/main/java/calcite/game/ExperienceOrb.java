@@ -1,7 +1,9 @@
 package calcite.game;
 
+import calcite.wire.NbtCodec.*;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Random;
 import java.util.UUID;
@@ -42,7 +44,7 @@ public final class ExperienceOrb {
     private Vec3 position, velocity;
     private int value, age, count = 1, health = 5, ticks;
     private boolean removed, onGround, verticalCollision, groundCollision, blocklessSupport;
-    private boolean syncRequired, velocityDirty, valueDirty;
+    private boolean syncRequired, velocityDirty, valueDirty, noGravity;
     private Player following;
     private BlockPos support;
 
@@ -89,6 +91,9 @@ public final class ExperienceOrb {
     public Player following() { return following; }
     public BlockPos support() { return support; }
 
+    public void setNoGravity(boolean value) { noGravity = value; }
+    private double gravity() { return noGravity ? 0 : GRAVITY; }
+
     public void setVelocity(Vec3 v) { velocity = Objects.requireNonNull(v); }
 
     public Aabb box() {
@@ -112,7 +117,7 @@ public final class ExperienceOrb {
         if (world.underwaterEyes(this)) {
             double up = velocity.y() + (double) 5.0E-4F, maximum = .06F;
             velocity = new Vec3(velocity.x() * (double) .99F, up < maximum ? up : maximum, velocity.z() * (double) .99F);
-        } else if (!colliding) velocity = new Vec3(velocity.x(), velocity.y() + -GRAVITY, velocity.z());
+        } else if (!colliding && !noGravity) velocity = new Vec3(velocity.x(), velocity.y() + -GRAVITY, velocity.z());
 
         if (world.inLavaBlock(this)) {
             var rng = new Random(uuid.getLeastSignificantBits() ^ time);
@@ -141,9 +146,10 @@ public final class ExperienceOrb {
         double y = velocity.y();
         double z = moved.hitZ() ? -velocity.z() * 0 : velocity.z();
         if (verticalCollision) {
-            double restitution = groundCollision && -y > GRAVITY ? world.blockBounce(this, support) * .8F : 0;
+            double gravity = gravity();
+            double restitution = groundCollision && -y > gravity ? world.blockBounce(this, support) * .8F : 0;
             double portion = restitution > 0 ? moved.displacement().y() / y : 0;
-            double compensation = portion * GRAVITY;
+            double compensation = portion * gravity;
             double drag = 1 + portion * ((double) .98F - 1);
             y = (compensation - y) * drag * restitution;
         }
@@ -152,7 +158,7 @@ public final class ExperienceOrb {
         world.applyBlockEffects(this, before);
         float friction = .98F;
         if (onGround) friction *= world.supportFriction(this, support);
-        double bounce = groundCollision && fallSpeed < -GRAVITY ? -fallSpeed * .4 : velocity.y() * (double) friction;
+        double bounce = groundCollision && fallSpeed < -gravity() ? -fallSpeed * .4 : velocity.y() * (double) friction;
         velocity = new Vec3(velocity.x() * (double) friction, bounce, velocity.z() * (double) friction);
         if (++age >= LIFETIME) removed = true;
     }
@@ -226,6 +232,27 @@ public final class ExperienceOrb {
         age = data.age();
         if (value != data.value()) { value = data.value(); valueDirty = true; }
         count = data.count() > 0 ? data.count() : 1;
+    }
+
+    /** The orb's own NBT plus its gravity flag. The caller supplies the rest of the entity body. */
+    public void saveTickFields(Map<String, Tag> entity) {
+        if (noGravity) entity.put("NoGravity", new ByteTag((byte) 1));
+        else entity.remove("NoGravity");
+        var fields = saveFields();
+        entity.put("Health", new ShortTag(fields.health()));
+        entity.put("Age", new ShortTag(fields.age()));
+        entity.put("Value", new ShortTag(fields.value()));
+        entity.put("Count", new IntTag(fields.count()));
+    }
+
+    /** Restores tick state onto an orb whose position and velocity are managed by the caller. */
+    public void restoreTickFields(CompoundTag entity) {
+        var fields = entity.children();
+        noGravity = EntityNumbers.byteOr(fields.get("NoGravity"), 0) != 0;
+        restoreFields(new Saved(EntityNumbers.shortOr(fields.get("Health"), 5),
+                EntityNumbers.shortOr(fields.get("Age"), 0),
+                EntityNumbers.shortOr(fields.get("Value"), 0),
+                EntityNumbers.intOr(fields.get("Count"), 1)));
     }
 
     public static int denomination(int remaining) {

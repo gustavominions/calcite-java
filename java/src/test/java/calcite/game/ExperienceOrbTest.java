@@ -10,6 +10,7 @@ public final class ExperienceOrbTest {
     public static void main(String[] args) throws IOException {
         creationAndLava();
         movementOracle();
+        noGravity();
         lifecycle();
     }
 
@@ -40,6 +41,38 @@ public final class ExperienceOrbTest {
         equal(4596373779801702400L, bits(bounce.y()), "seeded lava vertical y");
         equal(4590167697014128640L, bits(bounce.z()), "seeded lava horizontal z");
         equal(true, lavaOrb.syncRequired(), "lava forced synchronization");
+    }
+
+    private static void noGravity() {
+        // Four scalar checkpoints from the pinned Calx orb tick and its stone-floor reference model.
+        var floor = new Floor();
+        var orb = new ExperienceOrb(7, 148, new Vec3(.5, 8, .5), 3);
+        orb.setVelocity(new Vec3(0, -0.0, 0));
+        orb.setNoGravity(true);
+        orb.tick(floor, 0, List.of(), List.of());
+        equal(bits(8), bits(orb.position().y()), "weightless orb remains in place");
+        equal(bits(-0.0), bits(orb.velocity().y()), "no artificial gravity impulse");
+        equal(1, orb.age(), "weightless orb still ages");
+        orb.setNoGravity(false);
+        orb.tick(floor, 1, List.of(), List.of());
+        equal(bits(8 - .03), bits(orb.position().y()), "gravity resumes next tick");
+        equal(bits(-.03 * (double) .98F), bits(orb.velocity().y()), "gravity then drag");
+
+        var gentle = new ExperienceOrb(8, 149, new Vec3(.5, 1, .5), 3);
+        gentle.setNoGravity(true);
+        gentle.setVelocity(new Vec3(0, -.01, 0));
+        gentle.tick(floor, 0, List.of(), List.of());
+        equal(bits(1), bits(gentle.position().y()), "gentle contact does not cross floor");
+        equal(true, gentle.onGround(), "gentle contact with floor");
+        equal(bits(.01 * .4), bits(gentle.velocity().y()), "bounce threshold uses current gravity");
+
+        var water = new Floor() {
+            @Override public boolean underwaterEyes(ExperienceOrb o) { return true; }
+        };
+        gentle.setVelocity(new Vec3(.25, 0, -.25));
+        gentle.tick(water, 1, List.of(), List.of());
+        equal(bits(1 + (double) .0005F), bits(gentle.position().y()), "underwater displacement");
+        equal(bits((double) .0005F * (double) .98F), bits(gentle.velocity().y()), "water still lifts weightless orbs");
     }
 
     private static void movementOracle() throws IOException {
