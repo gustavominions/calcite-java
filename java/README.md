@@ -38,7 +38,7 @@ status and ping only; it does not enable playable login.
   compiled original Calcite, including 210 biome and climate cases and 265 legacy chunk-NBT absence cases. Separate corrected chunk fixtures match both references on actual data and errors.
   4,061 also match the published Vanilla hashes; four deep SNBT outcomes
   differ in the references (see [NBT inspection](docs/JAVA-NBT-INSPECTION.md)). On Linux, 381 Windows-only
-  fixtures are excluded rather than passed, and 81,530 are not implemented. Both [full replay gates](docs/JAVA-ORACLE.md#full-parity-inventory) fail.
+  fixtures are excluded rather than passed. Using the optional [locally generated registry export](docs/JAVA-REGISTRIES-ORACLE.md), 167 more cases match both references: 4,232 match original Calcite and 4,228 match published Vanilla hashes. The generated export is not included. Both [full replay gates](docs/JAVA-ORACLE.md#full-parity-inventory) fail.
 - The optional login transcript reaches the first 22 Play packets in a verified
   clean join, with spawn preparation before FinishConfiguration and admission
   checked after the client acknowledgement. [Pinned vanilla registries](docs/JAVA-VANILLA-REGISTRIES.md) can be generated locally and loaded on both known-pack paths.
@@ -71,3 +71,5 @@ included in the JAR and preserved in the fork's root license.
 [Saved-world bootstrap](docs/JAVA-SAVED-WORLD-BOOTSTRAP.md) and the [climate selector](docs/JAVA-CLIMATE-BIOMES.md) are independently tested components.
 
 A [local TCP saved-world admission test](docs/JAVA-SAVED-WORLD-TCP.md) joins an Anvil-backed fixture through the authenticated Play path with a synthetic verifier.
+
+A [saved-world stop/restart fixture](docs/JAVA-SAVED-WORLD-STOP-RESTART.md) verifies that gameplay changes survive two separate local JVM sessions.

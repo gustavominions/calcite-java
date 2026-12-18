@@ -268,7 +268,7 @@ public final class SavedWorldTcpAdmissionTest {
         }catch(IOException expected){require(expected.getMessage().contains("already held"),"unrelated lock failure");}
     }
 
-    private static final class Client {
+    static final class Client {
         InputStream in;
         OutputStream out;
         TcpFrameCodec frames=TcpFrameCodec.uncompressed();
@@ -277,8 +277,11 @@ public final class SavedWorldTcpAdmissionTest {
         byte[] next()throws IOException{return frames.read(in);}
         byte[] read()throws IOException{var p=next();if(p==null)throw new EOFException("server closed before expected packet");return p;}
         void configure(LoginPackets.Profile profile,int port)throws Exception{
+            configure(profile,port,CLAIMED,SERVER);
+        }
+        void configure(LoginPackets.Profile profile,int port,UUID claimedId,UUID sessionId)throws Exception{
             send(new MinecraftProtocol.Handshake(779,"localhost",port,MinecraftProtocol.Intent.LOGIN).encode());
-            send(LoginPackets.writeHello(new LoginPackets.Hello(profile.name(),CLAIMED)));
+            send(LoginPackets.writeHello(new LoginPackets.Hello(profile.name(),claimedId)));
             var k=LoginPackets.readServerKey(read());var pair=SessionCrypto.generateKey();
             var crypto=SessionCrypto.derive(779,k.salt(),true,false,pair,profile.name(),k.publicKey(),k.serverId());
             send(LoginPackets.writeClientKey(new LoginPackets.ClientKey(pair.getPublic().getEncoded(),crypto.integrityDigest())));
@@ -286,7 +289,7 @@ public final class SavedWorldTcpAdmissionTest {
             send(LoginPackets.writeOptionsApplied());
             in=new CipherInputStream(in,crypto.cipher(true,false));out=new CipherOutputStream(out,crypto.cipher(false,true));
             equal(LoginPackets.readCompression(read()),THRESHOLD);
-            var login=LoginPackets.readFinished(read());equal(login.profile(),profile);equal(login.sessionId(),SERVER);
+            var login=LoginPackets.readFinished(read());equal(login.profile(),profile);equal(login.sessionId(),sessionId);
             send(LoginPackets.writeLoginAcknowledged());frames=new TcpFrameCodec(THRESHOLD);
             equal(ConfigurationPackets.readCustomPayload(CLIENTBOUND,read()).channel(),"minecraft:brand");
             equal(ConfigurationPackets.readEnabledFeatures(read()),List.of("minecraft:vanilla"));
@@ -302,7 +305,7 @@ public final class SavedWorldTcpAdmissionTest {
             require(!ConfigurationPackets.readTags(read()).isEmpty(),"actual synchronized tags");
         }
     }
-    private static final List<String> PLAY_ORDER=List.of(
+    static final List<String> PLAY_ORDER=List.of(
             "login","change_difficulty","player_abilities","set_held_slot","update_recipes","entity_event","commands",
             "recipe_book_settings","recipe_book_add","player_position","server_data","player_info_update","player_info_update",
             "initialize_border","set_time","set_default_spawn_position","game_event","ticking_state","ticking_step",

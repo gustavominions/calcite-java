@@ -6,10 +6,11 @@ Functional equivalence comes first. Performance is a later, separately measured 
 ## What the percentage means
 
 Use the percentage of the published, sealed cases that match the **original Calcite
-adapter**, including its platform-specific cases in the total. The baseline is
-**4,065 / 85,976 (4.73%)**: 81,530 are unimplemented and 381 Windows-only cases
-are not verified on Linux. The suite does not represent a known fraction of the
-server's code or functionality. This count includes 265 published legacy inputs that all return no chunk; excluding that group leaves 3,800 matches. The [corrected supplemental corpus](JAVA-CHUNK-NBT-ORACLE.md) is verified separately, not added to this total. The published Vanilla axis matches 4,061 (4.72%), with four documented deep SNBT discrepancies against original Calcite. Java/Vanilla and Java/Calcite are distinct comparisons.
+adapter**, including its platform-specific cases in the total. The baseline without local assets is **4,065 / 85,976 (4.73%)**. With an
+explicit [locally generated registry export](JAVA-REGISTRIES-ORACLE.md), the
+result is **4,232 / 85,976 (4.92%)**, with 81,363 unimplemented and 381 Windows
+cases unverified on Linux. The export is not shipped. The suite does not represent a known fraction of the
+server's code or functionality. This count includes 265 published legacy inputs that all return no chunk; excluding that group leaves 3,800 matches. The [corrected supplemental corpus](JAVA-CHUNK-NBT-ORACLE.md) is verified separately, not added to this total. The published Vanilla axis matches 4,061 without the export or 4,228 with it, with four documented deep SNBT discrepancies against original Calcite. Java/Vanilla and Java/Calcite are distinct comparisons.
 
 Run the [full replay inventory](JAVA-ORACLE.md#full-parity-inventory) for the latest
 counts. A result marked not run, unsupported, native error, platform-excluded or

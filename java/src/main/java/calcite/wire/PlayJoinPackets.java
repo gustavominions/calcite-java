@@ -94,15 +94,8 @@ public final class PlayJoinPackets {
         }
         w.varInt(value.maxPlayers()).varInt(value.chunkRadius()).varInt(value.simulationDistance())
                 .bool(value.reducedDebug()).bool(value.showDeathScreen()).bool(value.limitedCrafting());
-        SpawnInfo spawn = value.spawn();
-        w.varInt(spawn.dimensionType()); identifier(w, spawn.dimension());
-        w.varInt(spawn.mode().ordinal()).varInt(spawn.previousMode().map(m -> m.ordinal() + 1).orElse(0))
-                .bool(spawn.flat()).bool(spawn.lastDeath().isPresent());
-        if (spawn.lastDeath().isPresent()) {
-            var death = spawn.lastDeath().get();
-            identifier(w, death.dimension()); w.i64(death.pos().pack());
-        }
-        w.varInt(spawn.portalCooldown()).varInt(spawn.seaLevel()).bool(value.onlineMode()).bool(value.enforcesSecureChat());
+        writeSpawnInfo(w, value.spawn());
+        w.bool(value.onlineMode()).bool(value.enforcesSecureChat());
         if (w.size() > TcpFrameCodec.MAX_INFLATED_BYTES) throw new ProtocolException("Play login too large");
         return w.toByteArray();
     }
@@ -116,18 +109,33 @@ public final class PlayJoinPackets {
         for (int i = 0; i < n; i++) dimensions.add(identifier(r));
         int maxPlayers = r.varInt(), radius = r.varInt(), simulation = r.varInt();
         boolean reduced = r.bool(), deathScreen = r.bool(), limited = r.bool();
+        var spawn = readSpawnInfo(r);
+        var login = new Login(entityId, hardcore, dimensions, maxPlayers, radius, simulation, reduced, deathScreen,
+                limited, spawn, r.bool(), r.bool());
+        r.finish(); return login;
+    }
+    /** The shared CommonPlayerSpawnInfo fields, without the encompassing Play packet's ID. */
+    static void writeSpawnInfo(PacketWriter w, SpawnInfo spawn) throws ProtocolException {
+        w.varInt(spawn.dimensionType()); identifier(w, spawn.dimension());
+        w.varInt(spawn.mode().ordinal()).varInt(spawn.previousMode().map(m -> m.ordinal() + 1).orElse(0))
+                .bool(spawn.flat()).bool(spawn.lastDeath().isPresent());
+        if (spawn.lastDeath().isPresent()) {
+            var death = spawn.lastDeath().orElseThrow();
+            identifier(w, death.dimension()); w.i64(death.pos().pack());
+        }
+        w.varInt(spawn.portalCooldown()).varInt(spawn.seaLevel());
+    }
+
+    static SpawnInfo readSpawnInfo(PacketReader r) throws ProtocolException {
         int dimensionType = r.varInt(); String dimension = identifier(r);
         GameMode mode = GameMode.byId(r.varInt());
         int previous = r.varInt();
         boolean flat = r.bool();
         Optional<GlobalPos> death = r.bool()
                 ? Optional.of(new GlobalPos(identifier(r), BlockPos.unpack(r.i64()))) : Optional.empty();
-        var spawn = new SpawnInfo(dimensionType, dimension, mode,
+        return new SpawnInfo(dimensionType, dimension, mode,
                 previous == 0 ? Optional.empty() : Optional.of(GameMode.byId(previous - 1)),
                 flat, death, r.varInt(), r.varInt());
-        var login = new Login(entityId, hardcore, dimensions, maxPlayers, radius, simulation, reduced, deathScreen,
-                limited, spawn, r.bool(), r.bool());
-        r.finish(); return login;
     }
     public static byte[] writeDifficulty(DifficultyChange value) {
         return new PacketWriter(3).varInt(DIFFICULTY).varInt(value.difficulty().ordinal()).bool(value.locked()).toByteArray();

@@ -110,6 +110,12 @@ public final class InventoryMenu<S> {
     public boolean remoteSuppressed() { return suppressed; }
     QuickCraft.State quickCraftSnapshot() { return quickCraft.snapshot(); }
 
+    /** Client creative slot edits are predictions, not roster or inventory authority. */
+    void rememberCreativePrediction(int slot, S stack) {
+        if (slot < 1 || slot >= SIZE) throw new IllegalArgumentException("creative slot outside inventory");
+        remote.set(slot, Remote.sent(stack));
+    }
+
     /** Call at the beginning of the serverbound click branch, before the registry payload is read. */
     public boolean beginClick() {
         world.acted();

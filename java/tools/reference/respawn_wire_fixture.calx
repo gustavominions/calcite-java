@@ -1,0 +1,51 @@
+module respawn_wire_fixture
+
+import protocol.play.{SpawnInfo,GlobalPos,ClientboundRespawn,ClientboundSetHealth,ClientboundSetExperience,ServerboundClientCommand,KEEP_ALL_DATA,KEEP_ATTRIBUTE_MODIFIERS,PERFORM_RESPAWN,REQUEST_STATS,REQUEST_GAMERULE_VALUES}
+import protocol.state.{State}
+import protocol.wire.{Packet,Wire,Writer,write_packet}
+import resources.identifier.{Identifier}
+import world.modes.{GameType,PreviousGameType}
+import world.pos.{BlockPos}
+
+fn emit<T:Wire+Packet>(p:T) {
+    var w=Writer.new()
+    write_packet(p,State.Play,mut w)
+    if let problem=w.problem() { panic(problem) }
+    let digits:[rune;16]=['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f']
+    var line=String()
+    for b in w.into_bytes() {
+        line.push(digits[usize(b/16)])
+        line.push(digits[usize(b&15)])
+    }
+    println(line)
+}
+
+pub fn main() {
+    let overworld=Identifier.parse("minecraft:overworld")!
+    let nether=Identifier.parse("minecraft:the_nether")!
+    let end=Identifier.parse("minecraft:the_end")!
+    let deep=Identifier.parse("fixture:deep")!
+    let gone=GlobalPos { dimension:nether.copy(),pos:BlockPos {x:-30000000,y:-63,z:29999999} }
+    let portal=GlobalPos { dimension:end.copy(),pos:BlockPos {x:-16,y:2047,z:47} }
+    emit(ClientboundRespawn { spawn:SpawnInfo { dimension_type:0,dimension:overworld.copy(),game_type:GameType.Survival,
+        previous_game_type:PreviousGameType {mode:none},is_flat:false,last_death_location:some(gone),
+        portal_cooldown:0,sea_level:63 }, data_to_keep:0u8 })
+    emit(ClientboundRespawn { spawn:SpawnInfo { dimension_type:0,dimension:overworld,game_type:GameType.Spectator,
+        previous_game_type:PreviousGameType {mode:some(GameType.Adventure)},is_flat:true,last_death_location:none,
+        portal_cooldown:17,sea_level:63 }, data_to_keep:KEEP_ATTRIBUTE_MODIFIERS })
+    emit(ClientboundRespawn { spawn:SpawnInfo { dimension_type:3,dimension:deep,game_type:GameType.Creative,
+        previous_game_type:PreviousGameType {mode:some(GameType.Survival)},is_flat:true,last_death_location:some(portal),
+        portal_cooldown:301,sea_level:-128 }, data_to_keep:KEEP_ALL_DATA })
+    emit(ClientboundRespawn { spawn:SpawnInfo { dimension_type:3,dimension:nether,game_type:GameType.Adventure,
+        previous_game_type:PreviousGameType {mode:some(GameType.Spectator)},is_flat:false,last_death_location:none,
+        portal_cooldown:0,sea_level:32 }, data_to_keep:0x82u8 })
+    emit(ClientboundSetHealth { health:20.0f32,food:20,saturation:5.0f32 })
+    emit(ClientboundSetHealth { health:0.0f32,food:2,saturation:0.0f32 })
+    emit(ClientboundSetHealth { health:1.25f32,food:130,saturation:0.375f32 })
+    emit(ClientboundSetExperience { progress:0.0f32,level:0,total:0 })
+    emit(ClientboundSetExperience { progress:0.6875f32,level:260,total:90001 })
+    emit(ClientboundSetExperience { progress:0.125f32,level:16384,total:2097152 })
+    emit(ServerboundClientCommand {action:PERFORM_RESPAWN})
+    emit(ServerboundClientCommand {action:REQUEST_STATS})
+    emit(ServerboundClientCommand {action:REQUEST_GAMERULE_VALUES})
+}

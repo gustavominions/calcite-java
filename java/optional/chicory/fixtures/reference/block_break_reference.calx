@@ -1,0 +1,157 @@
+// Original HostBox block_break ABI fixture. No world, plugin, socket, loot or item action.
+module block_break_reference
+import nbt.tag.{Tag}
+import plugin.abi_v1.{CtxToken, HostV1, Memory, SCOPE_REGION, dispatch}
+import plugin.host.{Bindings, EventCall, HostBox, collect_effects}
+import std.bytes.{hex}
+
+const PLAYER: u64 = 0x0100000300000008
+
+struct Buffer { bytes: List<u8> }
+impl Memory for Buffer {
+    fn fits(self, ptr: u64, len: u64) -> bool {
+        let size = u64(self.bytes.len())
+        return len == 0 or (ptr <= size and len <= size - ptr)
+    }
+    fn read(self, ptr: u64, len: u64) -> List<u8>? {
+        if len == 0 { return some([]) }
+        if not self.fits(ptr, len) { return none }
+        return some(self.bytes[usize.wrap(ptr)..usize.wrap(ptr + len)])
+    }
+    fn write(mut self, ptr: u64, data: List<u8>) -> bool {
+        if not self.fits(ptr, u64(data.len())) { return false }
+        for i in 0..data.len() { self.bytes[usize.wrap(ptr) + i] = data[i] }
+        return true
+    }
+}
+
+fn same(actual: i32, expected: i32) {
+    if actual != expected { panic("expected {expected}, got {actual}") }
+}
+
+fn sample(count: i32) -> Tag {
+    var fields = JavaHashMap<String, Tag>()
+    fields.insert(String("id"), Tag.Str(String("minecraft:stone")))
+    fields.insert(String("count"), Tag.Int(count))
+    return Tag.List([Tag.Compound(fields)])
+}
+
+fn frame(xp: i32, drops: own Tag) -> Tag {
+    var fields = JavaHashMap<String, Tag>()
+    fields.insert(String("player"), Tag.Long(i64.wrap(PLAYER)))
+    fields.insert(String("pos"), Tag.IntArray([-1, 64, 3]))
+    fields.insert(String("state"), Tag.Int(352))
+    fields.insert(String("drops"), drops)
+    fields.insert(String("xp"), Tag.Int(xp))
+    return Tag.Compound(fields)
+}
+
+fn bytes(tag: Tag) -> List<u8> {
+    var result = List<u8>()
+    tag.write_any(mut result)!
+    return result
+}
+
+fn set(h: mut dyn HostV1, mem: mut dyn Memory, ctx: CtxToken, key: String, value: List<u8>) -> i32 {
+    if not mem.write(256, key.to_bytes()) or not mem.write(300, value) { panic("fixture reward field") }
+    return dispatch(mut h, mut mem, 77, ctx, [256,u64(key.len()),300,u64(value.len())])
+}
+
+fn read(h: mut dyn HostV1, mem: mut dyn Memory, ctx: CtxToken, expect: List<u8>) {
+    same(dispatch(mut h, mut mem, 6, ctx, [0,256]), i32.wrap(u64(expect.len())))
+    if mem.read(0,u64(expect.len()))! != expect { panic("unexpected block break frame read") }
+}
+
+fn check(keep: bool, mode: i32) {
+    let before = frame(5, sample(1))
+    let initial = bytes(before)
+    let after_xp = bytes(frame(-42, sample(1)))
+    let after_drops = bytes(frame(-42, Tag.List([])))
+    var host = HostBox.new(String("break-fixture"), 1, 1)
+    let ctx = host.begin(SCOPE_REGION, false, initial)
+    var b = Bindings.empty(none)
+    let fixed: List<String> = if mode == 1 { [String("drops")] } else if mode == 2 { [String("xp")] } else { [] }
+    b.event = some(EventCall { event: 14, cancelled: false, writable: mode == 0, mutable: mode != 3,
+        break_frame: some(Shared(before.copy())), fixed: fixed })
+    _ = host.attach(b)
+    var h = host.wasm_host()
+    var mem: dyn Memory = Buffer { bytes: [0u8; 512] }
+    read(mut h, mut mem, ctx, initial)
+    same(dispatch(mut h, mut mem, 76, ctx, []), 0)
+    same(set(mut h, mut mem, ctx, String("player"), []), -10)
+    same(set(mut h, mut mem, ctx, String("pos"), []), -10)
+    same(set(mut h, mut mem, ctx, String("state"), []), -10)
+    same(set(mut h, mut mem, ctx, String("missing"), []), -9)
+
+    let xp_open = mode == 0 or mode == 1
+    let drops_open = mode == 0 or mode == 2
+    same(set(mut h, mut mem, ctx, String("xp"), []), if xp_open { -1 } else { -10 })
+    same(set(mut h, mut mem, ctx, String("xp"), [3u8,0u8]), if xp_open { -14 } else { -10 })
+    same(set(mut h, mut mem, ctx, String("xp"), [1u8,0u8]), if xp_open { -1 } else { -10 })
+    same(set(mut h, mut mem, ctx, String("xp"), bytes(Tag.Int(-42))), if xp_open { 0 } else { -10 })
+    read(mut h, mut mem, ctx, if xp_open { after_xp.copy() } else { initial.copy() })
+
+    same(set(mut h, mut mem, ctx, String("drops"), bytes(Tag.Int(4))), if drops_open { -1 } else { -10 })
+    same(set(mut h, mut mem, ctx, String("drops"), bytes(sample(2))), if drops_open { -6 } else { -10 })
+    same(set(mut h, mut mem, ctx, String("drops"), bytes(sample(1))), if drops_open { 0 } else { -10 })
+    read(mut h, mut mem, ctx, if xp_open { after_xp.copy() } else { initial.copy() })
+    same(set(mut h, mut mem, ctx, String("drops"), bytes(Tag.List([]))), if drops_open { 0 } else { -10 })
+    let end = if mode == 0 { after_drops } else if mode == 1 { after_xp } else if mode == 2 { bytes(frame(5,Tag.List([]))) } else { initial }
+    read(mut h, mut mem, ctx, end)
+    if mode == 0 {
+        // Clearing removed the special break_frame. Ordinary field handling still rejects
+        // restoring a nonempty list without codecs, and can update the same signed XP.
+        same(set(mut h, mut mem, ctx, String("drops"), bytes(sample(1))), -6)
+        same(set(mut h, mut mem, ctx, String("xp"), bytes(Tag.Int(-42))), 0)
+        read(mut h, mut mem, ctx, end)
+    }
+
+    same(dispatch(mut h, mut mem, 75, ctx, [2]), -1)
+    same(dispatch(mut h, mut mem, 75, ctx, [1]), if mode == 0 { 0 } else { -10 })
+    same(dispatch(mut h, mut mem, 76, ctx, []), if mode == 0 { 1 } else { 0 })
+    let got = collect_effects(host.state_addr(), keep)
+    if keep and mode != 3 {
+        if got.event_input != end or got.cancelled != (if mode == 0 { some(true) } else { none }) { panic("committed break result") }
+        if got.touched.len() != (if mode == 0 { 2 } else { 1 }) { panic("committed break field count") }
+        if (got.break_frame != none) != (mode == 1) { panic("only untouched drops retain the special snapshot") }
+    } else if not got.event_input.is_empty() or got.cancelled != none or not got.touched.is_empty() {
+        panic("uncommitted break result")
+    }
+    host.end()
+}
+
+fn subscriptions() {
+    var host = HostBox.new(String("break-fixture"), 1, 1)
+    let ctx = host.begin_load()
+    _ = host.attach(Bindings.empty(none))
+    var h = host.wasm_host()
+    var mem: dyn Memory = Buffer { bytes: [0u8; 8] }
+    same(dispatch(mut h, mut mem, 74, ctx, [14,0,0]), 0)
+    same(dispatch(mut h, mut mem, 74, ctx, [14,3,0]), 0)
+    let got = collect_effects(host.state_addr(), true)
+    let reg = got.load!
+    if reg.events.get(14)! != 9 { panic("break mask") }
+    host.end()
+}
+
+pub fn main() {
+    subscriptions()
+    check(true, 0)
+    check(false, 0)
+    check(true, 1)
+    check(true, 2)
+    check(true, 3)
+    let start = hex(bytes(frame(5, sample(1))))
+    let xp = hex(bytes(frame(-42, sample(1))))
+    let cleared = hex(bytes(frame(-42, Tag.List([]))))
+    let drops = hex(bytes(frame(5, Tag.List([]))))
+    let original_drops = hex(bytes(sample(1)))
+    let changed_drops = hex(bytes(sample(2)))
+    println("initial {start}")
+    println("only-xp {xp}")
+    println("both {cleared}")
+    println("only-drops {drops}")
+    println("original-drops {original_drops}")
+    println("changed-drops {changed_drops}")
+    println("original block_break: exact frames and masks, projected/late, immutable/fixed checks, edit/keep/clear, rollback")
+}

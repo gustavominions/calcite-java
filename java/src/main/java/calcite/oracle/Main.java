@@ -1,6 +1,7 @@
 package calcite.oracle;
 
 import calcite.runtime.TicketsOracle;
+import calcite.wire.RegistrySnapshotOracle;
 import calcite.runtime.TicksOracle;
 import calcite.world.BiomesOracle;
 import calcite.world.BlockStateOracle;
@@ -26,6 +27,7 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -42,13 +44,26 @@ public final class Main {
     private Main() {}
 
     public static void main(String[] args) throws IOException {
-        boolean intrinsic = args.length == 1 && args[0].equals("--intrinsics");
-        if (args.length != 0 && !intrinsic) throw new IllegalArgumentException("usage: java calcite.oracle.Main [--intrinsics]");
+        boolean intrinsic = false;
+        Path registryPath = null;
+        for (int i = 0; i < args.length; i++) {
+            if (args[i].equals("--intrinsics") && !intrinsic) intrinsic = true;
+            else if (args[i].equals("--registry-snapshot") && registryPath == null && i + 1 < args.length)
+                registryPath = Path.of(args[++i]);
+            else throw new IllegalArgumentException("usage: java calcite.oracle.Main [--intrinsics] [--registry-snapshot PATH]");
+        }
+        RegistrySnapshotOracle registry = registryPath == null ? null : RegistrySnapshotOracle.open(registryPath);
         run(new DataInputStream(new BufferedInputStream(System.in)),
-                new DataOutputStream(new BufferedOutputStream(System.out)), intrinsic);
+                new DataOutputStream(new BufferedOutputStream(System.out)), intrinsic, registry);
     }
 
     static void run(DataInputStream in, DataOutputStream out, boolean intrinsic) throws IOException {
+        run(in,out,intrinsic,null);
+    }
+
+    static void run(DataInputStream in, DataOutputStream out, boolean intrinsic, RegistrySnapshotOracle registry) throws IOException {
+        var configured = new LinkedHashMap<>(PROBES);
+        if (registry != null) configured.put("registries",2);
         boolean introduced = false;
         for (;;) {
             var f = read(in);
@@ -59,14 +74,14 @@ public final class Main {
                         throw new IOException("invalid rig hello");
                     introduced = true;
                     emit(out, Map.of("type", "hello", "protocol", 1, "adapter", "calcite-java",
-                            "game_version", "26.4.1", "probes", PROBES,
+                            "game_version", "26.4.1", "probes", configured,
                             "about", Map.of("java.vm.version", System.getProperty("java.vm.version"),
                                     "os.arch", System.getProperty("os.arch"),
                                     "config", intrinsic ? "intrinsics" : "strict-math")), List.of());
                 }
                 case "run" -> {
                     if (!introduced) throw new IOException("hello must precede run");
-                    var result = handle(f, intrinsic);
+                    var result = handle(f, intrinsic, registry);
                     emit(out, result.header, result.blobs);
                 }
                 case "bye" -> {
@@ -79,7 +94,7 @@ public final class Main {
         }
     }
 
-    private static Frame handle(Frame f, boolean intrinsic) throws IOException {
+    private static Frame handle(Frame f, boolean intrinsic, RegistrySnapshotOracle registry) throws IOException {
         var h = new LinkedHashMap<String,Object>();
         h.put("type", "result");
         h.put("id", f.header.get("id"));
@@ -119,6 +134,17 @@ public final class Main {
                     if (!f.blobs.isEmpty()) throw new IllegalArgumentException("light takes no blobs");
                     h.put("output", Map.of());
                     yield new Frame(h, List.of(LightOracle.run(input)));
+                }
+                case "registries" -> {
+                    if (registry == null) {
+                        h.put("status", "unimplemented");
+                        h.put("message", "registries requires a verified local 26.4.1 snapshot");
+                        yield new Frame(h, List.of());
+                    }
+                    if (!f.blobs.isEmpty()) throw new IllegalArgumentException("registries takes no blobs");
+                    var result = registry.run(input);
+                    h.put("output", result.output());
+                    yield new Frame(h, result.blobs());
                 }
                 case "nbt" -> {
                     var result = NbtOracle.run(input, f.blobs);

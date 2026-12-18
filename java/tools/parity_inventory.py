@@ -251,6 +251,7 @@ def main():
     home = os.environ.get("JAVA_HOME")
     parser.add_argument("--java", default=str(Path(home) / "bin" / "java") if home else "java")
     parser.add_argument("--probe", action="append", help="A probe to run; remaining cases still appear as not selected")
+    parser.add_argument("--registry-snapshot", type=Path, help="Explicit authenticated local production 26.4.1 registry export")
     parser.add_argument("--native-adapter", type=Path, help="Local pinned Calx release adapter; never launches a game JAR")
     parser.add_argument("--native-receipt", type=Path, help="Validate the source/compiler/binary build receipt")
     parser.add_argument("--native-probe", action="append", help="Native subset (default: selected, Java-advertised probes)")
@@ -272,8 +273,10 @@ def main():
         native_verified = verify_native_receipt(a.native_receipt, native_binary, manifest, native_hash)
         local_game_data = check_local_game_data(upstream, manifest) if native_binary else None
         with ExitStack() as stack:
-            jp, j_hello = stack.enter_context(adapter([a.java, "-cp", str(a.classes.resolve()), "calcite.oracle.Main"],
-                                                     upstream, "calcite-java"))
+            java_command = [a.java, "-cp", str(a.classes.resolve()), "calcite.oracle.Main"]
+            if a.registry_snapshot is not None:
+                java_command.extend(("--registry-snapshot", str(a.registry_snapshot.resolve())))
+            jp, j_hello = stack.enter_context(adapter(java_command, upstream, "calcite-java"))
             native, n_hello = stack.enter_context(adapter([str(native_binary)], upstream, "calcite")) if native_binary else (None, None)
             gold, original = sweep(upstream, expected, selected, jp, j_hello, native, n_hello, selected_native)
         gv = gold.report(denominator)
@@ -294,6 +297,7 @@ def main():
             "native_build_receipt_verified": native_verified, "native_local_game_data": local_game_data,
             "selected_probes": sorted(selected),
             "selected_native_probes": sorted(selected_native), "platform": platform.platform(),
+            "explicit_local_registry_snapshot": a.registry_snapshot is not None,
             "axes": {"vanilla_goldens": gv, "original_calcite": nv},
             "axis_semantics": {"vanilla_goldens": "ordered blobs unless pinned Vanilla case declares registry-content normalization",
                                "original_calcite": "exact ordered blob bytes; never normalized"},

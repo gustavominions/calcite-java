@@ -1,0 +1,21 @@
+# Official 26.4.1 encoded bytes and isolated ServerGamePacketListenerImpl observations
+# case<TAB>creative<TAB>vanilla-features<TAB>slot<TAB>stone-count<TAB>initial-drop-budget<TAB>body<TAB>state
+authorized-inventory	true	true	20	6	0	39001406010000	6:3:3:0:predict=20>6,broadcast
+authorized-held	true	true	36	64	0	39002440010000	3:64:3:0:predict=36>64,broadcast
+authorized-offhand	true	true	45	5	0	39002d05010000	3:3:5:0:equip=offhand:3>5,predict=45>5,broadcast
+clear-offhand	true	true	45	0	0	39002d00	3:3:0:0:equip=offhand:3>0,predict=45>0,broadcast
+deny-noncreative	false	true	20	6	0	39001406010000	3:3:3:0:
+deny-feature-off	true	false	20	6	0	39001406010000	3:3:3:0:
+clear-empty-feature-set	true	false	20	0	0	39001400	0:3:3:0:predict=20>0,broadcast
+deny-result	true	true	0	6	0	39000006010000	3:3:3:0:
+above-menu	true	true	46	6	0	39002e06010000	3:3:3:0:
+highest-positive-slot	true	true	32767	6	0	397fff06010000	3:3:3:0:
+item-stack-limit	true	true	20	65	0	39001441010000	3:3:3:0:
+drop	true	true	-1	7	0	39ffff07010000	3:3:3:20:drop=7
+empty-drop-costs-budget	true	true	-1	0	0	39ffff00	3:3:3:20:
+lowest-negative-slot-drops	true	true	-32768	1	0	39800001010000	3:3:3:20:drop=1
+under-threshold	true	true	-1	3	1479	39ffff03010000	3:3:3:1499:drop=3
+at-threshold	true	true	-1	3	1480	39ffff03010000	3:3:3:1480:
+survival-does-not-spend	false	true	-1	6	0	39ffff06010000	3:3:3:0:
+feature-off-does-not-spend	true	false	-1	6	0	39ffff06010000	3:3:3:0:
+over-item-max-does-not-spend	true	true	-1	65	0	39ffff41010000	3:3:3:0:

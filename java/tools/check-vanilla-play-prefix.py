@@ -145,6 +145,24 @@ public final class EmitPlayPrefix {
 """
 
 
+RESPAWN_EMITTER = """package calcite.wire;
+import java.io.*;
+import java.nio.file.*;
+public final class EmitPlayPrefix {
+    public static void main(String[] args) throws Exception {
+        try(var out=new DataOutputStream(Files.newOutputStream(Path.of(args[0])))) {
+            var valid=PlayRespawnPacketsTest.fixture();
+            for(int i=0;i<valid.size();i++) write(out,i<PlayRespawnPacketsTest.CLIENTBOUND_COUNT?0:1,valid.get(i));
+            for(var bad:PlayRespawnPacketsTest.invalidCommands()) write(out,2,bad);
+        }
+    }
+    private static void write(DataOutputStream out,int direction,byte[] packet)throws IOException{
+        out.writeByte(direction);out.writeInt(packet.length);out.write(packet);
+    }
+}
+"""
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--upstream", required=True, type=Path, help="clean pinned ellipog/calcite Git checkout")
@@ -158,6 +176,7 @@ def main():
     choice.add_argument("--pinned-play", type=Path, help="check the actual-registry clean Play metadata fixture")
     choice.add_argument("--entities", action="store_true", help="check the post-join entity tracking fixture")
     choice.add_argument("--orb-view", action="store_true", help="check the bounded XP orb tracking transcript")
+    choice.add_argument("--respawn", action="store_true", help="check respawn, vitals and client controls")
     p.add_argument("--ecj", type=Path, help="local Eclipse Java compiler when --jdk25 points to a JRE")
     p.add_argument("--build", type=Path, default=Path(__file__).resolve().parents[1] / "target/jdk-build",
                    help="directory with classes and test-classes after ./build.sh test")
@@ -189,7 +208,7 @@ def main():
         emit = tmp / "EmitPlayPrefix.java"
         mode = (BOOTSTRAP_EMITTER if a.bootstrap else TAIL_EMITTER if a.tail else CHAT_EMITTER if a.chat
                 else REGISTRY_EMITTER if a.registries else PINNED_PLAY_EMITTER if a.pinned_play else ENTITY_EMITTER if a.entities
-                else ORB_VIEW_EMITTER if a.orb_view else EMITTER)
+                else ORB_VIEW_EMITTER if a.orb_view else RESPAWN_EMITTER if a.respawn else EMITTER)
         emit.write_text(mode, encoding="utf-8")
         local = os.pathsep.join(map(str, [out, build/"classes", build/"test-classes"]))
         check(*compile_java, "-proc:none", "-cp", local, "-d", out, emit, cwd=tmp)
@@ -198,10 +217,11 @@ def main():
         vanilla = os.pathsep.join(map(str, [out, *sorted(jars.glob("*.jar"))]))
         ref = source / prefix
         dual = a.bootstrap or a.chat
-        probe = "BootstrapCodecCheck" if dual else "PacketCheck"
+        probe = "RespawnCodecOracle" if a.respawn else "BootstrapCodecCheck" if dual else "PacketCheck"
         adapter_files = [ref/"calcite/rig/vanilla"/(name+".java") for name in
                          ["RegistriesProbe", "Probe", "Result", "Args", "CaseError"]]
-        probe_src = Path(__file__).resolve().parent/"reference/BootstrapCodecCheck.java" if dual else ref/"calcite/rig/vanilla/PacketCheck.java"
+        probe_src = (Path(__file__).resolve().parent/"reference"/(probe+".java")
+                     if dual or a.respawn else ref/"calcite/rig/vanilla/PacketCheck.java")
         extra = [Path(__file__).resolve().parent/"reference/RegistrySnapshotCheck.java"] if a.registries else []
         check(*compile_java, "-proc:none", "-cp", vanilla, "-d", out, *adapter_files, probe_src, *extra, cwd=tmp)
         check(jdk/"java", "-Xmx768m", "-cp", vanilla, "calcite.rig.vanilla."+probe, data, *(["chat"] if a.chat else []), cwd=tmp)

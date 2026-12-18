@@ -164,6 +164,12 @@ Use a separate process or a metered runtime before accepting untrusted plugins.
   A proposal is not a placement and must not bypass the simulator's block,
   registry and inventory checks. No execution or server hook is added.
   See [original HostBox fixture](../optional/chicory/fixtures/reference/BLOCK-PLACE.md).
+- Detached `block_break` rehearsal mirrors projected versus late cancellation,
+  independent immutability for already-spawned XP and drops, signed XP
+  proposals, and registryless unchanged-spill or empty-list responses. The
+  bounded simple-stack snapshot carries original unnamed-NBT bytes. It never
+  mines blocks, calculates loot, applies proposals, loads plugins or installs
+  server hooks. See [original HostBox fixture](../optional/chicory/fixtures/reference/BLOCK-BREAK.md).
 - `calcite.plugin.PluginHostTest` builds and loads real fixture JARs with a full
   JDK. `LegacyBundleTest` exercises metadata validation and path rejection
   without extraction. `CalciteV1CoreTest` checks wire golden vectors and
