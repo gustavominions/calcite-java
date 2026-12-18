@@ -966,6 +966,10 @@ public final class SavedWorldStart implements AutoCloseable {
     private static String dimensionPath(String id){return "dimensions/"+id.replace(':','/');}
 
     private static CompoundTag readData(Path path,boolean required)throws IOException {
+        return readData(path,required,null);
+    }
+
+    private static CompoundTag readData(Path path,boolean required,String migration)throws IOException {
         int max=NbtCodec.DEFAULT_LIMITS.bytes();
         try(var raw=Files.newInputStream(path,NOFOLLOW_LINKS);var probe=new PushbackInputStream(raw,2)){
             byte[] magic=probe.readNBytes(2);probe.unread(magic);
@@ -974,8 +978,12 @@ public final class SavedWorldStart implements AutoCloseable {
             try(body){bytes=body.readNBytes(max+1);}
             if(bytes.length>max)throw new IOException("saved data exceeds NBT limit: "+path.getFileName());
             var top=compound(NbtCodec.readNamed(bytes,NbtCodec.DEFAULT_LIMITS).tag());
-            if(integer(top.children().get("DataVersion"),-1)!=MinecraftProtocol.DATA_VERSION)
-                throw new IOException("saved data needs explicit migration: "+path.getFileName());
+            int version=integer(top.children().get("DataVersion"),-1);
+            if(version!=MinecraftProtocol.DATA_VERSION) {
+                if(migration==null||version<1343||version>MinecraftProtocol.DATA_VERSION)
+                    throw new IOException("saved data needs explicit migration: "+path.getFileName());
+                top=SavedDataMigration.upgrade(migration,top,version,MinecraftProtocol.DATA_VERSION).data();
+            }
             return compound(top.children().get("data"));
         }catch(NoSuchFileException missing){if(required)throw missing;return new CompoundTag(Map.of());}
     }
@@ -1056,7 +1064,7 @@ public final class SavedWorldStart implements AutoCloseable {
             try{stat=Files.readAttributes(file,BasicFileAttributes.class,NOFOLLOW_LINKS);}
             catch(NoSuchFileException missing){continue;}
             if(!stat.isRegularFile())throw new IOException("saved border is not a regular file");
-            var tag=readData(file,true);var fields=tag.children();
+            var tag=readData(file,true,"world_border");var fields=tag.children();
             // A current original settings record requires every field; absent/moving/broken values
             // do not acquire a guessed collision shape on this bounded owner route.
             for(String key:List.of("center_x","center_z","damage_per_block","safe_zone","warning_blocks","warning_time","size","lerp_time","lerp_target"))
@@ -1069,7 +1077,7 @@ public final class SavedWorldStart implements AutoCloseable {
         }
         // Preserve the existing root-only compatibility projection, but never use it to override
         // another realm's default once a real per-realm catalog is present.
-        var fallback=readBorder(explicit.isEmpty()?readData(legacyRoot.resolve("world_border.dat"),false):new CompoundTag(Map.of()));
+        var fallback=readBorder(explicit.isEmpty()?readData(legacyRoot.resolve("world_border.dat"),false,"world_border"):new CompoundTag(Map.of()));
         for(var realm:realms)explicit.putIfAbsent(realm.name(),fallback);
         return Map.copyOf(explicit);
     }
