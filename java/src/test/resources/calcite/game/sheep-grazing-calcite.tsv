@@ -1,0 +1,9 @@
+roll	25	500
+meal	-1500	0	false	true	true	true	17	3	false	0	0	-73	-1500
+meal	-1500	0	false	true	true	true	18	2	true	0	1	-89	-300
+meal	-1500	0	false	true	true	true	19	1	true	0	1	-89	-300
+meal	-1500	0	true	true	true	false	18	2	true	0	0	-89	-1500
+meal	-1	17	false	true	false	true	18	2	true	-1	2	-89	17
+meal	-1	17	false	true	false	false	18	2	true	-1	0	-89	17
+meal	-1	17	false	false	false	true	18	2	false	0	0	-73	-1
+meal	0	0	false	true	false	true	22	0	true	-1	2	-89	0

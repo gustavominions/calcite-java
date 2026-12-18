@@ -118,5 +118,13 @@ public final class AnimalGrowth {
         return new Tick(grew, particles);
     }
 
+    boolean advanceFromGrass() {
+        if (!canGrow()) return false;
+        age = Math.min(0, age + 1200);
+        if (age != 0) return false;
+        age = forcedAge;
+        return true;
+    }
+
     private boolean canGrow() { return baby() && !locked; }
 }
