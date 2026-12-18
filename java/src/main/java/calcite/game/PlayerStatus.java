@@ -6,11 +6,13 @@ import calcite.wire.PlayRespawnPackets.Health;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalDouble;
 
 /** Player vitals, FoodData and save fields from world/player_status.calx. */
 public final class PlayerStatus {
     private int air = 300, frozen, score;
-    private float health, absorption;
+    private float health = 1F, absorption; // the synced living-entity default before loading vitals
+    private boolean trackedHealthDirty;
     private int food = 20, foodTimer;
     private float saturation = 5F, exhaustion;
     private int xpLevel, xpTotal, xpSeed;
@@ -127,7 +129,16 @@ public final class PlayerStatus {
     }
 
     public void setHealth(float health, float maxHealth) {
-        this.health = Math.min(Math.max(health, 0F), maxHealth);
+        float next = Math.min(Math.max(health, 0F), maxHealth);
+        if (next != this.health) trackedHealthDirty = true;
+        this.health = next;
+    }
+
+    /** Drain the last value only during the eligible entity tracker phase, not SetHealth sync. */
+    public OptionalDouble takeTrackedHealth() {
+        if (!trackedHealthDirty) return OptionalDouble.empty();
+        trackedHealthDirty = false;
+        return OptionalDouble.of(health);
     }
 
     public void heal(float amount, float maxHealth) {

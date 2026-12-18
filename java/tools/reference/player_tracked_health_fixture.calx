@@ -1,0 +1,50 @@
+module rig.player_tracked_health_fixture
+
+import nbt.tag.{Tag}
+import protocol.ids.{packet_names}
+import protocol.state.{State, Bound}
+import protocol.wire.{Writer}
+import std.bytes.{hex}
+import world.entity_data.{EntityData, player_data}
+import world.player_status.{heal, read_status, set_health}
+
+fn saved(health: f32) -> JavaHashMap<String, Tag> {
+    var fields = JavaHashMap<String, Tag>()
+    fields.insert(String("Health"), Tag.float(health))
+    return fields
+}
+
+fn show(label: str, data: mut EntityData) {
+    let items = data.pack_dirty() else { println("{label} -"); return }
+    let names = packet_names(State.Play, Bound.Clientbound)
+    for i in 0..names.len() {
+        if names[i] == "set_entity_data" {
+            var out = Writer.new()
+            out.varint(i32.wrap(i))
+            out.varint(300)
+            out.raw(items)
+            println("{label} {hex(out.into_bytes())}")
+            return
+        }
+    }
+    panic("set_entity_data is missing")
+}
+
+fn main() {
+    var one = player_data()
+    _ = read_status(some(saved(1.0f32)), mut one, 20.0f32)
+    assert(one.pack_non_default() == none)
+    show("loaded-one", mut one)
+    show("loaded-one-clean", mut one)
+
+    var player = player_data()
+    _ = read_status(some(saved(19.0f32)), mut player, 20.0f32)
+    show("loaded-nineteen", mut player)
+    set_health(mut player, 19.0f32, 20.0f32)
+    show("same-health", mut player)
+    set_health(mut player, 18.0f32, 20.0f32)
+    set_health(mut player, 19.0f32, 20.0f32)
+    show("returned-to-sent", mut player)
+    heal(mut player, 1.0f32, 20.0f32)
+    show("healed", mut player)
+}

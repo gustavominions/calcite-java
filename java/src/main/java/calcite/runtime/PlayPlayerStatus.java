@@ -6,6 +6,7 @@ import calcite.game.PlayerStatus;
 import calcite.game.PreparedRegeneration;
 import calcite.game.Vec3;
 import calcite.wire.NbtCodec.CompoundTag;
+import calcite.wire.PlayEntityMetadata.Decimal;
 import calcite.wire.PlayEntityMetadata.EntityEffectParticles;
 import calcite.wire.PlayEntityMetadata.Field;
 import calcite.wire.PlayEntityMetadata.Flag;
@@ -21,6 +22,7 @@ import java.util.function.Consumer;
 /** Verified saved-player vitals for the idle peaceful Play scope. */
 public final class PlayPlayerStatus {
     private static final float MAX_HEALTH = 20F;
+    private static final int HEALTH_METADATA_SLOT = 9;
     private final PlaySavedRealmTransfer.Anchor admission;
     private final Vec3 feet;
     private final Vitals state;
@@ -73,11 +75,12 @@ public final class PlayPlayerStatus {
         }
 
         /** Observe only during the level's eligible tracker phase, separately from doTick. */
-        List<Field> takeEffectMetadata() {
-            if (regeneration == null) return List.of();
-            var assignments = regeneration.takeDirtyMetadataAssignments();
-            if (assignments.isEmpty()) return assignments;
-            var changed = new ArrayList<Field>(2);
+        List<Field> takeTrackedMetadata() {
+            var health = vitals.takeTrackedHealth();
+            var assignments = regeneration == null ? List.<Field>of() : regeneration.takeDirtyMetadataAssignments();
+            if (health.isEmpty() && assignments.isEmpty()) return List.of();
+            var changed = new ArrayList<Field>(3);
+            if (health.isPresent()) changed.add(new Field(HEALTH_METADATA_SLOT, new Decimal((float) health.getAsDouble())));
             for (var field : assignments) {
                 switch (field.value()) {
                     case EntityEffectParticles particles -> {

@@ -1,0 +1,6 @@
+loaded-one 66ac0209033f800000ff
+loaded-one-clean -
+loaded-nineteen 66ac02090341980000ff
+same-health -
+returned-to-sent 66ac02090341980000ff
+healed 66ac02090341a00000ff

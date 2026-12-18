@@ -3,6 +3,7 @@ package calcite.runtime;
 import calcite.game.MobEffects;
 import calcite.game.PlayerEffects;
 import calcite.wire.NbtCodec.*;
+import calcite.wire.PlayEntityMetadata.Decimal;
 import calcite.wire.PlayEntityMetadata.EntityEffectParticles;
 import calcite.wire.PlayEntityMetadata.Field;
 import calcite.wire.PlayEntityMetadata.Flag;
@@ -76,7 +77,7 @@ public final class PlayPlayerStatusEffectsTest {
         var source = withEffect(saved(19F, 9), duration);
         var player = new PlayPlayerStatus.Vitals(source, true, true);
         equal(duration, player.effects().active().getFirst().duration());
-        equal(List.of(color, ambient), player.takeEffectMetadata());
+        equal(List.of(tracked(19F), color, ambient), player.takeTrackedMetadata());
 
         var refresh = player.tickPlayer();
         equal(2, refresh.effects().size());
@@ -87,31 +88,33 @@ public final class PlayPlayerStatusEffectsTest {
         equal(true, refresh.experience().isPresent());
 
         // Only the following tracker pass consumes the pending refresh; the colour is unchanged.
-        equal(List.of(color), player.takeEffectMetadata());
+        equal(List.of(tracked(19F + 5F / 6F), color), player.takeTrackedMetadata());
         var regular = player.tickPlayer();
         equal(List.of(), regular.effects());
         equal(Optional.of(new Health(20F, 20, 4F)), regular.health());
         equal(Optional.empty(), regular.experience());
         equal(599, player.effects().active().getFirst().duration());
-        equal(List.of(), player.takeEffectMetadata());
+        equal(List.of(tracked(20F)), player.takeTrackedMetadata());
         equal(600, updated.effect().now().duration());
         var quiet = player.tickPlayer();
         equal(List.of(), quiet.effects());
         equal(Optional.empty(), quiet.health());
         equal(598, player.effects().active().getFirst().duration());
-        equal(List.of(), player.takeEffectMetadata());
+        equal(List.of(), player.takeTrackedMetadata());
 
         var expiring = new PlayPlayerStatus.Vitals(withEffect(saved(10F, 0), 1), false, true);
-        equal(List.of(color, ambient), expiring.takeEffectMetadata());
+        equal(List.of(tracked(10F), color, ambient), expiring.takeTrackedMetadata());
         var expired = expiring.tickPlayer();
         equal(true, expired.effects().getFirst() instanceof PlayerEffects.Removed<Void>);
         equal(true, expired.effects().getLast() instanceof PlayerEffects.Changed<Void>);
         // Two player turns without an eligible tracker leave the clear pending.
         expiring.tickPlayer();
         expiring.tickPlayer();
-        equal(List.of(clear), expiring.takeEffectMetadata());
-        equal(List.of(), expiring.takeEffectMetadata());
+        equal(List.of(clear), expiring.takeTrackedMetadata());
+        equal(List.of(), expiring.takeTrackedMetadata());
     }
+
+    private static Field tracked(float health) { return new Field(9, new Decimal(health)); }
 
     private static CompoundTag withEffect(CompoundTag original, int duration) {
         var fields = new LinkedHashMap<>(original.children());
