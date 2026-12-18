@@ -1,0 +1,5 @@
+{Age:6000,InLove:0}	{Age:6000,InLove:0}	{Age:-24000,InLove:0}	{Pos:[-16.25d,64.5d,113.0d],Rotation:[0.0f,0.0f]}
+-1	{Type:"red"}
+0	{Type:"red",variant:"minecraft:temperate"}
+1	{Type:"brown",variant:"minecraft:warm"}
+3	{Type:"red"}
