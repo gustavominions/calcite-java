@@ -31,3 +31,16 @@ Build the same standalone reference as in
 
 `SavedEmptyRecipeBookTest` reads the original saved NBT snapshots and
 compares each settings and book-add body byte for byte.
+
+An explicit prepared owner can combine these saved-player inputs with
+the separately verified stock update:
+
+```java
+var recipes = PreparedJoinPresentation.Recipes.fromPinnedStock(stockUpdate, placed.savedData());
+```
+
+No default is installed. An empty optional means the supplied save
+does not have a supported book. With the registry snapshot, properties
+export, stonecutter export and original update body supplied as four
+arguments, `calcite.runtime.PreparedStockRecipesTest` compares all three
+wire bodies for each original saved-player fixture.

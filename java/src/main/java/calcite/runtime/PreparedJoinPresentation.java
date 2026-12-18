@@ -3,6 +3,8 @@ package calcite.runtime;
 import calcite.command.StockCommandTree;
 import calcite.game.PlayerInventory;
 import calcite.wire.LoginConfigurationSession.Result;
+import calcite.wire.NbtCodec.CompoundTag;
+import calcite.wire.PinnedStockRecipeUpdate;
 import calcite.wire.PinnedVanillaRegistrySnapshot;
 import calcite.wire.PlayJoinBootstrap;
 import calcite.wire.PlayLevelInfoPackets;
@@ -11,12 +13,14 @@ import calcite.wire.PlayRecipePackets;
 import calcite.wire.PlayWorldPackets;
 import calcite.wire.PlayerEffectPresentation;
 import calcite.wire.ProtocolException;
+import calcite.wire.SavedEmptyRecipeBook;
 import calcite.wire.WireServer;
 import calcite.world.PreparedOverworldEnvironment;
 import calcite.world.SavedWorldStart;
 import java.io.IOException;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 
 /** Composes a bounded fresh join from this saved world and its owner's explicit presentation state. */
 public final class PreparedJoinPresentation implements PreparedWorldPlay.JoinPackets {
@@ -25,6 +29,13 @@ public final class PreparedJoinPresentation implements PreparedWorldPlay.JoinPac
         public Recipes {
             Objects.requireNonNull(update);Objects.requireNonNull(settings);Objects.requireNonNull(book);
             if(!book.replace())throw new IllegalArgumentException("initial recipe book must replace the previous book");
+        }
+
+        /** Requires a verified stock update and an explicitly empty, supported saved recipe book. */
+        public static Optional<Recipes> fromPinnedStock(PinnedStockRecipeUpdate stock,CompoundTag savedPlayer) {
+            Objects.requireNonNull(stock,"verified stock recipe update");
+            return SavedEmptyRecipeBook.fromPlayerData(savedPlayer)
+                    .map(saved->new Recipes(stock.update(),saved.settings(),saved.book()));
         }
     }
 
