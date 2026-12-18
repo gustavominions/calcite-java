@@ -112,6 +112,8 @@ public final class PlayEntityMetadata {
     private static boolean varIntSerializer(int id) {
         return switch(id) {
             case 1,12,14,15,19,20,35,36,37,38,42 -> true;
+            // Stock animal appearance and sound variants are single registry IDs.
+            case 21,22,23,24,25,26,27,28,29,30,31,32 -> true;
             default -> false;
         };
     }
