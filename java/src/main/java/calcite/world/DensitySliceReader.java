@@ -3,7 +3,7 @@ package calcite.world;
 import java.util.HashMap;
 import java.util.Map;
 
-/** The shared stock leaves of the bounded unary and arithmetic slices. */
+/** The shared stock inputs of the bounded density slices. */
 final class DensitySliceReader {
     private final long seed;
     private final boolean legacy, arithmetic;
@@ -20,6 +20,15 @@ final class DensitySliceReader {
 
     DirectDensitySlice.Root root(Map<?,?> node) {
         return arithmetic ? arithmetic(node, 0) : unary(node, 0);
+    }
+
+    DirectDensitySlice.Root rounding(Map<?,?> node) {
+        var operation = DensityRounding.named(kind(node));
+        var value = input(node.get("input"), 1);
+        Object raw = node.containsKey("multiple") ? node.get("multiple") : 1L;
+        var multiple = input(raw, 1);
+        Float literal = constantValue(raw);
+        return operation.compile(value, multiple, literal != null && literal == 1f);
     }
 
     private DirectDensitySlice.Root arithmetic(Map<?,?> node, int depth) {

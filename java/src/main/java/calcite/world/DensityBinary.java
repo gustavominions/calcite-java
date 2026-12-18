@@ -82,7 +82,7 @@ enum DensityBinary {
         };
     }
 
-    private TerrainNoise.Range range(TerrainNoise.Range l, TerrainNoise.Range r) {
+    TerrainNoise.Range range(TerrainNoise.Range l, TerrainNoise.Range r) {
         if (l == null || r == null) return null;
         float a = l.min(), b = l.max(), c = r.min(), d = r.max();
         return switch (this) {

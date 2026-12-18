@@ -171,3 +171,19 @@ With the verified local game bundle in the native checkout, the selected
 sweep matches 68 of 842 cases on both axes: 59 dedicated cases, six other
 generated trees, and three division or NaN edge cases. With all three
 flags enabled, 263 match and 579 remain unimplemented.
+
+## Rounding density slice
+
+`DensityRoundingSlice` accepts direct floor, round, ceil and truncate
+roots over the already ported arithmetic and leaf inputs. Its optional
+`multiple` accepts the same stock input shapes. An omitted or unit
+literal uses integer rounding; a sampled zero multiple returns the
+sample unchanged even when its interval is NaI. For nonzero multiples,
+the division and multiplication are separate binary32 operations.
+
+The standalone test matches all 32 sealed rounding cases (76,310
+samples), reproduced by the receipt-verified native adapter against
+the recorded Vanilla hashes. A further native matrix covers 952
+expressions (6,664 samples) with signed zero, subnormal values, ties,
+int saturation, NaI, infinities and varying multiples. Nested rounding,
+registry references and custom settings are not part of this slice.
