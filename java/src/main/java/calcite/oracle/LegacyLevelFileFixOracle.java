@@ -43,7 +43,8 @@ final class LegacyLevelFileFixOracle {
                         || compound.children().containsKey("legacy_custom_options")) throw outside();
                 // The 2550 preset is built after level preparation; its generate_features field is not renamed.
                 data.remove(settings);
-                data.put("world_gen_settings", name.equals("flat") ? flat(compound, from) : LegacyWorldgenSettings.upgrade(compound, from));
+                data.put("world_gen_settings", name.equals("flat") ? flat(compound, from)
+                        : LegacyWorldgenSettings.upgrade(compound, Math.max(1519, from)));
             } else if (raw instanceof CompoundTag compound) data.put(settings, NoiseWorldgenDataFixOracle.upgrade(compound, from));
             else diagnostics.add("ERROR Not a map: " + CommandSnbtPrefix.print(raw));
         }

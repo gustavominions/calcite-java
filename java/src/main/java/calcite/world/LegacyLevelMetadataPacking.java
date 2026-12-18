@@ -19,8 +19,12 @@ public final class LegacyLevelMetadataPacking {
             if ((version >= 2230 && version < 2550) || (version >= 2730 && version < 4770)) return version;
             if (version >= 1519 && version < 2230 && data.children().get("generatorName") instanceof StringTag name
                     && name.value().equalsIgnoreCase("flat")) return version;
-            if (version >= 1343 && version <= 1451 && data.children().get("generatorName") instanceof StringTag name
-                    && name.value().equalsIgnoreCase("flat") && data.children().get("generatorOptions") instanceof StringTag) return version;
+            if (version >= 1343 && version < 1519 && data.children().get("generatorName") instanceof StringTag name) {
+                var options = data.children().get("generatorOptions");
+                if (version <= 1451 && name.value().equalsIgnoreCase("flat") && options instanceof StringTag) return version;
+                if (name.value().equalsIgnoreCase("default") && !data.children().containsKey("Player")
+                        && (options == null || options instanceof StringTag text && text.value().isEmpty())) return version;
+            }
         }
         throw new UnsupportedOperationException("outside the stock legacy metadata packing slice");
     }

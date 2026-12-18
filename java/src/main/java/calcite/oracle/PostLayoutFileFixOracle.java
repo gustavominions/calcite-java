@@ -94,6 +94,13 @@ final class PostLayoutFileFixOracle {
                 levels.add(row);
                 continue;
             }
+            if (RegionFreeStructureStarts.contains(path)) {
+                if (!row.keySet().equals(Set.of("path", "snbt")) || !(row.get("snbt") instanceof String value)
+                        || value.length() > 65_536) throw outside();
+                // All other accepted entries are metadata paths, so no region can consume these starts.
+                RegionFreeStructureStarts.check(path, compound(value));
+                continue;
+            }
             var destination = LegacyWorldSavedDataPaths.destination(path);
             if (destination.isEmpty() && !(path.equals("data/maps.dat")
                     || path.startsWith("data/map_") || path.startsWith("data/command_storage_"))) throw outside();

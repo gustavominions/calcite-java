@@ -131,10 +131,19 @@ each file's existing NBT and data version. Nonmatching map or command
 storage names stay in place. Dimension data, regions, and other
 auxiliary paths are not accepted by this path slice.
 
-Thirteen more sealed cases match both full references: `flat-1343`, `flat-1519`, `bare-2230`, `bare-2730`, `bare-4189`, `little-4189`,
+An ordinary 1343–1518 default world without an embedded player is also
+supported. In a complete virtual input tree with no regions, recognized
+typed obsolete stock start sidecars can be omitted after the metadata
+migration. The original has no chunks to receive these starts. This
+is not safe to infer from a partial listing of a real world: with
+regions present, the fix requires reading Anvil sectors and compressed
+NBT, the 1493 chunk conversion, and migration of starts and references.
+
+Fourteen more sealed cases match both full references: `legacy-structures-no-chunks-1343`,
+`flat-1343`, `flat-1519`, `bare-2230`, `bare-2730`, `bare-4189`, `little-4189`,
 `only-old-4189`, three raw 4189 world generation settings, `hardcore-4189`,
 `player-unversioned-4189` and `names-4189`. With all three virtual
-metadata profiles, 26 of 175 filefix cases match.
+metadata profiles, 27 of 175 filefix cases match.
 
 ### Generated template directory rename
 
