@@ -142,6 +142,12 @@ Use a separate process or a metered runtime before accepting untrusted plugins.
   join/quit, but do not install listeners or execute callbacks. The sequence fails
   closed instead of wrapping at its unsigned 32-bit boundary.
   See [original-host check](../optional/chicory/fixtures/reference/EVENT-REGISTRATION.md).
+- A detached join/quit rehearsal can select routes from committed plans, optionally
+  filter by a trusted owner, and consume only predeclared response data. Successful edits
+  carry to later handlers; negative results, synthetic faults and skips don't publish
+  edits, and later routes of a disabled plugin are ignored. It returns a message decision
+  and bounded input history, not an actual plugin dispatch, timeout mechanism, or broadcast.
+  See [original HostBox fixture](../optional/chicory/fixtures/reference/JOIN-QUIT-DISPATCH.md).
 - `calcite.plugin.PluginHostTest` builds and loads real fixture JARs with a full
   JDK. `LegacyBundleTest` exercises metadata validation and path rejection
   without extraction. `CalciteV1CoreTest` checks wire golden vectors and

@@ -164,7 +164,7 @@ public final class CalciteV1JoinQuit {
         return subscriptions == bit ? event.id : ((long) (priority.wire + 1) << 32) | event.id;
     }
 
-    private static byte[] input(long player, NbtCodec.Tag message) {
+    static byte[] input(long player, NbtCodec.Tag message) {
         try {
             return frame(player, message == End.INSTANCE ? null : message);
         } catch (IOException ignored) {

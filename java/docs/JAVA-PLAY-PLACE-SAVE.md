@@ -1,0 +1,36 @@
+# Bounded ordinary block placement in the saved-world owner
+
+The optional block-action route can also dispatch protocol-779
+`use_item_on` through `PlayBlockUseBinding`. Digging and right-click input
+coalesce into a single acknowledgement of the largest sequence each network
+tick. Older sessions still work without a placement binding, and the public
+listener does not enable either gameplay route.
+
+`SavedOrdinaryPlacement` is an owner-side item fallback for approved full
+cubes placed into adjacent air. The trusted registry projection provides the
+block state for the selected held stack. The callback rechecks its actual
+stack, current position and reach, mode, placement policy, player-body
+collision, unchanged support, and the empty destination. The owner commits
+the live block update and lighting, and consumes one item in survival; in
+creative it leaves the stack unchanged. The site/held callbacks belong to
+that same owner, which is responsible for edit permissions, supported
+chunks, any other entity collisions, and installing a validated inventory
+replacement. This is not a general BlockItem implementation, global
+tracking layer, or a crash-atomic transaction between world and inventory.
+
+The encrypted/compressed local TCP fixture starts with an actual saved
+stone support, a real 46-slot hotbar snapshot from the owner, and two
+vanilla glowstone items. It refuses placing inside the player's body,
+successfully places on the clear support and consumes one item, then refuses
+the occupied destination without consuming another. It emits saved-world
+block/light and client prediction repair with the matching ACK. The block
+and neighboring west-region light survive explicit detached Anvil writeback
+and a fresh open reproduces the exact center light packet. A separate
+owner test pins mixed digging/placement acknowledgement coalescing.
+
+Identity authority, approved item mapping and world membership are fixture
+inputs. No user file is written. This scope does not test stacked
+block-state transforms, replacing plants or fluids, waterlogging, block
+entities, plugin cancellation, neighbor gameplay updates, persistent player
+inventory, or default/public authentication. The original dispatcher
+behavior and native UseItemOn packet vectors have their own tests.

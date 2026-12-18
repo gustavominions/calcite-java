@@ -1,0 +1,156 @@
+module orb_view_fixture
+
+import nbt.tag.{Tag}
+import protocol.play.{ClientboundBundleDelimiter,ClientboundAddEntity,ClientboundSetEntityData,ClientboundSetEntityMotion,ClientboundMoveEntityPos,ClientboundMoveEntityPosRot,ClientboundMoveEntityRot,ClientboundEntityPositionSync,ClientboundRemoveEntities}
+import protocol.state.{State}
+import protocol.wire.{Packet,Wire,Writer,write_packet}
+import registry.builtin.{builtin_entries}
+import server.chunks.{ChunkSender,Chunks,Next,Spiral}
+import world.body.{Body}
+import world.item_tracker.{Tracker,Sent,lp_vec3_bytes}
+import world.pos.{ChunkPos}
+
+fn emit<T: Wire + Packet>(p:T) {
+    var w=Writer.new()
+    write_packet(p,State.Play,mut w)
+    if let problem=w.problem() { panic(problem) }
+    let digits: [rune;16]=['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f']
+    var line=String()
+    for b in w.into_bytes() {
+        line.push(digits[usize(b / 16)])
+        line.push(digits[usize(b & 15)])
+    }
+    println(line)
+}
+
+fn orb_type()->i32 {
+    let entries=builtin_entries(7)
+    for i in 0..entries.len() {
+        if entries[i]=="experience_orb" { return i32.wrap(i) }
+    }
+    panic("missing experience orb entity type")
+}
+fn meta(id:i32, flags:i8?, floating:bool?, frozen:i32?, data:Tag?) {
+    var w=Writer.new()
+    if let f=flags { w.u8(0); w.varint(0); w.i8(f) }
+    if let g=floating { w.u8(5); w.varint(8); w.bool(g) }
+    if let f=frozen { w.u8(7); w.varint(1); w.varint(f) }
+    if let Tag.Int(v)=data { w.u8(8); w.varint(1); w.varint(v) }
+    w.u8(255u8)
+    emit(ClientboundSetEntityData {entity_id:id,items:w.into_bytes()})
+}
+
+struct Columns { a:ChunkPos, b:ChunkPos }
+impl Chunks for Columns {
+    fn ready(self,pos:ChunkPos)->bool { return pos==self.a or pos==self.b }
+    fn next(mut self,pos:ChunkPos,near:bool)->Next {
+        return if self.ready(pos) and near { Next.Send } else { Next.Skip }
+    }
+}
+
+struct Look {
+    x:f64, accessible:bool=true, opening:bool=false, coming_full:bool=false,
+    ready:bool=true, in_world:bool=true,
+}
+
+// Private network orchestration for the witness, mirroring in_sight, comes_to_see_if and
+// pair_orb with one viewer, no mounts, no named values. ChunkSender and Tracker are unmodified.
+fn view(label:str, tr:mut Tracker, e:Body, sender:ChunkSender, look:Look) {
+    println("[{label}]")
+    if not look.in_world { return }
+    let dx=look.x-e.x
+    let dz=0.25-e.z
+    let (_,_,r)=sender.placed()
+    let range=(100*(tr.reach()*16)/100).min(r*16)
+    let chunk=ChunkPos.containing(e.x,e.z)
+    let tracked=sender.has(chunk) or (sender.sees(chunk) and sender.near(chunk) and (look.coming_full or not look.ready))
+    let visible=dx*dx+dz*dz <= f64(range)*f64(range) and look.accessible and (not look.opening or look.coming_full) and tracked
+    if visible {
+        if not tr.seen_set.contains(99) {
+            tr.add_viewer(99,0)
+            emit(ClientboundBundleDelimiter {})
+            emit(ClientboundAddEntity {entity_id:e.id,body:tr.add_entity_body(e,orb_type())})
+            let flags=if tr.flags!=0 {some(tr.flags)} else {none}
+            let floating=if tr.floating {some(true)} else {none}
+            let frozen=if tr.frozen!=0 {some(tr.frozen)} else {none}
+            let value=match tr.data {
+                Tag.Int(v) => if v!=0 {some(Tag.Int(v))} else {none},
+                _ => none,
+            }
+            if flags!=none or floating!=none or frozen!=none or value!=none { meta(e.id,flags,floating,frozen,value) }
+            emit(ClientboundBundleDelimiter {})
+        }
+    } else if tr.seen_set.contains(99) {
+        tr.remove_viewer(99,false)
+        emit(ClientboundRemoveEntities {entity_ids:[e.id]})
+    }
+}
+
+fn changes(label:str, tr:mut Tracker, e:mut Body, flags:i8?, frozen:i32?, value:Tag?) {
+    println("[{label}]")
+    var out=List<Sent>()
+    tr.send_changes(mut e, flags, ([],[]), frozen, value, mut out)
+    if not tr.seen_set.contains(99) { return }
+    for p in out {
+        match p {
+          Sent.Motion(x,y,z) => emit(ClientboundSetEntityMotion {entity_id:e.id,motion:lp_vec3_bytes(x,y,z)}),
+          Sent.Velocity(x,y,z) => emit(ClientboundSetEntityMotion {entity_id:e.id,motion:lp_vec3_bytes(x,y,z)}),
+          Sent.Pos(x,y,z,g) => emit(ClientboundMoveEntityPos {entity_id:e.id,properties:if g {1} else {0},dx:x,dy:y,dz:z}),
+          Sent.PosRot(x,y,z,yr,xr,g) => emit(ClientboundMoveEntityPosRot {entity_id:e.id,properties:if g {1} else {0},dx:x,dy:y,dz:z,y_rot:yr,x_rot:xr}),
+          Sent.Rot(yr,xr,g) => emit(ClientboundMoveEntityRot {entity_id:e.id,on_ground:g,y_rot:yr,x_rot:xr}),
+          Sent.Sync(x,y,z,yr,xr,hr,g) => emit(ClientboundEntityPositionSync {entity_id:e.id,kind:0,x:x,y:y,z:z,y_rot:yr,x_rot:xr,y_head_rot:hr,on_ground:g}),
+          Sent.Data(f,_,g,t,d) => meta(e.id,f,g,t,d),
+          _ => panic("unsupported movement in the bounded orb witness"),
+        }
+    }
+}
+
+pub fn main() {
+    var e = Body.made(301,42,47.75,63.75,0.25,0.5f32,0.5f32,0.425f32,0.03)
+    e.uuid=(3,4)
+    e.no_gravity=true
+    var tr=Tracker.of_orb(e,Tag.Int(7))
+    tr.flags=16
+    tr.frozen=2
+    tr.floating=true
+    var sender=ChunkSender.with_rate(64,1.0f32,1.0f32)
+    sender.move_to(ChunkPos {x:0,z:0},3)
+    var cols=Columns {a:ChunkPos {x:2,z:0},b:ChunkPos {x:3,z:0}}
+    sender.mark_pending(cols.a)
+    sender.enter(cols.a)
+    sender.mark_pending(cols.b)
+    sender.enter(cols.b)
+    var spiral=Spiral()
+    view("inaccessible",mut tr,e,sender,Look {x:0.25,accessible:false})
+    view("opening",mut tr,e,sender,Look {x:0.25,opening:true})
+    view("ready-not-sent",mut tr,e,sender,Look {x:0.25})
+    _=sender.next_batch(mut spiral,mut cols)
+    if not sender.has(cols.a) or not sender.has(cols.b) { panic("expected chunk sender state") }
+    view("paired",mut tr,e,sender,Look {x:0.25})
+    e.x=47.875
+    e.vx=0.125
+    changes("first-motion",mut tr,mut e,none,none,some(Tag.Int(7)))
+    e.x=48.25
+    view("exact-boundary-next-chunk",mut tr,e,sender,Look {x:0.25})
+    view("one-eighth-past",mut tr,e,sender,Look {x:0.125})
+    e.x=47.9375
+    e.vx=0.025
+    e.y_rot=270.0f32
+    changes("unseen-baseline",mut tr,mut e,some(0i8),some(0),some(Tag.Int(9)))
+    e.x=48.25
+    view("paired-from-last-transmission",mut tr,e,sender,Look {x:0.25})
+    e.on_ground=true
+    e.vx=0.0
+    e.no_gravity=false
+    e.sync_velocity=true
+    changes("land-and-reset-dirty",mut tr,mut e,none,none,some(Tag.Int(0)))
+    view("temporarily-out-of-world",mut tr,e,sender,Look {x:50.0,accessible:false,in_world:false})
+    _=sender.drop_chunk(cols.b)
+    view("pending-again",mut tr,e,sender,Look {x:0.25})
+    view("coming-full-unsent",mut tr,e,sender,Look {x:0.25,opening:true,coming_full:true})
+    println("[removed]")
+    if tr.seen_set.contains(99) {
+        tr.remove_viewer(99,false)
+        emit(ClientboundRemoveEntities {entity_ids:[e.id]})
+    }
+}

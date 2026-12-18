@@ -1,0 +1,144 @@
+// Original HostBox transactions on a declarative chain; no guest, loader or listener.
+module join_quit_dispatch_reference
+import nbt.tag.{Tag}
+import plugin.abi_v1.{CtxToken, HostV1, Memory, SCOPE_REGION, dispatch}
+import plugin.host.{Bindings, EventCall, HostBox, collect_effects, frame_event}
+import std.bytes.{hex}
+
+const PLAYER: u64 = 0x0100000300000008
+const LEFT: str = "0a0800076d65737361676500046c656674040006706c61796572010000030000000800"
+const BYE: str = "0a0800076d6573736167650003627965040006706c61796572010000030000000800"
+const OMIT: str = "0a040006706c61796572010000030000000800"
+
+struct Buffer { bytes: List<u8> }
+impl Memory for Buffer {
+    fn fits(self, ptr: u64, len: u64) -> bool {
+        let size = u64(self.bytes.len())
+        return len == 0 or (ptr <= size and len <= size - ptr)
+    }
+    fn read(self, ptr: u64, len: u64) -> List<u8>? {
+        if len == 0 { return some([]) }
+        if not self.fits(ptr, len) { return none }
+        return some(self.bytes[usize.wrap(ptr)..usize.wrap(ptr + len)])
+    }
+    fn write(mut self, ptr: u64, data: List<u8>) -> bool {
+        if not self.fits(ptr, u64(data.len())) { return false }
+        for i in 0..data.len() { self.bytes[usize.wrap(ptr) + i] = data[i] }
+        return true
+    }
+}
+
+fn same(actual: i32, expected: i32) {
+    if actual != expected { panic("expected {expected}, got {actual}") }
+}
+
+struct Route {
+    plugin: u32
+    priority: u32
+    target: u64
+}
+
+fn subscribed(next: u32, priorities: List<u32>) -> u32 {
+    var host = HostBox.new(String("script"), 1, 1)
+    let ctx = host.begin_load()
+    var bind = Bindings.empty(none)
+    bind.next_subscription = next
+    _ = host.attach(bind)
+    var h = host.wasm_host()
+    var mem: dyn Memory = Buffer { bytes: [0u8; 8] }
+    for priority in priorities { same(dispatch(mut h, mut mem, 74, ctx, [4,u64(priority),0]), 0) }
+    let effects = collect_effects(host.state_addr(), true)
+    let reg = effects.load!
+    host.end()
+    return reg.events.get(4)!
+}
+
+// The unchanged loader loops priority first, and its registered list is in plugin index order.
+fn select(masks: List<u32>, only: u32?) -> List<Route> {
+    var routes = List<Route>()
+    for priority in 0u32..4u32 {
+        let bit = 1u32 << priority
+        for k in 0..masks.len() {
+            let plugin = u32.wrap(u64(k))
+            if only != none and only! != plugin { continue }
+            let mask = masks[k]
+            if mask & bit == 0 { continue }
+            let target = if bit == mask { 4u64 } else { ((u64(priority) + 1) << 32) | 4u64 }
+            routes.push(Route { plugin: plugin, priority: priority, target: target })
+        }
+    }
+    return routes
+}
+
+fn tag_bytes(value: String) -> List<u8> {
+    var data = List<u8>()
+    Tag.Str(value.copy()).write_any(mut data)!
+    return data
+}
+fn message(h: mut dyn HostV1, mem: mut dyn Memory, ctx: CtxToken, value: List<u8>) -> i32 {
+    if not mem.write(0, "message".to_bytes()) or not mem.write(16, value) { panic("fixture message") }
+    return dispatch(mut h, mut mem, 77, ctx, [0,7,16,u64(value.len())])
+}
+
+fn effect(binding: Bindings, route: Route, input: List<u8>, writes: List<List<u8>>, status: i32) -> List<u8> {
+    var host = HostBox.new(String("script"), 0, 1)
+    let ctx = host.begin(SCOPE_REGION, false, input)
+    var b = binding.copy()
+    b.event = some(EventCall { event: 4, cancelled: false, writable: false, mutable: route.priority != 3 })
+    _ = host.attach(b)
+    var h = host.wasm_host()
+    var mem: dyn Memory = Buffer { bytes: [0u8; 96] }
+    same(dispatch(mut h, mut mem, 6, ctx, [0,96]), i32.wrap(u64(input.len())))
+    if mem.read(0,u64(input.len()))! != input { panic("incoming envelope") }
+    for write in writes {
+        same(message(mut h, mut mem, ctx, write.copy()), if route.priority == 3 { -10 } else { 0 })
+    }
+    let got = collect_effects(host.state_addr(), status >= 0)
+    if got.cancelled != none { panic("lifecycle was cancelled") }
+    let framed = got.event_input.copy()
+    host.end()
+    return framed
+}
+
+pub fn main() {
+    let masks: List<u32> = [subscribed(0,[0,1]), subscribed(2,[1,3]), subscribed(4,[2,3])]
+    if masks != [3u32,10u32,12u32] { panic("real subscription masks") }
+    let routes = select(masks, none)
+    if routes.len() != 6 { panic("route count") }
+    if routes[0].plugin != 0 or routes[1].plugin != 0 or routes[2].plugin != 1 or
+        routes[3].plugin != 2 or routes[4].plugin != 1 or routes[5].plugin != 2 { panic("plugin load order") }
+    if routes[0].target != 0x100000004 or routes[1].target != 0x200000004 or routes[2].target != 0x200000004 or
+        routes[3].target != 0x300000004 or routes[4].target != 0x400000004 or routes[5].target != 0x400000004 { panic("targets") }
+
+    var checked = Bindings.empty(none)
+    checked.prepare_text()
+    var fields = JavaHashMap<String, Tag>()
+    fields.insert(String("player"), Tag.Long(i64.wrap(PLAYER)))
+    fields.insert(String("message"), Tag.Str(String("left")))
+    let start = frame_event(fields)!
+    if hex(start) != LEFT { panic("original starting frame") }
+    for fails in [false, true] {
+        var current = start.copy()
+        let early = effect(checked, routes[0], current, [tag_bytes(String("bye"))], 0)
+        if hex(early) != BYE { panic("early commit") }
+        current = early
+        let normal = effect(checked, routes[1], current, [tag_bytes(String("changed")),[]], if fails { -1 } else { 0 })
+        if fails {
+            if not normal.is_empty() { panic("failed multi-write leaked result") }
+        } else {
+            if hex(normal) != OMIT { panic("committed suppression") }
+            current = normal
+        }
+        // Route 2 supplies a synthetic skip. Route 3 supplies a synthetic disabling fault, so
+        // route 5 must not run. They have no staged effects to apply.
+        let observe = effect(checked, routes[4], current, [tag_bytes(String("denied"))], 0)
+        if not observe.is_empty() or hex(current) != (if fails { BYE } else { OMIT }) { panic("observer/rollback") }
+    }
+    let only = select(masks, some(1))
+    if only.len() != 2 or only[0].plugin != 1 or only[1].priority != 3 { panic("owner-only selection") }
+    let isolated = effect(checked, only[0], start, [tag_bytes(String("local"))], 0)
+    if hex(isolated) != "0a0800076d65737361676500056c6f63616c040006706c61796572010000030000000800" {
+        panic("owner-only commit")
+    }
+    println("original detached dispatch: published masks, successful carry, failed multi-edit rollback, observer and owner")
+}

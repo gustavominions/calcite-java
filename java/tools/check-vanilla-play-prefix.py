@@ -129,6 +129,22 @@ public final class EmitPlayPrefix {
 """
 
 
+ORB_VIEW_EMITTER = """package calcite.wire;
+import calcite.runtime.ExperienceOrbTrackingTest;
+import java.io.*;
+import java.nio.file.*;
+public final class EmitPlayPrefix {
+    public static void main(String[] args) throws Exception {
+        try(var out=new DataOutputStream(Files.newOutputStream(Path.of(args[0])))) {
+            for(byte[] b:ExperienceOrbTrackingTest.emitFixture()) {
+                out.writeByte(4); out.writeInt(b.length); out.write(b);
+            }
+        }
+    }
+}
+"""
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--upstream", required=True, type=Path, help="clean pinned ellipog/calcite Git checkout")
@@ -141,6 +157,7 @@ def main():
     choice.add_argument("--registries", type=Path, help="locally generated pinned registry-wire-779.bin")
     choice.add_argument("--pinned-play", type=Path, help="check the actual-registry clean Play metadata fixture")
     choice.add_argument("--entities", action="store_true", help="check the post-join entity tracking fixture")
+    choice.add_argument("--orb-view", action="store_true", help="check the bounded XP orb tracking transcript")
     p.add_argument("--ecj", type=Path, help="local Eclipse Java compiler when --jdk25 points to a JRE")
     p.add_argument("--build", type=Path, default=Path(__file__).resolve().parents[1] / "target/jdk-build",
                    help="directory with classes and test-classes after ./build.sh test")
@@ -171,7 +188,8 @@ def main():
                         jar.write(bundle.read(entry))
         emit = tmp / "EmitPlayPrefix.java"
         mode = (BOOTSTRAP_EMITTER if a.bootstrap else TAIL_EMITTER if a.tail else CHAT_EMITTER if a.chat
-                else REGISTRY_EMITTER if a.registries else PINNED_PLAY_EMITTER if a.pinned_play else ENTITY_EMITTER if a.entities else EMITTER)
+                else REGISTRY_EMITTER if a.registries else PINNED_PLAY_EMITTER if a.pinned_play else ENTITY_EMITTER if a.entities
+                else ORB_VIEW_EMITTER if a.orb_view else EMITTER)
         emit.write_text(mode, encoding="utf-8")
         local = os.pathsep.join(map(str, [out, build/"classes", build/"test-classes"]))
         check(*compile_java, "-proc:none", "-cp", local, "-d", out, emit, cwd=tmp)
@@ -194,6 +212,12 @@ def main():
             entity_cp = os.pathsep.join([vanilla,str(build/"classes")])
             check(*compile_java, "-proc:none", "-cp", entity_cp, "-d", out, velocity_probe, cwd=tmp)
             check(jdk/"java", "-Xmx768m", "-cp", entity_cp, "calcite.rig.vanilla.EntityVelocityOracle", cwd=tmp)
+
+        if a.orb_view:
+            orb_cp = os.pathsep.join([vanilla,str(build/"classes")])
+            orb_probe = Path(__file__).resolve().parent/"reference/OrbViewOracle.java"
+            check(*compile_java, "-proc:none", "-cp", orb_cp, "-d", out, orb_probe, cwd=tmp)
+            check(jdk/"java", "-Xmx768m", "-cp", orb_cp, "calcite.rig.vanilla.OrbViewOracle", cwd=tmp)
 
 
 if __name__ == "__main__":

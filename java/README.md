@@ -31,7 +31,7 @@ status and ping only; it does not enable playable login.
 
 ## Evidence and limits
 
-- The [controlled Play save test](docs/JAVA-PLAY-DIG-SAVE.md) edits and reopens an actual fixture chunk. The JDK-only build passes, including a packaged-JAR TCP smoke test for
+- The [controlled Play save test](docs/JAVA-PLAY-DIG-SAVE.md) edits and reopens an actual fixture chunk. [Ordinary placement](docs/JAVA-PLAY-PLACE-SAVE.md) is verified over the same opt-in Play path. The JDK-only build passes, including a packaged-JAR TCP smoke test for
   status, exact pong, refused login and 80-tick shutdown.
 - The test suite includes 841 exact binary64 movement-fixture comparisons.
 - The independent oracle scorer verified 3,500 of 85,976 published 26.4.1

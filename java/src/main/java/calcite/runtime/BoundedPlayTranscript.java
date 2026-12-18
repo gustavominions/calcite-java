@@ -2,7 +2,6 @@ package calcite.runtime;
 
 import calcite.game.AuthoritativeMovement;
 import calcite.game.PlayMotionBinding;
-import calcite.game.PlayDiggingBinding;
 import calcite.wire.LoginConfigurationSession.Result;
 import calcite.wire.MinecraftProtocol;
 import calcite.wire.PacketReader;
@@ -277,7 +276,7 @@ public final class BoundedPlayTranscript {
                 }else if(PlayMotionBinding.supports(id))apply(e,s.motion.receive(packet),outputs);
                 else if(s.inventory!=null&&PlayInventoryIngress.supports(id))s.inventory.receive(id,packet,outputs::add);
                 else if(s.held!=null&&PlayHeldIngress.supports(id))s.held.receive(packet,outputs::add,e.viewer);
-                else if(s.digging!=null&&PlayDiggingBinding.supports(id))s.digging.receive(packet,outputs::add,s.view::sent);
+                else if(s.digging!=null&&s.digging.supports(id))s.digging.receive(id,packet,outputs::add,s.view::sent);
                 else throw new ProtocolException("unsupported Play transcript packet "+id);
             }
             if(s.held!=null)s.held.tick();

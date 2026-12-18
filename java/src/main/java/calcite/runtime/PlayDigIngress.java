@@ -2,7 +2,10 @@ package calcite.runtime;
 
 import calcite.game.PlayerDigging;
 import calcite.game.PlayDiggingBinding;
+import calcite.game.PlayBlockUseBinding;
+import calcite.game.PlayerBlockUse;
 import calcite.wire.PlayBlockActionPackets;
+import calcite.wire.PlayBlockUsePackets;
 import calcite.wire.ProtocolException;
 import calcite.world.BlockPos;
 import calcite.world.ChunkPos;
@@ -13,7 +16,7 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Predicate;
 
-/** Optional owner-side digging route for one connection; no saves or public listener are implied. */
+/** Optional owner-side digging and adjacent placement route for one connection, sharing prediction ACKs. */
 public final class PlayDigIngress {
     private static final int OUTPUT_LIMIT=64;
     public interface Effects {
@@ -25,16 +28,26 @@ public final class PlayDigIngress {
 
     private final Thread owner=Thread.currentThread();
     private final PlayDiggingBinding binding;
+    private final PlayBlockUseBinding<?,?> use;
+    private int pendingSequence=-1;
     private boolean attached;
     private Consumer<byte[]> output;
     private Predicate<ChunkPos> sent;
     private int emitted;
 
     public PlayDigIngress(Function<Effects,PlayerDigging> install){
+        this(install,null);
+    }
+
+    /** Either binding may be absent, but a single route owns their common prediction accumulator. */
+    public <S,P> PlayDigIngress(Function<Effects,PlayerDigging> install,
+                              Function<Effects,PlayerBlockUse<S,P>> place){
+        if(install==null&&place==null)throw new IllegalArgumentException("no block ingress binding");
         var effects=new Effects(){
             public void acknowledge(int sequence){
+                requireOutput();
                 if(sequence<0)throw new IllegalStateException("negative block sequence from owner");
-                emit(PlayDiggingBinding.ack(sequence));
+                pendingSequence=Math.max(pendingSequence,sequence);
             }
             public void correct(BlockPos pos,int visibleState){
                 requireOutput();
@@ -49,7 +62,12 @@ public final class PlayDigIngress {
                 }
             }
         };
-        binding=new PlayDiggingBinding(Objects.requireNonNull(install).apply(effects));
+        binding=install==null?null:new PlayDiggingBinding(install.apply(effects));
+        use=place==null?null:new PlayBlockUseBinding<>(place.apply(effects));
+    }
+
+    boolean supports(int id){
+        return binding!=null&&PlayDiggingBinding.supports(id)||use!=null&&id==PlayBlockUsePackets.USE_ITEM_ON_PACKET_ID;
     }
 
     void attach(){
@@ -57,15 +75,28 @@ public final class PlayDigIngress {
         attached=true;
     }
     void beginNetworkTick(Consumer<byte[]> out,Predicate<ChunkPos> known){
-        enter(out,known);try{binding.beginNetworkTick();}finally{exit();}
+        enter(out,known);
+        try {
+            if(binding!=null)binding.beginNetworkTick();
+            if(pendingSequence>=0){
+                emit(PlayDiggingBinding.ack(pendingSequence));
+                pendingSequence=-1;
+            }
+        } finally{exit();}
     }
-    void receive(byte[] p,Consumer<byte[]> out,Predicate<ChunkPos> known)throws ProtocolException{
-        var request=PlayBlockActionPackets.readAction(p);
-        if(request.action()<0||request.action()>PlayerDigging.Action.STOP_DESTROY_BLOCK.ordinal())
-            throw new ProtocolException("unsupported non-digging player action on the bounded route");
-        enter(out,known);try{binding.receive(request);}finally{exit();}
+    void receive(int id,byte[] p,Consumer<byte[]> out,Predicate<ChunkPos> known)throws ProtocolException{
+        enter(out,known);
+        try {
+            if(use!=null&&id==PlayBlockUsePackets.USE_ITEM_ON_PACKET_ID){use.receive(p);return;}
+            if(binding==null||!PlayDiggingBinding.supports(id))throw new ProtocolException("unsupported block action on the bounded route");
+            var request=PlayBlockActionPackets.readAction(p);
+            if(request.action()<0||request.action()>PlayerDigging.Action.STOP_DESTROY_BLOCK.ordinal())
+                throw new ProtocolException("unsupported non-digging player action on the bounded route");
+            binding.receive(request);
+        }finally{exit();}
     }
     void tickGameMode(Consumer<byte[]> out,Predicate<ChunkPos> known){
+        if(binding==null)return;
         enter(out,known);try{binding.tickGameMode();}finally{exit();}
     }
 
