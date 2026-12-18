@@ -6,6 +6,7 @@ import calcite.wire.AuthenticatedPlayChat;
 import calcite.wire.ConfigurationPackets.ClientInformation;
 import calcite.wire.ConnectionPackets;
 import calcite.wire.LoginConfigurationSession.Result;
+import calcite.wire.LoginConfigurationSession.VerifiedFinish;
 import calcite.wire.MinecraftProtocol;
 import calcite.wire.NbtCodec;
 import calcite.wire.PacketReader;
@@ -194,6 +195,20 @@ public final class BoundedPlayTranscript {
             return this;
         }
 
+        /** Use this verified solo placement's fixed cohort, not a new audience or distance graph. */
+        Session withPreparedClientOptions(VerifiedFinish finish, PlayerPlacement.Join joined)
+                throws ProtocolException {
+            if(view.layout().isPresent()||optionsSetup!=null||vitals!=null||localEdit!=null||realm==null||
+                    distance!=null||respawn!=null||inventory!=null||held!=null||digging!=null||orb!=null||
+                    radius!=PreparedWorldPlay.VIEW_RADIUS||realm.entity()!=joined.entityId()||
+                    !realm.dimension().equals(joined.dimension())||!joined.player().equals(finish.result().profile().id())||
+                    !joined.chunk().equals(chunk(initial))||joined.position().x()!=initial.position().x()||
+                    joined.position().y()!=initial.position().y()||joined.position().z()!=initial.position().z())
+                throw new ProtocolException("prepared client options require the same verified saved placement");
+            optionsSetup=new OptionsSetup(finish.result(),joined,null,radius,0);
+            return this;
+        }
+
         /** opt an admitted stationary peaceful saved player into the original food and vitals tick */
         public Session withPlayerStatus(PlayPlayerStatus status)throws ProtocolException{
             if(view.layout().isPresent()||vitals!=null||localEdit!=null||realm==null||optionsSetup!=null||inventory!=null||
@@ -346,7 +361,7 @@ public final class BoundedPlayTranscript {
         Objects.requireNonNull(requested);
         var e=lease.get();
         if(e==null||!e.canTrack()||e.session==null||e.session.realm==null||e.session.inventory!=null||
-                e.session.vitals!=null||e.session.localEdit!=null||e.session.awaitingRealmAck>=0)return false;
+                e.session.vitals!=null||e.session.localEdit!=null||e.session.optionsSetup!=null||e.session.awaitingRealmAck>=0)return false;
         var s=e.session;var current=s.motion.snapshot();
         var prior=current.profile().abilities();var onto=requested.actor().abilities();var posture=current.profile().posture();
         if(!current.loaded()||current.awaitingTeleport()||!current.profile().body().alive()||
@@ -518,7 +533,7 @@ public final class BoundedPlayTranscript {
                     if(immediately.isPresent()){
                         var body=PlayPlayerListPacket.writeUpdate(immediately.orElseThrow());
                         outputs.add(body);
-                        s.optionsMember.hat(body);
+                        if(s.optionsMember!=null)s.optionsMember.hat(body);
                     }
                 }else if(id==CLIENT_COMMAND&&s.respawn!=null)respawn(e,packet,outputs);
                 else if(PlayMotionBinding.supports(id))apply(e,s.motion.receive(packet),outputs);
@@ -569,7 +584,7 @@ public final class BoundedPlayTranscript {
         UUID id=e.authenticated.profile().id();
         e.session.options=new PlayClientOptions(options,setup.joined().entityId(),Optional.of(id),e.session.view,
                 setup.forcedView()>0?options.viewDistance():-1);
-        e.session.optionsMember=setup.audience().join(id,e::canTrack,body->{
+        if(setup.audience()!=null)e.session.optionsMember=setup.audience().join(id,e::canTrack,body->{
             // Reliable tab projection: if a remote lease is slow, retire it without failing the sender.
             try{e.emit(List.of(body));}
             catch(IOException saturated){e.stopInput(saturated);}

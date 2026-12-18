@@ -37,3 +37,18 @@ configuration and actual Anvil chunks loaded from a temporary world. The test:
 Requires the same local trusted registry snapshot as the existing
 `SavedWorldTcpAdmissionTest`, via `CALCITE_TEST_REGISTRY_SNAPSHOT`. No official
 Minecraft content is distributed with the patch.
+
+## Prepared solo owner
+
+`PreparedWorldPlay.verifiedPreparationWithClientOptions` is a separate opt-in
+for one pose-only saved Overworld peer. It seeds settings from the existing
+post-verifier Finish acknowledgement, checks the displayed hat against that
+same result, and binds the committed entity and original realm/collision
+lease. A request may change the stored client preference, but the prepared
+server view stays at radius 2; it cannot load another cohort. Hat and dirty
+hand/skin packets go only to this connection's existing writer.
+
+`PreparedVerifiedSpawnTest` drives the in-memory post-verifier framing and
+checks the pinned native hat and metadata bodies, an unchanged repeat, and
+the lack of an options route without the explicit opt-in. No launcher or
+default packet policy changes, and client preferences are not saved to disk.

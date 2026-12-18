@@ -58,6 +58,10 @@ public final class PreparedWorldPlay implements AutoCloseable {
 
     private record Entry(PlayerPlacement.Join join, AuthoritativeMovement motion, PlayPreChunkJoin tail,
                          PlayContainerPackets.ContentUpdate<Stack> stock, List<byte[]> beforeChunks) {}
+    private record VerifiedJoin(VerifiedFinish finish, boolean clientOptions) {
+        Result result() { return finish.result(); }
+    }
+
     private final Result admitted;
     private final SavedWorldStart world;
     private final SavedWorldStart.PlayerSession lease;
@@ -67,7 +71,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
     private final ConfigSpawnBridge spawn;
     private final BoundedPlayTranscript play;
     private final AtomicBoolean peerUsed = new AtomicBoolean();
-    private final AtomicReference<Result> finalized = new AtomicReference<>();
+    private final AtomicReference<VerifiedJoin> finalized = new AtomicReference<>();
     private volatile boolean verifiedPlayDrained;
     private volatile boolean stopped;
     private final AtomicReference<Thread> owner = new AtomicReference<>();
@@ -118,7 +122,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
             @Override public PlayerPlacement begin(Result source) throws IOException { return prepared.begin(source, random); }
             @Override public void recheckAdmission(Result source) throws IOException {
                 var acknowledged = finalized.get();
-                if (source != (acknowledged == null ? admitted : acknowledged))
+                if (source != (acknowledged == null ? admitted : acknowledged.result()))
                     throw new IOException("placement changed admission");
             }
             @Override public int nextEntityId() { return entityIds.getAsInt(); }
@@ -167,13 +171,17 @@ public final class PreparedWorldPlay implements AutoCloseable {
                 !insideSavedBorder(worldSpawn) ||
                 !matchesSavedTime(tail.time()) || !tail.others().isEmpty() || tail.self().mode() != joined.mode())
             throw new IOException("headless pre-chunk presentation differs from the prepared level");
+        var acknowledged = finalized.get();
+        if (acknowledged != null && acknowledged.clientOptions() &&
+                (editable != null || tail.self().hat() != ((source.clientInformation().modelCustomisation() & 64) != 0)))
+            throw new IOException("prepared client options require a pose-only join with the acknowledged hat");
         PlayContainerPackets.ContentUpdate<Stack> stock = null;
         if (editable != null) {
             editable.prepareCommitted(joined, motion);
             stock = editable.initialStock();
         }
         List<byte[]> beforeChunks = List.of();
-        if (source != finalized.get()) {
+        if (acknowledged == null) {
             var encoded = new ArrayList<>(bootstrap.encode());
             encoded.addAll(tail.encode(source.profile(), joined.entityId(), stock));
             beforeChunks = List.copyOf(encoded);
@@ -221,6 +229,9 @@ public final class PreparedWorldPlay implements AutoCloseable {
             var session = new BoundedPlayTranscript.Session(binding, view, chunks, VIEW_RADIUS, 1, motion.snapshot(),
                     (ignored, reply) -> {}, null, null, null, null, anchor);
             if (editable != null) session.withPreparedLocalEdit(editable);
+            var acknowledged = finalized.get();
+            if (acknowledged != null && acknowledged.clientOptions())
+                session.withPreparedClientOptions(acknowledged.finish(), joined);
             chunks.seedPrepared(center);
             return session;
         } catch (IOException | RuntimeException e) { chunks.close(); throw e; }
@@ -242,6 +253,17 @@ public final class PreparedWorldPlay implements AutoCloseable {
     /** Prepare one owner for the existing wire session. The session alone writes the join bodies. */
     public static LoginConfigurationSession.VerifiedSpawnPreparation verifiedPreparation(
             VerifiedOwner factory, Consumer<PreparedWorldPlay> publishOwner) {
+        return verifiedPreparation(factory, publishOwner, false);
+    }
+
+    /** Opt in only this verified pose-only peer to settings updates within its fixed saved view. */
+    public static LoginConfigurationSession.VerifiedSpawnPreparation verifiedPreparationWithClientOptions(
+            VerifiedOwner factory, Consumer<PreparedWorldPlay> publishOwner) {
+        return verifiedPreparation(factory, publishOwner, true);
+    }
+
+    private static LoginConfigurationSession.VerifiedSpawnPreparation verifiedPreparation(
+            VerifiedOwner factory, Consumer<PreparedWorldPlay> publishOwner, boolean clientOptions) {
         Objects.requireNonNull(factory); Objects.requireNonNull(publishOwner);
         return new LoginConfigurationSession.VerifiedSpawnPreparation() {
             private final AtomicBoolean used = new AtomicBoolean();
@@ -253,7 +275,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
                 play.claimPeer();
                 try {
                     publishOwner.accept(play);
-                    return play.joinHandle(verified, play.spawn.prepare(play.admitted));
+                    return play.joinHandle(verified, play.spawn.prepare(play.admitted), clientOptions);
                 } catch (IOException | RuntimeException failure) {
                     play.lease.close();
                     throw failure;
@@ -263,12 +285,12 @@ public final class PreparedWorldPlay implements AutoCloseable {
     }
 
     private LoginConfigurationSession.VerifiedPreparedSpawn joinHandle(
-            VerifiedPreparation verified, LoginConfigurationSession.PreparedSpawn pending) {
+            VerifiedPreparation verified, LoginConfigurationSession.PreparedSpawn pending, boolean clientOptions) {
         return new LoginConfigurationSession.VerifiedPreparedSpawn() {
             private VerifiedFinish committed;
             private final AtomicBoolean playUsed = new AtomicBoolean();
             @Override public PlayJoinBootstrap.Bootstrap admit(VerifiedFinish finish) throws IOException {
-                if (finish.preparation() != verified || !finalized.compareAndSet(null, finish.result()))
+                if (finish.preparation() != verified || !finalized.compareAndSet(null, new VerifiedJoin(finish, clientOptions)))
                     throw new IOException("wrong or repeated verified finish");
                 var bootstrap = pending.admit(finish.result());
                 committed = finish;

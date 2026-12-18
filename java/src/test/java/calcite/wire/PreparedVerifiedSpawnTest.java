@@ -81,6 +81,7 @@ public final class PreparedVerifiedSpawnTest {
             var saved = SavedPlayerPosition.read(players.load(ID).orElseThrow().data());
             expect(Optional.of(MOVED),saved.position());
             expect(Optional.of(LOOK),saved.rotation());
+            verifyClientOptions(world,registries);
             System.out.println("Prepared verified scope: 22-body prelude, one writer, owner cancellation, clean drain and reopen");
         } finally {
             try(var paths = Files.walk(world)) {
@@ -154,6 +155,90 @@ public final class PreparedVerifiedSpawnTest {
             expect(true,writer.isVirtual());
             expect(true,pipe.writers.subList(0,22).stream().allMatch(t->t==initial));
             expect(true,pipe.writers.subList(22,pipe.writers.size()).stream().allMatch(t->t==writer));
+        }
+    }
+
+    private static void verifyClientOptions(Path path,PinnedVanillaRegistrySnapshot registry)throws Exception {
+        var id=UUID.fromString("01234567-89ab-cdef-fedc-ba9876543210");
+        var profile=new LoginPackets.Profile(id,"OptionsFixture",List.of());
+        var before=new Result(profile,ClientInformation.defaults(),Optional.empty(),true);
+        var after=new Result(profile,ConfigurationPackets.readClientInformation(clientOptionsBody("c initial")),
+                Optional.empty(),true);
+        var save=new PlayerSaveFiles(path.resolve("players/data"),Clock.systemUTC());
+        save.save(id,PlayerSaveFiles.withPose(null,"minecraft:overworld",new Position(8.5,64,8.5),new Rotation(90,0)));
+        byte[] options=clientOptionsBody("r near");
+        for(boolean enabled:new boolean[]{false,true}) {
+            var active=new AtomicReference<PreparedWorldPlay>();
+            var pipe=new FramedPeer(false);
+            pipe.releaseWriter.countDown();
+            try(var world=SavedWorldStart.openWithPlayerPoseContinuity(path);
+                    var reader=Executors.newSingleThreadExecutor()) {
+                PreparedWorldPlay.VerifiedOwner factory=receipt->{
+                    expect(true,receipt.result()==before);
+                    return PreparedWorldPlay.prepare(world,receipt.result(),()->17,()->301,
+                            (result,saved,joined,pos)->{
+                                expect(true,result==after);
+                                return PreparedWorldLifecycleTest.presentation(world,result,saved,joined,pos,registry,false);
+                            });
+                };
+                var setup=enabled?PreparedWorldPlay.verifiedPreparationWithClientOptions(factory,active::set)
+                        :PreparedWorldPlay.verifiedPreparation(factory,active::set);
+                refuses(()->setup.prepare(before),"verifier-bound");
+                var running=reader.submit(()->{
+                    runPostVerifierFixture(setup,before,after,pipe.input,pipe.output,pipe::stopReading,registry!=null);
+                    return null;
+                });
+                try {
+                    long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(5);
+                    while(pipe.waiting.availablePermits()==0&&!running.isDone()&&System.nanoTime()<deadline) {
+                        var owner=active.get();
+                        if(owner!=null)owner.tick(0);
+                        Thread.sleep(1);
+                    }
+                    if(running.isDone())running.get();
+                    pipe.reading();
+                    var owner=Objects.requireNonNull(active.get());
+                    var warp=PlayJoinBootstrap.readPosition(pipe.bodies.get(9));
+                    pipe.send(new PlayMovementPackets.TeleportAccepted(warp.teleportId(),
+                            warp.x(),warp.y(),warp.z(),warp.yaw(),warp.pitch()));
+                    pipe.send(new PlayMovementPackets.PlayerLoaded());
+                    owner.tick(50);
+                    await(pipe.writerWaiting);
+                    pipe.send(options);
+                    owner.tick(100);
+                    if(enabled) {
+                        pipe.send(options);
+                        pipe.send(new PlayMovementPackets.TickEnd());
+                        owner.tick(150);
+                        expect(true,owner.snapshot().orElseThrow().loaded());
+                    }
+                }finally{
+                    if(active.get()!=null)active.get().close();
+                }
+                if(!enabled) {
+                    try{running.get(5,TimeUnit.SECONDS);throw new AssertionError("default settings route was enabled");}
+                    catch(ExecutionException failed){
+                        if(!(failed.getCause() instanceof ProtocolException packet)||
+                                !packet.getMessage().equals("unsupported Play transcript packet 14"))throw failed;
+                    }
+                    expect(25,pipe.bodies.size());
+                    continue;
+                }
+                running.get(5,TimeUnit.SECONDS);
+                var hex=HexFormat.of();
+                expect(List.of(hex.formatHex(clientOptionsBody("h near")),hex.formatHex(clientOptionsBody("m near"))),
+                        pipe.bodies.subList(25,pipe.bodies.size()).stream().map(hex::formatHex).toList());
+                expect(true,pipe.writers.subList(22,pipe.writers.size()).stream().allMatch(t->t==pipe.writers.get(22)));
+            }
+        }
+    }
+
+    private static byte[] clientOptionsBody(String label)throws IOException {
+        try(var source=Objects.requireNonNull(PreparedVerifiedSpawnTest.class.getResourceAsStream(
+                "/calcite/wire/client-information-779.txt"))){
+            String line=new String(source.readAllBytes(),StandardCharsets.UTF_8).lines()
+                    .filter(row->row.startsWith(label+" ")).findFirst().orElseThrow();
+            return HexFormat.of().parseHex(line.substring(label.length()+1));
         }
     }
 
@@ -263,8 +348,11 @@ public final class PreparedVerifiedSpawnTest {
         void stopReading(){stops.incrementAndGet();inbound.add(END);}
         void reading()throws InterruptedException{expect(true,waiting.tryAcquire(5,TimeUnit.SECONDS));}
         void send(PlayMovementPackets.Inbound body)throws IOException,InterruptedException {
+            send(PlayMovementPackets.write(body));
+        }
+        void send(byte[] body)throws IOException,InterruptedException {
             var bytes=new ByteArrayOutputStream();
-            FRAMES.write(bytes,PlayMovementPackets.write(body));
+            FRAMES.write(bytes,body);
             inbound.add(bytes.toByteArray());
             reading();
         }
