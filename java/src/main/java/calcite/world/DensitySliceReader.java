@@ -1,6 +1,7 @@
 package calcite.world;
 
 import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -8,8 +9,9 @@ import java.util.Map;
 /** The shared stock inputs of the bounded density slices. */
 final class DensitySliceReader {
     private final long seed;
-    private final boolean legacy, arithmetic;
+    private final boolean legacy, arithmetic, cached;
     private final Map<String,TerrainNoise> noises = new HashMap<>();
+    private final Map<DensityNoise.Shift,DirectDensitySlice.Root> shiftAliases = new EnumMap<>(DensityNoise.Shift.class);
     private int nodes;
 
     DensitySliceReader(Map<?,?> input, boolean arithmetic) {
@@ -18,6 +20,7 @@ final class DensitySliceReader {
         seed = Long.parseLong(seedText);
         legacy = legacyRandom;
         this.arithmetic = arithmetic;
+        cached = Boolean.TRUE.equals(input.get("cached"));
     }
 
     DirectDensitySlice.Root root(Map<?,?> node) {
@@ -135,29 +138,63 @@ final class DensitySliceReader {
                 (x, y, z) -> d.sampler().sample(x, y, z) + -c);
     }
 
+    DirectDensitySlice.Root noiseRoot(Object value) {
+        if (value instanceof String name) return stockShift(name);
+        if (value instanceof Map<?,?> node) return noiseExpression(node, 0);
+        throw new UnsupportedOperationException("expected named stock density noise");
+    }
+
+    private DirectDensitySlice.Root noiseExpression(Map<?,?> node, int depth) {
+        if (depth > 16 || ++nodes > 2048) throw new IllegalArgumentException("density noise expression exceeds limits");
+        return switch (kind(node)) {
+            case "noise" -> normalNoise(node, depth, true);
+            case "shift_a" -> DensityNoise.shift(namedNoise(node), DensityNoise.Shift.A);
+            case "shift_b" -> DensityNoise.shift(namedNoise(node), DensityNoise.Shift.B);
+            case "shift" -> DensityNoise.shift(namedNoise(node), DensityNoise.Shift.XYZ);
+            default -> throw new UnsupportedOperationException("expected a stock density noise or shift");
+        };
+    }
+
+    private DirectDensitySlice.Root stockShift(String id) {
+        var kind = switch (id) {
+            case "shift_x", "minecraft:shift_x" -> DensityNoise.Shift.A;
+            case "shift_z", "minecraft:shift_z" -> DensityNoise.Shift.B;
+            default -> throw new UnsupportedOperationException("unsupported stock density shift reference");
+        };
+        return shiftAliases.computeIfAbsent(kind, shift -> {
+            var noise = noises.computeIfAbsent("minecraft:offset", key -> ClimateRouter.stockNoise(key, seed, legacy));
+            var root = DensityNoise.shift(noise, shift);
+            return cached ? DensityNoise.cachedShift(root) : root;
+        });
+    }
+
     private DirectDensitySlice.Root noise(Map<?,?> node) {
-        if (!(node.get("noise") instanceof String key))
-            throw new UnsupportedOperationException("only named stock normal noise is supported");
-        var n = noises.computeIfAbsent(key, id -> ClimateRouter.stockNoise(id, seed, legacy));
+        return normalNoise(node, 0, false);
+    }
+
+    private DirectDensitySlice.Root normalNoise(Map<?,?> node, int depth, boolean dynamic) {
+        var n = namedNoise(node);
         double xz = number(node.get("xz_scale")).doubleValue(), ys = number(node.get("y_scale")).doubleValue();
         if (!Double.isFinite(xz) || !Double.isFinite(ys))
             throw new IllegalArgumentException("non-finite density noise scale");
-        float sx = shift(node, "shift_x"), sy = shift(node, "shift_y"), sz = shift(node, "shift_z");
-        boolean shiftedY = Float.floatToRawIntBits(sy) != 0;
-        boolean shifted = shiftedY || Float.floatToRawIntBits(sx) != 0 || Float.floatToRawIntBits(sz) != 0;
-        int axes = (xz == 0 ? 0 : 5) | (ys == 0 ? 0 : 2);
-        return new DirectDensitySlice.Root(axes, n.normalParametersRange(), new DirectDensitySlice.Sampler() {
-            @Override public float sample(int x, int y, int z) {
-                if (!shifted) return n.sample(x * xz, y * ys, z * xz);
-                double baseY = y * ys;
-                double shiftedYCoord = shiftedY ? baseY + sy : (ys == 0 ? 0.0 : baseY);
-                return n.sample(x * xz + sx, shiftedYCoord, z * xz + sz);
-            }
+        return DensityNoise.normal(n, xz, ys, shift(node, "shift_x", depth, dynamic),
+                shift(node, "shift_y", depth, dynamic), shift(node, "shift_z", depth, dynamic));
+    }
 
-            @Override public float inVolume(int x, int y, int z) {
-                return shifted ? sample(x, y, z) : n.volumePoint(x, y, z, xz, ys, 1f);
-            }
-        });
+    private TerrainNoise namedNoise(Map<?,?> node) {
+        if (!(node.get("noise") instanceof String key))
+            throw new UnsupportedOperationException("only named stock normal noise is supported");
+        return noises.computeIfAbsent(key, id -> ClimateRouter.stockNoise(id, seed, legacy));
+    }
+
+    private DensityNoise.Offset shift(Map<?,?> node, String field, int depth, boolean dynamic) {
+        Object raw = node.containsKey(field) ? node.get(field) : 0L;
+        if (dynamic && raw instanceof String name)
+            return new DensityNoise.Offset(stockShift(name), false);
+        if (dynamic && raw instanceof Map<?,?> sub && !kind(sub).equals("constant"))
+            return new DensityNoise.Offset(noiseExpression(sub, depth + 1), false);
+        float value = constant(raw);
+        return new DensityNoise.Offset(literal(value), Float.floatToRawIntBits(value) == 0);
     }
 
     private static String kind(Map<?,?> node) {
@@ -167,10 +204,6 @@ final class DensitySliceReader {
 
     private static DirectDensitySlice.Root literal(float n) {
         return new DirectDensitySlice.Root(0, DensityUnary.bounds(n, n), (x, y, z) -> n);
-    }
-
-    private static float shift(Map<?,?> node, String key) {
-        return node.containsKey(key) ? constant(node.get(key)) : 0f;
     }
 
     private static float constant(Object raw) {

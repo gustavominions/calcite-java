@@ -263,3 +263,36 @@ python3 tools/parity_inventory.py --upstream "$PINNED_UPSTREAM" \
 With the verified local game bundle in the native checkout, the selected
 sweep matches 13 of 842 cases on both axes. With all six density flags,
 343 match and 499 remain unimplemented.
+
+## Named noise and shift slice
+
+`DensityNoiseSlice` evaluates stock named normal noise and the
+`shift_a`, `shift_b`, and `shift` functions. Noise offsets can use
+literals, another supported noise/shift function, or the two stock
+`minecraft:shift_x` / `minecraft:shift_z` references. Those references
+also work as roots. Their cache cells are shared within a request and
+preserve the original Y projection, packed position lookup, and latest
+volume reads. Other density references, inline noise definitions and
+general cache nodes are not enabled.
+
+The standalone test checks the 20 dedicated cases and six generated
+trees against strict-math Vanilla. The receipt-verified native adapter
+reproduces all 26.
+Four native-authored cases (1,552 samples) mix direct noise, nested
+offsets and both aliases across point and volume calls with and without
+caches, with strided volumes and signed coordinate limits.
+
+`--density-noise-slice` enables one supported noise or shift root in the
+default context. It does not enable other density root families.
+
+```sh
+python3 tools/parity_inventory.py --upstream "$PINNED_UPSTREAM" \
+  --native-adapter "$NATIVE_ADAPTER" --native-receipt "$NATIVE_RECEIPT" \
+  --density-noise-slice --probe density --gate observe --report target/density-noise.json
+```
+
+In the complete selected density sweep, this flag adds 26 exact matches
+(64,506 samples, including six generated trees) on both references.
+The previous six flags still match the same 343 IDs. With all seven,
+369 of 842 cases match and 473 remain unimplemented. Without a density
+flag the adapter does not advertise density.

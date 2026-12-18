@@ -18,9 +18,12 @@ final class DirectDensitySlice {
     @FunctionalInterface
     interface Decode { Root read(Map<?,?> function); }
     @FunctionalInterface
+    interface DecodeRoot { Root read(Object function); }
+    @FunctionalInterface
     interface Sampler {
         float sample(int x, int y, int z);
         default float inVolume(int x, int y, int z) { return sample(x, y, z); }
+        default void beginVolume(TerrainNoise.Volume volume) {}
     }
 
     private record Op(Sampler sampler, int points, TerrainNoise.Volume volume) {
@@ -28,6 +31,13 @@ final class DirectDensitySlice {
     }
 
     static Result run(Map<?,?> input, List<byte[]> blobs, String name, Decode decoder) {
+        return runRoots(input, blobs, name, value -> {
+            if (value instanceof Map<?,?> function) return decoder.read(function);
+            throw new UnsupportedOperationException("only direct " + name + " functions are supported");
+        });
+    }
+
+    static Result runRoots(Map<?,?> input, List<byte[]> blobs, String name, DecodeRoot decoder) {
         if (input.containsKey("settings")) throw new UnsupportedOperationException(name + " slice uses the default anchors");
         if (!(input.get("seed") instanceof String seed) || !(input.get("cached") instanceof Boolean)
                 || !(input.get("legacy_random") instanceof Boolean))
@@ -39,9 +49,9 @@ final class DirectDensitySlice {
         var samplers = new ArrayList<Sampler>();
         var about = new ArrayList<Map<String,Object>>();
         for (var raw : functions) {
-            if (!(raw instanceof Map<?,?> root) || root.size() != 1 || !(root.get("function") instanceof Map<?,?> function))
+            if (!(raw instanceof Map<?,?> root) || root.size() != 1 || !root.containsKey("function"))
                 throw new UnsupportedOperationException("only direct " + name + " functions are supported");
-            var decoded = decoder.read(function);
+            var decoded = decoder.read(root.get("function"));
             samplers.add(decoded.sampler());
             var range = decoded.range();
             var info = new LinkedHashMap<String, Object>();
@@ -82,6 +92,7 @@ final class DirectDensitySlice {
             if (v == null) {
                 for (int i = 0; i < op.points; i++) out.putInt(Float.floatToIntBits(op.sampler.sample(src.getInt(), src.getInt(), src.getInt())));
             } else {
+                op.sampler.beginVolume(v);
                 for (int x = 0; x < v.width(); x++) for (int z = 0; z < v.depth(); z++) for (int y = 0; y < v.height(); y++)
                     out.putInt(Float.floatToIntBits(op.sampler.inVolume(v.x() + x * v.stepX(),
                             v.y() + y * v.stepY(), v.z() + z * v.stepZ())));

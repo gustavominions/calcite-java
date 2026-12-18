@@ -176,8 +176,8 @@ public final class ClimateRouter {
             }
             case "a","b" -> {
                 var noise=noise(integer(n.get(1)));
-                yield op.equals("a") ? (c,x,y,z)->noise.sample(x*.25,0,z*.25)*4.0f
-                                     : (c,x,y,z)->noise.sample(z*.25,x*.25,0)*4.0f;
+                var shift = op.equals("a") ? DensityNoise.Shift.A : DensityNoise.Shift.B;
+                yield (c,x,y,z)->shift.point(noise,x,y,z);
             }
             case "g" -> {
                 var gradient = DensityGradient.resolved(integer(n.get(1)), integer(n.get(6)),
