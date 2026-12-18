@@ -28,6 +28,7 @@ POWER_DENSITY = "explicit_power_density_slice"
 SAVED_DATAFIX = "explicit_saved_datafix_slice"
 FLAT_WORLDGEN_DATAFIX = "explicit_flat_worldgen_datafix_slice"
 STRUCTURE_PALETTE_DATAFIX = "explicit_structure_palette_datafix_slice"
+PROGRESS_DATAFIX = "explicit_progress_datafix_slice"
 ASSETS = {"registry_snapshot", "vanilla_bundle", "surface_assets", "carver_assets", "structure_assets", "feature_facts"}
 
 
@@ -54,6 +55,7 @@ def report_profile(report, reference):
     flags[SAVED_DATAFIX] = report.get(SAVED_DATAFIX, False)
     flags[FLAT_WORLDGEN_DATAFIX] = report.get(FLAT_WORLDGEN_DATAFIX, False)
     flags[STRUCTURE_PALETTE_DATAFIX] = report.get(STRUCTURE_PALETTE_DATAFIX, False)
+    flags[PROGRESS_DATAFIX] = report.get(PROGRESS_DATAFIX, False)
     require(all(type(flag) is bool for flag in flags.values()), "invalid replay flags")
     return system, (inputs["java_tree_sha256"], assets, flags,
                     report["native_local_game_data"])

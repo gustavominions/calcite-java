@@ -101,7 +101,8 @@ public final class HistoricalBlockState {
         return new CompoundTag(fields);
     }
 
-    private static String renameBlock(String id, int version) {
+    public static String renameBlock(String id, int version) {
+        if (version < FIRST_VERSION) throw new IllegalArgumentException("legacy block name predates this slice");
         String full = namespaced(id);
         if (!full.startsWith(STOCK)) return id;
         String base = full.substring(STOCK.length());

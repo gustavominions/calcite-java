@@ -64,13 +64,7 @@ final class FlatWorldgenDataFixOracle {
 
         var changed = new LinkedHashMap<>(settings.children());
         if (changed.containsKey("biome")) {
-            String biome = id(changed.get("biome"));
-            if (from < 2838 && biome.startsWith("minecraft:")) {
-                String renamed = BIOMES_2838.get(biome.substring("minecraft:".length()));
-                if (renamed != null) biome = "minecraft:" + renamed;
-            }
-            if (from < 2843 && biome.equals("minecraft:deep_warm_ocean")) biome = "minecraft:warm_ocean";
-            changed.put("biome", new StringTag(biome));
+            changed.put("biome", new StringTag(renameBiome(id(changed.get("biome")), from)));
         }
 
         var blocks = new ArrayList<Tag>();
@@ -118,6 +112,14 @@ final class FlatWorldgenDataFixOracle {
     private static String qualified(String name) {
         int separator = name.indexOf(':');
         return separator < 0 ? "minecraft:" + name : separator == 0 ? "minecraft" + name : name;
+    }
+
+    static String renameBiome(String biome, int from) {
+        if (from < 2838 && biome.startsWith("minecraft:")) {
+            String renamed = BIOMES_2838.get(biome.substring("minecraft:".length()));
+            if (renamed != null) biome = "minecraft:" + renamed;
+        }
+        return from < 2843 && biome.equals("minecraft:deep_warm_ocean") ? "minecraft:warm_ocean" : biome;
     }
 
     private static UnsupportedOperationException outside() {

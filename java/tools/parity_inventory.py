@@ -388,6 +388,7 @@ def main():
     parser.add_argument("--datafix-saved-slice", action="store_true", help="Opt in to detached saved-data migration replay")
     parser.add_argument("--datafix-flat-worldgen-slice", action="store_true", help="Opt in to detached historical flat Overworld settings replay")
     parser.add_argument("--datafix-structure-palette-slice", action="store_true", help="Opt in to detached historical structure palette migration")
+    parser.add_argument("--datafix-progress-slice", action="store_true", help="Opt in to detached statistics and advancement migrations")
     parser.add_argument("--registry-snapshot", type=Path, help="Explicit authenticated local production 26.4.1 registry export")
     parser.add_argument("--vanilla-bundle", type=Path, help="Explicit checksum-verified 26.4.1 bundle for environment assets")
     parser.add_argument("--surface-assets", type=Path, help="Explicit checksum-verified generated 26.4.1 material export")
@@ -463,6 +464,8 @@ def main():
                 java_command.append("--datafix-flat-worldgen-slice")
             if a.datafix_structure_palette_slice:
                 java_command.append("--datafix-structure-palette-slice")
+            if a.datafix_progress_slice:
+                java_command.append("--datafix-progress-slice")
             if a.vanilla_bundle is not None:
                 java_command.extend(("--vanilla-bundle", str(a.vanilla_bundle.resolve())))
             if a.surface_assets is not None:
@@ -542,6 +545,8 @@ def main():
             result["explicit_flat_worldgen_datafix_slice"] = True
         if a.datafix_structure_palette_slice:
             result["explicit_structure_palette_datafix_slice"] = True
+        if a.datafix_progress_slice:
+            result["explicit_progress_datafix_slice"] = True
         if inputs is not None:
             result["replay_inputs"] = inputs
         a.report.write_text(json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8")

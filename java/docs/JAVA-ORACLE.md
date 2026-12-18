@@ -184,6 +184,27 @@ structure cases. Neither adapter needs a local server bundle for these
 requests. With all three datafix flags, 90 of 1,701 cases match and 1,611
 remain unimplemented on each axis.
 
+### Historical player progress slice
+
+`--datafix-progress-slice` upgrades strict JSON statistics from versions
+2700–5011 and advancements from versions 2700–4768. It applies stock ID
+renames and namespacing to typed groups and criteria, including Minecraft's
+signed 32-bit counters. Unknown groups and malformed typed members are
+left alone. Pre-2700 files, collisions that make the reference reject an
+advancement, and inputs with no actual migration remain unimplemented.
+Nothing is read from or written to a player's live save.
+
+```sh
+python3 tools/parity_inventory.py --upstream "$PINNED_UPSTREAM" \
+  --native-adapter "$NATIVE_ADAPTER" --native-receipt "$NATIVE_RECEIPT" \
+  --datafix-progress-slice --probe datafix --gate observe --report target/datafix-progress.json
+```
+
+Both references match 28 actual migrations: 20 of 40 statistics cases and
+eight of 35 advancement cases. Neither needs a local server bundle for
+this slice. All four datafix flags together match 118 of 1,701 cases and
+leave the other 1,583 unimplemented.
+
 
 The build checks the exact source revision, tracked cleanliness, and the
 compiler's version; the receipt binds the released adapter target to a
