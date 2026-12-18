@@ -1,5 +1,6 @@
 package calcite.oracle;
 
+import calcite.command.CommandParser;
 import calcite.game.DistanceOracle;
 
 import calcite.runtime.TicketsOracle;
@@ -13,6 +14,7 @@ import calcite.world.ChunkOracle;
 import calcite.world.EntityPoiOracle;
 import calcite.world.LevelDataOracle;
 import calcite.world.LevelsOracle;
+import calcite.world.ItemsStockOracle;
 import calcite.world.LightOracle;
 import calcite.world.NbtOracle;
 import calcite.world.NoiseOracle;
@@ -49,20 +51,24 @@ public final class Main {
 
     public static void main(String[] args) throws IOException {
         boolean intrinsic = false;
+        boolean stockItems = false;
+        boolean commandParse = false;
         Path registryPath = null;
         Path vanillaBundle = null;
         for (int i = 0; i < args.length; i++) {
             if (args[i].equals("--intrinsics") && !intrinsic) intrinsic = true;
+            else if (args[i].equals("--items-stock-slice") && !stockItems) stockItems = true;
+            else if (args[i].equals("--experimental-command-parse") && !commandParse) commandParse = true;
             else if (args[i].equals("--registry-snapshot") && registryPath == null && i + 1 < args.length)
                 registryPath = Path.of(args[++i]);
             else if (args[i].equals("--vanilla-bundle") && vanillaBundle == null && i + 1 < args.length)
                 vanillaBundle = Path.of(args[++i]);
-            else throw new IllegalArgumentException("usage: java calcite.oracle.Main [--intrinsics] [--registry-snapshot PATH] [--vanilla-bundle PATH]");
+            else throw new IllegalArgumentException("usage: java calcite.oracle.Main [--intrinsics] [--items-stock-slice] [--registry-snapshot PATH] [--vanilla-bundle PATH] [--experimental-command-parse]");
         }
         RegistrySnapshotOracle registry = registryPath == null ? null : RegistrySnapshotOracle.open(registryPath);
         EnvironmentOracle environment = vanillaBundle == null ? null : EnvironmentOracle.open(vanillaBundle);
         run(new DataInputStream(new BufferedInputStream(System.in)),
-                new DataOutputStream(new BufferedOutputStream(System.out)), intrinsic, registry, environment);
+                new DataOutputStream(new BufferedOutputStream(System.out)), intrinsic, registry, environment, stockItems, commandParse);
     }
 
     static void run(DataInputStream in, DataOutputStream out, boolean intrinsic) throws IOException {
@@ -70,7 +76,14 @@ public final class Main {
     }
 
     static void run(DataInputStream in, DataOutputStream out, boolean intrinsic, RegistrySnapshotOracle registry, EnvironmentOracle environment) throws IOException {
+        run(in, out, intrinsic, registry, environment, false, false);
+    }
+
+    private static void run(DataInputStream in, DataOutputStream out, boolean intrinsic, RegistrySnapshotOracle registry,
+                            EnvironmentOracle environment, boolean stockItems, boolean commandParse) throws IOException {
         var configured = new LinkedHashMap<>(PROBES);
+        if (stockItems) configured.put("items", 1);
+        if (commandParse) configured.put("command_parse", 1);
         if (registry != null) configured.put("registries",2);
         if (environment != null) configured.put("environment",1);
         boolean introduced = false;
@@ -90,7 +103,7 @@ public final class Main {
                 }
                 case "run" -> {
                     if (!introduced) throw new IOException("hello must precede run");
-                    var result = handle(f, intrinsic, registry, environment);
+                    var result = handle(f, intrinsic, registry, environment, stockItems, commandParse);
                     emit(out, result.header, result.blobs);
                 }
                 case "bye" -> {
@@ -103,7 +116,7 @@ public final class Main {
         }
     }
 
-    private static Frame handle(Frame f, boolean intrinsic, RegistrySnapshotOracle registry, EnvironmentOracle environment) throws IOException {
+    private static Frame handle(Frame f, boolean intrinsic, RegistrySnapshotOracle registry, EnvironmentOracle environment, boolean stockItems, boolean commandParse) throws IOException {
         var h = new LinkedHashMap<String,Object>();
         h.put("type", "result");
         h.put("id", f.header.get("id"));
@@ -112,6 +125,25 @@ public final class Main {
             var input = Json.object(f.header.get("input"));
             String probe = string(f.header.get("probe"));
             return switch (probe) {
+                case "command_parse" -> {
+                    if (!commandParse) {
+                        h.put("status", "unimplemented");
+                        h.put("message", "command_parse is parser-only and not fully ported");
+                        yield new Frame(h,List.of());
+                    }
+                    if (!f.blobs.isEmpty()) throw new IllegalArgumentException("command_parse takes no blobs");
+                    if (!(input.get("input") instanceof String text) || !(input.get("level") instanceof Long level)
+                            || level<0 || level>4) throw new IllegalArgumentException("expected text and level 0 through 4");
+                    try {
+                        var parsed=CommandParser.parse(text,level.intValue());
+                        h.put("output",parsed.output());
+                        yield new Frame(h,parsed.blobs());
+                    } catch (CommandParser.UnsupportedArgument unsupported) {
+                        h.put("status","unimplemented");
+                        h.put("message",unsupported.getMessage());
+                        yield new Frame(h,List.of());
+                    }
+                }
                 case "ping" -> {
                     var echo = new LinkedHashMap<String,Object>();
                     echo.put("echo", input.get("echo"));
@@ -217,6 +249,21 @@ public final class Main {
                     if (!f.blobs.isEmpty()) throw new IllegalArgumentException("level_data takes no blobs");
                     h.put("output", Map.of());
                     yield new Frame(h, List.of(LevelDataOracle.run(input)));
+                }
+                case "items" -> {
+                    if (!stockItems) {
+                        h.put("status", "unimplemented");
+                        h.put("message", "items has no complete adapter; stock scalar slice is opt-in");
+                        yield new Frame(h, List.of());
+                    }
+                    var result = ItemsStockOracle.run(input, f.blobs);
+                    if (result.unsupported() != null) {
+                        h.put("status", "unimplemented");
+                        h.put("message", result.unsupported());
+                        yield new Frame(h, List.of());
+                    }
+                    h.put("output", result.output());
+                    yield new Frame(h, result.data());
                 }
                 case "entities_poi" -> {
                     if (!f.blobs.isEmpty()) throw new IllegalArgumentException("`entities_poi` takes no blobs");

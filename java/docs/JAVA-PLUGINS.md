@@ -184,6 +184,14 @@ Use a separate process or a metered runtime before accepting untrusted plugins.
   discard changes on a negative return. They do not simulate use, modify
   a held item, or replace the game's final held-stack check. See
   [original HostBox fixture](../optional/chicory/fixtures/reference/ITEM-USE.md).
+- Detached `player_teleport` rehearsal lets a committed owner-bound call
+  stage `to` and `to_world` using the original typed unnamed-NBT envelope.
+  The ABI accepts wire-sized, correctly typed values even when they
+  point outside the world or to a stale handle. A separate source-derived
+  decision uses trusted player-liveness and active-world snapshots, checks
+  coordinate bounds, and honors cancellation and failed-return rollback.
+  Neither stage moves a player or sends a packet. See
+  [original HostBox fixture](../optional/chicory/fixtures/reference/TELEPORT-EVENT.md).
 - `calcite.plugin.PluginHostTest` builds and loads real fixture JARs with a full
   JDK. `LegacyBundleTest` exercises metadata validation and path rejection
   without extraction. `CalciteV1CoreTest` checks wire golden vectors and

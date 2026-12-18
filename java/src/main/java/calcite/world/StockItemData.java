@@ -1,0 +1,286 @@
+package calcite.world;
+
+import calcite.data.JsonReader.NumberToken;
+import calcite.wire.NbtCodec.*;
+import calcite.wire.PacketReader;
+import calcite.wire.PacketWriter;
+import calcite.wire.PlayContainerPackets.HashedStack;
+import calcite.wire.ProtocolException;
+import calcite.wire.ScalarItemStacks;
+import calcite.wire.ScalarItemStacks.*;
+import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.EnumSet;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.zip.CRC32C;
+
+/** Stock scalar item conversion and client-visible hashes. Never use a client hash as item authority. */
+public final class StockItemData {
+    private static final ScalarItemStacks REGISTRY = ScalarItemStacks.builtin();
+    private static final Map<String, Integer> ITEMS = items();
+    private static final Map<String, Component> COMPONENTS = components();
+
+    private StockItemData() {}
+
+    public record Read(DecodedStatus status, Stack stack, String diagnostic, boolean partial) {
+        public enum DecodedStatus { OK, INVALID, UNSUPPORTED }
+        public static Read ok(Stack stack) { return new Read(DecodedStatus.OK, stack, null, false); }
+        public static Read invalid(String why, boolean partial) { return new Read(DecodedStatus.INVALID, null, why, partial); }
+        public static Read unsupported(String why) { return new Read(DecodedStatus.UNSUPPORTED, null, why, false); }
+    }
+
+    public static Read fromSaved(CompoundTag input) {
+        var root = new LinkedHashMap<String, Object>();
+        root.putAll(input.children());
+        return fromFields(root, true);
+    }
+
+    // Detached data pack format: original JsonOps reads only present, typed component entries.
+    static Read fromDataPack(Map<?, ?> input) { return fromFields(input, false); }
+
+    private static Read fromFields(Map<?, ?> root, boolean nbt) {
+        Object rawId = root.get("id");
+        if (rawId == null) return Read.invalid("No key id in MapLike[" + displayMap(root, nbt) + "]", false);
+        String entry = rawId instanceof StringTag s ? s.value() : rawId instanceof String s ? s : null;
+        if (entry == null) return Read.invalid(nbt ? "Not a string" : "Not a string: " + display(rawId, false), false);
+        String itemName = whole(entry);
+        if (!itemName.matches("[a-z0-9_.-]+:[a-z0-9_./-]+")) return Read.unsupported("item identifier grammar outside stock subset");
+        Integer item = ITEMS.get(itemName);
+        if (item == null) return Read.invalid("Unknown registry key in ResourceKey[minecraft:root / minecraft:item]: " + itemName, false);
+        if (item == 0) return Read.invalid("Item must not be minecraft:air", false);
+        Object rawCount = root.get("count");
+        if (rawCount == null && root.containsKey("count")) return Read.unsupported("explicit null stock count");
+        int count = 1;
+        if (rawCount != null) {
+            var value = intValue(rawCount, nbt);
+            if (value == null) return Read.invalid(nbt ? "Not a number"
+                    : "Not a number: " + display(rawCount, false), true);
+            count = value;
+        }
+        if (count < 1 || count > 99) return Read.invalid("Value must be within range [1;99]: " + count, true);
+        Object rawPatch = root.get("components");
+        if (rawPatch == null) {
+            return root.containsKey("components") ? Read.unsupported("explicit null stock component patch")
+                    : Read.ok(new Stack(item, count, List.of()));
+        }
+        Map<?, ?> patch = rawPatch instanceof CompoundTag tag ? tag.children() : rawPatch instanceof Map<?, ?> m ? m : null;
+        if (patch == null) return Read.unsupported("component patch is not a supported map");
+        if (patch.size() > 16) return Read.unsupported("stock component patch exceeds implementation bound");
+        var changes = new ArrayList<Change>();
+        var seen = EnumSet.noneOf(Component.class);
+        String diagnostic = null;
+        for (var e : patch.entrySet()) {
+            if (!(e.getKey() instanceof String key)) return Read.unsupported("component map key");
+            boolean remove = key.startsWith("!");
+            Component type = COMPONENTS.get(whole(remove ? key.substring(1) : key));
+            if (type == null) return Read.unsupported("stock item component is outside the scalar subset");
+            if (!seen.add(type)) return Read.unsupported("ambiguous duplicate stock component");
+            Object value = e.getValue();
+            Value typed = null;
+            String why = null;
+            if (remove || type == Component.UNBREAKABLE || type == Component.WAXED) {
+                if (value instanceof CompoundTag || value instanceof Map<?, ?>) {
+                    if (!remove) typed = UnitValue.INSTANCE;
+                } else why = (nbt ? "Not a map: " : "Not a JSON object: ") + display(value, nbt);
+            } else if (type == Component.GLINT_OVERRIDE) {
+                Double number = nbtNumber(value);
+                if (nbt && number != null) typed = new FlagValue(number != 0);
+                else if (!nbt && value instanceof Boolean b) typed = new FlagValue(b);
+                else return Read.unsupported("stock boolean must have native source type");
+            } else {
+                Integer number = intValue(value, nbt);
+                if (number == null) return Read.unsupported("stock number must have native source type");
+                why = switch (type) {
+                    case MAX_STACK_SIZE -> number < 1 || number > 99 ? "Value must be within range [1;99]: " + number : null;
+                    case MAX_DAMAGE -> number < 1 ? "Value must be positive: " + number : null;
+                    case DAMAGE, REPAIR_COST -> number < 0 ? "Value must be non-negative: " + number : null;
+                    default -> throw new IllegalStateException("unclassified scalar component");
+                };
+                typed = new NumberValue(number);
+            }
+            if (why != null) {
+                if (diagnostic != null) return Read.unsupported("multiple invalid scalar component fields");
+                diagnostic = why + " missed input: " + displayMap(Collections.singletonMap(key, value), nbt);
+            } else changes.add(new Change(type, typed));
+        }
+        return diagnostic != null ? Read.invalid(diagnostic, true) : Read.ok(new Stack(item, count, changes));
+    }
+
+    /** Unnamed root as used by ItemStack.CODEC; this is not validateStrict or a creative grant. */
+    public static CompoundTag toSaved(Stack raw) throws ProtocolException {
+        Stack stack = normalize(raw);
+        if (stack == null) return null;
+        var all = new HashMap<String, Tag>();
+        all.put("count", new IntTag(stack.count()));
+        all.put("id", new StringTag(REGISTRY.item(stack.item()).key()));
+        if (!stack.patch().isEmpty()) {
+            var patch = new HashMap<String, Tag>();
+            for (Change c : stack.patch()) {
+                if (c.value() == null) patch.put("!" + c.component().key(), emptyCompound());
+                else patch.put(c.component().key(), switch (c.value()) {
+                    case NumberValue n -> new IntTag(n.value());
+                    case FlagValue b -> new ByteTag((byte) (b.value() ? 1 : 0));
+                    case UnitValue ignored -> emptyCompound();
+                });
+            }
+            all.put("components", new CompoundTag(patch));
+        }
+        return new CompoundTag(all);
+    }
+
+    /** HashOps.CRC32C variants for the seven scalar types only. */
+    public static HashedStack hashVisible(Stack raw) throws ProtocolException {
+        Stack stack = normalize(raw);
+        if (stack == null) return HashedStack.EMPTY;
+        var added = new LinkedHashMap<Integer, Integer>();
+        var removed = new LinkedHashSet<Integer>();
+        for (Change change : stack.patch()) {
+            int id = REGISTRY.componentId(change.component());
+            if (change.value() == null) removed.add(id);
+            else added.put(id, hash(change.value()));
+        }
+        return new HashedStack(stack.item(), stack.count(), added, removed);
+    }
+
+    public static int id(String item) {
+        Integer id = ITEMS.get(item);
+        if (id == null) throw new IllegalArgumentException("Not a stock item");
+        return id;
+    }
+
+    public static String name(int id) { return REGISTRY.item(id).key(); }
+
+    public static byte[] toClientboundStack(Stack stack) throws ProtocolException {
+        var w = new PacketWriter();
+        REGISTRY.extendedClientboundCodec().write(w, stack);
+        return w.toByteArray();
+    }
+
+    public static Stack fromClientboundStack(PacketReader r) throws ProtocolException {
+        return REGISTRY.extendedClientboundCodec().read(r);
+    }
+
+    private static Stack normalize(Stack raw) throws ProtocolException {
+        if (raw == null) return null;
+        // Use the identical default/elision/order policy as the outgoing slot/cursor implementation.
+        var bytes = toClientboundStack(raw);
+        var r = new PacketReader(bytes);
+        var canonical = fromClientboundStack(r);
+        r.finish();
+        return canonical;
+    }
+
+    private static int hash(Value value) {
+        var h = new CRC32C();
+        switch (value) {
+            case NumberValue n -> {
+                h.update(8);
+                int bits = n.value();
+                for (int i = 0; i < 4; i++) h.update((bits >>> (i * 8)) & 0xff);
+            }
+            case FlagValue flag -> {
+                h.update(13);
+                h.update(flag.value() ? 1 : 0);
+            }
+            case UnitValue ignored -> {
+                h.update(2); // empty record is the empty map (start and end), not a missing value
+                h.update(3);
+            }
+        }
+        return (int) h.getValue();
+    }
+
+    private static CompoundTag emptyCompound() { return new CompoundTag(Map.of()); }
+
+    private static Integer intValue(Object v, boolean nbt) {
+        if (!nbt) {
+            if (!(v instanceof NumberToken token)) return null;
+            return new BigDecimal(token.text()).intValue();
+        }
+        return switch (v) {
+            case ByteTag number -> (int) number.value();
+            case ShortTag number -> (int) number.value();
+            case IntTag number -> number.value();
+            case LongTag number -> (int) number.value();
+            case FloatTag number -> (int) number.value();
+            case DoubleTag number -> (int) number.value();
+            default -> null;
+        };
+    }
+
+    private static Double nbtNumber(Object value) {
+        return switch (value) {
+            case ByteTag n -> (double) n.value();
+            case ShortTag n -> (double) n.value();
+            case IntTag n -> (double) n.value();
+            case LongTag n -> (double) n.value();
+            case FloatTag n -> (double) n.value();
+            case DoubleTag n -> n.value();
+            default -> null;
+        };
+    }
+
+    private static String whole(String id) { return id.indexOf(':') < 0 ? "minecraft:" + id : id; }
+
+    private static Map<String, Integer> items() {
+        var map = new HashMap<String, Integer>();
+        for (int i = 0; i < REGISTRY.itemCount(); i++) map.put(REGISTRY.item(i).key(), i);
+        if (map.size() != REGISTRY.itemCount()) throw new IllegalStateException("duplicate stock item name");
+        return Map.copyOf(map);
+    }
+
+    private static Map<String, Component> components() {
+        var map = new HashMap<String, Component>();
+        for (Component c : Component.values()) map.put(c.key(), c);
+        return Map.copyOf(map);
+    }
+
+    static String display(Object o, boolean nbt) {
+        if (nbt && o instanceof Tag t) return NbtInspection.print(t);
+        if (o instanceof String s) return quote(s);
+        if (o instanceof NumberToken n) return n.text();
+        if (o instanceof Map<?, ?> m) return displayMap(m, nbt);
+        if (o instanceof List<?> parts) {
+            var values = new ArrayList<String>();
+            for (Object part : parts) values.add(display(part, nbt));
+            return "[" + String.join(",", values) + "]";
+        }
+        return Objects.toString(o, "null");
+    }
+
+    private static String displayMap(Map<?, ?> input, boolean nbt) {
+        if (nbt) {
+            var tags = new LinkedHashMap<String, Tag>();
+            for (var e : input.entrySet()) tags.put((String) e.getKey(), (Tag) e.getValue());
+            return NbtInspection.print(new CompoundTag(tags));
+        }
+        var parts = new ArrayList<String>();
+        for (var e : input.entrySet()) parts.add(quote((String) e.getKey()) + ":" + display(e.getValue(), false));
+        return "{" + String.join(",", parts) + "}";
+    }
+
+    private static String quote(String input) {
+        var s = new StringBuilder().append('"');
+        for (int i = 0; i < input.length(); i++) switch (input.charAt(i)) {
+            case '"' -> s.append("\\\"");
+            case '\\' -> s.append("\\\\");
+            case '\n' -> s.append("\\n");
+            case '\r' -> s.append("\\r");
+            case '\t' -> s.append("\\t");
+            case '\b' -> s.append("\\b");
+            case '\f' -> s.append("\\f");
+            default -> {
+                char c = input.charAt(i);
+                if (c < 0x20) s.append(String.format("\\u%04x", (int) c));
+                else s.append(c);
+            }
+        }
+        return s.append('"').toString();
+    }
+}

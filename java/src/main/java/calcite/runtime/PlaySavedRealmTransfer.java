@@ -11,22 +11,38 @@ import java.util.Objects;
 /** Explicit owner authorization for one clean transfer to a prevalidated saved destination. */
 public record PlaySavedRealmTransfer(PinnedVanillaRegistrySnapshot registry, SavedWorldStart.Landing landing,
                                      PlayDimensionTransition.Player actor, PlayDimensionTransition.View level,
-                                     Angles facing,int viewRadius) {
-    public record Anchor(String dimension,int entity) {
-        public Anchor {
-            dimension=SavedPlayerPosition.dimensionId(dimension);
-            if(entity<0)throw new IllegalArgumentException("invalid realm entity ID");
+                                     Angles facing,int viewRadius,Anchor source) {
+    /** Owner credential for one admitted player and their current realm under one world lock. */
+    public static final class Anchor {
+        private final SavedWorldStart world;
+        private final String dimension;
+        private final int entity;
+        private final Object admission;
+
+        public Anchor(SavedWorldStart world,String dimension,int entity) {
+            this(world,dimension,entity,new Object());
         }
+        private Anchor(SavedWorldStart world,String dimension,int entity,Object admission) {
+            this.world=Objects.requireNonNull(world);
+            this.dimension=SavedPlayerPosition.dimensionId(dimension);
+            if(entity<0)throw new IllegalArgumentException("invalid realm entity ID");
+            this.entity=entity;this.admission=admission;
+        }
+        public String dimension(){return dimension;}
+        public int entity(){return entity;}
+        public boolean sameAdmission(Anchor other){return other!=null&&admission==other.admission;}
+        Anchor arrive(String target){return new Anchor(world,target,entity,admission);}
     }
     public PlaySavedRealmTransfer {
         Objects.requireNonNull(registry);Objects.requireNonNull(landing);Objects.requireNonNull(actor);
-        Objects.requireNonNull(level);Objects.requireNonNull(facing);
+        Objects.requireNonNull(level);Objects.requireNonNull(facing);Objects.requireNonNull(source);
         if(viewRadius<1||viewRadius>PlayerChunkView.VANILLA_MAX_VIEW||!level.oldTracked().isEmpty())
             throw new IllegalArgumentException("invalid clean saved realm view");
     }
-    PlayDimensionTransition.Plan plan(Result authenticated,Anchor source,int teleportId)throws IOException {
-        if(!landing.matches(authenticated)||source.entity()!=actor.entity())
-            throw new ProtocolException("dimension target does not match the active player");
+    PlayDimensionTransition.Plan plan(Result authenticated,Anchor current,int teleportId)throws IOException {
+        if(source!=current)throw new ProtocolException("dimension transfer source lease is stale");
+        if(!landing.matches(authenticated,current.world)||current.entity()!=actor.entity())
+            throw new ProtocolException("dimension target does not match the active player and saved world");
         var p=landing.position();
         return PlayDimensionTransition.pinned(registry,landing.catalogue(),source.dimension(),landing.dimension(),landing.difficultyLocked(),
                 actor,new PlayDimensionTransition.Teleport(teleportId,p.x(),p.y(),p.z(),facing.yaw(),facing.pitch()),level);

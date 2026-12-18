@@ -111,6 +111,7 @@ public final class PlayerPlacement {
     private Walk walk;
     private Candidate candidate;
     private boolean spawnRequested;
+    private Join committed;
 
     /** Start after configuration's registry tasks. Read errors must disconnect configuration. */
     public static PlayerPlacement begin(UUID authenticatedPlayer, Settings settings, LevelAccess level,
@@ -227,9 +228,12 @@ public final class PlayerPlacement {
         Number flying = number(abilities.get("flying")), flySpeed = number(abilities.get("flySpeed")), walkSpeed = number(abilities.get("walkSpeed"));
         var sent = new PlayJoinPackets.Abilities(creative || spectator, spectator || creative && flying != null && flying.doubleValue() != 0,
                 creative || spectator, creative, flySpeed == null ? .05f : flySpeed.floatValue(), walkSpeed == null ? .1f : walkSpeed.floatValue());
-        return new Join(player, entityId, dimension, position, rotation.snapped(), mode, prior, slot >= 0 && slot < 9 ? slot : 0,
+        return committed=new Join(player, entityId, dimension, position, rotation.snapped(), mode, prior, slot >= 0 && slot < 9 ? slot : 0,
                 sent, !spectator && mode != GameMode.ADVENTURE, data);
     }
+    /** The saved-world owner can bind a realm ticket only to this placement's actual ACK commit. */
+    public boolean committed(Join joined){owner();return committed!=null&&committed==joined;}
+
     private static Optional<GameMode> mode(Number id) {
         if (id == null) return Optional.empty();
         return Optional.of(switch(id.intValue()) {

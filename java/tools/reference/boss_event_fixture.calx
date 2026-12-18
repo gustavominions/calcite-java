@@ -1,0 +1,52 @@
+/// One native boss-bar viewer, exercising real BossBar broadcast rules and all wire variants.
+module boss_event_fixture
+
+import auth.profile.{GameProfile}
+import chat.component.{Component,Style,TextColor}
+import java.uuid.{Uuid}
+import protocol.play.{ClientboundBossEvent}
+import protocol.state.{State}
+import protocol.wire.{Writer,write_packet}
+import resources.identifier.{Identifier}
+import world.boss_bars.{BossBar,BossSent,Viewer}
+
+fn emit(sent:List<BossSent>) {
+    let digits:[rune;16]=['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f']
+    for event in sent {
+        if event.to!=217 { panic("unexpected foreign viewer") }
+        var w=Writer.new()
+        write_packet(ClientboundBossEvent {bar:event.id,operation:event.operation.copy()},State.Play,mut w)
+        if let problem=w.problem(){panic(problem)}
+        var line=String()
+        for b in w.into_bytes(){line.push(digits[usize(b/16)]);line.push(digits[usize(b&15)])}
+        println(line)
+    }
+}
+
+pub fn main() {
+    let viewer=Viewer {entity:217,serial:1,profile:GameProfile {id:Uuid.new(4,7),name:"Viewer",properties:[]}}
+    var bar=BossBar {id:Identifier.parse("fixture:trial")!,
+        uuid:Uuid.new(0x0123456789abcdef,i64.wrap(0xfedcba9876543210u64)),
+        name:Component.literal("Portal trial")}
+    var sent=List<BossSent>()
+    _=bar.show_to(viewer.copy(),mut sent)
+    _=bar.show_to(viewer.copy(),mut sent) // unchanged membership emits nothing
+    bar.set_value(35,mut sent)
+    bar.set_value(35,mut sent)
+    bar.set_color(5,mut sent)
+    bar.set_overlay(2,mut sent)
+    bar.set_flags(true,true,true,mut sent) // each changed flag is sent separately
+    let styled=Component.literal("Last gate").styled(Style {color:TextColor.named("yellow"),bold:some(true)})
+    bar.set_name(styled.copy(),mut sent)
+    bar.set_name(styled,mut sent)
+    bar.set_visible(false,mut sent)
+    bar.set_value(60,mut sent) // hidden: update the owner state without an outbound packet
+    bar.set_visible(true,mut sent) // full current snapshot with 60%
+    bar.set_value(0,mut sent)
+    let nan=f32.from_bits(0x7fc12345u32)
+    bar.set_progress(nan,mut sent)
+    bar.set_progress(nan,mut sent) // original treats NaNs as changed each time
+    _=bar.stop_showing(viewer,mut sent)
+    if sent.len()!=14 { panic("incorrect boss event fixture count: {sent.len()}") }
+    emit(sent)
+}

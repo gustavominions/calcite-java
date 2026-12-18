@@ -1,0 +1,141 @@
+// Original HostBox player_teleport contract, not game movement or an actual plugin.
+module teleport_event_reference
+import nbt.tag.{Tag}
+import plugin.abi_v1.{CtxToken, HostV1, Memory, SCOPE_REGION, dispatch}
+import plugin.host.{Bindings, EventCall, HostBox, collect_effects, frame_event}
+import std.bytes.{hex}
+
+const PLAYER: u64 = 0x0100000300000008
+const INITIAL: u64 = 0x0300000100000002
+const PROPOSED: u64 = 0x0300000200000009
+
+struct Buffer { bytes: List<u8> }
+impl Memory for Buffer {
+    fn fits(self, ptr: u64, len: u64) -> bool {
+        let size = u64(self.bytes.len())
+        return len == 0 or (ptr <= size and len <= size - ptr)
+    }
+    fn read(self, ptr: u64, len: u64) -> List<u8>? {
+        if len == 0 { return some([]) }
+        if not self.fits(ptr, len) { return none }
+        return some(self.bytes[usize.wrap(ptr)..usize.wrap(ptr + len)])
+    }
+    fn write(mut self, ptr: u64, data: List<u8>) -> bool {
+        if not self.fits(ptr, u64(data.len())) { return false }
+        for i in 0..data.len() { self.bytes[usize.wrap(ptr) + i] = data[i] }
+        return true
+    }
+}
+
+fn same(actual: i32, expected: i32) {
+    if actual != expected { panic("expected {expected}, got {actual}") }
+}
+
+fn vec(x: f64, y: f64, z: f64) -> Tag {
+    return Tag.List([Tag.Double(x),Tag.Double(y),Tag.Double(z)])
+}
+
+fn frame(world: u64, x: f64, y: f64, z: f64) -> List<u8> {
+    var fields = JavaHashMap<String, Tag>()
+    fields.insert(String("player"), Tag.Long(i64.wrap(PLAYER)))
+    fields.insert(String("from"), vec(-0.25, 64.0, 2.75))
+    fields.insert(String("to"), vec(x,y,z))
+    fields.insert(String("to_world"), Tag.Long(i64.wrap(world)))
+    fields.insert(String("cause"), Tag.Int(2))
+    return frame_event(fields)!
+}
+
+fn bytes(tag: Tag) -> List<u8> {
+    var result = List<u8>()
+    tag.write_any(mut result)!
+    return result
+}
+
+fn set(h: mut dyn HostV1, mem: mut dyn Memory, ctx: CtxToken, key: String, value: List<u8>) -> i32 {
+    if not mem.write(256,key.to_bytes()) or not mem.write(300,value) { panic("fixture field") }
+    return dispatch(mut h, mut mem, 77, ctx, [256,u64(key.len()),300,u64(value.len())])
+}
+
+fn read(h: mut dyn HostV1, mem: mut dyn Memory, ctx: CtxToken, expected: List<u8>) {
+    same(dispatch(mut h, mut mem, 6, ctx, [0,256]), i32.wrap(u64(expected.len())))
+    if mem.read(0,u64(expected.len()))! != expected { panic("teleport bytes") }
+}
+
+fn check(keep: bool, observe: bool, initial_cancel: bool) {
+    let start = frame(INITIAL,2.25,70.0,3.5)
+    var host = HostBox.new(String("teleport-fixture"), 1, 1)
+    let ctx = host.begin(SCOPE_REGION, false, start)
+    var b = Bindings.empty(none)
+    b.event = some(EventCall { event: 7, cancelled: initial_cancel, writable: not observe, mutable: not observe })
+    _ = host.attach(b)
+    var h = host.wasm_host()
+    var mem: dyn Memory = Buffer { bytes: [0u8; 512] }
+    read(mut h, mut mem, ctx, start)
+    same(dispatch(mut h, mut mem, 76, ctx, []), if initial_cancel { 1 } else { 0 })
+    same(set(mut h, mut mem, ctx, String("player"), []), -10)
+    same(set(mut h, mut mem, ctx, String("from"), []), -10)
+    same(set(mut h, mut mem, ctx, String("cause"), []), -10)
+    same(set(mut h, mut mem, ctx, String("world"), []), -9)
+    same(set(mut h, mut mem, ctx, String("to"), []), if observe { -10 } else { -1 })
+    same(set(mut h, mut mem, ctx, String("to"), [9u8,6u8,0u8]), if observe { -10 } else { -14 })
+    same(set(mut h, mut mem, ctx, String("to"), bytes(Tag.List([Tag.Double(1.0),Tag.Double(2.0)]))), if observe { -10 } else { -1 })
+    same(set(mut h, mut mem, ctx, String("to"), bytes(Tag.IntArray([1,2,3]))), if observe { -10 } else { -1 })
+    same(set(mut h, mut mem, ctx, String("to_world"), bytes(Tag.Int(5))), if observe { -10 } else { -1 })
+    same(set(mut h, mut mem, ctx, String("to_world"), [4u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,1u8,0u8]), if observe { -10 } else { -14 })
+    read(mut h, mut mem, ctx, start)
+
+    let applied: i32 = if observe { -10 } else { 0 }
+    same(set(mut h, mut mem, ctx, String("to"), bytes(vec(4.75,70.0,-2.5))), applied)
+    read(mut h, mut mem, ctx, if observe { start.copy() } else { frame(INITIAL,4.75,70.0,-2.5) })
+    // ABI accepts any TAG_Long shape, even a non-world token, and any three doubles.
+    // The live server subsequently checks the edited candidate; no game is run here.
+    same(set(mut h, mut mem, ctx, String("to_world"), bytes(Tag.Long(i64.wrap(PLAYER)))), applied)
+    same(set(mut h, mut mem, ctx, String("to"), bytes(vec(30000000.0,-20.0,1.0))), applied)
+    read(mut h, mut mem, ctx, if observe { start.copy() } else { frame(PLAYER,30000000.0,-20.0,1.0) })
+    same(set(mut h, mut mem, ctx, String("to_world"), bytes(Tag.Long(i64.wrap(PROPOSED)))), applied)
+    same(set(mut h, mut mem, ctx, String("to"), bytes(vec(4.75,70.0,-2.5))), applied)
+    let final_frame = if observe { start.copy() } else { frame(PROPOSED,4.75,70.0,-2.5) }
+    read(mut h, mut mem, ctx, final_frame)
+    same(dispatch(mut h, mut mem, 75, ctx, [2]), -1)
+    same(dispatch(mut h, mut mem, 75, ctx, [if initial_cancel { 0u64 } else { 1u64 }]), applied)
+    let staged = if observe { initial_cancel } else { not initial_cancel }
+    same(dispatch(mut h, mut mem, 76, ctx, []), if staged { 1 } else { 0 })
+
+    let outcome = collect_effects(host.state_addr(), keep)
+    if keep and not observe {
+        if outcome.event_input != final_frame or outcome.touched.len() != 2 or outcome.touched[0] != "to" or outcome.touched[1] != "to_world" or
+            outcome.cancelled != some(staged) { panic("teleport committed effects") }
+    } else if not outcome.event_input.is_empty() or not outcome.touched.is_empty() or outcome.cancelled != none {
+        panic("teleport effects escaped failure or observer")
+    }
+    host.end()
+}
+
+fn subscriptions() {
+    var host = HostBox.new(String("teleport-fixture"), 1, 1)
+    let ctx = host.begin_load()
+    _ = host.attach(Bindings.empty(none))
+    var h = host.wasm_host()
+    var mem: dyn Memory = Buffer { bytes: [0u8; 8] }
+    same(dispatch(mut h, mut mem, 74, ctx, [7,1,0]), 0)
+    same(dispatch(mut h, mut mem, 74, ctx, [7,3,0]), 0)
+    let got = collect_effects(host.state_addr(), true)
+    let reg = got.load!
+    if reg.events.get(7)! != 10 { panic("teleport mask") }
+    host.end()
+}
+
+pub fn main() {
+    subscriptions()
+    check(true,false,false)
+    check(false,false,false)
+    check(true,false,true)
+    check(true,true,false)
+    let start = hex(frame(INITIAL,2.25,70.0,3.5))
+    let redirected = hex(frame(PROPOSED,4.75,70.0,-2.5))
+    let rejected_shape_ok = hex(frame(PLAYER,30000000.0,-20.0,1.0))
+    println("initial {start}")
+    println("redirect {redirected}")
+    println("type-only {rejected_shape_ok}")
+    println("original teleport: exact frames and typed staging, ABI not world validation, observer and rollback")
+}

@@ -1,9 +1,11 @@
 package calcite.world;
 
 import calcite.game.*;
+import calcite.runtime.BoundedPlayTranscript;
 import calcite.runtime.JoinWirePrefix;
 import calcite.runtime.PinnedJoinWire;
 import calcite.runtime.PlayerPlacement;
+import calcite.runtime.PlaySavedRealmTransfer;
 import calcite.runtime.PlayerChunkView;
 import calcite.runtime.PlayRegistryResume;
 import calcite.runtime.PlayerSaveFiles;
@@ -18,6 +20,7 @@ import java.nio.channels.FileLock;
 import java.nio.channels.OverlappingFileLockException;
 import java.nio.file.*;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.time.Clock;
 import java.util.*;
 import java.util.function.LongSupplier;
 import java.util.concurrent.atomic.AtomicReference;
@@ -27,7 +30,7 @@ import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
 /**
  * Bounded startup of an existing, current-version vanilla saved world. Call open/prepare on a
  * storage lane, then use the detached player's placement and metadata on the world coordinator.
- * Does not generate chunks, instantiate entities, write saves or start a listener.
+ * Does not generate chunks, instantiate entities, start a listener or implicitly write saves.
  */
 public final class SavedWorldStart implements AutoCloseable {
     private static final String OVERWORLD="minecraft:overworld", NETHER="minecraft:the_nether", END="minecraft:the_end";
@@ -111,7 +114,8 @@ public final class SavedWorldStart implements AutoCloseable {
     public synchronized Prepared prepare(Result verified)throws IOException {
         active();
         var profile=Objects.requireNonNull(verified).profile();
-        var data=players.load(profile.id()).map(PlayerSaveFiles.Loaded::data).orElse(null);
+        var original=players.load(profile.id());
+        var data=original.map(PlayerSaveFiles.Loaded::data).orElse(null);
         var saved=SavedPlayerPosition.read(data);
         var spawn=level.spawn();
         var realm=saved.dimension().flatMap(this::realm).orElseGet(()->realm(spawn.dimension()).orElseThrow());
@@ -131,7 +135,7 @@ public final class SavedWorldStart implements AutoCloseable {
             radius=PlayerPlacement.searchRadius(searchRadius,distanceToBorder(x,z));
             if(radius>MAX_SEARCH_RADIUS)throw new IOException("saved spawn search exceeds bounded preload");
         }
-        return new Prepared(profile,realm,Objects.requireNonNullElseGet(data,()->new CompoundTag(Map.of())),load(realm,x,z,radius));
+        return new Prepared(profile,realm,original,load(realm,x,z,radius));
     }
 
     /** Explicit saved-realm target. This only reads and validates terrain, never signs in or moves a player. */
@@ -159,7 +163,9 @@ public final class SavedWorldStart implements AutoCloseable {
         private Landing(LoginPackets.Profile profile,Realm realm,BlockPos feet,Map<ChunkPos,Column> columns)throws IOException {
             this.profile=profile;this.realm=realm;this.feet=feet;this.columns=columns;shapes=MovementShapeCatalog.builtin();
         }
-        public boolean matches(Result verified){active();return profile.equals(verified.profile());}
+        public boolean matches(Result verified,SavedWorldStart source){
+            return SavedWorldStart.this==source&&!closed&&lock.isValid()&&profile.equals(verified.profile());
+        }
         public String dimension(){active();return realm.name();}
         public Vec3 position(){active();return new Vec3(feet.x()+.5,feet.y(),feet.z()+.5);}
         public List<PinnedJoinWire.NamedDimension> catalogue(){
@@ -230,12 +236,17 @@ public final class SavedWorldStart implements AutoCloseable {
         private final LoginPackets.Profile owner;
         private final Realm realm;
         private final CompoundTag data;
+        private final Optional<PlayerSaveFiles.Loaded> original;
         private final Map<ChunkPos,Column> chunks;
         private final SpawnTerrain terrain;
         private final AtomicReference<Thread> coordinator=new AtomicReference<>();
+        private PlayerPlacement placement;
+        private PlaySavedRealmTransfer.Anchor anchor;
+        private boolean detached;
 
-        private Prepared(LoginPackets.Profile owner,Realm realm,CompoundTag data,Map<ChunkPos,Column> chunks){
-            this.owner=owner;this.realm=realm;this.data=data;this.chunks=chunks;
+        private Prepared(LoginPackets.Profile owner,Realm realm,Optional<PlayerSaveFiles.Loaded> original,Map<ChunkPos,Column> chunks){
+            this.owner=owner;this.realm=realm;this.original=original;this.chunks=chunks;
+            this.data=original.map(PlayerSaveFiles.Loaded::data).orElseGet(()->new CompoundTag(Map.of()));
             terrain=new SpawnTerrain((x,z)->{
                 var c=chunks.get(new ChunkPos(x,z));
                 return c==null?null:c.terrain();
@@ -245,7 +256,7 @@ public final class SavedWorldStart implements AutoCloseable {
             active();
             if(!authenticated.profile().equals(owner))throw new IOException("prepared save does not belong to the authenticated profile");
             if(!coordinator.compareAndSet(null,Thread.currentThread()))throw new IOException("player bootstrap already used");
-            return PlayerPlacement.begin(owner.id(),new PlayerPlacement.Settings(PlayJoinPackets.GameMode.values()[level.gameType()],
+            return placement=PlayerPlacement.begin(owner.id(),new PlayerPlacement.Settings(PlayJoinPackets.GameMode.values()[level.gameType()],
                     false,searchRadius),this,id->{check();if(!id.equals(owner.id()))throw new IOException("other player save");return data;},random);
         }
         public PlayJoinPackets.Prefix prefix(PinnedVanillaRegistrySnapshot registry,Result verified,PlayerPlacement.Join joined,
@@ -257,6 +268,37 @@ public final class SavedWorldStart implements AutoCloseable {
                     difficulty,r.flat(),false)).toList();
             return PinnedJoinWire.prefix(registry,verified,joined,dimensions,new JoinWirePrefix.Settings(level.difficulty().hardcore(),
                     maxPlayers,viewDistance,simulationDistance,reducedDebug,immediateRespawn,limitedCrafting,secureChat,level.difficulty().locked()));
+        }
+        /** Grant one owner-thread realm capability for this saved player, after placement commits. */
+        public PlaySavedRealmTransfer.Anchor realmAnchor(Result verified,PlayerPlacement.Join joined)throws ProtocolException{
+            check();
+            if(anchor!=null||placement==null||!placement.committed(joined)||!owner.equals(verified.profile())||!owner.id().equals(joined.player())||
+                    !realm.name().equals(joined.dimension())||!chunks.containsKey(joined.chunk()))
+                throw new ProtocolException("saved realm cannot bind this placement");
+            return anchor=new PlaySavedRealmTransfer.Anchor(SavedWorldStart.this,realm.name(),joined.entityId());
+        }
+        /** Freeze the coordinator's clean close pose. Call write() later on the serialized storage lane. */
+        public Optional<PlayerPoseWrite> detachPose(Result verified,BoundedPlayTranscript.CloseInfo close)throws IOException{
+            check();
+            var current=close.savedRealm().orElse(null);
+            if(detached||anchor==null||!anchor.sameAdmission(current)||!owner.equals(verified.profile()))
+                throw new ProtocolException("saved pose close does not match this admission");
+            detached=true;
+            if(close.failure().isPresent()||(close.reason()!=BoundedPlayTranscript.CloseReason.PEER_EOF&&
+                    close.reason()!=BoundedPlayTranscript.CloseReason.OWNER_SHUTDOWN))return Optional.empty();
+            if(original.isPresent()&&original.get().from()!=PlayerSaveFiles.From.CURRENT)
+                throw new IOException("pose-only save cannot replace a recovered player file");
+            var destination=SavedWorldStart.this.realm(current.dimension()).orElseThrow();
+            var p=close.snapshot().position();var r=close.snapshot().facing();
+            if(!Double.isFinite(p.x())||!Double.isFinite(p.y())||!Double.isFinite(p.z())||p.y()<destination.bounds().minY()||
+                    p.y()>=destination.bounds().maxY()||SavedWorldStart.this.distanceToBorder(p.x(),p.z())<=0||
+                    !Float.isFinite(r.yaw())||!Float.isFinite(r.pitch()))throw new IOException("closed player pose is outside the saved realm");
+            var pose=PlayerSaveFiles.withPose(data,current.dimension(),new SavedPlayerPosition.Position(p.x(),p.y(),p.z()),
+                    new SavedPlayerPosition.Rotation(r.yaw(),r.pitch()));
+            var fields=new LinkedHashMap<>(pose.children());var id=owner.id();
+            fields.put("UUID",new IntArrayTag(new int[]{(int)(id.getMostSignificantBits()>>>32),(int)id.getMostSignificantBits(),
+                    (int)(id.getLeastSignificantBits()>>>32),(int)id.getLeastSignificantBits()}));
+            return Optional.of(new PlayerPoseWrite(id,original.map(PlayerSaveFiles.Loaded::data),new CompoundTag(fields)));
         }
         public Optional<ChunkPacket> packet(ChunkPos chunk){
             check();return Optional.ofNullable(chunks.get(chunk)).map(Column::packet);
@@ -287,6 +329,30 @@ public final class SavedWorldStart implements AutoCloseable {
         @Override public void updateEntities(String d,ChunkPos c,int r){square(d,c,r);}
         @Override public boolean entitiesLoaded(String d,ChunkPos c){return full(d,c);}
         @Override public void keepSpawnArea(String d,ChunkPos c,int r){square(d,c,r);}
+    }
+
+    /** Detached one-shot assignment: no transport, world mutation, inventory/stats writes or autosave. */
+    public final class PlayerPoseWrite {
+        private final UUID id;
+        private final Optional<CompoundTag> before;
+        private final CompoundTag data;
+        private boolean used;
+
+        private PlayerPoseWrite(UUID id,Optional<CompoundTag> before,CompoundTag data){
+            this.id=id;this.before=before;this.data=data;
+        }
+        public void write()throws IOException{
+            synchronized(SavedWorldStart.this){
+                if(closed||!lock.isValid())throw new IOException("world lease ended before player pose write");
+                if(used)throw new IOException("player pose write already used");
+                used=true;
+                var current=players.load(id);
+                if((current.isPresent()&&current.get().from()!=PlayerSaveFiles.From.CURRENT)||
+                        !before.equals(current.map(PlayerSaveFiles.Loaded::data)))
+                    throw new IOException("player data changed after pose preparation");
+                new PlayerSaveFiles(directory("players/data",false),Clock.systemUTC()).save(id,data);
+            }
+        }
     }
 
     private Optional<Realm> realm(String id){return realms.stream().filter(d->d.name().equals(id)).findFirst();}

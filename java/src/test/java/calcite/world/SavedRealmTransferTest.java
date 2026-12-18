@@ -17,13 +17,13 @@ import static calcite.wire.MinecraftProtocol.State.PLAY;
 import static calcite.wire.PacketRegistry.Direction.CLIENTBOUND;
 
 public final class SavedRealmTransferTest {
-    private static final LoginPackets.Profile PROFILE=new LoginPackets.Profile(new UUID(501,1),"LoadedPlayer",List.of());
-    private static final UUID CLAIMED=new UUID(501,199), SERVER=new UUID(765,321);
-    private static final String FROM="fixture:deep", TO="minecraft:overworld";
+    static final LoginPackets.Profile PROFILE=new LoginPackets.Profile(new UUID(501,1),"LoadedPlayer",List.of());
+    static final UUID CLAIMED=new UUID(501,199), SERVER=new UUID(765,321);
+    static final String FROM="fixture:deep", TO="minecraft:overworld";
     private static final BlockPos SOURCE_FEET=new BlockPos(-1,64,-1), TARGET_FEET=new BlockPos(8,64,8), WALL=new BlockPos(9,64,8);
-    private static final Vec3 SOURCE=new Vec3(-.5,64,-.5), TARGET=new Vec3(8.5,64,8.5), MOVED=new Vec3(8.5,64,8.65);
+    static final Vec3 SOURCE=new Vec3(-.5,64,-.5), TARGET=new Vec3(8.5,64,8.5), MOVED=new Vec3(8.5,64,8.65);
     private static final int ENTITY=555;
-    private static final AuthoritativeMovement.Angles LOOK=new AuthoritativeMovement.Angles(32,10);
+    static final AuthoritativeMovement.Angles LOOK=new AuthoritativeMovement.Angles(32,10);
     private static final List<String> TRANSFER_ORDER=List.of("respawn","change_difficulty","entity_event","commands","player_position",
             "set_chunk_cache_center","player_abilities","initialize_border","set_time","set_default_spawn_position",
             "game_event","game_event","game_event","game_event","ticking_state","ticking_step","container_set_content","set_held_slot","post_effects");
@@ -38,6 +38,12 @@ public final class SavedRealmTransferTest {
         final SavedWorldStart world;
         final PinnedVanillaRegistrySnapshot registry;
         final Subject who;
+        final Vec3 origin;
+        final boolean capturePose;
+        final AtomicReference<SavedWorldStart.Landing> foreign=new AtomicReference<>();
+        final AtomicReference<SavedWorldStart.PlayerPoseWrite> poseWrite=new AtomicReference<>();
+        final AtomicBoolean probeStale=new AtomicBoolean(), staleRejected=new AtomicBoolean();
+        private PlaySavedRealmTransfer.Anchor firstRealm;
         final AtomicReference<Ready> ready=new AtomicReference<>();
         final AtomicReference<AuthoritativeMovement.Snapshot> latest=new AtomicReference<>();
         final AtomicReference<AuthoritativeMovement.Outcome> latestMove=new AtomicReference<>();
@@ -55,7 +61,10 @@ public final class SavedRealmTransferTest {
             this(world,registry,new Subject(PROFILE,ENTITY,FROM,TO,SOURCE_FEET,TARGET_FEET,LOOK,true));
         }
         Owner(SavedWorldStart world,PinnedVanillaRegistrySnapshot registry,Subject who){
-            this.world=world;this.registry=registry;this.who=who;
+            this(world,registry,who,who.origin(),false);
+        }
+        Owner(SavedWorldStart world,PinnedVanillaRegistrySnapshot registry,Subject who,Vec3 origin,boolean capturePose){
+            this.world=world;this.registry=registry;this.who=who;this.origin=origin;this.capturePose=capturePose;
         }
         private void check(){
             if(owner==null)owner=Thread.currentThread();
@@ -66,7 +75,7 @@ public final class SavedRealmTransferTest {
         public int nextEntityId(){check();equal(allocations.incrementAndGet(),1);return who.entity();}
         public PlayJoinBootstrap.Bootstrap bootstrap(Result r,PlayerPlacement.Join p)throws IOException{
             check();equal(p.dimension(),who.from());equal(p.player(),who.profile().id());joined=p;
-            var position=new Vec3(p.position().x(),p.position().y(),p.position().z());equal(position,who.origin());
+            var position=new Vec3(p.position().x(),p.position().y(),p.position().z());equal(position,origin);
             var facing=new AuthoritativeMovement.Angles(p.rotation().yaw(),p.rotation().pitch());
             player=new AuthoritativeMovement(ready.get().source().collision(),position,facing);
             player.profile(new AuthoritativeMovement.Profile(AuthoritativeMovement.Mode.CREATIVE,
@@ -91,8 +100,16 @@ public final class SavedRealmTransferTest {
                     new PlayRecipePackets.BookSettings(tab,tab,tab,tab),new PlayRecipePackets.BookAdd(PlayRecipePackets.RegistryEntries.empty(),true),
                     PlayJoinBootstrap.readPosition(PlayMotionBinding.encodeTeleport(warp)),new PlayJoinBootstrap.ServerData(new NbtCodec.StringTag(world.metadata().name()),Optional.empty()));
         }
-        public BoundedPlayTranscript.Session open(Result r){
+        public BoundedPlayTranscript.Session open(Result r)throws IOException{
             check();equal(r.profile(),who.profile());equal(opens.incrementAndGet(),1);
+            var prepared=ready.get().spawn();
+            if(capturePose){
+                var copy=new PlayerPlacement.Join(joined.player(),joined.entityId(),joined.dimension(),joined.position(),joined.rotation(),
+                        joined.mode(),joined.previousMode(),joined.selectedSlot(),joined.abilities(),joined.mayBuild(),joined.savedData());
+                try{prepared.realmAnchor(r,copy);throw new AssertionError("uncommitted equivalent placement bound a realm");}
+                catch(calcite.wire.ProtocolException denied){require(denied.getMessage().contains("cannot bind"),"wrong placement refusal");}
+            }
+            firstRealm=prepared.realmAnchor(r,joined);
             var center=ready.get().spawn().packet(joined.chunk()).orElseThrow();
             var source=new SavedChunkViewSource(p->p.equals(center.position())?Optional.of(center):Optional.empty(),1);
             var view=new PlayerChunkView(source,PlayerChunkView.Rate.vanilla(),PlayerChunkView.DEFAULT_BYTES_PER_TICK);
@@ -101,26 +118,51 @@ public final class SavedRealmTransferTest {
                         check();equal(auth.profile(),who.profile());latest.set(move.snapshot());
                         if(move.result()!=null&&(move.result().outcome()==AuthoritativeMovement.Outcome.BLOCKED||move.result().acted()))
                             latestMove.set(move.result().outcome());
-                    },null,null,null,null,new PlaySavedRealmTransfer.Anchor(joined.dimension(),joined.entityId()));
+                    },null,null,null,null,firstRealm);
         }
-        public void closed(Result r,BoundedPlayTranscript.CloseInfo close){
+        public void closed(Result r,BoundedPlayTranscript.CloseInfo close)throws IOException{
             check();equal(r.profile(),who.profile());require(ended.compareAndSet(null,close),"owner closed more than once");
+            require(firstRealm.sameAdmission(close.savedRealm().orElseThrow()),"closed realm left admitted identity");
+            if(capturePose){
+                var prepared=ready.get().spawn();
+                var wrong=new BoundedPlayTranscript.CloseInfo(close.reason(),close.snapshot(),close.failure(),
+                        Optional.of(new PlaySavedRealmTransfer.Anchor(world,close.savedRealm().orElseThrow().dimension(),who.entity())));
+                try{prepared.detachPose(r,wrong);throw new AssertionError("unrelated admission token prepared a write");}
+                catch(calcite.wire.ProtocolException denied){require(denied.getMessage().contains("admission"),"wrong close rejection");}
+                poseWrite.set(prepared.detachPose(r,close).orElseThrow());
+                try{prepared.detachPose(r,close);throw new AssertionError("close detached twice");}
+                catch(calcite.wire.ProtocolException denied){require(denied.getMessage().contains("admission"),"duplicate close rejection");}
+            }
         }
-        private PlaySavedRealmTransfer transfer(int id){
+        private PlaySavedRealmTransfer transfer(int id,SavedWorldStart.Landing landing,PlaySavedRealmTransfer.Anchor source){
             var spawn=prefix.login().spawn();
             var actor=new PlayDimensionTransition.Player(id,spawn.mode(),spawn.previousMode(),spawn.lastDeath(),spawn.portalCooldown(),
                     0,prefix.abilities(),prefix.heldSlot());
-            return new PlaySavedRealmTransfer(registry,ready.get().target(),actor,level,who.arrival(),2);
+            return new PlaySavedRealmTransfer(registry,landing,actor,level,who.arrival(),2,source);
+        }
+        private void denied(BoundedPlayTranscript play,PlaySavedRealmTransfer proposal,String reason)throws IOException{
+            try{play.transferSavedRealm(proposal);throw new AssertionError("stale or foreign realm target applied");}
+            catch(calcite.wire.ProtocolException expected){require(expected.getMessage().contains(reason),"unexpected transfer rejection: "+expected);}
         }
         void transitions(BoundedPlayTranscript play)throws IOException{
+            if(probeStale.compareAndSet(true,false)){
+                check();var before=player.snapshot();
+                // The last successful transfer crossed the boundary; even the owner's former source is no longer authorized.
+                denied(play,transfer(who.entity(),ready.get().source(),firstRealm),"source lease is stale");
+                equal(player.snapshot(),before);staleRejected.set(true);
+            }
             if(!signal.compareAndSet(true,false))return;
-            check();equal(play.currentSavedRealm(),Optional.of(new PlaySavedRealmTransfer.Anchor(who.from(),who.entity())));
-            try{play.transferSavedRealm(transfer(who.entity()+1));throw new AssertionError("cross-player target applied");}
-            catch(calcite.wire.ProtocolException expected){require(expected.getMessage().contains("active player"),"unexpected transfer rejection");}
-            equal(player.snapshot().position(),who.origin());
-            require(play.transferSavedRealm(transfer(who.entity())),"entitled saved realm transfer did not commit");
-            equal(play.currentSavedRealm(),Optional.of(new PlaySavedRealmTransfer.Anchor(who.to(),who.entity())));
-            require(!play.transferSavedRealm(transfer(who.entity())),"second transfer admitted while target teleport pending");
+            check();equal(play.currentSavedRealm(),Optional.of(firstRealm));equal(firstRealm.dimension(),who.from());
+            var target=ready.get().target();
+            denied(play,transfer(who.entity()+1,target,firstRealm),"active player");
+            var wrong=foreign.get();
+            if(wrong!=null)denied(play,transfer(who.entity(),wrong,firstRealm),"active player and saved world");
+            equal(player.snapshot().position(),origin);
+            require(play.transferSavedRealm(transfer(who.entity(),target,firstRealm)),"entitled saved realm transfer did not commit");
+            var live=play.currentSavedRealm().orElseThrow();
+            equal(live.dimension(),who.to());equal(live.entity(),who.entity());
+            require(firstRealm.sameAdmission(live)&&live!=firstRealm,"target did not retain single admission and change source lease");
+            require(!play.transferSavedRealm(transfer(who.entity(),target,firstRealm)),"second transfer admitted while target teleport pending");
             moved.set(true);
         }
     }
@@ -133,7 +175,7 @@ public final class SavedRealmTransferTest {
         try{
             SavedWorldStartTest.setUp(path);plantWall(path);
             var data=readScene(path);
-            run(path,registry,data);
+            cycle(path,registry,data,null,Persistence.NONE);
             require(Arrays.equals(data.sourceChunk(),feed(path,FROM).read(SOURCE_FEET.chunk()).orElseThrow().encode()),"source save changed");
             require(Arrays.equals(data.targetChunk(),feed(path,TO).read(TARGET_FEET.chunk()).orElseThrow().encode()),"target save changed");
             require(Arrays.equals(data.player(),Files.readAllBytes(path.resolve("players/data/"+PROFILE.id()+".dat"))),"player save changed");
@@ -144,12 +186,17 @@ public final class SavedRealmTransferTest {
         }
     }
 
-    private static void run(Path path,PinnedVanillaRegistrySnapshot registry,FilesBefore data)throws Exception{
+    enum Persistence { NONE, TRANSFER, REOPEN }
+    static SavedWorldStart.PlayerPoseWrite cycle(Path path,PinnedVanillaRegistrySnapshot registry,FilesBefore data,
+                                                SavedWorldStart other,Persistence mode)throws Exception{
         var stop=new AtomicBoolean();
         var verify=new AtomicInteger();
         try(var world=SavedWorldStart.open(path);var listener=new ServerSocket();var sock=new Socket();
             var socketLane=Executors.newVirtualThreadPerTaskExecutor();var disk=Executors.newSingleThreadExecutor();var coordinator=Executors.newSingleThreadExecutor()){
-            var host=new Owner(world,registry);
+            boolean reopen=mode==Persistence.REOPEN;
+            var subject=reopen?new Subject(PROFILE,ENTITY+1,TO,FROM,TARGET_FEET,SOURCE_FEET,LOOK,false):
+                    new Subject(PROFILE,ENTITY,FROM,TO,SOURCE_FEET,TARGET_FEET,LOOK,true);
+            var host=new Owner(world,registry,subject,reopen?MOVED:SOURCE,mode!=Persistence.NONE);
             var bridge=new ConfigSpawnBridge(host,1,Duration.ofSeconds(8));
             var play=new BoundedPlayTranscript(host,24,4,Duration.ofSeconds(4));
             var login=new LoginConfigurationSession((name,digest,address)->{
@@ -171,8 +218,9 @@ public final class SavedRealmTransferTest {
                         try{
                             host.ready.set(disk.submit(()->{
                                 var prepared=world.prepare(r);
-                                var source=world.prepareLanding(r,FROM,SOURCE_FEET);
-                                var target=world.prepareLanding(r,TO,TARGET_FEET);
+                                var source=world.prepareLanding(r,subject.from(),subject.sourceFeet());
+                                var target=world.prepareLanding(r,subject.to(),subject.targetFeet());
+                                if(other!=null)host.foreign.set(other.prepareLanding(r,TO,TARGET_FEET));
                                 try{world.prepareLanding(r,TO,WALL);throw new AssertionError("obstructed landing accepted");}
                                 catch(IOException refused){require(refused.getMessage().contains("obstructed"),"wrong landing denial "+refused);}
                                 return new Ready(prepared,source,target);
@@ -202,16 +250,29 @@ public final class SavedRealmTransferTest {
                 PlayJoinBootstrap.PlayerPosition initial=null;
                 for(String name:SavedWorldTcpAdmissionTest.PLAY_ORDER){
                     byte[] p=client.read();equal(packetName(p),name);
-                    if(name.equals("login"))equal(PlayJoinPackets.readLogin(p).spawn().dimension(),FROM);
+                    if(name.equals("login")){
+                        var initialJoin=PlayJoinPackets.readLogin(p);
+                        equal(initialJoin.spawn().dimension(),subject.from());equal(initialJoin.entityId(),subject.entity());
+                    }
                     if(name.equals("player_position"))initial=PlayJoinBootstrap.readPosition(p);
                 }
                 require(initial!=null,"missing initial position");
+                equal(pos(initial),host.origin);
+                if(reopen){equal(initial.yaw(),39F);equal(initial.pitch(),9F);}
                 PlayWorldPackets.readBatchStart(client.read());
-                require(Arrays.equals(client.read(),data.sourceChunk()),"source actual saved terrain");
+                require(Arrays.equals(client.read(),reopen?data.targetChunk():data.sourceChunk()),"source actual saved terrain");
                 equal(PlayWorldPackets.readBatchFinish(client.read()),1);
                 client.send(PlayWorldPackets.writeBatchAcknowledged(20));
                 ack(client,initial);client.send(PlayMovementPackets.write(new PlayMovementPackets.PlayerLoaded()));
                 waitFor(()->host.latest.get()!=null&&host.latest.get().loaded()&&!host.latest.get().awaitingTeleport());
+                if(reopen){
+                    move(client,new Vec3(8.5,64,8.78),40,8);
+                    waitFor(()->host.latest.get().position().equals(new Vec3(8.5,64,8.78)));
+                    sock.shutdownOutput();equal(network.get(10,TimeUnit.SECONDS).profile(),PROFILE);
+                    equal(host.ended.get().reason(),BoundedPlayTranscript.CloseReason.PEER_EOF);
+                    // Exercise an unused detached plan after this second lock's lifetime, not merely a repeated commit.
+                    return host.poseWrite.get();
+                }
                 // This fixture control is local owner authority, not a clientbound request/command.
                 host.signal.set(true);
                 PlayJoinBootstrap.PlayerPosition arrival=null;
@@ -250,12 +311,31 @@ public final class SavedRealmTransferTest {
                 var correction=PlayJoinBootstrap.readPosition(client.read());
                 equal(pos(correction),MOVED);equal(correction.teleportId(),arrival.teleportId()+1);
                 equal(host.latestMove.get(),AuthoritativeMovement.Outcome.BLOCKED);
-                ack(client,correction);client.send(PlayWorldPackets.writeBatchAcknowledged(25));sock.shutdownOutput();
+                ack(client,correction);client.send(PlayWorldPackets.writeBatchAcknowledged(25));
+                waitFor(()->!host.latest.get().awaitingTeleport());
+                host.probeStale.set(true);waitFor(()->host.staleRejected.get());
+                sock.shutdownOutput();
                 equal(network.get(10,TimeUnit.SECONDS).profile(),PROFILE);
                 equal(host.ended.get().reason(),BoundedPlayTranscript.CloseReason.PEER_EOF);
                 equal(host.ended.get().snapshot().position(),MOVED);
                 require(host.moved.get()&&!play.connected()&&verify.get()==1&&host.opens.get()==1&&host.allocations.get()==1,
                         "transfer reused protocol/auth and player ownership");
+                if(mode==Persistence.TRANSFER){
+                    stop.set(true);sim.get(8,TimeUnit.SECONDS);
+                    var plan=host.poseWrite.get();
+                    require(plan!=null&&bridge.pending()==0,"owner did not detach a drained close");
+                    disk.submit(()->{
+                        try(var duplicate=SavedWorldStart.open(path)){
+                            throw new AssertionError("world lock acquired before pose commit: "+duplicate.metadata().name());
+                        }catch(IOException denied){require(denied.getMessage().contains("session.lock"),"unrelated lock denial");}
+                        plan.write();
+                        try{plan.write();throw new AssertionError("pose plan written twice");}
+                        catch(IOException denied){require(denied.getMessage().contains("already used"),"wrong duplicate-write denial");}
+                        return null;
+                    }).get(8,TimeUnit.SECONDS);
+                    return plan;
+                }
+                return null;
             }finally{stop.set(true);sim.get(8,TimeUnit.SECONDS);equal(bridge.pending(),0);}
         }
     }
@@ -279,8 +359,8 @@ public final class SavedRealmTransferTest {
         c.send(PlayMovementPackets.write(new PlayMovementPackets.PositionRotation(v.x(),v.y(),v.z(),yaw,pitch,1)));
         c.send(PlayMovementPackets.write(new PlayMovementPackets.TickEnd()));
     }
-    private record FilesBefore(byte[] sourceChunk,byte[] targetChunk,byte[] player){}
-    private static FilesBefore readScene(Path path)throws IOException{
+    record FilesBefore(byte[] sourceChunk,byte[] targetChunk,byte[] player){}
+    static FilesBefore readScene(Path path)throws IOException{
         return new FilesBefore(feed(path,FROM).read(SOURCE_FEET.chunk()).orElseThrow().encode(),
                 feed(path,TO).read(TARGET_FEET.chunk()).orElseThrow().encode(),
                 Files.readAllBytes(path.resolve("players/data/"+PROFILE.id()+".dat")));

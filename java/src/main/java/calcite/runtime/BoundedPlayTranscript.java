@@ -51,8 +51,14 @@ public final class BoundedPlayTranscript {
     }
     public enum CloseReason { PEER_EOF, REJECTED_PACKET, TRANSPORT_FAILURE, OWNER_FAILURE, OWNER_SHUTDOWN }
     public record CloseInfo(CloseReason reason, AuthoritativeMovement.Snapshot snapshot,
-                            Optional<IOException> failure) {
-        public CloseInfo { Objects.requireNonNull(reason); Objects.requireNonNull(snapshot); Objects.requireNonNull(failure); }
+                            Optional<IOException> failure, Optional<PlaySavedRealmTransfer.Anchor> savedRealm) {
+        public CloseInfo(CloseReason reason,AuthoritativeMovement.Snapshot snapshot,Optional<IOException> failure){
+            this(reason,snapshot,failure,Optional.empty());
+        }
+        public CloseInfo {
+            Objects.requireNonNull(reason); Objects.requireNonNull(snapshot);
+            Objects.requireNonNull(failure); Objects.requireNonNull(savedRealm);
+        }
     }
     @FunctionalInterface public interface OwnerObservation {
         void accepted(Result authenticated,PlayMotionBinding.Reply reply);
@@ -242,7 +248,7 @@ public final class BoundedPlayTranscript {
             if(teleport.id()!=nextId)throw new IllegalStateException("saved realm teleport ID changed");
             e.latest=s.motion.snapshot();
             s.reenter(nextView,e.latest);
-            s.realm=new PlaySavedRealmTransfer.Anchor(requested.landing().dimension(),s.realm.entity());
+            s.realm=s.realm.arrive(requested.landing().dimension());
             s.awaitingRealmAck=nextId;s.realmAckBegan=Long.MIN_VALUE;
             e.emit(output.packets());
             return true;
@@ -430,7 +436,7 @@ public final class BoundedPlayTranscript {
             if(e.session!=null){
                 try{e.session.close();}
                 catch(RuntimeException failure){e.reported.compareAndSet(null,new IOException("Play resource close failed",failure));}
-                try{host.closed(e.authenticated,new CloseInfo(reason,e.latest,Optional.ofNullable(e.reported.get())));}
+                try{host.closed(e.authenticated,new CloseInfo(reason,e.latest,Optional.ofNullable(e.reported.get()),Optional.ofNullable(e.session.realm)));}
                 catch(IOException | RuntimeException failure){
                     e.reported.compareAndSet(null,failure instanceof IOException io?io:new IOException("Play owner close callback failed",failure));
                 }

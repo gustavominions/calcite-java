@@ -251,6 +251,8 @@ def main():
     home = os.environ.get("JAVA_HOME")
     parser.add_argument("--java", default=str(Path(home) / "bin" / "java") if home else "java")
     parser.add_argument("--probe", action="append", help="A probe to run; remaining cases still appear as not selected")
+    parser.add_argument("--experimental-command-parse", action="store_true", help="Explicit incomplete syntax-only command grammar")
+    parser.add_argument("--items-stock-slice", action="store_true", help="Opt in to measuring the incomplete items probe")
     parser.add_argument("--registry-snapshot", type=Path, help="Explicit authenticated local production 26.4.1 registry export")
     parser.add_argument("--vanilla-bundle", type=Path, help="Explicit checksum-verified 26.4.1 bundle for environment assets")
     parser.add_argument("--native-adapter", type=Path, help="Local pinned Calx release adapter; never launches a game JAR")
@@ -277,6 +279,10 @@ def main():
             java_command = [a.java, "-cp", str(a.classes.resolve()), "calcite.oracle.Main"]
             if a.registry_snapshot is not None:
                 java_command.extend(("--registry-snapshot", str(a.registry_snapshot.resolve())))
+            if a.experimental_command_parse:
+                java_command.append("--experimental-command-parse")
+            if a.items_stock_slice:
+                java_command.append("--items-stock-slice")
             if a.vanilla_bundle is not None:
                 java_command.extend(("--vanilla-bundle", str(a.vanilla_bundle.resolve())))
             jp, j_hello = stack.enter_context(adapter(java_command, upstream, "calcite-java"))
@@ -300,6 +306,8 @@ def main():
             "native_build_receipt_verified": native_verified, "native_local_game_data": local_game_data,
             "selected_probes": sorted(selected),
             "selected_native_probes": sorted(selected_native), "platform": platform.platform(),
+            "explicit_stock_items_slice": a.items_stock_slice,
+            "experimental_command_parse": a.experimental_command_parse,
             "explicit_local_registry_snapshot": a.registry_snapshot is not None,
             "explicit_local_vanilla_bundle": a.vanilla_bundle is not None,
             "axes": {"vanilla_goldens": gv, "original_calcite": nv},

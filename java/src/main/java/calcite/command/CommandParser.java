@@ -1,0 +1,225 @@
+package calcite.command;
+
+// Port of pinned MIT Calcite command/dispatcher.calx, not a command executor.
+// Copyright (c) 2026 Aaen Studios. See META-INF/LICENSE-CALCITE.txt.
+
+import calcite.wire.NbtCodec;
+import calcite.wire.NbtCodec.Tag;
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+/** Detached parse contexts and data-only rendering, with explicit refusal of unported arguments. */
+public final class CommandParser {
+    private static final int MAX_INPUT=4096, MAX_DEPTH=128, STEPS=10000;
+    public record Result(Map<String,Object> output,List<byte[]> blobs) {}
+    public static final class UnsupportedArgument extends RuntimeException {
+        private static final long serialVersionUID=1L;
+        UnsupportedArgument(String name) { super("unported command argument: "+name,null,false,false); }
+    }
+    private record Span(String name,int from,int to) {
+        List<Object> encode() { return List.of(name,from,to); }
+    }
+    private record Context(List<Span> nodes,List<Span> arguments,boolean command) {
+        Context extend(Span span,boolean argument,boolean executable) {
+            var next=new ArrayList<>(nodes);
+            next.add(span);
+            var args=arguments;
+            if (argument) {
+                args=new ArrayList<>(arguments);
+                args.add(span);
+            }
+            return new Context(next,args,executable);
+        }
+        Map<String,Object> encode() {
+            return Map.of("nodes",nodes.stream().map(Span::encode).toList(),
+                    "arguments",arguments.stream().map(Span::encode).toList(),"command",command);
+        }
+    }
+    private record Parse(List<Context> contexts,int cursor,List<CommandReader.Syntax> errors) {
+        int rank(int length) { return (cursor<length ? 2 : 0)+(errors.isEmpty() ? 0 : 1); }
+    }
+
+    private static final Context ROOT=new Context(List.of(),List.of(),false);
+    private static final class GrammarHolder { static final CommandGrammar GRAMMAR=CommandGrammar.load(); }
+    private final CommandGrammar grammar=GrammarHolder.GRAMMAR;
+    private final String text;
+    private final int level;
+    private int budget=STEPS;
+
+    private CommandParser(String text,int level) { this.text=text;this.level=level; }
+
+    public static Result parse(String text,int level) throws IOException {
+        if (level<0 || level>4) throw new IllegalArgumentException("permission level must be 0 through 4");
+        if (text.length()>MAX_INPUT) throw new UnsupportedArgument("input length budget");
+        return new CommandParser(text,level).result();
+    }
+
+    private Result result() throws IOException {
+        var found=nodes(0,0,ROOT,0);
+        var output=new HashMap<String,Object>();
+        output.put("contexts",found.contexts.stream().map(Context::encode).toList());
+        output.put("cursor",found.cursor);
+        var error=finish(found);
+        if (error==null) {
+            output.put("error",null);
+            return new Result(output,List.of());
+        }
+        output.put("error",Map.of("cursor",error.at));
+        var fields=new HashMap<String,Tag>();
+        fields.put("translate",new NbtCodec.StringTag(error.key));
+        if (!error.arguments.isEmpty()) {
+            var arguments=error.arguments;
+            fields.put("with",new NbtCodec.ListTag(arguments.getFirst().type(),arguments));
+        }
+        return new Result(output,List.of(NbtCodec.writeNetwork(new NbtCodec.CompoundTag(fields))));
+    }
+
+    private CommandReader.Syntax finish(Parse found) {
+        int cursor=found.cursor;
+        var reader=new CommandReader(text,cursor);
+        if (cursor<text.length()) {
+            if (found.errors.size()==1) return found.errors.getFirst();
+            if (found.contexts.getFirst().nodes.isEmpty()) return reader.error("command.unknown.command");
+            return reader.error("command.unknown.argument");
+        }
+        return found.contexts.getLast().command ? null : reader.error("command.unknown.command");
+    }
+
+    private Parse nodes(int parent,int start,Context prior,int depth) {
+        if (depth>MAX_DEPTH || --budget<0) throw new UnsupportedArgument("parse budget");
+        var errors=new ArrayList<CommandReader.Syntax>();
+        Parse best=null;
+        for (int child:relevant(parent,start)) {
+            var node=grammar.nodes.get(child);
+            if (node.level()>level) continue;
+            var reader=new CommandReader(text,start);
+            try {
+                if (node.kind()==1) reader.at+=node.name().length(); else argument(reader,node);
+                if (reader.more() && reader.peek()!=' ') throw reader.error("command.expected.separator");
+            } catch (CommandReader.Syntax error) {
+                errors.add(error);
+                continue;
+            }
+            var ctx=prior.extend(new Span(node.name(),start,reader.at),node.kind()==2,node.executable());
+            Parse potential;
+            int redirect=node.redirect();
+            if (reader.at+(redirect<0 ? 2 : 1)<=text.length()) {
+                reader.at++;
+                if (redirect>=0) {
+                    var inner=nodes(redirect,reader.at,ROOT,depth+1);
+                    var all=new ArrayList<Context>();
+                    all.add(ctx);
+                    all.addAll(inner.contexts);
+                    return new Parse(all,inner.cursor,inner.errors);
+                }
+                potential=nodes(child,reader.at,ctx,depth+1);
+            } else potential=new Parse(List.of(ctx),reader.at,List.of());
+            if (best==null || potential.rank(text.length())<best.rank(text.length())) best=potential;
+        }
+        return best==null ? new Parse(List.of(prior),start,errors) : best;
+    }
+
+    private List<Integer> relevant(int parent,int start) {
+        int end=text.indexOf(' ',start);
+        if (end<0) end=text.length();
+        var arguments=new ArrayList<Integer>();
+        for (int id:grammar.nodes.get(parent).children()) {
+            var ch=grammar.nodes.get(id);
+            if (ch.kind()==2) arguments.add(id);
+            else if (ch.name().length()==end-start && text.startsWith(ch.name(),start)) return List.of(id);
+        }
+        return arguments;
+    }
+
+    private void argument(CommandReader r,CommandGrammar.Node node) {
+        switch (node.parser()) {
+            case "word","objective","team" -> r.word();
+            case "quoted_string" -> r.quotedOrWord();
+            case "greedy_string" -> r.at=text.length();
+            case "message" -> {
+                int length=text.length()-r.at;
+                if (length>256) throw new CommandReader.Syntax(-1,"argument.message.too_long",
+                        List.of(new NbtCodec.IntTag(length),new NbtCodec.IntTag(256)));
+                if (level>=2 && text.indexOf('@',r.at)>=0) throw new UnsupportedArgument("selectors in messages");
+                r.at=text.length();
+            }
+            case "bool" -> {
+                int start=r.at;
+                String value=r.quotedOrWord();
+                if (value.equals("true") || value.equals("false")) return;
+                r.at=start;
+                if (value.isEmpty()) throw r.error("parsing.bool.expected");
+                throw r.error("parsing.bool.invalid",value);
+            }
+            case "integer","long","double","float" -> number(r,node);
+            case "resource_location","dimension" -> r.identifier();
+            case "vec3" -> r.coordinates(3,false,true,"argument.pos3d.incomplete");
+            case "block_pos" -> r.coordinates(3,true,true,"argument.pos3d.incomplete");
+            case "vec2","column_pos" -> {
+                if (!r.more()) throw r.error("argument.pos2d.incomplete");
+                r.coordinates(2,node.parser().equals("column_pos"),true,"argument.pos2d.incomplete");
+            }
+            case "rotation" -> {
+                if (!r.more()) throw r.error("argument.rotation.incomplete");
+                r.coordinates(2,false,false,"argument.rotation.incomplete");
+            }
+            case "gamemode" -> enumeration(r,"argument.gamemode.invalid","survival","creative","adventure","spectator");
+            case "swing_animation" -> enumeration(r,"argument.swing_animation.invalid","none","whack","stab");
+            case "resource" -> {
+                var p=node.properties();
+                if (p.length<2 || p[0]!=(byte)(p.length-1))
+                    throw new UnsupportedArgument("resource registry metadata");
+                String registry=new String(p,1,p.length-1,StandardCharsets.UTF_8);
+                if (!registry.equals("minecraft:entity_type")) throw new UnsupportedArgument(registry);
+                String id=r.identifier();
+                if (!grammar.entities.contains(id))
+                    throw r.error("argument.resource.not_found",id,registry);
+            }
+            default -> throw new UnsupportedArgument(node.parser());
+        }
+    }
+
+    private static void enumeration(CommandReader r,String key,String... permitted) {
+        String value=r.word();
+        for (String choice:permitted) if (choice.equals(value)) return;
+        throw r.error(key,value);
+    }
+
+    private static void number(CommandReader r,CommandGrammar.Node n) {
+        String type=n.parser();
+        int start=r.at;
+        Number got=r.number(type.equals("integer") ? "int" : type);
+        var limits=ByteBuffer.wrap(n.properties());
+        int mask=limits.get()&255;
+        for (int bit=1;bit<=2;bit*=2) {
+            if ((mask&bit)==0) continue;
+            Number bound=switch (type) {
+                case "integer" -> limits.getInt();
+                case "long" -> limits.getLong();
+                case "double" -> limits.getDouble();
+                case "float" -> limits.getFloat();
+                default -> throw new IllegalStateException("unsupported numeric argument");
+            };
+            int cmp=type.equals("integer") || type.equals("long")
+                    ? Long.compare(got.longValue(),bound.longValue())
+                    : got.doubleValue()<bound.doubleValue() ? -1 : got.doubleValue()>bound.doubleValue() ? 1 : 0;
+            if ((bit==1 && cmp<0) || (bit==2 && cmp>0))
+                throw new CommandReader.Syntax(start,"argument."+type+(bit==1 ? ".low" : ".big"),
+                        List.of(numberTag(type,bound),numberTag(type,got)));
+        }
+    }
+    private static Tag numberTag(String type,Number v) {
+        return switch (type) {
+            case "integer" -> new NbtCodec.IntTag(v.intValue());
+            case "long" -> new NbtCodec.LongTag(v.longValue());
+            case "float" -> new NbtCodec.FloatTag(v.floatValue());
+            case "double" -> new NbtCodec.DoubleTag(v.doubleValue());
+            default -> throw new IllegalStateException("unsupported numeric argument");
+        };
+    }
+}

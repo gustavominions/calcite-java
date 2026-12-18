@@ -86,6 +86,12 @@ an input omitted, its probe is unadvertised and its cases are still in the
 denominator. The [parity status matrix](JAVA-PARITY-STATUS.md) lists outcomes
 for each option. Windows-only cases remain unverified on Linux.
 
+Add `--experimental-command-parse` and/or `--items-stock-slice` only when
+measuring deliberately incomplete detached probes. Unported cases remain
+in the denominator and prevent both the full gate and the opted-in slice gate
+from passing. These flags are for the framed oracle, not the server.
+
+
 The build checks the exact source revision, tracked cleanliness, and the
 compiler's version; the receipt binds the released adapter target to a
 binary SHA-256. The harness compares canonical result JSON plus blob bytes as a single hash.

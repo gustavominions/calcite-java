@@ -194,6 +194,21 @@ public final class EmitPlayPrefix {
 """
 
 
+BOSS_EMITTER = """package calcite.wire;
+import java.io.*;
+import java.nio.file.*;
+public final class EmitPlayPrefix {
+    public static void main(String[] args) throws Exception {
+        try(var out=new DataOutputStream(Files.newOutputStream(Path.of(args[0])))) {
+            for(var packet:PlayBossEventPacketsTest.fixture()) {
+                out.writeByte(4);out.writeInt(packet.length);out.write(packet);
+            }
+        }
+    }
+}
+"""
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--upstream", required=True, type=Path, help="clean pinned ellipog/calcite Git checkout")
@@ -210,6 +225,7 @@ def main():
     choice.add_argument("--respawn", action="store_true", help="check respawn, vitals and client controls")
     choice.add_argument("--dimension-travel", type=Path, help="check ordinary dimension travel with a pinned registry snapshot")
     choice.add_argument("--waypoint", action="store_true", help="check the Calcite UUID-backed locator-bar variant fixtures")
+    choice.add_argument("--boss-events", action="store_true", help="check all six clientbound boss-event variants")
     p.add_argument("--ecj", type=Path, help="local Eclipse Java compiler when --jdk25 points to a JRE")
     p.add_argument("--build", type=Path, default=Path(__file__).resolve().parents[1] / "target/jdk-build",
                    help="directory with classes and test-classes after ./build.sh test")
@@ -242,7 +258,8 @@ def main():
         mode = (BOOTSTRAP_EMITTER if a.bootstrap else TAIL_EMITTER if a.tail else CHAT_EMITTER if a.chat
                 else REGISTRY_EMITTER if a.registries else PINNED_PLAY_EMITTER if a.pinned_play else ENTITY_EMITTER if a.entities
                 else ORB_VIEW_EMITTER if a.orb_view else RESPAWN_EMITTER if a.respawn
-                else DIMENSION_TRAVEL_EMITTER if a.dimension_travel else WAYPOINT_EMITTER if a.waypoint else EMITTER)
+                else DIMENSION_TRAVEL_EMITTER if a.dimension_travel else WAYPOINT_EMITTER if a.waypoint
+                else BOSS_EMITTER if a.boss_events else EMITTER)
         emit.write_text(mode, encoding="utf-8")
         local = os.pathsep.join(map(str, [out, build/"classes", build/"test-classes"]))
         check(*compile_java, "-proc:none", "-cp", local, "-d", out, emit, cwd=tmp)
@@ -253,11 +270,12 @@ def main():
         vanilla = os.pathsep.join(map(str, [out, *sorted(jars.glob("*.jar"))]))
         ref = source / prefix
         dual = a.bootstrap or a.chat
-        probe = "RespawnCodecOracle" if a.respawn else "BootstrapCodecCheck" if dual else "PacketCheck"
+        probe = ("RespawnCodecOracle" if a.respawn else "BossEventCodecOracle" if a.boss_events
+                 else "BootstrapCodecCheck" if dual else "PacketCheck")
         adapter_files = [ref/"calcite/rig/vanilla"/(name+".java") for name in
                          ["RegistriesProbe", "Probe", "Result", "Args", "CaseError"]]
         probe_src = (Path(__file__).resolve().parent/"reference"/(probe+".java")
-                     if dual or a.respawn else ref/"calcite/rig/vanilla/PacketCheck.java")
+                     if dual or a.respawn or a.boss_events else ref/"calcite/rig/vanilla/PacketCheck.java")
         extra = [Path(__file__).resolve().parent/"reference/RegistrySnapshotCheck.java"] if a.registries else []
         check(*compile_java, "-proc:none", "-cp", vanilla, "-d", out, *adapter_files, probe_src, *extra, cwd=tmp)
         check(jdk/"java", "-Xmx768m", "-cp", vanilla, "calcite.rig.vanilla."+probe, data, *(["chat"] if a.chat else []), cwd=tmp)

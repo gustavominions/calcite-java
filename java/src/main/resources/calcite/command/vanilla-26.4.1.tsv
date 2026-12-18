@@ -1,0 +1,2640 @@
+# MIT Calcite grammar projection, not a fixture or response table.
+# Copyright (c) 2026 Aaen Studios. See META-INF/LICENSE-CALCITE.txt.
+# source_commit=2246d8100a78d9ab7784a3907e5d95fb0e051c80
+# command/tree.calx sha256=0aa9aea393220c31e10d72d585efe20449fa7c4b5fc9800bc92a543aa448bdb6
+# registry/builtin.calx sha256=4599dae380fd102f8392884719c4e672ad244adc4a3ba745d7cfdc37784bf13c
+# node id parent flags redirect name parser property_bytes end
+node	0	-1	0	-1				-
+node	1	0	17	-1	advancement			-
+node	2	1	1	-1	grant			-
+node	3	2	2	-1	targets	entity	02	-
+node	4	3	1	-1	only			-
+node	5	4	6	-1	advancement	resource	156d696e6563726166743a616476616e63656d656e74	-
+node	6	5	6	-1	criterion	greedy_string		-
+node	7	3	1	-1	from			-
+node	8	7	6	-1	advancement	resource	156d696e6563726166743a616476616e63656d656e74	-
+node	9	3	1	-1	until			-
+node	10	9	6	-1	advancement	resource	156d696e6563726166743a616476616e63656d656e74	-
+node	11	3	1	-1	through			-
+node	12	11	6	-1	advancement	resource	156d696e6563726166743a616476616e63656d656e74	-
+node	13	3	5	-1	everything			-
+node	14	1	1	-1	revoke			-
+node	15	14	2	-1	targets	entity	02	-
+node	16	15	1	-1	only			-
+node	17	16	6	-1	advancement	resource	156d696e6563726166743a616476616e63656d656e74	-
+node	18	17	6	-1	criterion	greedy_string		-
+node	19	15	1	-1	from			-
+node	20	19	6	-1	advancement	resource	156d696e6563726166743a616476616e63656d656e74	-
+node	21	15	1	-1	until			-
+node	22	21	6	-1	advancement	resource	156d696e6563726166743a616476616e63656d656e74	-
+node	23	15	1	-1	through			-
+node	24	23	6	-1	advancement	resource	156d696e6563726166743a616476616e63656d656e74	-
+node	25	15	5	-1	everything			-
+node	26	0	17	-1	attribute			-
+node	27	26	2	-1	target	entity	01	-
+node	28	27	2	-1	attribute	resource	136d696e6563726166743a617474726962757465	-
+node	29	28	5	-1	get			-
+node	30	29	6	-1	scale	double	00	-
+node	31	28	1	-1	base			-
+node	32	31	1	-1	set			-
+node	33	32	6	-1	value	double	00	-
+node	34	31	5	-1	get			-
+node	35	34	6	-1	scale	double	00	-
+node	36	31	5	-1	reset			-
+node	37	28	1	-1	modifier			-
+node	38	37	1	-1	add			-
+node	39	38	2	-1	id	resource_location		-
+node	40	39	2	-1	value	double	00	-
+node	41	40	5	-1	add_value			-
+node	42	40	5	-1	add_multiplied_base			-
+node	43	40	5	-1	add_multiplied_total			-
+node	44	37	1	-1	remove			-
+node	45	44	6	-1	id	resource_location		-
+node	46	37	1	-1	value			-
+node	47	46	1	-1	get			-
+node	48	47	6	-1	id	resource_location		-
+node	49	48	6	-1	scale	double	00	-
+node	50	0	17	-1	execute			-
+node	51	50	1	0	run			-
+node	52	50	1	-1	if			-
+node	53	52	1	-1	block			-
+node	54	53	2	-1	pos	block_pos		-
+node	55	54	6	50	block	block_predicate		-
+node	56	52	1	-1	biome			-
+node	57	56	2	-1	pos	block_pos		-
+node	58	57	6	50	biome	resource_or_tag	186d696e6563726166743a776f726c6467656e2f62696f6d65	-
+node	59	52	1	-1	loaded			-
+node	60	59	6	50	pos	block_pos		-
+node	61	52	1	-1	dimension			-
+node	62	61	6	50	dimension	dimension		-
+node	63	52	1	-1	score			-
+node	64	63	2	-1	target	score_holder	00	-
+node	65	64	2	-1	targetObjective	objective		-
+node	66	65	1	-1	=			-
+node	67	66	2	-1	source	score_holder	00	-
+node	68	67	6	50	sourceObjective	objective		-
+node	69	65	1	-1	<			-
+node	70	69	2	-1	source	score_holder	00	-
+node	71	70	6	50	sourceObjective	objective		-
+node	72	65	1	-1	<=			-
+node	73	72	2	-1	source	score_holder	00	-
+node	74	73	6	50	sourceObjective	objective		-
+node	75	65	1	-1	>			-
+node	76	75	2	-1	source	score_holder	00	-
+node	77	76	6	50	sourceObjective	objective		-
+node	78	65	1	-1	>=			-
+node	79	78	2	-1	source	score_holder	00	-
+node	80	79	6	50	sourceObjective	objective		-
+node	81	65	1	-1	matches			-
+node	82	81	6	50	range	int_range		-
+node	83	52	1	-1	blocks			-
+node	84	83	2	-1	start	block_pos		-
+node	85	84	2	-1	end	block_pos		-
+node	86	85	2	-1	destination	block_pos		-
+node	87	86	5	50	all			-
+node	88	86	5	50	masked			-
+node	89	52	1	-1	entity			-
+node	90	89	6	50	entities	entity	00	-
+node	91	52	1	-1	predicate			-
+node	92	91	6	50	predicate	loot_predicate	03	-
+node	93	52	1	-1	function			-
+node	94	93	2	50	name	function		-
+node	95	52	1	-1	stopwatch			-
+node	96	95	2	-1	id	resource_location		-
+node	97	96	6	50	range	float_range		-
+node	98	52	1	-1	data			-
+node	99	98	1	-1	entity			-
+node	100	99	2	-1	source	entity	01	-
+node	101	100	6	50	path	nbt_path		-
+node	102	98	1	-1	block			-
+node	103	102	2	-1	source	block_pos		-
+node	104	103	6	50	path	nbt_path		-
+node	105	98	1	-1	storage			-
+node	106	105	2	-1	source	resource_location		-
+node	107	106	6	50	path	nbt_path		-
+node	108	52	1	-1	items			-
+node	109	108	1	-1	entity			-
+node	110	109	2	-1	source	entity	00	-
+node	111	110	2	-1	slots	slot_source	05	-
+node	112	111	6	50	item_predicate	item_predicate		-
+node	113	108	1	-1	block			-
+node	114	113	2	-1	source	block_pos		-
+node	115	114	2	-1	slots	slot_source	05	-
+node	116	115	6	50	item_predicate	item_predicate		-
+node	117	52	1	-1	slots			-
+node	118	117	1	-1	entity			-
+node	119	118	2	-1	source	entity	00	-
+node	120	119	6	50	slots	slot_source	05	-
+node	121	117	1	-1	block			-
+node	122	121	2	-1	source	block_pos		-
+node	123	122	6	50	slots	slot_source	05	-
+node	124	50	1	-1	unless			-
+node	125	124	1	-1	block			-
+node	126	125	2	-1	pos	block_pos		-
+node	127	126	6	50	block	block_predicate		-
+node	128	124	1	-1	biome			-
+node	129	128	2	-1	pos	block_pos		-
+node	130	129	6	50	biome	resource_or_tag	186d696e6563726166743a776f726c6467656e2f62696f6d65	-
+node	131	124	1	-1	loaded			-
+node	132	131	6	50	pos	block_pos		-
+node	133	124	1	-1	dimension			-
+node	134	133	6	50	dimension	dimension		-
+node	135	124	1	-1	score			-
+node	136	135	2	-1	target	score_holder	00	-
+node	137	136	2	-1	targetObjective	objective		-
+node	138	137	1	-1	=			-
+node	139	138	2	-1	source	score_holder	00	-
+node	140	139	6	50	sourceObjective	objective		-
+node	141	137	1	-1	<			-
+node	142	141	2	-1	source	score_holder	00	-
+node	143	142	6	50	sourceObjective	objective		-
+node	144	137	1	-1	<=			-
+node	145	144	2	-1	source	score_holder	00	-
+node	146	145	6	50	sourceObjective	objective		-
+node	147	137	1	-1	>			-
+node	148	147	2	-1	source	score_holder	00	-
+node	149	148	6	50	sourceObjective	objective		-
+node	150	137	1	-1	>=			-
+node	151	150	2	-1	source	score_holder	00	-
+node	152	151	6	50	sourceObjective	objective		-
+node	153	137	1	-1	matches			-
+node	154	153	6	50	range	int_range		-
+node	155	124	1	-1	blocks			-
+node	156	155	2	-1	start	block_pos		-
+node	157	156	2	-1	end	block_pos		-
+node	158	157	2	-1	destination	block_pos		-
+node	159	158	5	50	all			-
+node	160	158	5	50	masked			-
+node	161	124	1	-1	entity			-
+node	162	161	6	50	entities	entity	00	-
+node	163	124	1	-1	predicate			-
+node	164	163	6	50	predicate	loot_predicate	03	-
+node	165	124	1	-1	function			-
+node	166	165	2	50	name	function		-
+node	167	124	1	-1	stopwatch			-
+node	168	167	2	-1	id	resource_location		-
+node	169	168	6	50	range	float_range		-
+node	170	124	1	-1	data			-
+node	171	170	1	-1	entity			-
+node	172	171	2	-1	source	entity	01	-
+node	173	172	6	50	path	nbt_path		-
+node	174	170	1	-1	block			-
+node	175	174	2	-1	source	block_pos		-
+node	176	175	6	50	path	nbt_path		-
+node	177	170	1	-1	storage			-
+node	178	177	2	-1	source	resource_location		-
+node	179	178	6	50	path	nbt_path		-
+node	180	124	1	-1	items			-
+node	181	180	1	-1	entity			-
+node	182	181	2	-1	source	entity	00	-
+node	183	182	2	-1	slots	slot_source	05	-
+node	184	183	6	50	item_predicate	item_predicate		-
+node	185	180	1	-1	block			-
+node	186	185	2	-1	source	block_pos		-
+node	187	186	2	-1	slots	slot_source	05	-
+node	188	187	6	50	item_predicate	item_predicate		-
+node	189	124	1	-1	slots			-
+node	190	189	1	-1	entity			-
+node	191	190	2	-1	source	entity	00	-
+node	192	191	6	50	slots	slot_source	05	-
+node	193	189	1	-1	block			-
+node	194	193	2	-1	source	block_pos		-
+node	195	194	6	50	slots	slot_source	05	-
+node	196	50	1	-1	as			-
+node	197	196	2	50	targets	entity	00	-
+node	198	50	1	-1	at			-
+node	199	198	2	50	targets	entity	00	-
+node	200	50	1	-1	store			-
+node	201	200	1	-1	result			-
+node	202	201	1	-1	score			-
+node	203	202	2	-1	targets	score_holder	01	-
+node	204	203	2	50	objective	objective		-
+node	205	201	1	-1	bossbar			-
+node	206	205	2	-1	id	resource_location		-
+node	207	206	1	50	value			-
+node	208	206	1	50	max			-
+node	209	201	1	-1	entity			-
+node	210	209	2	-1	target	entity	01	-
+node	211	210	2	-1	path	nbt_path		-
+node	212	211	1	-1	int			-
+node	213	212	2	50	scale	double	00	-
+node	214	211	1	-1	float			-
+node	215	214	2	50	scale	double	00	-
+node	216	211	1	-1	short			-
+node	217	216	2	50	scale	double	00	-
+node	218	211	1	-1	long			-
+node	219	218	2	50	scale	double	00	-
+node	220	211	1	-1	double			-
+node	221	220	2	50	scale	double	00	-
+node	222	211	1	-1	byte			-
+node	223	222	2	50	scale	double	00	-
+node	224	201	1	-1	block			-
+node	225	224	2	-1	target	block_pos		-
+node	226	225	2	-1	path	nbt_path		-
+node	227	226	1	-1	int			-
+node	228	227	2	50	scale	double	00	-
+node	229	226	1	-1	float			-
+node	230	229	2	50	scale	double	00	-
+node	231	226	1	-1	short			-
+node	232	231	2	50	scale	double	00	-
+node	233	226	1	-1	long			-
+node	234	233	2	50	scale	double	00	-
+node	235	226	1	-1	double			-
+node	236	235	2	50	scale	double	00	-
+node	237	226	1	-1	byte			-
+node	238	237	2	50	scale	double	00	-
+node	239	201	1	-1	storage			-
+node	240	239	2	-1	target	resource_location		-
+node	241	240	2	-1	path	nbt_path		-
+node	242	241	1	-1	int			-
+node	243	242	2	50	scale	double	00	-
+node	244	241	1	-1	float			-
+node	245	244	2	50	scale	double	00	-
+node	246	241	1	-1	short			-
+node	247	246	2	50	scale	double	00	-
+node	248	241	1	-1	long			-
+node	249	248	2	50	scale	double	00	-
+node	250	241	1	-1	double			-
+node	251	250	2	50	scale	double	00	-
+node	252	241	1	-1	byte			-
+node	253	252	2	50	scale	double	00	-
+node	254	200	1	-1	success			-
+node	255	254	1	-1	score			-
+node	256	255	2	-1	targets	score_holder	01	-
+node	257	256	2	50	objective	objective		-
+node	258	254	1	-1	bossbar			-
+node	259	258	2	-1	id	resource_location		-
+node	260	259	1	50	value			-
+node	261	259	1	50	max			-
+node	262	254	1	-1	entity			-
+node	263	262	2	-1	target	entity	01	-
+node	264	263	2	-1	path	nbt_path		-
+node	265	264	1	-1	int			-
+node	266	265	2	50	scale	double	00	-
+node	267	264	1	-1	float			-
+node	268	267	2	50	scale	double	00	-
+node	269	264	1	-1	short			-
+node	270	269	2	50	scale	double	00	-
+node	271	264	1	-1	long			-
+node	272	271	2	50	scale	double	00	-
+node	273	264	1	-1	double			-
+node	274	273	2	50	scale	double	00	-
+node	275	264	1	-1	byte			-
+node	276	275	2	50	scale	double	00	-
+node	277	254	1	-1	block			-
+node	278	277	2	-1	target	block_pos		-
+node	279	278	2	-1	path	nbt_path		-
+node	280	279	1	-1	int			-
+node	281	280	2	50	scale	double	00	-
+node	282	279	1	-1	float			-
+node	283	282	2	50	scale	double	00	-
+node	284	279	1	-1	short			-
+node	285	284	2	50	scale	double	00	-
+node	286	279	1	-1	long			-
+node	287	286	2	50	scale	double	00	-
+node	288	279	1	-1	double			-
+node	289	288	2	50	scale	double	00	-
+node	290	279	1	-1	byte			-
+node	291	290	2	50	scale	double	00	-
+node	292	254	1	-1	storage			-
+node	293	292	2	-1	target	resource_location		-
+node	294	293	2	-1	path	nbt_path		-
+node	295	294	1	-1	int			-
+node	296	295	2	50	scale	double	00	-
+node	297	294	1	-1	float			-
+node	298	297	2	50	scale	double	00	-
+node	299	294	1	-1	short			-
+node	300	299	2	50	scale	double	00	-
+node	301	294	1	-1	long			-
+node	302	301	2	50	scale	double	00	-
+node	303	294	1	-1	double			-
+node	304	303	2	50	scale	double	00	-
+node	305	294	1	-1	byte			-
+node	306	305	2	50	scale	double	00	-
+node	307	50	1	-1	positioned			-
+node	308	307	2	50	pos	vec3	01	-
+node	309	307	1	-1	as			-
+node	310	309	2	50	targets	entity	00	-
+node	311	307	1	-1	over			-
+node	312	311	2	50	heightmap	heightmap		-
+node	313	50	1	-1	rotated			-
+node	314	313	2	50	rot	rotation		-
+node	315	313	1	-1	as			-
+node	316	315	2	50	targets	entity	00	-
+node	317	50	1	-1	facing			-
+node	318	317	1	-1	entity			-
+node	319	318	2	-1	targets	entity	00	-
+node	320	319	2	50	anchor	entity_anchor		-
+node	321	317	2	50	pos	vec3	01	-
+node	322	50	1	-1	align			-
+node	323	322	2	50	axes	swizzle		-
+node	324	50	1	-1	anchored			-
+node	325	324	2	50	anchor	entity_anchor		-
+node	326	50	1	-1	in			-
+node	327	326	2	50	dimension	dimension		-
+node	328	50	1	-1	summon			-
+node	329	328	2	50	entity	resource	156d696e6563726166743a656e746974795f74797065	-
+node	330	50	1	-1	on			-
+node	331	330	1	50	owner			-
+node	332	330	1	50	leasher			-
+node	333	330	1	50	target			-
+node	334	330	1	50	attacker			-
+node	335	330	1	50	vehicle			-
+node	336	330	1	50	controller			-
+node	337	330	1	50	origin			-
+node	338	330	1	50	passengers			-
+node	339	0	17	-1	bossbar			-
+node	340	339	1	-1	add			-
+node	341	340	2	-1	id	resource_location		-
+node	342	341	6	-1	name	component		-
+node	343	339	1	-1	remove			-
+node	344	343	6	-1	id	resource_location		-
+node	345	339	5	-1	list			-
+node	346	339	1	-1	set			-
+node	347	346	2	-1	id	resource_location		-
+node	348	347	1	-1	name			-
+node	349	348	6	-1	name	component		-
+node	350	347	1	-1	color			-
+node	351	350	5	-1	pink			-
+node	352	350	5	-1	blue			-
+node	353	350	5	-1	red			-
+node	354	350	5	-1	green			-
+node	355	350	5	-1	yellow			-
+node	356	350	5	-1	purple			-
+node	357	350	5	-1	white			-
+node	358	347	1	-1	style			-
+node	359	358	5	-1	progress			-
+node	360	358	5	-1	notched_6			-
+node	361	358	5	-1	notched_10			-
+node	362	358	5	-1	notched_12			-
+node	363	358	5	-1	notched_20			-
+node	364	347	1	-1	value			-
+node	365	364	6	-1	value	integer	0100000000	-
+node	366	347	1	-1	max			-
+node	367	366	6	-1	max	integer	0100000001	-
+node	368	347	1	-1	visible			-
+node	369	368	6	-1	visible	bool		-
+node	370	347	5	-1	players			-
+node	371	370	6	-1	targets	entity	02	-
+node	372	339	1	-1	get			-
+node	373	372	2	-1	id	resource_location		-
+node	374	373	5	-1	value			-
+node	375	373	5	-1	max			-
+node	376	373	5	-1	visible			-
+node	377	373	5	-1	players			-
+node	378	0	21	-1	clear			-
+node	379	378	6	-1	targets	entity	02	-
+node	380	379	6	-1	item	item_predicate		-
+node	381	380	6	-1	maxCount	integer	0100000000	-
+node	382	0	17	-1	clone			-
+node	383	382	2	-1	begin	block_pos		-
+node	384	383	2	-1	end	block_pos		-
+node	385	384	6	-1	destination	block_pos		-
+node	386	385	5	-1	replace			-
+node	387	386	5	-1	force			-
+node	388	386	5	-1	move			-
+node	389	386	5	-1	normal			-
+node	390	385	5	-1	masked			-
+node	391	390	5	-1	force			-
+node	392	390	5	-1	move			-
+node	393	390	5	-1	normal			-
+node	394	385	1	-1	filtered			-
+node	395	394	6	-1	filter	block_predicate		-
+node	396	395	5	-1	force			-
+node	397	395	5	-1	move			-
+node	398	395	5	-1	normal			-
+node	399	385	5	-1	strict			-
+node	400	399	5	-1	replace			-
+node	401	400	5	-1	force			-
+node	402	400	5	-1	move			-
+node	403	400	5	-1	normal			-
+node	404	399	5	-1	masked			-
+node	405	404	5	-1	force			-
+node	406	404	5	-1	move			-
+node	407	404	5	-1	normal			-
+node	408	399	1	-1	filtered			-
+node	409	408	6	-1	filter	block_predicate		-
+node	410	409	5	-1	force			-
+node	411	409	5	-1	move			-
+node	412	409	5	-1	normal			-
+node	413	384	1	-1	to			-
+node	414	413	2	-1	targetDimension	dimension		-
+node	415	414	6	-1	destination	block_pos		-
+node	416	415	5	-1	replace			-
+node	417	416	5	-1	force			-
+node	418	416	5	-1	move			-
+node	419	416	5	-1	normal			-
+node	420	415	5	-1	masked			-
+node	421	420	5	-1	force			-
+node	422	420	5	-1	move			-
+node	423	420	5	-1	normal			-
+node	424	415	1	-1	filtered			-
+node	425	424	6	-1	filter	block_predicate		-
+node	426	425	5	-1	force			-
+node	427	425	5	-1	move			-
+node	428	425	5	-1	normal			-
+node	429	415	5	-1	strict			-
+node	430	429	5	-1	replace			-
+node	431	430	5	-1	force			-
+node	432	430	5	-1	move			-
+node	433	430	5	-1	normal			-
+node	434	429	5	-1	masked			-
+node	435	434	5	-1	force			-
+node	436	434	5	-1	move			-
+node	437	434	5	-1	normal			-
+node	438	429	1	-1	filtered			-
+node	439	438	6	-1	filter	block_predicate		-
+node	440	439	5	-1	force			-
+node	441	439	5	-1	move			-
+node	442	439	5	-1	normal			-
+node	443	382	1	-1	from			-
+node	444	443	2	-1	sourceDimension	dimension		-
+node	445	444	2	-1	begin	block_pos		-
+node	446	445	2	-1	end	block_pos		-
+node	447	446	6	-1	destination	block_pos		-
+node	448	447	5	-1	replace			-
+node	449	448	5	-1	force			-
+node	450	448	5	-1	move			-
+node	451	448	5	-1	normal			-
+node	452	447	5	-1	masked			-
+node	453	452	5	-1	force			-
+node	454	452	5	-1	move			-
+node	455	452	5	-1	normal			-
+node	456	447	1	-1	filtered			-
+node	457	456	6	-1	filter	block_predicate		-
+node	458	457	5	-1	force			-
+node	459	457	5	-1	move			-
+node	460	457	5	-1	normal			-
+node	461	447	5	-1	strict			-
+node	462	461	5	-1	replace			-
+node	463	462	5	-1	force			-
+node	464	462	5	-1	move			-
+node	465	462	5	-1	normal			-
+node	466	461	5	-1	masked			-
+node	467	466	5	-1	force			-
+node	468	466	5	-1	move			-
+node	469	466	5	-1	normal			-
+node	470	461	1	-1	filtered			-
+node	471	470	6	-1	filter	block_predicate		-
+node	472	471	5	-1	force			-
+node	473	471	5	-1	move			-
+node	474	471	5	-1	normal			-
+node	475	446	1	-1	to			-
+node	476	475	2	-1	targetDimension	dimension		-
+node	477	476	6	-1	destination	block_pos		-
+node	478	477	5	-1	replace			-
+node	479	478	5	-1	force			-
+node	480	478	5	-1	move			-
+node	481	478	5	-1	normal			-
+node	482	477	5	-1	masked			-
+node	483	482	5	-1	force			-
+node	484	482	5	-1	move			-
+node	485	482	5	-1	normal			-
+node	486	477	1	-1	filtered			-
+node	487	486	6	-1	filter	block_predicate		-
+node	488	487	5	-1	force			-
+node	489	487	5	-1	move			-
+node	490	487	5	-1	normal			-
+node	491	477	5	-1	strict			-
+node	492	491	5	-1	replace			-
+node	493	492	5	-1	force			-
+node	494	492	5	-1	move			-
+node	495	492	5	-1	normal			-
+node	496	491	5	-1	masked			-
+node	497	496	5	-1	force			-
+node	498	496	5	-1	move			-
+node	499	496	5	-1	normal			-
+node	500	491	1	-1	filtered			-
+node	501	500	6	-1	filter	block_predicate		-
+node	502	501	5	-1	force			-
+node	503	501	5	-1	move			-
+node	504	501	5	-1	normal			-
+node	505	0	17	-1	compute			-
+node	506	505	1	-1	default			-
+node	507	506	1	-1	float			-
+node	508	507	6	-1	provider	context_float_provider	06	-
+node	509	508	6	-1	scale	float	00	-
+node	510	506	1	-1	integer			-
+node	511	510	6	-1	provider	context_int_provider	06	-
+node	512	505	1	-1	block			-
+node	513	512	2	-1	computePos	block_pos		-
+node	514	513	1	-1	float			-
+node	515	514	6	-1	provider	context_float_provider	07	-
+node	516	515	6	-1	scale	float	00	-
+node	517	513	1	-1	integer			-
+node	518	517	6	-1	provider	context_int_provider	07	-
+node	519	505	1	-1	entity			-
+node	520	519	2	-1	computeTarget	entity	01	-
+node	521	520	1	-1	float			-
+node	522	521	6	-1	provider	context_float_provider	08	-
+node	523	522	6	-1	scale	float	00	-
+node	524	520	1	-1	integer			-
+node	525	524	6	-1	provider	context_int_provider	08	-
+node	526	0	17	-1	damage			-
+node	527	526	2	-1	target	entity	01	-
+node	528	527	6	-1	amount	float	0100000000	-
+node	529	528	6	-1	damageType	resource	156d696e6563726166743a64616d6167655f74797065	-
+node	530	529	1	-1	at			-
+node	531	530	6	-1	location	vec3	01	-
+node	532	529	1	-1	by			-
+node	533	532	6	-1	entity	entity	01	-
+node	534	533	1	-1	from			-
+node	535	534	6	-1	cause	entity	01	-
+node	536	0	17	-1	data			-
+node	537	536	1	-1	merge			-
+node	538	537	1	-1	entity			-
+node	539	538	2	-1	target	entity	01	-
+node	540	539	6	-1	nbt	nbt_compound_tag		-
+node	541	537	1	-1	block			-
+node	542	541	2	-1	target	block_pos		-
+node	543	542	6	-1	nbt	nbt_compound_tag		-
+node	544	537	1	-1	storage			-
+node	545	544	2	-1	target	resource_location		-
+node	546	545	6	-1	nbt	nbt_compound_tag		-
+node	547	536	1	-1	get			-
+node	548	547	1	-1	entity			-
+node	549	548	6	-1	target	entity	01	-
+node	550	549	6	-1	path	nbt_path		-
+node	551	550	6	-1	scale	double	00	-
+node	552	547	1	-1	block			-
+node	553	552	6	-1	target	block_pos		-
+node	554	553	6	-1	path	nbt_path		-
+node	555	554	6	-1	scale	double	00	-
+node	556	547	1	-1	storage			-
+node	557	556	6	-1	target	resource_location		-
+node	558	557	6	-1	path	nbt_path		-
+node	559	558	6	-1	scale	double	00	-
+node	560	536	1	-1	remove			-
+node	561	560	1	-1	entity			-
+node	562	561	2	-1	target	entity	01	-
+node	563	562	6	-1	path	nbt_path		-
+node	564	560	1	-1	block			-
+node	565	564	2	-1	target	block_pos		-
+node	566	565	6	-1	path	nbt_path		-
+node	567	560	1	-1	storage			-
+node	568	567	2	-1	target	resource_location		-
+node	569	568	6	-1	path	nbt_path		-
+node	570	536	1	-1	modify			-
+node	571	570	1	-1	entity			-
+node	572	571	2	-1	target	entity	01	-
+node	573	572	2	-1	targetPath	nbt_path		-
+node	574	573	1	-1	insert			-
+node	575	574	2	-1	index	integer	00	-
+node	576	575	1	-1	from			-
+node	577	576	1	-1	entity			-
+node	578	577	6	-1	source	entity	01	-
+node	579	578	6	-1	sourcePath	nbt_path		-
+node	580	576	1	-1	block			-
+node	581	580	6	-1	source	block_pos		-
+node	582	581	6	-1	sourcePath	nbt_path		-
+node	583	576	1	-1	storage			-
+node	584	583	6	-1	source	resource_location		-
+node	585	584	6	-1	sourcePath	nbt_path		-
+node	586	575	1	-1	string			-
+node	587	586	1	-1	entity			-
+node	588	587	6	-1	source	entity	01	-
+node	589	588	6	-1	sourcePath	nbt_path		-
+node	590	589	6	-1	start	integer	00	-
+node	591	590	6	-1	end	integer	00	-
+node	592	586	1	-1	block			-
+node	593	592	6	-1	source	block_pos		-
+node	594	593	6	-1	sourcePath	nbt_path		-
+node	595	594	6	-1	start	integer	00	-
+node	596	595	6	-1	end	integer	00	-
+node	597	586	1	-1	storage			-
+node	598	597	6	-1	source	resource_location		-
+node	599	598	6	-1	sourcePath	nbt_path		-
+node	600	599	6	-1	start	integer	00	-
+node	601	600	6	-1	end	integer	00	-
+node	602	575	1	-1	compute			-
+node	603	602	1	-1	default			-
+node	604	603	1	-1	float			-
+node	605	604	6	-1	provider	context_float_provider	06	-
+node	606	603	1	-1	integer			-
+node	607	606	6	-1	provider	context_int_provider	06	-
+node	608	602	1	-1	block			-
+node	609	608	2	-1	computePos	block_pos		-
+node	610	609	1	-1	float			-
+node	611	610	6	-1	provider	context_float_provider	07	-
+node	612	609	1	-1	integer			-
+node	613	612	6	-1	provider	context_int_provider	07	-
+node	614	602	1	-1	entity			-
+node	615	614	2	-1	computeTarget	entity	01	-
+node	616	615	1	-1	float			-
+node	617	616	6	-1	provider	context_float_provider	08	-
+node	618	615	1	-1	integer			-
+node	619	618	6	-1	provider	context_int_provider	08	-
+node	620	575	1	-1	value			-
+node	621	620	6	-1	value	nbt_tag		-
+node	622	573	1	-1	prepend			-
+node	623	622	1	-1	from			-
+node	624	623	1	-1	entity			-
+node	625	624	6	-1	source	entity	01	-
+node	626	625	6	-1	sourcePath	nbt_path		-
+node	627	623	1	-1	block			-
+node	628	627	6	-1	source	block_pos		-
+node	629	628	6	-1	sourcePath	nbt_path		-
+node	630	623	1	-1	storage			-
+node	631	630	6	-1	source	resource_location		-
+node	632	631	6	-1	sourcePath	nbt_path		-
+node	633	622	1	-1	string			-
+node	634	633	1	-1	entity			-
+node	635	634	6	-1	source	entity	01	-
+node	636	635	6	-1	sourcePath	nbt_path		-
+node	637	636	6	-1	start	integer	00	-
+node	638	637	6	-1	end	integer	00	-
+node	639	633	1	-1	block			-
+node	640	639	6	-1	source	block_pos		-
+node	641	640	6	-1	sourcePath	nbt_path		-
+node	642	641	6	-1	start	integer	00	-
+node	643	642	6	-1	end	integer	00	-
+node	644	633	1	-1	storage			-
+node	645	644	6	-1	source	resource_location		-
+node	646	645	6	-1	sourcePath	nbt_path		-
+node	647	646	6	-1	start	integer	00	-
+node	648	647	6	-1	end	integer	00	-
+node	649	622	1	-1	compute			-
+node	650	649	1	-1	default			-
+node	651	650	1	-1	float			-
+node	652	651	6	-1	provider	context_float_provider	06	-
+node	653	650	1	-1	integer			-
+node	654	653	6	-1	provider	context_int_provider	06	-
+node	655	649	1	-1	block			-
+node	656	655	2	-1	computePos	block_pos		-
+node	657	656	1	-1	float			-
+node	658	657	6	-1	provider	context_float_provider	07	-
+node	659	656	1	-1	integer			-
+node	660	659	6	-1	provider	context_int_provider	07	-
+node	661	649	1	-1	entity			-
+node	662	661	2	-1	computeTarget	entity	01	-
+node	663	662	1	-1	float			-
+node	664	663	6	-1	provider	context_float_provider	08	-
+node	665	662	1	-1	integer			-
+node	666	665	6	-1	provider	context_int_provider	08	-
+node	667	622	1	-1	value			-
+node	668	667	6	-1	value	nbt_tag		-
+node	669	573	1	-1	append			-
+node	670	669	1	-1	from			-
+node	671	670	1	-1	entity			-
+node	672	671	6	-1	source	entity	01	-
+node	673	672	6	-1	sourcePath	nbt_path		-
+node	674	670	1	-1	block			-
+node	675	674	6	-1	source	block_pos		-
+node	676	675	6	-1	sourcePath	nbt_path		-
+node	677	670	1	-1	storage			-
+node	678	677	6	-1	source	resource_location		-
+node	679	678	6	-1	sourcePath	nbt_path		-
+node	680	669	1	-1	string			-
+node	681	680	1	-1	entity			-
+node	682	681	6	-1	source	entity	01	-
+node	683	682	6	-1	sourcePath	nbt_path		-
+node	684	683	6	-1	start	integer	00	-
+node	685	684	6	-1	end	integer	00	-
+node	686	680	1	-1	block			-
+node	687	686	6	-1	source	block_pos		-
+node	688	687	6	-1	sourcePath	nbt_path		-
+node	689	688	6	-1	start	integer	00	-
+node	690	689	6	-1	end	integer	00	-
+node	691	680	1	-1	storage			-
+node	692	691	6	-1	source	resource_location		-
+node	693	692	6	-1	sourcePath	nbt_path		-
+node	694	693	6	-1	start	integer	00	-
+node	695	694	6	-1	end	integer	00	-
+node	696	669	1	-1	compute			-
+node	697	696	1	-1	default			-
+node	698	697	1	-1	float			-
+node	699	698	6	-1	provider	context_float_provider	06	-
+node	700	697	1	-1	integer			-
+node	701	700	6	-1	provider	context_int_provider	06	-
+node	702	696	1	-1	block			-
+node	703	702	2	-1	computePos	block_pos		-
+node	704	703	1	-1	float			-
+node	705	704	6	-1	provider	context_float_provider	07	-
+node	706	703	1	-1	integer			-
+node	707	706	6	-1	provider	context_int_provider	07	-
+node	708	696	1	-1	entity			-
+node	709	708	2	-1	computeTarget	entity	01	-
+node	710	709	1	-1	float			-
+node	711	710	6	-1	provider	context_float_provider	08	-
+node	712	709	1	-1	integer			-
+node	713	712	6	-1	provider	context_int_provider	08	-
+node	714	669	1	-1	value			-
+node	715	714	6	-1	value	nbt_tag		-
+node	716	573	1	-1	set			-
+node	717	716	1	-1	from			-
+node	718	717	1	-1	entity			-
+node	719	718	6	-1	source	entity	01	-
+node	720	719	6	-1	sourcePath	nbt_path		-
+node	721	717	1	-1	block			-
+node	722	721	6	-1	source	block_pos		-
+node	723	722	6	-1	sourcePath	nbt_path		-
+node	724	717	1	-1	storage			-
+node	725	724	6	-1	source	resource_location		-
+node	726	725	6	-1	sourcePath	nbt_path		-
+node	727	716	1	-1	string			-
+node	728	727	1	-1	entity			-
+node	729	728	6	-1	source	entity	01	-
+node	730	729	6	-1	sourcePath	nbt_path		-
+node	731	730	6	-1	start	integer	00	-
+node	732	731	6	-1	end	integer	00	-
+node	733	727	1	-1	block			-
+node	734	733	6	-1	source	block_pos		-
+node	735	734	6	-1	sourcePath	nbt_path		-
+node	736	735	6	-1	start	integer	00	-
+node	737	736	6	-1	end	integer	00	-
+node	738	727	1	-1	storage			-
+node	739	738	6	-1	source	resource_location		-
+node	740	739	6	-1	sourcePath	nbt_path		-
+node	741	740	6	-1	start	integer	00	-
+node	742	741	6	-1	end	integer	00	-
+node	743	716	1	-1	compute			-
+node	744	743	1	-1	default			-
+node	745	744	1	-1	float			-
+node	746	745	6	-1	provider	context_float_provider	06	-
+node	747	744	1	-1	integer			-
+node	748	747	6	-1	provider	context_int_provider	06	-
+node	749	743	1	-1	block			-
+node	750	749	2	-1	computePos	block_pos		-
+node	751	750	1	-1	float			-
+node	752	751	6	-1	provider	context_float_provider	07	-
+node	753	750	1	-1	integer			-
+node	754	753	6	-1	provider	context_int_provider	07	-
+node	755	743	1	-1	entity			-
+node	756	755	2	-1	computeTarget	entity	01	-
+node	757	756	1	-1	float			-
+node	758	757	6	-1	provider	context_float_provider	08	-
+node	759	756	1	-1	integer			-
+node	760	759	6	-1	provider	context_int_provider	08	-
+node	761	716	1	-1	value			-
+node	762	761	6	-1	value	nbt_tag		-
+node	763	573	1	-1	merge			-
+node	764	763	1	-1	from			-
+node	765	764	1	-1	entity			-
+node	766	765	6	-1	source	entity	01	-
+node	767	766	6	-1	sourcePath	nbt_path		-
+node	768	764	1	-1	block			-
+node	769	768	6	-1	source	block_pos		-
+node	770	769	6	-1	sourcePath	nbt_path		-
+node	771	764	1	-1	storage			-
+node	772	771	6	-1	source	resource_location		-
+node	773	772	6	-1	sourcePath	nbt_path		-
+node	774	763	1	-1	string			-
+node	775	774	1	-1	entity			-
+node	776	775	6	-1	source	entity	01	-
+node	777	776	6	-1	sourcePath	nbt_path		-
+node	778	777	6	-1	start	integer	00	-
+node	779	778	6	-1	end	integer	00	-
+node	780	774	1	-1	block			-
+node	781	780	6	-1	source	block_pos		-
+node	782	781	6	-1	sourcePath	nbt_path		-
+node	783	782	6	-1	start	integer	00	-
+node	784	783	6	-1	end	integer	00	-
+node	785	774	1	-1	storage			-
+node	786	785	6	-1	source	resource_location		-
+node	787	786	6	-1	sourcePath	nbt_path		-
+node	788	787	6	-1	start	integer	00	-
+node	789	788	6	-1	end	integer	00	-
+node	790	763	1	-1	compute			-
+node	791	790	1	-1	default			-
+node	792	791	1	-1	float			-
+node	793	792	6	-1	provider	context_float_provider	06	-
+node	794	791	1	-1	integer			-
+node	795	794	6	-1	provider	context_int_provider	06	-
+node	796	790	1	-1	block			-
+node	797	796	2	-1	computePos	block_pos		-
+node	798	797	1	-1	float			-
+node	799	798	6	-1	provider	context_float_provider	07	-
+node	800	797	1	-1	integer			-
+node	801	800	6	-1	provider	context_int_provider	07	-
+node	802	790	1	-1	entity			-
+node	803	802	2	-1	computeTarget	entity	01	-
+node	804	803	1	-1	float			-
+node	805	804	6	-1	provider	context_float_provider	08	-
+node	806	803	1	-1	integer			-
+node	807	806	6	-1	provider	context_int_provider	08	-
+node	808	763	1	-1	value			-
+node	809	808	6	-1	value	nbt_tag		-
+node	810	570	1	-1	block			-
+node	811	810	2	-1	target	block_pos		-
+node	812	811	2	-1	targetPath	nbt_path		-
+node	813	812	1	-1	insert			-
+node	814	813	2	-1	index	integer	00	-
+node	815	814	1	-1	from			-
+node	816	815	1	-1	entity			-
+node	817	816	6	-1	source	entity	01	-
+node	818	817	6	-1	sourcePath	nbt_path		-
+node	819	815	1	-1	block			-
+node	820	819	6	-1	source	block_pos		-
+node	821	820	6	-1	sourcePath	nbt_path		-
+node	822	815	1	-1	storage			-
+node	823	822	6	-1	source	resource_location		-
+node	824	823	6	-1	sourcePath	nbt_path		-
+node	825	814	1	-1	string			-
+node	826	825	1	-1	entity			-
+node	827	826	6	-1	source	entity	01	-
+node	828	827	6	-1	sourcePath	nbt_path		-
+node	829	828	6	-1	start	integer	00	-
+node	830	829	6	-1	end	integer	00	-
+node	831	825	1	-1	block			-
+node	832	831	6	-1	source	block_pos		-
+node	833	832	6	-1	sourcePath	nbt_path		-
+node	834	833	6	-1	start	integer	00	-
+node	835	834	6	-1	end	integer	00	-
+node	836	825	1	-1	storage			-
+node	837	836	6	-1	source	resource_location		-
+node	838	837	6	-1	sourcePath	nbt_path		-
+node	839	838	6	-1	start	integer	00	-
+node	840	839	6	-1	end	integer	00	-
+node	841	814	1	-1	compute			-
+node	842	841	1	-1	default			-
+node	843	842	1	-1	float			-
+node	844	843	6	-1	provider	context_float_provider	06	-
+node	845	842	1	-1	integer			-
+node	846	845	6	-1	provider	context_int_provider	06	-
+node	847	841	1	-1	block			-
+node	848	847	2	-1	computePos	block_pos		-
+node	849	848	1	-1	float			-
+node	850	849	6	-1	provider	context_float_provider	07	-
+node	851	848	1	-1	integer			-
+node	852	851	6	-1	provider	context_int_provider	07	-
+node	853	841	1	-1	entity			-
+node	854	853	2	-1	computeTarget	entity	01	-
+node	855	854	1	-1	float			-
+node	856	855	6	-1	provider	context_float_provider	08	-
+node	857	854	1	-1	integer			-
+node	858	857	6	-1	provider	context_int_provider	08	-
+node	859	814	1	-1	value			-
+node	860	859	6	-1	value	nbt_tag		-
+node	861	812	1	-1	prepend			-
+node	862	861	1	-1	from			-
+node	863	862	1	-1	entity			-
+node	864	863	6	-1	source	entity	01	-
+node	865	864	6	-1	sourcePath	nbt_path		-
+node	866	862	1	-1	block			-
+node	867	866	6	-1	source	block_pos		-
+node	868	867	6	-1	sourcePath	nbt_path		-
+node	869	862	1	-1	storage			-
+node	870	869	6	-1	source	resource_location		-
+node	871	870	6	-1	sourcePath	nbt_path		-
+node	872	861	1	-1	string			-
+node	873	872	1	-1	entity			-
+node	874	873	6	-1	source	entity	01	-
+node	875	874	6	-1	sourcePath	nbt_path		-
+node	876	875	6	-1	start	integer	00	-
+node	877	876	6	-1	end	integer	00	-
+node	878	872	1	-1	block			-
+node	879	878	6	-1	source	block_pos		-
+node	880	879	6	-1	sourcePath	nbt_path		-
+node	881	880	6	-1	start	integer	00	-
+node	882	881	6	-1	end	integer	00	-
+node	883	872	1	-1	storage			-
+node	884	883	6	-1	source	resource_location		-
+node	885	884	6	-1	sourcePath	nbt_path		-
+node	886	885	6	-1	start	integer	00	-
+node	887	886	6	-1	end	integer	00	-
+node	888	861	1	-1	compute			-
+node	889	888	1	-1	default			-
+node	890	889	1	-1	float			-
+node	891	890	6	-1	provider	context_float_provider	06	-
+node	892	889	1	-1	integer			-
+node	893	892	6	-1	provider	context_int_provider	06	-
+node	894	888	1	-1	block			-
+node	895	894	2	-1	computePos	block_pos		-
+node	896	895	1	-1	float			-
+node	897	896	6	-1	provider	context_float_provider	07	-
+node	898	895	1	-1	integer			-
+node	899	898	6	-1	provider	context_int_provider	07	-
+node	900	888	1	-1	entity			-
+node	901	900	2	-1	computeTarget	entity	01	-
+node	902	901	1	-1	float			-
+node	903	902	6	-1	provider	context_float_provider	08	-
+node	904	901	1	-1	integer			-
+node	905	904	6	-1	provider	context_int_provider	08	-
+node	906	861	1	-1	value			-
+node	907	906	6	-1	value	nbt_tag		-
+node	908	812	1	-1	append			-
+node	909	908	1	-1	from			-
+node	910	909	1	-1	entity			-
+node	911	910	6	-1	source	entity	01	-
+node	912	911	6	-1	sourcePath	nbt_path		-
+node	913	909	1	-1	block			-
+node	914	913	6	-1	source	block_pos		-
+node	915	914	6	-1	sourcePath	nbt_path		-
+node	916	909	1	-1	storage			-
+node	917	916	6	-1	source	resource_location		-
+node	918	917	6	-1	sourcePath	nbt_path		-
+node	919	908	1	-1	string			-
+node	920	919	1	-1	entity			-
+node	921	920	6	-1	source	entity	01	-
+node	922	921	6	-1	sourcePath	nbt_path		-
+node	923	922	6	-1	start	integer	00	-
+node	924	923	6	-1	end	integer	00	-
+node	925	919	1	-1	block			-
+node	926	925	6	-1	source	block_pos		-
+node	927	926	6	-1	sourcePath	nbt_path		-
+node	928	927	6	-1	start	integer	00	-
+node	929	928	6	-1	end	integer	00	-
+node	930	919	1	-1	storage			-
+node	931	930	6	-1	source	resource_location		-
+node	932	931	6	-1	sourcePath	nbt_path		-
+node	933	932	6	-1	start	integer	00	-
+node	934	933	6	-1	end	integer	00	-
+node	935	908	1	-1	compute			-
+node	936	935	1	-1	default			-
+node	937	936	1	-1	float			-
+node	938	937	6	-1	provider	context_float_provider	06	-
+node	939	936	1	-1	integer			-
+node	940	939	6	-1	provider	context_int_provider	06	-
+node	941	935	1	-1	block			-
+node	942	941	2	-1	computePos	block_pos		-
+node	943	942	1	-1	float			-
+node	944	943	6	-1	provider	context_float_provider	07	-
+node	945	942	1	-1	integer			-
+node	946	945	6	-1	provider	context_int_provider	07	-
+node	947	935	1	-1	entity			-
+node	948	947	2	-1	computeTarget	entity	01	-
+node	949	948	1	-1	float			-
+node	950	949	6	-1	provider	context_float_provider	08	-
+node	951	948	1	-1	integer			-
+node	952	951	6	-1	provider	context_int_provider	08	-
+node	953	908	1	-1	value			-
+node	954	953	6	-1	value	nbt_tag		-
+node	955	812	1	-1	set			-
+node	956	955	1	-1	from			-
+node	957	956	1	-1	entity			-
+node	958	957	6	-1	source	entity	01	-
+node	959	958	6	-1	sourcePath	nbt_path		-
+node	960	956	1	-1	block			-
+node	961	960	6	-1	source	block_pos		-
+node	962	961	6	-1	sourcePath	nbt_path		-
+node	963	956	1	-1	storage			-
+node	964	963	6	-1	source	resource_location		-
+node	965	964	6	-1	sourcePath	nbt_path		-
+node	966	955	1	-1	string			-
+node	967	966	1	-1	entity			-
+node	968	967	6	-1	source	entity	01	-
+node	969	968	6	-1	sourcePath	nbt_path		-
+node	970	969	6	-1	start	integer	00	-
+node	971	970	6	-1	end	integer	00	-
+node	972	966	1	-1	block			-
+node	973	972	6	-1	source	block_pos		-
+node	974	973	6	-1	sourcePath	nbt_path		-
+node	975	974	6	-1	start	integer	00	-
+node	976	975	6	-1	end	integer	00	-
+node	977	966	1	-1	storage			-
+node	978	977	6	-1	source	resource_location		-
+node	979	978	6	-1	sourcePath	nbt_path		-
+node	980	979	6	-1	start	integer	00	-
+node	981	980	6	-1	end	integer	00	-
+node	982	955	1	-1	compute			-
+node	983	982	1	-1	default			-
+node	984	983	1	-1	float			-
+node	985	984	6	-1	provider	context_float_provider	06	-
+node	986	983	1	-1	integer			-
+node	987	986	6	-1	provider	context_int_provider	06	-
+node	988	982	1	-1	block			-
+node	989	988	2	-1	computePos	block_pos		-
+node	990	989	1	-1	float			-
+node	991	990	6	-1	provider	context_float_provider	07	-
+node	992	989	1	-1	integer			-
+node	993	992	6	-1	provider	context_int_provider	07	-
+node	994	982	1	-1	entity			-
+node	995	994	2	-1	computeTarget	entity	01	-
+node	996	995	1	-1	float			-
+node	997	996	6	-1	provider	context_float_provider	08	-
+node	998	995	1	-1	integer			-
+node	999	998	6	-1	provider	context_int_provider	08	-
+node	1000	955	1	-1	value			-
+node	1001	1000	6	-1	value	nbt_tag		-
+node	1002	812	1	-1	merge			-
+node	1003	1002	1	-1	from			-
+node	1004	1003	1	-1	entity			-
+node	1005	1004	6	-1	source	entity	01	-
+node	1006	1005	6	-1	sourcePath	nbt_path		-
+node	1007	1003	1	-1	block			-
+node	1008	1007	6	-1	source	block_pos		-
+node	1009	1008	6	-1	sourcePath	nbt_path		-
+node	1010	1003	1	-1	storage			-
+node	1011	1010	6	-1	source	resource_location		-
+node	1012	1011	6	-1	sourcePath	nbt_path		-
+node	1013	1002	1	-1	string			-
+node	1014	1013	1	-1	entity			-
+node	1015	1014	6	-1	source	entity	01	-
+node	1016	1015	6	-1	sourcePath	nbt_path		-
+node	1017	1016	6	-1	start	integer	00	-
+node	1018	1017	6	-1	end	integer	00	-
+node	1019	1013	1	-1	block			-
+node	1020	1019	6	-1	source	block_pos		-
+node	1021	1020	6	-1	sourcePath	nbt_path		-
+node	1022	1021	6	-1	start	integer	00	-
+node	1023	1022	6	-1	end	integer	00	-
+node	1024	1013	1	-1	storage			-
+node	1025	1024	6	-1	source	resource_location		-
+node	1026	1025	6	-1	sourcePath	nbt_path		-
+node	1027	1026	6	-1	start	integer	00	-
+node	1028	1027	6	-1	end	integer	00	-
+node	1029	1002	1	-1	compute			-
+node	1030	1029	1	-1	default			-
+node	1031	1030	1	-1	float			-
+node	1032	1031	6	-1	provider	context_float_provider	06	-
+node	1033	1030	1	-1	integer			-
+node	1034	1033	6	-1	provider	context_int_provider	06	-
+node	1035	1029	1	-1	block			-
+node	1036	1035	2	-1	computePos	block_pos		-
+node	1037	1036	1	-1	float			-
+node	1038	1037	6	-1	provider	context_float_provider	07	-
+node	1039	1036	1	-1	integer			-
+node	1040	1039	6	-1	provider	context_int_provider	07	-
+node	1041	1029	1	-1	entity			-
+node	1042	1041	2	-1	computeTarget	entity	01	-
+node	1043	1042	1	-1	float			-
+node	1044	1043	6	-1	provider	context_float_provider	08	-
+node	1045	1042	1	-1	integer			-
+node	1046	1045	6	-1	provider	context_int_provider	08	-
+node	1047	1002	1	-1	value			-
+node	1048	1047	6	-1	value	nbt_tag		-
+node	1049	570	1	-1	storage			-
+node	1050	1049	2	-1	target	resource_location		-
+node	1051	1050	2	-1	targetPath	nbt_path		-
+node	1052	1051	1	-1	insert			-
+node	1053	1052	2	-1	index	integer	00	-
+node	1054	1053	1	-1	from			-
+node	1055	1054	1	-1	entity			-
+node	1056	1055	6	-1	source	entity	01	-
+node	1057	1056	6	-1	sourcePath	nbt_path		-
+node	1058	1054	1	-1	block			-
+node	1059	1058	6	-1	source	block_pos		-
+node	1060	1059	6	-1	sourcePath	nbt_path		-
+node	1061	1054	1	-1	storage			-
+node	1062	1061	6	-1	source	resource_location		-
+node	1063	1062	6	-1	sourcePath	nbt_path		-
+node	1064	1053	1	-1	string			-
+node	1065	1064	1	-1	entity			-
+node	1066	1065	6	-1	source	entity	01	-
+node	1067	1066	6	-1	sourcePath	nbt_path		-
+node	1068	1067	6	-1	start	integer	00	-
+node	1069	1068	6	-1	end	integer	00	-
+node	1070	1064	1	-1	block			-
+node	1071	1070	6	-1	source	block_pos		-
+node	1072	1071	6	-1	sourcePath	nbt_path		-
+node	1073	1072	6	-1	start	integer	00	-
+node	1074	1073	6	-1	end	integer	00	-
+node	1075	1064	1	-1	storage			-
+node	1076	1075	6	-1	source	resource_location		-
+node	1077	1076	6	-1	sourcePath	nbt_path		-
+node	1078	1077	6	-1	start	integer	00	-
+node	1079	1078	6	-1	end	integer	00	-
+node	1080	1053	1	-1	compute			-
+node	1081	1080	1	-1	default			-
+node	1082	1081	1	-1	float			-
+node	1083	1082	6	-1	provider	context_float_provider	06	-
+node	1084	1081	1	-1	integer			-
+node	1085	1084	6	-1	provider	context_int_provider	06	-
+node	1086	1080	1	-1	block			-
+node	1087	1086	2	-1	computePos	block_pos		-
+node	1088	1087	1	-1	float			-
+node	1089	1088	6	-1	provider	context_float_provider	07	-
+node	1090	1087	1	-1	integer			-
+node	1091	1090	6	-1	provider	context_int_provider	07	-
+node	1092	1080	1	-1	entity			-
+node	1093	1092	2	-1	computeTarget	entity	01	-
+node	1094	1093	1	-1	float			-
+node	1095	1094	6	-1	provider	context_float_provider	08	-
+node	1096	1093	1	-1	integer			-
+node	1097	1096	6	-1	provider	context_int_provider	08	-
+node	1098	1053	1	-1	value			-
+node	1099	1098	6	-1	value	nbt_tag		-
+node	1100	1051	1	-1	prepend			-
+node	1101	1100	1	-1	from			-
+node	1102	1101	1	-1	entity			-
+node	1103	1102	6	-1	source	entity	01	-
+node	1104	1103	6	-1	sourcePath	nbt_path		-
+node	1105	1101	1	-1	block			-
+node	1106	1105	6	-1	source	block_pos		-
+node	1107	1106	6	-1	sourcePath	nbt_path		-
+node	1108	1101	1	-1	storage			-
+node	1109	1108	6	-1	source	resource_location		-
+node	1110	1109	6	-1	sourcePath	nbt_path		-
+node	1111	1100	1	-1	string			-
+node	1112	1111	1	-1	entity			-
+node	1113	1112	6	-1	source	entity	01	-
+node	1114	1113	6	-1	sourcePath	nbt_path		-
+node	1115	1114	6	-1	start	integer	00	-
+node	1116	1115	6	-1	end	integer	00	-
+node	1117	1111	1	-1	block			-
+node	1118	1117	6	-1	source	block_pos		-
+node	1119	1118	6	-1	sourcePath	nbt_path		-
+node	1120	1119	6	-1	start	integer	00	-
+node	1121	1120	6	-1	end	integer	00	-
+node	1122	1111	1	-1	storage			-
+node	1123	1122	6	-1	source	resource_location		-
+node	1124	1123	6	-1	sourcePath	nbt_path		-
+node	1125	1124	6	-1	start	integer	00	-
+node	1126	1125	6	-1	end	integer	00	-
+node	1127	1100	1	-1	compute			-
+node	1128	1127	1	-1	default			-
+node	1129	1128	1	-1	float			-
+node	1130	1129	6	-1	provider	context_float_provider	06	-
+node	1131	1128	1	-1	integer			-
+node	1132	1131	6	-1	provider	context_int_provider	06	-
+node	1133	1127	1	-1	block			-
+node	1134	1133	2	-1	computePos	block_pos		-
+node	1135	1134	1	-1	float			-
+node	1136	1135	6	-1	provider	context_float_provider	07	-
+node	1137	1134	1	-1	integer			-
+node	1138	1137	6	-1	provider	context_int_provider	07	-
+node	1139	1127	1	-1	entity			-
+node	1140	1139	2	-1	computeTarget	entity	01	-
+node	1141	1140	1	-1	float			-
+node	1142	1141	6	-1	provider	context_float_provider	08	-
+node	1143	1140	1	-1	integer			-
+node	1144	1143	6	-1	provider	context_int_provider	08	-
+node	1145	1100	1	-1	value			-
+node	1146	1145	6	-1	value	nbt_tag		-
+node	1147	1051	1	-1	append			-
+node	1148	1147	1	-1	from			-
+node	1149	1148	1	-1	entity			-
+node	1150	1149	6	-1	source	entity	01	-
+node	1151	1150	6	-1	sourcePath	nbt_path		-
+node	1152	1148	1	-1	block			-
+node	1153	1152	6	-1	source	block_pos		-
+node	1154	1153	6	-1	sourcePath	nbt_path		-
+node	1155	1148	1	-1	storage			-
+node	1156	1155	6	-1	source	resource_location		-
+node	1157	1156	6	-1	sourcePath	nbt_path		-
+node	1158	1147	1	-1	string			-
+node	1159	1158	1	-1	entity			-
+node	1160	1159	6	-1	source	entity	01	-
+node	1161	1160	6	-1	sourcePath	nbt_path		-
+node	1162	1161	6	-1	start	integer	00	-
+node	1163	1162	6	-1	end	integer	00	-
+node	1164	1158	1	-1	block			-
+node	1165	1164	6	-1	source	block_pos		-
+node	1166	1165	6	-1	sourcePath	nbt_path		-
+node	1167	1166	6	-1	start	integer	00	-
+node	1168	1167	6	-1	end	integer	00	-
+node	1169	1158	1	-1	storage			-
+node	1170	1169	6	-1	source	resource_location		-
+node	1171	1170	6	-1	sourcePath	nbt_path		-
+node	1172	1171	6	-1	start	integer	00	-
+node	1173	1172	6	-1	end	integer	00	-
+node	1174	1147	1	-1	compute			-
+node	1175	1174	1	-1	default			-
+node	1176	1175	1	-1	float			-
+node	1177	1176	6	-1	provider	context_float_provider	06	-
+node	1178	1175	1	-1	integer			-
+node	1179	1178	6	-1	provider	context_int_provider	06	-
+node	1180	1174	1	-1	block			-
+node	1181	1180	2	-1	computePos	block_pos		-
+node	1182	1181	1	-1	float			-
+node	1183	1182	6	-1	provider	context_float_provider	07	-
+node	1184	1181	1	-1	integer			-
+node	1185	1184	6	-1	provider	context_int_provider	07	-
+node	1186	1174	1	-1	entity			-
+node	1187	1186	2	-1	computeTarget	entity	01	-
+node	1188	1187	1	-1	float			-
+node	1189	1188	6	-1	provider	context_float_provider	08	-
+node	1190	1187	1	-1	integer			-
+node	1191	1190	6	-1	provider	context_int_provider	08	-
+node	1192	1147	1	-1	value			-
+node	1193	1192	6	-1	value	nbt_tag		-
+node	1194	1051	1	-1	set			-
+node	1195	1194	1	-1	from			-
+node	1196	1195	1	-1	entity			-
+node	1197	1196	6	-1	source	entity	01	-
+node	1198	1197	6	-1	sourcePath	nbt_path		-
+node	1199	1195	1	-1	block			-
+node	1200	1199	6	-1	source	block_pos		-
+node	1201	1200	6	-1	sourcePath	nbt_path		-
+node	1202	1195	1	-1	storage			-
+node	1203	1202	6	-1	source	resource_location		-
+node	1204	1203	6	-1	sourcePath	nbt_path		-
+node	1205	1194	1	-1	string			-
+node	1206	1205	1	-1	entity			-
+node	1207	1206	6	-1	source	entity	01	-
+node	1208	1207	6	-1	sourcePath	nbt_path		-
+node	1209	1208	6	-1	start	integer	00	-
+node	1210	1209	6	-1	end	integer	00	-
+node	1211	1205	1	-1	block			-
+node	1212	1211	6	-1	source	block_pos		-
+node	1213	1212	6	-1	sourcePath	nbt_path		-
+node	1214	1213	6	-1	start	integer	00	-
+node	1215	1214	6	-1	end	integer	00	-
+node	1216	1205	1	-1	storage			-
+node	1217	1216	6	-1	source	resource_location		-
+node	1218	1217	6	-1	sourcePath	nbt_path		-
+node	1219	1218	6	-1	start	integer	00	-
+node	1220	1219	6	-1	end	integer	00	-
+node	1221	1194	1	-1	compute			-
+node	1222	1221	1	-1	default			-
+node	1223	1222	1	-1	float			-
+node	1224	1223	6	-1	provider	context_float_provider	06	-
+node	1225	1222	1	-1	integer			-
+node	1226	1225	6	-1	provider	context_int_provider	06	-
+node	1227	1221	1	-1	block			-
+node	1228	1227	2	-1	computePos	block_pos		-
+node	1229	1228	1	-1	float			-
+node	1230	1229	6	-1	provider	context_float_provider	07	-
+node	1231	1228	1	-1	integer			-
+node	1232	1231	6	-1	provider	context_int_provider	07	-
+node	1233	1221	1	-1	entity			-
+node	1234	1233	2	-1	computeTarget	entity	01	-
+node	1235	1234	1	-1	float			-
+node	1236	1235	6	-1	provider	context_float_provider	08	-
+node	1237	1234	1	-1	integer			-
+node	1238	1237	6	-1	provider	context_int_provider	08	-
+node	1239	1194	1	-1	value			-
+node	1240	1239	6	-1	value	nbt_tag		-
+node	1241	1051	1	-1	merge			-
+node	1242	1241	1	-1	from			-
+node	1243	1242	1	-1	entity			-
+node	1244	1243	6	-1	source	entity	01	-
+node	1245	1244	6	-1	sourcePath	nbt_path		-
+node	1246	1242	1	-1	block			-
+node	1247	1246	6	-1	source	block_pos		-
+node	1248	1247	6	-1	sourcePath	nbt_path		-
+node	1249	1242	1	-1	storage			-
+node	1250	1249	6	-1	source	resource_location		-
+node	1251	1250	6	-1	sourcePath	nbt_path		-
+node	1252	1241	1	-1	string			-
+node	1253	1252	1	-1	entity			-
+node	1254	1253	6	-1	source	entity	01	-
+node	1255	1254	6	-1	sourcePath	nbt_path		-
+node	1256	1255	6	-1	start	integer	00	-
+node	1257	1256	6	-1	end	integer	00	-
+node	1258	1252	1	-1	block			-
+node	1259	1258	6	-1	source	block_pos		-
+node	1260	1259	6	-1	sourcePath	nbt_path		-
+node	1261	1260	6	-1	start	integer	00	-
+node	1262	1261	6	-1	end	integer	00	-
+node	1263	1252	1	-1	storage			-
+node	1264	1263	6	-1	source	resource_location		-
+node	1265	1264	6	-1	sourcePath	nbt_path		-
+node	1266	1265	6	-1	start	integer	00	-
+node	1267	1266	6	-1	end	integer	00	-
+node	1268	1241	1	-1	compute			-
+node	1269	1268	1	-1	default			-
+node	1270	1269	1	-1	float			-
+node	1271	1270	6	-1	provider	context_float_provider	06	-
+node	1272	1269	1	-1	integer			-
+node	1273	1272	6	-1	provider	context_int_provider	06	-
+node	1274	1268	1	-1	block			-
+node	1275	1274	2	-1	computePos	block_pos		-
+node	1276	1275	1	-1	float			-
+node	1277	1276	6	-1	provider	context_float_provider	07	-
+node	1278	1275	1	-1	integer			-
+node	1279	1278	6	-1	provider	context_int_provider	07	-
+node	1280	1268	1	-1	entity			-
+node	1281	1280	2	-1	computeTarget	entity	01	-
+node	1282	1281	1	-1	float			-
+node	1283	1282	6	-1	provider	context_float_provider	08	-
+node	1284	1281	1	-1	integer			-
+node	1285	1284	6	-1	provider	context_int_provider	08	-
+node	1286	1241	1	-1	value			-
+node	1287	1286	6	-1	value	nbt_tag		-
+node	1288	0	17	-1	datapack			-
+node	1289	1288	1	-1	enable			-
+node	1290	1289	6	-1	name	quoted_string		-
+node	1291	1290	1	-1	after			-
+node	1292	1291	6	-1	existing	quoted_string		-
+node	1293	1290	1	-1	before			-
+node	1294	1293	6	-1	existing	quoted_string		-
+node	1295	1290	5	-1	last			-
+node	1296	1290	5	-1	first			-
+node	1297	1288	1	-1	disable			-
+node	1298	1297	6	-1	name	quoted_string		-
+node	1299	1288	5	-1	list			-
+node	1300	1299	5	-1	available			-
+node	1301	1299	5	-1	enabled			-
+node	1302	1288	33	-1	create			-
+node	1303	1302	2	-1	id	quoted_string		-
+node	1304	1303	6	-1	description	component		-
+node	1305	0	25	-1	debug			-
+node	1306	1305	5	-1	start			-
+node	1307	1305	5	-1	stop			-
+node	1308	1305	25	-1	function			-
+node	1309	1308	6	-1	name	function		-
+node	1310	0	17	-1	defaultgamemode			-
+node	1311	1310	6	-1	gamemode	gamemode		-
+node	1312	0	17	-1	dialog			-
+node	1313	1312	1	-1	show			-
+node	1314	1313	2	-1	targets	entity	02	-
+node	1315	1314	6	-1	dialog	dialog		-
+node	1316	1312	1	-1	clear			-
+node	1317	1316	6	-1	targets	entity	02	-
+node	1318	0	21	-1	difficulty			-
+node	1319	1318	5	-1	peaceful			-
+node	1320	1318	5	-1	easy			-
+node	1321	1318	5	-1	normal			-
+node	1322	1318	5	-1	hard			-
+node	1323	0	17	-1	effect			-
+node	1324	1323	5	-1	clear			-
+node	1325	1324	6	-1	targets	entity	00	-
+node	1326	1325	6	-1	effect	resource_or_tag	146d696e6563726166743a6d6f625f656666656374	-
+node	1327	1323	1	-1	give			-
+node	1328	1327	2	-1	targets	entity	00	-
+node	1329	1328	6	-1	effect	resource_or_tag	146d696e6563726166743a6d6f625f656666656374	-
+node	1330	1329	6	-1	seconds	integer	0300000001000f4240	-
+node	1331	1330	6	-1	amplifier	integer	0300000000000000ff	-
+node	1332	1331	6	-1	hideParticles	bool		-
+node	1333	1329	5	-1	infinite			-
+node	1334	1333	6	-1	amplifier	integer	0300000000000000ff	-
+node	1335	1334	6	-1	hideParticles	bool		-
+node	1336	0	1	-1	me			-
+node	1337	1336	6	-1	action	message		-
+node	1338	0	17	-1	enchant			-
+node	1339	1338	2	-1	targets	entity	00	-
+node	1340	1339	6	-1	enchantment	resource	156d696e6563726166743a656e6368616e746d656e74	-
+node	1341	1340	6	-1	level	integer	0100000000	-
+node	1342	0	17	-1	experience			-
+node	1343	1342	1	-1	add			-
+node	1344	1343	2	-1	target	entity	02	-
+node	1345	1344	6	-1	amount	integer	00	-
+node	1346	1345	5	-1	points			-
+node	1347	1345	5	-1	levels			-
+node	1348	1342	1	-1	set			-
+node	1349	1348	2	-1	target	entity	02	-
+node	1350	1349	6	-1	amount	integer	0100000000	-
+node	1351	1350	5	-1	points			-
+node	1352	1350	5	-1	levels			-
+node	1353	1342	1	-1	query			-
+node	1354	1353	2	-1	target	entity	03	-
+node	1355	1354	5	-1	points			-
+node	1356	1354	5	-1	levels			-
+node	1357	0	17	1342	xp			-
+node	1358	0	17	-1	fill			-
+node	1359	1358	2	-1	from	block_pos		-
+node	1360	1359	2	-1	to	block_pos		-
+node	1361	1360	6	-1	block	block_state		-
+node	1362	1361	5	-1	outline			-
+node	1363	1361	5	-1	hollow			-
+node	1364	1361	5	-1	destroy			-
+node	1365	1361	5	-1	strict			-
+node	1366	1361	5	-1	replace			-
+node	1367	1366	6	-1	filter	block_predicate		-
+node	1368	1367	5	-1	outline			-
+node	1369	1367	5	-1	hollow			-
+node	1370	1367	5	-1	destroy			-
+node	1371	1367	5	-1	strict			-
+node	1372	1361	5	-1	keep			-
+node	1373	0	17	-1	fillbiome			-
+node	1374	1373	2	-1	from	block_pos		-
+node	1375	1374	2	-1	to	block_pos		-
+node	1376	1375	6	-1	biome	resource	186d696e6563726166743a776f726c6467656e2f62696f6d65	-
+node	1377	1376	1	-1	replace			-
+node	1378	1377	6	-1	filter	resource_or_tag	186d696e6563726166743a776f726c6467656e2f62696f6d65	-
+node	1379	0	17	-1	forceload			-
+node	1380	1379	1	-1	add			-
+node	1381	1380	6	-1	from	column_pos		-
+node	1382	1381	6	-1	to	column_pos		-
+node	1383	1379	1	-1	remove			-
+node	1384	1383	6	-1	from	column_pos		-
+node	1385	1384	6	-1	to	column_pos		-
+node	1386	1383	5	-1	all			-
+node	1387	1379	5	-1	query			-
+node	1388	1387	6	-1	pos	column_pos		-
+node	1389	0	17	-1	function			-
+node	1390	1389	6	-1	name	function		-
+node	1391	1390	6	-1	arguments	nbt_compound_tag		-
+node	1392	1390	1	-1	with			-
+node	1393	1392	1	-1	entity			-
+node	1394	1393	6	-1	source	entity	01	-
+node	1395	1394	6	-1	path	nbt_path		-
+node	1396	1392	1	-1	block			-
+node	1397	1396	6	-1	source	block_pos		-
+node	1398	1397	6	-1	path	nbt_path		-
+node	1399	1392	1	-1	storage			-
+node	1400	1399	6	-1	source	resource_location		-
+node	1401	1400	6	-1	path	nbt_path		-
+node	1402	0	17	-1	gamemode			-
+node	1403	1402	6	-1	gamemode	gamemode		-
+node	1404	1403	6	-1	target	entity	02	-
+node	1405	0	17	-1	gamerule			-
+node	1406	1405	5	-1	keep_inventory			-
+node	1407	1406	6	-1	value	bool		-
+node	1408	1405	5	-1	minecraft:keep_inventory			-
+node	1409	1408	6	-1	value	bool		-
+node	1410	1405	5	-1	log_admin_commands			-
+node	1411	1410	6	-1	value	bool		-
+node	1412	1405	5	-1	minecraft:log_admin_commands			-
+node	1413	1412	6	-1	value	bool		-
+node	1414	1405	5	-1	freeze_damage			-
+node	1415	1414	6	-1	value	bool		-
+node	1416	1405	5	-1	minecraft:freeze_damage			-
+node	1417	1416	6	-1	value	bool		-
+node	1418	1405	5	-1	command_blocks_work			-
+node	1419	1418	6	-1	value	bool		-
+node	1420	1405	5	-1	minecraft:command_blocks_work			-
+node	1421	1420	6	-1	value	bool		-
+node	1422	1405	5	-1	max_minecart_speed			-
+node	1423	1422	6	-1	value	integer	0300000001000003e8	-
+node	1424	1405	5	-1	minecraft:max_minecart_speed			-
+node	1425	1424	6	-1	value	integer	0300000001000003e8	-
+node	1426	1405	5	-1	water_source_conversion			-
+node	1427	1426	6	-1	value	bool		-
+node	1428	1405	5	-1	minecraft:water_source_conversion			-
+node	1429	1428	6	-1	value	bool		-
+node	1430	1405	5	-1	universal_anger			-
+node	1431	1430	6	-1	value	bool		-
+node	1432	1405	5	-1	minecraft:universal_anger			-
+node	1433	1432	6	-1	value	bool		-
+node	1434	1405	5	-1	advance_weather			-
+node	1435	1434	6	-1	value	bool		-
+node	1436	1405	5	-1	minecraft:advance_weather			-
+node	1437	1436	6	-1	value	bool		-
+node	1438	1405	5	-1	mob_drops			-
+node	1439	1438	6	-1	value	bool		-
+node	1440	1405	5	-1	minecraft:mob_drops			-
+node	1441	1440	6	-1	value	bool		-
+node	1442	1405	5	-1	advance_time			-
+node	1443	1442	6	-1	value	bool		-
+node	1444	1405	5	-1	minecraft:advance_time			-
+node	1445	1444	6	-1	value	bool		-
+node	1446	1405	5	-1	player_movement_check			-
+node	1447	1446	6	-1	value	bool		-
+node	1448	1405	5	-1	minecraft:player_movement_check			-
+node	1449	1448	6	-1	value	bool		-
+node	1450	1405	5	-1	natural_health_regeneration			-
+node	1451	1450	6	-1	value	bool		-
+node	1452	1405	5	-1	minecraft:natural_health_regeneration			-
+node	1453	1452	6	-1	value	bool		-
+node	1454	1405	5	-1	projectiles_can_break_blocks			-
+node	1455	1454	6	-1	value	bool		-
+node	1456	1405	5	-1	minecraft:projectiles_can_break_blocks			-
+node	1457	1456	6	-1	value	bool		-
+node	1458	1405	5	-1	spawn_wandering_traders			-
+node	1459	1458	6	-1	value	bool		-
+node	1460	1405	5	-1	minecraft:spawn_wandering_traders			-
+node	1461	1460	6	-1	value	bool		-
+node	1462	1405	5	-1	mob_griefing			-
+node	1463	1462	6	-1	value	bool		-
+node	1464	1405	5	-1	minecraft:mob_griefing			-
+node	1465	1464	6	-1	value	bool		-
+node	1466	1405	5	-1	players_nether_portal_creative_delay			-
+node	1467	1466	6	-1	value	integer	0100000000	-
+node	1468	1405	5	-1	minecraft:players_nether_portal_creative_delay			-
+node	1469	1468	6	-1	value	integer	0100000000	-
+node	1470	1405	5	-1	global_sound_events			-
+node	1471	1470	6	-1	value	bool		-
+node	1472	1405	5	-1	minecraft:global_sound_events			-
+node	1473	1472	6	-1	value	bool		-
+node	1474	1405	5	-1	fire_damage			-
+node	1475	1474	6	-1	value	bool		-
+node	1476	1405	5	-1	minecraft:fire_damage			-
+node	1477	1476	6	-1	value	bool		-
+node	1478	1405	5	-1	spawn_mobs			-
+node	1479	1478	6	-1	value	bool		-
+node	1480	1405	5	-1	minecraft:spawn_mobs			-
+node	1481	1480	6	-1	value	bool		-
+node	1482	1405	5	-1	respawn_radius			-
+node	1483	1482	6	-1	value	integer	0100000000	-
+node	1484	1405	5	-1	minecraft:respawn_radius			-
+node	1485	1484	6	-1	value	integer	0100000000	-
+node	1486	1405	5	-1	spawn_wardens			-
+node	1487	1486	6	-1	value	bool		-
+node	1488	1405	5	-1	minecraft:spawn_wardens			-
+node	1489	1488	6	-1	value	bool		-
+node	1490	1405	5	-1	send_command_feedback			-
+node	1491	1490	6	-1	value	bool		-
+node	1492	1405	5	-1	minecraft:send_command_feedback			-
+node	1493	1492	6	-1	value	bool		-
+node	1494	1405	5	-1	block_drops			-
+node	1495	1494	6	-1	value	bool		-
+node	1496	1405	5	-1	minecraft:block_drops			-
+node	1497	1496	6	-1	value	bool		-
+node	1498	1405	5	-1	max_command_sequence_length			-
+node	1499	1498	6	-1	value	integer	0100000000	-
+node	1500	1405	5	-1	minecraft:max_command_sequence_length			-
+node	1501	1500	6	-1	value	integer	0100000000	-
+node	1502	1405	5	-1	players_sleeping_percentage			-
+node	1503	1502	6	-1	value	integer	0100000000	-
+node	1504	1405	5	-1	minecraft:players_sleeping_percentage			-
+node	1505	1504	6	-1	value	integer	0100000000	-
+node	1506	1405	5	-1	spawner_blocks_work			-
+node	1507	1506	6	-1	value	bool		-
+node	1508	1405	5	-1	minecraft:spawner_blocks_work			-
+node	1509	1508	6	-1	value	bool		-
+node	1510	1405	5	-1	spread_vines			-
+node	1511	1510	6	-1	value	bool		-
+node	1512	1405	5	-1	minecraft:spread_vines			-
+node	1513	1512	6	-1	value	bool		-
+node	1514	1405	5	-1	max_snow_accumulation_height			-
+node	1515	1514	6	-1	value	integer	030000000000000008	-
+node	1516	1405	5	-1	minecraft:max_snow_accumulation_height			-
+node	1517	1516	6	-1	value	integer	030000000000000008	-
+node	1518	1405	5	-1	entity_drops			-
+node	1519	1518	6	-1	value	bool		-
+node	1520	1405	5	-1	minecraft:entity_drops			-
+node	1521	1520	6	-1	value	bool		-
+node	1522	1405	5	-1	random_tick_speed			-
+node	1523	1522	6	-1	value	integer	0100000000	-
+node	1524	1405	5	-1	minecraft:random_tick_speed			-
+node	1525	1524	6	-1	value	integer	0100000000	-
+node	1526	1405	5	-1	forgive_dead_players			-
+node	1527	1526	6	-1	value	bool		-
+node	1528	1405	5	-1	minecraft:forgive_dead_players			-
+node	1529	1528	6	-1	value	bool		-
+node	1530	1405	5	-1	show_advancement_messages			-
+node	1531	1530	6	-1	value	bool		-
+node	1532	1405	5	-1	minecraft:show_advancement_messages			-
+node	1533	1532	6	-1	value	bool		-
+node	1534	1405	5	-1	max_block_modifications			-
+node	1535	1534	6	-1	value	integer	0100000001	-
+node	1536	1405	5	-1	minecraft:max_block_modifications			-
+node	1537	1536	6	-1	value	integer	0100000001	-
+node	1538	1405	5	-1	raids			-
+node	1539	1538	6	-1	value	bool		-
+node	1540	1405	5	-1	minecraft:raids			-
+node	1541	1540	6	-1	value	bool		-
+node	1542	1405	5	-1	spawn_monsters			-
+node	1543	1542	6	-1	value	bool		-
+node	1544	1405	5	-1	minecraft:spawn_monsters			-
+node	1545	1544	6	-1	value	bool		-
+node	1546	1405	5	-1	limited_crafting			-
+node	1547	1546	6	-1	value	bool		-
+node	1548	1405	5	-1	minecraft:limited_crafting			-
+node	1549	1548	6	-1	value	bool		-
+node	1550	1405	5	-1	tnt_explodes			-
+node	1551	1550	6	-1	value	bool		-
+node	1552	1405	5	-1	minecraft:tnt_explodes			-
+node	1553	1552	6	-1	value	bool		-
+node	1554	1405	5	-1	spectators_generate_chunks			-
+node	1555	1554	6	-1	value	bool		-
+node	1556	1405	5	-1	minecraft:spectators_generate_chunks			-
+node	1557	1556	6	-1	value	bool		-
+node	1558	1405	5	-1	max_command_forks			-
+node	1559	1558	6	-1	value	integer	0100000000	-
+node	1560	1405	5	-1	minecraft:max_command_forks			-
+node	1561	1560	6	-1	value	integer	0100000000	-
+node	1562	1405	5	-1	players_nether_portal_default_delay			-
+node	1563	1562	6	-1	value	integer	0100000000	-
+node	1564	1405	5	-1	minecraft:players_nether_portal_default_delay			-
+node	1565	1564	6	-1	value	integer	0100000000	-
+node	1566	1405	5	-1	ender_pearls_vanish_on_death			-
+node	1567	1566	6	-1	value	bool		-
+node	1568	1405	5	-1	minecraft:ender_pearls_vanish_on_death			-
+node	1569	1568	6	-1	value	bool		-
+node	1570	1405	5	-1	show_death_messages			-
+node	1571	1570	6	-1	value	bool		-
+node	1572	1405	5	-1	minecraft:show_death_messages			-
+node	1573	1572	6	-1	value	bool		-
+node	1574	1405	5	-1	elytra_movement_check			-
+node	1575	1574	6	-1	value	bool		-
+node	1576	1405	5	-1	minecraft:elytra_movement_check			-
+node	1577	1576	6	-1	value	bool		-
+node	1578	1405	5	-1	pvp			-
+node	1579	1578	6	-1	value	bool		-
+node	1580	1405	5	-1	minecraft:pvp			-
+node	1581	1580	6	-1	value	bool		-
+node	1582	1405	5	-1	spawn_phantoms			-
+node	1583	1582	6	-1	value	bool		-
+node	1584	1405	5	-1	minecraft:spawn_phantoms			-
+node	1585	1584	6	-1	value	bool		-
+node	1586	1405	5	-1	immediate_respawn			-
+node	1587	1586	6	-1	value	bool		-
+node	1588	1405	5	-1	minecraft:immediate_respawn			-
+node	1589	1588	6	-1	value	bool		-
+node	1590	1405	5	-1	command_block_output			-
+node	1591	1590	6	-1	value	bool		-
+node	1592	1405	5	-1	minecraft:command_block_output			-
+node	1593	1592	6	-1	value	bool		-
+node	1594	1405	5	-1	reduced_debug_info			-
+node	1595	1594	6	-1	value	bool		-
+node	1596	1405	5	-1	minecraft:reduced_debug_info			-
+node	1597	1596	6	-1	value	bool		-
+node	1598	1405	5	-1	block_explosion_drop_decay			-
+node	1599	1598	6	-1	value	bool		-
+node	1600	1405	5	-1	minecraft:block_explosion_drop_decay			-
+node	1601	1600	6	-1	value	bool		-
+node	1602	1405	5	-1	spawn_patrols			-
+node	1603	1602	6	-1	value	bool		-
+node	1604	1405	5	-1	minecraft:spawn_patrols			-
+node	1605	1604	6	-1	value	bool		-
+node	1606	1405	5	-1	locator_bar			-
+node	1607	1606	6	-1	value	bool		-
+node	1608	1405	5	-1	minecraft:locator_bar			-
+node	1609	1608	6	-1	value	bool		-
+node	1610	1405	5	-1	fall_damage			-
+node	1611	1610	6	-1	value	bool		-
+node	1612	1405	5	-1	minecraft:fall_damage			-
+node	1613	1612	6	-1	value	bool		-
+node	1614	1405	5	-1	fire_spread_radius_around_player			-
+node	1615	1614	6	-1	value	integer	01ffffffff	-
+node	1616	1405	5	-1	minecraft:fire_spread_radius_around_player			-
+node	1617	1616	6	-1	value	integer	01ffffffff	-
+node	1618	1405	5	-1	drowning_damage			-
+node	1619	1618	6	-1	value	bool		-
+node	1620	1405	5	-1	minecraft:drowning_damage			-
+node	1621	1620	6	-1	value	bool		-
+node	1622	1405	5	-1	max_entity_cramming			-
+node	1623	1622	6	-1	value	integer	0100000000	-
+node	1624	1405	5	-1	minecraft:max_entity_cramming			-
+node	1625	1624	6	-1	value	integer	0100000000	-
+node	1626	1405	5	-1	mob_explosion_drop_decay			-
+node	1627	1626	6	-1	value	bool		-
+node	1628	1405	5	-1	minecraft:mob_explosion_drop_decay			-
+node	1629	1628	6	-1	value	bool		-
+node	1630	1405	5	-1	lava_source_conversion			-
+node	1631	1630	6	-1	value	bool		-
+node	1632	1405	5	-1	minecraft:lava_source_conversion			-
+node	1633	1632	6	-1	value	bool		-
+node	1634	1405	5	-1	tnt_explosion_drop_decay			-
+node	1635	1634	6	-1	value	bool		-
+node	1636	1405	5	-1	minecraft:tnt_explosion_drop_decay			-
+node	1637	1636	6	-1	value	bool		-
+node	1638	1405	5	-1	allow_entering_nether_using_portals			-
+node	1639	1638	6	-1	value	bool		-
+node	1640	1405	5	-1	minecraft:allow_entering_nether_using_portals			-
+node	1641	1640	6	-1	value	bool		-
+node	1642	0	17	-1	give			-
+node	1643	1642	2	-1	targets	entity	02	-
+node	1644	1643	6	-1	item	item_stack		-
+node	1645	1644	6	-1	count	integer	0100000001	-
+node	1646	0	5	-1	help			-
+node	1647	1646	6	-1	command	greedy_string		-
+node	1648	0	17	-1	item			-
+node	1649	1648	1	-1	replace			-
+node	1650	1649	1	-1	entity			-
+node	1651	1650	2	-1	target	entity	00	-
+node	1652	1651	2	-1	slots	slot_source	05	-
+node	1653	1652	1	-1	from			-
+node	1654	1653	1	-1	entity			-
+node	1655	1654	2	-1	source	entity	00	-
+node	1656	1655	6	-1	sourceSlots	slot_source	05	-
+node	1657	1656	6	-1	modifier	loot_modifier	04	-
+node	1658	1653	1	-1	block			-
+node	1659	1658	2	-1	source	block_pos		-
+node	1660	1659	6	-1	sourceSlots	slot_source	05	-
+node	1661	1660	6	-1	modifier	loot_modifier	04	-
+node	1662	1652	1	-1	with			-
+node	1663	1662	6	-1	item	item_stack		-
+node	1664	1663	6	-1	count	integer	030000000100000063	-
+node	1665	1649	1	-1	block			-
+node	1666	1665	2	-1	target	block_pos		-
+node	1667	1666	2	-1	slots	slot_source	05	-
+node	1668	1667	1	-1	from			-
+node	1669	1668	1	-1	entity			-
+node	1670	1669	2	-1	source	entity	00	-
+node	1671	1670	6	-1	sourceSlots	slot_source	05	-
+node	1672	1671	6	-1	modifier	loot_modifier	04	-
+node	1673	1668	1	-1	block			-
+node	1674	1673	2	-1	source	block_pos		-
+node	1675	1674	6	-1	sourceSlots	slot_source	05	-
+node	1676	1675	6	-1	modifier	loot_modifier	04	-
+node	1677	1667	1	-1	with			-
+node	1678	1677	6	-1	item	item_stack		-
+node	1679	1678	6	-1	count	integer	030000000100000063	-
+node	1680	1648	1	-1	fill			-
+node	1681	1680	1	-1	entity			-
+node	1682	1681	2	-1	target	entity	00	-
+node	1683	1682	2	-1	slots	slot_source	05	-
+node	1684	1683	1	-1	from			-
+node	1685	1684	1	-1	entity			-
+node	1686	1685	2	-1	source	entity	00	-
+node	1687	1686	6	-1	sourceSlots	slot_source	05	-
+node	1688	1687	6	-1	modifier	loot_modifier	04	-
+node	1689	1684	1	-1	block			-
+node	1690	1689	2	-1	source	block_pos		-
+node	1691	1690	6	-1	sourceSlots	slot_source	05	-
+node	1692	1691	6	-1	modifier	loot_modifier	04	-
+node	1693	1683	1	-1	with			-
+node	1694	1693	6	-1	item	item_stack		-
+node	1695	1694	6	-1	count	integer	030000000100000063	-
+node	1696	1680	1	-1	block			-
+node	1697	1696	2	-1	target	block_pos		-
+node	1698	1697	2	-1	slots	slot_source	05	-
+node	1699	1698	1	-1	from			-
+node	1700	1699	1	-1	entity			-
+node	1701	1700	2	-1	source	entity	00	-
+node	1702	1701	6	-1	sourceSlots	slot_source	05	-
+node	1703	1702	6	-1	modifier	loot_modifier	04	-
+node	1704	1699	1	-1	block			-
+node	1705	1704	2	-1	source	block_pos		-
+node	1706	1705	6	-1	sourceSlots	slot_source	05	-
+node	1707	1706	6	-1	modifier	loot_modifier	04	-
+node	1708	1698	1	-1	with			-
+node	1709	1708	6	-1	item	item_stack		-
+node	1710	1709	6	-1	count	integer	030000000100000063	-
+node	1711	1648	1	-1	override			-
+node	1712	1711	1	-1	entity			-
+node	1713	1712	2	-1	target	entity	00	-
+node	1714	1713	2	-1	slots	slot_source	05	-
+node	1715	1714	1	-1	from			-
+node	1716	1715	1	-1	entity			-
+node	1717	1716	2	-1	source	entity	00	-
+node	1718	1717	6	-1	sourceSlots	slot_source	05	-
+node	1719	1718	6	-1	modifier	loot_modifier	04	-
+node	1720	1715	1	-1	block			-
+node	1721	1720	2	-1	source	block_pos		-
+node	1722	1721	6	-1	sourceSlots	slot_source	05	-
+node	1723	1722	6	-1	modifier	loot_modifier	04	-
+node	1724	1714	1	-1	with			-
+node	1725	1724	6	-1	item	item_stack		-
+node	1726	1725	6	-1	count	integer	030000000100000063	-
+node	1727	1711	1	-1	block			-
+node	1728	1727	2	-1	target	block_pos		-
+node	1729	1728	2	-1	slots	slot_source	05	-
+node	1730	1729	1	-1	from			-
+node	1731	1730	1	-1	entity			-
+node	1732	1731	2	-1	source	entity	00	-
+node	1733	1732	6	-1	sourceSlots	slot_source	05	-
+node	1734	1733	6	-1	modifier	loot_modifier	04	-
+node	1735	1730	1	-1	block			-
+node	1736	1735	2	-1	source	block_pos		-
+node	1737	1736	6	-1	sourceSlots	slot_source	05	-
+node	1738	1737	6	-1	modifier	loot_modifier	04	-
+node	1739	1729	1	-1	with			-
+node	1740	1739	6	-1	item	item_stack		-
+node	1741	1740	6	-1	count	integer	030000000100000063	-
+node	1742	1648	1	-1	modify			-
+node	1743	1742	1	-1	entity			-
+node	1744	1743	2	-1	target	entity	00	-
+node	1745	1744	2	-1	slots	slot_source	05	-
+node	1746	1745	6	-1	modifier	loot_modifier	04	-
+node	1747	1742	1	-1	block			-
+node	1748	1747	2	-1	target	block_pos		-
+node	1749	1748	2	-1	slots	slot_source	05	-
+node	1750	1749	6	-1	modifier	loot_modifier	04	-
+node	1751	0	25	-1	kick			-
+node	1752	1751	6	-1	targets	entity	02	-
+node	1753	1752	6	-1	reason	message		-
+node	1754	0	21	-1	kill			-
+node	1755	1754	6	-1	targets	entity	00	-
+node	1756	0	5	-1	list			-
+node	1757	1756	5	-1	uuids			-
+node	1758	0	17	-1	locate			-
+node	1759	1758	1	-1	structure			-
+node	1760	1759	6	-1	structure	resource_or_tag	1c6d696e6563726166743a776f726c6467656e2f737472756374757265	-
+node	1761	1758	1	-1	biome			-
+node	1762	1761	6	-1	biome	resource_or_tag	186d696e6563726166743a776f726c6467656e2f62696f6d65	-
+node	1763	1758	1	-1	poi			-
+node	1764	1763	6	-1	poi	resource_or_tag	206d696e6563726166743a706f696e745f6f665f696e7465726573745f74797065	-
+node	1765	0	17	-1	loot			-
+node	1766	1765	1	-1	replace			-
+node	1767	1766	1	-1	entity			-
+node	1768	1767	2	-1	entities	entity	00	-
+node	1769	1768	2	-1	slot	item_slot		-
+node	1770	1769	1	-1	fish			-
+node	1771	1770	2	-1	loot_table	loot_table	0b	-
+node	1772	1771	6	-1	pos	block_pos		-
+node	1773	1772	6	-1	tool	item_stack		-
+node	1774	1772	5	-1	mainhand			-
+node	1775	1772	5	-1	offhand			-
+node	1776	1769	1	-1	loot			-
+node	1777	1776	6	-1	loot_table	loot_table	02	-
+node	1778	1769	1	-1	kill			-
+node	1779	1778	6	-1	target	entity	01	-
+node	1780	1769	1	-1	mine			-
+node	1781	1780	6	-1	pos	block_pos		-
+node	1782	1781	6	-1	tool	item_stack		-
+node	1783	1781	5	-1	mainhand			-
+node	1784	1781	5	-1	offhand			-
+node	1785	1769	2	-1	count	integer	0100000000	-
+node	1786	1785	1	-1	fish			-
+node	1787	1786	2	-1	loot_table	loot_table	0b	-
+node	1788	1787	6	-1	pos	block_pos		-
+node	1789	1788	6	-1	tool	item_stack		-
+node	1790	1788	5	-1	mainhand			-
+node	1791	1788	5	-1	offhand			-
+node	1792	1785	1	-1	loot			-
+node	1793	1792	6	-1	loot_table	loot_table	02	-
+node	1794	1785	1	-1	kill			-
+node	1795	1794	6	-1	target	entity	01	-
+node	1796	1785	1	-1	mine			-
+node	1797	1796	6	-1	pos	block_pos		-
+node	1798	1797	6	-1	tool	item_stack		-
+node	1799	1797	5	-1	mainhand			-
+node	1800	1797	5	-1	offhand			-
+node	1801	1766	1	-1	block			-
+node	1802	1801	2	-1	targetPos	block_pos		-
+node	1803	1802	2	-1	slot	item_slot		-
+node	1804	1803	1	-1	fish			-
+node	1805	1804	2	-1	loot_table	loot_table	0b	-
+node	1806	1805	6	-1	pos	block_pos		-
+node	1807	1806	6	-1	tool	item_stack		-
+node	1808	1806	5	-1	mainhand			-
+node	1809	1806	5	-1	offhand			-
+node	1810	1803	1	-1	loot			-
+node	1811	1810	6	-1	loot_table	loot_table	02	-
+node	1812	1803	1	-1	kill			-
+node	1813	1812	6	-1	target	entity	01	-
+node	1814	1803	1	-1	mine			-
+node	1815	1814	6	-1	pos	block_pos		-
+node	1816	1815	6	-1	tool	item_stack		-
+node	1817	1815	5	-1	mainhand			-
+node	1818	1815	5	-1	offhand			-
+node	1819	1803	2	-1	count	integer	0100000000	-
+node	1820	1819	1	-1	fish			-
+node	1821	1820	2	-1	loot_table	loot_table	0b	-
+node	1822	1821	6	-1	pos	block_pos		-
+node	1823	1822	6	-1	tool	item_stack		-
+node	1824	1822	5	-1	mainhand			-
+node	1825	1822	5	-1	offhand			-
+node	1826	1819	1	-1	loot			-
+node	1827	1826	6	-1	loot_table	loot_table	02	-
+node	1828	1819	1	-1	kill			-
+node	1829	1828	6	-1	target	entity	01	-
+node	1830	1819	1	-1	mine			-
+node	1831	1830	6	-1	pos	block_pos		-
+node	1832	1831	6	-1	tool	item_stack		-
+node	1833	1831	5	-1	mainhand			-
+node	1834	1831	5	-1	offhand			-
+node	1835	1765	1	-1	insert			-
+node	1836	1835	2	-1	targetPos	block_pos		-
+node	1837	1836	1	-1	fish			-
+node	1838	1837	2	-1	loot_table	loot_table	0b	-
+node	1839	1838	6	-1	pos	block_pos		-
+node	1840	1839	6	-1	tool	item_stack		-
+node	1841	1839	5	-1	mainhand			-
+node	1842	1839	5	-1	offhand			-
+node	1843	1836	1	-1	loot			-
+node	1844	1843	6	-1	loot_table	loot_table	02	-
+node	1845	1836	1	-1	kill			-
+node	1846	1845	6	-1	target	entity	01	-
+node	1847	1836	1	-1	mine			-
+node	1848	1847	6	-1	pos	block_pos		-
+node	1849	1848	6	-1	tool	item_stack		-
+node	1850	1848	5	-1	mainhand			-
+node	1851	1848	5	-1	offhand			-
+node	1852	1765	1	-1	give			-
+node	1853	1852	2	-1	players	entity	02	-
+node	1854	1853	1	-1	fish			-
+node	1855	1854	2	-1	loot_table	loot_table	0b	-
+node	1856	1855	6	-1	pos	block_pos		-
+node	1857	1856	6	-1	tool	item_stack		-
+node	1858	1856	5	-1	mainhand			-
+node	1859	1856	5	-1	offhand			-
+node	1860	1853	1	-1	loot			-
+node	1861	1860	6	-1	loot_table	loot_table	02	-
+node	1862	1853	1	-1	kill			-
+node	1863	1862	6	-1	target	entity	01	-
+node	1864	1853	1	-1	mine			-
+node	1865	1864	6	-1	pos	block_pos		-
+node	1866	1865	6	-1	tool	item_stack		-
+node	1867	1865	5	-1	mainhand			-
+node	1868	1865	5	-1	offhand			-
+node	1869	1765	1	-1	spawn			-
+node	1870	1869	2	-1	targetPos	vec3	01	-
+node	1871	1870	1	-1	fish			-
+node	1872	1871	2	-1	loot_table	loot_table	0b	-
+node	1873	1872	6	-1	pos	block_pos		-
+node	1874	1873	6	-1	tool	item_stack		-
+node	1875	1873	5	-1	mainhand			-
+node	1876	1873	5	-1	offhand			-
+node	1877	1870	1	-1	loot			-
+node	1878	1877	6	-1	loot_table	loot_table	02	-
+node	1879	1870	1	-1	kill			-
+node	1880	1879	6	-1	target	entity	01	-
+node	1881	1870	1	-1	mine			-
+node	1882	1881	6	-1	pos	block_pos		-
+node	1883	1882	6	-1	tool	item_stack		-
+node	1884	1882	5	-1	mainhand			-
+node	1885	1882	5	-1	offhand			-
+node	1886	0	1	-1	msg			-
+node	1887	1886	2	-1	targets	entity	02	-
+node	1888	1887	6	-1	message	message		-
+node	1889	0	1	1886	tell			-
+node	1890	0	1	1886	w			-
+node	1891	0	21	-1	swing			-
+node	1892	1891	6	-1	targets	entity	00	-
+node	1893	1892	5	-1	mainhand			-
+node	1894	1893	6	-1	animation	swing_animation		-
+node	1895	1894	6	-1	duration	time	0100000001	-
+node	1896	1892	5	-1	offhand			-
+node	1897	1896	6	-1	animation	swing_animation		-
+node	1898	1897	6	-1	duration	time	0100000001	-
+node	1899	0	17	-1	particle			-
+node	1900	1899	6	-1	name	particle		-
+node	1901	1900	6	-1	pos	vec3	01	-
+node	1902	1901	2	-1	delta	vec3	00	-
+node	1903	1902	2	-1	speed	float	0100000000	-
+node	1904	1903	6	-1	count	integer	0100000000	-
+node	1905	1904	5	-1	force			-
+node	1906	1905	6	-1	viewers	entity	02	-
+node	1907	1904	5	-1	normal			-
+node	1908	1907	6	-1	viewers	entity	02	-
+node	1909	0	17	-1	place			-
+node	1910	1909	1	-1	feature			-
+node	1911	1910	6	-1	feature	feature		-
+node	1912	1911	6	-1	pos	block_pos		-
+node	1913	1909	1	-1	jigsaw			-
+node	1914	1913	2	-1	pool	resource	206d696e6563726166743a776f726c6467656e2f74656d706c6174655f706f6f6c	-
+node	1915	1914	2	-1	target	resource_location		-
+node	1916	1915	6	-1	max_depth	integer	030000000100000014	-
+node	1917	1916	6	-1	position	block_pos		-
+node	1918	1909	1	-1	structure			-
+node	1919	1918	6	-1	structure	resource	1c6d696e6563726166743a776f726c6467656e2f737472756374757265	-
+node	1920	1919	6	-1	pos	block_pos		-
+node	1921	1909	1	-1	template			-
+node	1922	1921	6	-1	template	resource_location		-
+node	1923	1922	6	-1	pos	block_pos		-
+node	1924	1923	6	-1	rotation	template_rotation		-
+node	1925	1924	6	-1	mirror	template_mirror		-
+node	1926	1925	6	-1	integrity	float	03000000003f800000	-
+node	1927	1926	6	-1	seed	integer	00	-
+node	1928	1927	5	-1	strict			-
+node	1929	0	17	-1	playsound			-
+node	1930	1929	6	-1	sound	resource_location		-
+node	1931	1930	5	-1	master			-
+node	1932	1931	6	-1	targets	entity	02	-
+node	1933	1932	6	-1	pos	vec3	01	-
+node	1934	1933	6	-1	volume	float	0100000000	-
+node	1935	1934	6	-1	pitch	float	030000000040000000	-
+node	1936	1935	6	-1	minVolume	float	03000000003f800000	-
+node	1937	1930	5	-1	music			-
+node	1938	1937	6	-1	targets	entity	02	-
+node	1939	1938	6	-1	pos	vec3	01	-
+node	1940	1939	6	-1	volume	float	0100000000	-
+node	1941	1940	6	-1	pitch	float	030000000040000000	-
+node	1942	1941	6	-1	minVolume	float	03000000003f800000	-
+node	1943	1930	5	-1	record			-
+node	1944	1943	6	-1	targets	entity	02	-
+node	1945	1944	6	-1	pos	vec3	01	-
+node	1946	1945	6	-1	volume	float	0100000000	-
+node	1947	1946	6	-1	pitch	float	030000000040000000	-
+node	1948	1947	6	-1	minVolume	float	03000000003f800000	-
+node	1949	1930	5	-1	weather			-
+node	1950	1949	6	-1	targets	entity	02	-
+node	1951	1950	6	-1	pos	vec3	01	-
+node	1952	1951	6	-1	volume	float	0100000000	-
+node	1953	1952	6	-1	pitch	float	030000000040000000	-
+node	1954	1953	6	-1	minVolume	float	03000000003f800000	-
+node	1955	1930	5	-1	block			-
+node	1956	1955	6	-1	targets	entity	02	-
+node	1957	1956	6	-1	pos	vec3	01	-
+node	1958	1957	6	-1	volume	float	0100000000	-
+node	1959	1958	6	-1	pitch	float	030000000040000000	-
+node	1960	1959	6	-1	minVolume	float	03000000003f800000	-
+node	1961	1930	5	-1	hostile			-
+node	1962	1961	6	-1	targets	entity	02	-
+node	1963	1962	6	-1	pos	vec3	01	-
+node	1964	1963	6	-1	volume	float	0100000000	-
+node	1965	1964	6	-1	pitch	float	030000000040000000	-
+node	1966	1965	6	-1	minVolume	float	03000000003f800000	-
+node	1967	1930	5	-1	neutral			-
+node	1968	1967	6	-1	targets	entity	02	-
+node	1969	1968	6	-1	pos	vec3	01	-
+node	1970	1969	6	-1	volume	float	0100000000	-
+node	1971	1970	6	-1	pitch	float	030000000040000000	-
+node	1972	1971	6	-1	minVolume	float	03000000003f800000	-
+node	1973	1930	5	-1	player			-
+node	1974	1973	6	-1	targets	entity	02	-
+node	1975	1974	6	-1	pos	vec3	01	-
+node	1976	1975	6	-1	volume	float	0100000000	-
+node	1977	1976	6	-1	pitch	float	030000000040000000	-
+node	1978	1977	6	-1	minVolume	float	03000000003f800000	-
+node	1979	1930	5	-1	ambient			-
+node	1980	1979	6	-1	targets	entity	02	-
+node	1981	1980	6	-1	pos	vec3	01	-
+node	1982	1981	6	-1	volume	float	0100000000	-
+node	1983	1982	6	-1	pitch	float	030000000040000000	-
+node	1984	1983	6	-1	minVolume	float	03000000003f800000	-
+node	1985	1930	5	-1	voice			-
+node	1986	1985	6	-1	targets	entity	02	-
+node	1987	1986	6	-1	pos	vec3	01	-
+node	1988	1987	6	-1	volume	float	0100000000	-
+node	1989	1988	6	-1	pitch	float	030000000040000000	-
+node	1990	1989	6	-1	minVolume	float	03000000003f800000	-
+node	1991	1930	5	-1	ui			-
+node	1992	1991	6	-1	targets	entity	02	-
+node	1993	1992	6	-1	pos	vec3	01	-
+node	1994	1993	6	-1	volume	float	0100000000	-
+node	1995	1994	6	-1	pitch	float	030000000040000000	-
+node	1996	1995	6	-1	minVolume	float	03000000003f800000	-
+node	1997	0	17	-1	posteffect			-
+node	1998	1997	1	-1	add			-
+node	1999	1998	2	-1	targets	entity	02	-
+node	2000	1999	6	-1	posteffect	resource_location		-
+node	2001	1997	1	-1	clear			-
+node	2002	2001	6	-1	targets	entity	02	-
+node	2003	1997	1	-1	list			-
+node	2004	2003	6	-1	target	entity	03	-
+node	2005	1997	1	-1	remove			-
+node	2006	2005	2	-1	targets	entity	02	-
+node	2007	2006	6	-1	posteffect	resource_location		-
+node	2008	0	1	-1	random			-
+node	2009	2008	1	-1	value			-
+node	2010	2009	6	-1	range	int_range		-
+node	2011	2010	22	-1	sequence	resource_location		-
+node	2012	2008	1	-1	roll			-
+node	2013	2012	6	-1	range	int_range		-
+node	2014	2013	22	-1	sequence	resource_location		-
+node	2015	2008	17	-1	reset			-
+node	2016	2015	5	-1	*			-
+node	2017	2016	6	-1	seed	integer	00	-
+node	2018	2017	6	-1	includeWorldSeed	bool		-
+node	2019	2018	6	-1	includeSequenceId	bool		-
+node	2020	2015	6	-1	sequence	resource_location		-
+node	2021	2020	6	-1	seed	integer	00	-
+node	2022	2021	6	-1	includeWorldSeed	bool		-
+node	2023	2022	6	-1	includeSequenceId	bool		-
+node	2024	0	21	-1	reload			-
+node	2025	0	17	-1	recipe			-
+node	2026	2025	1	-1	give			-
+node	2027	2026	2	-1	targets	entity	02	-
+node	2028	2027	6	-1	recipe	resource	106d696e6563726166743a726563697065	-
+node	2029	2027	5	-1	*			-
+node	2030	2025	1	-1	take			-
+node	2031	2030	2	-1	targets	entity	02	-
+node	2032	2031	6	-1	recipe	resource	106d696e6563726166743a726563697065	-
+node	2033	2031	5	-1	*			-
+node	2034	0	17	-1	fetchprofile			-
+node	2035	2034	1	-1	name			-
+node	2036	2035	6	-1	name	greedy_string		-
+node	2037	2034	1	-1	id			-
+node	2038	2037	6	-1	id	uuid		-
+node	2039	2034	1	-1	entity			-
+node	2040	2039	6	-1	entity	entity	01	-
+node	2041	0	17	-1	return			-
+node	2042	2041	6	-1	value	integer	00	-
+node	2043	2041	5	-1	fail			-
+node	2044	2041	1	0	run			-
+node	2045	0	17	-1	ride			-
+node	2046	2045	2	-1	target	entity	01	-
+node	2047	2046	1	-1	mount			-
+node	2048	2047	6	-1	vehicle	entity	01	-
+node	2049	2046	5	-1	dismount			-
+node	2050	0	17	-1	rotate			-
+node	2051	2050	2	-1	target	entity	01	-
+node	2052	2051	6	-1	rotation	rotation		-
+node	2053	2051	1	-1	facing			-
+node	2054	2053	1	-1	entity			-
+node	2055	2054	6	-1	facingEntity	entity	01	-
+node	2056	2055	6	-1	facingAnchor	entity_anchor		-
+node	2057	2053	6	-1	facingLocation	vec3	01	-
+node	2058	0	17	-1	say			-
+node	2059	2058	6	-1	message	message		-
+node	2060	0	17	-1	schedule			-
+node	2061	2060	1	-1	function			-
+node	2062	2061	2	-1	function	function		-
+node	2063	2062	6	-1	time	time	0100000000	-
+node	2064	2063	5	-1	append			-
+node	2065	2063	5	-1	replace			-
+node	2066	2060	1	-1	clear			-
+node	2067	2066	6	-1	function	resource_location		-
+node	2068	0	17	-1	scoreboard			-
+node	2069	2068	1	-1	objectives			-
+node	2070	2069	5	-1	list			-
+node	2071	2069	1	-1	add			-
+node	2072	2071	2	-1	objective	word		-
+node	2073	2072	6	-1	criteria	objective_criteria		-
+node	2074	2073	6	-1	displayName	component		-
+node	2075	2069	1	-1	modify			-
+node	2076	2075	2	-1	objective	objective		-
+node	2077	2076	1	-1	displayname			-
+node	2078	2077	6	-1	displayName	component		-
+node	2079	2076	1	-1	rendertype			-
+node	2080	2079	5	-1	integer			-
+node	2081	2079	5	-1	hearts			-
+node	2082	2076	1	-1	displayautoupdate			-
+node	2083	2082	6	-1	value	bool		-
+node	2084	2076	5	-1	numberformat			-
+node	2085	2084	5	-1	blank			-
+node	2086	2084	1	-1	fixed			-
+node	2087	2086	6	-1	contents	component		-
+node	2088	2084	1	-1	styled			-
+node	2089	2088	6	-1	style	style		-
+node	2090	2069	1	-1	remove			-
+node	2091	2090	6	-1	objective	objective		-
+node	2092	2069	1	-1	setdisplay			-
+node	2093	2092	6	-1	slot	scoreboard_slot		-
+node	2094	2093	6	-1	objective	objective		-
+node	2095	2068	1	-1	players			-
+node	2096	2095	5	-1	list			-
+node	2097	2096	6	-1	target	score_holder	00	-
+node	2098	2095	1	-1	set			-
+node	2099	2098	2	-1	targets	score_holder	01	-
+node	2100	2099	2	-1	objective	objective		-
+node	2101	2100	6	-1	score	integer	00	-
+node	2102	2095	1	-1	get			-
+node	2103	2102	2	-1	target	score_holder	00	-
+node	2104	2103	6	-1	objective	objective		-
+node	2105	2095	1	-1	add			-
+node	2106	2105	2	-1	targets	score_holder	01	-
+node	2107	2106	2	-1	objective	objective		-
+node	2108	2107	6	-1	score	integer	0100000000	-
+node	2109	2095	1	-1	remove			-
+node	2110	2109	2	-1	targets	score_holder	01	-
+node	2111	2110	2	-1	objective	objective		-
+node	2112	2111	6	-1	score	integer	0100000000	-
+node	2113	2095	1	-1	reset			-
+node	2114	2113	6	-1	targets	score_holder	01	-
+node	2115	2114	6	-1	objective	objective		-
+node	2116	2095	1	-1	enable			-
+node	2117	2116	2	-1	targets	score_holder	01	-
+node	2118	2117	6	-1	objective	objective		-
+node	2119	2095	1	-1	display			-
+node	2120	2119	1	-1	name			-
+node	2121	2120	2	-1	targets	score_holder	01	-
+node	2122	2121	6	-1	objective	objective		-
+node	2123	2122	6	-1	name	component		-
+node	2124	2119	1	-1	numberformat			-
+node	2125	2124	2	-1	targets	score_holder	01	-
+node	2126	2125	6	-1	objective	objective		-
+node	2127	2126	5	-1	blank			-
+node	2128	2126	1	-1	fixed			-
+node	2129	2128	6	-1	contents	component		-
+node	2130	2126	1	-1	styled			-
+node	2131	2130	6	-1	style	style		-
+node	2132	2095	1	-1	operation			-
+node	2133	2132	2	-1	targets	score_holder	01	-
+node	2134	2133	2	-1	targetObjective	objective		-
+node	2135	2134	2	-1	operation	operation		-
+node	2136	2135	2	-1	source	score_holder	01	-
+node	2137	2136	6	-1	sourceObjective	objective		-
+node	2138	0	21	-1	seed			-
+node	2139	0	21	-1	version			-
+node	2140	0	17	-1	setblock			-
+node	2141	2140	2	-1	pos	block_pos		-
+node	2142	2141	6	-1	block	block_state		-
+node	2143	2142	5	-1	destroy			-
+node	2144	2142	5	-1	keep			-
+node	2145	2142	5	-1	replace			-
+node	2146	2142	5	-1	strict			-
+node	2147	0	21	-1	spawnpoint			-
+node	2148	2147	6	-1	targets	entity	02	-
+node	2149	2148	6	-1	pos	block_pos		-
+node	2150	2149	6	-1	rotation	rotation		-
+node	2151	0	21	-1	setworldspawn			-
+node	2152	2151	6	-1	pos	block_pos		-
+node	2153	2152	6	-1	rotation	rotation		-
+node	2154	0	21	-1	spectate			-
+node	2155	2154	6	-1	target	entity	01	-
+node	2156	2155	6	-1	player	entity	03	-
+node	2157	0	17	-1	spreadplayers			-
+node	2158	2157	2	-1	center	vec2	01	-
+node	2159	2158	2	-1	spreadDistance	float	0100000000	-
+node	2160	2159	2	-1	maxRange	float	013f800000	-
+node	2161	2160	2	-1	respectTeams	bool		-
+node	2162	2161	6	-1	targets	entity	00	-
+node	2163	2160	1	-1	under			-
+node	2164	2163	2	-1	maxHeight	integer	00	-
+node	2165	2164	2	-1	respectTeams	bool		-
+node	2166	2165	6	-1	targets	entity	00	-
+node	2167	0	17	-1	stopsound			-
+node	2168	2167	6	-1	targets	entity	02	-
+node	2169	2168	1	-1	*			-
+node	2170	2169	6	-1	sound	resource_location		-
+node	2171	2168	5	-1	master			-
+node	2172	2171	6	-1	sound	resource_location		-
+node	2173	2168	5	-1	music			-
+node	2174	2173	6	-1	sound	resource_location		-
+node	2175	2168	5	-1	record			-
+node	2176	2175	6	-1	sound	resource_location		-
+node	2177	2168	5	-1	weather			-
+node	2178	2177	6	-1	sound	resource_location		-
+node	2179	2168	5	-1	block			-
+node	2180	2179	6	-1	sound	resource_location		-
+node	2181	2168	5	-1	hostile			-
+node	2182	2181	6	-1	sound	resource_location		-
+node	2183	2168	5	-1	neutral			-
+node	2184	2183	6	-1	sound	resource_location		-
+node	2185	2168	5	-1	player			-
+node	2186	2185	6	-1	sound	resource_location		-
+node	2187	2168	5	-1	ambient			-
+node	2188	2187	6	-1	sound	resource_location		-
+node	2189	2168	5	-1	voice			-
+node	2190	2189	6	-1	sound	resource_location		-
+node	2191	2168	5	-1	ui			-
+node	2192	2191	6	-1	sound	resource_location		-
+node	2193	0	17	-1	stopwatch			-
+node	2194	2193	1	-1	create			-
+node	2195	2194	6	-1	id	resource_location		-
+node	2196	2193	1	-1	query			-
+node	2197	2196	6	-1	id	resource_location		-
+node	2198	2197	6	-1	scale	double	00	-
+node	2199	2193	1	-1	restart			-
+node	2200	2199	6	-1	id	resource_location		-
+node	2201	2193	1	-1	remove			-
+node	2202	2201	6	-1	id	resource_location		-
+node	2203	0	17	-1	summon			-
+node	2204	2203	6	-1	entity	resource	156d696e6563726166743a656e746974795f74797065	-
+node	2205	2204	6	-1	pos	vec3	01	-
+node	2206	2205	6	-1	nbt	nbt_compound_tag		-
+node	2207	0	17	-1	tag			-
+node	2208	2207	2	-1	targets	entity	00	-
+node	2209	2208	1	-1	add			-
+node	2210	2209	6	-1	name	word		-
+node	2211	2208	1	-1	remove			-
+node	2212	2211	6	-1	name	word		-
+node	2213	2208	5	-1	list			-
+node	2214	0	17	-1	team			-
+node	2215	2214	5	-1	list			-
+node	2216	2215	6	-1	team	team		-
+node	2217	2214	1	-1	add			-
+node	2218	2217	6	-1	team	word		-
+node	2219	2218	6	-1	displayName	component		-
+node	2220	2214	1	-1	remove			-
+node	2221	2220	6	-1	team	team		-
+node	2222	2214	1	-1	empty			-
+node	2223	2222	6	-1	team	team		-
+node	2224	2214	1	-1	join			-
+node	2225	2224	6	-1	team	team		-
+node	2226	2225	6	-1	members	score_holder	01	-
+node	2227	2214	1	-1	leave			-
+node	2228	2227	6	-1	members	score_holder	01	-
+node	2229	2214	1	-1	modify			-
+node	2230	2229	2	-1	team	team		-
+node	2231	2230	1	-1	displayName			-
+node	2232	2231	6	-1	displayName	component		-
+node	2233	2230	1	-1	color			-
+node	2234	2233	5	-1	reset			-
+node	2235	2233	6	-1	value	team_color		-
+node	2236	2230	1	-1	friendlyFire			-
+node	2237	2236	6	-1	allowed	bool		-
+node	2238	2230	1	-1	seeFriendlyInvisibles			-
+node	2239	2238	6	-1	allowed	bool		-
+node	2240	2230	1	-1	nametagVisibility			-
+node	2241	2240	5	-1	never			-
+node	2242	2240	5	-1	hideForOtherTeams			-
+node	2243	2240	5	-1	hideForOwnTeam			-
+node	2244	2240	5	-1	always			-
+node	2245	2230	1	-1	deathMessageVisibility			-
+node	2246	2245	5	-1	never			-
+node	2247	2245	5	-1	hideForOtherTeams			-
+node	2248	2245	5	-1	hideForOwnTeam			-
+node	2249	2245	5	-1	always			-
+node	2250	2230	1	-1	collisionRule			-
+node	2251	2250	5	-1	never			-
+node	2252	2250	5	-1	pushOwnTeam			-
+node	2253	2250	5	-1	pushOtherTeams			-
+node	2254	2250	5	-1	always			-
+node	2255	2230	1	-1	prefix			-
+node	2256	2255	6	-1	prefix	component		-
+node	2257	2230	1	-1	suffix			-
+node	2258	2257	6	-1	suffix	component		-
+node	2259	0	1	-1	teammsg			-
+node	2260	2259	6	-1	message	message		-
+node	2261	0	1	2259	tm			-
+node	2262	0	17	-1	teleport			-
+node	2263	2262	6	-1	location	vec3	01	-
+node	2264	2262	6	-1	destination	entity	01	-
+node	2265	2262	2	-1	targets	entity	00	-
+node	2266	2265	6	-1	location	vec3	01	-
+node	2267	2266	6	-1	rotation	rotation		-
+node	2268	2266	1	-1	facing			-
+node	2269	2268	1	-1	entity			-
+node	2270	2269	6	-1	facingEntity	entity	01	-
+node	2271	2270	6	-1	facingAnchor	entity_anchor		-
+node	2272	2268	6	-1	facingLocation	vec3	01	-
+node	2273	2265	6	-1	destination	entity	01	-
+node	2274	0	17	2262	tp			-
+node	2275	0	17	-1	tellraw			-
+node	2276	2275	2	-1	targets	entity	02	-
+node	2277	2276	6	-1	message	component		-
+node	2278	0	17	-1	test			-
+node	2279	2278	1	-1	run			-
+node	2280	2279	6	-1	tests	resource_selector	176d696e6563726166743a746573745f696e7374616e6365	-
+node	2281	2280	6	-1	numberOfTimes	integer	0100000000	-
+node	2282	2281	6	-1	untilFailed	bool		-
+node	2283	2282	6	-1	rotationSteps	integer	030000000000000003	-
+node	2284	2283	6	-1	testsPerRow	integer	00	-
+node	2285	2278	1	-1	runmultiple			-
+node	2286	2285	6	-1	tests	resource_selector	176d696e6563726166743a746573745f696e7374616e6365	-
+node	2287	2286	6	-1	amount	integer	00	-
+node	2288	2278	5	-1	runthese			-
+node	2289	2288	6	-1	numberOfTimes	integer	0100000000	-
+node	2290	2289	6	-1	untilFailed	bool		-
+node	2291	2278	5	-1	runclosest			-
+node	2292	2291	6	-1	numberOfTimes	integer	0100000000	-
+node	2293	2292	6	-1	untilFailed	bool		-
+node	2294	2278	5	-1	runthat			-
+node	2295	2294	6	-1	numberOfTimes	integer	0100000000	-
+node	2296	2295	6	-1	untilFailed	bool		-
+node	2297	2278	5	-1	runfailed			-
+node	2298	2297	6	-1	onlyRequiredTests	bool		-
+node	2299	2298	6	-1	numberOfTimes	integer	0100000000	-
+node	2300	2299	6	-1	untilFailed	bool		-
+node	2301	2300	6	-1	rotationSteps	integer	030000000000000003	-
+node	2302	2301	6	-1	testsPerRow	integer	00	-
+node	2303	2297	6	-1	numberOfTimes	integer	0100000000	-
+node	2304	2303	6	-1	untilFailed	bool		-
+node	2305	2304	6	-1	rotationSteps	integer	030000000000000003	-
+node	2306	2305	6	-1	testsPerRow	integer	00	-
+node	2307	2278	1	-1	verify			-
+node	2308	2307	6	-1	tests	resource_selector	176d696e6563726166743a746573745f696e7374616e6365	-
+node	2309	2278	1	-1	locate			-
+node	2310	2309	6	-1	tests	resource_selector	176d696e6563726166743a746573745f696e7374616e6365	-
+node	2311	2278	5	-1	resetclosest			-
+node	2312	2278	5	-1	resetthese			-
+node	2313	2278	5	-1	resetthat			-
+node	2314	2278	5	-1	clearthat			-
+node	2315	2278	5	-1	clearthese			-
+node	2316	2278	5	-1	clearall			-
+node	2317	2316	6	-1	radius	integer	00	-
+node	2318	2278	5	-1	stop			-
+node	2319	2278	5	-1	pos			-
+node	2320	2319	6	-1	var	word		-
+node	2321	2278	1	-1	create			-
+node	2322	2321	6	-1	id	resource_location		-
+node	2323	2322	6	-1	width	integer	00	-
+node	2324	2323	2	-1	height	integer	00	-
+node	2325	2324	6	-1	depth	integer	00	-
+node	2326	0	25	-1	tick			-
+node	2327	2326	5	-1	query			-
+node	2328	2326	1	-1	rate			-
+node	2329	2328	6	-1	rate	float	033f800000461c4000	-
+node	2330	2326	5	-1	step			-
+node	2331	2330	5	-1	stop			-
+node	2332	2330	6	-1	time	time	0100000001	-
+node	2333	2326	1	-1	sprint			-
+node	2334	2333	5	-1	stop			-
+node	2335	2333	6	-1	time	time	0100000001	-
+node	2336	2326	5	-1	unfreeze			-
+node	2337	2326	5	-1	freeze			-
+node	2338	0	17	-1	time			-
+node	2339	2338	1	-1	set			-
+node	2340	2339	6	-1	time	time	0100000000	-
+node	2341	2339	6	-1	timemarker	resource_location		-
+node	2342	2338	1	-1	add			-
+node	2343	2342	6	-1	time	time	00	-
+node	2344	2338	5	-1	pause			-
+node	2345	2338	5	-1	resume			-
+node	2346	2338	1	-1	rate			-
+node	2347	2346	6	-1	rate	float	033727c5ac447a0000	-
+node	2348	2338	1	-1	query			-
+node	2349	2348	5	-1	time			-
+node	2350	2348	6	-1	timeline	resource	126d696e6563726166743a74696d656c696e65	-
+node	2351	2350	5	-1	repetition			-
+node	2352	2348	5	-1	gametime			-
+node	2353	2338	1	-1	of			-
+node	2354	2353	2	-1	clock	resource	156d696e6563726166743a776f726c645f636c6f636b	-
+node	2355	2354	1	-1	set			-
+node	2356	2355	6	-1	time	time	0100000000	-
+node	2357	2355	6	-1	timemarker	resource_location		-
+node	2358	2354	1	-1	add			-
+node	2359	2358	6	-1	time	time	00	-
+node	2360	2354	5	-1	pause			-
+node	2361	2354	5	-1	resume			-
+node	2362	2354	1	-1	rate			-
+node	2363	2362	6	-1	rate	float	033727c5ac447a0000	-
+node	2364	2354	1	-1	query			-
+node	2365	2364	5	-1	time			-
+node	2366	2364	6	-1	timeline	resource	126d696e6563726166743a74696d656c696e65	-
+node	2367	2366	5	-1	repetition			-
+node	2368	0	17	-1	title			-
+node	2369	2368	2	-1	targets	entity	02	-
+node	2370	2369	5	-1	clear			-
+node	2371	2369	5	-1	reset			-
+node	2372	2369	1	-1	title			-
+node	2373	2372	6	-1	title	component		-
+node	2374	2369	1	-1	subtitle			-
+node	2375	2374	6	-1	title	component		-
+node	2376	2369	1	-1	actionbar			-
+node	2377	2376	6	-1	title	component		-
+node	2378	2369	1	-1	times			-
+node	2379	2378	2	-1	fadeIn	time	0100000000	-
+node	2380	2379	2	-1	stay	time	0100000000	-
+node	2381	2380	6	-1	fadeOut	time	0100000000	-
+node	2382	0	1	-1	trigger			-
+node	2383	2382	6	-1	objective	objective		-
+node	2384	2383	1	-1	add			-
+node	2385	2384	6	-1	value	integer	00	-
+node	2386	2383	1	-1	set			-
+node	2387	2386	6	-1	value	integer	00	-
+node	2388	0	17	-1	waypoint			-
+node	2389	2388	5	-1	list			-
+node	2390	2388	1	-1	modify			-
+node	2391	2390	2	-1	waypoint	entity	01	-
+node	2392	2391	1	-1	color			-
+node	2393	2392	6	-1	color	team_color		-
+node	2394	2392	1	-1	hex			-
+node	2395	2394	6	-1	color	hex_color		-
+node	2396	2392	5	-1	reset			-
+node	2397	2391	1	-1	style			-
+node	2398	2397	5	-1	reset			-
+node	2399	2397	1	-1	set			-
+node	2400	2399	6	-1	style	resource_location		-
+node	2401	0	17	-1	weather			-
+node	2402	2401	5	-1	clear			-
+node	2403	2402	6	-1	duration	time	0100000001	-
+node	2404	2401	5	-1	rain			-
+node	2405	2404	6	-1	duration	time	0100000001	-
+node	2406	2401	5	-1	thunder			-
+node	2407	2406	6	-1	duration	time	0100000001	-
+node	2408	0	17	-1	worldborder			-
+node	2409	2408	1	-1	add			-
+node	2410	2409	6	-1	distance	double	03c18c9c3700000000418c9c3700000000	-
+node	2411	2410	6	-1	time	time	0100000000	-
+node	2412	2408	1	-1	set			-
+node	2413	2412	6	-1	distance	double	03c18c9c3700000000418c9c3700000000	-
+node	2414	2413	6	-1	time	time	0100000000	-
+node	2415	2408	1	-1	center			-
+node	2416	2415	6	-1	pos	vec2	01	-
+node	2417	2408	1	-1	damage			-
+node	2418	2417	1	-1	amount			-
+node	2419	2418	6	-1	damagePerBlock	float	0100000000	-
+node	2420	2417	1	-1	buffer			-
+node	2421	2420	6	-1	distance	float	0100000000	-
+node	2422	2408	5	-1	get			-
+node	2423	2408	1	-1	warning			-
+node	2424	2423	1	-1	distance			-
+node	2425	2424	6	-1	distance	integer	0100000000	-
+node	2426	2423	1	-1	time			-
+node	2427	2426	6	-1	time	time	0100000000	-
+node	2428	0	33	-1	jfr			-
+node	2429	2428	5	-1	start			-
+node	2430	2428	5	-1	stop			-
+node	2431	0	25	-1	ban-ip			-
+node	2432	2431	6	-1	target	word		-
+node	2433	2432	6	-1	reason	message		-
+node	2434	0	29	-1	banlist			-
+node	2435	2434	5	-1	ips			-
+node	2436	2434	5	-1	players			-
+node	2437	0	25	-1	ban			-
+node	2438	2437	6	-1	targets	game_profile		-
+node	2439	2438	6	-1	reason	message		-
+node	2440	0	25	-1	deop			-
+node	2441	2440	6	-1	targets	game_profile		-
+node	2442	0	25	-1	op			-
+node	2443	2442	6	-1	targets	game_profile		-
+node	2444	0	25	-1	pardon			-
+node	2445	2444	6	-1	targets	game_profile		-
+node	2446	0	25	-1	pardon-ip			-
+node	2447	2446	6	-1	target	word		-
+node	2448	0	33	-1	perf			-
+node	2449	2448	5	-1	start			-
+node	2450	2448	5	-1	stop			-
+node	2451	0	37	-1	save-all			-
+node	2452	2451	5	-1	flush			-
+node	2453	0	37	-1	save-off			-
+node	2454	0	37	-1	save-on			-
+node	2455	0	25	-1	setidletimeout			-
+node	2456	2455	6	-1	minutes	integer	0100000000	-
+node	2457	0	37	-1	stop			-
+node	2458	0	25	-1	transfer			-
+node	2459	2458	6	-1	hostname	quoted_string		-
+node	2460	2459	6	-1	port	integer	03000000010000ffff	-
+node	2461	2460	6	-1	players	entity	02	-
+node	2462	0	25	-1	whitelist			-
+node	2463	2462	5	-1	on			-
+node	2464	2462	5	-1	off			-
+node	2465	2462	5	-1	list			-
+node	2466	2462	1	-1	add			-
+node	2467	2466	6	-1	targets	game_profile		-
+node	2468	2462	1	-1	remove			-
+node	2469	2468	6	-1	targets	game_profile		-
+node	2470	2462	5	-1	reload			-
+entity	acacia_boat
+entity	acacia_chest_boat
+entity	allay
+entity	area_effect_cloud
+entity	armadillo
+entity	armor_stand
+entity	arrow
+entity	axolotl
+entity	bamboo_chest_raft
+entity	bamboo_raft
+entity	bat
+entity	bee
+entity	birch_boat
+entity	birch_chest_boat
+entity	blaze
+entity	block_display
+entity	bogged
+entity	breeze
+entity	breeze_wind_charge
+entity	camel
+entity	camel_husk
+entity	cat
+entity	cave_spider
+entity	cherry_boat
+entity	cherry_chest_boat
+entity	chest_minecart
+entity	chicken
+entity	cod
+entity	copper_golem
+entity	command_block_minecart
+entity	cow
+entity	creaking
+entity	creeper
+entity	cushion
+entity	dark_oak_boat
+entity	dark_oak_chest_boat
+entity	dolphin
+entity	donkey
+entity	dragon_fireball
+entity	drowned
+entity	egg
+entity	elder_guardian
+entity	enderman
+entity	endermite
+entity	ender_dragon
+entity	ender_pearl
+entity	end_crystal
+entity	evoker
+entity	evoker_fangs
+entity	experience_bottle
+entity	experience_orb
+entity	eye_of_ender
+entity	falling_block
+entity	fireball
+entity	firework_rocket
+entity	fox
+entity	frog
+entity	frostbite
+entity	furnace_minecart
+entity	ghast
+entity	happy_ghast
+entity	giant
+entity	glow_item_frame
+entity	glow_squid
+entity	goat
+entity	guardian
+entity	hoglin
+entity	hopper_minecart
+entity	horse
+entity	husk
+entity	ice_ball
+entity	illusioner
+entity	interaction
+entity	iron_golem
+entity	item
+entity	item_display
+entity	item_frame
+entity	jungle_boat
+entity	jungle_chest_boat
+entity	leash_knot
+entity	lightning_bolt
+entity	llama
+entity	llama_spit
+entity	magma_cube
+entity	mangrove_boat
+entity	mangrove_chest_boat
+entity	mannequin
+entity	marker
+entity	minecart
+entity	mooshroom
+entity	mule
+entity	nautilus
+entity	oak_boat
+entity	oak_chest_boat
+entity	ocelot
+entity	ominous_item_spawner
+entity	painting
+entity	pale_oak_boat
+entity	pale_oak_chest_boat
+entity	panda
+entity	parched
+entity	parrot
+entity	phantom
+entity	pig
+entity	piglin
+entity	piglin_brute
+entity	pillager
+entity	polar_bear
+entity	poplar_boat
+entity	poplar_chest_boat
+entity	splash_potion
+entity	lingering_potion
+entity	pufferfish
+entity	rabbit
+entity	ravager
+entity	salmon
+entity	sheep
+entity	shulker
+entity	shulker_bullet
+entity	silverfish
+entity	skeleton
+entity	skeleton_horse
+entity	slime
+entity	small_fireball
+entity	sniffer
+entity	snowball
+entity	snow_golem
+entity	spawner_minecart
+entity	spectral_arrow
+entity	spider
+entity	spruce_boat
+entity	spruce_chest_boat
+entity	squid
+entity	stray
+entity	strider
+entity	sulfur_cube
+entity	tadpole
+entity	text_display
+entity	tnt
+entity	tnt_minecart
+entity	trader_llama
+entity	trident
+entity	tropical_fish
+entity	turtle
+entity	vex
+entity	villager
+entity	vindicator
+entity	wandering_trader
+entity	warden
+entity	wind_charge
+entity	witch
+entity	wither
+entity	wither_skeleton
+entity	wither_skull
+entity	wolf
+entity	zoglin
+entity	zombie
+entity	zombie_horse
+entity	zombie_nautilus
+entity	zombie_villager
+entity	zombified_piglin
+entity	player
+entity	fishing_bobber
