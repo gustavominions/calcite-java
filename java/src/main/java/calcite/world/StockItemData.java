@@ -104,19 +104,34 @@ public final class StockItemData {
                     if (!remove) typed = UnitValue.INSTANCE;
                 } else why = (nbt ? "Not a map: " : "Not a JSON object: ") + display(value, nbt);
             } else if (type == Component.CUSTOM_NAME) {
-                String text = literal(value);
-                if (text == null) return Read.unsupported("only bounded plain stock item labels are supported");
-                typed = new ItemLiteral(text);
-            } else if (type == Component.LORE) {
-                List<?> entries = value instanceof ListTag tag ? tag.elements() : value instanceof List<?> list ? list : null;
-                if (entries == null || entries.size() > ScalarItemStacks.ITEM_LORE_LINES) {
-                    return Read.unsupported("only bounded lists of plain stock item lore are supported");
+                if (detached) {
+                    var label = StockItemText.read(value, nbt);
+                    if (label == null) return Read.unsupported("only bounded plain stock item labels are supported");
+                    typed = label.text();
+                    why = label.error();
+                } else {
+                    String text = literal(value);
+                    if (text == null) return Read.unsupported("only bounded plain stock item labels are supported");
+                    typed = new ItemLiteral(text);
                 }
+            } else if (type == Component.LORE) {
+                List<?> entries = detached ? StockItemText.elements(value, nbt)
+                        : value instanceof ListTag tag ? tag.elements() : value instanceof List<?> list ? list : null;
+                if (entries == null || entries.size() > ScalarItemStacks.ITEM_LORE_LINES)
+                    return Read.unsupported("only bounded lists of plain stock item lore are supported");
                 var lines = new ArrayList<String>(entries.size());
                 for (Object lineValue : entries) {
-                    String text = literal(lineValue);
-                    if (text == null) return Read.unsupported("lore line outside the plain literal subset");
-                    lines.add(text);
+                    if (detached) {
+                        var line = StockItemText.read(lineValue, nbt);
+                        if (line == null || line.text() != null && !line.text().siblings().isEmpty())
+                            return Read.unsupported("lore line outside the plain literal subset");
+                        if (line.error() != null) why = StockItemText.prepend(why,line.error());
+                        else lines.add(line.text().text());
+                    } else {
+                        String text = literal(lineValue);
+                        if (text == null) return Read.unsupported("lore line outside the plain literal subset");
+                        lines.add(text);
+                    }
                 }
                 typed = new ItemLore(lines);
             } else if (type == Component.PROFILE) {
@@ -246,7 +261,7 @@ public final class StockItemData {
                         }
                         yield new ListTag(entries.isEmpty() ? 0 : 10, entries);
                     }
-                    case ItemLiteral text -> new StringTag(text.text());
+                    case ItemLiteral text -> text.saved();
                     case ItemLore lore -> {
                         var entries = new ArrayList<Tag>(lore.lines().size());
                         for (String line : lore.lines()) entries.add(new StringTag(line));
@@ -308,14 +323,14 @@ public final class StockItemData {
 
     static byte[] toClientboundStack(Stack stack, boolean detached) throws ProtocolException {
         var w = new PacketWriter();
-        (detached ? REGISTRY.stockPotionCodec() : REGISTRY.stockLiteralCodec()).write(w, stack);
+        (detached ? REGISTRY.stockLabelCodec() : REGISTRY.stockLiteralCodec()).write(w, stack);
         return w.toByteArray();
     }
 
     public static Stack fromClientboundStack(PacketReader r) throws ProtocolException { return fromClientboundStack(r, false); }
 
     static Stack fromClientboundStack(PacketReader r, boolean detached) throws ProtocolException {
-        return (detached ? REGISTRY.stockPotionCodec() : REGISTRY.stockLiteralCodec()).read(r);
+        return (detached ? REGISTRY.stockLabelCodec() : REGISTRY.stockLiteralCodec()).read(r);
     }
 
     private static Stack normalize(Stack raw, boolean detached) throws ProtocolException {
@@ -366,7 +381,13 @@ public final class StockItemData {
                 }
                 h.update(5);
             }
-            case ItemLiteral text -> { return hashString(text.text()); }
+            case ItemLiteral text -> {
+                if (text.siblings().isEmpty()) return hashString(text.text());
+                var fields = new ArrayList<HashEntry>();
+                fields.add(new HashEntry(hashString("text"), hashString(text.text())));
+                fields.add(new HashEntry(hashString("extra"), hash(new ItemLore(text.siblings()))));
+                return hashMap(fields);
+            }
             case ItemLore lore -> {
                 h.update(4);
                 for (String line : lore.lines()) littleInt(h, hashString(line));

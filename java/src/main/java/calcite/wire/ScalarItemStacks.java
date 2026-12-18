@@ -24,7 +24,8 @@ import java.util.UUID;
 public final class ScalarItemStacks {
     private static final int PATCH_BUDGET = 16;
     public static final int BUNDLE_DEPTH = 2, BUNDLE_ENTRIES = 16, STOCK_TREE_NODES = 64, CONTAINER_WIDTH = 256;
-    public static final int ITEM_LITERAL_UNITS = 128, ITEM_LORE_LINES = 16;
+    public static final int ITEM_LITERAL_UNITS = 128, ITEM_LORE_LINES = 16, ITEM_LITERAL_SIBLINGS = 16;
+    private static final NbtCodec.Limits ITEM_LABEL_READ = new NbtCodec.Limits(3, 20, 6700, ITEM_LITERAL_SIBLINGS);
     private static final NbtCodec.Limits ITEM_LITERAL_READ = new NbtCodec.Limits(1, 1, 3 + 3 * ITEM_LITERAL_UNITS, 1);
     public static final int POTION_EFFECTS = 16, EFFECT_STAGES = 8;
     private static final String STOCK_POTION = "/calcite/wire/stock-potion-defaults-26.4.1.tsv";
@@ -49,7 +50,7 @@ public final class ScalarItemStacks {
         private boolean structured() { return enchantments() || this == BUNDLE_CONTENTS || this == CONTAINER || this == PROFILE || this == CUSTOM_NAME || this == LORE || this == FOOD || this == POTION_CONTENTS; }
     }
 
-    private enum View { BASIC, SCALAR_LIMITS, STOCK_ENCHANTMENT, STOCK_BUNDLE, STOCK_CONTAINER, STOCK_DISPLAY, STOCK_LITERAL, STOCK_FOOD, STOCK_POTION }
+    private enum View { BASIC, SCALAR_LIMITS, STOCK_ENCHANTMENT, STOCK_BUNDLE, STOCK_CONTAINER, STOCK_DISPLAY, STOCK_LITERAL, STOCK_FOOD, STOCK_POTION, STOCK_LABEL }
 
     private static final class StockTree {
         private int nodes;
@@ -89,8 +90,16 @@ public final class ScalarItemStacks {
     }
     /** Detached display metadata, not an account reference or authentication credential. */
     public record DisplayProfile(String name, UUID id, boolean fullWireForm) implements Value {}
-    public record ItemLiteral(String text) implements Value {
-        public ItemLiteral { Objects.requireNonNull(text); }
+    public record ItemLiteral(String text, List<String> siblings) implements Value {
+        public ItemLiteral(String text) { this(text, List.of()); }
+        public ItemLiteral { Objects.requireNonNull(text); siblings = List.copyOf(siblings); }
+        public NbtCodec.Tag saved() {
+            if (siblings.isEmpty()) return new NbtCodec.StringTag(text);
+            var fields = new LinkedHashMap<String,NbtCodec.Tag>();
+            fields.put("extra", new NbtCodec.ListTag(8, siblings.stream().map(s -> (NbtCodec.Tag)new NbtCodec.StringTag(s)).toList()));
+            fields.put("text", new NbtCodec.StringTag(text));
+            return new NbtCodec.CompoundTag(fields);
+        }
     }
     public record ItemLore(List<String> lines) implements Value {
         public static final ItemLore EMPTY = new ItemLore(List.of());
@@ -203,6 +212,9 @@ public final class ScalarItemStacks {
     /** Detached stock custom potion effects; no new live or creative item authority. */
     public PlayContainerPackets.StackCodec<Stack> stockPotionCodec() { return slotCodec(View.STOCK_POTION); }
 
+    /** Detached stock name siblings, without styles, translations or interactive events. */
+    public PlayContainerPackets.StackCodec<Stack> stockLabelCodec() { return slotCodec(View.STOCK_LABEL); }
+
     private PlayContainerPackets.StackCodec<Stack> slotCodec(View view) {
         return new PlayContainerPackets.StackCodec<>() {
             @Override public Stack read(PacketReader reader) throws ProtocolException {
@@ -233,6 +245,8 @@ public final class ScalarItemStacks {
         var changes = new LinkedHashMap<Component, Value>();
         for (Change c : stack.patch()) {
             if (!allowed(c.component(), view)) throw new ProtocolException("component outside the selected item projection");
+            if (view != View.STOCK_LABEL && c.value() instanceof ItemLiteral label && !label.siblings().isEmpty())
+                throw new ProtocolException("item name siblings outside the selected item projection");
             if (view != View.BASIC) checkValue(c.component(), c.value());
             changes.put(c.component(), c.value());
         }
@@ -327,7 +341,7 @@ public final class ScalarItemStacks {
                 yield new ContainerValue(width, occupied);
             }
             case PROFILE -> readDisplayProfile(r);
-            case CUSTOM_NAME -> new ItemLiteral(readItemLiteral(r));
+            case CUSTOM_NAME -> view == View.STOCK_LABEL ? readItemLabel(r) : new ItemLiteral(readItemLiteral(r));
             case LORE -> {
                 int count = r.count(ITEM_LORE_LINES);
                 var lines = new ArrayList<String>(count);
@@ -369,6 +383,28 @@ public final class ScalarItemStacks {
                     .bool(d.ambient()).bool(d.visible()).bool(d.showIcon()).bool(false);
         }
         w.bool(false);
+    }
+
+    private static ItemLiteral readItemLabel(PacketReader reader) throws ProtocolException {
+        try {
+            var tag = NbtCodec.readNetwork(reader, ITEM_LABEL_READ);
+            if (tag instanceof NbtCodec.StringTag text && itemLiteralAllowed(text.value())) return new ItemLiteral(text.value());
+            if (tag instanceof NbtCodec.CompoundTag record && record.children().size() == 2
+                    && record.children().get("text") instanceof NbtCodec.StringTag text && itemLiteralAllowed(text.value())
+                    && record.children().get("extra") instanceof NbtCodec.ListTag parts && parts.elementType() == 8
+                    && !parts.elements().isEmpty() && parts.elements().size() <= ITEM_LITERAL_SIBLINGS) {
+                var siblings = new ArrayList<String>();
+                for (var part : parts.elements()) {
+                    if (!(part instanceof NbtCodec.StringTag plain) || !itemLiteralAllowed(plain.value()))
+                        throw new ProtocolException("nonliteral item name sibling");
+                    siblings.add(plain.value());
+                }
+                return new ItemLiteral(text.value(), siblings);
+            }
+        } catch (IOException unsupported) {
+            throw new ProtocolException("NBT name outside the detached stock literal subset");
+        }
+        throw new ProtocolException("only stock string names or plain literal siblings are supported");
     }
 
     private static String readItemLiteral(PacketReader reader) throws ProtocolException {
@@ -486,7 +522,10 @@ public final class ScalarItemStacks {
                 }
             }
             case DisplayProfile profile -> writeDisplayProfile(w, profile);
-            case ItemLiteral text -> writeItemLiteral(w, text.text());
+            case ItemLiteral text -> {
+                try { w.raw(NbtCodec.writeNetwork(text.saved())); }
+                catch (IOException unsupported) { throw new ProtocolException("cannot write stock item name"); }
+            }
             case ItemLore lore -> {
                 w.varInt(lore.lines().size());
                 for (String line : lore.lines()) writeItemLiteral(w, line);
@@ -513,7 +552,8 @@ public final class ScalarItemStacks {
             case BUNDLE_CONTENTS -> v instanceof BundleValue;
             case CONTAINER -> v instanceof ContainerValue;
             case PROFILE -> v instanceof DisplayProfile p && displayProfileAllowed(p);
-            case CUSTOM_NAME -> v instanceof ItemLiteral p && itemLiteralAllowed(p.text());
+            case CUSTOM_NAME -> v instanceof ItemLiteral p && itemLiteralAllowed(p.text())
+                    && p.siblings().size() <= ITEM_LITERAL_SIBLINGS && p.siblings().stream().allMatch(ScalarItemStacks::itemLiteralAllowed);
             case LORE -> v instanceof ItemLore p && p.lines().size() <= ITEM_LORE_LINES && p.lines().stream().allMatch(ScalarItemStacks::itemLiteralAllowed);
             case FOOD -> v instanceof FoodValue p && p.nutrition() >= 0 && Float.isFinite(p.saturation());
             case POTION_CONTENTS -> v instanceof PotionValue;
@@ -543,6 +583,7 @@ public final class ScalarItemStacks {
     }
 
     private static boolean allowed(Component c, View view) {
+        if (view == View.STOCK_LABEL) view = View.STOCK_POTION;
         if (c == Component.POTION_CONTENTS) return view == View.STOCK_POTION;
         if (view == View.STOCK_POTION) view = View.STOCK_FOOD;
         if (c == Component.FOOD) return view == View.STOCK_FOOD;

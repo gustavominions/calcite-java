@@ -117,3 +117,34 @@ original `src/server/network.calx` as its argument, save stdout to
 then run it with Calx. The generator extracts the original progression
 methods and replaces only the score field access and world sound
 delivery with a synthetic in-memory fixture.
+
+## Connecting ordinary held items to effects
+
+Item serialization is not item use. The Java Play owner currently
+recognizes `use_item_on` for bounded block interaction and has an
+opt-in stationary peaceful vitals model; it does not run ordinary
+`use_item` or an active item-use lifecycle. Connecting an ordinary food
+or drink requires the following original boundaries:
+
+- Bind `use_item`, release/cancel and the chosen hand to authoritative
+  inventory on the admitted owner. Re-read held state, game mode and
+  cooldown in `use_held`; track the native stack, hand and remaining
+  ticks through `start_using`, `player_using` and `complete_using`.
+  Cancelling or changing held state must not consume the old stack.
+- Resolve the effective stock `consumable`, `food`, `potion_contents`,
+  duration scale, remainder and cooldown components before enabling a
+  supported item family. Keep `consume_held` listener order and effect
+  RNG, perform instant effects at consumption, add timed effects to the
+  same actor, then shrink/remainder/cooldown and sync inventory exactly
+  once. Throwing a splash or lingering potion is a different path.
+- Bind `PlayerEffects.State` to the actual vitals, active attributes,
+  and supported combat/health owner rather than faking them. The original
+  `player_tick_effects` runs before natural regeneration and food;
+  `tell_effects` sends ordered owner updates, while tracked entity
+  metadata is handled by the tracker. Save/reload must preserve the
+  effect state through the same owner and storage drain.
+
+A bounded first integration can verify an ordinary consumed potion's
+count, remainder, effect update, countdown and saved reconnect, plus a
+cancelled use with no change. Unsupported effects, damage and other
+routes remain out of scope until their own owners are ported.

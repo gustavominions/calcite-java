@@ -65,7 +65,9 @@ public final class StockLiteralItemTextTest {
                 "stock lore list cap");
         refuses("{\"text\":\"Hi\",\"bold\":true}");
         refuses("{\"translate\":\"item.minecraft.paper\"}");
-        refuses("{\"text\":\"Hi\",\"extra\":[\"more\"]}");
+        rejects(() -> registry.stockLiteralCodec().write(new PacketWriter(),
+                stack(paper,new Change(CUSTOM_NAME,new ItemLiteral("Hi",List.of("more"))))),
+                "prior literal codec must not accept siblings");
         refuses("{\"text\":\"Hi\",\"hover_event\":{\"action\":\"show_text\",\"value\":\"hidden\"}}");
         System.out.println("Stock literal item text: six native wire/NBT/hash vectors, bounded name and lore, complex text and creative paths closed.");
     }
