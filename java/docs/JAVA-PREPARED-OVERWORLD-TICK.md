@@ -102,3 +102,32 @@ bytes in `src/test/resources/wire/weather-sync-779.tsv`.
 This does not create weather overrides, select connections, or port
 sleep-driven changes, persisted weather, a second clock's sky tracks, or
 host integration.
+
+## Resume the prepared level
+
+`PreparedOverworldTick.restore` reads the snapshot's typed metadata and clocks
+and registers its block and fluid containers as pending. It neither consumes
+a server tick nor rebases any saved delay. The restored state can go into the
+existing `WholeRegions` owner with a readiness gate before the rate update.
+
+There are two different chunk gates in original `Level.check_ticks` and
+`ticking_of`. A chunk that is already full and ready after post-processing
+(`sendable` in Calx) unpacks its queues against the current game time. This
+can happen on a settled pass before the tick or during the level's tick when
+scheduled work checks chunk readiness. Running the queued work additionally
+requires the chunk to be in range and its entities present. The caller supplies
+these facts in owner order. `makeSendable` applies the first gate in a settled
+pass; `runReadyScheduled` applies it before each collection, then drains only
+the chunks that may run. A frozen simulation skips the scheduled-work pass.
+
+`PreparedOverworldResumeTest` and
+`tools/reference/prepared_overworld_resume_fixture.calx` consume the same four
+NBT projections from `prepared-tick-snapshot-26.4.1.txt`. The original NBT,
+chunk, clock and tick codecs then feed a synthetic Calx owner driven by the real
+`Regions.tick_whole`. The Java owner runs through `TickLoop` and
+`WholeRegions`. The 24-line trace matches byte for byte; SHA-256:
+`7bb8d46dd74decb6cd8aba990eb855303d13dba6c5162ed109ea00bf84a54c71`.
+The blocked first attempt leaves game time and the queued single step intact.
+The center unpacks against 41, then runs due work at 43 once entities are
+ready; the neighbor became ready for unpacking at 42 and still runs at 44.
+No world file, host, actual chunk promotion or entity loading is involved.

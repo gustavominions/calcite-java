@@ -26,7 +26,7 @@ fn full(name: String) -> Identifier {
     return Identifier {namespace:"minecraft",path:name.copy()}
 }
 
-fn format() -> ChunkFormat {
+pub fn format() -> ChunkFormat {
     var builtin = List<Registry>()
     let names = builtin_names()
     for i in 0..names.len() {
@@ -81,7 +81,7 @@ fn project(tag: Tag, keep: List<str>) -> Tag {
     return Tag.Compound(out)
 }
 
-fn clocks_from(tag: Tag) -> Clocks {
+pub fn clocks_from(tag: Tag) -> Clocks {
     var fields = JavaHashMap<String,Tag>()
     fields.insert("data",tag.copy())
     var logs = List<Entry>()
@@ -90,7 +90,7 @@ fn clocks_from(tag: Tag) -> Clocks {
     return out
 }
 
-fn chunk(fmt: ChunkFormat, fields: own JavaHashMap<String,Tag>) -> ChunkData {
+pub fn chunk(fmt: ChunkFormat, fields: own JavaHashMap<String,Tag>) -> ChunkData {
     var logs = List<Entry>()
     let out = ChunkData.parse(fmt,-4,24,fields,mut logs)! else panic("expected chunk")
     assert(logs.is_empty())

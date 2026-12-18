@@ -1,0 +1,118 @@
+module prepared_overworld_resume_fixture
+
+import nbt.tag.{Accounter, Tag, read_unnamed}
+import prepared_tick_snapshot_fixture.{chunk, clocks_from, format}
+import server.regions.{Regions, WholeTick}
+import server.tick_rate.{TickRate}
+import std.bytes.{from_hex}
+import std.env.{args}
+import storage.chunk.{ChunkData, ChunkFormat}
+import storage.level.{LevelData}
+import test.support.region_sim.{Bodies}
+import world.clocks.{Clocks}
+import world.ticks.{ChunkTicks, LevelTicks}
+
+fn fields(input: String) -> JavaHashMap<String,Tag> {
+    let binary = from_hex(input)!
+    var at: usize = 0
+    var counter = Accounter.unlimited()
+    let Tag.Compound(root) = read_unnamed(binary,mut at,mut counter)! else panic("expected saved fields")
+    assert(at == binary.len())
+    return root
+}
+
+fn prepared_chunk(fmt: ChunkFormat, input: String, x: i32) -> ChunkData {
+    var data = fields(input)
+    data.insert("status",Tag.Str("minecraft:full"))
+    data.insert("xPos",Tag.Int(x))
+    data.insert("zPos",Tag.Int(0))
+    return chunk(fmt,data)
+}
+
+struct Owner {
+    fmt: ChunkFormat
+    rate: TickRate = TickRate{frozen:true}
+    clocks: Clocks
+    time: i64
+    blocks: LevelTicks
+    fluids: LevelTicks
+    center: i64
+    neighbor: i64
+    step: u64 = 0
+}
+
+impl Owner {
+    fn sendable(mut self, key: i64) {
+        self.blocks.unpack(key,self.time)
+        self.fluids.unpack(key,self.time)
+    }
+}
+
+impl WholeTick for Owner {
+    fn packet_phase(mut self, now: u64) -> bool {
+        self.step = now
+        let ready = now > 1
+        println("gate {now} {ready} {self.time} {self.rate.stepping()}")
+        if not ready { return false }
+        if now == 2 {
+            let center = self.center
+            self.sendable(center)
+        }
+        if now == 4 { self.rate.frozen = false }
+        self.rate.tick()
+        return true
+    }
+
+    fn global_phase(mut self, now: u64) {
+        if self.rate.runs { self.clocks.tick(true) }
+        println("global {now} {self.rate.runs} {self.clocks.clocks[0].total_ticks} {self.clocks.clocks[0].partial_tick.to_bits()} {self.clocks.dirty}")
+    }
+
+    fn world_phase(mut self, now: u64) {
+        if self.rate.runs { self.time += 1 }
+        println("level {now} {self.time}")
+        if not self.rate.runs { return }
+        let neighbor = self.neighbor
+        self.sendable(neighbor)
+        var ticking = OpenHashSet<i64>()
+        if now >= 4 { ticking.insert(self.center) }
+        if now >= 5 { ticking.insert(self.neighbor) }
+        for (k,t) in self.blocks.collect_fast_with_owner(self.time,65536,ticking.copy()) {
+            println("block {now} {k} {self.fmt.states.blocks.name(t.kind)} {t.x} {t.trigger} {t.sub}")
+        }
+        for (k,t) in self.fluids.collect_fast_with_owner(self.time,65536,ticking) {
+            println("fluid {now} {k} {self.fmt.fluids.name(t.kind)} {t.x} {t.trigger} {t.sub}")
+        }
+    }
+
+    fn barrier(mut self) {
+        let center = self.blocks.pack(self.center,self.time)!
+        let neighbor = self.blocks.pack(self.neighbor,self.time)!
+        println("barrier {self.step} {self.blocks.count()} {self.fluids.count()} {if center.is_empty() { 999 } else { center[0].delay }} {if neighbor.is_empty() { 999 } else { neighbor[0].delay }}")
+    }
+}
+
+pub fn main() {
+    let input = args()
+    assert(input.len() == 4)
+    let fmt = format()
+    let time = LevelData.parse(fields(input[0])).time
+    let clock = clocks_from(Tag.Compound(fields(input[1])))
+    let c0 = prepared_chunk(fmt,input[2],0)
+    let c1 = prepared_chunk(fmt,input[3],1)
+    let center = c0.pos.pack()
+    let neighbor = c1.pos.pack()
+    var owner = Owner{fmt:fmt,clocks:clock,time:time,blocks:LevelTicks.new(),fluids:LevelTicks.new(),center:center,neighbor:neighbor}
+    for loaded in [c0,c1] {
+        let key = loaded.pos.pack()
+        owner.blocks.add_container(key,ChunkTicks.saved(loaded.block_ticks.copy()))
+        owner.fluids.add_container(key,ChunkTicks.saved(loaded.fluid_ticks.copy()))
+    }
+    assert(owner.rate.step(1))
+    println("restored {time} {owner.clocks.clocks[0].total_ticks} {owner.clocks.dirty} {owner.blocks.count()} {owner.fluids.count()}")
+    var completed = 0
+    for t in 1u64..6 {
+        if Regions<Bodies,i64>.tick_whole(mut owner,t) { completed += 1 }
+    }
+    println("complete {completed}")
+}
