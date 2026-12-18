@@ -1,0 +1,121 @@
+module frozen_ticket_queue_fixture
+
+import server.regions.{Regions, WholeTick}
+import server.tick_rate.{TickRate}
+import test.support.region_sim.{Bodies}
+import world.distance.{DistanceManager, Ticking}
+import world.pos.{ChunkPos}
+import world.tickets.{Holders, Ticket, TicketStorage, TicketType}
+import world.ticks.{ChunkTicks, LevelTicks, ScheduledTick}
+
+struct Ready {}
+
+impl Holders for Ready {
+    fn ready_for_saving(self, chunk: i64) -> bool { _ = chunk; return true }
+}
+
+struct Owner {
+    rate: TickRate = TickRate{frozen:true}
+    graph: DistanceManager
+    blocks: LevelTicks
+    fluids: LevelTicks
+    center: i64
+    probe: i64
+    time: i64 = 50
+}
+
+impl Owner {
+    fn state(self) -> str {
+        if let holder = self.graph.holder(self.center) {
+            return match holder.ticking {
+                Ticking.Unloaded => "unloaded",
+                Ticking.Waiting => "waiting",
+                Ticking.Ready => "ready",
+            }
+        }
+        return "absent"
+    }
+
+    fn ttl(self) -> i64 {
+        let tickets = self.graph.tickets.tickets_at(self.probe)
+        return if tickets.is_empty() { -1i64 } else { tickets[0].ticks_left }
+    }
+
+    fn settle(mut self, first: bool) {
+        var changed = first
+        for _ in 0..64 {
+            while self.graph.run_dispatcher() { changed = true }
+            if self.graph.run_main() { changed = true }
+            if not changed { _ = self.graph.promote(); return }
+            changed = self.graph.run_all_updates()
+        }
+        panic("distance did not settle")
+    }
+
+    fn collect(mut self, attempt: u64) {
+        var eligible = OpenHashSet<i64>()
+        if self.graph.in_block_ticking_range(self.center) and self.state() == "ready" and self.blocks.has_container(self.center) {
+            eligible.insert(self.center)
+        }
+        for t in self.blocks.collect_fast(self.time,65536,eligible.copy()) {
+            println("block {attempt} {self.time} {t.kind} {t.trigger}")
+        }
+        for t in self.fluids.collect_fast(self.time,65536,eligible) {
+            println("fluid {attempt} {self.time} {t.kind} {t.trigger}")
+        }
+    }
+}
+
+impl WholeTick for Owner {
+    fn packet_phase(mut self, now: u64) -> bool {
+        if now == 3 { self.rate.frozen = false }
+        self.rate.tick()
+        return true
+    }
+
+    fn global_phase(mut self, now: u64) { _ = now }
+
+    fn world_phase(mut self, now: u64) {
+        // The time and due-work portion of Network.tick_level is skipped while frozen.
+        if self.rate.runs { self.time += 1 }
+        println("work {now} {self.rate.runs} {self.time} {self.state()} {self.ttl()}")
+        if self.rate.runs { self.collect(now) }
+        println("queued {now} {self.blocks.count()} {self.fluids.count()}")
+
+        // Level.tick_tickets_with: age only in a running simulation, and settle either way.
+        if now == 1 {
+            _ = self.graph.add_ticket(self.center,Ticket.new(TicketType.Forced,31))
+        }
+        if self.rate.runs { self.graph.purge_stale(Ready()) }
+        let first = self.graph.run_all_updates()
+        self.settle(first)
+        if now == 1 {
+            self.blocks.add_container(self.center,ChunkTicks.new())
+            self.fluids.add_container(self.center,ChunkTicks.new())
+            assert(self.blocks.schedule(ScheduledTick{kind:3,x:3,y:64,z:0,trigger:self.time+1,priority:0,sub:0}))
+            assert(self.fluids.schedule(ScheduledTick{kind:5,x:5,y:64,z:0,trigger:self.time+1,priority:0,sub:0}))
+        }
+        if now == 3 { assert(self.graph.entity_ticking_ready_at_once(self.center)) }
+        let load = self.graph.chunk_level(self.center,false)
+        let sim = self.graph.chunk_level(self.center,true)
+        let probe = self.graph.chunk_level(self.probe,false)
+        println("settled {now} {self.state()} {load} {sim} {self.ttl()} {probe}")
+    }
+
+    fn barrier(mut self) {}
+}
+
+pub fn main() {
+    let center = ChunkPos{x:0,z:0}.pack()
+    let probe = ChunkPos{x:64,z:0}.pack()
+    var graph = DistanceManager.new(TicketStorage.new())
+    assert(graph.add_ticket(probe,Ticket.new(TicketType.Unknown,44)))
+    var owner = Owner{graph:graph,blocks:LevelTicks.new(),fluids:LevelTicks.new(),center:center,probe:probe}
+    let changed = owner.graph.run_all_updates()
+    owner.settle(changed)
+    var completed = 0
+    for t in 1u64..6 {
+        if Regions<Bodies,i64>.tick_whole(mut owner,t) { completed += 1 }
+    }
+    println("complete {completed} {owner.time}")
+}

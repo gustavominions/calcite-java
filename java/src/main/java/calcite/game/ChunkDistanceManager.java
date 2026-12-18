@@ -15,6 +15,8 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.function.LongPredicate;
 
 /**
  * Deterministic owner-thread chunk load, simulation, and player distance graphs.
@@ -250,6 +252,12 @@ public final class ChunkDistanceManager {
     public int loadingLevel(long chunk) { return holders.level(chunk); }
     public int simulationLevel(long chunk) { return simulated.level(chunk); }
 
+    /** Begin the level's distance pass; frozen simulation updates holders but does not age tickets. */
+    public boolean beginTicketPass(boolean runsNormally, LongPredicate mayExpire) {
+        if (runsNormally) tickets.purge(Objects.requireNonNull(mayExpire));
+        return update();
+    }
+
     public boolean update() {
         spawnGraph.runUpdates(Integer.MAX_VALUE,natural,this::playerSource);
         simulationGraph.runUpdates(Integer.MAX_VALUE,simulated,k -> tickets.level(k,true));
@@ -423,7 +431,8 @@ public final class ChunkDistanceManager {
     Map<Long,Integer> queuedAt(int level) { return dispatcher.queue.get(level); }
     List<Integer> jobCounts() { return dispatcher.jobs.stream().map(ArrayDeque::size).toList(); }
     List<Long> ticketChunks() { return tickets.chunks(false); }
-    List<Ticket> ticketsAt(long chunk) { return tickets.tickets(chunk,false); }
+    /** Snapshot of a chunk's active tickets in insertion order. */
+    public List<Ticket> ticketsAt(long chunk) { return tickets.tickets(chunk,false); }
     Map<Long,Long> simulationLevels() { return simulated.values; }
     Map<Long,Long> spawnLevels() { return natural.values; }
     Map<Long,Long> playerLevels() { return playerLevels.values; }

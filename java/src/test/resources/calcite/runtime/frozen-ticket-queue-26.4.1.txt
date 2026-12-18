@@ -1,0 +1,18 @@
+work 1 false 50 absent 1
+queued 1 0 0
+settled 1 waiting 31 31 1 44
+work 2 false 50 waiting 1
+queued 2 1 1
+settled 2 waiting 31 31 1 44
+work 3 true 51 waiting 1
+queued 3 1 1
+settled 3 ready 31 31 0 44
+work 4 true 52 ready 0
+block 4 52 3 51
+fluid 4 52 5 51
+queued 4 0 0
+settled 4 ready 31 31 -1 45
+work 5 true 53 ready -1
+queued 5 0 0
+settled 5 ready 31 31 -1 45
+complete 5 53
