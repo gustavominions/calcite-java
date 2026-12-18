@@ -90,15 +90,22 @@ stage or change an actual world.
 
 ### Virtual legacy level metadata
 
-`--filefix-legacy-level-slice` takes metadata-only 2230–2549 and 2730–4769 worlds
+`--filefix-legacy-level-slice` takes metadata-only 2230–2549 and 2730–4769 worlds,
+plus typed stock flat worlds from 1519 onward before 2550. It runs them
 through the version-gated feature flag, End fight, border, spawn, game
 rule and clock fixes, then uses the later typed metadata split. It also handles
 literal boss labels, stock noise world generation settings and the
 typed `level.dat_old` fallback when the primary file is missing.
 Before 2550 it rebuilds stock presets from the old seed and generator
 fields, and converts typed old dragon, boss player and trader UUIDs
-when the source version requires it. Versions 2550–2729, flat and buffet
-presets, and custom dimensions are outside this older slice.
+when the source version requires it. The flat subset accepts typed
+layers, stock biomes and village/stronghold options. It adds the
+historical 64-block air layer and writes modern structure placements
+without losing Nether or End seeds. For 1343–1451 it also accepts
+the stock v2 numeric and v3 named text forms for a bounded table of
+blocks, their old metadata variants, biomes and village/stronghold
+options. Other textual schemas, versions 2550–2729, buffet presets
+and custom dimensions are outside the slice.
 A raw world generation tag is preserved, with its original read
 diagnostic when the historical codec attempted to read it as a map.
 Custom or incomplete dimension maps and region conversion are outside
@@ -124,10 +131,10 @@ each file's existing NBT and data version. Nonmatching map or command
 storage names stay in place. Dimension data, regions, and other
 auxiliary paths are not accepted by this path slice.
 
-Eleven more sealed cases match both full references: `bare-2230`, `bare-2730`, `bare-4189`, `little-4189`,
+Thirteen more sealed cases match both full references: `flat-1343`, `flat-1519`, `bare-2230`, `bare-2730`, `bare-4189`, `little-4189`,
 `only-old-4189`, three raw 4189 world generation settings, `hardcore-4189`,
 `player-unversioned-4189` and `names-4189`. With all three virtual
-metadata profiles, 24 of 175 filefix cases match.
+metadata profiles, 26 of 175 filefix cases match.
 
 ### Generated template directory rename
 

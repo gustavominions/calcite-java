@@ -37,16 +37,26 @@ final class LegacyLevelFileFixOracle {
             if (from < 2550) {
                 if (!(raw instanceof CompoundTag compound)) throw outside();
                 var preset = compound.children().get("generatorName");
-                if ((preset != null && !(preset instanceof StringTag name && LEGACY_PRESETS.contains(name.value().toLowerCase(Locale.ROOT))))
+                if (preset != null && !(preset instanceof StringTag)) throw outside();
+                String name = preset instanceof StringTag text ? text.value().toLowerCase(Locale.ROOT) : "default";
+                if ((!name.equals("flat") && !LEGACY_PRESETS.contains(name))
                         || compound.children().containsKey("legacy_custom_options")) throw outside();
                 // The 2550 preset is built after level preparation; its generate_features field is not renamed.
                 data.remove(settings);
-                data.put("world_gen_settings", LegacyWorldgenSettings.upgrade(compound, from));
+                data.put("world_gen_settings", name.equals("flat") ? flat(compound, from) : LegacyWorldgenSettings.upgrade(compound, from));
             } else if (raw instanceof CompoundTag compound) data.put(settings, NoiseWorldgenDataFixOracle.upgrade(compound, from));
             else diagnostics.add("ERROR Not a map: " + CommandSnbtPrefix.print(raw));
         }
         return new Result(SplitLevelMetadataFileFix.plan(new CompoundTag(Map.of("Data", new CompoundTag(data))), 0),
                 List.copyOf(diagnostics));
+    }
+
+    private static CompoundTag flat(CompoundTag input, int from) {
+        if (from >= 1519) return LegacyFlatWorldgen.upgrade(input, from);
+        if (!(input.children().get("generatorOptions") instanceof StringTag options)) throw outside();
+        // The typed options are equivalent to the 1519 input of the same 2550 preset rebuild.
+        return LegacyFlatWorldgen.upgrade(FlatWorldgenDataFixOracle.with(input, "generatorOptions",
+                LegacyTextFlatOptions.decode(options.value())), 1519);
     }
 
     private static Tag boss(Tag tag, int from) {
