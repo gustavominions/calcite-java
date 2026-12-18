@@ -1,6 +1,8 @@
 package calcite.world;
 
 import calcite.data.JsonReader.NumberToken;
+import calcite.game.MobEffects;
+import calcite.game.MobEffects.Details;
 import calcite.wire.NbtCodec.*;
 import calcite.wire.PacketReader;
 import calcite.wire.PacketWriter;
@@ -40,10 +42,10 @@ public final class StockItemData {
 
     public static Read fromSaved(CompoundTag input) { return fromSaved(input, false); }
 
-    static Read fromSaved(CompoundTag input, boolean food) {
+    static Read fromSaved(CompoundTag input, boolean detached) {
         var root = new LinkedHashMap<String, Object>();
         root.putAll(input.children());
-        return fromFields(root, true, food, new StockTree(), 0);
+        return fromFields(root, true, detached, new StockTree(), 0);
     }
 
     // Detached data pack format: original JsonOps reads only present, typed component entries.
@@ -56,7 +58,7 @@ public final class StockItemData {
         }
     }
 
-    private static Read fromFields(Map<?, ?> root, boolean nbt, boolean food, StockTree tree, int depth) {
+    private static Read fromFields(Map<?, ?> root, boolean nbt, boolean detached, StockTree tree, int depth) {
         if (!tree.take(depth)) return Read.unsupported("stock stacked bundle tree exceeds bounds");
         Object rawId = root.get("id");
         if (rawId == null) return Read.invalid("No key id in MapLike[" + displayMap(root, nbt) + "]", false);
@@ -92,7 +94,7 @@ public final class StockItemData {
             if (!(e.getKey() instanceof String key)) return Read.unsupported("component map key");
             boolean remove = key.startsWith("!");
             Component type = COMPONENTS.get(whole(remove ? key.substring(1) : key));
-            if (type == null || type == Component.FOOD && !food) return Read.unsupported("stock item component is outside the scalar subset");
+            if (type == null || !detached && (type == Component.FOOD || type == Component.POTION_CONTENTS)) return Read.unsupported("stock item component is outside the scalar subset");
             if (!seen.add(type)) return Read.unsupported("ambiguous duplicate stock component");
             Object value = e.getValue();
             Value typed = null;
@@ -138,7 +140,7 @@ public final class StockItemData {
                     if (slot == null || slot < 0 || slot >= ScalarItemStacks.CONTAINER_WIDTH || itemFields == null) {
                         return Read.unsupported("stock container slot outside bounds or no supported template");
                     }
-                    var decoded = fromFields(itemFields, nbt, food, tree, depth + 1);
+                    var decoded = fromFields(itemFields, nbt, detached, tree, depth + 1);
                     if (decoded.status() != Read.DecodedStatus.OK || decoded.stack() == null) {
                         return Read.unsupported("container has a child outside the stock template subset");
                     }
@@ -155,7 +157,7 @@ public final class StockItemData {
                 for (Object child : entries) {
                     Map<?, ?> fields = child instanceof CompoundTag tag ? tag.children() : child instanceof Map<?, ?> map ? map : null;
                     if (fields == null) return Read.unsupported("stock bundle child is not a supported item template");
-                    var decoded = fromFields(fields, nbt, food, tree, depth + 1);
+                    var decoded = fromFields(fields, nbt, detached, tree, depth + 1);
                     if (decoded.status() != Read.DecodedStatus.OK || decoded.stack() == null) {
                         return Read.unsupported("bundle has a child outside the stock template subset");
                     }
@@ -177,6 +179,9 @@ public final class StockItemData {
                     }
                     typed = new EnchantmentValue(index, level);
                 }
+            } else if (type == Component.POTION_CONTENTS) {
+                typed = parsePotion(value, nbt);
+                if (typed == null) return Read.unsupported("only bounded stock custom potion effects are projected");
             } else if (type == Component.FOOD) {
                 typed = parseFood(value, nbt);
                 if (typed == null) return Read.unsupported("food requires stock nutrition, saturation and optional always-eat flag");
@@ -207,8 +212,8 @@ public final class StockItemData {
     /** Unnamed root as used by ItemStack.CODEC; this is not validateStrict or a creative grant. */
     public static CompoundTag toSaved(Stack raw) throws ProtocolException { return toSaved(raw, false); }
 
-    static CompoundTag toSaved(Stack raw, boolean food) throws ProtocolException {
-        Stack stack = normalize(raw, food);
+    static CompoundTag toSaved(Stack raw, boolean detached) throws ProtocolException {
+        Stack stack = normalize(raw, detached);
         return stack == null ? null : saved(stack, false);
     }
 
@@ -247,6 +252,14 @@ public final class StockItemData {
                         for (String line : lore.lines()) entries.add(new StringTag(line));
                         yield new ListTag(entries.isEmpty() ? 0 : 8, entries);
                     }
+                    case PotionValue potion -> {
+                        if (potion.effects().isEmpty()) yield emptyCompound();
+                        var effects = new ArrayList<Tag>();
+                        for (var effect : potion.effects()) {
+                            effects.add(new MobEffects.Active(effect.kind(), effect.current(), List.of()).saved());
+                        }
+                        yield new CompoundTag(Map.of("custom_effects", new ListTag(10, effects)));
+                    }
                     case FoodValue food -> {
                         var fields = new HashMap<String,Tag>();
                         fields.put("nutrition", new IntTag(food.nutrition()));
@@ -270,8 +283,8 @@ public final class StockItemData {
     /** HashOps.CRC32C for scalar values and registry-bound single stock enchantments. */
     public static HashedStack hashVisible(Stack raw) throws ProtocolException { return hashVisible(raw, false); }
 
-    static HashedStack hashVisible(Stack raw, boolean food) throws ProtocolException {
-        Stack stack = normalize(raw, food);
+    static HashedStack hashVisible(Stack raw, boolean detached) throws ProtocolException {
+        Stack stack = normalize(raw, detached);
         if (stack == null) return HashedStack.EMPTY;
         var added = new LinkedHashMap<Integer, Integer>();
         var removed = new LinkedHashSet<Integer>();
@@ -293,24 +306,24 @@ public final class StockItemData {
 
     public static byte[] toClientboundStack(Stack stack) throws ProtocolException { return toClientboundStack(stack, false); }
 
-    static byte[] toClientboundStack(Stack stack, boolean food) throws ProtocolException {
+    static byte[] toClientboundStack(Stack stack, boolean detached) throws ProtocolException {
         var w = new PacketWriter();
-        (food ? REGISTRY.stockFoodCodec() : REGISTRY.stockLiteralCodec()).write(w, stack);
+        (detached ? REGISTRY.stockPotionCodec() : REGISTRY.stockLiteralCodec()).write(w, stack);
         return w.toByteArray();
     }
 
     public static Stack fromClientboundStack(PacketReader r) throws ProtocolException { return fromClientboundStack(r, false); }
 
-    static Stack fromClientboundStack(PacketReader r, boolean food) throws ProtocolException {
-        return (food ? REGISTRY.stockFoodCodec() : REGISTRY.stockLiteralCodec()).read(r);
+    static Stack fromClientboundStack(PacketReader r, boolean detached) throws ProtocolException {
+        return (detached ? REGISTRY.stockPotionCodec() : REGISTRY.stockLiteralCodec()).read(r);
     }
 
-    private static Stack normalize(Stack raw, boolean food) throws ProtocolException {
+    private static Stack normalize(Stack raw, boolean detached) throws ProtocolException {
         if (raw == null) return null;
         // Use the identical default/elision/order policy as the outgoing slot/cursor implementation.
-        var bytes = toClientboundStack(raw, food);
+        var bytes = toClientboundStack(raw, detached);
         var r = new PacketReader(bytes);
-        var canonical = fromClientboundStack(r, food);
+        var canonical = fromClientboundStack(r, detached);
         r.finish();
         return canonical;
     }
@@ -359,6 +372,16 @@ public final class StockItemData {
                 for (String line : lore.lines()) littleInt(h, hashString(line));
                 h.update(5);
             }
+            case PotionValue potion -> {
+                if (potion.effects().isEmpty()) return hash(UnitValue.INSTANCE);
+                var effects = new CRC32C();
+                effects.update(4);
+                for (var effect : potion.effects()) littleInt(effects, hashPotionEffect(effect));
+                effects.update(5);
+                var fields = new ArrayList<HashEntry>();
+                fields.add(new HashEntry(hashString("custom_effects"), (int) effects.getValue()));
+                return hashMap(fields);
+            }
             case FoodValue food -> {
                 var fields = new ArrayList<HashEntry>();
                 fields.add(new HashEntry(hashString("nutrition"), hash(new NumberValue(food.nutrition()))));
@@ -383,6 +406,82 @@ public final class StockItemData {
             }
         }
         return (int) h.getValue();
+    }
+
+    private static int hashPotionEffect(PotionEffect effect) {
+        var d = effect.current();
+        var fields = new ArrayList<HashEntry>();
+        fields.add(new HashEntry(hashString("id"), hashString("minecraft:" + effect.kind().path())));
+        if (d.amplifier() != 0) {
+            var raw = new CRC32C();
+            raw.update(6);
+            raw.update(d.amplifier());
+            fields.add(new HashEntry(hashString("amplifier"), (int) raw.getValue()));
+        }
+        if (d.duration() != 0) fields.add(new HashEntry(hashString("duration"), hash(new NumberValue(d.duration()))));
+        if (d.ambient()) fields.add(new HashEntry(hashString("ambient"), hash(new FlagValue(true))));
+        if (!d.visible()) fields.add(new HashEntry(hashString("show_particles"), hash(new FlagValue(false))));
+        fields.add(new HashEntry(hashString("show_icon"), hash(new FlagValue(d.showIcon()))));
+        return hashMap(fields);
+    }
+
+    private static PotionValue parsePotion(Object value, boolean nbt) {
+        var fields = record(value);
+        if (fields == null || fields.size() > 1) return null;
+        if (fields.isEmpty()) return PotionValue.EMPTY;
+        var raw = fields.get("custom_effects");
+        List<?> entries = raw instanceof ListTag tag ? tag.elements() : raw instanceof List<?> list ? list : null;
+        if (entries == null || entries.size() > ScalarItemStacks.POTION_EFFECTS) return null;
+
+        var effects = new ArrayList<PotionEffect>();
+        for (Object entry : entries) {
+            var stage = record(entry);
+            var id = stage == null ? null : string(stage.get("id"));
+            var kind = id == null ? null : MobEffects.find(id).orElse(null);
+            if (kind == null) return null;
+            var first = effectDetails(stage, nbt, true);
+            if (first == null) return null;
+            // a potion validates hidden effects when loaded, then keeps only the current stage
+            int depth = 1;
+            while (stage.containsKey("hidden_effect")) {
+                if (depth++ == ScalarItemStacks.EFFECT_STAGES) return null;
+                stage = record(stage.get("hidden_effect"));
+                if (stage == null || effectDetails(stage, nbt, false) == null) return null;
+            }
+            effects.add(new PotionEffect(kind, first));
+        }
+        return new PotionValue(effects);
+    }
+
+    private static Map<?,?> record(Object value) {
+        return value instanceof CompoundTag tag ? tag.children() : value instanceof Map<?,?> map ? map : null;
+    }
+
+    private static Details effectDetails(Map<?,?> fields, boolean nbt, boolean outer) {
+        for (Object key : fields.keySet()) {
+            if (!(key instanceof String text)) return null;
+            switch (text) {
+                case "id" -> { if (!outer) return null; }
+                case "amplifier", "duration", "ambient", "show_particles", "show_icon", "hidden_effect" -> {}
+                default -> { return null; }
+            }
+        }
+        Integer amplifier = fields.containsKey("amplifier") ? intValue(fields.get("amplifier"), nbt) : Integer.valueOf(0);
+        Integer duration = fields.containsKey("duration") ? intValue(fields.get("duration"), nbt) : Integer.valueOf(0);
+        if (amplifier == null || duration == null) return null;
+        Boolean ambient = booleanField(fields, "ambient", nbt, false);
+        Boolean particles = booleanField(fields, "show_particles", nbt, true);
+        if (ambient == null || particles == null) return null;
+        Boolean icon = booleanField(fields, "show_icon", nbt, particles);
+        return icon == null ? null : new Details(duration, amplifier & 255, ambient, particles, icon);
+    }
+
+    private static Boolean booleanField(Map<?,?> fields, String key, boolean nbt, boolean fallback) {
+        if (!fields.containsKey(key)) return fallback;
+        Object raw = fields.get(key);
+        if (!nbt) return raw instanceof Boolean b ? b : null;
+        var number = nbtNumber(raw);
+        return number == null ? null : number != 0;
     }
 
     private static FoodValue parseFood(Object value, boolean nbt) {

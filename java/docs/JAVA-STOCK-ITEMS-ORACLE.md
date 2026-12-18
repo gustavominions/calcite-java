@@ -24,6 +24,29 @@ pinned original checkout and run it with `calx run` and the hash-verified
 26.4.1 bundle. The registry TSV contains the `R`, `C` and `D` rows;
 the test TSV contains the `V` rows.
 
+## Stock custom potion effects
+
+The detached projection also reads `minecraft:potion_contents` with
+stock custom effects or empty contents. It retains effect order, IDs,
+amplifiers, durations and display flags, and uses the four pinned
+empty potion prototypes for elision and removal. Base potion IDs,
+custom colors and names are outside this subset. There are at most
+16 effects and eight stages per effect within the existing item budgets.
+
+The original validates and then drops the hidden stages of a custom
+potion effect, including when a wire stack is read and written again.
+`StockPotionTest` checks this rule, exact slot and NBT bytes and
+CRC32C hashes against six original Calx captures. To reproduce them,
+run `tools/reference/stock_potion_fixture.calx` from `src/rig/` in
+the pinned original checkout with the verified 26.4.1 bundle. Its
+`R`, `C` and `E` rows define the small registry TSV and the `V`
+rows feed the tests. The existing live inventory, creative and earlier
+detached codecs still do not accept this component.
+
+The same sealed 1,155 items cases now match 353 times against each of
+pinned Calcite and official vanilla, up from 345. The remaining 802
+are unimplemented; neither comparison had a mismatch or an error.
+
 ## Verification and gates
 
 The 26.4.1 sealed items corpus has 1,155 cases. The initial scalar checkpoint matched 230 cases with the stock slice explicitly enabled. With the subsequent stock projections, including [literal labels and lore](JAVA-STOCK-LITERAL-ITEM-TEXT.md), 324 cases match both original Calcite and published Vanilla hashes, 831 report unimplemented, and no cases mismatch or error. These counts are scoped to this probe. The original was built at 2246d8100a78d9ab7784a3907e5d95fb0e051c80 using Calx 34c6db6258fa2dc92ddef2946e2702d3eb702c76, and the native binary receipt was verified. The live JVM server mode is not involved.

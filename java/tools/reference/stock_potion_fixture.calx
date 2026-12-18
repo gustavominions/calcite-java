@@ -1,0 +1,71 @@
+module rig.stock_potion_fixture
+
+import json.tree.{Json, Member, write_object}
+import nbt.tag.{Tag}
+import rig.frame.{Outcome}
+import rig.items.{ItemProbeCache, run_items_cached}
+import rig.nbt.{load_language}
+import rig.registries.{load_vanilla}
+import registry.registries.{Registries}
+
+fn hex(bytes: List<u8>) -> String {
+    let digits: [rune; 16] = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f']
+    var out = String()
+    for b in bytes {
+        out.push(digits[usize(u32(b) >> 4)])
+        out.push(digits[usize(b & 15)])
+    }
+    return out
+}
+
+fn probe(cache: mut ItemProbeCache, registries: Registries, form: str, value: String, blobs: List<List<u8>>, to: str) -> Outcome {
+    let input: List<Member> = [Member { key: "from", value: Json.Str(String(form)) },
+        Member { key: "value", value: Json.Str(value.copy()) },
+        Member { key: "to", value: Json.Str(String(to)) }]
+    return run_items_cached(input, blobs, registries, mut cache)
+}
+
+fn sample(cache: mut ItemProbeCache, registries: Registries, name: str, form: str, value: String, blobs: List<List<u8>> = []) {
+    let Outcome.Done { output: ho, .. } = probe(mut cache, registries, form, value.copy(), blobs.copy(), "hash") else panic("hash probe")
+    let Outcome.Done { blobs: wb, .. } = probe(mut cache, registries, form, value.copy(), blobs.copy(), "wire") else panic("wire probe")
+    let Outcome.Done { blobs: nb, .. } = probe(mut cache, registries, form, value.copy(), blobs.copy(), "nbt") else panic("NBT probe")
+    if wb.len() != 1 or nb.len() != 1 { panic("missing item output") }
+    let wire = hex(wb[0])
+    let nbt = hex(nb[0])
+    var raw = List<u8>()
+    write_object(mut raw, ho)
+    let hashes = String.from_utf8(raw)!
+    println("V\t{name}\t{wire}\t{nbt}\t{hashes}")
+}
+
+pub fn main() {
+    let loaded = load_vanilla()!
+    let r = loaded.registries
+    let item_index = r.find_builtin(String("item")) else panic("missing item registry")
+    let components = r.find_builtin(String("data_component_type")) else panic("missing component registry")
+    let items = r.builtin[item_index].entries.copy()
+    let count = r.builtin[components].entries.len()
+    let id = loaded.items.value.builtin_id("data_component_type", String("minecraft:potion_contents")) else panic("missing potion component")
+    println("R\t26.4.1\t{items.len()}\t{count}")
+    println("C\t{id}\tminecraft:potion_contents")
+    for i in 0..items.len() {
+        let name = items[i].to_string()
+        var fields = JavaHashMap<String, Tag>()
+        fields.insert(String("id"), Tag.Str(name.copy()))
+        let stock = loaded.items.value.component(Tag.Compound(fields), String("minecraft:potion_contents"))
+        if let Tag.Compound(p) = stock ?? Tag.End {
+            if not p.is_empty() { panic("unexpected potion prototype") }
+            println("E\t{i}")
+        }
+    }
+
+    var cache = ItemProbeCache.new(r, load_language()!)!
+    sample(mut cache, r, "same", "json", String("\{\"id\":\"minecraft:potion\",\"components\":\{\"potion_contents\":\{\}\}\}"))
+    sample(mut cache, r, "remove", "json", String("\{\"id\":\"minecraft:potion\",\"components\":\{\"!potion_contents\":\{\}\}\}"))
+    sample(mut cache, r, "added", "json", String("\{\"id\":\"minecraft:paper\",\"components\":\{\"potion_contents\":\{\"custom_effects\":[\{\"id\":\"speed\",\"duration\":100,\"amplifier\":1\},\{\"id\":\"slowness\",\"show_particles\":false,\"ambient\":true\}]\}\}\}"))
+    sample(mut cache, r, "hidden", "json", String("\{\"id\":\"minecraft:potion\",\"components\":\{\"potion_contents\":\{\"custom_effects\":[\{\"id\":\"luck\",\"duration\":-1,\"amplifier\":2,\"hidden_effect\":\{\"duration\":20,\"amplifier\":1,\"hidden_effect\":\{\"duration\":40\}\}\}]\}\}\}"))
+    sample(mut cache, r, "nbt-flags", "snbt", String("\{id:\"minecraft:potion\",components:\{potion_contents:\{custom_effects:[\{id:\"minecraft:regeneration\",amplifier:-1b,duration:20s,show_icon:1b,show_particles:0b\}]\}\}\}"))
+    // Luck II for 20 ticks, with a hidden luck I for 40 ticks in the same wire instance.
+    let given: List<u8> = [1, 0x8f, 0x0a, 1, 0, 54, 0, 0, 1, 25, 2, 20, 0, 1, 1, 1, 1, 40, 0, 1, 1, 0, 0]
+    sample(mut cache, r, "wire-hidden", "wire", String(), [given])
+}

@@ -1,5 +1,8 @@
 package calcite.wire;
 
+import calcite.game.MobEffects;
+import calcite.game.MobEffects.Details;
+import calcite.game.MobEffects.Kind;
 import calcite.wire.PlayCreativeSlotPackets.StackDecoder;
 import calcite.wire.PlayCreativeSlotPackets.UnsupportedStack;
 import java.io.BufferedReader;
@@ -23,6 +26,8 @@ public final class ScalarItemStacks {
     public static final int BUNDLE_DEPTH = 2, BUNDLE_ENTRIES = 16, STOCK_TREE_NODES = 64, CONTAINER_WIDTH = 256;
     public static final int ITEM_LITERAL_UNITS = 128, ITEM_LORE_LINES = 16;
     private static final NbtCodec.Limits ITEM_LITERAL_READ = new NbtCodec.Limits(1, 1, 3 + 3 * ITEM_LITERAL_UNITS, 1);
+    public static final int POTION_EFFECTS = 16, EFFECT_STAGES = 8;
+    private static final String STOCK_POTION = "/calcite/wire/stock-potion-defaults-26.4.1.tsv";
     private static final String STOCK_FOOD = "/calcite/wire/stock-food-defaults-26.4.1.tsv";
     private static final String STOCK_LITERAL = "/calcite/wire/stock-literal-item-text-26.4.1.tsv";
     private static final String RESOURCE = "/calcite/wire/scalar-item-defaults-26.4.1.tsv";
@@ -34,17 +39,17 @@ public final class ScalarItemStacks {
         MAX_STACK_SIZE("max_stack_size", true), MAX_DAMAGE("max_damage", true), WAXED("waxed", true),
         ENCHANTMENTS("enchantments", true), STORED_ENCHANTMENTS("stored_enchantments", true),
         BUNDLE_CONTENTS("bundle_contents", true), CONTAINER("container", true), PROFILE("profile", true),
-        CUSTOM_NAME("custom_name", true), LORE("lore", true), FOOD("food", true);
+        CUSTOM_NAME("custom_name", true), LORE("lore", true), FOOD("food", true), POTION_CONTENTS("potion_contents", true);
 
         private final String key;
         private final boolean extendedOnly;
         Component(String key, boolean extendedOnly) { this.key = "minecraft:" + key; this.extendedOnly = extendedOnly; }
         public String key() { return key; }
         public boolean enchantments() { return this == ENCHANTMENTS || this == STORED_ENCHANTMENTS; }
-        private boolean structured() { return enchantments() || this == BUNDLE_CONTENTS || this == CONTAINER || this == PROFILE || this == CUSTOM_NAME || this == LORE || this == FOOD; }
+        private boolean structured() { return enchantments() || this == BUNDLE_CONTENTS || this == CONTAINER || this == PROFILE || this == CUSTOM_NAME || this == LORE || this == FOOD || this == POTION_CONTENTS; }
     }
 
-    private enum View { BASIC, SCALAR_LIMITS, STOCK_ENCHANTMENT, STOCK_BUNDLE, STOCK_CONTAINER, STOCK_DISPLAY, STOCK_LITERAL, STOCK_FOOD }
+    private enum View { BASIC, SCALAR_LIMITS, STOCK_ENCHANTMENT, STOCK_BUNDLE, STOCK_CONTAINER, STOCK_DISPLAY, STOCK_LITERAL, STOCK_FOOD, STOCK_POTION }
 
     private static final class StockTree {
         private int nodes;
@@ -53,7 +58,7 @@ public final class ScalarItemStacks {
         }
     }
 
-    public sealed interface Value permits NumberValue, FlagValue, UnitValue, EnchantmentValue, BundleValue, ContainerValue, DisplayProfile, ItemLiteral, ItemLore, FoodValue {}
+    public sealed interface Value permits NumberValue, FlagValue, UnitValue, EnchantmentValue, BundleValue, ContainerValue, DisplayProfile, ItemLiteral, ItemLore, FoodValue, PotionValue {}
     /** The stock projection supports empty or a single stock entry; larger maps remain unsupported. */
     public record EnchantmentValue(int index, int level) implements Value {
         public static final EnchantmentValue EMPTY = new EnchantmentValue(-1, 0);
@@ -90,6 +95,21 @@ public final class ScalarItemStacks {
     public record ItemLore(List<String> lines) implements Value {
         public static final ItemLore EMPTY = new ItemLore(List.of());
         public ItemLore { lines = List.copyOf(lines); }
+    }
+    public record PotionEffect(Kind kind, Details current) {
+        public PotionEffect {
+            Objects.requireNonNull(kind);
+            Objects.requireNonNull(current);
+            if (current.amplifier() < 0 || current.amplifier() > 255)
+                throw new IllegalArgumentException("effect amplifier outside stock potion bounds");
+        }
+    }
+    public record PotionValue(List<PotionEffect> effects) implements Value {
+        public static final PotionValue EMPTY = new PotionValue(List.of());
+        public PotionValue {
+            effects = List.copyOf(effects);
+            if (effects.size() > POTION_EFFECTS) throw new IllegalArgumentException("too many stock potion effects");
+        }
     }
     public record FoodValue(int nutrition, float saturation, boolean canAlwaysEat) implements Value {}
     public record NumberValue(int value) implements Value {}
@@ -180,6 +200,9 @@ public final class ScalarItemStacks {
     /** Detached item projection with the stock food component. */
     public PlayContainerPackets.StackCodec<Stack> stockFoodCodec() { return slotCodec(View.STOCK_FOOD); }
 
+    /** Detached stock custom potion effects; no new live or creative item authority. */
+    public PlayContainerPackets.StackCodec<Stack> stockPotionCodec() { return slotCodec(View.STOCK_POTION); }
+
     private PlayContainerPackets.StackCodec<Stack> slotCodec(View view) {
         return new PlayContainerPackets.StackCodec<>() {
             @Override public Stack read(PacketReader reader) throws ProtocolException {
@@ -265,7 +288,7 @@ public final class ScalarItemStacks {
                     case DAMAGE, REPAIR_COST, MAX_STACK_SIZE, MAX_DAMAGE -> 5;
                     case UNBREAKABLE, WAXED -> 0;
                     case GLINT_OVERRIDE -> 1;
-                    case ENCHANTMENTS, STORED_ENCHANTMENTS, BUNDLE_CONTENTS, CONTAINER, PROFILE, CUSTOM_NAME, LORE, FOOD ->
+                    case ENCHANTMENTS, STORED_ENCHANTMENTS, BUNDLE_CONTENTS, CONTAINER, PROFILE, CUSTOM_NAME, LORE, FOOD, POTION_CONTENTS ->
                             throw new ProtocolException("structured projection not allowed in creative frames");
                 };
                 var field = new PacketReader(r.bytes(r.count(maximum)));
@@ -286,6 +309,7 @@ public final class ScalarItemStacks {
             case UNBREAKABLE, WAXED -> UnitValue.INSTANCE;
             case GLINT_OVERRIDE -> new FlagValue(r.bool());
             case FOOD -> new FoodValue(r.varInt(), r.f32(), r.bool());
+            case POTION_CONTENTS -> readPotion(r);
             case ENCHANTMENTS, STORED_ENCHANTMENTS -> r.count(1) == 0
                     ? EnchantmentValue.EMPTY : new EnchantmentValue(r.varInt(), r.varInt());
             case BUNDLE_CONTENTS -> {
@@ -311,6 +335,40 @@ public final class ScalarItemStacks {
                 yield new ItemLore(lines);
             }
         };
+    }
+
+    private static PotionValue readPotion(PacketReader r) throws ProtocolException {
+        if (r.bool() || r.bool()) throw new ProtocolException("base potions and custom colors are outside the stock effect projection");
+        var effects = new ArrayList<PotionEffect>();
+        int count = r.count(POTION_EFFECTS);
+        for (int n = 0; n < count; n++) {
+            int type = r.varInt();
+            if (type < 0 || type >= MobEffects.REGISTRY.size()) throw new ProtocolException("unknown stock potion effect");
+            var current = readPotionDetails(r);
+            // the original normalizes the potion after reading the whole wire chain
+            for (int stages = 1; r.bool(); stages++) {
+                if (stages == EFFECT_STAGES) throw new ProtocolException("stock potion effect chain exceeds bounds");
+                readPotionDetails(r);
+            }
+            effects.add(new PotionEffect(MobEffects.REGISTRY.get(type), current));
+        }
+        if (r.bool()) throw new ProtocolException("custom potion names are outside the stock effect projection");
+        return new PotionValue(effects);
+    }
+
+    private static Details readPotionDetails(PacketReader r) throws ProtocolException {
+        int amplifier = Math.clamp(r.varInt(), 0, 255);
+        return new Details(r.varInt(), amplifier, r.bool(), r.bool(), r.bool());
+    }
+
+    private static void writePotion(PacketWriter w, PotionValue potion) {
+        w.bool(false).bool(false).varInt(potion.effects().size());
+        for (var effect : potion.effects()) {
+            var d = effect.current();
+            w.varInt(effect.kind().id()).varInt(d.amplifier()).varInt(d.duration())
+                    .bool(d.ambient()).bool(d.visible()).bool(d.showIcon()).bool(false);
+        }
+        w.bool(false);
     }
 
     private static String readItemLiteral(PacketReader reader) throws ProtocolException {
@@ -409,6 +467,7 @@ public final class ScalarItemStacks {
             case NumberValue num -> w.varInt(num.value());
             case FlagValue flag -> w.bool(flag.value());
             case FoodValue food -> w.varInt(food.nutrition()).f32(food.saturation()).bool(food.canAlwaysEat());
+            case PotionValue potion -> writePotion(w, potion);
             case UnitValue ignored -> {}
             case EnchantmentValue enchantment -> {
                 if (enchantment.empty()) w.varInt(0);
@@ -457,6 +516,7 @@ public final class ScalarItemStacks {
             case CUSTOM_NAME -> v instanceof ItemLiteral p && itemLiteralAllowed(p.text());
             case LORE -> v instanceof ItemLore p && p.lines().size() <= ITEM_LORE_LINES && p.lines().stream().allMatch(ScalarItemStacks::itemLiteralAllowed);
             case FOOD -> v instanceof FoodValue p && p.nutrition() >= 0 && Float.isFinite(p.saturation());
+            case POTION_CONTENTS -> v instanceof PotionValue;
         };
     }
 
@@ -483,6 +543,8 @@ public final class ScalarItemStacks {
     }
 
     private static boolean allowed(Component c, View view) {
+        if (c == Component.POTION_CONTENTS) return view == View.STOCK_POTION;
+        if (view == View.STOCK_POTION) view = View.STOCK_FOOD;
         if (c == Component.FOOD) return view == View.STOCK_FOOD;
         if (view == View.STOCK_FOOD) view = View.STOCK_LITERAL;
         if (c == Component.CUSTOM_NAME || c == Component.LORE) return view == View.STOCK_LITERAL;
@@ -533,6 +595,7 @@ public final class ScalarItemStacks {
             ids.put(Component.PROFILE, profile);
             boolean[] loreDefaults = readLiteralDefaults(count, typeCount, byId, ids);
             FoodValue[] foodDefaults = readFoodDefaults(count, typeCount, byId, ids);
+            boolean[] potionDefaults = readPotionDefaults(count, typeCount, byId, ids);
             for (int i = 0; i < count; i++) {
                 var row = fields(in.readLine(), 9);
                 require(row[0].equals("I") && Integer.parseInt(row[1]) == i, "dense item network IDs");
@@ -556,6 +619,7 @@ public final class ScalarItemStacks {
                 if (containers.hasDefault(i, row[2])) defaults.put(Component.CONTAINER, ContainerValue.EMPTY);
                 if (loreDefaults[i]) defaults.put(Component.LORE, ItemLore.EMPTY);
                 if (foodDefaults[i] != null) defaults.put(Component.FOOD, foodDefaults[i]);
+                if (potionDefaults[i]) defaults.put(Component.POTION_CONTENTS, PotionValue.EMPTY);
                 items[i] = new ItemFacts(row[2], maxStack, maxDamage, defaults);
             }
             require(items[air].key().equals("minecraft:air") && in.readLine() == null, "item fixture end");
@@ -598,6 +662,25 @@ public final class ScalarItemStacks {
                     waxed[item] = true;
                 }
             }
+        }
+    }
+
+    private static boolean[] readPotionDefaults(int items, int typeCount, Component[] byId, Map<Component, Integer> ids)
+            throws IOException {
+        var input = ScalarItemStacks.class.getResourceAsStream(STOCK_POTION);
+        try (var in = new BufferedReader(new InputStreamReader(Objects.requireNonNull(input, STOCK_POTION), StandardCharsets.UTF_8))) {
+            var header = fields(in.readLine(), 4);
+            require(header[0].equals("R") && header[1].equals("26.4.1") && Integer.parseInt(header[2]) == items
+                    && Integer.parseInt(header[3]) == typeCount, "stock potion fixture version");
+            readComponent(in, Component.POTION_CONTENTS, typeCount, byId, ids);
+            var defaults = new boolean[items];
+            for (String row; (row = in.readLine()) != null;) {
+                var f = fields(row, 2);
+                int item = Integer.parseInt(f[1]);
+                require(f[0].equals("E") && item >= 0 && item < items && !defaults[item], "unique stock potion default");
+                defaults[item] = true;
+            }
+            return defaults;
         }
     }
 
@@ -657,7 +740,7 @@ public final class ScalarItemStacks {
                 require(s.equals("true") || s.equals("false"), "boolean item default");
                 yield new FlagValue(Boolean.parseBoolean(s));
             }
-            case ENCHANTMENTS, STORED_ENCHANTMENTS, BUNDLE_CONTENTS, CONTAINER, PROFILE, CUSTOM_NAME, LORE, FOOD -> throw new IllegalArgumentException("not a scalar default column");
+            case ENCHANTMENTS, STORED_ENCHANTMENTS, BUNDLE_CONTENTS, CONTAINER, PROFILE, CUSTOM_NAME, LORE, FOOD, POTION_CONTENTS -> throw new IllegalArgumentException("not a scalar default column");
         };
     }
 
