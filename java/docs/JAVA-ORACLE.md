@@ -206,6 +206,25 @@ eight of 35 advancement cases. Neither needs a local server bundle for
 this slice. All four datafix flags together match 118 of 1,701 cases and
 leave the other 1,583 unimplemented.
 
+The separate `--datafix-legacy-progress-slice` covers data versions
+1343–2699. It groups old flat statistics at 1451.6 and applies the pinned
+block, item, entity, biome, custom-stat and advancement ID renames.
+Already-grouped statistics with missing version metadata are not treated
+as old flat counters. The versioned table can be regenerated without
+downloading any files:
+
+```sh
+python3 tools/extract-legacy-progress.py --upstream "$PINNED_UPSTREAM" \
+  --output src/main/resources/calcite/oracle/progress-legacy-26.4.1.tsv
+python3 tools/parity_inventory.py --upstream "$PINNED_UPSTREAM" \
+  --native-adapter "$NATIVE_ADAPTER" --native-receipt "$NATIVE_RECEIPT" \
+  --datafix-legacy-progress-slice --probe datafix --gate observe --report target/datafix-legacy-progress.json
+```
+
+Both reference axes match 23 older migrations: 11 statistics files and
+12 advancement files. Together the five datafix flags match 141 of
+1,701 cases, with 1,560 still unimplemented.
+
 
 The build checks the exact source revision, tracked cleanliness, and the
 compiler's version; the receipt binds the released adapter target to a

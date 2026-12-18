@@ -58,6 +58,10 @@ final class ProgressDataFixOracle {
     private ProgressDataFixOracle() {}
 
     static Map<String, Object> run(Map<String, Object> input, List<byte[]> blobs) {
+        return run(input, blobs, true, false);
+    }
+
+    static Map<String, Object> run(Map<String, Object> input, List<byte[]> blobs, boolean modern, boolean legacy) {
         boolean statistics = "stats".equals(input.get("type"));
         if (!(statistics || "advancements".equals(input.get("type"))) || !INPUT.containsAll(input.keySet())
                 || !input.containsKey("json")) throw outside();
@@ -69,7 +73,8 @@ final class ProgressDataFixOracle {
         catch (IllegalArgumentException notStrict) { throw outside(); }
         if (!(document instanceof Map<?, ?> root)) throw outside();
         int from = version(input, root);
-        if (from < 2700 || from >= (statistics ? 5012 : 4769)) throw outside();
+        if (from < 1343 || from < 2700 && !legacy || from >= 2700 && !modern
+                || from >= (statistics ? 5012 : 4769)) throw outside();
 
         var source = copy(root);
         if (!statistics) source.remove("DataVersion");
@@ -94,7 +99,13 @@ final class ProgressDataFixOracle {
     }
 
     private static Map<String, Object> stats(Map<String, Object> root, int from) {
-        if (!(root.get("stats") instanceof Map<?, ?> groups)) throw outside();
+        Map<String, Object> document = root;
+        boolean raw = from * 10 < LegacyProgressTables.GROUPED_COUNTERS;
+        if (raw) {
+            if (root.containsKey("stats")) throw outside();
+            document = LegacyProgressTables.groupCounters(root);
+        }
+        if (!(document.get("stats") instanceof Map<?, ?> groups) || raw && groups.isEmpty()) throw outside();
         var fixed = copy(groups);
         for (var group : fixed.entrySet()) {
             String kind = group.getKey();
@@ -102,10 +113,7 @@ final class ProgressDataFixOracle {
                     || !counters.values().stream().allMatch(NumberToken.class::isInstance)) continue;
             var values = new LinkedHashMap<String, Object>();
             counters.forEach((name, value) -> {
-                String id = qualified((String)name);
-                if (kind.equals("minecraft:mined")) id = HistoricalBlockState.renameBlock(id, from);
-                else if (ITEM_STATS.contains(kind)) id = renameItem(id, from);
-                else if (kind.equals("minecraft:custom") && from < 2710 && id.equals("minecraft:play_one_minute")) id = "minecraft:play_time";
+                String id = statisticName(qualified((String)name), kind, from);
                 BigDecimal number;
                 try { number = new BigDecimal(((NumberToken)value).text()); }
                 catch (NumberFormatException invalid) { throw outside(); }
@@ -114,9 +122,24 @@ final class ProgressDataFixOracle {
             });
             group.setValue(values);
         }
-        var result = new LinkedHashMap<>(root);
+        var result = new LinkedHashMap<>(document);
         result.put("stats", fixed);
         return result;
+    }
+
+    private static String statisticName(String id, String kind, int from) {
+        String type = kind.equals("minecraft:mined") ? "block" : ITEM_STATS.contains(kind) ? "item"
+                : kind.equals("minecraft:custom") ? "stat" : "entity";
+        if (from < 2700) {
+            id = LegacyProgressTables.rename(type, id, Math.max(from * 10, LegacyProgressTables.GROUPED_COUNTERS));
+            if (type.equals("block")) id = LegacyProgressTables.rename("block", id, from * 10);
+        }
+        return switch (type) {
+            case "block" -> HistoricalBlockState.renameBlock(id, Math.max(2700, from));
+            case "item" -> renameItem(id, from);
+            case "stat" -> from < 2710 && id.equals("minecraft:play_one_minute") ? "minecraft:play_time" : id;
+            default -> id;
+        };
     }
 
     private static String renameItem(String id, int from) {
@@ -141,10 +164,17 @@ final class ProgressDataFixOracle {
     private static Map<String, Object> advancements(Map<String, Object> root, int from) {
         var fixed = new LinkedHashMap<>(root);
         fixed.replaceAll((key, value) -> {
-            if (key.equals(BIOME_CRITERIA)) return criteria(value, k -> FlatWorldgenDataFixOracle.renameBiome(qualified(k), from), true);
-            if (ENTITY_CRITERIA.contains(key)) return criteria(value, ProgressDataFixOracle::qualified, true);
+            if (key.equals(BIOME_CRITERIA)) return criteria(value, k -> FlatWorldgenDataFixOracle.renameBiome(criterion(k, "biome", from), from), true);
+            if (ENTITY_CRITERIA.contains(key)) return criteria(value, k -> criterion(k, "entity", from), true);
             return value;
         });
+        if (from < 2700) for (int key : LegacyProgressTables.advancementKeys()) {
+            if (key > from * 10) fixed = renameKeys(fixed, name -> {
+                String lookup = key == 15010 ? name : qualified(name);
+                String renamed = LegacyProgressTables.advancementAt(lookup, key);
+                return renamed.equals(lookup) ? name : renamed;
+            });
+        }
         if (from < 2846) fixed = renameKeys(fixed, name -> renamed(name, STOCK, ADVANCEMENTS_2846));
         if (from < 3086)
             fixed.computeIfPresent(CAT_CATALOGUE, (k, v) -> criteria(v, ProgressDataFixOracle::catTexture, false));
@@ -153,6 +183,11 @@ final class ProgressDataFixOracle {
         if (from < 4311) fixed = renameKeys(fixed, name -> qualified(name).equals("minecraft:nether/use_lodestone")
                 ? "minecraft:adventure/use_lodestone" : name);
         return renameKeys(fixed, name -> renamed(name, "minecraft:recipes/", ADVANCEMENTS_4769));
+    }
+
+    private static String criterion(String name, String type, int from) {
+        String id = qualified(name);
+        return from < 2700 ? LegacyProgressTables.rename(type, id, from * 10) : id;
     }
 
     private static Object criteria(Object value, UnaryOperator<String> rename, boolean typed) {

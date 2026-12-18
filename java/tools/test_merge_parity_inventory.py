@@ -4,7 +4,7 @@ import unittest
 
 sys.dont_write_bytecode = True
 from merge_parity_inventory import (
-    ARITHMETIC_DENSITY, ASSETS, AXES, DIRECT_DENSITY, FLAGS, FLAT_WORLDGEN_DATAFIX, LITERAL_TEXT,
+    ARITHMETIC_DENSITY, ASSETS, AXES, DIRECT_DENSITY, FLAGS, FLAT_WORLDGEN_DATAFIX, LEGACY_PROGRESS_DATAFIX, LITERAL_TEXT,
     POWER_DENSITY, PROGRESS_DATAFIX, ROUNDING_DENSITY, SAVED_DATAFIX, SELECTOR_DENSITY, STRUCTURE_PALETTE_DATAFIX, SYSTEMS, UNARY_DENSITY, merge,
 )
 from parity_inventory import Axis, VERSION
@@ -69,7 +69,7 @@ class MergeInventoryTest(unittest.TestCase):
     def test_new_opt_in_options_do_not_merge_with_legacy_default_off(self):
         for flag in (LITERAL_TEXT, DIRECT_DENSITY, SAVED_DATAFIX, UNARY_DENSITY,
                      FLAT_WORLDGEN_DATAFIX, ARITHMETIC_DENSITY, ROUNDING_DENSITY, POWER_DENSITY,
-                     SELECTOR_DENSITY, STRUCTURE_PALETTE_DATAFIX, PROGRESS_DATAFIX):
+                     SELECTOR_DENSITY, STRUCTURE_PALETTE_DATAFIX, PROGRESS_DATAFIX, LEGACY_PROGRESS_DATAFIX):
             with self.subTest(flag=flag):
                 linux, windows = self.report("linux"), self.report("windows")
                 windows[flag] = False
