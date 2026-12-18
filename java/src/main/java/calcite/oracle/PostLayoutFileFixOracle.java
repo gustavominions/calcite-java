@@ -37,6 +37,11 @@ final class PostLayoutFileFixOracle {
     private PostLayoutFileFixOracle() {}
 
     static Map<String, Object> run(Map<String, Object> input, List<byte[]> blobs, boolean postLayout, boolean splitLevel, boolean legacy) {
+        return GeneratedStructureFileFixOracle.run(input, filtered -> metadata(filtered, blobs, postLayout, splitLevel, legacy));
+    }
+
+    private static Map<String, Object> metadata(Map<String, Object> input, List<byte[]> blobs,
+                                                boolean postLayout, boolean splitLevel, boolean legacy) {
         if (legacy) try {
             return legacy(input, blobs);
         } catch (UnsupportedOperationException unsupported) {
@@ -160,7 +165,7 @@ final class PostLayoutFileFixOracle {
         return Map.of("level", CommandSnbtPrefix.print(level), "lines", lines, "tree", List.copyOf(tree.values()));
     }
 
-    private static CompoundTag compound(String text) {
+    static CompoundTag compound(String text) {
         var parsed = CommandSnbtPrefix.read(text, 0).orElseThrow(PostLayoutFileFixOracle::outside);
         if (!(parsed.value() instanceof CompoundTag scope) || !text.substring(parsed.end()).isBlank()) throw outside();
         return scope;

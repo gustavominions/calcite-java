@@ -124,3 +124,15 @@ Nine more sealed cases match both full references: `bare-4189`, `little-4189`,
 `only-old-4189`, three raw 4189 world generation settings, `hardcore-4189`,
 `player-unversioned-4189` and `names-4189`. With all three virtual
 metadata profiles, 22 of 175 filefix cases match.
+
+### Generated template directory rename
+
+The same virtual metadata profiles also cover an ordinary pre-4773
+`generated/<namespace>/structures` tree. The directory, nested
+templates and empty child directories move to `structure` without
+rewriting any file. Existing singular targets in the same namespace
+refuse this success-only profile. At 4773 or later there is no rename.
+
+The pinned corpus has no standalone successful template rename:
+three cases also need region and storage moves, and the fourth has
+a conflicting destination. This slice adds no sealed filefix matches.
