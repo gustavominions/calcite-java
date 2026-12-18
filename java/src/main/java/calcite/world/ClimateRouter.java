@@ -34,11 +34,14 @@ public final class ClimateRouter {
         private final ClimateRouter router;
         private final int[] generation, x, y, z;
         private final float[] results;
+        private final boolean[] volumeValues, bulkValues;
+        private boolean isVolume;
+        private TerrainNoise.Volume bulk;
         private int epoch;
         private Context(ClimateRouter router, int nodes) {
             this.router = router;
             generation = new int[nodes]; x = new int[nodes]; y = new int[nodes]; z = new int[nodes];
-            results = new float[nodes];
+            results = new float[nodes]; volumeValues = new boolean[nodes]; bulkValues = new boolean[nodes];
         }
         private void begin() {
             if (++epoch == 0) {
@@ -47,18 +50,25 @@ public final class ClimateRouter {
             }
         }
         float call(int node, int a, int b, int c) {
-            if (generation[node] == epoch && x[node] == a && y[node] == b && z[node] == c) return results[node];
+            if (generation[node] == epoch && x[node] == a && y[node] == b && z[node] == c && volumeValues[node] == isVolume && bulkValues[node] == (bulk != null))
+                return results[node];
             float v = router.functions[node].sample(this, a, b, c);
-            generation[node]=epoch; x[node]=a; y[node]=b; z[node]=c; results[node]=v;
+            generation[node]=epoch; x[node]=a; y[node]=b; z[node]=c; results[node]=v; volumeValues[node]=isVolume; bulkValues[node]=bulk!=null;
             return v;
+        }
+        float asVolume(int node,int x,int y,int z) {
+            boolean before=isVolume;
+            isVolume=true;
+            try { return call(node,x,y,z); }
+            finally { isVolume=before; }
         }
     }
 
     private record Tables(Map<?,?> settings, List<?> nodes, List<?> noise, Map<?,?> tags) {}
     private static final class BuiltIn {
-        static final Tables DATA = load();
-        private static Tables load() {
-            try (var resource = ClimateRouter.class.getResourceAsStream("climate-router-26.4.1.json.gz");
+        static final Tables DATA = load("climate-router-26.4.1.json.gz");
+        private static Tables load(String filename) {
+            try (var resource = ClimateRouter.class.getResourceAsStream(filename);
                  var zip = new GZIPInputStream(Objects.requireNonNull(resource,"26.4.1 climate data"))) {
                 byte[] data = zip.readNBytes(4 * 1024 * 1024 + 1);
                 if (data.length > 4 * 1024 * 1024) throw new IOException("climate table exceeds its byte budget");
@@ -71,6 +81,11 @@ public final class ClimateRouter {
         }
     }
 
+    private static final class TerrainTables {
+        static final Tables DATA = BuiltIn.load("terrain-density-26.4.1.json.gz");
+    }
+
+    private final Tables data;
     private final Sampler[] functions;
     private final TerrainNoise[] noises;
     private final int[] fields;
@@ -80,8 +95,10 @@ public final class ClimateRouter {
     private final WorldgenRandom.XoroshiroPositions modern;
     private TerrainNoise endNoise;
 
-    public ClimateRouter(String settings, long seed) {
-        var data = BuiltIn.DATA;
+    public ClimateRouter(String settings, long seed) { this(settings,seed,false); }
+
+    ClimateRouter(String settings,long seed,boolean terrain) {
+        data = terrain ? TerrainTables.DATA : BuiltIn.DATA;
         var raw = data.settings.get(qualified(settings));
         if (raw == null) throw new IllegalArgumentException("no climate settings "+settings);
         var roots = list(raw);
@@ -91,7 +108,7 @@ public final class ClimateRouter {
         modern = legacy ? null : new WorldgenRandom.Xoroshiro(seed).forkPositional();
         noises = new TerrainNoise[data.noise.size()];
         functions = new Sampler[data.nodes.size()];
-        fields = new int[6];
+        fields = new int[roots.size()-1];
         for (int i=0;i<fields.length;i++) fields[i]=integer(roots.get(i+1));
         // A topological table, so even a spline dependency can only reach an earlier node.
         for (int i=0;i<functions.length;i++) functions[i]=compile(list(data.nodes.get(i)));
@@ -115,6 +132,18 @@ public final class ClimateRouter {
         return context.call(fields[3],x,y,z);
     }
 
+    float terrainValue(Context context,int field,int x,int y,int z,boolean volume) {
+        begin(context);
+        return volume ? context.asVolume(fields[field],x,y,z) : context.call(fields[field],x,y,z);
+    }
+
+    float terrainBulkValue(Context context,int field,int x,int y,int z,TerrainNoise.Volume v) {
+        begin(context);
+        context.bulk=v;
+        try { return context.asVolume(fields[field],x,y,z); }
+        finally { context.bulk=null; }
+    }
+
     private void begin(Context context) {
         if (context.router!=this) throw new IllegalArgumentException("sampler context belongs to another router");
         context.begin();
@@ -132,6 +161,11 @@ public final class ClimateRouter {
         String op=(String)n.getFirst();
         return switch(op) {
             case "v" -> { float value=floating(n,1); yield (c,x,y,z)->value; }
+            case "n0" -> {
+                var noise=noise(integer(n.get(1)));
+                double xz=decimal(n,2), ys=decimal(n,3);
+                yield (c,x,y,z)->c.isVolume?noise.volumePoint(x,y,z,xz,ys,1f):noise.sample(x*xz,y*ys,z*xz);
+            }
             case "n" -> {
                 var noise=noise(integer(n.get(1)));
                 double xz=decimal(n,2), ys=decimal(n,3);
@@ -172,12 +206,14 @@ public final class ClimateRouter {
                 };
             }
             case "s" -> spline(n);
-            case "add","sub","mul","max" -> {
+            case "add","sub","mul","div","min","max" -> {
                 int a=integer(n.get(1)), b=integer(n.get(2));
                 yield switch(op) {
                     case "add" -> (c,x,y,z)->c.call(a,x,y,z)+c.call(b,x,y,z);
                     case "sub" -> (c,x,y,z)->c.call(a,x,y,z)-c.call(b,x,y,z);
                     case "mul" -> (c,x,y,z)->{ float v=c.call(a,x,y,z); return v==0f?0f:v*c.call(b,x,y,z); };
+                    case "div" -> (c,x,y,z)->{ float v=c.call(a,x,y,z); return v==0f?0f:v/c.call(b,x,y,z); };
+                    case "min" -> (c,x,y,z)->Math.min(c.call(a,x,y,z),c.call(b,x,y,z));
                     default -> (c,x,y,z)->Math.max(c.call(a,x,y,z),c.call(b,x,y,z));
                 };
             }
@@ -202,6 +238,60 @@ public final class ClimateRouter {
                 }
                 yield (c,x,y,z)->endIslands(endNoise,x/8,z/8);
             }
+            case "squeeze","cube","square","half_negative","quarter_negative" -> {
+                int src=integer(n.get(1));
+                yield (c,x,y,z)->{
+                    float v=c.call(src,x,y,z);
+                    return switch(op) {
+                        case "squeeze" -> {
+                            float clamped=Math.clamp(v,-1f,1f);
+                            yield clamped/2f-clamped*clamped*clamped/24f;
+                        }
+                        case "cube" -> v*v*v;
+                        case "square" -> v*v;
+                        case "half_negative" -> v>0f?v:v*.5f;
+                        default -> v>0f?v:v*.25f;
+                    };
+                };
+            }
+            case "range" -> {
+                int src=integer(n.get(1)), inside=integer(n.get(4)), outside=integer(n.get(5));
+                float low=floating(n,2), high=floating(n,3);
+                yield (c,x,y,z)->{
+                    float v=c.call(src,x,y,z);
+                    return c.call(v>=low && v<high?inside:outside,x,y,z);
+                };
+            }
+            case "select" -> {
+                int src=integer(n.get(1));
+                var boundaries=list(n.get(2));
+                var alternatives=list(n.get(3));
+                float[] limits=new float[boundaries.size()];
+                int[] choices=new int[alternatives.size()];
+                for (int i=0;i<limits.length;i++) limits[i]=floating(boundaries,i);
+                for (int i=0;i<choices.length;i++) choices[i]=integer(alternatives.get(i));
+                if (limits.length+1!=choices.length) throw new IllegalArgumentException("invalid density select");
+                yield (c,x,y,z)->{
+                    float v=c.call(src,x,y,z);
+                    int i=0;
+                    while(i<limits.length && !(v<limits[i])) i++;
+                    return c.call(choices[i],x,y,z);
+                };
+            }
+            case "grid" -> {
+                int src=integer(n.get(1)), sx=integer(n.get(2)),sy=integer(n.get(3)),sz=integer(n.get(4));
+                yield (c,x,y,z)->linearGrid(c,src,sx,sy,sz,x,y,z);
+            }
+            case "top" -> {
+                int src=integer(n.get(1)), bound=integer(n.get(2)), low=integer(n.get(3)), cell=integer(n.get(4));
+                yield (c,x,y,z)->{
+                    int top=(int)Math.floor(c.call(bound,x,0,z)/(float)cell)*cell;
+                    if(top<=low) return low;
+                    for(int by=top;by>=low;by-=cell) if(c.call(src,x,by,z)>0f) return by;
+                    return low;
+                };
+            }
+            case "old" -> blended(n);
             default -> throw new IllegalArgumentException("unknown climate opcode "+op);
         };
     }
@@ -235,9 +325,93 @@ public final class ClimateRouter {
         };
     }
 
+    private Sampler blended(List<?> n) {
+        double xz=684.412*decimal(n,1), ys=684.412*decimal(n,2), scaleX=decimal(n,3), scaleY=decimal(n,4);
+        double spread=ys*decimal(n,5), centerX=xz/scaleX, centerY=ys/scaleY;
+        WorldgenRandomBits random=legacy?new WorldgenRandom.Legacy(seed):modern.fromHashOf("minecraft:terrain");
+        var min=TerrainNoise.fbm(random,-15,spread,0.99998474f);
+        var max=TerrainNoise.fbm(random,-15,spread,0.99998474f);
+        var center=TerrainNoise.fbm(random,-7,spread/scaleY,12.75);
+        return (c,x,y,z)->{
+            float central=c.isVolume?center.volumePoint(x,y,z,centerX,centerY,1f):center.sample(x*centerX,y*centerY,z*centerX);
+            float alpha=Math.clamp(central+.5f,0f,1f);
+            if(alpha==0f) return c.isVolume?min.volumePoint(x,y,z,xz,ys,1f):min.sample(x*xz,y*ys,z*xz);
+            if(alpha==1f) return c.isVolume?max.volumePoint(x,y,z,xz,ys,1f):max.sample(x*xz,y*ys,z*xz);
+            float a=c.isVolume?min.volumePoint(x,y,z,xz,ys,1f):min.sample(x*xz,y*ys,z*xz);
+            float b=c.isVolume?max.volumePoint(x,y,z,xz,ys,1f):max.sample(x*xz,y*ys,z*xz);
+            return a+alpha*(b-a);
+        };
+    }
+
+    private static float linearGrid(Context c,int src,int sx,int sy,int sz,int x,int y,int z) {
+        if (c.bulk!=null) return bulkGrid(c,src,sx,sy,sz,x,y,z,c.bulk);
+        int dx=Math.floorMod(x,sx),dy=Math.floorMod(y,sy),dz=Math.floorMod(z,sz);
+        if ((dx|dy|dz)==0 && !c.isVolume) return c.call(src,x,y,z);
+        int a=x-dx,b=y-dy,e=z-dz;
+        float u=(float)dx/sx,v=(float)dy/sy,w=(float)dz/sz;
+        float x0=1f-u,y0=1f-v,z0=1f-w;
+        float c00=x0*c.asVolume(src,a,b,e)+u*c.asVolume(src,a+sx,b,e);
+        float c10=x0*c.asVolume(src,a,b+sy,e)+u*c.asVolume(src,a+sx,b+sy,e);
+        float c01=x0*c.asVolume(src,a,b,e+sz)+u*c.asVolume(src,a+sx,b,e+sz);
+        float c11=x0*c.asVolume(src,a,b+sy,e+sz)+u*c.asVolume(src,a+sx,b+sy,e+sz);
+        return y0*(z0*c00+w*c01)+v*(z0*c10+w*c11);
+    }
+
+    private static boolean gridAligned(int min,int step,int count,int size) {
+        return Math.floorMod(min,size)==0 && (count==1 || step%size==0);
+    }
+
+    // The original bulk upscaler uses step arithmetic in its innermost linear axis,
+    // unlike the weighted X/Z/Y scalar interpolation. Aligned axes use nearest samples.
+    private static float bulkGrid(Context c,int src,int sx,int sy,int sz,int x,int y,int z,TerrainNoise.Volume box) {
+        boolean ax=gridAligned(box.x(),box.stepX(),box.width(),sx);
+        boolean ay=gridAligned(box.y(),box.stepY(),box.height(),sy);
+        boolean az=gridAligned(box.z(),box.stepZ(),box.depth(),sz);
+        c.bulk=null;
+        try {
+            if (ax&&ay&&az) return c.asVolume(src,x,y,z);
+            boolean dense=box.stepX()==1&&box.stepY()==1&&box.stepZ()==1&&box.width()>1&&box.height()>1&&box.depth()>1;
+            int px=box.width()==1?1:box.stepX(),py=box.height()==1?1:box.stepY(),pz=box.depth()==1?1:box.stepZ();
+            boolean fallback=(!ax && (sx%px!=0||Math.floorMod(box.x(),sx)%px!=0))||
+                    (!ay && (sy%py!=0||Math.floorMod(box.y(),sy)%py!=0))||
+                    (!az && (sz%pz!=0||Math.floorMod(box.z(),sz)%pz!=0));
+            if (fallback) {
+                px=py=pz=1;
+                ax=box.width()==1&&Math.floorMod(box.x(),sx)==0 || sx==1;
+                ay=box.height()==1&&Math.floorMod(box.y(),sy)==0 || sy==1;
+                az=box.depth()==1&&Math.floorMod(box.z(),sz)==0 || sz==1;
+            } else if (dense) {
+                // InterpolatedFunction's dense specialization treats X/Z as linear.
+                ax=az=false; ay=sy==1;
+            }
+            var dx=Math.floorMod(x,sx); var dy=Math.floorMod(y,sy); var dz=Math.floorMod(z,sz);
+            int x0=x-dx,y0=y-dy,z0=z-dz;
+            int x1=ax?x0:Math.min(x0+sx,maxCorner(box.x(),box.stepX(),box.width(),sx));
+            int y1=ay?y0:Math.min(y0+sy,maxCorner(box.y(),box.stepY(),box.height(),sy));
+            int z1=az?z0:Math.min(z0+sz,maxCorner(box.z(),box.stepZ(),box.depth(),sz));
+            float u=ax?0f:(float)(dx/px)/(sx/px), w=az?0f:(float)(dz/pz)/(sz/pz);
+            float c00=blendX(c,src,x0,x1,y0,z0,u,ax), c01=blendX(c,src,x0,x1,y0,z1,u,ax);
+            if (ay) return az?c00:c00+(c01-c00)*(1f/(sz/pz))*(dz/pz);
+            float c10=blendX(c,src,x0,x1,y1,z0,u,ax), c11=blendX(c,src,x0,x1,y1,z1,u,ax);
+            float w0=az?c00:(1f-w)*c00+w*c01, w1=az?c10:(1f-w)*c10+w*c11;
+            return w0+(w1-w0)*(1f/(sy/py))*(dy/py);
+        } finally { c.bulk=box; }
+    }
+
+    private static float blendX(Context c,int src,int x0,int x1,int y,int z,float a,boolean aligned) {
+        float v=c.asVolume(src,x0,y,z);
+        return aligned?v:(1f-a)*v+a*c.asVolume(src,x1,y,z);
+    }
+
+    private static int maxCorner(int start,int step,int count,int size) {
+        int end=start+(count-1)*step;
+        int mod=Math.floorMod(end,size);
+        return mod==0?end:end+size-mod;
+    }
+
     private TerrainNoise noise(int index) {
         if (noises[index]!=null) return noises[index];
-        var raw=list(BuiltIn.DATA.noise.get(index));
+        var raw=list(data.noise.get(index));
         String key=(String)raw.getFirst();
         boolean nether=key.equals("minecraft:nether/temperature") || key.equals("minecraft:nether/vegetation");
         WorldgenRandomBits random=nether?new WorldgenRandom.Legacy(seed+(key.endsWith("vegetation")?1:0))

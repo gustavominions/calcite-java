@@ -16,7 +16,7 @@ import java.util.Objects;
 import java.util.UUID;
 
 /**
- * Standalone byte-array implementation of thirty-one calcite_v1 calls.
+ * Standalone byte-array implementation of thirty-four calcite_v1 calls.
  * Not an engine, and does not advertise or implement the entire core feature.
  */
 public final class CalciteV1Core implements AutoCloseable {
@@ -31,6 +31,7 @@ public final class CalciteV1Core implements AutoCloseable {
     private static final int BUDGET_EXCEEDED = -15;
     private static final int LOG_BYTES = 65_536;
     private static final int LOG_LINES = 128;
+    private static final int INVENTORY_KIND = 5;
     private static final int SCRATCH_KIND = 8;
     private static final int SCRATCH_BYTES = 8 * 1_048_576;
     private static final long TARGETS = CalciteV1.Handle.make(SCRATCH_KIND, 0, 1).raw();
@@ -65,6 +66,13 @@ public final class CalciteV1Core implements AutoCloseable {
         default int cancel(boolean value) { return DENIED; }
         default int cancelled() { return 0; }
         int set(String name, byte[] memory, long ptr, long length);
+    }
+
+    /** Per-call snapshot only; there is no generic inventory or mutation service. */
+    interface EventInventory extends EventState {
+        long snapshot();
+        int size();
+        byte[] item(int slot);
     }
 
     /** A sequence owned by the plugin host, reused across its invocations; seed as a 55-bit word. */
@@ -169,13 +177,14 @@ public final class CalciteV1Core implements AutoCloseable {
             return CalciteV1.STALE_CONTEXT;
         int status = CalciteV1.checkCall(id, token, invocation);
         if (status != CalciteV1.OK) return status;
+        if (id >= 68 && id <= 70 && !(eventEdits instanceof EventInventory)) return CalciteV1.UNSUPPORTED;
         int arity = switch (id) {
-            case 0, 1, 2, 9, 29, 75 -> 1;
+            case 0, 1, 2, 9, 29, 68, 75 -> 1;
             case 76 -> 0;
             case 8 -> 5;
             case 3, 5, 6, 7, 12, 33, 38, 67, 135, 170, 174 -> 2;
             case 4, 25, 26, 27, 28, 31, 36, 51, 52, 74 -> 3;
-            case 66, 77 -> 4;
+            case 66, 69, 70, 77 -> 4;
             default -> -1;
         };
         if (arity < 0) return CalciteV1.UNSUPPORTED;
@@ -206,6 +215,9 @@ public final class CalciteV1Core implements AutoCloseable {
             case 52 -> worldName(memory, args[0], args[1], args[2]);
             case 66 -> chunkAt(memory, args[0], (int)args[1], (int)args[2], args[3]);
             case 67 -> chunkNbtRead(memory, args[0], args[1]);
+            case 68 -> inventorySize(args[0]);
+            case 69 -> inventoryGet(memory, args[0], (int) args[1], args[2], args[3]);
+            case 70 -> inventorySet(memory, args[0], args[2], args[3]);
             case 74 -> eventSubscribe(memory, args[0], args[1], args[2]);
             case 75 -> args[0] != 0 && args[0] != 1 ? BAD_ARGUMENT
                     : eventEdits != null ? eventEdits.cancel(args[0] == 1)
@@ -259,6 +271,29 @@ public final class CalciteV1Core implements AutoCloseable {
         if (raw == TARGETS) return CalciteV1.UNSUPPORTED;
         // Free removes the lookup, not a retained result or the cumulative allocation charge.
         return scratch != null && scratch.remove(raw) != null ? CalciteV1.OK : STALE_HANDLE;
+    }
+
+    private int inventorySize(long raw) {
+        if (!new CalciteV1.Handle(raw).isKind(INVENTORY_KIND)) return BAD_HANDLE;
+        var view = (EventInventory) eventEdits;
+        return raw == view.snapshot() ? view.size() : STALE_HANDLE;
+    }
+
+    private int inventoryGet(byte[] memory, long raw, int slot, long pointer, long capacity) {
+        if (!new CalciteV1.Handle(raw).isKind(INVENTORY_KIND)) return BAD_HANDLE;
+        if (!fits(memory, pointer, capacity)) return BAD_ARGUMENT;
+        var view = (EventInventory) eventEdits;
+        if (raw != view.snapshot()) return STALE_HANDLE;
+        if (slot < 0 || slot >= view.size()) return BAD_ARGUMENT;
+        return give(memory, pointer, capacity, view.item(slot));
+    }
+
+    private int inventorySet(byte[] memory, long raw, long pointer, long length) {
+        if (!new CalciteV1.Handle(raw).isKind(INVENTORY_KIND)) return BAD_HANDLE;
+        if (!fits(memory, pointer, length)) return BAD_ARGUMENT;
+        var view = (EventInventory) eventEdits;
+        // A borrowed event inventory cannot be written, regardless of slot or item bytes.
+        return raw == view.snapshot() ? DENIED : STALE_HANDLE;
     }
 
     private int eventSubscribe(byte[] memory, long event, long priority, long outputPtr) {

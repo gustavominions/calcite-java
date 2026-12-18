@@ -82,11 +82,14 @@ public final class TerrainNoise {
     }
 
     public static TerrainNoise fbm(RandomKind randomKind, long seed, int firstOctave, double smear, double valueFactor) {
+        return fbm(randomKind.source(seed), firstOctave, smear, valueFactor);
+    }
+
+    static TerrainNoise fbm(WorldgenRandomBits random, int firstOctave, double smear, double valueFactor) {
         if (firstOctave > 0) throw new IllegalArgumentException("firstOctave>0");
         if (firstOctave < -1023) throw new IllegalArgumentException("too many noise octaves");
         int octaves = 1-firstOctave;
         double frequency = 1.0, amp = valueFactor/(pow2(octaves)-1.0);
-        var random = randomKind.source(seed);
         var layers = new ArrayList<Layer>();
         for (int i=0; i<octaves; i++) {
             layers.add(new Layer(new NoiseLattice(random,false), frequency, (float) amp, smear*frequency));
@@ -190,6 +193,16 @@ public final class TerrainNoise {
         float result=0f;
         for (Layer l : layers)
             result += l.amplitude*l.lattice.perlin(NoiseLattice.wrap(x*l.frequency),0,NoiseLattice.wrap(z*l.frequency),smeared,l.fudge,false);
+        return result;
+    }
+
+    /** Point from a volume; scaling and gradients use the original volume arithmetic. */
+    float volumePoint(int bx,int by,int bz,double xz,double ys,float amplitude) {
+        if (mode==Mode.SIMPLEX) return amplitude*direct.simplex(bx*xz,by*ys,bz*xz);
+        if (mode!=Mode.STACK) return amplitude*direct.perlin(bx*xz,by*ys,bz*xz,smeared,fudge,true);
+        float result=0f;
+        for (Layer l : layers) result += (amplitude*l.amplitude)*l.lattice.perlin(bx*(xz*l.frequency),
+                by*(ys*l.frequency),bz*(xz*l.frequency),smeared,l.fudge,true);
         return result;
     }
 

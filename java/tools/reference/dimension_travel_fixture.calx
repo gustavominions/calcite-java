@@ -1,0 +1,93 @@
+/// Ordinary absolute change_dimension_core packet choreography for one controlled owner snapshot.
+module dimension_travel_fixture
+
+import pack.vanilla.{vanilla_jar,vanilla_language,vanilla_only}
+import protocol.common.{ClientboundPostEffects}
+import protocol.play.{Abilities,ClientboundChangeDifficulty,ClientboundCommands,ClientboundContainerSetContent,ClientboundEntityEvent,ClientboundGameEvent,ClientboundInitializeBorder,ClientboundPlayerAbilities,ClientboundPlayerPosition,ClientboundRemoveEntities,ClientboundRemoveMobEffect,ClientboundRespawn,ClientboundSetChunkCacheCenter,ClientboundSetDefaultSpawnPosition,ClientboundSetHeldSlot,ClientboundSetTime,ClientboundTickingState,ClientboundTickingStep,ClientboundUpdateMobEffect,ClockUpdate,CommandNode,GlobalPos,KEEP_ALL_DATA,LEVEL_CHUNKS_LOAD_START,NodeKind,SpawnInfo}
+import protocol.state.{State}
+import protocol.wire.{Packet,Wire,Writer,write_packet}
+import registry.builtin.{builtin_entries}
+import registry.load.{load_registries}
+import registry.registries.{Registries}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import world.item.{SentStack}
+import world.modes.{Difficulty,GameType,PreviousGameType}
+import world.pos.{BlockPos,ChunkPos}
+
+fn emit<T:Wire+Packet>(p:T) {
+    var w=Writer.new()
+    write_packet(p,State.Play,mut w)
+    if let problem=w.problem() { panic(problem) }
+    let digits:[rune;16]=['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f']
+    var line=String()
+    for b in w.into_bytes() { line.push(digits[usize(b/16)]); line.push(digits[usize(b&15)]) }
+    println(line)
+}
+
+fn id(r:Registries,registry:String,name:String)->i32 {
+    let at=r.find(registry) else panic("missing fixture registry")
+    return r.synced[at].id_named(name) ?? panic("missing fixture identifier")
+}
+
+fn effect(name:str)->i32 {
+    let entries=builtin_entries(3)
+    for i in 0..entries.len() { if entries[i]==name { return i32.wrap(i) } }
+    panic("missing fixture effect")
+}
+
+fn absolute(teleport_id:i32,x:f64,y:f64,z:f64,yaw:f32,pitch:f32)->ClientboundPlayerPosition {
+    return ClientboundPlayerPosition {teleport_id:teleport_id,x:x,y:y,z:z,delta_x:0.0,delta_y:0.0,delta_z:0.0,
+            y_rot:yaw,x_rot:pitch,relatives:0}
+}
+
+pub fn main() {
+    var logs=List<Entry>()
+    let zip=vanilla_jar("server-26.4.1.jar")!
+    let lang=vanilla_language(zip,mut logs)!
+    let r=load_registries(vanilla_only(zip),some(lang),mut logs) else panic("couldn't load pinned vanilla pack")
+    let type_id=id(r,"dimension_type","minecraft:the_nether")
+    let overworld_clock=id(r,"world_clock","minecraft:overworld")
+    let end_clock=id(r,"world_clock","minecraft:the_end")
+    let overworld=Identifier.parse("minecraft:overworld")!
+    let deep=Identifier.parse("fixture:deep")!
+    let speed=effect("speed")
+    let regen=effect("regeneration")
+    let owner=217
+
+    // Same level: teleport_by only; no world transition frames.
+    emit(absolute(19,5.5,65.0,-3.25,-45.0,0.0))
+
+    let spawn=SpawnInfo {dimension_type:type_id,dimension:deep,game_type:GameType.Creative,
+        previous_game_type:PreviousGameType {mode:some(GameType.Adventure)},is_flat:true,
+        last_death_location:some(GlobalPos {dimension:overworld.copy(),pos:BlockPos {x:-13,y:64,z:17}}),
+        portal_cooldown:25,sea_level:32}
+    emit(ClientboundRespawn {spawn:spawn,data_to_keep:KEEP_ALL_DATA})
+    emit(ClientboundChangeDifficulty {difficulty:Difficulty.Hard,locked:true})
+    emit(ClientboundEntityEvent {entity_id:owner,event:26})
+    emit(ClientboundCommands {nodes:[CommandNode {kind:NodeKind.Root,children:[]}],root:0})
+    for old in [404,300] { emit(ClientboundRemoveEntities {entity_ids:[old]}) }
+    let x=-17.5
+    let z=33.5
+    emit(absolute(20,x,70.25,z,120.0,-25.0))
+    let center=ChunkPos.containing(x,z)
+    emit(ClientboundSetChunkCacheCenter {x:center.x,z:center.z})
+    emit(ClientboundPlayerAbilities {abilities:Abilities.of(GameType.Creative)})
+    emit(ClientboundInitializeBorder.default())
+    emit(ClientboundSetTime {game_time:2048,clocks:[ClockUpdate {clock:overworld_clock,total_ticks:6000,partial_tick:0.25,rate:1.0},
+        ClockUpdate {clock:end_clock,total_ticks:4096,partial_tick:0.5,rate:0.0}]})
+    emit(ClientboundSetDefaultSpawnPosition {pos:GlobalPos {dimension:overworld,pos:BlockPos {x:12,y:65,z:15}},yaw:90.0,pitch:0.0})
+    emit(ClientboundGameEvent {event:LEVEL_CHUNKS_LOAD_START,param:0.0})
+    emit(ClientboundTickingState {tick_rate:20.0,frozen:true})
+    emit(ClientboundTickingStep {steps:300})
+    var inventory=List<SentStack>()
+    for _ in 0..46 { inventory.push(SentStack.empty()) }
+    emit(ClientboundContainerSetContent {container_id:0,state_id:17,items:inventory,carried:SentStack.empty()})
+    emit(ClientboundSetHeldSlot {slot:5})
+    emit(ClientboundUpdateMobEffect {entity_id:owner,effect:speed,amplifier:2,duration:-1,flags:5})
+    emit(ClientboundUpdateMobEffect {entity_id:owner,effect:regen,amplifier:0,duration:300,flags:2})
+    emit(ClientboundPostEffects {effects:[Identifier.parse("minecraft:desaturate")!]})
+
+    // Standalone effect removal; not emitted by dimension travel.
+    emit(ClientboundRemoveMobEffect {entity_id:owner,effect:speed})
+}

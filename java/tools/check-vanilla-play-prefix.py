@@ -163,6 +163,22 @@ public final class EmitPlayPrefix {
 """
 
 
+DIMENSION_TRAVEL_EMITTER = """package calcite.wire;
+import java.io.*;
+import java.nio.file.*;
+public final class EmitPlayPrefix {
+    public static void main(String[] args) throws Exception {
+        var snapshot=PinnedVanillaRegistrySnapshot.load(Path.of(args[1]));
+        try(var out=new DataOutputStream(Files.newOutputStream(Path.of(args[0])))) {
+            for(var packet:PlayDimensionTransitionTest.fixture(snapshot)) {
+                out.writeByte(4);out.writeInt(packet.length);out.write(packet);
+            }
+        }
+    }
+}
+"""
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--upstream", required=True, type=Path, help="clean pinned ellipog/calcite Git checkout")
@@ -177,6 +193,7 @@ def main():
     choice.add_argument("--entities", action="store_true", help="check the post-join entity tracking fixture")
     choice.add_argument("--orb-view", action="store_true", help="check the bounded XP orb tracking transcript")
     choice.add_argument("--respawn", action="store_true", help="check respawn, vitals and client controls")
+    choice.add_argument("--dimension-travel", type=Path, help="check ordinary dimension travel with a pinned registry snapshot")
     p.add_argument("--ecj", type=Path, help="local Eclipse Java compiler when --jdk25 points to a JRE")
     p.add_argument("--build", type=Path, default=Path(__file__).resolve().parents[1] / "target/jdk-build",
                    help="directory with classes and test-classes after ./build.sh test")
@@ -208,12 +225,15 @@ def main():
         emit = tmp / "EmitPlayPrefix.java"
         mode = (BOOTSTRAP_EMITTER if a.bootstrap else TAIL_EMITTER if a.tail else CHAT_EMITTER if a.chat
                 else REGISTRY_EMITTER if a.registries else PINNED_PLAY_EMITTER if a.pinned_play else ENTITY_EMITTER if a.entities
-                else ORB_VIEW_EMITTER if a.orb_view else RESPAWN_EMITTER if a.respawn else EMITTER)
+                else ORB_VIEW_EMITTER if a.orb_view else RESPAWN_EMITTER if a.respawn
+                else DIMENSION_TRAVEL_EMITTER if a.dimension_travel else EMITTER)
         emit.write_text(mode, encoding="utf-8")
         local = os.pathsep.join(map(str, [out, build/"classes", build/"test-classes"]))
         check(*compile_java, "-proc:none", "-cp", local, "-d", out, emit, cwd=tmp)
         data = tmp / "java-prefix.bin"
-        check(jdk/"java", "-cp", local, "calcite.wire.EmitPlayPrefix", data, *([(a.registries or a.pinned_play).resolve()] if a.registries or a.pinned_play else []), cwd=tmp)
+        registry_snapshot = a.registries or a.pinned_play or a.dimension_travel
+        check(jdk/"java", "-cp", local, "calcite.wire.EmitPlayPrefix", data,
+              *([registry_snapshot.resolve()] if registry_snapshot else []), cwd=tmp)
         vanilla = os.pathsep.join(map(str, [out, *sorted(jars.glob("*.jar"))]))
         ref = source / prefix
         dual = a.bootstrap or a.chat

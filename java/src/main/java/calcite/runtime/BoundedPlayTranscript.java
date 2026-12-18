@@ -33,7 +33,7 @@ public final class BoundedPlayTranscript {
             bodies.add(packet);
         }
     }
-    private static final int EGRESS_BYTE_LIMIT=32<<20, PACKET_LIMIT=16<<10, CHUNK_ACK=id("chunk_batch_received"), KEEP_ALIVE=id("keep_alive");
+    private static final int EGRESS_BYTE_LIMIT=32<<20, PACKET_LIMIT=16<<10, CHUNK_ACK=id("chunk_batch_received"), KEEP_ALIVE=id("keep_alive"), TELEPORT_ACK=id("accept_teleportation");
     private static final MinecraftProtocol.State PLAY=MinecraftProtocol.State.PLAY;
     private static int id(String name){return PacketRegistry.id(MinecraftProtocol.State.PLAY,PacketRegistry.Direction.SERVERBOUND,name);}
 
@@ -69,6 +69,9 @@ public final class BoundedPlayTranscript {
         private final PlayHeldIngress held;
         private final PlayDigIngress digging;
         private final PlayOrbTracking orb;
+        private PlaySavedRealmTransfer.Anchor realm;
+        private int awaitingRealmAck=-1;
+        private long realmAckBegan=Long.MIN_VALUE;
 
         /** Actual admitted snapshot and matching motion controller, not packet defaults. */
         public Session(PlayMotionBinding motion,PlayerChunkView view,SavedChunkViewSource saved,
@@ -96,12 +99,22 @@ public final class BoundedPlayTranscript {
         public Session(PlayMotionBinding motion,PlayerChunkView view,SavedChunkViewSource saved,
                        int radius,int readBudget,AuthoritativeMovement.Snapshot initial,OwnerObservation observed,
                        PlayInventoryIngress inventory,PlayHeldIngress held,PlayDigIngress digging,PlayOrbTracking orb){
+            this(motion,view,saved,radius,readBudget,initial,observed,inventory,held,digging,orb,null);
+        }
+        /** Optional realm authority is scoped to a clean session without unrelated gameplay adapters. */
+        public Session(PlayMotionBinding motion,PlayerChunkView view,SavedChunkViewSource saved,
+                       int radius,int readBudget,AuthoritativeMovement.Snapshot initial,OwnerObservation observed,
+                       PlayInventoryIngress inventory,PlayHeldIngress held,PlayDigIngress digging,PlayOrbTracking orb,
+                       PlaySavedRealmTransfer.Anchor realm){
             this.motion=Objects.requireNonNull(motion);this.view=Objects.requireNonNull(view);
             this.saved=Objects.requireNonNull(saved);this.initial=Objects.requireNonNull(initial);
             this.observed=Objects.requireNonNull(observed);
             if(radius<1||radius>PlayerChunkView.VANILLA_MAX_VIEW||readBudget<1||readBudget>64)
                 throw new IllegalArgumentException("invalid Play transcript view limits");
             this.radius=radius;this.readBudget=readBudget;
+            if(realm!=null&&(inventory!=null||held!=null||digging!=null||orb!=null))
+                throw new IllegalArgumentException("realm move requires a clean bounded session");
+            this.realm=realm;
             if(inventory!=null)inventory.attach();
             if(held!=null)held.attach();
             if(digging!=null)digging.attach();
@@ -196,9 +209,47 @@ public final class BoundedPlayTranscript {
     public boolean requestRegistryReload(){
         if(Thread.currentThread()!=owner.get())throw new IllegalStateException("registry reload is owner only");
         var e=lease.get();
-        if(e==null||!e.canTrack()||e.session==null||e.reload==null||
+        if(e==null||!e.canTrack()||e.session==null||e.session.awaitingRealmAck>=0||e.reload==null||
                 e.reload.machine().phase()!=RegistryReconfiguration.Phase.NEW)return false;
         e.reloadRequested=true;return true;
+    }
+
+    /** Snapshot of the world owner's explicitly selected realm, not a client's reported location. */
+    public Optional<PlaySavedRealmTransfer.Anchor> currentSavedRealm(){
+        if(Thread.currentThread()!=owner.get())throw new IllegalStateException("saved realm is owner only");
+        var e=lease.get();
+        return e==null||e.session==null?Optional.empty():Optional.ofNullable(e.session.realm);
+    }
+
+    /** Execute a host-authorized transfer at the coordinator barrier. No wire packet can initiate it. */
+    public boolean transferSavedRealm(PlaySavedRealmTransfer requested)throws IOException {
+        if(Thread.currentThread()!=owner.get())throw new IllegalStateException("saved realm transfer is owner only");
+        Objects.requireNonNull(requested);
+        var e=lease.get();
+        if(e==null||!e.canTrack()||e.session==null||e.session.realm==null||e.session.awaitingRealmAck>=0)return false;
+        var s=e.session;var current=s.motion.snapshot();
+        var prior=current.profile().abilities();var onto=requested.actor().abilities();var posture=current.profile().posture();
+        if(!current.loaded()||current.awaitingTeleport()||!current.profile().body().alive()||
+                posture.changingDimension()||posture.riding()||posture.sleeping()||posture.credits()||posture.waitingForRespawn()||
+                !current.profile().mode().name().equals(requested.actor().mode().name())||
+                prior.flying()!=onto.flying()||prior.mayFly()!=onto.mayFly()||prior.flyingSpeed()!=onto.flyingSpeed())return false;
+        int nextId=s.motion.nextTeleportId();
+        var output=requested.plan(e.authenticated,s.realm,nextId);
+        // Precompute packets and validate identity before claiming any destination state.
+        var nextView=requested.landing().view(requested.viewRadius());
+        try {
+            var teleport=s.motion.changeRealm(requested.landing().collision(),requested.landing().position(),requested.facing());
+            if(teleport.id()!=nextId)throw new IllegalStateException("saved realm teleport ID changed");
+            e.latest=s.motion.snapshot();
+            s.reenter(nextView,e.latest);
+            s.realm=new PlaySavedRealmTransfer.Anchor(requested.landing().dimension(),s.realm.entity());
+            s.awaitingRealmAck=nextId;s.realmAckBegan=Long.MIN_VALUE;
+            e.emit(output.packets());
+            return true;
+        }catch(IOException|RuntimeException failed){
+            var io=failed instanceof IOException f?f:new IOException("could not publish saved realm transfer",failed);
+            e.stopInput(io);finish(e,CloseReason.OWNER_FAILURE);throw io;
+        }
     }
 
     /** Network-reader thread entry point, with an independent bounded writer. */
@@ -271,12 +322,28 @@ public final class BoundedPlayTranscript {
                 e.session.view.track(new PlayerChunkView.View(chunk(e.session.initial),e.session.radius),e.session.initial.profile().body().alive());
             }
             if(e.reloadRequested||e.reconfiguring){registryTick(e,now);return;}
-            var s=e.session;var outputs=new TickOutput();s.motion.beginOwnerTick();
+            var s=e.session;
+            if(s.awaitingRealmAck>=0){
+                if(s.realmAckBegan==Long.MIN_VALUE)s.realmAckBegan=now;
+                else if(now-s.realmAckBegan>=ConnectionKeepAlive.PERIOD_MILLIS)throw new ProtocolException("saved realm teleport acknowledgement timed out");
+            }
+            var outputs=new TickOutput();s.motion.beginOwnerTick();
             if(s.digging!=null)s.digging.beginNetworkTick(outputs::add,s.view::sent);
             // Do not process any packet concurrently with the mutable gameplay or chunk view.
             for(int i=0;i<inboundCount;i++){
                 byte[] packet=e.inbound.poll();if(packet==null)break;
                 int id=new PacketReader(packet).varInt();
+                if(s.awaitingRealmAck>=0&&id!=KEEP_ALIVE){
+                    // Old-world movement/batch replies may already be queued on the same TCP connection.
+                    if(id==TELEPORT_ACK){
+                        var ack=(calcite.wire.PlayMovementPackets.TeleportAccepted)calcite.wire.PlayMovementPackets.read(packet);
+                        if(ack.teleportId()==s.awaitingRealmAck){
+                            apply(e,s.motion.receive(ack),outputs);
+                            if(!e.latest.awaitingTeleport())s.awaitingRealmAck=-1;
+                        }
+                    }
+                    continue;
+                }
                 if(id==CHUNK_ACK)s.view.batchReceived(packet);
                 else if(id==KEEP_ALIVE){
                     var d=PacketRegistry.Direction.SERVERBOUND;
@@ -293,11 +360,15 @@ public final class BoundedPlayTranscript {
             if(s.inventory!=null)s.inventory.broadcast(outputs::add);
             if(e.eof&&e.inbound.isEmpty()){e.emit(outputs.bodies);finish(e,CloseReason.PEER_EOF);return;}
             // View center changes precede subsequent chunk batches, not gameplay correction packets.
-            e.emit(outputs.bodies);moveView(e,end.snapshot());s.saved.pump(s.view,s.readBudget);
-            // Track against previously queued batches, never a batch being marked sent this turn.
-            if(s.orb!=null)e.emit(s.orb.observe(end.snapshot(),s.view));
-            var center=chunk(end.snapshot());
-            for(var batch:s.view.next(center,false))e.emit(batch.packets());
+            e.emit(outputs.bodies);
+            // Clean saved-realm handoff waits for an ACK before publishing a target batch; no old ACK can fill its window.
+            if(s.awaitingRealmAck<0){
+                moveView(e,end.snapshot());s.saved.pump(s.view,s.readBudget);
+                // Track against previously queued batches, never a batch being marked sent this turn.
+                if(s.orb!=null)e.emit(s.orb.observe(end.snapshot(),s.view));
+                var center=chunk(end.snapshot());
+                for(var batch:s.view.next(center,false))e.emit(batch.packets());
+            }
             var alive=e.liveness.tick(now);
             if(alive.kind()==ConnectionKeepAlive.Kind.TIMEOUT)throw new ProtocolException(ConnectionKeepAlive.TIMEOUT_TRANSLATION);
             if(alive.kind()==ConnectionKeepAlive.Kind.CHALLENGE)e.emit(List.of(ConnectionKeepAlive.packet(PLAY,PacketRegistry.Direction.CLIENTBOUND,alive.challenge())));

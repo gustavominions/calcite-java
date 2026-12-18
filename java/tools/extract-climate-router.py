@@ -12,7 +12,7 @@ BUNDLE_SHA1 = '20079a472e74225dc17f924ae69eb7710b372f58'
 FIELDS = ('temperature', 'vegetation', 'continents', 'erosion', 'depth', 'ridges')
 
 
-def compile_archive(server):
+def compile_archive(server, terrain=False):
     root = 'data/minecraft/worldgen/'
     tag_root = 'data/minecraft/tags/worldgen/biome/'
     noise, noise_index, nodes, interned, known = [], {}, [], {}, {}
@@ -37,7 +37,7 @@ def compile_archive(server):
         noise_index[key] = n
         norm = {False: 0, True: 1, 'legacy': 2}.get(d.get('normalize', True))
         assert norm in (0,1,2), d
-        noise.append([key, d['base_amplitude'], d['base_octave'], d['octave_count'], norm, d.get('amplitude_modifiers', [])])
+        noise.append([key, d.get('base_amplitude',1.0), d['base_octave'], d.get('octave_count',1), norm, d.get('amplitude_modifiers', [])])
         return n
 
     def spline(v):
@@ -58,6 +58,8 @@ def compile_archive(server):
         if t == 'cache':
             return node(v['input'])
         if t == 'noise':
+            if terrain and all(v.get('shift_'+a,0.0)==0.0 for a in 'xyz'):
+                return register(['n0',noise_id(v['noise']),v['xz_scale'],v['y_scale']])
             return register(['n', noise_id(v['noise']), v['xz_scale'], v['y_scale'],
                              *[node(v.get('shift_'+a,0.0)) for a in 'xyz']])
         if t in ('shift_a','shift_b'):
@@ -73,7 +75,7 @@ def compile_archive(server):
             return node(0.0)
         if t == 'spline':
             return spline(v['spline'])
-        if t in ('add','sub','max','mul'):
+        if t in ('add','sub','max','mul','div'):
             return register([t,node(v['left']),node(v['right'])])
         if t == 'abs':
             return register(['abs',node(v['input'])])
@@ -86,6 +88,27 @@ def compile_archive(server):
             return register(['d',*v['point'],metric])
         if t == 'end_outer_islands':
             return register(['end'])
+        if terrain:
+            if t == 'beardifier':
+                return node(0.0)
+            if t == 'blend_density':
+                return node(v['input'])
+            if t in ('squeeze','cube','square','half_negative','quarter_negative'):
+                return register([t,node(v['input'])])
+            if t == 'min':
+                return register(['min',node(v['left']),node(v['right'])])
+            if t == 'range_choice':
+                return register(['range',node(v['input']),v['min_inclusive'],v['max_exclusive'],
+                                 node(v['when_in_range']),node(v['when_out_of_range'])])
+            if t == 'interval_select':
+                return register(['select',node(v['input']),v['thresholds'],[node(x) for x in v['functions']]])
+            if t == 'upscale':
+                assert all(v[k]['mode']=='interpolate_linear' for k in 'xyz'), v
+                return register(['grid',node(v['input']),*[v[k]['cell_size'] for k in 'xyz']])
+            if t == 'find_top_surface':
+                return register(['top',node(v['density']),node(v['upper_bound']),v['lower_bound'],v['cell_height']])
+            if t == 'old_blended_noise':
+                return register(['old',*[v[k] for k in ('xz_scale','y_scale','xz_factor','y_factor','smear_scale_multiplier')]])
         raise ValueError(t)
 
     settings = {}
@@ -93,7 +116,8 @@ def compile_archive(server):
         if path.startswith(root+'noise_settings/') and path.endswith('.json'):
             key = 'minecraft:'+path[len(root+'noise_settings/'):-5]
             d = load(path)
-            settings[key]=[d.get('legacy_random_source',False),*[node(d['noise_router'][f]) for f in FIELDS]]
+            fields=FIELDS+('final_density','chunk_surface_level') if terrain else FIELDS
+            settings[key]=[d.get('legacy_random_source',False),*[node(d['noise_router'][f]) for f in fields]]
 
     tags = {}
     def tag(name):
@@ -123,12 +147,13 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('bundle',type=Path)
     p.add_argument('output',type=Path)
+    p.add_argument('--terrain',action='store_true',help='also compile the pinned final density and preliminary surface graphs')
     a = p.parse_args()
     with a.bundle.open('rb') as stream:
         if hashlib.file_digest(stream,'sha1').hexdigest()!=BUNDLE_SHA1:
             raise ValueError('incorrect 26.4.1 server bundle')
     with ZipFile(a.bundle) as outer, ZipFile(io.BytesIO(outer.read('META-INF/versions/26.4.1/server-26.4.1.jar'))) as server:
-        data = compile_archive(server)
+        data = compile_archive(server, a.terrain)
     with a.output.open('wb') as stream, gzip.GzipFile(filename='',mode='wb',fileobj=stream,mtime=0) as zipped:
         zipped.write(json.dumps(data,ensure_ascii=True,separators=(',',':')).encode('utf-8'))
 

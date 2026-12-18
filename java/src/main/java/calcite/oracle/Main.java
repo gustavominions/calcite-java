@@ -6,6 +6,7 @@ import calcite.runtime.TicksOracle;
 import calcite.world.BiomesOracle;
 import calcite.world.BlockStateOracle;
 import calcite.world.ChunkNbtOracle;
+import calcite.world.EnvironmentOracle;
 import calcite.world.ChunkOracle;
 import calcite.world.EntityPoiOracle;
 import calcite.world.LevelDataOracle;
@@ -46,24 +47,29 @@ public final class Main {
     public static void main(String[] args) throws IOException {
         boolean intrinsic = false;
         Path registryPath = null;
+        Path vanillaBundle = null;
         for (int i = 0; i < args.length; i++) {
             if (args[i].equals("--intrinsics") && !intrinsic) intrinsic = true;
             else if (args[i].equals("--registry-snapshot") && registryPath == null && i + 1 < args.length)
                 registryPath = Path.of(args[++i]);
-            else throw new IllegalArgumentException("usage: java calcite.oracle.Main [--intrinsics] [--registry-snapshot PATH]");
+            else if (args[i].equals("--vanilla-bundle") && vanillaBundle == null && i + 1 < args.length)
+                vanillaBundle = Path.of(args[++i]);
+            else throw new IllegalArgumentException("usage: java calcite.oracle.Main [--intrinsics] [--registry-snapshot PATH] [--vanilla-bundle PATH]");
         }
         RegistrySnapshotOracle registry = registryPath == null ? null : RegistrySnapshotOracle.open(registryPath);
+        EnvironmentOracle environment = vanillaBundle == null ? null : EnvironmentOracle.open(vanillaBundle);
         run(new DataInputStream(new BufferedInputStream(System.in)),
-                new DataOutputStream(new BufferedOutputStream(System.out)), intrinsic, registry);
+                new DataOutputStream(new BufferedOutputStream(System.out)), intrinsic, registry, environment);
     }
 
     static void run(DataInputStream in, DataOutputStream out, boolean intrinsic) throws IOException {
-        run(in,out,intrinsic,null);
+        run(in,out,intrinsic,null,null);
     }
 
-    static void run(DataInputStream in, DataOutputStream out, boolean intrinsic, RegistrySnapshotOracle registry) throws IOException {
+    static void run(DataInputStream in, DataOutputStream out, boolean intrinsic, RegistrySnapshotOracle registry, EnvironmentOracle environment) throws IOException {
         var configured = new LinkedHashMap<>(PROBES);
         if (registry != null) configured.put("registries",2);
+        if (environment != null) configured.put("environment",1);
         boolean introduced = false;
         for (;;) {
             var f = read(in);
@@ -81,7 +87,7 @@ public final class Main {
                 }
                 case "run" -> {
                     if (!introduced) throw new IOException("hello must precede run");
-                    var result = handle(f, intrinsic, registry);
+                    var result = handle(f, intrinsic, registry, environment);
                     emit(out, result.header, result.blobs);
                 }
                 case "bye" -> {
@@ -94,7 +100,7 @@ public final class Main {
         }
     }
 
-    private static Frame handle(Frame f, boolean intrinsic, RegistrySnapshotOracle registry) throws IOException {
+    private static Frame handle(Frame f, boolean intrinsic, RegistrySnapshotOracle registry, EnvironmentOracle environment) throws IOException {
         var h = new LinkedHashMap<String,Object>();
         h.put("type", "result");
         h.put("id", f.header.get("id"));
@@ -134,6 +140,15 @@ public final class Main {
                     if (!f.blobs.isEmpty()) throw new IllegalArgumentException("light takes no blobs");
                     h.put("output", Map.of());
                     yield new Frame(h, List.of(LightOracle.run(input)));
+                }
+                case "environment" -> {
+                    if (environment == null) {
+                        h.put("status", "unimplemented");
+                        h.put("message", "environment requires a verified local 26.4.1 vanilla bundle");
+                        yield new Frame(h, List.of());
+                    }
+                    h.put("output", Map.of());
+                    yield new Frame(h, List.of(environment.run(input, f.blobs)));
                 }
                 case "registries" -> {
                     if (registry == null) {

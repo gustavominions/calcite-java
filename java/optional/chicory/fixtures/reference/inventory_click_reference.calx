@@ -1,0 +1,147 @@
+// Original HostBox inventory_click snapshot fixture. No actual click, guest, or inventory action.
+module inventory_click_reference
+import nbt.tag.{Tag}
+import plugin.abi_v1.{AbiHandle, Memory, SCOPE_REGION, dispatch}
+import plugin.host.{Bindings, EventCall, HostBox, INVENTORY_SERIAL_MASK, collect_effects, frame_event}
+import std.bytes.{hex}
+
+const PLAYER: u64 = 0x0100000300000008
+const SEED: u64 = 0x00001234fffffffe
+
+struct Buffer { bytes: List<u8> }
+impl Memory for Buffer {
+    fn fits(self, ptr: u64, len: u64) -> bool {
+        let size = u64(self.bytes.len())
+        return len == 0 or (ptr <= size and len <= size - ptr)
+    }
+    fn read(self, ptr: u64, len: u64) -> List<u8>? {
+        if len == 0 { return some([]) }
+        if not self.fits(ptr, len) { return none }
+        return some(self.bytes[usize.wrap(ptr)..usize.wrap(ptr + len)])
+    }
+    fn write(mut self, ptr: u64, data: List<u8>) -> bool {
+        if not self.fits(ptr, u64(data.len())) { return false }
+        for i in 0..data.len() { self.bytes[usize.wrap(ptr) + i] = data[i] }
+        return true
+    }
+}
+
+fn same(actual: i32, expected: i32) {
+    if actual != expected { panic("expected {expected}, got {actual}") }
+}
+
+fn handle(previous: u64) -> AbiHandle {
+    let next = (previous + 1) & INVENTORY_SERIAL_MASK
+    return AbiHandle.make(5, u32.wrap(next), u32.wrap(next >> 32) | 0x800000)
+}
+
+fn item(count: i32) -> Tag {
+    var fields = JavaHashMap<String, Tag>()
+    fields.insert(String("id"), Tag.Str(String("minecraft:stone")))
+    fields.insert(String("count"), Tag.Int(count))
+    return Tag.Compound(fields)
+}
+
+fn tag_bytes(tag: Tag) -> List<u8> {
+    var result = List<u8>()
+    tag.write_any(mut result)!
+    return result
+}
+
+fn click(snapshot: AbiHandle, carried: bool) -> List<u8> {
+    var fields = JavaHashMap<String, Tag>()
+    fields.insert(String("player"), Tag.Long(i64.wrap(PLAYER)))
+    fields.insert(String("slot"), Tag.Int(-999))
+    fields.insert(String("button"), Tag.Int(1))
+    fields.insert(String("action"), Tag.Int(0))
+    if carried { fields.insert(String("carried"), item(3)) }
+    fields.insert(String("inventory"), Tag.Long(i64.wrap(snapshot.raw)))
+    return frame_event(fields)!
+}
+
+fn checked(has_cap: bool, observe: bool, keep: bool, carried: bool) {
+    let snapshot = handle(SEED)
+    let other = handle(SEED + 1)
+    let input = click(snapshot, carried)
+    let stone = tag_bytes(item(5))
+    let n = i32.wrap(u64(stone.len()))
+    var host = HostBox.new(String("click-fixture"), if has_cap { 4 } else { 0 }, 1)
+    let ctx = host.begin(SCOPE_REGION, false, input)
+    var b = Bindings.empty(none)
+    let slots: List<Tag?> = [some(item(5)), none, some(item(8))]
+    b.event = some(EventCall { event: 19, cancelled: false, writable: not observe, mutable: not observe,
+        inventory: some((snapshot, Shared(slots))) })
+    _ = host.attach(b)
+    var h = host.wasm_host()
+    var mem: dyn Memory = Buffer { bytes: [90u8; 512] }
+    same(dispatch(mut h, mut mem, 6, ctx, [0,256]), i32.wrap(u64(input.len())))
+    if mem.read(0,u64(input.len()))! != input { panic("click input frame") }
+    same(dispatch(mut h, mut mem, 68, ctx, [snapshot.raw]), 3)
+    same(dispatch(mut h, mut mem, 68, ctx, [other.raw]), -3)
+    same(dispatch(mut h, mut mem, 68, ctx, [PLAYER]), -2)
+    same(dispatch(mut h, mut mem, 69, ctx, [snapshot.raw,1,400,16]), 0)
+    if mem.read(400,1)! != [90u8] { panic("empty slot clobbered memory") }
+    same(dispatch(mut h, mut mem, 69, ctx, [snapshot.raw,3,400,16]), -1)
+    same(dispatch(mut h, mut mem, 69, ctx, [snapshot.raw,0xffffffff,400,16]), -1)
+    same(dispatch(mut h, mut mem, 69, ctx, [other.raw,0,700,1]), -1)
+    same(dispatch(mut h, mut mem, 69, ctx, [PLAYER,0,700,1]), -2)
+    same(dispatch(mut h, mut mem, 69, ctx, [other.raw,0,400,16]), -3)
+    same(dispatch(mut h, mut mem, 69, ctx, [snapshot.raw,0x100000000,150,64]), n)
+    if mem.read(150,u64(stone.len()))! != stone { panic("slot result bytes") }
+    same(dispatch(mut h, mut mem, 69, ctx, [snapshot.raw,0,400,1]), n)
+    if mem.read(400,1)! != [90u8] { panic("short slot result clobbered memory") }
+    same(dispatch(mut h, mut mem, 135, ctx, [400,1]), n)
+    same(dispatch(mut h, mut mem, 135, ctx, [150,64]), n)
+    if mem.read(150,u64(stone.len()))! != stone { panic("retained slot bytes") }
+    same(dispatch(mut h, mut mem, 135, ctx, [150,64]), -9)
+    same(dispatch(mut h, mut mem, 70, ctx, [snapshot.raw,0xffffffff,0,0]), if has_cap { -10 } else { -7 })
+    same(dispatch(mut h, mut mem, 70, ctx, [snapshot.raw,0,700,1]), if has_cap { -1 } else { -7 })
+    same(dispatch(mut h, mut mem, 70, ctx, [other.raw,0,0,0]), if has_cap { -3 } else { -7 })
+    same(dispatch(mut h, mut mem, 70, ctx, [PLAYER,0,700,1]), if has_cap { -2 } else { -7 })
+    same(dispatch(mut h, mut mem, 69, ctx, [snapshot.raw,0,150,64]), n)
+    if mem.read(150,u64(stone.len()))! != stone { panic("denied write changed slot") }
+
+    _ = mem.write(300,"carried".to_bytes())
+    _ = mem.write(320,"missing".to_bytes())
+    same(dispatch(mut h, mut mem, 77, ctx, [300,7,0,0]), -10)
+    same(dispatch(mut h, mut mem, 77, ctx, [320,7,0,0]), -9)
+    same(dispatch(mut h, mut mem, 75, ctx, [2]), -1)
+    same(dispatch(mut h, mut mem, 75, ctx, [1]), if observe { -10 } else { 0 })
+    same(dispatch(mut h, mut mem, 76, ctx, []), if observe { 0 } else { 1 })
+    let result = collect_effects(host.state_addr(), keep)
+    if not result.event_input.is_empty() or not result.inventory.is_empty() or
+        result.cancelled != (if keep and not observe { some(true) } else { none }) { panic("effect leaked") }
+    host.end()
+}
+
+fn subscriptions() {
+    var host = HostBox.new(String("click-fixture"), 1, 1)
+    let ctx = host.begin_load()
+    _ = host.attach(Bindings.empty(none))
+    var h = host.wasm_host()
+    var mem: dyn Memory = Buffer { bytes: [0u8; 8] }
+    same(dispatch(mut h, mut mem, 74, ctx, [19,1,0]), 0)
+    same(dispatch(mut h, mut mem, 74, ctx, [19,3,0]), 0)
+    let got = collect_effects(host.state_addr(), true)
+    let reg = got.load!
+    if reg.events.get(19)! != 10 { panic("click mask") }
+    host.end()
+}
+
+pub fn main() {
+    subscriptions()
+    let snapshot = handle(SEED)
+    if snapshot.raw != 0x05801234ffffffff or handle(SEED + 1).raw != 0x0580123500000000 or
+        handle(INVENTORY_SERIAL_MASK).raw != 0x0580000000000000 { panic("snapshot handle bits") }
+    checked(true, false, true, true)
+    checked(true, false, false, true)
+    checked(true, true, true, false)
+    checked(false, false, true, false)
+    let with_item = hex(click(snapshot, true))
+    let absent = hex(click(snapshot, false))
+    let stone = hex(tag_bytes(item(5)))
+    println("carried {with_item}")
+    println("absent  {absent}")
+    println("slot    {stone}")
+    println("original inventory_click: exact snapshots, retained bytes, write denial/order, cancellation and rollback")
+}

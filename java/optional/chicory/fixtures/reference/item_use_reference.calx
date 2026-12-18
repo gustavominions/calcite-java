@@ -1,0 +1,126 @@
+// Original HostBox held-item event fixture. No guest, game, player connection or actual item use.
+module item_use_reference
+import nbt.tag.{Tag}
+import plugin.abi_v1.{CtxToken, HostV1, Memory, SCOPE_REGION, dispatch}
+import plugin.host.{Bindings, EventCall, HostBox, collect_effects, frame_event}
+import std.bytes.{hex}
+
+const PLAYER: u64 = 0x0100000300000008
+
+struct Buffer { bytes: List<u8> }
+impl Memory for Buffer {
+    fn fits(self, ptr: u64, len: u64) -> bool {
+        let size = u64(self.bytes.len())
+        return len == 0 or (ptr <= size and len <= size - ptr)
+    }
+    fn read(self, ptr: u64, len: u64) -> List<u8>? {
+        if len == 0 { return some([]) }
+        if not self.fits(ptr, len) { return none }
+        return some(self.bytes[usize.wrap(ptr)..usize.wrap(ptr + len)])
+    }
+    fn write(mut self, ptr: u64, data: List<u8>) -> bool {
+        if not self.fits(ptr, u64(data.len())) { return false }
+        for i in 0..data.len() { self.bytes[usize.wrap(ptr) + i] = data[i] }
+        return true
+    }
+}
+
+fn same(actual: i32, expected: i32) {
+    if actual != expected { panic("expected {expected}, got {actual}") }
+}
+
+fn item() -> Tag {
+    var fields = JavaHashMap<String, Tag>()
+    fields.insert(String("id"), Tag.Str(String("minecraft:apple")))
+    fields.insert(String("count"), Tag.Int(2))
+    return Tag.Compound(fields)
+}
+
+fn frame(event: u32, held: bool) -> List<u8> {
+    var fields = JavaHashMap<String, Tag>()
+    fields.insert(String("player"), Tag.Long(i64.wrap(PLAYER)))
+    if event == 12 {
+        fields.insert(String("pos"), Tag.IntArray([-2,64,3]))
+        fields.insert(String("face"), Tag.Int(5))
+        fields.insert(String("hand"), Tag.Int(1))
+    }
+    if event == 18 or held { fields.insert(String("item"), item()) }
+    return frame_event(fields)!
+}
+
+fn field(h: mut dyn HostV1, mem: mut dyn Memory, ctx: CtxToken, key: String) -> i32 {
+    if not mem.write(256,key.to_bytes()) { panic("fixture key") }
+    return dispatch(mut h, mut mem, 77, ctx, [256,u64(key.len()),0,0])
+}
+
+fn read(h: mut dyn HostV1, mem: mut dyn Memory, ctx: CtxToken, expected: List<u8>) {
+    same(dispatch(mut h, mut mem, 6, ctx, [0,256]), i32.wrap(u64(expected.len())))
+    if mem.read(0,u64(expected.len()))! != expected { panic("item use frame changed") }
+}
+
+fn check(event: u32, held: bool, observer: bool, keep: bool, initial: bool) {
+    let bytes = frame(event, held)
+    var host = HostBox.new(String("item-use-fixture"), 1, 1)
+    let ctx = host.begin(SCOPE_REGION, false, bytes)
+    var b = Bindings.empty(none)
+    b.event = some(EventCall { event: event, cancelled: initial, writable: not observer, mutable: not observer })
+    _ = host.attach(b)
+    var h = host.wasm_host()
+    var mem: dyn Memory = Buffer { bytes: [0u8; 384] }
+    read(mut h, mut mem, ctx, bytes)
+    same(dispatch(mut h, mut mem, 76, ctx, []), if initial { 1 } else { 0 })
+    same(field(mut h, mut mem, ctx, String("player")), -10)
+    same(field(mut h, mut mem, ctx, String("item")), -10)
+    for key in [String("hand"),String("face"),String("pos")] {
+        same(field(mut h, mut mem, ctx, key), if event == 12 { -10 } else { -9 })
+    }
+    same(field(mut h, mut mem, ctx, String("missing")), -9)
+    same(dispatch(mut h, mut mem, 75, ctx, [2]), -1)
+    same(dispatch(mut h, mut mem, 75, ctx, [if initial { 0u64 } else { 1u64 }]), if observer { -10 } else { 0 })
+    let staged = if observer { initial } else { not initial }
+    same(dispatch(mut h, mut mem, 76, ctx, []), if staged { 1 } else { 0 })
+    read(mut h, mut mem, ctx, bytes)
+    let got = collect_effects(host.state_addr(), keep)
+    if not got.event_input.is_empty() or not got.touched.is_empty() or
+        got.cancelled != (if keep and not observer { some(staged) } else { none }) { panic("item use effects") }
+    host.end()
+}
+
+fn subscriptions() {
+    var host = HostBox.new(String("item-use-fixture"), 1, 1)
+    let ctx = host.begin_load()
+    _ = host.attach(Bindings.empty(none))
+    var h = host.wasm_host()
+    var mem: dyn Memory = Buffer { bytes: [0u8; 8] }
+    for event in [12u64,18u64] {
+        same(dispatch(mut h, mut mem, 74, ctx, [event,1,0]), 0)
+        same(dispatch(mut h, mut mem, 74, ctx, [event,3,0]), 0)
+    }
+    let got = collect_effects(host.state_addr(), true)
+    let reg = got.load!
+    if reg.events.get(12)! != 10 or reg.events.get(18)! != 10 { panic("held event mask") }
+    host.end()
+}
+
+pub fn main() {
+    subscriptions()
+    for event in [12u32,18u32] {
+        check(event, true, false, true, false)
+        check(event, false, true, true, false)
+        check(event, true, false, false, false)
+        check(event, true, false, false, true)
+        check(event, false, false, true, true)
+    }
+    let click = hex(frame(12,true))
+    let bare = hex(frame(12,false))
+    let consumed = hex(frame(18,true))
+    let apple = List<u8>()
+    var stack = apple.copy()
+    item().write_any(mut stack)!
+    let item_hex = hex(stack)
+    println("click {click}")
+    println("bare {bare}")
+    println("consume {consumed}")
+    println("item {item_hex}")
+    println("original held-item callbacks: exact schemas, no field edits, cancel, uncancel, observer and rollback")
+}

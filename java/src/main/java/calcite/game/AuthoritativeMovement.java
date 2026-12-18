@@ -89,7 +89,7 @@ public final class AuthoritativeMovement {
         default void finishedWalk(Snapshot player) {}
     }
 
-    private final World world;
+    private World world;
     private Physics physics;
     private Profile profile;
     private Angles facing;
@@ -192,6 +192,27 @@ public final class AuthoritativeMovement {
         return positionChange(position, angles, false, false, false, false, rules, gameRuns);
     }
 
+    /** Predicted next owner-issued absolute teleport; its ID is still allocated only by teleport(). */
+    public int nextTeleportId() {
+        return teleportId + 1 == Integer.MAX_VALUE ? 0 : teleportId + 1;
+    }
+
+    /** Ordinary living on-foot realm change. Current load state is retained until the client reenters. */
+    public Teleport changeRealm(World destination,Vec3 to,Angles look) {
+        Objects.requireNonNull(destination);Objects.requireNonNull(to);Objects.requireNonNull(look);
+        var p=profile.posture();
+        if(disconnected!=null||awaitingPosition!=null||p.changingDimension()||p.riding()||p.sleeping()||p.credits()
+                ||p.waitingForRespawn()||!profile.body().alive()||invalid(to,look))
+            throw new IllegalStateException("movement owner cannot change realm now");
+        world=destination;
+        profile=new Profile(profile.mode(),profile.abilities(),new Posture(false,false,false,false,true),profile.body());
+        physics=new Physics(physics.position(),ZERO,false,false,false,false,null,false);
+        knownMovement=ZERO;positionThisClientTick=false;movedThisClientTick=false;floating=false;floatingTicks=0;
+        var result=teleport(to,look);
+        beginServerTick();
+        return result;
+    }
+
     public Teleport teleport(Vec3 to, Angles toFacing) { return teleportRelative(to, toFacing, 0); }
 
     /** Native Relative flags: protocol fields stay relative even as the resulting server state is absolute. */
@@ -213,7 +234,7 @@ public final class AuthoritativeMovement {
                 has(relatives, DELTA_Y) ? remembered.y() + 0 : 0,
                 has(relatives, DELTA_Z) ? remembered.z() + 0 : 0);
         awaitingTime = tick;
-        if (++teleportId == Integer.MAX_VALUE) teleportId = 0;
+        teleportId = nextTeleportId();
         physics = new Physics(new Vec3(ox + to.x(), oy + to.y(), oz + to.z()), kept, physics.onGround(),
                 physics.horizontalCollision(), physics.verticalCollision(), physics.verticalBelow(), physics.supportingBlock(), physics.blockless());
         awaitingPosition = physics.position();

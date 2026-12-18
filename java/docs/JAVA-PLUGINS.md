@@ -84,7 +84,7 @@ Use a separate process or a metered runtime before accepting untrusted plugins.
   capability and feature bits, and five lifecycle export declarations.
   `CalciteV1` ports wire bit layouts and call-gate ordering. A passed gate
   indicates admissibility only, not a Java implementation. `CalciteV1Core`
-  additionally ports thirty-one calls (IDs 0–9, 12, 25–29, 31, 33, 36, 38, 51–52, 66–67, 74–77, 135, 170 and 174) in a standalone
+  additionally ports thirty-four calls (IDs 0–9, 12, 25–29, 31, 33, 36, 38, 51–52, 66–70, 74–77, 135, 170 and 174) in a standalone
   byte-array adapter: ABI version/capability queries, invocation I/O, strict
   UTF-8 and log quotas, a reserved read-only scratch target map, and stable
   retained-result retry. This is not an
@@ -170,6 +170,20 @@ Use a separate process or a metered runtime before accepting untrusted plugins.
   bounded simple-stack snapshot carries original unnamed-NBT bytes. It never
   mines blocks, calculates loot, applies proposals, loads plugins or installs
   server hooks. See [original HostBox fixture](../optional/chicory/fixtures/reference/BLOCK-BREAK.md).
+- Detached `inventory_click` rehearsal distinguishes the optional carried
+  item from occupied menu slots. It borrows a per-invocation read-only
+  inventory snapshot with a generation-stamped handle, supports size and
+  bounded reads with retained-result retry, and denies all writes even with
+  the inventory-write capability. The default core has no inventory
+  access. The rehearsal can stage cancellation, but neither opens a menu
+  nor simulates a click. See [original HostBox fixture](../optional/chicory/fixtures/reference/INVENTORY-CLICK.md).
+- Detached `player_interact_block` and `item_consumed` rehearsals keep their
+  distinct read-only envelopes: optional held item on a click versus the
+  required consumed item with no hand or location. They accept bounded
+  canonical snapshot bytes, stage cancellation, deny observer writes, and
+  discard changes on a negative return. They do not simulate use, modify
+  a held item, or replace the game's final held-stack check. See
+  [original HostBox fixture](../optional/chicory/fixtures/reference/ITEM-USE.md).
 - `calcite.plugin.PluginHostTest` builds and loads real fixture JARs with a full
   JDK. `LegacyBundleTest` exercises metadata validation and path rejection
   without extraction. `CalciteV1CoreTest` checks wire golden vectors and

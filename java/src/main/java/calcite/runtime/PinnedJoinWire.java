@@ -34,12 +34,19 @@ public final class PinnedJoinWire {
         Objects.requireNonNull(registries); Objects.requireNonNull(authenticated); Objects.requireNonNull(committed);
         if(!authenticated.profile().id().equals(committed.player()))
             throw new ProtocolException("committed player does not match the authenticated profile");
+        return JoinWirePrefix.of(committed,dimensions(registries,catalogue),settings);
+    }
+
+    /** Reuse the same registry index for join and owner-authorized dimension travel. */
+    static List<JoinWirePrefix.Dimension> dimensions(PinnedVanillaRegistrySnapshot registries,List<NamedDimension> catalogue)
+            throws ProtocolException {
+        Objects.requireNonNull(registries);
         var dimensions=new ArrayList<JoinWirePrefix.Dimension>();
         for(var d:List.copyOf(catalogue)) {
             int actualId=resolve(registries,DIMENSION_TYPES,d.type());
             dimensions.add(new JoinWirePrefix.Dimension(d.instance(),actualId,d.seaLevel(),d.difficulty(),d.flat(),d.inactive()));
         }
-        return JoinWirePrefix.of(committed,dimensions,settings);
+        return List.copyOf(dimensions);
     }
 
     public static PlayLevelInfoPackets.Time time(PinnedVanillaRegistrySnapshot registries,long gameTime,List<NamedClock> clocks)

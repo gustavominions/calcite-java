@@ -1,0 +1,51 @@
+package calcite.world;
+
+/** The built-in fresh-world density and preliminary surface fields, before aquifers and material selection. */
+public final class TerrainDensity {
+    private static final int FINAL=6, SURFACE=7;
+    private final ClimateRouter graph;
+
+    public TerrainDensity(String settings,long seed) { graph=new ClimateRouter(settings,seed,true); }
+
+    /** The owning thread keeps one scratch context per density graph. */
+    public ClimateRouter.Context context() { return graph.context(); }
+
+    public float densityAt(ClimateRouter.Context context,int blockX,int blockY,int blockZ) {
+        requireAxis(blockX,1,1); requireAxis(blockY,1,1); requireAxis(blockZ,1,1);
+        return graph.terrainValue(context,FINAL,blockX,blockY,blockZ,false);
+    }
+
+    public float preliminarySurface(ClimateRouter.Context context,int blockX,int blockZ) {
+        requireAxis(blockX,1,1); requireAxis(blockZ,1,1);
+        return graph.terrainValue(context,SURFACE,blockX,0,blockZ,false);
+    }
+
+    /** Packed by X/Z/Y, with Y contiguous, as the original probe writes density volumes. */
+    public float[] densityVolume(ClimateRouter.Context context,TerrainNoise.Volume volume) {
+        return volume(context,volume,FINAL);
+    }
+
+    /** A preliminary surface is an X/Z field; each requested Y repeats that column's value. */
+    public float[] preliminarySurfaceVolume(ClimateRouter.Context context,TerrainNoise.Volume volume) {
+        return volume(context,volume,SURFACE);
+    }
+
+    private float[] volume(ClimateRouter.Context context,TerrainNoise.Volume v,int field) {
+        requireAxis(v.x(),v.width(),v.stepX());
+        requireAxis(v.y(),v.height(),v.stepY());
+        requireAxis(v.z(),v.depth(),v.stepZ());
+        float[] out=new float[v.size()];
+        int at=0;
+        for(int x=0;x<v.width();x++) for(int z=0;z<v.depth();z++) for(int y=0;y<v.height();y++)
+            out[at++]=field==FINAL
+                    ?graph.terrainBulkValue(context,field,v.x()+x*v.stepX(),v.y()+y*v.stepY(),v.z()+z*v.stepZ(),v)
+                    :graph.terrainValue(context,field,v.x()+x*v.stepX(),v.y()+y*v.stepY(),v.z()+z*v.stepZ(),true);
+        return out;
+    }
+    // Leave room for the largest cell's corner and for end-island neighbor coordinates.
+    private static void requireAxis(int min,int count,int step) {
+        final int limit=30_000_000;
+        if (min < -limit || (long)min+(count-1L)*step > limit)
+            throw new IllegalArgumentException("terrain sample outside supported coordinate range");
+    }
+}

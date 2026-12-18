@@ -1,0 +1,88 @@
+package calcite.world;
+
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+/** Detached projection of clock-based attributes. Explicit authentic vanilla asset input. */
+public final class EnvironmentOracle {
+    private static final int LIMIT = 32 << 20;
+    private final EnvironmentAssets assets;
+    private EnvironmentOracle(EnvironmentAssets assets) { this.assets=assets; }
+
+    public static EnvironmentOracle open(Path verifiedLocalBundle) throws IOException {
+        return new EnvironmentOracle(EnvironmentAssets.load(verifiedLocalBundle));
+    }
+
+    public byte[] run(Map<String,Object> input,List<byte[]> blobs) {
+        if (!(input.get("weather") instanceof Boolean weather)) throw new IllegalArgumentException("`weather` must be a boolean");
+        if (!(input.get("read") instanceof List<?> read) || read.size()>4096)
+            throw new IllegalArgumentException("`read` must be a bounded array");
+        if (blobs.size()!=1 || (blobs.getFirst().length&15)!=0)
+            throw new IllegalArgumentException("`environment` takes one blob of 16-byte records");
+        Map<?,?> names;
+        List<Map<?,?>> timelines;
+        if (input.containsKey("type")) {
+            if (!(input.get("type") instanceof String name)) throw new IllegalArgumentException("`type` must be an identifier");
+            if (input.containsKey("attributes_map") || input.containsKey("timelines"))
+                throw new IllegalArgumentException("`type` is given without `attributes_map` or `timelines`");
+            var dimension=assets.dimension(name);
+            names=dimension.attributes();
+            timelines=dimension.timelines();
+        } else {
+            Object provided=input.getOrDefault("attributes_map",Map.of());
+            if (!(provided instanceof Map<?,?> a)) throw new IllegalArgumentException("`attributes_map` must be a map");
+            names=a;
+            Object layers=input.getOrDefault("timelines",List.of());
+            if (!(layers instanceof List<?> list) || list.size()>4096)
+                throw new IllegalArgumentException("`timelines` must be a bounded array");
+            var copied=new ArrayList<Map<?,?>>();
+            for (Object layer:list) {
+                if (!(layer instanceof Map<?,?> timeline)) throw new IllegalArgumentException("timeline must be a map");
+                copied.add(timeline);
+            }
+            timelines=List.copyOf(copied);
+        }
+        var samplers = new ArrayList<EnvironmentAttributes.Sampler>();
+        var compiled = new HashMap<String,EnvironmentAttributes.Sampler>();
+        int stride=0;
+        for (Object raw:read) {
+            if (!(raw instanceof String name)) throw new IllegalArgumentException("`read` must hold identifiers");
+            var sampler=compiled.computeIfAbsent(name, key ->
+                    EnvironmentAttributes.compile(key,names,timelines,weather,assets::validClock));
+            samplers.add(sampler);
+            stride+=switch (sampler.kind()) {
+                case BOOL -> 1;
+                case FLOAT -> 4;
+                case RGB -> 12;
+                case ARGB -> 16;
+            };
+        }
+        var bytes=ByteBuffer.wrap(blobs.getFirst());
+        long requested=(long)stride*(bytes.remaining()/16);
+        if (requested>LIMIT || bytes.remaining()>LIMIT) throw new IllegalArgumentException("environment sample exceeds byte budget");
+        var out=ByteBuffer.allocate((int)requested);
+        while (bytes.hasRemaining()) {
+            long tick=bytes.getLong();
+            float rain=bytes.getFloat(), thunder=bytes.getFloat();
+            for (var sampler:samplers) {
+                var value=sampler.at(tick,rain,thunder);
+                switch (sampler.kind()) {
+                    case BOOL -> out.put((byte)(value.flag()?1:0));
+                    case FLOAT -> write(out,value.number());
+                    case RGB,ARGB -> {
+                        write(out,value.r());write(out,value.g());write(out,value.b());
+                        if (sampler.kind()==EnvironmentAttributes.Kind.ARGB) write(out,value.number());
+                    }
+                }
+            }
+        }
+        return out.array();
+    }
+
+    private static void write(ByteBuffer out,float value) { out.putInt(Float.floatToIntBits(value)); }
+}

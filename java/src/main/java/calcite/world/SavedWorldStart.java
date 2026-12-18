@@ -1,8 +1,11 @@
 package calcite.world;
 
+import calcite.game.*;
 import calcite.runtime.JoinWirePrefix;
 import calcite.runtime.PinnedJoinWire;
 import calcite.runtime.PlayerPlacement;
+import calcite.runtime.PlayerChunkView;
+import calcite.runtime.PlayRegistryResume;
 import calcite.runtime.PlayerSaveFiles;
 import calcite.runtime.SavedPlayerPosition;
 import calcite.wire.*;
@@ -128,6 +131,80 @@ public final class SavedWorldStart implements AutoCloseable {
             radius=PlayerPlacement.searchRadius(searchRadius,distanceToBorder(x,z));
             if(radius>MAX_SEARCH_RADIUS)throw new IOException("saved spawn search exceeds bounded preload");
         }
+        return new Prepared(profile,realm,Objects.requireNonNullElseGet(data,()->new CompoundTag(Map.of())),load(realm,x,z,radius));
+    }
+
+    /** Explicit saved-realm target. This only reads and validates terrain, never signs in or moves a player. */
+    public synchronized Landing prepareLanding(Result verified,String dimension,BlockPos feet)throws IOException {
+        active();Objects.requireNonNull(verified);Objects.requireNonNull(feet);
+        var target=realm(identifier(dimension)).orElseThrow(()->new IOException("requested saved realm is unavailable"));
+        if(Math.abs((long)feet.x())>=WORLD_EDGE||Math.abs((long)feet.z())>=WORLD_EDGE||
+                feet.y()<target.bounds().minY()||feet.y()>=target.bounds().maxY()-1||distanceToBorder(feet.x()+.5,feet.z()+.5)<=0)
+            throw new IOException("landing is outside the saved realm");
+        var columns=load(target,feet.x(),feet.z(),0);
+        var terrain=new SpawnTerrain((x,z)->columns.get(new ChunkPos(x,z)).terrain());
+        if(!terrain.fits(feet.x(),feet.y(),feet.z()))throw new IOException("saved realm landing is obstructed");
+        return new Landing(verified.profile(),target,feet,columns);
+    }
+
+    /** The already-decoded target. Chunk bodies can safely cross to a read worker; collision stays on the owner. */
+    public final class Landing {
+        private final LoginPackets.Profile profile;
+        private final Realm realm;
+        private final BlockPos feet;
+        private final Map<ChunkPos,Column> columns;
+        private final MovementShapeCatalog shapes;
+        private final AtomicReference<Thread> collisionOwner=new AtomicReference<>();
+
+        private Landing(LoginPackets.Profile profile,Realm realm,BlockPos feet,Map<ChunkPos,Column> columns)throws IOException {
+            this.profile=profile;this.realm=realm;this.feet=feet;this.columns=columns;shapes=MovementShapeCatalog.builtin();
+        }
+        public boolean matches(Result verified){active();return profile.equals(verified.profile());}
+        public String dimension(){active();return realm.name();}
+        public Vec3 position(){active();return new Vec3(feet.x()+.5,feet.y(),feet.z()+.5);}
+        public List<PinnedJoinWire.NamedDimension> catalogue(){
+            active();
+            return realms.stream().map(r->new PinnedJoinWire.NamedDimension(r.name(),r.type(),r.seaLevel(),difficulty,r.flat(),false)).toList();
+        }
+        public boolean difficultyLocked(){active();return level.difficulty().locked();}
+        public PlayRegistryResume.View view(int radius){
+            active();
+            return new PlayRegistryResume.View(p->{
+                active();return Optional.ofNullable(columns.get(p)).map(Column::packet);
+            },PlayerChunkView.Rate.vanilla(),radius,2,2,PlayerChunkView.DEFAULT_BYTES_PER_TICK);
+        }
+        public AuthoritativeMovement.World collision(){
+            active();
+            if(!collisionOwner.compareAndSet(null,Thread.currentThread()))throw new IllegalStateException("saved realm collision already handed off");
+            return new MovementCollisionWorld(new MovementCollisionWorld.Geometry(){
+                private int state(int x,int y,int z){
+                    active();
+                    if(Thread.currentThread()!=collisionOwner.get())throw new IllegalStateException("saved realm collision owner changed");
+                    var c=columns.get(new ChunkPos(x>>4,z>>4));
+                    if(c==null)throw new IllegalStateException("motion left the prevalidated saved realm cohort");
+                    return c.terrain().block(x&15,y,z&15);
+                }
+                @Override public List<BodyKinematics.Contact> blocks(AuthoritativeMovement.Snapshot p,Aabb area,MovementCollisionWorld.Query q){
+                    if(area.maxX()-area.minX()>32||area.maxY()-area.minY()>32||area.maxZ()-area.minZ()>32)
+                        throw new IllegalStateException("motion exceeds saved realm collision budget");
+                    var out=new ArrayList<BodyKinematics.Contact>();
+                    for(int z=(int)Math.floor(area.minZ())-1;z<=(int)Math.floor(area.maxZ())+1;z++)
+                        for(int y=(int)Math.floor(area.minY())-1;y<=(int)Math.floor(area.maxY())+1;y++)
+                            for(int x=(int)Math.floor(area.minX())-1;x<=(int)Math.floor(area.maxX())+1;x++){
+                                var shape=shapes.byState(state(x,y,z));
+                                if(shape.boxes().isEmpty())continue;
+                                var moved=shape.move(x,y,z);
+                                if(moved.boxes().stream().anyMatch(area::intersects))
+                                    out.add(new BodyKinematics.Contact(new calcite.game.BlockPos(x,y,z),moved));
+                            }
+                    return out;
+                }
+                @Override public boolean isAir(AuthoritativeMovement.Snapshot p,calcite.game.BlockPos at){return state(at.x(),at.y(),at.z())==0;}
+            });
+        }
+    }
+
+    private Map<ChunkPos,Column> load(Realm realm,int x,int z,int radius)throws IOException {
         var folder=dimensionPath(realm.name());
         var region=directory(folder+"/region",true);
         var entityDir=directory(folder+"/entities",false);
@@ -146,7 +223,7 @@ public final class SavedWorldStart implements AutoCloseable {
                 if(wireBytes>MAX_PREPARED_WIRE_BYTES)throw new IOException("saved spawn exceeds prepared chunk packet budget");
                 chunks.put(p,new Column(loaded.world(),packet));
             }
-        return new Prepared(profile,realm,Objects.requireNonNullElseGet(data,()->new CompoundTag(Map.of())),Map.copyOf(chunks));
+        return Map.copyOf(chunks);
     }
 
     public final class Prepared implements PlayerPlacement.LevelAccess {
