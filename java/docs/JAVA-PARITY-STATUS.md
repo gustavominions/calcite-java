@@ -9,6 +9,37 @@ Use the percentage of the published, sealed cases that match the **original Calc
 adapter**, including its platform-specific cases in the total. The optional
 inputs are supplied explicitly and never shipped in the JAR.
 
+### Full Linux replay at `41f8fb72`
+
+The complete 40-probe replay of Java revision
+`41f8fb72e57d169b469b6946b5c0d385d2552b2d` used the sealed 26.4.1 strict-math
+corpus and a verified native build receipt. This is a recorded result for
+that revision and those inputs, not a measurement of the current tip.
+
+| Result | Original Calcite | Published Vanilla |
+| --- | ---: | ---: |
+| Exact matches | **81,451 / 85,976 (94.7369%)** | 81,447 / 85,976 |
+| Java unimplemented | 4,144 | 4,144 |
+| Windows cases not run on Linux | 381 | 381 |
+| Mismatches | 0 | 4 |
+
+The run supplied the registry export, official bundle, surface, carver,
+structure and feature-facts exports explicitly. It opted into command
+syntax, stock items, block entity, world folder, stock features, literal
+text, the direct/unary/arithmetic/rounding/power/selector density slices,
+and the saved-data/flat-worldgen/structure-palette/progress datafix slices.
+The four published Vanilla differences are the documented deep SNBT cases.
+
+The 74,813 command syntax cases all match, but they do not execute commands.
+Without them, **6,638 of 11,163 cases (59.46%)** match original Calcite.
+Neither percentage measures how much of a playable server is complete.
+The full reference gates remain incomplete.
+
+### Earlier default-only comparisons
+
+These input comparisons are from an earlier baseline with no experimental
+flags, not the full replay above.
+
 | Inputs | Original Calcite | Published Vanilla |
 | --- | ---: | ---: |
 | No local assets | 4,250 / 85,976 (4.94%) | 4,246 / 85,976 |
@@ -29,27 +60,12 @@ published legacy inputs that all return no chunk; the
 [corrected supplemental corpus](JAVA-CHUNK-NBT-ORACLE.md) is verified
 separately.
 
-Four experimental **off-by-default** flags enable detached probes.
-The [command syntax parser](JAVA-COMMAND-PARSE.md) matches all 74,813 sealed cases
-with its registry and bundle inputs; it does not execute commands. The
-[stock item projection](JAVA-STOCK-ITEMS-ORACLE.md) matches 324 of 1,155 cases
-and does not enable new live inventory actions. The [block entity save
-probe](JAVA-BLOCK-ENTITY-SAVE-SLICE.md) matches all 348 sealed cases with the
-official bundle supplied separately; it does not enable block entity ticking,
-placement, packet dispatch, or actions from saved fields. The
-[world-folder probe](JAVA-WORLD-FOLDER-ORACLE.md) matches all 258 sealed
-Linux cases in an in-memory filesystem; it does not activate host paths,
-real save migrations or Windows compatibility.
-
-With all four experimental flags and all five local inputs, the aggregate is
-**80,814 / 85,976 (94.00% rounded)** against original Calcite and 80,810 against
-published Vanilla. The aggregate combines verified disjoint probe scopes.
-4,781 cases remain unimplemented and 381 Windows cases remain unverified.
-The selected command parser, block entity and world-folder slices pass both
-reference gates with their applicable assets. The full gates and the selected item slice remain incomplete.
-The corpus heavily weights the syntax parser. These cases do not represent a
-known fraction of server functionality or engineering effort. Without the
-74,813 syntax cases, 6,001 of 11,163 cases (53.76%) match original Calcite.
+The off-by-default probes are detached. The [item projection](JAVA-STOCK-ITEMS-ORACLE.md)
+matched 462 of 1,155 in the full replay; it does not enable live inventory actions.
+The [block entity save probe](JAVA-BLOCK-ENTITY-SAVE-SLICE.md) matched all 348 with
+the official bundle; it does not enable ticking, placement or packet dispatch.
+The [world-folder probe](JAVA-WORLD-FOLDER-ORACLE.md) matched all 258 Linux
+cases in memory; it does not activate real save migrations or verify Windows.
 
 Run the [full replay inventory](JAVA-ORACLE.md#full-parity-inventory) for the latest
 counts. A result marked not run, unsupported, native error, platform-excluded or
