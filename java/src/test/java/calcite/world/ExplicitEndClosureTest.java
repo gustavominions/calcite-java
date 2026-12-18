@@ -1,5 +1,7 @@
 package calcite.world;
 
+import calcite.game.ChunkDistanceManager;
+import calcite.game.LevelTickReadiness;
 import calcite.game.ScheduledBlockTicks;
 import calcite.wire.NbtCodec.CompoundTag;
 import calcite.wire.NbtCodec.LongTag;
@@ -83,7 +85,7 @@ public final class ExplicitEndClosureTest {
         check(delivered.position().equals(CENTER) && delivered.ticks().equals(center.ticks()),
                 "generation's owner or queues changed during the mark pass");
         stagePendingTicks(delivered);
-        System.out.println("Explicit End closure: complete-height feature receipt, native light, one finished mark, both tick queues pending");
+        System.out.println("Explicit End closure: native light, finished mark, pending queues and a synthetic owner readiness replay");
     }
 
     private static List<Pass> plan() {
@@ -171,6 +173,96 @@ public final class ExplicitEndClosureTest {
                 "pending queues changed at an empty prepared readiness pass");
         nativePending(beforeBlock, blocks.count(key), "8bd0f876a623f9eab9e6132d971ed8a5b48a5781df155eb850a68dea323b9aef");
         nativePending(beforeFluid, fluids.count(key), "f8cec57b185b557f92cd143435fbbaebceeb41ce794d3d04022fca136afa48f3");
+
+        replayExplicitReadiness(prepared, blocks, fluids, key);
+    }
+
+    private static void replayExplicitReadiness(PreparedOverworldTick prepared, ScheduledBlockTicks blocks,
+                                                ScheduledBlockTicks fluids, calcite.game.BlockPos.ChunkPos key) throws Exception {
+        var ready = new LevelTickReadiness(blocks, fluids, true);
+        ready.simulationLevel(key, ChunkDistanceManager.BLOCK_LEVEL);
+        ready.applyDistanceWakes();
+        var pendingBlocks = ready.takeBlocks(prepared.gameTime(), 65_536, true);
+        var pendingFluids = ready.takeFluids(prepared.gameTime(), 65_536, true);
+        check(pendingBlocks.isEmpty() && pendingFluids.isEmpty(), "simulation range alone released pending work");
+
+        // only the test owner supplies these events; nothing in generation infers them.
+        prepared.tickTime(true, ignored -> {});
+        long unpackedAt = prepared.gameTime();
+        ready.bodyPromoted(key);
+        prepared.makeSendable(List.of(key));
+        var blockTrace = new ByteArrayOutputStream();
+        var fluidTrace = new ByteArrayOutputStream();
+        var blockOut = new DataOutputStream(blockTrace);
+        var fluidOut = new DataOutputStream(fluidTrace);
+        writeRan(blockOut, pendingBlocks);
+        writeRan(fluidOut, pendingFluids);
+        writeActive(blockOut, blocks, key);
+        writeActive(fluidOut, fluids, key);
+
+        var stalledBlocks = ready.takeBlocks(unpackedAt, 65_536, true);
+        var stalledFluids = ready.takeFluids(unpackedAt, 65_536, true);
+        check(stalledBlocks.isEmpty() && stalledFluids.isEmpty(), "body promotion substituted for entity attachment");
+        writeRan(blockOut, stalledBlocks);
+        writeRan(fluidOut, stalledFluids);
+        var beforeAttach = ready.epochs();
+        ready.entitiesLoaded(key, true);
+        check(ready.epochs().equals(beforeAttach), "entity attachment should wake both queues without a new epoch");
+        check(ready.takeBlocks(unpackedAt, 65_536, false).isEmpty()
+                && ready.takeFluids(unpackedAt, 65_536, false).isEmpty(), "frozen upkeep drained prepared work");
+
+        var ranBlocks = ready.takeBlocks(unpackedAt, 65_536, true);
+        check(ranBlocks.size() == 1 && blocks.count(key) == 0 && fluids.count(key) == 1,
+                "block phase must select its own work before fluids are collected");
+        writeRan(blockOut, ranBlocks);
+        var ranFluids = ready.takeFluids(unpackedAt, 65_536, true);
+        check(ranFluids.size() == 1 && fluids.count(key) == 0, "fluid phase did not select its work exactly once");
+        writeRan(fluidOut, ranFluids);
+
+        prepared.tickTime(true, ignored -> {});
+        writeRan(blockOut, ready.takeBlocks(prepared.gameTime(), 65_536, true));
+        writeRan(fluidOut, ready.takeFluids(prepared.gameTime(), 65_536, true));
+        blockOut.writeInt((int) blocks.count());
+        fluidOut.writeInt((int) fluids.count());
+        // native ticks: add, tick pending, unpack at 151, dump, no eligibility, eligible twice, count.
+        hash("7b2b2ef632852ae2ce50669fb5e1eaf2374193d04565e31b91f9474708b1f0f8", blockTrace.toByteArray());
+        hash("5709bf6f38a2791a21791801e6ff54f480543a08b0a1c65cd247fb6ae52a7a8f", fluidTrace.toByteArray());
+    }
+
+    private static void writeActive(DataOutputStream out, ScheduledBlockTicks queue,
+                                    calcite.game.BlockPos.ChunkPos key) throws Exception {
+        var next = queue.nextTicks();
+        out.writeInt(next.size());
+        for (var entry : next) {
+            out.writeLong(entry.getKey());
+            out.writeLong(entry.getValue());
+        }
+        out.writeInt(1);
+        out.writeLong(key.pack());
+        var scheduled = queue.scheduled(key);
+        out.writeInt(scheduled.size());
+        for (var tick : scheduled) {
+            writeTickPosition(out, tick);
+            out.writeLong(tick.trigger());
+            out.writeInt(tick.priority());
+            out.writeLong(tick.order());
+        }
+        out.writeInt(queue.count(key));
+    }
+
+    private static void writeRan(DataOutputStream out, List<ScheduledBlockTicks.Owned> work) throws Exception {
+        out.writeInt(work.size());
+        for (var tick : work) {
+            check(tick.chunk().x() == CENTER.x() && tick.chunk().z() == CENTER.z(), "scheduled work escaped its owner");
+            writeTickPosition(out, tick.tick());
+        }
+    }
+
+    private static void writeTickPosition(DataOutputStream out, ScheduledBlockTicks.Tick tick) throws Exception {
+        out.writeInt(tick.kind());
+        out.writeInt(tick.position().x());
+        out.writeInt(tick.position().y());
+        out.writeInt(tick.position().z());
     }
 
     private static PreparedOverworldTick owner(ScheduledBlockTicks blocks, ScheduledBlockTicks fluids) {
