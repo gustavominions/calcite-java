@@ -1,0 +1,73 @@
+package calcite.world;
+
+import calcite.data.JsonReader;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+public final class PlacedFeatureSliceTest {
+    private static final List<?> STEPS = List.of(
+            Map.of("type","minecraft:count","count",4L),
+            Map.of("type","minecraft:in_square"),
+            Map.of("type","minecraft:heightmap","heightmap","MOTION_BLOCKING"));
+
+    public static void main(String[] args) throws Exception {
+        for (String name:List.of("forest_rock","huge_brown_mushroom","huge_red_mushroom","mushroom_island_vegetation"))
+            assert PlacedFeatureSlice.supports(input(name)):name;
+        assert !PlacedFeatureSlice.supports(input("bamboo"));
+        assert !PlacedFeatureSlice.supports(input("bamboo_vegetation"));
+        var bamboo=input("bamboo_no_podzol");
+        assert !PlacedFeatureSlice.supports(bamboo);
+        bamboo.put("feature",Map.of("feature","minecraft:bamboo_no_podzol","placement",List.of()));
+        assert PlacedFeatureSlice.supports(bamboo);
+        bamboo=input("bamboo_some_podzol");
+        assert !PlacedFeatureSlice.supports(bamboo);
+        bamboo.put("feature",Map.of("feature","minecraft:bamboo_some_podzol","placement",List.of(
+                STEPS.get(0),STEPS.get(1),Map.of("type","minecraft:heightmap","heightmap","WORLD_SURFACE_WG"))));
+        assert PlacedFeatureSlice.supports(bamboo);
+        assert !PlacedFeatureSlice.supports(input("lake"));
+        assert !PlacedFeatureSlice.supports(Map.of());
+        var input=input("forest_rock");
+        input.put("ops",List.of(List.of("decorate",0L,0L)));
+        assert !PlacedFeatureSlice.supports(input);
+        input.put("ops",List.of(List.of("structured",0L,0L)));
+        assert !PlacedFeatureSlice.supports(input);
+        input.put("ops",List.of(List.of("place",-1L,0L,8L,0L,8L,"1")));
+        assert !PlacedFeatureSlice.supports(input); // outside the declared center chunk
+        input.put("ops",List.of(List.of("place",-1L,0L,-8L,0L,8L,"1")));
+        assert PlacedFeatureSlice.supports(input);
+        input.put("shared",true);
+        assert !PlacedFeatureSlice.supports(input);
+        input.remove("shared");
+        input.put("source",Map.of("type","minecraft:multi_noise","preset","minecraft:overworld"));
+        assert !PlacedFeatureSlice.supports(input);
+        input=input("forest_rock");
+        input.put("feature",Map.of("feature",Map.of("type","minecraft:block_blob"),"placement",STEPS));
+        assert !PlacedFeatureSlice.supports(input);
+        input.put("feature",Map.of("feature","minecraft:forest_rock","placement",List.of()));
+        assert !PlacedFeatureSlice.supports(input);
+        if (args.length==1) {
+            var fixtures=(Map<?,?>)JsonReader.parseFrame(Files.readString(Path.of(args[0])));
+            var selected=new HashSet<>();
+            for (Object raw:(List<?>)fixtures.get("cases")) {
+                var row=(Map<?,?>)raw;
+                if (PlacedFeatureSlice.supports((Map<?,?>)row.get("input"))) selected.add(row.get("id"));
+            }
+            assert selected.equals(Set.of("feature-forest_rock","feature-huge_brown_mushroom",
+                    "feature-huge_red_mushroom","feature-mushroom_island_vegetation",
+                    "feature-bamboo_no_podzol","feature-bamboo_some_podzol")):selected;
+        }
+        System.out.println("Detached feature selection: named placements only, no decoration, mixed or shared cases");
+    }
+
+    private static Map<String,Object> input(String name) {
+        return new LinkedHashMap<>(Map.of("seed","1","settings","minecraft:overworld","level",List.of(-64L,384L),
+                "source",Map.of("type","minecraft:fixed","biome","minecraft:plains"),
+                "feature",Map.of("feature","minecraft:"+name,"placement",STEPS),
+                "ops",List.of(List.of("place",0L,0L,8L,0L,8L,"1"))));
+    }
+}

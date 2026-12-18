@@ -1,6 +1,6 @@
 # Detached placed-feature slice
 
-This module holds a bounded nine-chunk generation region, the explicit placement-modifier chain, and the implemented block-state providers and configured features. It uses the verified surface and carver exports to build the base terrain. The stock unstructured path sorts the source biomes’ registered features, derives per-step global seed positions, and restricts execution to the sampled chunk neighborhood. Only implemented configured feature types are supported. It does not register a complete features oracle, perform structured or mixed-biome shared decoration, or write a live world.
+This module holds a bounded nine-chunk generation region, the explicit placement-modifier chain, and the implemented block-state providers and configured features. It uses the verified surface and carver exports to build the base terrain. The stock unstructured path sorts the source biomes’ registered features, derives per-step global seed positions, and restricts execution to the sampled chunk neighborhood. Only implemented configured feature types are supported. The probe is off by default and the opt-in slice below remains partial. It does not perform structured or mixed-biome shared decoration or write a live world.
 
 Use the exact pinned Calcite checkout and a local verified 26.4.1 server bundle to derive the local fact and feature graph file. None of these generated files belongs in version control.
 
@@ -20,3 +20,32 @@ The Nether slice handles authenticated flammability and survival facts, single-n
 Detached Overworld machinery includes lake carving and barriers, fully occluded underwater magma placement, glow lichen and sculk vein spreading, typed dungeon spawner and chest initialization, and scalar geode generation with cracks and buds. Six sealed cases match both originals; full Overworld biome decoration is not part of this verified scope.
 
 The tree slice handles straight, fancy, and forked trunks, plain/bush/fancy/pine/spruce/acacia canopy placers, leaf-distance updates, bee nests, and fallen-tree decorators. Shared region mutations and final chunk and POI ordering are supported for one-biome sources; structured and mixed-biome shared operations remain unimplemented.
+
+## Detached framed probe
+
+`--features-stock-slice PATH` enables a partial `features` v10 adapter and
+points to the verified feature facts export. The same run needs the verified
+surface and carver exports. It accepts explicit named placement of forest
+rock, giant brown and red mushrooms, mushroom island vegetation, and the two
+named bamboo placements. The
+slice requires Overworld bounds, a fixed biome source and the supported
+placement chains documented by the corpus: in-square with a bounded count
+and MOTION_BLOCKING, WORLD_SURFACE_WG for the some-podzol bamboo, or no
+modifiers for the no-podzol bamboo. Inputs outside its
+scope return `unimplemented`; the adapter executes actual feature code and
+does not select by the rig case name or return a stored result.
+
+```sh
+python3 tools/parity_inventory.py --upstream "$PINNED_UPSTREAM" \
+  --native-adapter "$NATIVE_ADAPTER" --native-receipt "$NATIVE_RECEIPT" \
+  --surface-assets "$SURFACE_EXPORT" --carver-assets "$CARVER_EXPORT" \
+  --features-stock-slice "$FEATURE_FACTS_EXPORT" \
+  --probe features --gate observe --report features-slice.json
+```
+
+The pinned upstream used for native comparisons needs its original local
+bundle at `oracle/jars/server-26.4.1.jar`, as documented in
+[the inventory instructions](JAVA-ORACLE.md#full-parity-inventory).
+`--gate observe` measures the complete 640-case feature probe without
+claiming that the slice or full gate passes. Neither these assets nor this
+flag enable live world generation on the server.

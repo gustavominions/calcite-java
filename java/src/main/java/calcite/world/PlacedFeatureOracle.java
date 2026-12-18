@@ -17,7 +17,11 @@ public final class PlacedFeatureOracle {
     public static TerrainOracle.Result run(Map<?,?> input,List<byte[]> blobs,SurfaceAssets surface,CarverAssets carvers,
                                            java.nio.file.Path factsPath) throws IOException {
         if(!blobs.isEmpty()) throw new IllegalArgumentException("`features` takes no blobs");
-        var facts=FeatureFacts.open(factsPath);
+        return run(input,surface,carvers,FeatureFacts.open(factsPath));
+    }
+
+    static TerrainOracle.Result run(Map<?,?> input,SurfaceAssets surface,CarverAssets carvers,
+                                    FeatureFacts facts) throws IOException {
         long seed=Long.parseLong(SurfaceAssets.text(input.get("seed")));
         String name=SurfaceAssets.text(input.get("settings"));
         var shape=ClimateRouter.list(input.get("level"));

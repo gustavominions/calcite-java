@@ -77,6 +77,7 @@ final class PlacedBlockFeature {
             }
             case "minecraft:huge_brown_mushroom","minecraft:huge_red_mushroom" ->
                     HugeMushroomDecoration.read(m,providers,predicates,facts)::place;
+            case "minecraft:bamboo" -> BambooDecoration.read(m,facts)::place;
             case "minecraft:block_blob" -> blockBlob(SurfaceAssets.state(m.get("state")),predicates.read(m.get("can_place_on")));
             case "minecraft:block_pile" -> blockPile(providers.read(m.get("state_provider")));
             case "minecraft:block_column" -> blockColumn(m);

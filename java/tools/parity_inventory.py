@@ -354,6 +354,8 @@ def main():
     parser.add_argument("--carver-assets", type=Path, help="Explicit verified generated carver export; requires --surface-assets")
     parser.add_argument("--structure-assets", type=Path,
                         help="Explicit verified structure export; requires --surface-assets and --vanilla-bundle")
+    parser.add_argument("--features-stock-slice", type=Path,
+                        help="Explicit verified feature facts for a partial probe; needs surface and carver assets")
     parser.add_argument("--native-adapter", type=Path, help="Local pinned Calx release adapter; never launches a game JAR")
     parser.add_argument("--native-receipt", type=Path, help="Validate the source/compiler/binary build receipt")
     parser.add_argument("--native-probe", action="append", help="Native subset (default: selected, Java-advertised probes)")
@@ -372,6 +374,8 @@ def main():
         require(not a.carver_assets or a.surface_assets, "carver assets require a local surface export")
         require(not a.structure_assets or (a.surface_assets and a.vanilla_bundle),
                 "structure assets require both a local surface export and the verified official bundle")
+        require(not a.features_stock_slice or (a.surface_assets and a.carver_assets),
+                "features stock slice requires both surface and carver assets")
         upstream = a.upstream.resolve()
         manifest, expected, quarantined, manifest_hash = load_reference(upstream)
         denominator = manifest["recorded_cases"]
@@ -406,6 +410,8 @@ def main():
                 java_command.extend(("--carver-assets", str(a.carver_assets.resolve())))
             if a.structure_assets is not None:
                 java_command.extend(("--structure-assets", str(a.structure_assets.resolve())))
+            if a.features_stock_slice is not None:
+                java_command.extend(("--features-stock-slice", str(a.features_stock_slice.resolve())))
             native_command = [str(native_binary)] if native_binary else None
             before_case = None
             if a.cases_per_session is not None:
@@ -448,6 +454,7 @@ def main():
             "explicit_local_surface_assets": a.surface_assets is not None,
             "explicit_local_carver_assets": a.carver_assets is not None,
             "explicit_local_structure_assets": a.structure_assets is not None,
+            "explicit_stock_features_slice": a.features_stock_slice is not None,
             "axes": {"vanilla_goldens": gv, "original_calcite": nv},
             "axis_semantics": {"vanilla_goldens": "ordered blobs unless pinned Vanilla case declares registry-content normalization",
                                "original_calcite": "exact ordered blob bytes; never normalized"},
