@@ -23,6 +23,7 @@ public final class ScalarItemStacks {
     public static final int BUNDLE_DEPTH = 2, BUNDLE_ENTRIES = 16, STOCK_TREE_NODES = 64, CONTAINER_WIDTH = 256;
     public static final int ITEM_LITERAL_UNITS = 128, ITEM_LORE_LINES = 16;
     private static final NbtCodec.Limits ITEM_LITERAL_READ = new NbtCodec.Limits(1, 1, 3 + 3 * ITEM_LITERAL_UNITS, 1);
+    private static final String STOCK_FOOD = "/calcite/wire/stock-food-defaults-26.4.1.tsv";
     private static final String STOCK_LITERAL = "/calcite/wire/stock-literal-item-text-26.4.1.tsv";
     private static final String RESOURCE = "/calcite/wire/scalar-item-defaults-26.4.1.tsv";
     private static final String STOCK_LIMITS = "/calcite/wire/extended-stock-item-defaults-26.4.1.tsv";
@@ -33,17 +34,17 @@ public final class ScalarItemStacks {
         MAX_STACK_SIZE("max_stack_size", true), MAX_DAMAGE("max_damage", true), WAXED("waxed", true),
         ENCHANTMENTS("enchantments", true), STORED_ENCHANTMENTS("stored_enchantments", true),
         BUNDLE_CONTENTS("bundle_contents", true), CONTAINER("container", true), PROFILE("profile", true),
-        CUSTOM_NAME("custom_name", true), LORE("lore", true);
+        CUSTOM_NAME("custom_name", true), LORE("lore", true), FOOD("food", true);
 
         private final String key;
         private final boolean extendedOnly;
         Component(String key, boolean extendedOnly) { this.key = "minecraft:" + key; this.extendedOnly = extendedOnly; }
         public String key() { return key; }
         public boolean enchantments() { return this == ENCHANTMENTS || this == STORED_ENCHANTMENTS; }
-        private boolean structured() { return enchantments() || this == BUNDLE_CONTENTS || this == CONTAINER || this == PROFILE || this == CUSTOM_NAME || this == LORE; }
+        private boolean structured() { return enchantments() || this == BUNDLE_CONTENTS || this == CONTAINER || this == PROFILE || this == CUSTOM_NAME || this == LORE || this == FOOD; }
     }
 
-    private enum View { BASIC, SCALAR_LIMITS, STOCK_ENCHANTMENT, STOCK_BUNDLE, STOCK_CONTAINER, STOCK_DISPLAY, STOCK_LITERAL }
+    private enum View { BASIC, SCALAR_LIMITS, STOCK_ENCHANTMENT, STOCK_BUNDLE, STOCK_CONTAINER, STOCK_DISPLAY, STOCK_LITERAL, STOCK_FOOD }
 
     private static final class StockTree {
         private int nodes;
@@ -52,7 +53,7 @@ public final class ScalarItemStacks {
         }
     }
 
-    public sealed interface Value permits NumberValue, FlagValue, UnitValue, EnchantmentValue, BundleValue, ContainerValue, DisplayProfile, ItemLiteral, ItemLore {}
+    public sealed interface Value permits NumberValue, FlagValue, UnitValue, EnchantmentValue, BundleValue, ContainerValue, DisplayProfile, ItemLiteral, ItemLore, FoodValue {}
     /** The stock projection supports empty or a single stock entry; larger maps remain unsupported. */
     public record EnchantmentValue(int index, int level) implements Value {
         public static final EnchantmentValue EMPTY = new EnchantmentValue(-1, 0);
@@ -90,6 +91,7 @@ public final class ScalarItemStacks {
         public static final ItemLore EMPTY = new ItemLore(List.of());
         public ItemLore { lines = List.copyOf(lines); }
     }
+    public record FoodValue(int nutrition, float saturation, boolean canAlwaysEat) implements Value {}
     public record NumberValue(int value) implements Value {}
     public record FlagValue(boolean value) implements Value {}
     public enum UnitValue implements Value { INSTANCE }
@@ -174,6 +176,9 @@ public final class ScalarItemStacks {
 
     /** Detached plain text only, never bridges styles/commands/events or creative authority. */
     public PlayContainerPackets.StackCodec<Stack> stockLiteralCodec() { return slotCodec(View.STOCK_LITERAL); }
+
+    /** Detached item projection with the stock food component. */
+    public PlayContainerPackets.StackCodec<Stack> stockFoodCodec() { return slotCodec(View.STOCK_FOOD); }
 
     private PlayContainerPackets.StackCodec<Stack> slotCodec(View view) {
         return new PlayContainerPackets.StackCodec<>() {
@@ -260,7 +265,7 @@ public final class ScalarItemStacks {
                     case DAMAGE, REPAIR_COST, MAX_STACK_SIZE, MAX_DAMAGE -> 5;
                     case UNBREAKABLE, WAXED -> 0;
                     case GLINT_OVERRIDE -> 1;
-                    case ENCHANTMENTS, STORED_ENCHANTMENTS, BUNDLE_CONTENTS, CONTAINER, PROFILE, CUSTOM_NAME, LORE ->
+                    case ENCHANTMENTS, STORED_ENCHANTMENTS, BUNDLE_CONTENTS, CONTAINER, PROFILE, CUSTOM_NAME, LORE, FOOD ->
                             throw new ProtocolException("structured projection not allowed in creative frames");
                 };
                 var field = new PacketReader(r.bytes(r.count(maximum)));
@@ -280,6 +285,7 @@ public final class ScalarItemStacks {
             case DAMAGE, REPAIR_COST, MAX_STACK_SIZE, MAX_DAMAGE -> new NumberValue(r.varInt());
             case UNBREAKABLE, WAXED -> UnitValue.INSTANCE;
             case GLINT_OVERRIDE -> new FlagValue(r.bool());
+            case FOOD -> new FoodValue(r.varInt(), r.f32(), r.bool());
             case ENCHANTMENTS, STORED_ENCHANTMENTS -> r.count(1) == 0
                     ? EnchantmentValue.EMPTY : new EnchantmentValue(r.varInt(), r.varInt());
             case BUNDLE_CONTENTS -> {
@@ -402,6 +408,7 @@ public final class ScalarItemStacks {
         switch (value) {
             case NumberValue num -> w.varInt(num.value());
             case FlagValue flag -> w.bool(flag.value());
+            case FoodValue food -> w.varInt(food.nutrition()).f32(food.saturation()).bool(food.canAlwaysEat());
             case UnitValue ignored -> {}
             case EnchantmentValue enchantment -> {
                 if (enchantment.empty()) w.varInt(0);
@@ -449,6 +456,7 @@ public final class ScalarItemStacks {
             case PROFILE -> v instanceof DisplayProfile p && displayProfileAllowed(p);
             case CUSTOM_NAME -> v instanceof ItemLiteral p && itemLiteralAllowed(p.text());
             case LORE -> v instanceof ItemLore p && p.lines().size() <= ITEM_LORE_LINES && p.lines().stream().allMatch(ScalarItemStacks::itemLiteralAllowed);
+            case FOOD -> v instanceof FoodValue p && p.nutrition() >= 0 && Float.isFinite(p.saturation());
         };
     }
 
@@ -475,6 +483,8 @@ public final class ScalarItemStacks {
     }
 
     private static boolean allowed(Component c, View view) {
+        if (c == Component.FOOD) return view == View.STOCK_FOOD;
+        if (view == View.STOCK_FOOD) view = View.STOCK_LITERAL;
         if (c == Component.CUSTOM_NAME || c == Component.LORE) return view == View.STOCK_LITERAL;
         if (c == Component.PROFILE) return view == View.STOCK_DISPLAY || view == View.STOCK_LITERAL;
         if (c == Component.CONTAINER) return view == View.STOCK_CONTAINER || view == View.STOCK_DISPLAY || view == View.STOCK_LITERAL;
@@ -522,6 +532,7 @@ public final class ScalarItemStacks {
             byId[profile] = Component.PROFILE;
             ids.put(Component.PROFILE, profile);
             boolean[] loreDefaults = readLiteralDefaults(count, typeCount, byId, ids);
+            FoodValue[] foodDefaults = readFoodDefaults(count, typeCount, byId, ids);
             for (int i = 0; i < count; i++) {
                 var row = fields(in.readLine(), 9);
                 require(row[0].equals("I") && Integer.parseInt(row[1]) == i, "dense item network IDs");
@@ -544,6 +555,7 @@ public final class ScalarItemStacks {
                 if (bundles.hasDefault(i, row[2])) defaults.put(Component.BUNDLE_CONTENTS, BundleValue.EMPTY);
                 if (containers.hasDefault(i, row[2])) defaults.put(Component.CONTAINER, ContainerValue.EMPTY);
                 if (loreDefaults[i]) defaults.put(Component.LORE, ItemLore.EMPTY);
+                if (foodDefaults[i] != null) defaults.put(Component.FOOD, foodDefaults[i]);
                 items[i] = new ItemFacts(row[2], maxStack, maxDamage, defaults);
             }
             require(items[air].key().equals("minecraft:air") && in.readLine() == null, "item fixture end");
@@ -589,6 +601,29 @@ public final class ScalarItemStacks {
         }
     }
 
+    private static FoodValue[] readFoodDefaults(int items, int typeCount, Component[] byId, Map<Component, Integer> ids)
+            throws IOException {
+        var input = ScalarItemStacks.class.getResourceAsStream(STOCK_FOOD);
+        try (var in = new BufferedReader(new InputStreamReader(Objects.requireNonNull(input, STOCK_FOOD), StandardCharsets.UTF_8))) {
+            var header = fields(in.readLine(), 4);
+            require(header[0].equals("R") && header[1].equals("26.4.1") && Integer.parseInt(header[2]) == items
+                    && Integer.parseInt(header[3]) == typeCount, "stock food fixture version");
+            readComponent(in, Component.FOOD, typeCount, byId, ids);
+            var defaults = new FoodValue[items];
+            for (String row; (row = in.readLine()) != null;) {
+                var f = fields(row, 5);
+                int item = Integer.parseInt(f[1]);
+                require(f[0].equals("D") && item >= 0 && item < items && defaults[item] == null
+                        && (f[4].equals("true") || f[4].equals("false")), "unique stock food default");
+                var food = new FoodValue(Integer.parseInt(f[2]), Float.intBitsToFloat(Integer.parseUnsignedInt(f[3])),
+                        Boolean.parseBoolean(f[4]));
+                require(valid(Component.FOOD, food), "typed stock food default");
+                defaults[item] = food;
+            }
+            return defaults;
+        }
+    }
+
     private static boolean[] readLiteralDefaults(int items, int typeCount, Component[] byId, Map<Component, Integer> ids)
             throws IOException {
         var stream = ScalarItemStacks.class.getResourceAsStream(STOCK_LITERAL);
@@ -622,7 +657,7 @@ public final class ScalarItemStacks {
                 require(s.equals("true") || s.equals("false"), "boolean item default");
                 yield new FlagValue(Boolean.parseBoolean(s));
             }
-            case ENCHANTMENTS, STORED_ENCHANTMENTS, BUNDLE_CONTENTS, CONTAINER, PROFILE, CUSTOM_NAME, LORE -> throw new IllegalArgumentException("not a scalar default column");
+            case ENCHANTMENTS, STORED_ENCHANTMENTS, BUNDLE_CONTENTS, CONTAINER, PROFILE, CUSTOM_NAME, LORE, FOOD -> throw new IllegalArgumentException("not a scalar default column");
         };
     }
 

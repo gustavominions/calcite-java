@@ -6,9 +6,32 @@ The persistence result distinguishes a known invalid value from an unsupported c
 
 The detached items v1 adapter exposes JSON and SNBT/stock stack conversions to NBT, wire and prediction hashes. Nested components, text, arbitrary custom and modded data, out-of-subset wire values and unsupported diagnostic combinations yield unimplemented rather than a successful substitute. It does not replay client item modifications or relax the existing creative allowlist.
 
+## Stock food
+
+The detached `items` probe also reads and writes `minecraft:food`:
+non-negative nutrition, finite float saturation and an optional
+always-eat flag. Its 44 stock defaults preserve effective values and
+vanilla patch elision. Explicit default removal remains distinct from
+adding a value. This extends the existing detached item serialization
+path without changing live saved inventory admission, the creative
+decoder, the basic/extended slot codecs or item use.
+
+`StockFoodTest` checks exact original slot bytes, saved NBT and CRC32C
+component hashes in five hand-authored cases, then feeds the emitted NBT
+and wire back through the Java reader. To regenerate its two TSV files,
+copy `tools/reference/stock_food_fixture.calx` into `src/rig/` of the
+pinned original checkout and run it with `calx run` and the hash-verified
+26.4.1 bundle. The registry TSV contains the `R`, `C` and `D` rows;
+the test TSV contains the `V` rows.
+
 ## Verification and gates
 
 The 26.4.1 sealed items corpus has 1,155 cases. The initial scalar checkpoint matched 230 cases with the stock slice explicitly enabled. With the subsequent stock projections, including [literal labels and lore](JAVA-STOCK-LITERAL-ITEM-TEXT.md), 324 cases match both original Calcite and published Vanilla hashes, 831 report unimplemented, and no cases mismatch or error. These counts are scoped to this probe. The original was built at 2246d8100a78d9ab7784a3907e5d95fb0e051c80 using Calx 34c6db6258fa2dc92ddef2946e2702d3eb702c76, and the native binary receipt was verified. The live JVM server mode is not involved.
+
+On the same source baseline the stock food projection moves the
+published comparison from 324 to 345 of the 1,155 items cases. The other
+810 remain unimplemented, with no mismatches or errors. The five original
+Calx round trips are separate from that published sweep.
 
 The ordinary rig does not advertise or handle items by default. The harness's --items-stock-slice selects the Java oracle's identically named opt-in flag. The explicit measurement still makes the opted-in slice gate incomplete; it neither passes a full gate nor changes default gate behavior. The sealed fixtures and expected digests are unchanged.
 

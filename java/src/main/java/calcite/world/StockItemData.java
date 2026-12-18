@@ -38,14 +38,16 @@ public final class StockItemData {
         public static Read unsupported(String why) { return new Read(DecodedStatus.UNSUPPORTED, null, why, false); }
     }
 
-    public static Read fromSaved(CompoundTag input) {
+    public static Read fromSaved(CompoundTag input) { return fromSaved(input, false); }
+
+    static Read fromSaved(CompoundTag input, boolean food) {
         var root = new LinkedHashMap<String, Object>();
         root.putAll(input.children());
-        return fromFields(root, true, new StockTree(), 0);
+        return fromFields(root, true, food, new StockTree(), 0);
     }
 
     // Detached data pack format: original JsonOps reads only present, typed component entries.
-    static Read fromDataPack(Map<?, ?> input) { return fromFields(input, false, new StockTree(), 0); }
+    static Read fromDataPack(Map<?, ?> input) { return fromFields(input, false, true, new StockTree(), 0); }
 
     private static final class StockTree {
         private int nodes;
@@ -54,7 +56,7 @@ public final class StockItemData {
         }
     }
 
-    private static Read fromFields(Map<?, ?> root, boolean nbt, StockTree tree, int depth) {
+    private static Read fromFields(Map<?, ?> root, boolean nbt, boolean food, StockTree tree, int depth) {
         if (!tree.take(depth)) return Read.unsupported("stock stacked bundle tree exceeds bounds");
         Object rawId = root.get("id");
         if (rawId == null) return Read.invalid("No key id in MapLike[" + displayMap(root, nbt) + "]", false);
@@ -90,7 +92,7 @@ public final class StockItemData {
             if (!(e.getKey() instanceof String key)) return Read.unsupported("component map key");
             boolean remove = key.startsWith("!");
             Component type = COMPONENTS.get(whole(remove ? key.substring(1) : key));
-            if (type == null) return Read.unsupported("stock item component is outside the scalar subset");
+            if (type == null || type == Component.FOOD && !food) return Read.unsupported("stock item component is outside the scalar subset");
             if (!seen.add(type)) return Read.unsupported("ambiguous duplicate stock component");
             Object value = e.getValue();
             Value typed = null;
@@ -136,7 +138,7 @@ public final class StockItemData {
                     if (slot == null || slot < 0 || slot >= ScalarItemStacks.CONTAINER_WIDTH || itemFields == null) {
                         return Read.unsupported("stock container slot outside bounds or no supported template");
                     }
-                    var decoded = fromFields(itemFields, nbt, tree, depth + 1);
+                    var decoded = fromFields(itemFields, nbt, food, tree, depth + 1);
                     if (decoded.status() != Read.DecodedStatus.OK || decoded.stack() == null) {
                         return Read.unsupported("container has a child outside the stock template subset");
                     }
@@ -153,7 +155,7 @@ public final class StockItemData {
                 for (Object child : entries) {
                     Map<?, ?> fields = child instanceof CompoundTag tag ? tag.children() : child instanceof Map<?, ?> map ? map : null;
                     if (fields == null) return Read.unsupported("stock bundle child is not a supported item template");
-                    var decoded = fromFields(fields, nbt, tree, depth + 1);
+                    var decoded = fromFields(fields, nbt, food, tree, depth + 1);
                     if (decoded.status() != Read.DecodedStatus.OK || decoded.stack() == null) {
                         return Read.unsupported("bundle has a child outside the stock template subset");
                     }
@@ -175,6 +177,9 @@ public final class StockItemData {
                     }
                     typed = new EnchantmentValue(index, level);
                 }
+            } else if (type == Component.FOOD) {
+                typed = parseFood(value, nbt);
+                if (typed == null) return Read.unsupported("food requires stock nutrition, saturation and optional always-eat flag");
             } else if (type == Component.GLINT_OVERRIDE) {
                 Double number = nbtNumber(value);
                 if (nbt && number != null) typed = new FlagValue(number != 0);
@@ -200,8 +205,10 @@ public final class StockItemData {
     }
 
     /** Unnamed root as used by ItemStack.CODEC; this is not validateStrict or a creative grant. */
-    public static CompoundTag toSaved(Stack raw) throws ProtocolException {
-        Stack stack = normalize(raw);
+    public static CompoundTag toSaved(Stack raw) throws ProtocolException { return toSaved(raw, false); }
+
+    static CompoundTag toSaved(Stack raw, boolean food) throws ProtocolException {
+        Stack stack = normalize(raw, food);
         return stack == null ? null : saved(stack, false);
     }
 
@@ -240,6 +247,13 @@ public final class StockItemData {
                         for (String line : lore.lines()) entries.add(new StringTag(line));
                         yield new ListTag(entries.isEmpty() ? 0 : 8, entries);
                     }
+                    case FoodValue food -> {
+                        var fields = new HashMap<String,Tag>();
+                        fields.put("nutrition", new IntTag(food.nutrition()));
+                        fields.put("saturation", new FloatTag(food.saturation() == 0F ? 0F : food.saturation()));
+                        if (food.canAlwaysEat()) fields.put("can_always_eat", new ByteTag((byte)1));
+                        yield new CompoundTag(fields);
+                    }
                     case DisplayProfile profile -> {
                         var fields = new HashMap<String, Tag>();
                         if (profile.name() != null) fields.put("name", new StringTag(profile.name()));
@@ -254,8 +268,10 @@ public final class StockItemData {
     }
 
     /** HashOps.CRC32C for scalar values and registry-bound single stock enchantments. */
-    public static HashedStack hashVisible(Stack raw) throws ProtocolException {
-        Stack stack = normalize(raw);
+    public static HashedStack hashVisible(Stack raw) throws ProtocolException { return hashVisible(raw, false); }
+
+    static HashedStack hashVisible(Stack raw, boolean food) throws ProtocolException {
+        Stack stack = normalize(raw, food);
         if (stack == null) return HashedStack.EMPTY;
         var added = new LinkedHashMap<Integer, Integer>();
         var removed = new LinkedHashSet<Integer>();
@@ -275,22 +291,26 @@ public final class StockItemData {
 
     public static String name(int id) { return REGISTRY.item(id).key(); }
 
-    public static byte[] toClientboundStack(Stack stack) throws ProtocolException {
+    public static byte[] toClientboundStack(Stack stack) throws ProtocolException { return toClientboundStack(stack, false); }
+
+    static byte[] toClientboundStack(Stack stack, boolean food) throws ProtocolException {
         var w = new PacketWriter();
-        REGISTRY.stockLiteralCodec().write(w, stack);
+        (food ? REGISTRY.stockFoodCodec() : REGISTRY.stockLiteralCodec()).write(w, stack);
         return w.toByteArray();
     }
 
-    public static Stack fromClientboundStack(PacketReader r) throws ProtocolException {
-        return REGISTRY.stockLiteralCodec().read(r);
+    public static Stack fromClientboundStack(PacketReader r) throws ProtocolException { return fromClientboundStack(r, false); }
+
+    static Stack fromClientboundStack(PacketReader r, boolean food) throws ProtocolException {
+        return (food ? REGISTRY.stockFoodCodec() : REGISTRY.stockLiteralCodec()).read(r);
     }
 
-    private static Stack normalize(Stack raw) throws ProtocolException {
+    private static Stack normalize(Stack raw, boolean food) throws ProtocolException {
         if (raw == null) return null;
         // Use the identical default/elision/order policy as the outgoing slot/cursor implementation.
-        var bytes = toClientboundStack(raw);
+        var bytes = toClientboundStack(raw, food);
         var r = new PacketReader(bytes);
-        var canonical = fromClientboundStack(r);
+        var canonical = fromClientboundStack(r, food);
         r.finish();
         return canonical;
     }
@@ -339,6 +359,16 @@ public final class StockItemData {
                 for (String line : lore.lines()) littleInt(h, hashString(line));
                 h.update(5);
             }
+            case FoodValue food -> {
+                var fields = new ArrayList<HashEntry>();
+                fields.add(new HashEntry(hashString("nutrition"), hash(new NumberValue(food.nutrition()))));
+                var saturation = new CRC32C();
+                saturation.update(10);
+                littleInt(saturation, Float.floatToRawIntBits(food.saturation() == 0F ? 0F : food.saturation()));
+                fields.add(new HashEntry(hashString("saturation"), (int) saturation.getValue()));
+                if (food.canAlwaysEat()) fields.add(new HashEntry(hashString("can_always_eat"), hash(new FlagValue(true))));
+                return hashMap(fields);
+            }
             case DisplayProfile profile -> {
                 var fields = new ArrayList<HashEntry>();
                 if (profile.name() != null) fields.add(new HashEntry(hashString("name"), hashString(profile.name())));
@@ -353,6 +383,39 @@ public final class StockItemData {
             }
         }
         return (int) h.getValue();
+    }
+
+    private static FoodValue parseFood(Object value, boolean nbt) {
+        Map<?,?> fields = value instanceof CompoundTag tag ? tag.children() : value instanceof Map<?,?> map ? map : null;
+        if (fields == null) return null;
+        for (Object key : fields.keySet()) {
+            if (!"nutrition".equals(key) && !"saturation".equals(key) && !"can_always_eat".equals(key)) return null;
+        }
+        Integer nutrition = intValue(fields.get("nutrition"), nbt);
+        Float saturation = floatValue(fields.get("saturation"), nbt);
+        if (nutrition == null || nutrition < 0 || saturation == null || !Float.isFinite(saturation)) return null;
+        boolean always = false;
+        if (fields.containsKey("can_always_eat")) {
+            Object flag = fields.get("can_always_eat");
+            var number = nbtNumber(flag);
+            if (nbt && number != null) always = number != 0;
+            else if (!nbt && flag instanceof Boolean b) always = b;
+            else return null;
+        }
+        return new FoodValue(nutrition, saturation == 0F ? 0F : saturation, always);
+    }
+
+    private static Float floatValue(Object value, boolean nbt) {
+        if (!nbt) return value instanceof NumberToken token ? Float.parseFloat(token.text()) : null;
+        return switch (value) {
+            case ByteTag number -> (float) number.value();
+            case ShortTag number -> (float) number.value();
+            case IntTag number -> (float) number.value();
+            case LongTag number -> (float) number.value();
+            case FloatTag number -> number.value();
+            case DoubleTag number -> (float) number.value();
+            default -> null;
+        };
     }
 
     private static String literal(Object value) {

@@ -39,7 +39,7 @@ public final class ItemsStockOracle {
             if (from.equals("wire")) {
                 if (incoming.size() != 1 || incoming.getFirst().length > STOCK_WIRE_LIMIT) return Result.no("stock stack byte budget");
                 var r = new PacketReader(incoming.getFirst());
-                stack = StockItemData.fromClientboundStack(r);
+                stack = StockItemData.fromClientboundStack(r, true);
                 if (r.remaining() != 0) fields.put("left", r.remaining());
             } else {
                 if (!(input.get("value") instanceof String text) || text.length() > TEXT_LIMIT || !incoming.isEmpty()) {
@@ -61,7 +61,7 @@ public final class ItemsStockOracle {
                     if (!(tag instanceof CompoundTag compound)) {
                         return Result.yes(Map.of("error", "Not a map: " + NbtInspection.print(tag), "partial", false), List.of());
                     }
-                    decoded = StockItemData.fromSaved(compound);
+                    decoded = StockItemData.fromSaved(compound, true);
                 }
                 switch (decoded.status()) {
                     case UNSUPPORTED -> { return Result.no(decoded.diagnostic()); }
@@ -71,10 +71,10 @@ public final class ItemsStockOracle {
                 }
             }
             fields.put("empty", stack == null);
-            if (to.equals("wire")) return Result.yes(fields, List.of(StockItemData.toClientboundStack(stack)));
+            if (to.equals("wire")) return Result.yes(fields, List.of(StockItemData.toClientboundStack(stack, true)));
             if (stack == null) return Result.yes(fields, List.of());
-            if (to.equals("nbt")) return Result.yes(fields, List.of(NbtCodec.writeNetwork(StockItemData.toSaved(stack))));
-            var hash = StockItemData.hashVisible(stack);
+            if (to.equals("nbt")) return Result.yes(fields, List.of(NbtCodec.writeNetwork(StockItemData.toSaved(stack, true))));
+            var hash = StockItemData.hashVisible(stack, true);
             var added = new TreeMap<String, Integer>();
             for (var e : hash.added().entrySet()) added.put(NAMES.get(e.getKey()), e.getValue());
             var removed = new ArrayList<String>();

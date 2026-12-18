@@ -1,0 +1,71 @@
+module rig.stock_food_fixture
+
+import json.tree.{Json, Member, write_object}
+import nbt.tag.{Tag}
+import rig.frame.{Outcome}
+import rig.items.{ItemProbeCache, run_items_cached}
+import rig.nbt.{load_language}
+import rig.registries.{load_vanilla}
+import registry.registries.{Registries}
+
+fn hex(bytes: List<u8>) -> String {
+    let digits: [rune; 16] = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f']
+    var out = String()
+    for b in bytes {
+        out.push(digits[usize(u32(b) >> 4)])
+        out.push(digits[usize(b & 15)])
+    }
+    return out
+}
+
+fn probe(cache: mut ItemProbeCache, registries: Registries, form: str, value: String, to: str) -> Outcome {
+    let input: List<Member> = [Member { key: "from", value: Json.Str(String(form)) },
+        Member { key: "value", value: Json.Str(value.copy()) },
+        Member { key: "to", value: Json.Str(String(to)) }]
+    return run_items_cached(input, [], registries, mut cache)
+}
+
+fn sample(cache: mut ItemProbeCache, registries: Registries, name: str, form: str, value: String) {
+    let Outcome.Done { output: ho, .. } = probe(mut cache, registries, form, value.copy(), "hash") else panic("hash probe")
+    let Outcome.Done { blobs: wb, .. } = probe(mut cache, registries, form, value.copy(), "wire") else panic("wire probe")
+    let Outcome.Done { blobs: nb, .. } = probe(mut cache, registries, form, value.copy(), "nbt") else panic("NBT probe")
+    if wb.len() != 1 or nb.len() != 1 { panic("missing item output") }
+    let wire = hex(wb[0])
+    let nbt = hex(nb[0])
+    var raw = List<u8>()
+    write_object(mut raw, ho)
+    let hashes = String.from_utf8(raw)!
+    println("V\t{name}\t{wire}\t{nbt}\t{hashes}")
+}
+
+pub fn main() {
+    let loaded = load_vanilla()!
+    let r = loaded.registries
+    let item_index = r.find_builtin(String("item")) else panic("missing item registry")
+    let components = r.find_builtin(String("data_component_type")) else panic("missing component registry")
+    let items = r.builtin[item_index].entries.copy()
+    let count = r.builtin[components].entries.len()
+    let id = loaded.items.value.builtin_id("data_component_type", String("minecraft:food")) else panic("missing food component")
+    println("R\t26.4.1\t{items.len()}\t{count}")
+    println("C\t{id}\tminecraft:food")
+    for i in 0..items.len() {
+        let name = items[i].to_string()
+        var fields = JavaHashMap<String, Tag>()
+        fields.insert(String("id"), Tag.Str(name.copy()))
+        let stock = loaded.items.value.component(Tag.Compound(fields), String("minecraft:food"))
+        if let Tag.Compound(f) = stock ?? Tag.End {
+            let nutrition = f["nutrition"].number_int() else panic("food nutrition")
+            let saturation = f["saturation"].number_float() else panic("food saturation")
+            let always = if f.contains("can_always_eat") { f["can_always_eat"].number_bool() ?? false } else { false }
+            let bits = saturation.to_bits()
+            println("D\t{i}\t{nutrition}\t{bits}\t{always}")
+        }
+    }
+
+    var cache = ItemProbeCache.new(r, load_language()!)!
+    sample(mut cache, r, "same", "json", String("\{\"id\":\"minecraft:apple\",\"components\":\{\"food\":\{\"nutrition\":4,\"saturation\":2.4\}\}\}"))
+    sample(mut cache, r, "other", "json", String("\{\"id\":\"minecraft:apple\",\"components\":\{\"food\":\{\"nutrition\":5,\"saturation\":2.4\}\}\}"))
+    sample(mut cache, r, "added", "json", String("\{\"id\":\"minecraft:paper\",\"components\":\{\"food\":\{\"nutrition\":0,\"saturation\":-0.25,\"can_always_eat\":true\}\}\}"))
+    sample(mut cache, r, "remove", "snbt", String("\{id:\"minecraft:apple\",components:\{\"!minecraft:food\":\{\}\}\}"))
+    sample(mut cache, r, "nbt-boolean", "snbt", String("\{id:\"minecraft:paper\",components:\{food:\{nutrition:8,saturation:0.125d,can_always_eat:0.5f\}\}\}"))
+}
