@@ -1,0 +1,40 @@
+module storage_sections_reference
+
+import std.bytes.{hex}
+import storage.section_delta.{SectionEntry, SectionState, wire_section_revision}
+
+pub fn main() {
+    var before = SectionState { revision: 1 }
+    before.sections.insert(0, [0u8, 0])
+    before.sections.insert(1, [1u8, 1])
+    before.sections.insert(4294967295, [7u8])
+    before.metadata.insert("ticks", [0u8])
+    before.metadata.insert("é", [1u8, 0])
+    var after = before.copy()
+    after.sections[0][0] = 2
+    _ = after.sections.remove(4294967295)
+    after.sections.insert(2147483648, [])
+    after.metadata.insert("height", [1u8])
+    after.metadata.insert("𐀀", [8u8])
+    after.metadata.insert("", [])
+    _ = after.metadata.remove("ticks")
+    let delta = before.change(after, 2, false)!
+    let retry = before.change(after, 2, true)!
+    assert(retry.replaces_delta(delta))
+    println(hex(delta.encode()!))
+    println(hex(retry.encode()!))
+    _ = before.apply(delta)!
+    println(hex(before.encode_snapshot()!))
+    var revision = List<u8>()
+    for b in wire_section_revision(0xfedcba9800000123) { revision.push(b) }
+    println(hex(revision))
+
+    let explicit_order = SectionEntry {
+        base: 0,
+        revision: 0x8000000000000000,
+        snapshot: true,
+        sections: [(9, some([3u8])), (0, some([])), (7, some([4u8, 5]))],
+        metadata: [(String("b"), some([])), (String("a"), some([4u8]))],
+    }
+    println(hex(explicit_order.encode()!))
+}
