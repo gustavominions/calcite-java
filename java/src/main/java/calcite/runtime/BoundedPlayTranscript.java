@@ -2,11 +2,13 @@ package calcite.runtime;
 
 import calcite.game.AuthoritativeMovement;
 import calcite.game.PlayMotionBinding;
+import calcite.game.PlayDiggingBinding;
 import calcite.wire.LoginConfigurationSession.Result;
 import calcite.wire.MinecraftProtocol;
 import calcite.wire.PacketReader;
 import calcite.wire.PacketRegistry;
 import calcite.wire.ProtocolException;
+import calcite.wire.RegistryReconfiguration;
 import calcite.world.ChunkPos;
 import java.io.IOException;
 import java.io.InterruptedIOException;
@@ -59,13 +61,14 @@ public final class BoundedPlayTranscript {
 
     public static final class Session implements AutoCloseable {
         private final PlayMotionBinding motion;
-        private final PlayerChunkView view;
-        private final SavedChunkViewSource saved;
-        private final int radius,readBudget;
+        private PlayerChunkView view;
+        private SavedChunkViewSource saved;
+        private int radius,readBudget;
         private final AuthoritativeMovement.Snapshot initial;
         private final OwnerObservation observed;
         private final PlayInventoryIngress inventory;
         private final PlayHeldIngress held;
+        private final PlayDigIngress digging;
 
         /** Actual admitted snapshot and matching motion controller, not packet defaults. */
         public Session(PlayMotionBinding motion,PlayerChunkView view,SavedChunkViewSource saved,
@@ -82,6 +85,11 @@ public final class BoundedPlayTranscript {
         public Session(PlayMotionBinding motion,PlayerChunkView view,SavedChunkViewSource saved,
                        int radius,int readBudget,AuthoritativeMovement.Snapshot initial,OwnerObservation observed,
                        PlayInventoryIngress inventory,PlayHeldIngress held){
+            this(motion,view,saved,radius,readBudget,initial,observed,inventory,held,null);
+        }
+        public Session(PlayMotionBinding motion,PlayerChunkView view,SavedChunkViewSource saved,
+                       int radius,int readBudget,AuthoritativeMovement.Snapshot initial,OwnerObservation observed,
+                       PlayInventoryIngress inventory,PlayHeldIngress held,PlayDigIngress digging){
             this.motion=Objects.requireNonNull(motion);this.view=Objects.requireNonNull(view);
             this.saved=Objects.requireNonNull(saved);this.initial=Objects.requireNonNull(initial);
             this.observed=Objects.requireNonNull(observed);
@@ -90,7 +98,18 @@ public final class BoundedPlayTranscript {
             this.radius=radius;this.readBudget=readBudget;
             if(inventory!=null)inventory.attach();
             if(held!=null)held.attach();
-            this.inventory=inventory;this.held=held;
+            if(digging!=null)digging.attach();
+            this.inventory=inventory;this.held=held;this.digging=digging;
+        }
+        private void reenter(PlayRegistryResume.View next,AuthoritativeMovement.Snapshot snapshot){
+            var source=new SavedChunkViewSource(next.chunks(),next.slots());
+            try {
+                var replacement=new PlayerChunkView(source,next.rate(),next.bytesPerTick());
+                replacement.track(new PlayerChunkView.View(chunk(snapshot),next.radius()),snapshot.profile().body().alive());
+                saved.close();view=replacement;saved=source;radius=next.radius();readBudget=next.requestsPerTick();
+            } catch(RuntimeException failure) {
+                source.close();throw failure;
+            }
         }
         @Override public void close(){saved.close();}
     }
@@ -116,8 +135,9 @@ public final class BoundedPlayTranscript {
         }
     }
     private static final class Exchange {
-        final Result authenticated;
+        Result authenticated; // only read/replaced on the world owner
         final PacketChannel channel;
+        final PlayRegistryResume reload;
         final BlockingQueue<byte[]> inbound;
         final BlockingQueue<Output> outbound;
         final AtomicLong outboundBytes=new AtomicLong();
@@ -128,10 +148,11 @@ public final class BoundedPlayTranscript {
         AuthoritativeMovement.Snapshot latest;
         ConnectionKeepAlive liveness;
         SwingViewer viewer;
-        boolean closing;
-        boolean canTrack(){return !eof&&!closing&&!finished&&reported.get()==null;}
-        Exchange(Result auth,PacketChannel channel,int in,int out){
-            authenticated=auth;this.channel=channel;inbound=new ArrayBlockingQueue<>(in);outbound=new ArrayBlockingQueue<>(out);
+        boolean closing, reloadRequested, reconfiguring;
+        long reconfigurationBegan;
+        boolean canTrack(){return !eof&&!closing&&!finished&&!reloadRequested&&!reconfiguring&&reported.get()==null;}
+        Exchange(Result auth,PacketChannel channel,int in,int out,PlayRegistryResume reload){
+            authenticated=auth;this.channel=channel;this.reload=reload;inbound=new ArrayBlockingQueue<>(in);outbound=new ArrayBlockingQueue<>(out);
         }
         void stopInput(IOException e){
             if(e!=null)reported.compareAndSet(null,e);
@@ -164,10 +185,24 @@ public final class BoundedPlayTranscript {
         return e!=null&&e.canTrack()?Optional.ofNullable(e.viewer):Optional.empty();
     }
 
+    /** Request the verifier-bound, one-shot reload on the active owner; arbitrary clients cannot initiate it. */
+    public boolean requestRegistryReload(){
+        if(Thread.currentThread()!=owner.get())throw new IllegalStateException("registry reload is owner only");
+        var e=lease.get();
+        if(e==null||!e.canTrack()||e.session==null||e.reload==null||
+                e.reload.machine().phase()!=RegistryReconfiguration.Phase.NEW)return false;
+        e.reloadRequested=true;return true;
+    }
+
     /** Network-reader thread entry point, with an independent bounded writer. */
     public void run(Result authenticated,PacketChannel channel)throws IOException {
+        run(authenticated,channel,null);
+    }
+
+    /** The optional machine must have been bound by this connection's verified reader before handing it off. */
+    public void run(Result authenticated,PacketChannel channel,PlayRegistryResume reload)throws IOException {
         if(Thread.currentThread()==owner.get())throw new IllegalStateException("world owner cannot run socket I/O");
-        var e=new Exchange(Objects.requireNonNull(authenticated),Objects.requireNonNull(channel),inboundCount,outboundGroups);
+        var e=new Exchange(Objects.requireNonNull(authenticated),Objects.requireNonNull(channel),inboundCount,outboundGroups,reload);
         if(stopped||!lease.compareAndSet(null,e))throw new IOException("Play transcript already stopped or occupied");
         if(stopped){lease.compareAndSet(e,null);throw new IOException("Play transcript stopped");}
         Thread writer=Thread.ofVirtual().name("calcite-play-transcript-writer").start(()->send(e));
@@ -228,7 +263,9 @@ public final class BoundedPlayTranscript {
                 // The pre-chunk tail already emitted the initial center field.
                 e.session.view.track(new PlayerChunkView.View(chunk(e.session.initial),e.session.radius),e.session.initial.profile().body().alive());
             }
+            if(e.reloadRequested||e.reconfiguring){registryTick(e,now);return;}
             var s=e.session;var outputs=new TickOutput();s.motion.beginOwnerTick();
+            if(s.digging!=null)s.digging.beginNetworkTick(outputs::add,s.view::sent);
             // Do not process any packet concurrently with the mutable gameplay or chunk view.
             for(int i=0;i<inboundCount;i++){
                 byte[] packet=e.inbound.poll();if(packet==null)break;
@@ -240,9 +277,11 @@ public final class BoundedPlayTranscript {
                 }else if(PlayMotionBinding.supports(id))apply(e,s.motion.receive(packet),outputs);
                 else if(s.inventory!=null&&PlayInventoryIngress.supports(id))s.inventory.receive(id,packet,outputs::add);
                 else if(s.held!=null&&PlayHeldIngress.supports(id))s.held.receive(packet,outputs::add,e.viewer);
+                else if(s.digging!=null&&PlayDiggingBinding.supports(id))s.digging.receive(packet,outputs::add,s.view::sent);
                 else throw new ProtocolException("unsupported Play transcript packet "+id);
             }
             if(s.held!=null)s.held.tick();
+            if(s.digging!=null)s.digging.tickGameMode(outputs::add,s.view::sent);
             var end=s.motion.endOwnerTick(true);apply(e,end,outputs);
             if(s.inventory!=null)s.inventory.broadcast(outputs::add);
             if(e.eof&&e.inbound.isEmpty()){e.emit(outputs.bodies);finish(e,CloseReason.PEER_EOF);return;}
@@ -258,6 +297,37 @@ public final class BoundedPlayTranscript {
             finish(e,failed instanceof ProtocolException?CloseReason.REJECTED_PACKET:CloseReason.OWNER_FAILURE);
         }
     }
+    private void registryTick(Exchange e,long now)throws IOException{
+        var plan=e.reload;var machine=plan.machine();
+        if(e.reloadRequested){
+            e.reloadRequested=false;e.reconfiguring=true;e.reconfigurationBegan=now;
+            e.liveness.reconfigure(now);e.emit(machine.begin().packets());
+        }
+        if(now-e.reconfigurationBegan>=ConnectionKeepAlive.PERIOD_MILLIS)throw new ProtocolException(ConnectionKeepAlive.TIMEOUT_TRANSLATION);
+        for(int i=0;i<inboundCount;i++){
+            var packet=e.inbound.poll();if(packet==null)break;
+            var step=machine.receive(packet);
+            e.emit(step.packets());
+            if(step.closeKey().isPresent()){
+                e.stopInput(new ProtocolException(step.closeKey().orElseThrow()));finish(e,CloseReason.REJECTED_PACKET);return;
+            }
+            if(step.resume().isEmpty())continue;
+            var resumed=step.resume().orElseThrow().connection();
+            if(!e.authenticated.profile().equals(resumed.profile()))throw new ProtocolException("registry resume changed identity");
+            var s=e.session;
+            var state=Objects.requireNonNull(plan.world().snapshot(resumed,s.motion.snapshot()));
+            byte[] inventory=s.inventory==null?null:s.inventory.cleanRegistryContent();
+            byte[] teleport=s.motion.resynchronizeRegistry();
+            e.latest=s.motion.snapshot();
+            var output=plan.packets(resumed,state,e.latest,teleport,inventory);
+            s.reenter(state.view(),e.latest);
+            e.emit(output);
+            e.authenticated=resumed;e.liveness.openListener(now);e.reconfiguring=false;
+            return; // Preserve any pipelined new-Play body for the next ordinary owner tick.
+        }
+        if(e.eof&&e.inbound.isEmpty())finish(e,CloseReason.PEER_EOF);
+    }
+
     private static void apply(Exchange e,PlayMotionBinding.Reply reply,TickOutput outputs)throws IOException{
         e.latest=reply.snapshot();
         e.session.observed.accepted(e.authenticated,reply);
@@ -272,6 +342,9 @@ public final class BoundedPlayTranscript {
         if(e.finished||e.closing)return;
         e.closing=true;
         try{
+            if(e.reconfiguring&&e.reload.machine().phase()!=RegistryReconfiguration.Phase.COMPLETE)
+                try{e.reload.machine().abort();}
+                catch(RuntimeException abandoned){e.reported.compareAndSet(null,new IOException("registry resume scope closed",abandoned));}
             if(e.session!=null){
                 try{e.session.close();}
                 catch(RuntimeException failure){e.reported.compareAndSet(null,new IOException("Play resource close failed",failure));}

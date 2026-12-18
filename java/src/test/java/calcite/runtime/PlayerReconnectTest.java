@@ -29,6 +29,8 @@ public final class PlayerReconnectTest {
     private static final LoginPackets.Profile A=new LoginPackets.Profile(new UUID(101,1),"FirstPlayer",List.of());
     private static final LoginPackets.Profile B=new LoginPackets.Profile(new UUID(101,2),"OtherPlayer",List.of());
     private static final ConfigurationPackets.KnownPack CORE=new ConfigurationPackets.KnownPack("minecraft","core","26.4.1");
+    private static final String RELOAD_REGISTRY="minecraft:world_clock";
+    private static final Vec3 RELOAD_VELOCITY=new Vec3(.0625,-.125,.25);
     private static final UUID SERVER=new UUID(7,8),CLAIMED=new UUID(9,10);
     private static void require(boolean yes,String detail){if(!yes)throw new AssertionError(detail);}
     private static void eq(Object x,Object want){if(!Objects.equals(x,want))throw new AssertionError(x+" != "+want);}
@@ -260,17 +262,22 @@ public final class PlayerReconnectTest {
         final AtomicReference<AuthoritativeMovement.Snapshot> latest=new AtomicReference<>();
         volatile NbtCodec.CompoundTag initialData;
         volatile PlayPreChunkJoin tail;
+        PlayJoinBootstrap.Bootstrap original;
+        final AtomicBoolean reloadRequested=new AtomicBoolean();
+        final AtomicReference<Result> resumedOptions=new AtomicReference<>(),closedOptions=new AtomicReference<>();
+        final AtomicReference<AuthoritativeMovement.Snapshot> beforeRegistry=new AtomicReference<>();
         final AtomicInteger closed=new AtomicInteger();
         AuthoritativeMovement movement;
-        final boolean hasInventory,hasHeld;
+        final boolean hasInventory,hasHeld,hasReload;
         volatile FixtureInventory inventory;
         volatile FixtureHeld held;
         int entity;
         volatile BoundedPlayTranscript.CloseReason expectedClose=BoundedPlayTranscript.CloseReason.PEER_EOF;
         Peer(Fixture f,LoginPackets.Profile profile){this(f,profile,false);}
         Peer(Fixture f,LoginPackets.Profile profile,boolean hasInventory){this(f,profile,hasInventory,false);}
-        Peer(Fixture f,LoginPackets.Profile profile,boolean hasInventory,boolean hasHeld){
-            this.f=f;this.profile=profile;this.hasInventory=hasInventory;this.hasHeld=hasHeld;
+        Peer(Fixture f,LoginPackets.Profile profile,boolean hasInventory,boolean hasHeld){this(f,profile,hasInventory,hasHeld,false);}
+        Peer(Fixture f,LoginPackets.Profile profile,boolean hasInventory,boolean hasHeld,boolean hasReload){
+            this.f=f;this.profile=profile;this.hasInventory=hasInventory;this.hasHeld=hasHeld;this.hasReload=hasReload;
             require(!hasHeld||hasInventory,"held fixture shares the admitted inventory");
         }
         public PlayerPlacement begin(Result authenticated)throws IOException{
@@ -305,12 +312,36 @@ public final class PlayerReconnectTest {
                     List.of(),new PlayLevelInfoPackets.TickingState(20,false),0,new PlayWorldPackets.ChunkCenter(0,0),List.of(),
                     inventory==null?new PlayLevelInfoPackets.Content(0,0,List.of(PlayLevelInfoPackets.Stack.empty()),PlayLevelInfoPackets.Stack.empty()):inventory.preChunk);
             var tab=new PlayRecipePackets.BookTab(false,false);
-            return new PlayJoinBootstrap.Bootstrap(prefix,new PlayRecipePackets.Update(List.of(),PlayRecipePackets.RegistryEntries.empty()),
+            original=new PlayJoinBootstrap.Bootstrap(prefix,new PlayRecipePackets.Update(List.of(),PlayRecipePackets.RegistryEntries.empty()),
                     new PlayJoinBootstrap.EntityEvent(joined.entityId(),(byte)24),
                     new CommandTreePacket.Tree(List.of(new CommandTreePacket.Node(new CommandTreePacket.Root(),false,false,List.of(),OptionalInt.empty())),0),
                     new PlayRecipePackets.BookSettings(tab,tab,tab,tab),new PlayRecipePackets.BookAdd(PlayRecipePackets.RegistryEntries.empty(),true),
                     PlayJoinBootstrap.readPosition(PlayMotionBinding.encodeTeleport(warp)),
                     new PlayJoinBootstrap.ServerData(new NbtCodec.StringTag("isolated reconnect fixture"),Optional.empty()));
+            return original;
+        }
+        private PlayRegistryResume.State resumeState(Result retained,AuthoritativeMovement.Snapshot pos){
+            eq(retained.profile(),profile);eq(movement.snapshot(),pos);beforeRegistry.set(pos);resumedOptions.set(retained);
+            require(f.active.contains(profile.id()),"same existing world owner after registry ACK");
+            var joining=f.active.stream().filter(id->!id.equals(profile.id())).map(id->{
+                var p=id.equals(A.id())?A:B;
+                return new PlayPlayerListPacket.Entry(id,p.name(),p.properties(),Optional.empty(),PlayJoinPackets.GameMode.SURVIVAL,
+                        true,0,Optional.empty(),0,true);
+            }).toList();
+            var center=ChunkPos.containing(pos.position().x(),pos.position().z());
+            var level=new PlayPreChunkJoin(joining,tail.self(),tail.border(),tail.time(),tail.spawn(),tail.weather(),tail.ticking(),tail.steps(),
+                    new PlayWorldPackets.ChunkCenter(center.x(),center.z()),tail.postEffects(),tail.inventory());
+            int radius=PlayerChunkView.negotiatedRadius(retained.clientInformation().viewDistance(),2,0);
+            return new PlayRegistryResume.State(original.prefix(),original.recipes(),original.permissions(),original.commands(),
+                    original.bookSettings(),original.book(),level,new PlayRegistryResume.View(f.feed::read,PlayerChunkView.Rate.vanilla(),
+                    radius,2,2,PlayerChunkView.DEFAULT_BYTES_PER_TICK));
+        }
+        void requestedReload(){
+            if(!reloadRequested.compareAndSet(true,false))return;
+            require(play.requestRegistryReload(),"active owner starts bounded registry reentry");
+            var saved=movement.snapshot().physics();
+            movement.updatePhysics(new AuthoritativeMovement.Physics(saved.position(),RELOAD_VELOCITY,saved.onGround(),
+                    saved.horizontalCollision(),saved.verticalCollision(),saved.verticalBelow(),saved.supportingBlock(),saved.blockless()));
         }
         public BoundedPlayTranscript.Session open(Result auth){
             eq(auth.profile(),profile);require(f.active.add(profile.id()),"duplicate active owner");
@@ -321,6 +352,7 @@ public final class PlayerReconnectTest {
         }
         public void closed(Result auth,BoundedPlayTranscript.CloseInfo end){
             eq(auth.profile(),profile);
+            closedOptions.set(auth);
             eq(end.reason(),expectedClose);
             if(expectedClose==BoundedPlayTranscript.CloseReason.REJECTED_PACKET)
                 require(end.failure().orElseThrow() instanceof ProtocolException,"wire decode error owned by the rejected peer");
@@ -349,7 +381,13 @@ public final class PlayerReconnectTest {
                         public byte[] receive()throws IOException{return channel.receive();}
                         public void send(byte[] body)throws IOException{channel.send(body);}
                         public void stopReading()throws IOException{if(!peer.isInputShutdown())peer.shutdownInput();}
-                    }));
+                    },hasReload?new PlayRegistryResume(channel.bindRegistryReload(replacement()),entity,this::resumeState):null));
+        }
+        private static LoginConfigurationSession.Configuration replacement()throws IOException{
+            var row=new LoginConfigurationSession.RegistryValue("minecraft:overworld",
+                    new NbtCodec.CompoundTag(Map.of("fixture_revision",new NbtCodec.IntTag(2))),CORE);
+            return new LoginConfigurationSession.Configuration("reload fixture",List.of("minecraft:vanilla"),List.of(CORE),
+                    List.of(new LoginConfigurationSession.Registry(RELOAD_REGISTRY,List.of(row))),List.of());
         }
     }
 
@@ -420,7 +458,7 @@ public final class PlayerReconnectTest {
                 try{
                     while(!stopping.get()){
                         long now=System.nanoTime()/1_000_000;
-                        for(var p:f.peers){p.spawn.tick();p.play.tick(now);}
+                        for(var p:f.peers){p.spawn.tick();p.requestedReload();p.play.tick(now);}
                         Thread.sleep(5);
                     }
                 }finally{for(var p:f.peers){p.play.shutdownOnCoordinator();p.spawn.shutdownOnCoordinator();}}
@@ -586,6 +624,107 @@ public final class PlayerReconnectTest {
         });
     }
 
+    private static final List<String> RESUME_ORDER=List.of("login","change_difficulty","player_abilities","set_held_slot",
+            "update_recipes","entity_event","commands","recipe_book_settings","recipe_book_add","player_info_update",
+            "player_position","initialize_border","set_time","set_default_spawn_position","game_event","ticking_state",
+            "ticking_step","set_chunk_cache_center","post_effects","container_set_content");
+
+    private static void runRegistry(Path folder)throws Exception{
+        withPeers(folder,(f,listener,pipe)->{
+            f.holdFirstSave.set(false);
+            var first=new Peer(f,A,true,false,true);var other=new Peer(f,B,true,false,true);
+            try(var a=new Client(listener,pipe,first);var b=new Client(listener,pipe,other)){
+                eq(f.active,Set.of(A.id(),B.id()));
+                a.send(PlayMovementPackets.write(new PlayMovementPackets.PositionRotation(.75,-63,.5,31,9,1)));
+                a.send(PlayMovementPackets.write(new PlayMovementPackets.TickEnd()));
+                a.send(FixtureInventory.click(1,36,0,0,5));
+                a.send(FixtureInventory.click(1,37,0,5,0));
+                until(()->first.latest.get().position().x()==.75&&first.inventory.activity.get()==2);
+                first.reloadRequested.set(true);
+                RegistryReconfiguration.readStart(a.read());
+
+                a.send(PlayMovementPackets.write(new PlayMovementPackets.PositionRotation(.875,-63,.5,70,1,1)));
+                a.send(FixtureInventory.click(1,37,0,0,5)); // old Play, dropped, not applied or interpreted as config
+                b.send(PlayMovementPackets.write(new PlayMovementPackets.Rotation(42,-3,1)));
+                b.send(PlayMovementPackets.write(new PlayMovementPackets.TickEnd()));
+                until(()->other.latest.get().facing().yaw()==42);
+                eq(first.latest.get().position().x(),.75);eq(first.inventory.activity.get(),2);
+                eq(f.active,Set.of(A.id(),B.id()));
+
+                a.send(RegistryReconfiguration.ackPacket());
+                eq(ConfigurationPackets.readKnownPacks(CLIENTBOUND,a.read()),List.of(CORE));
+                var options=new ConfigurationPackets.ClientInformation("pt_br",(byte)7,ConfigurationPackets.ChatVisibility.FULL,true,
+                        34,ConfigurationPackets.MainHand.LEFT,false,true,ConfigurationPackets.ParticleStatus.ALL);
+                a.send(ConfigurationPackets.writeClientInformation(options));
+                a.send(ConfigurationPackets.writeBrand(SERVERBOUND,"new-listener"));
+                a.send(ConfigurationPackets.writeKnownPacks(SERVERBOUND,List.of())); // full registry payload path
+                var synced=ConfigurationPackets.readRegistry(a.read());
+                eq(synced.id(),RELOAD_REGISTRY);
+                eq(synced.entries().getFirst().data(),new NbtCodec.CompoundTag(Map.of("fixture_revision",new NbtCodec.IntTag(2))));
+                eq(ConfigurationPackets.readTags(a.read()),List.of());
+                require(Arrays.equals(a.read(),ConfigurationPackets.finish()),"no fresh spawn or branding during reentry");
+                a.send(ConfigurationPackets.acceptedFinish());
+
+                PlayJoinBootstrap.PlayerPosition reteleport=null;
+                for(var name:RESUME_ORDER){
+                    byte[] body=a.read();
+                    eq(PacketRegistry.name(PLAY,CLIENTBOUND,new PacketReader(body).varInt()),name);
+                    switch(name){
+                        case "login" -> eq(PlayJoinPackets.readLogin(body).entityId(),a.entity);
+                        case "entity_event" -> eq(PlayJoinBootstrap.readEntityEvent(body).entityId(),a.entity);
+                        case "player_info_update" -> eq(PlayPlayerListPacket.readUpdate(body).entries().stream().map(PlayPlayerListPacket.Entry::id).toList(),List.of(B.id(),A.id()));
+                        case "player_position" -> {
+                            reteleport=PlayJoinBootstrap.readPosition(body);
+                            eq(reteleport.teleportId(),a.pos.teleportId()+1);eq(reteleport.relativeFlags(),0);
+                            eq(reteleport.x(),.75);eq(reteleport.yaw(),31f);eq(reteleport.pitch(),9f);
+                            eq(reteleport.dx(),0.0);eq(reteleport.dy(),0.0);eq(reteleport.dz(),0.0);
+                        }
+                        case "set_chunk_cache_center" -> eq(PlayWorldPackets.readChunkCenter(body),new PlayWorldPackets.ChunkCenter(0,0));
+                        case "container_set_content" -> {
+                            var contents=PlayLevelInfoPackets.readContent(body);
+                            eq(contents.container(),0);eq(contents.state(),2);
+                            eq(contents.slots().get(36),FixtureInventory.EMPTY);eq(contents.slots().get(37),FixtureInventory.stack(5));
+                            eq(contents.carried(),FixtureInventory.EMPTY);
+                        }
+                        default -> { }
+                    }
+                }
+                eq(first.resumedOptions.get().profile(),A);eq(first.resumedOptions.get().clientInformation(),options);
+                eq(first.resumedOptions.get().clientBrand(),Optional.of("new-listener"));
+                require(!first.resumedOptions.get().acceptedAllKnownPacks(),"full registry branch");
+                eq(first.beforeRegistry.get().facing(),new AuthoritativeMovement.Angles(31,9));
+                eq(first.beforeRegistry.get().physics().velocity(),RELOAD_VELOCITY);
+                eq(first.inventory.closeCalls.get(),1);eq(other.inventory.closeCalls.get(),0);
+                PlayWorldPackets.readBatchStart(a.read());
+                require(Arrays.equals(a.read(),f.preloaded.encode()),"fresh client view resends the actual saved chunk");
+                eq(PlayWorldPackets.readBatchFinish(a.read()),1);a.send(PlayWorldPackets.writeBatchAcknowledged(30));
+                until(()->first.latest.get().awaitingTeleport());
+                eq(first.latest.get().physics().velocity(),RELOAD_VELOCITY);
+                require(reteleport!=null,"reentry must arm a fresh teleport");
+                a.send(PlayMovementPackets.write(new PlayMovementPackets.TeleportAccepted(reteleport.teleportId(),reteleport.x(),reteleport.y(),reteleport.z(),reteleport.yaw(),reteleport.pitch())));
+                a.send(PlayMovementPackets.write(new PlayMovementPackets.PositionRotation(.85,-63,.5,38,9,1)));
+                a.send(PlayMovementPackets.write(new PlayMovementPackets.TickEnd()));
+                until(()->first.latest.get().position().x()==.85);
+                eq(other.latest.get().facing().yaw(),42f);
+                eq(f.authChecks.get(),2);eq(f.numbers.get(),702);eq(f.active,Set.of(A.id(),B.id()));
+                other.expectedClose=BoundedPlayTranscript.CloseReason.REJECTED_PACKET;
+                other.reloadRequested.set(true);
+                RegistryReconfiguration.readStart(b.read());
+                byte[] ack=RegistryReconfiguration.ackPacket();
+                b.send(Arrays.copyOf(ack,ack.length+1));
+                try{b.completion.get(5,TimeUnit.SECONDS);throw new AssertionError("malformed Play reconfiguration ACK should reject");}
+                catch(ExecutionException declared){require(declared.getCause() instanceof ProtocolException,"malformed ACK classified without resuming");}
+                eq(other.closed.get(),1);eq(other.resumedOptions.get(),null);eq(f.active,Set.of(A.id()));
+                a.send(PlayMovementPackets.write(new PlayMovementPackets.Rotation(41,8,1)));
+                a.send(PlayMovementPackets.write(new PlayMovementPackets.TickEnd()));
+                until(()->first.latest.get().facing().yaw()==41);
+                a.leave(A);eq(first.closedOptions.get(),first.resumedOptions.get());
+                require(f.active.isEmpty(),"registry reentry peers drained");
+                until(()->f.peers.stream().allMatch(p->p.spawn.pending()==0&&!p.play.connected()));
+            }
+        });
+    }
+
     private static void inventoryOutputScope()throws Exception{
         var fixture=new FixtureInventory(0,5);var route=fixture.route();
         try{route.broadcast(p->{});throw new AssertionError("unattached inventory route broadcast");}
@@ -605,10 +744,11 @@ public final class PlayerReconnectTest {
     public static void main(String[] args)throws Exception{
         inventoryOutputScope();
         var dir=Files.createTempDirectory("calcite-player-reconnect");
-        try{run(dir.resolve("reconnect"));runInventory(dir.resolve("inventory"));runHeld(dir.resolve("held"));}
+        try{run(dir.resolve("reconnect"));runInventory(dir.resolve("inventory"));runHeld(dir.resolve("held"));runRegistry(dir.resolve("registry"));}
         finally{try(var files=Files.walk(dir)){for(var file:files.sorted(Comparator.reverseOrder()).toList())Files.delete(file);}}
         System.out.println("Two-peer reconnect: independent verified fixture identities, real TCP/Anvil/GZIP, persisted authoritative pose and isolated cleanup passed");
         System.out.println("Two-peer container zero: initial snapshot, silent prediction, ordered slot/cursor repair, stale-state full refresh, close and malformed-peer isolation passed");
         System.out.println("Two-peer held input: loaded gate, own selected stack, observer-only swings and no stale viewer transfer on reconnect passed");
+        System.out.println("Two-peer registry reentry: same encrypted connection, authoritative player/pose/velocity, actual Anvil and inventory resync, independent peer passed");
     }
 }

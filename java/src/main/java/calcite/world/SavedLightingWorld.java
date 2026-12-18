@@ -14,11 +14,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
+import java.util.TreeSet;
 
 /**
  * An owner-thread world over one immutable set of saved chunks: the editable center and all
- * eight lighting neighbors. Edits and light updates are in memory only. There is no gameplay
- * simulation, save mutation, generation, handoff, or default listener integration.
+ * eight lighting neighbors. Edits and light updates have no automatic disk side effects.
+ * There is no gameplay simulation, generation, handoff, or default listener integration.
  */
 public final class SavedLightingWorld {
     public record Initialization(int duringLoad, int afterEnable) {}
@@ -34,6 +36,8 @@ public final class SavedLightingWorld {
     private final Map<ChunkPos, LoadedChunk> chunks;
     private final WorldLighting lighting;
     private final Initialization initialization;
+    private final Map<ChunkPos, Set<Integer>> changedLayers = new HashMap<>();
+    private final Set<Integer> changedBlocks = new TreeSet<>();
 
     /** A missing neighbor leaves no partly initialized world; incompatible saves still fail closed. */
     public static Optional<SavedLightingWorld> open(SavedChunkFeed feed, ChunkPos center) throws IOException {
@@ -109,6 +113,15 @@ public final class SavedLightingWorld {
                 lighting.lightData(position), chunk.projected()));
     }
 
+    /** Current authoritative global block state, including pending in-memory edits. */
+    public int blockState(BlockPos position) {
+        requireOwner();
+        var chunk = chunks.get(position.chunk());
+        if (chunk == null || position.y() < dimension.minY() || position.y() >= dimension.maxY())
+            throw new IllegalArgumentException("block is outside the owner neighborhood");
+        return chunk.world().block(position.x() & 15, position.y(), position.z() & 15);
+    }
+
     public int lightValue(boolean sky, BlockPos position) {
         requireOwner();
         if (!chunks.containsKey(position.chunk()) || !position.equals(BlockPos.unpack(position.pack())))
@@ -132,16 +145,44 @@ public final class SavedLightingWorld {
         int previous = lighting.editBlock(position, state);
         if (previous < 0) return Optional.empty();
         var result = lighting.runLightUpdates();
+        changedBlocks.add(position.sectionY());
         var changed = new HashSet<ChunkPos>();
-        for (var s : result.block().changed()) changed.add(new ChunkPos(s.x(), s.z()));
-        result.sky().ifPresent(sky -> {
-            for (var s : sky.changed()) changed.add(new ChunkPos(s.x(), s.z()));
-        });
+        recordLayerChanges(result.block().changed(), changed);
+        result.sky().ifPresent(sky -> recordLayerChanges(sky.changed(), changed));
         var updates = new ArrayList<ChunkPacket.LightUpdate>();
         changed.stream().filter(chunks::containsKey).sorted(COLUMN_ORDER)
                 .forEach(c -> updates.add(new ChunkPacket.LightUpdate(c, lighting.lightData(c))));
         return Optional.of(new Edit(previous, new PlayBlockActionPackets.Update(position.pack(), state),
                 updates, result.drainedEntries()));
+    }
+
+    private void recordLayerChanges(Set<Section> sections, Set<ChunkPos> changed) {
+        for (var s : sections) {
+            var column = new ChunkPos(s.x(), s.z());
+            if (!chunks.containsKey(column)) continue;
+            changed.add(column);
+            if (s.y() < dimension.minSection() - 1 || s.y() > dimension.minSection() + dimension.sections()) continue;
+            changedLayers.computeIfAbsent(column, ignored -> new TreeSet<>()).add(s.y());
+        }
+    }
+
+    /**
+     * Freezes all changed block/heightmap and published light fields against the exact files
+     * read when this owner opened. Preparing a plan never mutates either a save or this owner.
+     */
+    public SavedWorldWritePlan prepareSave() throws IOException {
+        requireOwner();
+        var dirty = new TreeSet<>(COLUMN_ORDER);
+        dirty.addAll(changedLayers.keySet());
+        if (!changedBlocks.isEmpty()) dirty.add(center);
+        var planned = new ArrayList<SavedWorldWritePlan.Entry>();
+        for (var p : dirty) {
+            var c = chunks.get(p);
+            var lights = changedLayers.getOrDefault(p, Set.of());
+            var blocks = p.equals(center) ? changedBlocks : Set.<Integer>of();
+            planned.add(SavedWorldWritePlan.prepare(c, lights, blocks, lighting, dimension.hasSky()));
+        }
+        return new SavedWorldWritePlan(planned);
     }
 
     private void requireOwner() {

@@ -1,6 +1,7 @@
 package calcite.world;
 
 import java.io.ByteArrayOutputStream;
+import java.io.EOFException;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
@@ -38,7 +39,7 @@ final class Lz4RegionBlocks {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         int at = 0;
         while (true) {
-            if (encoded.length - at < 21) throw new IOException("truncated LZ4 block header");
+            if (encoded.length - at < 21) throw new EOFException("truncated LZ4 block header");
             if (!Arrays.equals(MAGIC, 0, MAGIC.length, encoded, at, at + MAGIC.length))
                 throw new IOException("invalid LZ4 block signature");
             int token = encoded[at + 8] & 255;
@@ -46,9 +47,10 @@ final class Lz4RegionBlocks {
             int packed = read32(encoded, at + 9), size = read32(encoded, at + 13), hash = read32(encoded, at + 17);
             at += 21;
             if ((method != RAW && method != COMPRESSED) || packed < 0 || size < 0 ||
-                    size > (1 << (10 + level)) || packed > encoded.length - at ||
+                    size > (1 << (10 + level)) ||
                     (packed == 0) != (size == 0) || (method == RAW && packed != size))
                 throw new IOException("invalid LZ4 block length or method");
+            if (packed > encoded.length - at) throw new EOFException("truncated LZ4 block payload");
             if (size == 0) {
                 if (hash != 0) throw new IOException("invalid LZ4 terminator");
                 return out.toByteArray();

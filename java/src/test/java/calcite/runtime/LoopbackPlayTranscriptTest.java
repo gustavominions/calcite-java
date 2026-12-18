@@ -7,6 +7,8 @@ import calcite.game.PlayMotionBinding;
 import calcite.game.ShapeCollision;
 import calcite.game.Aabb;
 import calcite.game.Vec3;
+import calcite.game.Mining;
+import calcite.game.PlayerDigging;
 import calcite.wire.*;
 import calcite.wire.LoginConfigurationSession.Result;
 import calcite.world.*;
@@ -28,6 +30,9 @@ public final class LoopbackPlayTranscriptTest {
     private static final ChunkPos CHUNK=new ChunkPos(0,0);
     private static final String OVERWORLD="minecraft:overworld";
     private static final BlockPos ORIGIN=new BlockPos(0,-63,0);
+    private static final BlockPos LAMP=new BlockPos(0,-60,0), WEST_LIGHT=new BlockPos(-1,-60,0);
+    private static final int GLOWSTONE=9099, GLOWSTONE_BLOCK=347, INITIAL_TIMESTAMP=128, SAVE_TIMESTAMP=256;
+    private static final NbtCodec.StringTag PRESERVED=new NbtCodec.StringTag("ordinary saved extension");
     private static final LoginPackets.Profile PROFILE=new LoginPackets.Profile(new UUID(1,2),"LocalPlayer",List.of());
     private static final UUID CLAIMED=new UUID(5,6),SERVER=new UUID(9,10);
     private static final ConfigurationPackets.KnownPack CORE=new ConfigurationPackets.KnownPack("minecraft","core","26.4.1");
@@ -37,15 +42,23 @@ public final class LoopbackPlayTranscriptTest {
 
     private static final ChunkPos WEST=new ChunkPos(-3,0), EAST=new ChunkPos(1,0), NEW_EDGE=new ChunkPos(4,0);
     private record DiskWorld(SavedChunkFeed feed,Set<calcite.game.BlockPos> stones,Set<ChunkPos> persisted){}
-    private static DiskWorld save(Path folder,boolean crossing)throws IOException{
+    private static DiskWorld save(Path folder,boolean crossing,boolean digging)throws IOException{
         var names=VanillaWorldRegistries.v26_4_1();
-        var positions=crossing?List.of(CHUNK,WEST,EAST,NEW_EDGE):List.of(CHUNK);
+        var positions=new ArrayList<>(crossing?List.of(CHUNK,WEST,EAST,NEW_EDGE):List.of(CHUNK));
+        if(digging)for(int x=-1;x<=1;x++)for(int z=-1;z<=1;z++)if(x!=0||z!=0)positions.add(new ChunkPos(x,z));
         for(var pos:positions){
             var palette=new RuntimePalette(RuntimePalette.Kind.BLOCK_STATES,names.blockStates().size(),0);
             int localX=crossing&&pos.equals(CHUNK)?15:0;
             palette.set(localX,0,0,1);
             var section=ChunkSectionNbt.create(-4).withPalette(RuntimePalette.Kind.BLOCK_STATES,names.blockStates(),palette);
-            var root=new LinkedHashMap<>(ChunkNbtDocument.createFull(pos,-4).withSection(section).tag().children());
+            var doc=ChunkNbtDocument.createFull(pos,-4);
+            if(digging){
+                section=section.withLight(true,new NibbleLayer(15));
+                doc=doc.withSection(ChunkSectionNbt.create(-5).withLight(true,new NibbleLayer(15)))
+                        .withSection(ChunkSectionNbt.create(-3).withLight(true,new NibbleLayer(15)));
+            }
+            var root=new LinkedHashMap<>(doc.withSection(section).tag().children());
+            if(digging)root.put("test:untouched",PRESERVED);
             root.put("isLightOn",new NbtCodec.ByteTag((byte)1));
             try(var file=AnvilRegionFile.open(folder,pos.regionX(),pos.regionZ(),true)){
                 file.write(pos,NbtCodec.writeNamed(new NbtCodec.Named("",new NbtCodec.CompoundTag(root))),AnvilCompression.DEFLATE);
@@ -56,13 +69,43 @@ public final class LoopbackPlayTranscriptTest {
         for(var c:positions)try(var file=AnvilRegionFile.openReadOnly(folder,c.regionX(),c.regionZ())){
             var doc=ChunkNbtDocument.readFrom(file,c).orElseThrow();
             for(var sec:doc.sections()){
-                var palette=sec.palette(RuntimePalette.Kind.BLOCK_STATES,names.blockStates()).orElseThrow();
+                var palette=sec.palette(RuntimePalette.Kind.BLOCK_STATES,names.blockStates());
+                if(palette.isEmpty())continue;
                 for(int x=0;x<16;x++)for(int z=0;z<16;z++)for(int y=0;y<16;y++)
-                    if(palette.get(x,y,z)==1)seen.add(new calcite.game.BlockPos(c.x()*16+x,sec.y()*16+y,c.z()*16+z));
+                    if(palette.get().get(x,y,z)==1)seen.add(new calcite.game.BlockPos(c.x()*16+x,sec.y()*16+y,c.z()*16+z));
             }
         }
-        return new DiskWorld(SavedChunkFeed.vanilla(folder,new SavedChunkFeed.Dimension(-64,1,true),(c,e)->Optional.empty()),
-                Set.copyOf(seen),Set.copyOf(positions));
+        var feed=SavedChunkFeed.vanilla(folder,new SavedChunkFeed.Dimension(-64,1,true),(c,e)->Optional.empty());
+        if(digging){
+            eq(BlockStateSyntax.parse(names,"minecraft:glowstone",false).state(),GLOWSTONE);
+            var seeded=SavedLightingWorld.open(feed,CHUNK).orElseThrow();
+            seeded.replaceBlock(LAMP,GLOWSTONE).orElseThrow();
+            eq(seeded.lightValue(false,WEST_LIGHT),14);
+            writePlan(folder,seeded.prepareSave(),INITIAL_TIMESTAMP);
+        }
+        return new DiskWorld(feed,Set.copyOf(seen),Set.copyOf(positions));
+    }
+
+    private static void writePlan(Path folder,SavedWorldWritePlan plan,int timestamp)throws IOException{
+        var regions=new LinkedHashMap<SavedWorldWritePlan.Region,AnvilRegionFile>();
+        try{
+            for(var region:plan.chunks().stream().map(SavedWorldWritePlan.Region::containing).distinct().toList())
+                regions.put(region,AnvilRegionFile.open(folder,region.x(),region.z(),false));
+            plan.writeTo(regions,AnvilCompression.DEFLATE,timestamp);
+            for(var p:plan.chunks())eq(regions.get(SavedWorldWritePlan.Region.containing(p)).timestamp(p),timestamp);
+        }finally{
+            IOException error=null;
+            for(var file:regions.values())try{file.close();}catch(IOException ex){
+                if(error==null)error=ex;else error.addSuppressed(ex);
+            }
+            if(error!=null)throw error;
+        }
+    }
+
+    private static byte[] stored(Path folder,ChunkPos pos)throws IOException{
+        try(var region=AnvilRegionFile.openReadOnly(folder,pos.regionX(),pos.regionZ())){
+            return region.read(pos).orElseThrow();
+        }
     }
     private static final class World implements PlayerPlacement.LevelAccess {
         final ChunkPacket preloaded;
@@ -88,7 +131,7 @@ public final class LoopbackPlayTranscriptTest {
     private static final class Host implements ConfigSpawnBridge.Host,BoundedPlayTranscript.Host {
         private final World world;
         private final DiskWorld disk;
-        private final boolean crossing;
+        private final boolean crossing,digging;
         final AtomicReference<BoundedPlayTranscript.CloseInfo> closed=new AtomicReference<>();
         final LinkedHashSet<UUID> activePlayers=new LinkedHashSet<>();
         private Thread worldOwner;
@@ -100,10 +143,23 @@ public final class LoopbackPlayTranscriptTest {
         final AtomicReference<AuthoritativeMovement.Snapshot> snapshot=new AtomicReference<>();
         final AtomicInteger admitted=new AtomicInteger(),opened=new AtomicInteger();
         private AuthoritativeMovement controller;
-        Host(World world,DiskWorld disk,boolean crossing){this.world=world;this.disk=disk;this.crossing=crossing;}
+        private SavedLightingWorld lighting;
+        private int entity;
+        final AtomicInteger breakCount=new AtomicInteger();
+        final AtomicReference<SavedLightingWorld.Edit> edit=new AtomicReference<>();
+        final AtomicBoolean saveRequested=new AtomicBoolean();
+        final CompletableFuture<SavedWorldWritePlan> savePlan=new CompletableFuture<>();
+        Host(World world,DiskWorld disk,boolean crossing,boolean digging){
+            this.world=world;this.disk=disk;this.crossing=crossing;this.digging=digging;
+        }
+        void prepareSaveOnOwner(){
+            if(!saveRequested.compareAndSet(true,false))return;
+            owner();
+            try{savePlan.complete(lighting.prepareSave());}catch(IOException failure){savePlan.completeExceptionally(failure);}
+        }
         public PlayerPlacement begin(Result authenticated)throws IOException{
             owner();eq(authenticated.profile(),PROFILE);
-            return PlayerPlacement.begin(authenticated.profile().id(),new PlayerPlacement.Settings(PlayJoinPackets.GameMode.SURVIVAL,false,10),
+            return PlayerPlacement.begin(authenticated.profile().id(),new PlayerPlacement.Settings(digging?PlayJoinPackets.GameMode.CREATIVE:PlayJoinPackets.GameMode.SURVIVAL,false,10),
                     world,id->new NbtCodec.CompoundTag(Map.of("Pos",new NbtCodec.ListTag(6,List.of(
                             new NbtCodec.DoubleTag(crossing?15.5:.5),new NbtCodec.DoubleTag(-63),new NbtCodec.DoubleTag(.5))))),()->17);
         }
@@ -113,7 +169,7 @@ public final class LoopbackPlayTranscriptTest {
             var prefix=JoinWirePrefix.of(joined,List.of(new JoinWirePrefix.Dimension(OVERWORLD,0,-63,PlayJoinPackets.Difficulty.NORMAL,true,false)),
                     new JoinWirePrefix.Settings(false,1,2,2,false,false,false,true,false));
             var p=joined.position();var rot=joined.rotation();
-            owner();
+            owner();entity=joined.entityId();
             var contacts=disk.stones.stream().sorted(Comparator.comparingInt(calcite.game.BlockPos::x)
                             .thenComparingInt(calcite.game.BlockPos::z).thenComparingInt(calcite.game.BlockPos::y))
                     .map(c->new BodyKinematics.Contact(c,ShapeCollision.Shape.of(new Aabb(c.x(),c.y(),c.z(),
@@ -126,6 +182,8 @@ public final class LoopbackPlayTranscriptTest {
             });
             var pos=new Vec3(p.x(),p.y(),p.z());var facing=new AuthoritativeMovement.Angles(rot.yaw(),rot.pitch());
             controller=new AuthoritativeMovement(geometry,pos,facing);
+            if(digging)controller.profile(new AuthoritativeMovement.Profile(AuthoritativeMovement.Mode.CREATIVE,
+                    new AuthoritativeMovement.Abilities(false,true,.05F),AuthoritativeMovement.Posture.ON_FOOT,AuthoritativeMovement.Body.PLAYER));
             var teleport=controller.teleport(pos,facing);
             var self=new PlayPlayerListPacket.Entry(auth.profile().id(),auth.profile().name(),auth.profile().properties(),Optional.empty(),
                     joined.mode(),true,0,Optional.empty(),0,true);
@@ -141,13 +199,57 @@ public final class LoopbackPlayTranscriptTest {
                     PlayJoinBootstrap.readPosition(PlayMotionBinding.encodeTeleport(teleport)),
                     new PlayJoinBootstrap.ServerData(new NbtCodec.StringTag("local recorded chunk fixture"),Optional.empty()));
         }
-        public BoundedPlayTranscript.Session open(Result authenticated){
+        public BoundedPlayTranscript.Session open(Result authenticated)throws IOException{
             owner();eq(authenticated.profile(),PROFILE);eq(opened.incrementAndGet(),1);
-            var source=new SavedChunkViewSource(disk.feed,2);
+            if(digging)lighting=SavedLightingWorld.open(disk.feed,CHUNK).orElseThrow();
+            var source=new SavedChunkViewSource(p->!digging||p.equals(CHUNK)?disk.feed.read(p):Optional.empty(),2);
             require(activePlayers.add(authenticated.profile().id()),"player opened only once");
             var view=new PlayerChunkView(source,PlayerChunkView.Rate.vanilla(),PlayerChunkView.DEFAULT_BYTES_PER_TICK);
             return new BoundedPlayTranscript.Session(new PlayMotionBinding(controller,()->AuthoritativeMovement.Rules.DEFAULT,()->true),
-                    view,source,2,2,controller.snapshot(),(auth,reply)->snapshot.set(reply.snapshot()));
+                    view,source,2,2,controller.snapshot(),(auth,reply)->snapshot.set(reply.snapshot()),null,null,digging?diggingRoute():null);
+        }
+        private PlayDigIngress diggingRoute()throws IOException{
+            var facts=Mining.Blocks.builtin();
+            var attrs=new Mining.Attributes(){
+                public double efficiency(){return 0;}
+                public double breakSpeed(){return 1;}
+                public double submergedSpeed(){return .2;}
+            };
+            return new PlayDigIngress(effects->new PlayerDigging(new PlayerDigging.World(){
+                public PlayerDigging.View player(){
+                    owner();var pos=controller.snapshot();
+                    return new PlayerDigging.View(entity,0,pos.loaded(),pos.position(),pos.profile().body().pose(),
+                            pos.profile().body().scale(),4.5,pos.profile().mode(),true,true,0);
+                }
+                public PlayerDigging.Equipment equipment(){
+                    return new PlayerDigging.Equipment(true,null,attrs,false,controller.snapshot().physics().onGround(),-1,-1,false);
+                }
+                public PlayerDigging.Cell state(int dimension,calcite.game.BlockPos p){
+                    owner();eq(dimension,0);
+                    var at=BlockPos.unpack(p.pack());
+                    if(!at.chunk().equals(CHUNK)||p.y()<-64||p.y()>=-48)return null;
+                    int value=lighting.blockState(at);
+                    int template=switch(value){case GLOWSTONE -> GLOWSTONE_BLOCK;case 0,1 -> value;
+                        default -> throw new AssertionError("unsupported fixture block identity "+value);};
+                    return new PlayerDigging.Cell(value,template,facts.hardness(template),value==0,false);
+                }
+                public int maximumY(int d){return -49;}
+                public PlayerDigging.BreakOutcome breakBlock(PlayerDigging.Target target){
+                    owner();eq(target.player().entity(),entity);
+                    if(target.state().air())return PlayerDigging.BreakOutcome.NOT_BROKEN;
+                    eq(target.block().pack(),LAMP.pack());eq(target.state().state(),GLOWSTONE);
+                    eq(lighting.lightValue(false,WEST_LIGHT),14);
+                    var committed=lighting.replaceBlock(BlockPos.unpack(target.block().pack()),0).orElseThrow();
+                    eq(committed.previousState(),GLOWSTONE);eq(lighting.lightValue(false,WEST_LIGHT),0);
+                    require(edit.compareAndSet(null,committed),"exactly one authoritative world edit");
+                    breakCount.incrementAndGet();effects.edited(committed);
+                    return PlayerDigging.BreakOutcome.BROKEN;
+                }
+                public void sendAck(PlayerDigging.View player,int sequence){owner();effects.acknowledge(sequence);}
+                public void sendUpdate(PlayerDigging.View player,calcite.game.BlockPos p,int visibleState){
+                    owner();effects.correct(BlockPos.unpack(p.pack()),visibleState);
+                }
+            },facts));
         }
         public void closed(Result authenticated, BoundedPlayTranscript.CloseInfo info){
             owner();eq(authenticated.profile(),PROFILE);require(activePlayers.remove(PROFILE.id()),"close removed installed player");
@@ -189,11 +291,12 @@ public final class LoopbackPlayTranscriptTest {
         }
     }
 
-    enum End { HALF_CLOSE, MALFORMED_INGRESS, COORDINATOR_STOP, CROSS_CHUNK }
+    enum End { HALF_CLOSE, MALFORMED_INGRESS, COORDINATOR_STOP, CROSS_CHUNK, DIG_SAVE }
     private static void run(Path folder, End ending)throws Exception{
         boolean crossing=ending==End.CROSS_CHUNK;
-        var disk=save(folder,crossing);var data=disk.feed.read(CHUNK).orElseThrow();
-        var world=new World(data);var host=new Host(world,disk,crossing);
+        boolean digging=ending==End.DIG_SAVE;
+        var disk=save(folder,crossing,digging);var data=disk.feed.read(CHUNK).orElseThrow();
+        var world=new World(data);var host=new Host(world,disk,crossing,digging);
         var bridge=new ConfigSpawnBridge(host,2,Duration.ofSeconds(4));
         var play=new BoundedPlayTranscript(host,32,4,Duration.ofSeconds(3));
         var stop=new AtomicBoolean();
@@ -208,7 +311,7 @@ public final class LoopbackPlayTranscriptTest {
             listener.bind(new InetSocketAddress(InetAddress.getLoopbackAddress(),0));listener.setSoTimeout(5000);
             var tick=owner.submit(()->{
                 try{
-                    while(!stop.get()){long now=System.nanoTime()/1_000_000;bridge.tick();play.tick(now);Thread.sleep(5);}
+                    while(!stop.get()){long now=System.nanoTime()/1_000_000;bridge.tick();play.tick(now);host.prepareSaveOnOwner();Thread.sleep(5);}
                 }finally{play.shutdownOnCoordinator();bridge.shutdownOnCoordinator();}
                 return null;
             });
@@ -231,7 +334,8 @@ public final class LoopbackPlayTranscriptTest {
                 var names=new ArrayList<String>();PlayJoinBootstrap.PlayerPosition position=null;
                 for(int i=0;i<22;i++){
                     var bytes=client.receive();var name=client.name(bytes);names.add(name);
-                    if(i==0){var joined=PlayJoinPackets.readLogin(bytes);eq(joined.entityId(),500);require(joined.onlineMode(),"verifier comes before admission");}
+                    if(i==0){var joined=PlayJoinPackets.readLogin(bytes);eq(joined.entityId(),500);require(joined.onlineMode(),"verifier comes before admission");
+                        eq(joined.spawn().mode(),digging?PlayJoinPackets.GameMode.CREATIVE:PlayJoinPackets.GameMode.SURVIVAL);}
                     if(name.equals("player_position"))position=PlayJoinBootstrap.readPosition(bytes);
                     if(name.equals("set_chunk_cache_center"))eq(PlayWorldPackets.readChunkCenter(bytes),new PlayWorldPackets.ChunkCenter(0,0));
                 }
@@ -292,6 +396,44 @@ public final class LoopbackPlayTranscriptTest {
                         catch(ExecutionException rejected){require(rejected.getCause() instanceof calcite.wire.ProtocolException,"expected protocol denial: "+rejected);}
                         require(!host.snapshot.get().loaded(),"invalid input did not load the player");
                     }
+                    case DIG_SAVE -> {
+                        byte[] oldCenter=stored(folder,CHUNK),oldWest=stored(folder,WEST_LIGHT.chunk());
+                        client.send(PlayWorldPackets.writeBatchAcknowledged(25));
+                        client.send(PlayMovementPackets.write(new PlayMovementPackets.TeleportAccepted(position.teleportId(),position.x(),position.y(),position.z(),position.yaw(),position.pitch())));
+                        client.send(PlayMovementPackets.write(new PlayMovementPackets.PlayerLoaded()));
+                        client.send(PlayBlockActionPackets.writeAction(new PlayBlockActionPackets.PlayerAction(
+                                PlayerDigging.Action.START_DESTROY_BLOCK.ordinal(),new BlockPos(15,-60,15).pack(),1,9)));
+                        eq(PlayBlockActionPackets.readResponse(client.receive()),new PlayBlockActionPackets.Ack(9));
+                        eq(host.breakCount.get(),0);
+                        client.send(PlayBlockActionPackets.writeAction(new PlayBlockActionPackets.PlayerAction(
+                                PlayerDigging.Action.START_DESTROY_BLOCK.ordinal(),LAMP.pack(),1,10)));
+                        eq(PlayBlockActionPackets.readResponse(client.receive()),new PlayBlockActionPackets.Update(LAMP.pack(),0));
+                        byte[] publishedLight=client.receive();
+                        eq(ChunkPacket.LightUpdate.decode(publishedLight).position(),CHUNK);
+                        // The light changed in neighbors as well, but the client has only been sent the center.
+                        eq(PlayBlockActionPackets.readResponse(client.receive()),new PlayBlockActionPackets.Ack(10));
+                        var edit=host.edit.get();
+                        require(edit.light().stream().anyMatch(u->u.position().equals(WEST_LIGHT.chunk())),"live relight crosses west chunk");
+                        eq(host.breakCount.get(),1);
+                        require(Arrays.equals(oldCenter,stored(folder,CHUNK))&&Arrays.equals(oldWest,stored(folder,WEST_LIGHT.chunk())),
+                                "gameplay edit did not write the region files");
+                        host.saveRequested.set(true);
+                        var plan=host.savePlan.get(5,TimeUnit.SECONDS);
+                        require(plan.chunks().containsAll(List.of(CHUNK,WEST_LIGHT.chunk())),"write plan retains cross-region light");
+                        require(Arrays.equals(oldCenter,stored(folder,CHUNK)),"preparing owner plan does not change disk");
+                        sockets.submit(()->{writePlan(folder,plan,SAVE_TIMESTAMP);return null;}).get(5,TimeUnit.SECONDS);
+                        var fresh=SavedLightingWorld.open(disk.feed,CHUNK).orElseThrow();
+                        eq(fresh.blockState(LAMP),0);eq(fresh.blockState(new BlockPos(0,-64,0)),1);
+                        eq(fresh.lightValue(false,WEST_LIGHT),0);
+                        require(Arrays.equals(publishedLight,new ChunkPacket.LightUpdate(CHUNK,fresh.snapshot(CHUNK).orElseThrow().light()).encode()),
+                                "reopened chunk light equals the encrypted published update");
+                        try(var region=AnvilRegionFile.openReadOnly(folder,0,0)){
+                            var document=ChunkNbtDocument.readFrom(region,CHUNK).orElseThrow();
+                            eq(document.tag().children().get("test:untouched"),PRESERVED);
+                        }
+                        socket.shutdownOutput();
+                        eq(returnValue.get(8,TimeUnit.SECONDS).profile(),PROFILE);
+                    }
                     case COORDINATOR_STOP -> {
                         // Leave the client up and the server reader waiting. Owner shutdown must
                         // interrupt only the read and still let the result/free resources finish.
@@ -307,7 +449,7 @@ public final class LoopbackPlayTranscriptTest {
                 var closed=host.closed.get();
                 require(closed!=null&&host.activePlayers.isEmpty(),"owner open/close paired without a ghost player");
                 eq(closed.reason(),switch(ending){
-                    case CROSS_CHUNK, HALF_CLOSE -> BoundedPlayTranscript.CloseReason.PEER_EOF;
+                    case CROSS_CHUNK, HALF_CLOSE, DIG_SAVE -> BoundedPlayTranscript.CloseReason.PEER_EOF;
                     case MALFORMED_INGRESS -> BoundedPlayTranscript.CloseReason.REJECTED_PACKET;
                     case COORDINATOR_STOP -> BoundedPlayTranscript.CloseReason.OWNER_SHUTDOWN;
                 });
@@ -330,8 +472,9 @@ public final class LoopbackPlayTranscriptTest {
     }
     public static void main(String[] args)throws Exception{
         Path temp=Files.createTempDirectory("calcite-loopback-play");
-        try{for(var end:End.values())run(temp,end);}
+        try{for(var end:End.values())run(temp.resolve(end.name()),end);}
         finally{try(var paths=Files.walk(temp)){for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.delete(p);}}
         System.out.println("Loopback: encrypted compressed 22-packet join, exact Anvil batches across cache-center/forget update, Play ingress, owner open/close and drain passed");
+        System.out.println("Loopback saved world edit: creative reach check, glowstone removal, scoped light update and ACK, explicit cross-region save and exact reopen passed");
     }
 }

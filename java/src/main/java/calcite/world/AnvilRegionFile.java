@@ -1,5 +1,7 @@
 package calcite.world;
 
+import java.io.ByteArrayInputStream;
+import java.io.DataInputStream;
 import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
@@ -13,10 +15,12 @@ import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.BitSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.function.Consumer;
 
 /**
  * Port of the primary framing and storage operations in storage/region.calx.
@@ -30,6 +34,8 @@ public final class AnvilRegionFile implements AutoCloseable {
     private final int rx, rz;
     private final boolean durable, writable;
     private final Path regionDirectory;
+    private final Consumer<FixtureDiagnostic> fixtureDiagnostics;
+    record FixtureDiagnostic(int severity, String message) {}
     private final FileChannel file;
     private final int[] locations = new int[SLOTS], timestamps = new int[SLOTS];
     private final BitSet used = new BitSet();
@@ -37,16 +43,24 @@ public final class AnvilRegionFile implements AutoCloseable {
     private boolean closed, dirty, failedWrite;
 
     public static AnvilRegionFile open(Path regionDirectory, int rx, int rz, boolean durable) throws IOException {
-        return new AnvilRegionFile(regionDirectory, rx, rz, durable, true);
+        return new AnvilRegionFile(regionDirectory, rx, rz, durable, true, null);
     }
 
     /** An existing region, without creation, writes or header repair side effects. */
     public static AnvilRegionFile openReadOnly(Path regionDirectory, int rx, int rz) throws IOException {
-        return new AnvilRegionFile(regionDirectory, rx, rz, false, false);
+        return new AnvilRegionFile(regionDirectory, rx, rz, false, false, null);
     }
 
-    private AnvilRegionFile(Path directory, int rx, int rz, boolean durable, boolean writable) throws IOException {
+    // Only RegionOracle uses the original repair/diagnostic semantics, inside its disposable
+    // fixture directory. Public open/read/save still reject unsafe on-disk allocation.
+    static AnvilRegionFile openFixture(Path directory, Consumer<FixtureDiagnostic> diagnostics) throws IOException {
+        return new AnvilRegionFile(directory, 0, 0, false, true, Objects.requireNonNull(diagnostics));
+    }
+
+    private AnvilRegionFile(Path directory, int rx, int rz, boolean durable, boolean writable,
+                            Consumer<FixtureDiagnostic> fixtureDiagnostics) throws IOException {
         this.rx = rx; this.rz = rz; this.durable = durable; this.writable = writable;
+        this.fixtureDiagnostics = fixtureDiagnostics;
         this.regionDirectory = Objects.requireNonNull(directory, "directory").toAbsolutePath().normalize();
         if (writable) Files.createDirectories(regionDirectory);
         Path path = regionDirectory.resolve("r." + rx + "." + rz + ".mca");
@@ -64,7 +78,10 @@ public final class AnvilRegionFile implements AutoCloseable {
         used.set(0, 2);
         long size = file.size();
         if (size == 0) return;
-        if (size < HEADER_BYTES) diagnostics.add("truncated Anvil header (" + size + " bytes)");
+        if (size < HEADER_BYTES) {
+            if (fixtureDiagnostics == null) diagnostics.add("truncated Anvil header (" + size + " bytes)");
+            else note(1, "Region file " + filename() + " has truncated header: " + size);
+        }
         ByteBuffer header = ByteBuffer.allocate(HEADER_BYTES);
         long n = Math.min(size, HEADER_BYTES);
         if (n > 0) {
@@ -79,6 +96,20 @@ public final class AnvilRegionFile implements AutoCloseable {
             int location = locations[i];
             if (location == 0) continue;
             int start = location >>> 8, count = location & 255;
+            if (fixtureDiagnostics != null) {
+                String key = "Region file " + filename();
+                String message = null;
+                if (start < 2) message = " has invalid sector at index: " + i + "; sector " + start + " overlaps with header";
+                else if (count == 0) message = " has an invalid sector at index: " + i + "; size has to be > 0";
+                else if ((long)start * SECTOR_BYTES > size)
+                    message = " has an invalid sector at index: " + i + "; sector " + start + " is out of bounds";
+                if (message == null) used.set(start, start + count);
+                else {
+                    locations[i] = 0;
+                    note(1, key + message);
+                }
+                continue;
+            }
             int usedAt = used.nextSetBit(start);
             if (start < 2 || count == 0 || start + count > sectors ||
                     (usedAt >= 0 && usedAt < start + count)) {
@@ -123,6 +154,81 @@ public final class AnvilRegionFile implements AutoCloseable {
         }
         return Optional.of(compression.decompress(body));
     }
+    synchronized Optional<byte[]> readFixture(ChunkPos pos) throws IOException {
+        ensureOpen();
+        if (fixtureDiagnostics == null) throw new IllegalStateException("not an isolated compatibility fixture");
+        int location = locations[checkedSlot(pos)];
+        if (location == 0) return Optional.empty();
+        long start = (long) (location >>> 8) * SECTOR_BYTES;
+        int capacity = (location & 255) * SECTOR_BYTES;
+        int length = (int)Math.max(0, Math.min(capacity, file.size() - start));
+        if (length < 5) {
+            note(2, "Chunk " + shown(pos) + " header is truncated: expected " + capacity + " but read " + length);
+            return Optional.empty();
+        }
+        var record = ByteBuffer.allocate(length);
+        readFully(file,record,start);
+        record.flip();
+        int declared = record.getInt(), rawId = record.get() & 255;
+        if (declared == 0) {
+            note(1, "Chunk " + shown(pos) + " is allocated, but stream is missing");
+            return Optional.empty();
+        }
+        int stream = declared - 1;
+        byte[] compressed;
+        if ((rawId & EXTERNAL_FLAG) != 0) {
+            if (stream != 0) note(1, "Chunk has both internal and external streams");
+            Path path = regionDirectory.resolve(pos.externalFilename());
+            if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) {
+                note(2, "External chunk path " + pos.externalFilename() + " is not file");
+                return Optional.empty();
+            }
+            try (InputStream in = Files.newInputStream(path, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)) {
+                compressed = AnvilCompression.readBounded(in, AnvilCompression.MAX_COMPRESSED_BYTES);
+            }
+        } else {
+            if (stream > record.remaining()) {
+                note(2, "Chunk " + shown(pos) + " stream is truncated: expected " + stream + " but read " + record.remaining());
+                return Optional.empty();
+            }
+            if (stream < 0) {
+                note(2, "Declared size " + declared + " of chunk " + shown(pos) + " is negative");
+                return Optional.empty();
+            }
+            compressed = new byte[stream];
+            record.get(compressed);
+        }
+        int id = rawId & ~EXTERNAL_FLAG;
+        if (id == 127) {
+            try (var in = new DataInputStream(new ByteArrayInputStream(compressed))) {
+                String text = in.readUTF();
+                int colon = text.indexOf(':');
+                String namespace = colon <= 0 ? "minecraft" : text.substring(0, colon);
+                String name = colon < 0 ? text : text.substring(colon + 1);
+                String message = !namespace.equals("..") && namespace.matches("[a-z0-9_.-]*") && name.matches("[a-z0-9/._-]*")
+                        ? "Unrecognized custom compression " + namespace + ":" + name : "Invalid custom compression id " + text;
+                note(2, message);
+            }
+            return Optional.empty();
+        }
+        if (id < 1 || id > 4) {
+            note(2, "Chunk " + shown(pos) + " has invalid chunk stream version " + id);
+            return Optional.empty();
+        }
+        return Optional.of(AnvilCompression.fromId(id).decompress(compressed));
+    }
+
+    synchronized void writeFixture(ChunkPos pos, byte[] data) throws IOException {
+        if (fixtureDiagnostics == null) throw new IllegalStateException("not an isolated compatibility fixture");
+        if (data.length == 0 || data.length > AnvilCompression.MAX_COMPRESSED_BYTES)
+            throw new IOException("fixture chunk requires a compression byte and bounded length");
+        writeRaw(pos, checkedSlot(pos), Arrays.copyOfRange(data,1,data.length), data[0] & 255,1);
+    }
+
+    private String filename() { return "r." + rx + "." + rz + ".mca"; }
+    private static String shown(ChunkPos pos) { return "[" + pos.x() + ", " + pos.z() + "]"; }
+    private void note(int severity, String message) { fixtureDiagnostics.accept(new FixtureDiagnostic(severity, message)); }
+
     public void write(ChunkPos pos, byte[] nbt, AnvilCompression compression) throws IOException {
         write(pos, nbt, compression, (int) Instant.now().getEpochSecond());
     }
@@ -132,8 +238,22 @@ public final class AnvilRegionFile implements AutoCloseable {
         byte[] packed = Objects.requireNonNull(compression, "compression").compress(nbt);
         writeEncoded(pos, slot, packed, compression, timestamp);
     }
+    synchronized void checkReplacePreflight(ChunkPos pos) throws IOException {
+        ensureWritable();
+        checkedSlot(pos);
+    }
+
+    synchronized void writePreflightCompressed(ChunkPos pos, byte[] packed, AnvilCompression compression, int timestamp)
+            throws IOException {
+        writeEncoded(pos, checkedSlot(pos), packed, compression, timestamp);
+    }
+
     private synchronized void writeEncoded(ChunkPos pos, int slot, byte[] packed, AnvilCompression compression,
                                            int timestamp) throws IOException {
+        writeRaw(pos, slot, packed, compression.id(), timestamp);
+    }
+
+    private void writeRaw(ChunkPos pos, int slot, byte[] packed, int compressionId, int timestamp) throws IOException {
         ensureWritable();
         int needed = (packed.length + 5 + SECTOR_BYTES - 1) / SECTOR_BYTES;
         boolean external = needed >= 256;
@@ -142,10 +262,14 @@ public final class AnvilRegionFile implements AutoCloseable {
         int old = locations[slot];
         Path externalPath = regionDirectory.resolve(pos.externalFilename());
         try {
-            if (external) replaceSidecar(externalPath, packed);
+            if (external) {
+                if (fixtureDiagnostics != null) note(1, "Saving oversized chunk " + shown(pos) + " (" + (packed.length + 5)
+                        + " bytes) to external file " + pos.externalFilename());
+                replaceSidecar(externalPath, packed);
+            }
             ByteBuffer record = ByteBuffer.allocate(external ? 5 : packed.length + 5);
             record.putInt(external ? 1 : packed.length + 1);
-            record.put((byte) (compression.id() | (external ? EXTERNAL_FLAG : 0)));
+            record.put((byte) (compressionId | (external ? EXTERNAL_FLAG : 0)));
             if (!external) record.put(packed);
             record.flip();
             writeFully(file, record, (long) start * SECTOR_BYTES);
@@ -187,6 +311,10 @@ public final class AnvilRegionFile implements AutoCloseable {
         if (closed) return;
         closed = true;
         try (FileChannel closingFile = file) {
+            if (fixtureDiagnostics != null && !failedWrite && file.size() % SECTOR_BYTES != 0) {
+                pad();
+                dirty = true;
+            }
             if (dirty && !failedWrite) closingFile.force(true);
         }
     }

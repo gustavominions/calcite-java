@@ -1,0 +1,74 @@
+module entity_tracking_fixture
+
+import nbt.tag.{Tag}
+import protocol.play.{ClientboundBundleDelimiter,ClientboundAddEntity,ClientboundSetEntityData,ClientboundSetEntityMotion,ClientboundAddEntityMotion,ClientboundMoveEntityPos,ClientboundMoveEntityPosRot,ClientboundMoveEntityRot,ClientboundRotateHead,ClientboundMoveEntitySteps,ClientboundMoveEntityStepsRot,ClientboundEntityPositionSync,ClientboundEntityPathSync,ClientboundTeleportEntity,ClientboundSetPassengers,ClientboundRemoveEntities}
+import protocol.state.{State}
+import protocol.wire.{Packet,Wire,Writer,write_packet}
+import random.legacy.{LegacyRandom}
+import registry.builtin.{builtin_entries}
+import world.body.{Body}
+import world.entity_data.{EntityData,Value,BYTE,INT,OPTIONAL_COMPONENT,BOOLEAN,POSE}
+import world.item_tracker.{Tracker,DeltaStep,PathStep,lp_vec3_bytes,steps_properties,delta_bytes,delta_rot_bytes,path_sync_bytes}
+
+fn emit<T: Wire + Packet>(p:T) {
+    var w=Writer.new()
+    write_packet(p,State.Play,mut w)
+    if let problem=w.problem() { panic(problem) }
+    let digits: [rune;16]=['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f']
+    var line=String()
+    for b in w.into_bytes() {
+        line.push(digits[usize(b / 16)])
+        line.push(digits[usize(b & 15)])
+    }
+    println(line)
+}
+
+fn armor_stand()->i32 {
+    let entries=builtin_entries(7)
+    for i in 0..entries.len() {
+        if entries[i]=="armor_stand" { return i32.wrap(i) }
+    }
+    panic("missing armor stand entity type")
+}
+
+pub fn main() {
+    let entity=300
+    let body=Body { id:entity,uuid:(1,2),x:-0.5,y:63.75,z:19.0,vx:0.25,vy:-0.125,vz:1.25,
+        x_rot:-45.0,y_rot:90.0,width:0.5,height:1.975,eyes:1.7775,gravity:0.08,random:LegacyRandom.new(123) }
+    emit(ClientboundBundleDelimiter {})
+    emit(ClientboundAddEntity { entity_id:entity, body:Tracker.add_entity_at_with(body,armor_stand(),-0.5,63.75,19.0,0) })
+    var data=EntityData()
+    data.define(BYTE,Value.Byte(0))
+    data.define(INT,Value.Number(300))
+    data.define(OPTIONAL_COMPONENT,Value.Empty)
+    data.define(BOOLEAN,Value.Bool(false))
+    data.define(BOOLEAN,Value.Bool(false))
+    data.define(BOOLEAN,Value.Bool(false))
+    data.define(POSE,Value.Number(0))
+    data.set(0,Value.Byte(16))
+    data.set(1,Value.Number(201))
+    data.set(2,Value.Name(Tag.Str("Fixture marker")))
+    data.set(3,Value.Bool(true))
+    data.set(4,Value.Bool(true))
+    data.set(5,Value.Bool(true))
+    data.set(6,Value.Number(2))
+    emit(ClientboundSetEntityData { entity_id:entity,items:data.pack_non_default()! })
+    emit(ClientboundSetEntityMotion { entity_id:entity,motion:lp_vec3_bytes(0.0,0.0,0.0) })
+    emit(ClientboundSetEntityMotion { entity_id:entity,motion:lp_vec3_bytes(0.25,-0.125,1.25) })
+    emit(ClientboundAddEntityMotion { entity_id:entity,impulse:lp_vec3_bytes(10.5,-2.0,0.0) })
+    emit(ClientboundMoveEntityPos { entity_id:entity,properties:1,dx:-32768,dy:300,dz:32767 })
+    emit(ClientboundMoveEntityPosRot { entity_id:entity,properties:0,dx:200,dy:-200,dz:400,y_rot:64,x_rot:-32 })
+    emit(ClientboundMoveEntityRot { entity_id:entity,on_ground:true,y_rot:-68,x_rot:-32 })
+    emit(ClientboundRotateHead { entity_id:entity,y_head_rot:77 })
+    let delta:List<DeltaStep>=[DeltaStep { ticks:3,xa:2,ya:-1,za:-14 },DeltaStep { ticks:128,xa:-300,ya:301,za:302 }]
+    emit(ClientboundMoveEntitySteps { entity_id:entity,properties:steps_properties(delta.len(),true),steps:delta_bytes(delta.copy(),true) })
+    emit(ClientboundMoveEntityStepsRot { entity_id:entity,properties:steps_properties(delta.len(),false),body:delta_rot_bytes(delta,false,-7,9) })
+    emit(ClientboundEntityPositionSync { entity_id:entity,kind:0,x:-0.5,y:63.75,z:19.0,y_rot:90.0,x_rot:-45.0,y_head_rot:75.0,on_ground:false })
+    let path:List<PathStep>=[PathStep { x:-0.5,y:63.75,z:19.0,ticks:3 },PathStep { x:0.5,y:63.75,z:21.0,ticks:4 }]
+    emit(ClientboundEntityPathSync { entity_id:entity,body:path_sync_bytes(path,true,90.0,-45.0,75.0,true) })
+    emit(ClientboundTeleportEntity { entity_id:entity,x:-0.5,y:63.75,z:19.0,delta_x:0.25,delta_y:-0.125,delta_z:1.25,
+        y_rot:90.0,x_rot:-45.0,relatives:17,on_ground:false })
+    emit(ClientboundSetPassengers { vehicle:entity,passengers:[301,302] })
+    emit(ClientboundRemoveEntities { entity_ids:[300,301,302] })
+    emit(ClientboundBundleDelimiter {})
+}

@@ -101,6 +101,15 @@ public final class WorldChunk {
         target.nonEmpty = target.ticking = target.fluid = target.tickingFluid = 0;
         for (RuntimePalette.Count count : target.blocks.counts()) target.count(count.value(), count.count());
     }
+    ChunkSectionNbt copySectionPalettes(ChunkSectionNbt section, ChunkSectionNbt.Registry blocks,
+                                      ChunkSectionNbt.Registry biomes) {
+        Section current = checkedSectionFor(section.y() * 16);
+        section = section.withPalette(RuntimePalette.Kind.BLOCK_STATES, blocks, current.blocks);
+        if (!section.tag().children().containsKey("biomes"))
+            section = section.withPalette(RuntimePalette.Kind.BIOMES, biomes, current.biomes);
+        return section;
+    }
+
     public int highestSectionBase() {
         for(int i=sections.length-1;i>=0;i--) if(sections[i].nonEmpty>0) return minY+i*16;
         return minY;

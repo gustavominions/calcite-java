@@ -31,13 +31,13 @@ status and ping only; it does not enable playable login.
 
 ## Evidence and limits
 
-- The JDK-only build passes, including a packaged-JAR TCP smoke test for
+- The [controlled Play save test](docs/JAVA-PLAY-DIG-SAVE.md) edits and reopens an actual fixture chunk. The JDK-only build passes, including a packaged-JAR TCP smoke test for
   status, exact pong, refused login and 80-tick shutdown.
 - The test suite includes 841 exact binary64 movement-fixture comparisons.
-- The independent oracle scorer verified 3,347 of 85,976 published 26.4.1
-  hashes, including 31 player statistics cases.
-  All 3,347 match the compiled original; on Linux, 381 Windows-only
-  fixtures are excluded rather than passed, and 82,248 are not implemented. Both [full replay gates](docs/JAVA-ORACLE.md#full-parity-inventory) fail.
+- The independent oracle scorer verified 3,500 of 85,976 published 26.4.1
+  hashes, including 147 entity/point-of-interest and six Anvil region cases.
+  All 3,500 match the compiled original; on Linux, 381 Windows-only
+  fixtures are excluded rather than passed, and 82,095 are not implemented. Both [full replay gates](docs/JAVA-ORACLE.md#full-parity-inventory) fail.
 - The optional login transcript reaches the first 22 Play packets in a verified
   clean join, with spawn preparation before FinishConfiguration and admission
   checked after the client acknowledgement. [Pinned vanilla registries](docs/JAVA-VANILLA-REGISTRIES.md) can be generated locally and loaded on both known-pack paths.

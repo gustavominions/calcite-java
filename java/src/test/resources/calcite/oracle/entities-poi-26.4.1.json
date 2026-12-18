@@ -1,0 +1,176 @@
+{
+  "upstream_commit": "2246d8100a78d9ab7784a3907e5d95fb0e051c80",
+  "cases": [
+    {
+      "id": "load-none",
+      "input": {
+        "op": "entities_load",
+        "x": 0,
+        "z": 0
+      },
+      "sha256": "6284c8e8cdac98ba6a4eefb3951ad9f03325a50842afb4766a2e8c8f7ddcc67e",
+      "source": "published"
+    },
+    {
+      "id": "load-three",
+      "input": {
+        "op": "entities_load",
+        "x": 0,
+        "z": 0,
+        "snbt": "{DataVersion:5023,Position:[I;0,0],Entities:[{id:\"minecraft:pig\",Pos:[0.5d,64.0d,0.5d],Motion:[0.0d,0.0d,0.0d],Rotation:[0.0f,0.0f],UUID:[I;1,2,3,4]},{id:\"minecraft:zombie\",Pos:[17.5d,-20.0d,-3.5d],Health:20.0f,Passengers:[{id:\"minecraft:chicken\"}]},{id:\"minecraft:item\",Item:{id:\"minecraft:stone\",count:3},Age:5s}]}"
+      },
+      "sha256": "f71cf930057d1e6fd13ed947ead176c00b8a8c5267faf643264cac7c2c4dfd34",
+      "source": "published"
+    },
+    {
+      "id": "load-entities-all-kinds",
+      "input": {
+        "op": "entities_load",
+        "x": 0,
+        "z": 0,
+        "snbt": "{DataVersion:5023,Position:[I;0,0],Entities:[1b,2s,3,4L,5.0f,6.0d,[B;1b],\"s\",[1],{a:1},[I;1],[L;1L]]}"
+      },
+      "sha256": "73f023b1b1262ac93abeb3a17e535d8d3c97ae74df1388bdca94f24adc398428",
+      "source": "published"
+    },
+    {
+      "id": "load-position-quotes",
+      "input": {
+        "op": "entities_load",
+        "x": 0,
+        "z": 0,
+        "snbt": "{DataVersion:5023,Position:[\"it's\",'\"x\"'],Entities:[{id:\"minecraft:pig\",Pos:[0.5d,64.0d,0.5d],Motion:[0.0d,0.0d,0.0d],Rotation:[0.0f,0.0f],UUID:[I;1,2,3,4]}]}"
+      },
+      "sha256": "36189ac3197223c233dbd9b305add83e1816c7cd47b953e1420bff0d6f2b67b2",
+      "source": "published"
+    },
+    {
+      "id": "save-three",
+      "input": {
+        "op": "entities_save",
+        "x": 7,
+        "z": -8,
+        "snbt": "{Entities:[{id:\"minecraft:pig\",Pos:[0.5d,64.0d,0.5d],Motion:[0.0d,0.0d,0.0d],Rotation:[0.0f,0.0f],UUID:[I;1,2,3,4]},{id:\"minecraft:zombie\",Pos:[17.5d,-20.0d,-3.5d],Health:20.0f,Passengers:[{id:\"minecraft:chicken\"}]},{id:\"minecraft:item\",Item:{id:\"minecraft:stone\",count:3},Age:5s}]}"
+      },
+      "sha256": "2af2bb842721f54e4fb0bf88c4c0ce560190c4e003e3d938e5adbf065699b6c5",
+      "source": "published"
+    },
+    {
+      "id": "poi-types",
+      "input": {
+        "op": "poi",
+        "x": 0,
+        "z": 0,
+        "min_y": -64,
+        "sections": 24,
+        "snbt": "{DataVersion:5023,Sections:{\"0\":{Valid:1b,Records:[{pos:[I;0,0,0],type:\"minecraft:armorer\"},{pos:[I;1,0,0],type:\"minecraft:butcher\"},{pos:[I;2,0,0],type:\"minecraft:cartographer\"},{pos:[I;3,0,0],type:\"minecraft:cleric\"},{pos:[I;4,0,0],type:\"minecraft:farmer\"},{pos:[I;5,0,0],type:\"minecraft:fisherman\"},{pos:[I;6,0,0],type:\"minecraft:fletcher\"},{pos:[I;7,0,0],type:\"minecraft:leatherworker\"},{pos:[I;8,0,0],type:\"minecraft:librarian\"},{pos:[I;9,0,0],type:\"minecraft:mason\"},{pos:[I;10,0,0],type:\"minecraft:shepherd\"},{pos:[I;11,0,0],type:\"minecraft:toolsmith\"},{pos:[I;12,0,0],type:\"minecraft:weaponsmith\"},{pos:[I;13,0,0],type:\"minecraft:home\"},{pos:[I;14,0,0],type:\"minecraft:meeting\"},{pos:[I;15,0,0],type:\"minecraft:beehive\"},{pos:[I;0,1,0],type:\"minecraft:bee_nest\"},{pos:[I;1,1,0],type:\"minecraft:nether_portal\"},{pos:[I;2,1,0],type:\"minecraft:lodestone\"},{pos:[I;3,1,0],type:\"minecraft:test_instance\"},{pos:[I;4,1,0],type:\"minecraft:lightning_rod\"}]}}}"
+      },
+      "sha256": "acef598664e0ffe40491a03d1cc6a773504cd8f5190473b16408a486f4c876da",
+      "source": "published"
+    },
+    {
+      "id": "poi-records-all-bad",
+      "input": {
+        "op": "poi",
+        "x": 0,
+        "z": 0,
+        "min_y": -64,
+        "sections": 24,
+        "snbt": "{DataVersion:5023,Sections:{\"0\":{Valid:1b,Records:[5,{},{pos:[I;1],type:\"minecraft:home\"}]}}}"
+      },
+      "sha256": "1cf2304c6844364333cf2b4ab1502bfb1243f9f841742706c8f9fd9c88d43186",
+      "source": "published"
+    },
+    {
+      "id": "poi-same-place-three",
+      "input": {
+        "op": "poi",
+        "x": 0,
+        "z": 0,
+        "min_y": -64,
+        "sections": 24,
+        "snbt": "{DataVersion:5023,Sections:{\"0\":{Valid:1b,Records:[{pos:[I;1,2,3],type:\"minecraft:home\"},{pos:[I;1,2,3],type:\"minecraft:meeting\"},{pos:[I;1,2,3],type:\"minecraft:farmer\"},{pos:[I;1,2,3],type:\"minecraft:farmer\"}]}}}"
+      },
+      "sha256": "a7e00cabc352e972342bd87eec5a43cc1b4de5661b0fa266a339beb67288823a",
+      "source": "published"
+    },
+    {
+      "id": "poi-zero-key",
+      "input": {
+        "op": "poi",
+        "x": 0,
+        "z": 0,
+        "min_y": -64,
+        "sections": 24,
+        "snbt": "{DataVersion:5023,Sections:{\"0\":{Valid:1b,Records:[{pos:[I;5,5,5],type:\"minecraft:home\"},{pos:[I;0,0,0],type:\"minecraft:home\"},{pos:[I;16,16,16],type:\"minecraft:meeting\"}]}}}"
+      },
+      "sha256": "ee5167855e580b8c8a3b1b4a477d6801e63017125b1db5c43b055c085111edfb",
+      "source": "published"
+    },
+    {
+      "id": "poi-full",
+      "input": {
+        "op": "poi",
+        "x": 0,
+        "z": 0,
+        "min_y": -64,
+        "sections": 24,
+        "snbt": "{DataVersion:5023,Sections:{\"2\":{Valid:0b,Records:[{pos:[I;0,32,0],type:\"minecraft:nether_portal\"},{pos:[I;0,47,0],type:\"minecraft:nether_portal\"},{pos:[I;0,32,1],type:\"minecraft:nether_portal\"},{pos:[I;0,47,1],type:\"minecraft:nether_portal\"},{pos:[I;0,32,2],type:\"minecraft:nether_portal\"},{pos:[I;0,47,2],type:\"minecraft:nether_portal\"},{pos:[I;0,32,3],type:\"minecraft:nether_portal\"},{pos:[I;0,47,3],type:\"minecraft:nether_portal\"},{pos:[I;0,32,4],type:\"minecraft:nether_portal\"},{pos:[I;0,47,4],type:\"minecraft:nether_portal\"},{pos:[I;0,32,5],type:\"minecraft:nether_portal\"},{pos:[I;0,47,5],type:\"minecraft:nether_portal\"},{pos:[I;0,32,6],type:\"minecraft:nether_portal\"},{pos:[I;0,47,6],type:\"minecraft:nether_portal\"},{pos:[I;0,32,7],type:\"minecraft:nether_portal\"},{pos:[I;0,47,7],type:\"minecraft:nether_portal\"},{pos:[I;0,32,8],type:\"minecraft:nether_portal\"},{pos:[I;0,47,8],type:\"minecraft:nether_portal\"},{pos:[I;0,32,9],type:\"minecraft:nether_portal\"},{pos:[I;0,47,9],type:\"minecraft:nether_portal\"},{pos:[I;0,32,10],type:\"minecraft:nether_portal\"},{pos:[I;0,47,10],type:\"minecraft:nether_portal\"},{pos:[I;0,32,11],type:\"minecraft:nether_portal\"},{pos:[I;0,47,11],type:\"minecraft:nether_portal\"},{pos:[I;0,32,12],type:\"minecraft:nether_portal\"},{pos:[I;0,47,12],type:\"minecraft:nether_portal\"},{pos:[I;0,32,13],type:\"minecraft:nether_portal\"},{pos:[I;0,47,13],type:\"minecraft:nether_portal\"},{pos:[I;0,32,14],type:\"minecraft:nether_portal\"},{pos:[I;0,47,14],type:\"minecraft:nether_portal\"},{pos:[I;0,32,15],type:\"minecraft:nether_portal\"},{pos:[I;0,47,15],type:\"minecraft:nether_portal\"},{pos:[I;1,32,0],type:\"minecraft:nether_portal\"},{pos:[I;1,47,0],type:\"minecraft:nether_portal\"},{pos:[I;1,32,1],type:\"minecraft:nether_portal\"},{pos:[I;1,47,1],type:\"minecraft:nether_portal\"},{pos:[I;1,32,2],type:\"minecraft:nether_portal\"},{pos:[I;1,47,2],type:\"minecraft:nether_portal\"},{pos:[I;1,32,3],type:\"minecraft:nether_portal\"},{pos:[I;1,47,3],type:\"minecraft:nether_portal\"},{pos:[I;1,32,4],type:\"minecraft:nether_portal\"},{pos:[I;1,47,4],type:\"minecraft:nether_portal\"},{pos:[I;1,32,5],type:\"minecraft:nether_portal\"},{pos:[I;1,47,5],type:\"minecraft:nether_portal\"},{pos:[I;1,32,6],type:\"minecraft:nether_portal\"},{pos:[I;1,47,6],type:\"minecraft:nether_portal\"},{pos:[I;1,32,7],type:\"minecraft:nether_portal\"},{pos:[I;1,47,7],type:\"minecraft:nether_portal\"},{pos:[I;1,32,8],type:\"minecraft:nether_portal\"},{pos:[I;1,47,8],type:\"minecraft:nether_portal\"},{pos:[I;1,32,9],type:\"minecraft:nether_portal\"},{pos:[I;1,47,9],type:\"minecraft:nether_portal\"},{pos:[I;1,32,10],type:\"minecraft:nether_portal\"},{pos:[I;1,47,10],type:\"minecraft:nether_portal\"},{pos:[I;1,32,11],type:\"minecraft:nether_portal\"},{pos:[I;1,47,11],type:\"minecraft:nether_portal\"},{pos:[I;1,32,12],type:\"minecraft:nether_portal\"},{pos:[I;1,47,12],type:\"minecraft:nether_portal\"},{pos:[I;1,32,13],type:\"minecraft:nether_portal\"},{pos:[I;1,47,13],type:\"minecraft:nether_portal\"},{pos:[I;1,32,14],type:\"minecraft:nether_portal\"},{pos:[I;1,47,14],type:\"minecraft:nether_portal\"},{pos:[I;1,32,15],type:\"minecraft:nether_portal\"},{pos:[I;1,47,15],type:\"minecraft:nether_portal\"},{pos:[I;2,32,0],type:\"minecraft:nether_portal\"},{pos:[I;2,47,0],type:\"minecraft:nether_portal\"},{pos:[I;2,32,1],type:\"minecraft:nether_portal\"},{pos:[I;2,47,1],type:\"minecraft:nether_portal\"},{pos:[I;2,32,2],type:\"minecraft:nether_portal\"},{pos:[I;2,47,2],type:\"minecraft:nether_portal\"},{pos:[I;2,32,3],type:\"minecraft:nether_portal\"},{pos:[I;2,47,3],type:\"minecraft:nether_portal\"},{pos:[I;2,32,4],type:\"minecraft:nether_portal\"},{pos:[I;2,47,4],type:\"minecraft:nether_portal\"},{pos:[I;2,32,5],type:\"minecraft:nether_portal\"},{pos:[I;2,47,5],type:\"minecraft:nether_portal\"},{pos:[I;2,32,6],type:\"minecraft:nether_portal\"},{pos:[I;2,47,6],type:\"minecraft:nether_portal\"},{pos:[I;2,32,7],type:\"minecraft:nether_portal\"},{pos:[I;2,47,7],type:\"minecraft:nether_portal\"},{pos:[I;2,32,8],type:\"minecraft:nether_portal\"},{pos:[I;2,47,8],type:\"minecraft:nether_portal\"},{pos:[I;2,32,9],type:\"minecraft:nether_portal\"},{pos:[I;2,47,9],type:\"minecraft:nether_portal\"},{pos:[I;2,32,10],type:\"minecraft:nether_portal\"},{pos:[I;2,47,10],type:\"minecraft:nether_portal\"},{pos:[I;2,32,11],type:\"minecraft:nether_portal\"},{pos:[I;2,47,11],type:\"minecraft:nether_portal\"},{pos:[I;2,32,12],type:\"minecraft:nether_portal\"},{pos:[I;2,47,12],type:\"minecraft:nether_portal\"},{pos:[I;2,32,13],type:\"minecraft:nether_portal\"},{pos:[I;2,47,13],type:\"minecraft:nether_portal\"},{pos:[I;2,32,14],type:\"minecraft:nether_portal\"},{pos:[I;2,47,14],type:\"minecraft:nether_portal\"},{pos:[I;2,32,15],type:\"minecraft:nether_portal\"},{pos:[I;2,47,15],type:\"minecraft:nether_portal\"},{pos:[I;3,32,0],type:\"minecraft:nether_portal\"},{pos:[I;3,47,0],type:\"minecraft:nether_portal\"},{pos:[I;3,32,1],type:\"minecraft:nether_portal\"},{pos:[I;3,47,1],type:\"minecraft:nether_portal\"},{pos:[I;3,32,2],type:\"minecraft:nether_portal\"},{pos:[I;3,47,2],type:\"minecraft:nether_portal\"},{pos:[I;3,32,3],type:\"minecraft:nether_portal\"},{pos:[I;3,47,3],type:\"minecraft:nether_portal\"},{pos:[I;3,32,4],type:\"minecraft:nether_portal\"},{pos:[I;3,47,4],type:\"minecraft:nether_portal\"},{pos:[I;3,32,5],type:\"minecraft:nether_portal\"},{pos:[I;3,47,5],type:\"minecraft:nether_portal\"},{pos:[I;3,32,6],type:\"minecraft:nether_portal\"},{pos:[I;3,47,6],type:\"minecraft:nether_portal\"},{pos:[I;3,32,7],type:\"minecraft:nether_portal\"},{pos:[I;3,47,7],type:\"minecraft:nether_portal\"},{pos:[I;3,32,8],type:\"minecraft:nether_portal\"},{pos:[I;3,47,8],type:\"minecraft:nether_portal\"},{pos:[I;3,32,9],type:\"minecraft:nether_portal\"},{pos:[I;3,47,9],type:\"minecraft:nether_portal\"},{pos:[I;3,32,10],type:\"minecraft:nether_portal\"},{pos:[I;3,47,10],type:\"minecraft:nether_portal\"},{pos:[I;3,32,11],type:\"minecraft:nether_portal\"},{pos:[I;3,47,11],type:\"minecraft:nether_portal\"},{pos:[I;3,32,12],type:\"minecraft:nether_portal\"},{pos:[I;3,47,12],type:\"minecraft:nether_portal\"},{pos:[I;3,32,13],type:\"minecraft:nether_portal\"},{pos:[I;3,47,13],type:\"minecraft:nether_portal\"},{pos:[I;3,32,14],type:\"minecraft:nether_portal\"},{pos:[I;3,47,14],type:\"minecraft:nether_portal\"},{pos:[I;3,32,15],type:\"minecraft:nether_portal\"},{pos:[I;3,47,15],type:\"minecraft:nether_portal\"},{pos:[I;4,32,0],type:\"minecraft:nether_portal\"},{pos:[I;4,47,0],type:\"minecraft:nether_portal\"},{pos:[I;4,32,1],type:\"minecraft:nether_portal\"},{pos:[I;4,47,1],type:\"minecraft:nether_portal\"},{pos:[I;4,32,2],type:\"minecraft:nether_portal\"},{pos:[I;4,47,2],type:\"minecraft:nether_portal\"},{pos:[I;4,32,3],type:\"minecraft:nether_portal\"},{pos:[I;4,47,3],type:\"minecraft:nether_portal\"},{pos:[I;4,32,4],type:\"minecraft:nether_portal\"},{pos:[I;4,47,4],type:\"minecraft:nether_portal\"},{pos:[I;4,32,5],type:\"minecraft:nether_portal\"},{pos:[I;4,47,5],type:\"minecraft:nether_portal\"},{pos:[I;4,32,6],type:\"minecraft:nether_portal\"},{pos:[I;4,47,6],type:\"minecraft:nether_portal\"},{pos:[I;4,32,7],type:\"minecraft:nether_portal\"},{pos:[I;4,47,7],type:\"minecraft:nether_portal\"},{pos:[I;4,32,8],type:\"minecraft:nether_portal\"},{pos:[I;4,47,8],type:\"minecraft:nether_portal\"},{pos:[I;4,32,9],type:\"minecraft:nether_portal\"},{pos:[I;4,47,9],type:\"minecraft:nether_portal\"},{pos:[I;4,32,10],type:\"minecraft:nether_portal\"},{pos:[I;4,47,10],type:\"minecraft:nether_portal\"},{pos:[I;4,32,11],type:\"minecraft:nether_portal\"},{pos:[I;4,47,11],type:\"minecraft:nether_portal\"},{pos:[I;4,32,12],type:\"minecraft:nether_portal\"},{pos:[I;4,47,12],type:\"minecraft:nether_portal\"},{pos:[I;4,32,13],type:\"minecraft:nether_portal\"},{pos:[I;4,47,13],type:\"minecraft:nether_portal\"},{pos:[I;4,32,14],type:\"minecraft:nether_portal\"},{pos:[I;4,47,14],type:\"minecraft:nether_portal\"},{pos:[I;4,32,15],type:\"minecraft:nether_portal\"},{pos:[I;4,47,15],type:\"minecraft:nether_portal\"},{pos:[I;5,32,0],type:\"minecraft:nether_portal\"},{pos:[I;5,47,0],type:\"minecraft:nether_portal\"},{pos:[I;5,32,1],type:\"minecraft:nether_portal\"},{pos:[I;5,47,1],type:\"minecraft:nether_portal\"},{pos:[I;5,32,2],type:\"minecraft:nether_portal\"},{pos:[I;5,47,2],type:\"minecraft:nether_portal\"},{pos:[I;5,32,3],type:\"minecraft:nether_portal\"},{pos:[I;5,47,3],type:\"minecraft:nether_portal\"},{pos:[I;5,32,4],type:\"minecraft:nether_portal\"},{pos:[I;5,47,4],type:\"minecraft:nether_portal\"},{pos:[I;5,32,5],type:\"minecraft:nether_portal\"},{pos:[I;5,47,5],type:\"minecraft:nether_portal\"},{pos:[I;5,32,6],type:\"minecraft:nether_portal\"},{pos:[I;5,47,6],type:\"minecraft:nether_portal\"},{pos:[I;5,32,7],type:\"minecraft:nether_portal\"},{pos:[I;5,47,7],type:\"minecraft:nether_portal\"},{pos:[I;5,32,8],type:\"minecraft:nether_portal\"},{pos:[I;5,47,8],type:\"minecraft:nether_portal\"},{pos:[I;5,32,9],type:\"minecraft:nether_portal\"},{pos:[I;5,47,9],type:\"minecraft:nether_portal\"},{pos:[I;5,32,10],type:\"minecraft:nether_portal\"},{pos:[I;5,47,10],type:\"minecraft:nether_portal\"},{pos:[I;5,32,11],type:\"minecraft:nether_portal\"},{pos:[I;5,47,11],type:\"minecraft:nether_portal\"},{pos:[I;5,32,12],type:\"minecraft:nether_portal\"},{pos:[I;5,47,12],type:\"minecraft:nether_portal\"},{pos:[I;5,32,13],type:\"minecraft:nether_portal\"},{pos:[I;5,47,13],type:\"minecraft:nether_portal\"},{pos:[I;5,32,14],type:\"minecraft:nether_portal\"},{pos:[I;5,47,14],type:\"minecraft:nether_portal\"},{pos:[I;5,32,15],type:\"minecraft:nether_portal\"},{pos:[I;5,47,15],type:\"minecraft:nether_portal\"},{pos:[I;6,32,0],type:\"minecraft:nether_portal\"},{pos:[I;6,47,0],type:\"minecraft:nether_portal\"},{pos:[I;6,32,1],type:\"minecraft:nether_portal\"},{pos:[I;6,47,1],type:\"minecraft:nether_portal\"},{pos:[I;6,32,2],type:\"minecraft:nether_portal\"},{pos:[I;6,47,2],type:\"minecraft:nether_portal\"},{pos:[I;6,32,3],type:\"minecraft:nether_portal\"},{pos:[I;6,47,3],type:\"minecraft:nether_portal\"},{pos:[I;6,32,4],type:\"minecraft:nether_portal\"},{pos:[I;6,47,4],type:\"minecraft:nether_portal\"},{pos:[I;6,32,5],type:\"minecraft:nether_portal\"},{pos:[I;6,47,5],type:\"minecraft:nether_portal\"},{pos:[I;6,32,6],type:\"minecraft:nether_portal\"},{pos:[I;6,47,6],type:\"minecraft:nether_portal\"},{pos:[I;6,32,7],type:\"minecraft:nether_portal\"},{pos:[I;6,47,7],type:\"minecraft:nether_portal\"},{pos:[I;6,32,8],type:\"minecraft:nether_portal\"},{pos:[I;6,47,8],type:\"minecraft:nether_portal\"},{pos:[I;6,32,9],type:\"minecraft:nether_portal\"},{pos:[I;6,47,9],type:\"minecraft:nether_portal\"},{pos:[I;6,32,10],type:\"minecraft:nether_portal\"},{pos:[I;6,47,10],type:\"minecraft:nether_portal\"},{pos:[I;6,32,11],type:\"minecraft:nether_portal\"},{pos:[I;6,47,11],type:\"minecraft:nether_portal\"},{pos:[I;6,32,12],type:\"minecraft:nether_portal\"},{pos:[I;6,47,12],type:\"minecraft:nether_portal\"},{pos:[I;6,32,13],type:\"minecraft:nether_portal\"},{pos:[I;6,47,13],type:\"minecraft:nether_portal\"},{pos:[I;6,32,14],type:\"minecraft:nether_portal\"},{pos:[I;6,47,14],type:\"minecraft:nether_portal\"},{pos:[I;6,32,15],type:\"minecraft:nether_portal\"},{pos:[I;6,47,15],type:\"minecraft:nether_portal\"},{pos:[I;7,32,0],type:\"minecraft:nether_portal\"},{pos:[I;7,47,0],type:\"minecraft:nether_portal\"},{pos:[I;7,32,1],type:\"minecraft:nether_portal\"},{pos:[I;7,47,1],type:\"minecraft:nether_portal\"},{pos:[I;7,32,2],type:\"minecraft:nether_portal\"},{pos:[I;7,47,2],type:\"minecraft:nether_portal\"},{pos:[I;7,32,3],type:\"minecraft:nether_portal\"},{pos:[I;7,47,3],type:\"minecraft:nether_portal\"},{pos:[I;7,32,4],type:\"minecraft:nether_portal\"},{pos:[I;7,47,4],type:\"minecraft:nether_portal\"},{pos:[I;7,32,5],type:\"minecraft:nether_portal\"},{pos:[I;7,47,5],type:\"minecraft:nether_portal\"},{pos:[I;7,32,6],type:\"minecraft:nether_portal\"},{pos:[I;7,47,6],type:\"minecraft:nether_portal\"},{pos:[I;7,32,7],type:\"minecraft:nether_portal\"},{pos:[I;7,47,7],type:\"minecraft:nether_portal\"},{pos:[I;7,32,8],type:\"minecraft:nether_portal\"},{pos:[I;7,47,8],type:\"minecraft:nether_portal\"},{pos:[I;7,32,9],type:\"minecraft:nether_portal\"},{pos:[I;7,47,9],type:\"minecraft:nether_portal\"},{pos:[I;7,32,10],type:\"minecraft:nether_portal\"},{pos:[I;7,47,10],type:\"minecraft:nether_portal\"},{pos:[I;7,32,11],type:\"minecraft:nether_portal\"},{pos:[I;7,47,11],type:\"minecraft:nether_portal\"},{pos:[I;7,32,12],type:\"minecraft:nether_portal\"},{pos:[I;7,47,12],type:\"minecraft:nether_portal\"},{pos:[I;7,32,13],type:\"minecraft:nether_portal\"},{pos:[I;7,47,13],type:\"minecraft:nether_portal\"},{pos:[I;7,32,14],type:\"minecraft:nether_portal\"},{pos:[I;7,47,14],type:\"minecraft:nether_portal\"},{pos:[I;7,32,15],type:\"minecraft:nether_portal\"},{pos:[I;7,47,15],type:\"minecraft:nether_portal\"},{pos:[I;8,32,0],type:\"minecraft:nether_portal\"},{pos:[I;8,47,0],type:\"minecraft:nether_portal\"},{pos:[I;8,32,1],type:\"minecraft:nether_portal\"},{pos:[I;8,47,1],type:\"minecraft:nether_portal\"},{pos:[I;8,32,2],type:\"minecraft:nether_portal\"},{pos:[I;8,47,2],type:\"minecraft:nether_portal\"},{pos:[I;8,32,3],type:\"minecraft:nether_portal\"},{pos:[I;8,47,3],type:\"minecraft:nether_portal\"},{pos:[I;8,32,4],type:\"minecraft:nether_portal\"},{pos:[I;8,47,4],type:\"minecraft:nether_portal\"},{pos:[I;8,32,5],type:\"minecraft:nether_portal\"},{pos:[I;8,47,5],type:\"minecraft:nether_portal\"},{pos:[I;8,32,6],type:\"minecraft:nether_portal\"},{pos:[I;8,47,6],type:\"minecraft:nether_portal\"},{pos:[I;8,32,7],type:\"minecraft:nether_portal\"},{pos:[I;8,47,7],type:\"minecraft:nether_portal\"},{pos:[I;8,32,8],type:\"minecraft:nether_portal\"},{pos:[I;8,47,8],type:\"minecraft:nether_portal\"},{pos:[I;8,32,9],type:\"minecraft:nether_portal\"},{pos:[I;8,47,9],type:\"minecraft:nether_portal\"},{pos:[I;8,32,10],type:\"minecraft:nether_portal\"},{pos:[I;8,47,10],type:\"minecraft:nether_portal\"},{pos:[I;8,32,11],type:\"minecraft:nether_portal\"},{pos:[I;8,47,11],type:\"minecraft:nether_portal\"},{pos:[I;8,32,12],type:\"minecraft:nether_portal\"},{pos:[I;8,47,12],type:\"minecraft:nether_portal\"},{pos:[I;8,32,13],type:\"minecraft:nether_portal\"},{pos:[I;8,47,13],type:\"minecraft:nether_portal\"},{pos:[I;8,32,14],type:\"minecraft:nether_portal\"},{pos:[I;8,47,14],type:\"minecraft:nether_portal\"},{pos:[I;8,32,15],type:\"minecraft:nether_portal\"},{pos:[I;8,47,15],type:\"minecraft:nether_portal\"},{pos:[I;9,32,0],type:\"minecraft:nether_portal\"},{pos:[I;9,47,0],type:\"minecraft:nether_portal\"},{pos:[I;9,32,1],type:\"minecraft:nether_portal\"},{pos:[I;9,47,1],type:\"minecraft:nether_portal\"},{pos:[I;9,32,2],type:\"minecraft:nether_portal\"},{pos:[I;9,47,2],type:\"minecraft:nether_portal\"},{pos:[I;9,32,3],type:\"minecraft:nether_portal\"},{pos:[I;9,47,3],type:\"minecraft:nether_portal\"},{pos:[I;9,32,4],type:\"minecraft:nether_portal\"},{pos:[I;9,47,4],type:\"minecraft:nether_portal\"},{pos:[I;9,32,5],type:\"minecraft:nether_portal\"},{pos:[I;9,47,5],type:\"minecraft:nether_portal\"},{pos:[I;9,32,6],type:\"minecraft:nether_portal\"},{pos:[I;9,47,6],type:\"minecraft:nether_portal\"},{pos:[I;9,32,7],type:\"minecraft:nether_portal\"},{pos:[I;9,47,7],type:\"minecraft:nether_portal\"},{pos:[I;9,32,8],type:\"minecraft:nether_portal\"},{pos:[I;9,47,8],type:\"minecraft:nether_portal\"},{pos:[I;9,32,9],type:\"minecraft:nether_portal\"},{pos:[I;9,47,9],type:\"minecraft:nether_portal\"},{pos:[I;9,32,10],type:\"minecraft:nether_portal\"},{pos:[I;9,47,10],type:\"minecraft:nether_portal\"},{pos:[I;9,32,11],type:\"minecraft:nether_portal\"},{pos:[I;9,47,11],type:\"minecraft:nether_portal\"},{pos:[I;9,32,12],type:\"minecraft:nether_portal\"},{pos:[I;9,47,12],type:\"minecraft:nether_portal\"},{pos:[I;9,32,13],type:\"minecraft:nether_portal\"},{pos:[I;9,47,13],type:\"minecraft:nether_portal\"},{pos:[I;9,32,14],type:\"minecraft:nether_portal\"},{pos:[I;9,47,14],type:\"minecraft:nether_portal\"},{pos:[I;9,32,15],type:\"minecraft:nether_portal\"},{pos:[I;9,47,15],type:\"minecraft:nether_portal\"},{pos:[I;10,32,0],type:\"minecraft:nether_portal\"},{pos:[I;10,47,0],type:\"minecraft:nether_portal\"},{pos:[I;10,32,1],type:\"minecraft:nether_portal\"},{pos:[I;10,47,1],type:\"minecraft:nether_portal\"},{pos:[I;10,32,2],type:\"minecraft:nether_portal\"},{pos:[I;10,47,2],type:\"minecraft:nether_portal\"},{pos:[I;10,32,3],type:\"minecraft:nether_portal\"},{pos:[I;10,47,3],type:\"minecraft:nether_portal\"},{pos:[I;10,32,4],type:\"minecraft:nether_portal\"},{pos:[I;10,47,4],type:\"minecraft:nether_portal\"},{pos:[I;10,32,5],type:\"minecraft:nether_portal\"},{pos:[I;10,47,5],type:\"minecraft:nether_portal\"},{pos:[I;10,32,6],type:\"minecraft:nether_portal\"},{pos:[I;10,47,6],type:\"minecraft:nether_portal\"},{pos:[I;10,32,7],type:\"minecraft:nether_portal\"},{pos:[I;10,47,7],type:\"minecraft:nether_portal\"},{pos:[I;10,32,8],type:\"minecraft:nether_portal\"},{pos:[I;10,47,8],type:\"minecraft:nether_portal\"},{pos:[I;10,32,9],type:\"minecraft:nether_portal\"},{pos:[I;10,47,9],type:\"minecraft:nether_portal\"},{pos:[I;10,32,10],type:\"minecraft:nether_portal\"},{pos:[I;10,47,10],type:\"minecraft:nether_portal\"},{pos:[I;10,32,11],type:\"minecraft:nether_portal\"},{pos:[I;10,47,11],type:\"minecraft:nether_portal\"},{pos:[I;10,32,12],type:\"minecraft:nether_portal\"},{pos:[I;10,47,12],type:\"minecraft:nether_portal\"},{pos:[I;10,32,13],type:\"minecraft:nether_portal\"},{pos:[I;10,47,13],type:\"minecraft:nether_portal\"},{pos:[I;10,32,14],type:\"minecraft:nether_portal\"},{pos:[I;10,47,14],type:\"minecraft:nether_portal\"},{pos:[I;10,32,15],type:\"minecraft:nether_portal\"},{pos:[I;10,47,15],type:\"minecraft:nether_portal\"},{pos:[I;11,32,0],type:\"minecraft:nether_portal\"},{pos:[I;11,47,0],type:\"minecraft:nether_portal\"},{pos:[I;11,32,1],type:\"minecraft:nether_portal\"},{pos:[I;11,47,1],type:\"minecraft:nether_portal\"},{pos:[I;11,32,2],type:\"minecraft:nether_portal\"},{pos:[I;11,47,2],type:\"minecraft:nether_portal\"},{pos:[I;11,32,3],type:\"minecraft:nether_portal\"},{pos:[I;11,47,3],type:\"minecraft:nether_portal\"},{pos:[I;11,32,4],type:\"minecraft:nether_portal\"},{pos:[I;11,47,4],type:\"minecraft:nether_portal\"},{pos:[I;11,32,5],type:\"minecraft:nether_portal\"},{pos:[I;11,47,5],type:\"minecraft:nether_portal\"},{pos:[I;11,32,6],type:\"minecraft:nether_portal\"},{pos:[I;11,47,6],type:\"minecraft:nether_portal\"},{pos:[I;11,32,7],type:\"minecraft:nether_portal\"},{pos:[I;11,47,7],type:\"minecraft:nether_portal\"},{pos:[I;11,32,8],type:\"minecraft:nether_portal\"},{pos:[I;11,47,8],type:\"minecraft:nether_portal\"},{pos:[I;11,32,9],type:\"minecraft:nether_portal\"},{pos:[I;11,47,9],type:\"minecraft:nether_portal\"},{pos:[I;11,32,10],type:\"minecraft:nether_portal\"},{pos:[I;11,47,10],type:\"minecraft:nether_portal\"},{pos:[I;11,32,11],type:\"minecraft:nether_portal\"},{pos:[I;11,47,11],type:\"minecraft:nether_portal\"},{pos:[I;11,32,12],type:\"minecraft:nether_portal\"},{pos:[I;11,47,12],type:\"minecraft:nether_portal\"},{pos:[I;11,32,13],type:\"minecraft:nether_portal\"},{pos:[I;11,47,13],type:\"minecraft:nether_portal\"},{pos:[I;11,32,14],type:\"minecraft:nether_portal\"},{pos:[I;11,47,14],type:\"minecraft:nether_portal\"},{pos:[I;11,32,15],type:\"minecraft:nether_portal\"},{pos:[I;11,47,15],type:\"minecraft:nether_portal\"},{pos:[I;12,32,0],type:\"minecraft:nether_portal\"},{pos:[I;12,47,0],type:\"minecraft:nether_portal\"},{pos:[I;12,32,1],type:\"minecraft:nether_portal\"},{pos:[I;12,47,1],type:\"minecraft:nether_portal\"},{pos:[I;12,32,2],type:\"minecraft:nether_portal\"},{pos:[I;12,47,2],type:\"minecraft:nether_portal\"},{pos:[I;12,32,3],type:\"minecraft:nether_portal\"},{pos:[I;12,47,3],type:\"minecraft:nether_portal\"},{pos:[I;12,32,4],type:\"minecraft:nether_portal\"},{pos:[I;12,47,4],type:\"minecraft:nether_portal\"},{pos:[I;12,32,5],type:\"minecraft:nether_portal\"},{pos:[I;12,47,5],type:\"minecraft:nether_portal\"},{pos:[I;12,32,6],type:\"minecraft:nether_portal\"},{pos:[I;12,47,6],type:\"minecraft:nether_portal\"},{pos:[I;12,32,7],type:\"minecraft:nether_portal\"},{pos:[I;12,47,7],type:\"minecraft:nether_portal\"},{pos:[I;12,32,8],type:\"minecraft:nether_portal\"},{pos:[I;12,47,8],type:\"minecraft:nether_portal\"},{pos:[I;12,32,9],type:\"minecraft:nether_portal\"},{pos:[I;12,47,9],type:\"minecraft:nether_portal\"},{pos:[I;12,32,10],type:\"minecraft:nether_portal\"},{pos:[I;12,47,10],type:\"minecraft:nether_portal\"},{pos:[I;12,32,11],type:\"minecraft:nether_portal\"},{pos:[I;12,47,11],type:\"minecraft:nether_portal\"},{pos:[I;12,32,12],type:\"minecraft:nether_portal\"},{pos:[I;12,47,12],type:\"minecraft:nether_portal\"},{pos:[I;12,32,13],type:\"minecraft:nether_portal\"},{pos:[I;12,47,13],type:\"minecraft:nether_portal\"},{pos:[I;12,32,14],type:\"minecraft:nether_portal\"},{pos:[I;12,47,14],type:\"minecraft:nether_portal\"},{pos:[I;12,32,15],type:\"minecraft:nether_portal\"},{pos:[I;12,47,15],type:\"minecraft:nether_portal\"},{pos:[I;13,32,0],type:\"minecraft:nether_portal\"},{pos:[I;13,47,0],type:\"minecraft:nether_portal\"},{pos:[I;13,32,1],type:\"minecraft:nether_portal\"},{pos:[I;13,47,1],type:\"minecraft:nether_portal\"},{pos:[I;13,32,2],type:\"minecraft:nether_portal\"},{pos:[I;13,47,2],type:\"minecraft:nether_portal\"},{pos:[I;13,32,3],type:\"minecraft:nether_portal\"},{pos:[I;13,47,3],type:\"minecraft:nether_portal\"},{pos:[I;13,32,4],type:\"minecraft:nether_portal\"},{pos:[I;13,47,4],type:\"minecraft:nether_portal\"},{pos:[I;13,32,5],type:\"minecraft:nether_portal\"},{pos:[I;13,47,5],type:\"minecraft:nether_portal\"},{pos:[I;13,32,6],type:\"minecraft:nether_portal\"},{pos:[I;13,47,6],type:\"minecraft:nether_portal\"},{pos:[I;13,32,7],type:\"minecraft:nether_portal\"},{pos:[I;13,47,7],type:\"minecraft:nether_portal\"},{pos:[I;13,32,8],type:\"minecraft:nether_portal\"},{pos:[I;13,47,8],type:\"minecraft:nether_portal\"},{pos:[I;13,32,9],type:\"minecraft:nether_portal\"},{pos:[I;13,47,9],type:\"minecraft:nether_portal\"},{pos:[I;13,32,10],type:\"minecraft:nether_portal\"},{pos:[I;13,47,10],type:\"minecraft:nether_portal\"},{pos:[I;13,32,11],type:\"minecraft:nether_portal\"},{pos:[I;13,47,11],type:\"minecraft:nether_portal\"},{pos:[I;13,32,12],type:\"minecraft:nether_portal\"},{pos:[I;13,47,12],type:\"minecraft:nether_portal\"},{pos:[I;13,32,13],type:\"minecraft:nether_portal\"},{pos:[I;13,47,13],type:\"minecraft:nether_portal\"},{pos:[I;13,32,14],type:\"minecraft:nether_portal\"},{pos:[I;13,47,14],type:\"minecraft:nether_portal\"},{pos:[I;13,32,15],type:\"minecraft:nether_portal\"},{pos:[I;13,47,15],type:\"minecraft:nether_portal\"},{pos:[I;14,32,0],type:\"minecraft:nether_portal\"},{pos:[I;14,47,0],type:\"minecraft:nether_portal\"},{pos:[I;14,32,1],type:\"minecraft:nether_portal\"},{pos:[I;14,47,1],type:\"minecraft:nether_portal\"},{pos:[I;14,32,2],type:\"minecraft:nether_portal\"},{pos:[I;14,47,2],type:\"minecraft:nether_portal\"},{pos:[I;14,32,3],type:\"minecraft:nether_portal\"},{pos:[I;14,47,3],type:\"minecraft:nether_portal\"},{pos:[I;14,32,4],type:\"minecraft:nether_portal\"},{pos:[I;14,47,4],type:\"minecraft:nether_portal\"},{pos:[I;14,32,5],type:\"minecraft:nether_portal\"},{pos:[I;14,47,5],type:\"minecraft:nether_portal\"},{pos:[I;14,32,6],type:\"minecraft:nether_portal\"},{pos:[I;14,47,6],type:\"minecraft:nether_portal\"},{pos:[I;14,32,7],type:\"minecraft:nether_portal\"},{pos:[I;14,47,7],type:\"minecraft:nether_portal\"},{pos:[I;14,32,8],type:\"minecraft:nether_portal\"},{pos:[I;14,47,8],type:\"minecraft:nether_portal\"},{pos:[I;14,32,9],type:\"minecraft:nether_portal\"},{pos:[I;14,47,9],type:\"minecraft:nether_portal\"},{pos:[I;14,32,10],type:\"minecraft:nether_portal\"},{pos:[I;14,47,10],type:\"minecraft:nether_portal\"},{pos:[I;14,32,11],type:\"minecraft:nether_portal\"},{pos:[I;14,47,11],type:\"minecraft:nether_portal\"},{pos:[I;14,32,12],type:\"minecraft:nether_portal\"},{pos:[I;14,47,12],type:\"minecraft:nether_portal\"},{pos:[I;14,32,13],type:\"minecraft:nether_portal\"},{pos:[I;14,47,13],type:\"minecraft:nether_portal\"},{pos:[I;14,32,14],type:\"minecraft:nether_portal\"},{pos:[I;14,47,14],type:\"minecraft:nether_portal\"},{pos:[I;14,32,15],type:\"minecraft:nether_portal\"},{pos:[I;14,47,15],type:\"minecraft:nether_portal\"},{pos:[I;15,32,0],type:\"minecraft:nether_portal\"},{pos:[I;15,47,0],type:\"minecraft:nether_portal\"},{pos:[I;15,32,1],type:\"minecraft:nether_portal\"},{pos:[I;15,47,1],type:\"minecraft:nether_portal\"},{pos:[I;15,32,2],type:\"minecraft:nether_portal\"},{pos:[I;15,47,2],type:\"minecraft:nether_portal\"},{pos:[I;15,32,3],type:\"minecraft:nether_portal\"},{pos:[I;15,47,3],type:\"minecraft:nether_portal\"},{pos:[I;15,32,4],type:\"minecraft:nether_portal\"},{pos:[I;15,47,4],type:\"minecraft:nether_portal\"},{pos:[I;15,32,5],type:\"minecraft:nether_portal\"},{pos:[I;15,47,5],type:\"minecraft:nether_portal\"},{pos:[I;15,32,6],type:\"minecraft:nether_portal\"},{pos:[I;15,47,6],type:\"minecraft:nether_portal\"},{pos:[I;15,32,7],type:\"minecraft:nether_portal\"},{pos:[I;15,47,7],type:\"minecraft:nether_portal\"},{pos:[I;15,32,8],type:\"minecraft:nether_portal\"},{pos:[I;15,47,8],type:\"minecraft:nether_portal\"},{pos:[I;15,32,9],type:\"minecraft:nether_portal\"},{pos:[I;15,47,9],type:\"minecraft:nether_portal\"},{pos:[I;15,32,10],type:\"minecraft:nether_portal\"},{pos:[I;15,47,10],type:\"minecraft:nether_portal\"},{pos:[I;15,32,11],type:\"minecraft:nether_portal\"},{pos:[I;15,47,11],type:\"minecraft:nether_portal\"},{pos:[I;15,32,12],type:\"minecraft:nether_portal\"},{pos:[I;15,47,12],type:\"minecraft:nether_portal\"},{pos:[I;15,32,13],type:\"minecraft:nether_portal\"},{pos:[I;15,47,13],type:\"minecraft:nether_portal\"},{pos:[I;15,32,14],type:\"minecraft:nether_portal\"},{pos:[I;15,47,14],type:\"minecraft:nether_portal\"},{pos:[I;15,32,15],type:\"minecraft:nether_portal\"},{pos:[I;15,47,15],type:\"minecraft:nether_portal\"}]}}}"
+      },
+      "sha256": "7ee45ee0bcdd53fb201341e2f7e27e3387cc3f9a67e9cc5e15b7f12e40e7f4d2",
+      "source": "published"
+    },
+    {
+      "id": "poi-bad-sections-and-good",
+      "input": {
+        "op": "poi",
+        "x": 0,
+        "z": 0,
+        "min_y": -64,
+        "sections": 24,
+        "snbt": "{DataVersion:5023,Sections:{\"-4\":{Valid:1b},\"-3\":5,\"-2\":{Valid:1b,Records:[{pos:[I;1],type:\"minecraft:home\"}]},\"-1\":{Valid:1b,Records:[{pos:[I;1,2,3],type:\"minecraft:home\"},1]},\"0\":{Valid:1b,Records:[{pos:[I;4,5,6],type:\"minecraft:meeting\",free_tickets:32}]},\"7\":{Valid:1b,Records:[]}}}"
+      },
+      "sha256": "9cf3e55f18e53456447ee85cf374f9bd9967e1a285ad25cef1493f4a84b048f6",
+      "source": "published"
+    },
+    {
+      "id": "early-poi-height-rename-filter",
+      "input": {
+        "op": "poi",
+        "x": 0,
+        "z": 0,
+        "min_y": -64,
+        "sections": 24,
+        "snbt": "{DataVersion:1945,\"0\":[{pos:[I;1,2,3],type:bee_hive},{pos:[I;1,2,4],type:\"minecraft:nitwit\"},{pos:[I;1,2,5],type:home},5],\"17\":[{pos:[I;1,273,3],type:home}]}"
+      },
+      "sha256": "797710d3e7c96e45479683431f79ad4196ca94f32016173bdd0662fbe20c5044",
+      "source": "pinned_native_supplemental"
+    },
+    {
+      "id": "old-poi-invalidate",
+      "input": {
+        "op": "poi",
+        "x": 0,
+        "z": 0,
+        "min_y": -64,
+        "sections": 24,
+        "snbt": "{DataVersion:2217,Sections:{\"0\":{Valid:1b,Records:[{pos:[I;5,3,7],type:\"minecraft:home\"}]}}}"
+      },
+      "sha256": "509ac9665fd7093657bb911901beff4b96dc5f1c2cb110b9f76cc7aafe600940",
+      "source": "pinned_native_supplemental"
+    },
+    {
+      "id": "old-poi-remove-unemployed",
+      "input": {
+        "op": "poi",
+        "x": 0,
+        "z": 0,
+        "min_y": -64,
+        "sections": 24,
+        "snbt": "{DataVersion:3096,Sections:{\"0\":{Valid:1b,Records:[{pos:[I;5,3,7],type:\"minecraft:unemployed\"},{pos:[I;1,2,3],type:\"minecraft:meeting\"},{pos:[I;5,3,6],type:1}]}}}"
+      },
+      "sha256": "d5bbb7066163f0d7f20d536e48445edd3571915910211c28a7d59c9a53f0a084",
+      "source": "pinned_native_supplemental"
+    }
+  ]
+}

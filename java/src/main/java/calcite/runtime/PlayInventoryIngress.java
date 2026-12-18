@@ -10,6 +10,7 @@ import calcite.wire.PlayContainerPackets;
 import calcite.wire.ProtocolException;
 import calcite.wire.TcpFrameCodec;
 import java.util.Objects;
+import java.util.ArrayList;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
@@ -58,6 +59,22 @@ public final class PlayInventoryIngress {
         begin(out);
         try { menu.broadcast(); }
         finally { output = null; }
+    }
+
+    /** Clean-path menu close and full repair from the same menu, not its stale bootstrap packet. */
+    byte[] cleanRegistryContent() throws ProtocolException {
+        var packets = new ArrayList<byte[]>();
+        begin(packets::add);
+        try {
+            if (menu.world().carried() != null) throw new ProtocolException("registry resume requires a clean inventory cursor");
+            for (int slot = 0; slot <= 4; slot++)
+                if (menu.world().slot(slot) != null) throw new ProtocolException("registry resume requires an empty crafting grid");
+            binding.close(PlayContainerPackets.writeClose(0));
+            menu.sendAll();
+            if (packets.size() != 1 || new PacketReader(packets.getFirst()).varInt() != CONTENT)
+                throw new IllegalStateException("registry inventory resume requires one full content packet");
+            return packets.getFirst();
+        } finally { output = null; }
     }
 
     void attach() {

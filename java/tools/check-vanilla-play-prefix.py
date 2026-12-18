@@ -114,6 +114,20 @@ public final class EmitPlayPrefix {
 }
 """
 
+ENTITY_EMITTER = """package calcite.wire;
+import java.io.*;
+import java.nio.file.*;
+public final class EmitPlayPrefix {
+    public static void main(String[] args) throws Exception {
+        try(var out=new DataOutputStream(Files.newOutputStream(Path.of(args[0])))) {
+            for(byte[] b:PlayEntityPacketsTest.emitFixture()) {
+                out.writeByte(4); out.writeInt(b.length); out.write(b);
+            }
+        }
+    }
+}
+"""
+
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
@@ -126,6 +140,7 @@ def main():
     choice.add_argument("--chat", action="store_true", help="check the seven synthetic signed-chat fixtures")
     choice.add_argument("--registries", type=Path, help="locally generated pinned registry-wire-779.bin")
     choice.add_argument("--pinned-play", type=Path, help="check the actual-registry clean Play metadata fixture")
+    choice.add_argument("--entities", action="store_true", help="check the post-join entity tracking fixture")
     p.add_argument("--ecj", type=Path, help="local Eclipse Java compiler when --jdk25 points to a JRE")
     p.add_argument("--build", type=Path, default=Path(__file__).resolve().parents[1] / "target/jdk-build",
                    help="directory with classes and test-classes after ./build.sh test")
@@ -156,7 +171,7 @@ def main():
                         jar.write(bundle.read(entry))
         emit = tmp / "EmitPlayPrefix.java"
         mode = (BOOTSTRAP_EMITTER if a.bootstrap else TAIL_EMITTER if a.tail else CHAT_EMITTER if a.chat
-                else REGISTRY_EMITTER if a.registries else PINNED_PLAY_EMITTER if a.pinned_play else EMITTER)
+                else REGISTRY_EMITTER if a.registries else PINNED_PLAY_EMITTER if a.pinned_play else ENTITY_EMITTER if a.entities else EMITTER)
         emit.write_text(mode, encoding="utf-8")
         local = os.pathsep.join(map(str, [out, build/"classes", build/"test-classes"]))
         check(*compile_java, "-proc:none", "-cp", local, "-d", out, emit, cwd=tmp)
@@ -174,6 +189,11 @@ def main():
         check(jdk/"java", "-Xmx768m", "-cp", vanilla, "calcite.rig.vanilla."+probe, data, *(["chat"] if a.chat else []), cwd=tmp)
         if a.registries:
             check(jdk/"java", "-Xmx768m", "-cp", vanilla, "calcite.rig.vanilla.RegistrySnapshotCheck", data, cwd=tmp)
+        if a.entities:
+            velocity_probe = Path(__file__).resolve().parent/"reference/EntityVelocityOracle.java"
+            entity_cp = os.pathsep.join([vanilla,str(build/"classes")])
+            check(*compile_java, "-proc:none", "-cp", entity_cp, "-d", out, velocity_probe, cwd=tmp)
+            check(jdk/"java", "-Xmx768m", "-cp", entity_cp, "calcite.rig.vanilla.EntityVelocityOracle", cwd=tmp)
 
 
 if __name__ == "__main__":

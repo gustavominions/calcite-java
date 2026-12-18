@@ -4,12 +4,14 @@ import calcite.runtime.TicketsOracle;
 import calcite.runtime.TicksOracle;
 import calcite.world.BlockStateOracle;
 import calcite.world.ChunkOracle;
+import calcite.world.EntityPoiOracle;
 import calcite.world.LevelDataOracle;
 import calcite.world.LevelsOracle;
 import calcite.world.LightOracle;
 import calcite.world.NoiseOracle;
 import calcite.world.PaletteOracle;
 import calcite.world.RngOracle;
+import calcite.world.RegionOracle;
 import calcite.world.SpawnOracle;
 
 import java.io.BufferedInputStream;
@@ -33,7 +35,7 @@ public final class Main {
     private static final Map<String, Integer> PROBES = Map.ofEntries(
             Map.entry("ping", 1), Map.entry("math", 2), Map.entry("strictmath", 2), Map.entry("mth", 2),
             Map.entry("rng", 1), Map.entry("ticks", 1), Map.entry("tickets", 1), Map.entry("palette", 1),
-            Map.entry("collections", 1), Map.entry("allow_list", 1), Map.entry("levels", 1), Map.entry("block_state", 1), Map.entry("noise", 1), Map.entry("chunk", 1), Map.entry("light", 1), Map.entry("level_data", 1), Map.entry("spawn", 1), Map.entry("stats", 1));
+            Map.entry("collections", 1), Map.entry("allow_list", 1), Map.entry("levels", 1), Map.entry("block_state", 1), Map.entry("noise", 1), Map.entry("chunk", 1), Map.entry("light", 1), Map.entry("level_data", 1), Map.entry("spawn", 1), Map.entry("stats", 1), Map.entry("region", 1), Map.entry("entities_poi", 1));
     private Main() {}
 
     public static void main(String[] args) throws IOException {
@@ -148,6 +150,15 @@ public final class Main {
                     if (!f.blobs.isEmpty()) throw new IllegalArgumentException("level_data takes no blobs");
                     h.put("output", Map.of());
                     yield new Frame(h, List.of(LevelDataOracle.run(input)));
+                }
+                case "entities_poi" -> {
+                    if (!f.blobs.isEmpty()) throw new IllegalArgumentException("`entities_poi` takes no blobs");
+                    h.put("output", Map.of());
+                    yield new Frame(h, List.of(EntityPoiOracle.run(input)));
+                }
+                case "region" -> {
+                    h.put("output", Map.of());
+                    yield new Frame(h, List.of(RegionOracle.run(input, f.blobs)));
                 }
                 case "stats" -> {
                     if (!f.blobs.isEmpty()) throw new IllegalArgumentException("stats takes no blobs");

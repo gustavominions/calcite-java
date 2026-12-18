@@ -55,6 +55,10 @@ public final class InventoryMenu<S> {
         default boolean ordinarySwapSlot(int n) { return ordinaryPickup(n); }
         /** Raw inventory write without the clicked slot's set-by-player equipment callback. */
         default void putSwapSource(int n, S stack) { setSlot(n, stack); }
+        /** Resolve the current Equippable preference from the registry; non-equipment uses MAINHAND. */
+        default PlayerInventory.Equipment quickMoveEquipment(S stack) { return PlayerInventory.Equipment.MAINHAND; }
+        /** Match item.isStackable, including the registry's damage/unbreakable component rules. */
+        default boolean quickMoveStackable(S stack) { return itemMaximum(stack) > 1; }
         /** A special slot/owner may restrict otherwise matching stacks; the result slot is always excluded. */
         default boolean mayCollectIntoCursor(int n, S cursor, S donor) { return true; }
         /** Full removal is a player slot clear; a partial split must not synthesize an equipment change. */
@@ -263,6 +267,10 @@ public final class InventoryMenu<S> {
                 }
             }
             return ActionOutcome.DONE;
+        }
+        if (h.input() == Input.QUICK_MOVE) {
+            ActionOutcome move = ShiftTransfer.execute(world, h.slot(), h.button());
+            return move == ActionOutcome.UNSUPPORTED ? world.specialClick(h) : move;
         }
         if (h.input() == Input.SWAP) {
             ActionOutcome swap = HotbarSwap.execute(world, h.slot(), h.button());

@@ -1,0 +1,134 @@
+package calcite.world;
+
+import calcite.wire.NbtCodec.CompoundTag;
+import calcite.wire.NbtCodec.LongArrayTag;
+import calcite.wire.NbtCodec.Tag;
+import calcite.world.LightSectionTopology.Section;
+import calcite.world.SavedChunkFeed.LoadedChunk;
+
+import java.io.IOException;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HexFormat;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.TreeSet;
+
+/**
+ * Detached, explicitly applied state of a saved-world edit batch. Caller must exclusively own
+ * all target regions; no automatic saves are installed. A cross-region commit is not a transaction.
+ */
+public final class SavedWorldWritePlan {
+    public record Region(int x, int z) {
+        public static Region containing(ChunkPos chunk) { return new Region(chunk.regionX(), chunk.regionZ()); }
+    }
+
+    record Entry(ChunkPos position, String expectedDigest, byte[] binary) {
+        Entry {
+            Objects.requireNonNull(expectedDigest, "the chunk must have an original source");
+            binary = binary.clone();
+        }
+        @Override public byte[] binary() { return binary.clone(); }
+    }
+
+    private final List<Entry> entries;
+    SavedWorldWritePlan(List<Entry> entries) { this.entries = List.copyOf(entries); }
+
+    public List<ChunkPos> chunks() { return entries.stream().map(Entry::position).toList(); }
+
+    /**
+     * Compare every existing chunk to its exact input bytes before writing any member.
+     * Holds the region handles' locks across validation and publication. I/O failures can
+     * leave a partial multi-region commit; reopen and revalidate before retrying.
+     */
+    public void writeTo(Map<Region, AnvilRegionFile> ownedRegions, AnvilCompression compression, int timestamp) throws IOException {
+        Objects.requireNonNull(compression, "compression");
+        var regions = Map.copyOf(ownedRegions);
+        var ordered = entries.stream().map(e -> Region.containing(e.position)).distinct().sorted(
+                Comparator.comparingInt(Region::x).thenComparingInt(Region::z)).toList();
+        for (var region : ordered) {
+            if (!regions.containsKey(region)) throw new IOException("save is missing owned region " + region);
+        }
+        acquire(ordered, 0, regions, compression, timestamp);
+    }
+
+    private void acquire(List<Region> keys, int at, Map<Region, AnvilRegionFile> regions, AnvilCompression compression,
+                         int timestamp) throws IOException {
+        if (at < keys.size()) {
+            var file = regions.get(keys.get(at));
+            synchronized (file) { acquire(keys, at + 1, regions, compression, timestamp); }
+            return;
+        }
+        for (var entry : entries) {
+            var file = regions.get(Region.containing(entry.position));
+            file.checkReplacePreflight(entry.position);
+            var current = file.read(entry.position);
+            if (current.isEmpty() || !entry.expectedDigest.equals(digest(current.get())))
+                throw new IOException("saved chunk no longer matches the source snapshot at " + entry.position);
+        }
+        // Compression can fail even if a region's metadata is sound; finish it before any write.
+        var payloads = new ArrayList<byte[]>(entries.size());
+        for (var entry : entries) payloads.add(compression.compress(entry.binary));
+        for (int i = 0; i < entries.size(); i++) {
+            var entry = entries.get(i);
+            regions.get(Region.containing(entry.position)).writePreflightCompressed(entry.position, payloads.get(i), compression, timestamp);
+        }
+    }
+
+    static Entry prepare(LoadedChunk c, Set<Integer> lightChanges, Set<Integer> blockChanges,
+                         WorldLighting engine, boolean hasSky) throws IOException {
+        var registry = VanillaWorldRegistries.v26_4_1();
+        var original = c.originalDocument();
+        var result = original;
+        var affected = new TreeSet<>(lightChanges);
+        affected.addAll(blockChanges);
+        for (int y : affected) {
+            var existed = original.section(y);
+            var section = existed.orElseGet(() -> ChunkSectionNbt.create(y));
+            if (blockChanges.contains(y)) section = c.world().copySectionPalettes(section, registry.blockStates(), registry.biomes());
+            if (lightChanges.contains(y)) {
+                var at = new Section(c.position().x(), y, c.position().z());
+                var block = savedLayer(engine, false, at);
+                var sky = hasSky ? savedLayer(engine, true, at) : null;
+                section = section.withLight(false, block);
+                if (hasSky) section = section.withLight(true, sky);
+                // A section that had only light can disappear when that layer is removed.
+                // Preserve original section entries (including unknown tags) even if now empty.
+                if (existed.isEmpty() && !blockChanges.contains(y) && block == null && sky == null) continue;
+            }
+            result = result.withSection(section);
+        }
+        if (!blockChanges.isEmpty()) {
+            var root = new LinkedHashMap<>(result.tag().children());
+            var maps = new LinkedHashMap<String, Tag>();
+            if (root.get("Heightmaps") instanceof CompoundTag saved) maps.putAll(saved.children());
+            for (var kind : List.of(WorldChunk.Heightmap.OCEAN_FLOOR, WorldChunk.Heightmap.MOTION_BLOCKING_NO_LEAVES,
+                    WorldChunk.Heightmap.MOTION_BLOCKING, WorldChunk.Heightmap.WORLD_SURFACE))
+                maps.put(kind.name(), new LongArrayTag(c.world().heightWords(kind)));
+            root.put("Heightmaps", new CompoundTag(maps));
+            result = result.withTag(new CompoundTag(root));
+        }
+        byte[] bytes = result.bytes();
+        // The writer may add palettes and light. Revalidate the produced bytes against the same
+        // named-root, depth, element and byte budgets the reader applies before any mutation.
+        if (!ChunkNbtDocument.read(bytes).position().equals(c.position())) throw new IOException("save moved a chunk");
+        return new Entry(c.position(), c.sourceDigest(), bytes);
+    }
+
+    private static NibbleLayer savedLayer(WorldLighting engine, boolean sky, Section s) {
+        return engine.dataForPacket(sky,s).filter(layer -> !layer.isEmpty()).orElse(null);
+    }
+
+    static String digest(byte[] bytes) {
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
+        } catch (NoSuchAlgorithmException unavailable) {
+            throw new AssertionError("SHA-256 required by Java", unavailable);
+        }
+    }
+}

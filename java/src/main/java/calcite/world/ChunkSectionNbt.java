@@ -78,6 +78,12 @@ public final class ChunkSectionNbt {
         long[] words = packed.data();
         if (words != null) fields.put("data", new LongArrayTag(words));
         fields.put("palette", binaryPaletteList(names));
+        if (original.children().get(name(kind)) instanceof CompoundTag prior) {
+            for (var e : prior.children().entrySet()) {
+                if (!e.getKey().equals("data") && !e.getKey().equals("palette"))
+                    fields.put(e.getKey(), e.getValue());
+            }
+        }
         return with(name(kind), new CompoundTag(fields));
     }
 

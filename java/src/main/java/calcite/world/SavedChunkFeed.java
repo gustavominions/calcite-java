@@ -64,7 +64,7 @@ public final class SavedChunkFeed {
     }
 
     public Optional<ChunkPacket> read(ChunkPos position) throws IOException {
-        return readLoaded(position).map(LoadedChunk::packet);
+        return readLoaded(position, false).map(LoadedChunk::packet);
     }
 
     Dimension dimension() { return dimension; }
@@ -76,7 +76,8 @@ public final class SavedChunkFeed {
     }
 
     record LoadedChunk(ChunkPos position, WorldChunk world, List<NibbleLayer> sky, List<NibbleLayer> block,
-                       List<ChunkPacket.BlockEntity> projected, Set<BlockPos> entityPositions) {
+                       List<ChunkPacket.BlockEntity> projected, Set<BlockPos> entityPositions,
+                       ChunkNbtDocument originalDocument, String sourceDigest) {
         LoadedChunk {
             sky = Collections.unmodifiableList(new ArrayList<>(sky)); // null marks absent light
             block = Collections.unmodifiableList(new ArrayList<>(block));
@@ -87,19 +88,25 @@ public final class SavedChunkFeed {
     }
 
     Optional<LoadedChunk> readLoaded(ChunkPos position) throws IOException {
+        return readLoaded(position, true);
+    }
+
+    private Optional<LoadedChunk> readLoaded(ChunkPos position, boolean rememberDigest) throws IOException {
         AnvilRegionFile file;
         try { file = AnvilRegionFile.openReadOnly(regionFolder, position.regionX(), position.regionZ()); }
         catch (NoSuchFileException missingRegion) { return Optional.empty(); }
         try (file) {
-            var document = ChunkNbtDocument.readFrom(file, position);
-            if (document.isEmpty()) return Optional.empty();
-            return Optional.of(decode(document.get()));
+            var bytes = file.read(position);
+            if (bytes.isEmpty()) return Optional.empty();
+            var document = ChunkNbtDocument.read(bytes.get());
+            if (!document.position().equals(position)) throw new IOException("chunk position does not match its Anvil slot");
+            return Optional.of(decode(document, rememberDigest ? SavedWorldWritePlan.digest(bytes.get()) : null));
         }
     }
 
-    public ChunkPacket fromDocument(ChunkNbtDocument document) throws IOException { return decode(document).packet(); }
+    public ChunkPacket fromDocument(ChunkNbtDocument document) throws IOException { return decode(document, null).packet(); }
 
-    private LoadedChunk decode(ChunkNbtDocument document) throws IOException {
+    private LoadedChunk decode(ChunkNbtDocument document, String sourceDigest) throws IOException {
         try {
             var root = document.tag().children();
             if (!(root.get("DataVersion") instanceof IntTag version) || version.value() != ChunkNbtDocument.DATA_VERSION_26_4_1)
@@ -128,7 +135,7 @@ public final class SavedChunkFeed {
                 }
             }
             var required = EnumSet.of(WorldChunk.Heightmap.WORLD_SURFACE, WorldChunk.Heightmap.MOTION_BLOCKING,
-                    WorldChunk.Heightmap.MOTION_BLOCKING_NO_LEAVES);
+                    WorldChunk.Heightmap.MOTION_BLOCKING_NO_LEAVES, WorldChunk.Heightmap.OCEAN_FLOOR);
             if (root.get("Heightmaps") instanceof CompoundTag saved) {
                 for (WorldChunk.Heightmap kind : List.copyOf(required)) {
                     if (saved.children().get(kind.name()) instanceof LongArrayTag data) {
@@ -145,7 +152,7 @@ public final class SavedChunkFeed {
             var pos = document.position();
             var positions = new HashSet<BlockPos>();
             var projected = entities(pos, root.get("block_entities"), positions);
-            return new LoadedChunk(pos, world, sky, block, projected, positions);
+            return new LoadedChunk(pos, world, sky, block, projected, positions, document, sourceDigest);
         } catch (IllegalArgumentException malformed) {
             throw new IOException("invalid 26.4.1 chunk data", malformed);
         }

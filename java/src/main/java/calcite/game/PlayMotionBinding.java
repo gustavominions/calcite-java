@@ -74,6 +74,20 @@ public final class PlayMotionBinding {
         return new Reply(result, controller.snapshot());
     }
 
+    /** Same-position absolute teleport for a rebuilt Play listener, without zeroing server velocity. */
+    public byte[] resynchronizeRegistry() {
+        var before = controller.snapshot();
+        controller.beginServerTick();
+        var teleport = controller.teleport(before.position(), before.facing());
+        var after = controller.snapshot().physics();
+        controller.updatePhysics(new AuthoritativeMovement.Physics(after.position(), before.physics().velocity(),
+                after.onGround(), after.horizontalCollision(), after.verticalCollision(), after.verticalBelow(),
+                after.supportingBlock(), after.blockless()));
+        return encodeTeleport(teleport);
+    }
+
+    public AuthoritativeMovement.Snapshot snapshot() { return controller.snapshot(); }
+
     public static byte[] encodeTeleport(Teleport teleport) {
         var p = teleport.position();
         var v = teleport.velocity();
