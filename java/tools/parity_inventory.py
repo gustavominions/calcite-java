@@ -396,6 +396,7 @@ def main():
     parser.add_argument("--datafix-scoreboard-slice", action="store_true", help="Opt in to detached scoreboard migration")
     parser.add_argument("--datafix-legacy-worldgen-slice", action="store_true", help="Opt in to detached pre-2550 world preset migration")
     parser.add_argument("--datafix-noise-worldgen-slice", action="store_true", help="Opt in to detached typed stock noise-world settings migration")
+    parser.add_argument("--datafix-map-data-slice", action="store_true", help="Opt in to detached map marker migration")
     parser.add_argument("--registry-snapshot", type=Path, help="Explicit authenticated local production 26.4.1 registry export")
     parser.add_argument("--vanilla-bundle", type=Path, help="Explicit checksum-verified 26.4.1 bundle for environment assets")
     parser.add_argument("--surface-assets", type=Path, help="Explicit checksum-verified generated 26.4.1 material export")
@@ -487,6 +488,8 @@ def main():
                 java_command.append("--datafix-legacy-worldgen-slice")
             if a.datafix_noise_worldgen_slice:
                 java_command.append("--datafix-noise-worldgen-slice")
+            if a.datafix_map_data_slice:
+                java_command.append("--datafix-map-data-slice")
             if a.vanilla_bundle is not None:
                 java_command.extend(("--vanilla-bundle", str(a.vanilla_bundle.resolve())))
             if a.surface_assets is not None:
@@ -582,6 +585,8 @@ def main():
             result["explicit_legacy_worldgen_datafix_slice"] = True
         if a.datafix_noise_worldgen_slice:
             result["explicit_noise_worldgen_datafix_slice"] = True
+        if a.datafix_map_data_slice:
+            result["explicit_map_datafix_slice"] = True
         if inputs is not None:
             result["replay_inputs"] = inputs
         a.report.write_text(json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8")

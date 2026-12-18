@@ -287,6 +287,24 @@ scoreboard cases are six unchanged inputs and seven reference rejections.
 Neither reference needs the local game bundle. With all six datafix
 flags, 183 of 1,701 cases match and 1,518 remain unimplemented.
 
+### Historical map marker slice
+
+`--datafix-map-data-slice` upgrades old map dimensions, banner and
+frame positions and fields, and supported literal banner labels. The
+typed NBT migration preserves the saved version and unrelated map data.
+Its framing accepts only SNBT and only counts a changed map; live save
+loading and other banner text forms remain outside this slice.
+
+```sh
+python3 tools/parity_inventory.py --upstream "$PINNED_UPSTREAM" \
+  --native-adapter "$NATIVE_ADAPTER" --native-receipt "$NATIVE_RECEIPT" \
+  --datafix-map-data-slice --probe datafix --gate observe --report target/datafix-map-data.json
+```
+
+Both references match all 12 changed map cases without a local game
+bundle. The other 12 map cases are unchanged. All nine datafix flags
+together match 246 of 1,701 cases and leave 1,455 unimplemented.
+
 
 The build checks the exact source revision, tracked cleanliness, and the
 compiler's version; the receipt binds the released adapter target to a
