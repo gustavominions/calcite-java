@@ -1,0 +1,99 @@
+// Standalone shim for the pinned network.break_edits method. No breaker or level is run.
+module block_break_rewards_reference
+
+import nbt.tag.{Tag}
+
+struct BreakRewards {
+    items: List<Tag> = []
+    xp: i32 = 0
+}
+
+struct BreakEdits {
+    items: List<Tag>? = none
+    xp: i32? = none
+}
+
+struct EventOutcome {
+    fields: JavaHashMap<String, Tag>
+}
+
+impl EventOutcome {
+    fn changed(self, key: str) -> bool { return self.fields.contains(String(key)) }
+    fn field(self, key: str) -> Tag? {
+        let value = self.fields.find(String(key)) else return none
+        return some(value.copy())
+    }
+}
+
+struct FixtureLevel { enabled: bool }
+
+impl FixtureLevel {
+    fn drops_on(self) -> bool { return self.enabled }
+}
+
+struct Fixture { levels: List<FixtureLevel> }
+
+impl Fixture {
+    fn break_edits(self, d: usize, result: EventOutcome, rewards: BreakRewards) -> BreakEdits? {
+        var changes = BreakEdits()
+        let enabled = self.levels[d].drops_on()
+        if result.changed("xp") and (enabled or rewards.xp > 0) {
+            let xp = if let Tag.Int(amount) = result.field("xp") ?? Tag.End { amount.max(0) } else { 0 }
+            if xp != rewards.xp { changes.xp = some(xp) }
+        }
+        if result.changed("drops") and (enabled or not rewards.items.is_empty()) {
+            let drops = result.field("drops") ?? Tag.End
+            // A write-back must keep the original entities and their
+            // event offsets, velocities and random draws.
+            if not drops.java_equals(Tag.List(rewards.items.copy())) {
+                if let Tag.List(tags) = drops { changes.items = some(tags) }
+            }
+        }
+        if changes.items == none and changes.xp == none { return none }
+        return some(changes)
+    }
+}
+
+enum DropEdit { None, Same, Empty }
+
+fn show(name: str, enabled: bool, xp: i32, spill: bool, edit_xp: i32?, drop: DropEdit, cancelled: bool = false) {
+    let caller = Fixture { levels: [FixtureLevel { enabled: enabled }] }
+    var stack = JavaHashMap<String, Tag>()
+    stack.insert("count", Tag.Int(2))
+    stack.insert("id", Tag.Str(String("minecraft:apple")))
+    var items = List<Tag>()
+    if spill { items.push(Tag.Compound(stack)) }
+    let original = BreakRewards { items: items.copy(), xp: xp }
+    var fields = JavaHashMap<String, Tag>()
+    if let amount = edit_xp { fields.insert("xp", Tag.Int(amount)) }
+    match drop {
+        DropEdit.Same => { fields.insert("drops", Tag.List(items.copy())) },
+        DropEdit.Empty => { fields.insert("drops", Tag.List([])) },
+        _ => {},
+    }
+    let decision: BreakEdits? = if cancelled { none } else { caller.break_edits(0, EventOutcome { fields: fields }, original) }
+    if let edits = decision {
+        let new_xp = if let amount = edits.xp { "{amount}" } else { String("-") }
+        let item_edit = if let list = edits.items { "{list.len()}" } else { String("-") }
+        println("{name}\t{new_xp}\t{item_edit}")
+    } else {
+        println("{name}\t-\t-")
+    }
+}
+
+pub fn main() {
+    show("unchanged", true, 3, true, none, DropEdit.None)
+    show("negative", true, 3, true, some(-4), DropEdit.None)
+    show("zero-not-edited", true, 0, false, some(-4), DropEdit.None)
+    show("same-xp", true, 3, true, some(3), DropEdit.None)
+    show("suppressed-xp", false, 0, false, some(7), DropEdit.None)
+    show("queued-xp-with-drops-off", false, 3, true, some(7), DropEdit.None)
+    show("add-xp-when-enabled", true, 0, false, some(7), DropEdit.None)
+    show("write-back", true, 3, true, none, DropEdit.Same)
+    show("clear-spill", true, 3, true, none, DropEdit.Empty)
+    show("clear-spill-with-drops-off", false, 3, true, none, DropEdit.Empty)
+    show("clear-empty", true, 3, false, none, DropEdit.Empty)
+    show("clear-empty-with-drops-off", false, 3, false, none, DropEdit.Empty)
+    show("clear-all", true, 3, true, some(0), DropEdit.Empty)
+    show("cancelled", true, 3, true, some(0), DropEdit.Empty, cancelled: true)
+}

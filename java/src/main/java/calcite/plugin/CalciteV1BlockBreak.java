@@ -10,6 +10,7 @@ import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.regex.Pattern;
 import static calcite.wire.NbtCodec.*;
@@ -73,10 +74,35 @@ public final class CalciteV1BlockBreak {
     /** PRESERVE means explicitly written back, not respawned; CLEAR requests an empty list. */
     public enum Drops { NONE, PRESERVE, CLEAR }
 
-    /** Negative proposed XP remains a signed ABI value. Live game reward policy is outside this class. */
+    /** Negative proposed XP remains a signed ABI value until owner settlement. */
     public record Outcome(long target, int status, boolean cancelled, OptionalInt xp,
                           Drops drops, List<Observation> observations) {
         public Outcome { observations = List.copyOf(observations); }
+    }
+
+    /** Apply only these changes to the projected rewards; all other spill records stay intact. */
+    public record RewardEdits(OptionalInt xp, boolean clearSpills) {
+        public RewardEdits { Objects.requireNonNull(xp); }
+    }
+
+    /**
+     * Settles the final callback verdict for the bounded simple-spill lane, without modifying
+     * the world. A cancelled break has no edits; the caller still owns the abort itself.
+     */
+    public static Optional<RewardEdits> settleRewards(Input projected, boolean dropsEnabled, boolean cancelled,
+                                                     OptionalInt proposedXp, Drops proposedDrops) {
+        Objects.requireNonNull(projected);
+        Objects.requireNonNull(proposedXp);
+        Objects.requireNonNull(proposedDrops);
+        if (cancelled) return Optional.empty();
+        var xp = OptionalInt.empty();
+        if (proposedXp.isPresent() && (dropsEnabled || projected.xp() > 0)) {
+            int count = Math.max(0, proposedXp.getAsInt());
+            if (count != projected.xp()) xp = OptionalInt.of(count);
+        }
+        // This lane admits only a write-back or empty list. Neither creates a suppressed spill.
+        boolean clear = proposedDrops == Drops.CLEAR && !projected.drops().isEmpty();
+        return xp.isPresent() || clear ? Optional.of(new RewardEdits(xp, clear)) : Optional.empty();
     }
 
     public static Outcome replay(RegionScheduler.Turn<?> turn, CalciteV1ChunkView.World world,

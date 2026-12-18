@@ -3,11 +3,15 @@ package calcite.plugin;
 import calcite.runtime.RegionLayout;
 import calcite.runtime.RegionScheduler;
 import calcite.world.BlockPos;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.OptionalInt;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import static calcite.plugin.CalciteV1BlockBreak.*;
@@ -28,7 +32,8 @@ public final class CalciteV1BlockBreakTest {
     private static final CalciteV1EventRegistration.Plan PLAN = new CalciteV1EventRegistration.Plan("fixture", Map.of(14L, 9), 2);
     private CalciteV1BlockBreakTest() {}
 
-    public static void main(String[] args) {
+    public static void main(String[] args) throws IOException {
+        rewardSettlement();
         var ran = new AtomicBoolean();
         try (var scheduler = new RegionScheduler<Void>(1)) {
             for (int i = 0; i < 2; i++) scheduler.tick(new RegionScheduler.Work<>() {
@@ -45,7 +50,7 @@ public final class CalciteV1BlockBreakTest {
             });
         }
         if (!ran.get()) throw new AssertionError("region packet turn did not execute");
-        System.out.println("CalciteV1BlockBreakTest: ok (native frames, late/fixed, signed XP, registryless drops, rollback, owner)");
+        System.out.println("CalciteV1BlockBreakTest: ok (native frames, late/fixed, signed XP, registryless drops, rollback, reward settlement, owner)");
     }
 
     private static void exercise(RegionScheduler.Turn<Void> turn) {
@@ -67,6 +72,8 @@ public final class CalciteV1BlockBreakTest {
             if (status >= 0) {
                 if (out.xp().orElseThrow() != -42 || out.drops() != Drops.CLEAR) throw new AssertionError("wrong detached proposal");
             } else if (out.xp().isPresent() || out.drops() != Drops.NONE) throw new AssertionError("negative return kept staged edits");
+            if (settleRewards(INPUT, true, out.cancelled(), out.xp(), out.drops()).isPresent())
+                throw new AssertionError("cancelled or failed callback proposed a reward change");
             wire(out, 0, ONE, "00000005");
             wire(out, 10, ONE, "ffffffd6");
             wire(out, 14, ONE, "ffffffd6");
@@ -108,6 +115,9 @@ public final class CalciteV1BlockBreakTest {
                 List.of(clear, one, field("xp", "0300000001"), new ReadInput(), new SetCancelled(0)), 0);
         if (afterClear.cancelled() || afterClear.drops() != Drops.CLEAR || afterClear.xp().orElseThrow() != 1)
             throw new AssertionError("ordinary frame after clearing, or restored registryless item");
+        var kept = settleRewards(INPUT, false, afterClear.cancelled(), afterClear.xp(), afterClear.drops()).orElseThrow();
+        if (kept.xp().orElseThrow() != 1 || !kept.clearSpills())
+            throw new AssertionError("existing spill and XP were not editable with drops off");
         wire(afterClear, 3, EMPTY, "00000001");
         checks(afterClear, 0, -6, 0, EMPTY_BYTES, 0);
 
@@ -118,6 +128,40 @@ public final class CalciteV1BlockBreakTest {
         reject(() -> replay(turn, world, dir, PLAYER, INPUT, LATE, true, PLAN, EARLY, invocation(false), script, 0));
         reject(() -> replay(turn, world, dir, PLAYER, INPUT, PROJECTED, false, PLAN, EARLY, invocation(false),
                 Collections.nCopies(513, new ReadInput()), 0));
+    }
+
+    private static void rewardSettlement() throws IOException {
+        var rows = new ArrayList<String>();
+        settle(rows, "unchanged", true, 3, true, null, Drops.NONE, false);
+        settle(rows, "negative", true, 3, true, -4, Drops.NONE, false);
+        settle(rows, "zero-not-edited", true, 0, false, -4, Drops.NONE, false);
+        settle(rows, "same-xp", true, 3, true, 3, Drops.NONE, false);
+        settle(rows, "suppressed-xp", false, 0, false, 7, Drops.NONE, false);
+        settle(rows, "queued-xp-with-drops-off", false, 3, true, 7, Drops.NONE, false);
+        settle(rows, "add-xp-when-enabled", true, 0, false, 7, Drops.NONE, false);
+        settle(rows, "write-back", true, 3, true, null, Drops.PRESERVE, false);
+        settle(rows, "clear-spill", true, 3, true, null, Drops.CLEAR, false);
+        settle(rows, "clear-spill-with-drops-off", false, 3, true, null, Drops.CLEAR, false);
+        settle(rows, "clear-empty", true, 3, false, null, Drops.CLEAR, false);
+        settle(rows, "clear-empty-with-drops-off", false, 3, false, null, Drops.CLEAR, false);
+        settle(rows, "clear-all", true, 3, true, 0, Drops.CLEAR, false);
+        settle(rows, "cancelled", true, 3, true, 0, Drops.CLEAR, true);
+        try (var in = CalciteV1BlockBreakTest.class.getResourceAsStream("/calcite/plugin/block-break-rewards-native.tsv")) {
+            if (in == null) throw new AssertionError("missing native reward settlement");
+            var nativeRows = new String(in.readAllBytes(), StandardCharsets.UTF_8).lines().toList();
+            if (!rows.equals(nativeRows)) throw new AssertionError("expected " + nativeRows + ", got " + rows);
+        }
+    }
+
+    private static void settle(List<String> rows, String name, boolean enabled, int xp, boolean spill,
+                               Integer proposed, Drops drop, boolean cancelled) {
+        var input = new Input(INPUT.pos(), INPUT.state(), xp, spill ? List.of(new Stack("minecraft:apple", 2)) : List.of());
+        var edits = settleRewards(input, enabled, cancelled,
+                proposed == null ? OptionalInt.empty() : OptionalInt.of(proposed), drop);
+        var amount = edits.map(RewardEdits::xp).orElse(OptionalInt.empty());
+        boolean clear = edits.map(RewardEdits::clearSpills).orElse(false);
+        if (edits.isPresent() && amount.isEmpty() && !clear) throw new AssertionError("no-op must not generate a receipt");
+        rows.add(name + "\t" + (amount.isPresent() ? Integer.toString(amount.getAsInt()) : "-") + "\t" + (clear ? "0" : "-"));
     }
 
     private static CalciteV1PlayerView directory(long actor, boolean departing) {
