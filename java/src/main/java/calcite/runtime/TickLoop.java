@@ -11,14 +11,25 @@ import java.util.function.LongSupplier;
 
 /**
  * Single-owner paced server loop. The callback still advances network/console when simulation
- * is frozen: check rate.runs() inside the world phase. requestStop wakes pacing, without
+ * is frozen: check rate.runs() inside the world phase. The phased entry advances the rate
+ * manager only after packets let the tick through. requestStop wakes pacing, without
  * interrupting a commit/save in progress. close waits for the final callback.
  */
 public final class TickLoop implements AutoCloseable {
     public record OverloadWarning(long behindMillis, long skippedTicks, long windowSeconds, long averageMillis) {}
 
     private final TickRate rate;
+    /** The owning server's phases; false from packets leaves its work done but stops the tick. */
+    public interface Phases {
+        boolean packets(long now);
+        void global(long now);
+        void world(long now);
+        void barrier();
+        default void finish(long now) {}
+    }
+
     private final LongPredicate tick;
+    private final boolean phased;
     private final Consumer<OverloadWarning> overload;
     private final LongSupplier nanoTime;
     private final LongConsumer park;
@@ -37,12 +48,40 @@ public final class TickLoop implements AutoCloseable {
 
     TickLoop(TickRate rate, LongPredicate tick, Consumer<OverloadWarning> overload,
              LongSupplier nanoTime, LongConsumer park) {
+        this(rate, tick, overload, nanoTime, park, false);
+    }
+
+    public TickLoop(TickRate rate, Phases phases, Consumer<OverloadWarning> overload) {
+        this(rate, phases, overload, System::nanoTime, LockSupport::parkNanos);
+    }
+
+    TickLoop(TickRate rate, Phases phases, Consumer<OverloadWarning> overload,
+             LongSupplier nanoTime, LongConsumer park) {
+        this(rate, afterPackets(rate, phases), overload, nanoTime, park, true);
+    }
+
+    private TickLoop(TickRate rate, LongPredicate tick, Consumer<OverloadWarning> overload,
+                     LongSupplier nanoTime, LongConsumer park, boolean phased) {
         this.rate = Objects.requireNonNull(rate);
         this.tick = Objects.requireNonNull(tick);
+        this.phased = phased;
         this.overload = Objects.requireNonNull(overload);
         this.nanoTime = Objects.requireNonNull(nanoTime);
         this.park = Objects.requireNonNull(park);
     }
+    private static LongPredicate afterPackets(TickRate rate, Phases phases) {
+        Objects.requireNonNull(phases);
+        return now -> {
+            if (!phases.packets(now)) return false;
+            rate.tick();
+            phases.global(now);
+            phases.world(now);
+            phases.barrier();
+            phases.finish(now);
+            return true;
+        };
+    }
+
     public synchronized void start() {
         if (owner != null || stop) throw new IllegalStateException("tick loop already started or stopped");
         owner = Thread.ofPlatform().name("calcite-tick").unstarted(this::run);
@@ -74,7 +113,7 @@ public final class TickLoop implements AutoCloseable {
                     if (state == TickRate.Sprinting.DONE) rate.finishSprint();
                     sprint = state == TickRate.Sprinting.NOW;
                     step = sprint ? 0 : rate.nanos();
-                    rate.tick();
+                    if (!phased) rate.tick();
                 }
                 pacing.start(now, step, sprint, overload);
                 if (tick.test(now)) completed++;

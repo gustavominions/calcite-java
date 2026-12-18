@@ -25,7 +25,7 @@ public final class RegionScheduler<M> implements AutoCloseable {
         private final List<Mail<M>> inbox;
         private final ArrayList<Delivery<M>> outbox=new ArrayList<>();
         private final ArrayList<Escalation<M>> escalated=new ArrayList<>();
-        private boolean packet;
+        private boolean active;
         private Turn(long actor,RegionLayout.Snapshot layout,List<Mail<M>> inbox) {
             this.actor=actor;this.layout=layout;this.inbox=List.copyOf(inbox);
         }
@@ -34,8 +34,12 @@ public final class RegionScheduler<M> implements AutoCloseable {
         public List<Mail<M>> inbox(){return inbox;}
         public void send(long target,M message){outbox.add(new Delivery<>(target,Objects.requireNonNull(message)));}
         public void escalate(long sequence,M message){
-            if(!packet)throw new IllegalStateException("only packet phase may escalate");
+            if(!active)throw new IllegalStateException("escalate only during an actor turn");
             escalated.add(new Escalation<>(sequence,actor,Objects.requireNonNull(message)));
+        }
+        private void run(java.util.function.Consumer<Turn<M>> action){
+            active=true;
+            try{action.accept(this);}finally{active=false;}
         }
     }
     public interface Work<M> {
@@ -53,6 +57,7 @@ public final class RegionScheduler<M> implements AutoCloseable {
     private Placement lastPlacement;
     private final AtomicBoolean busy=new AtomicBoolean();
     private final NavigableMap<Long,List<Mail<M>>> pending=new TreeMap<>();
+    private final Map<Long,List<Escalation<M>>> deferred=new HashMap<>();
     private volatile boolean failed,closed;
     public RegionScheduler(int parallelism) {
         if(parallelism<1) throw new IllegalArgumentException("parallelism");
@@ -69,10 +74,18 @@ public final class RegionScheduler<M> implements AutoCloseable {
             if(closed || failed) throw new IllegalStateException("scheduler closed or failed");
             var before=layout.snapshot();
             var turns=new ArrayList<Turn<M>>();
-            for(var e:pending.entrySet())turns.add(new Turn<>(e.getKey(),before,e.getValue()));
-            phase(turns,t->{t.packet=true;try{work.packets(t);}finally{t.packet=false;}});
+            for(var e:pending.entrySet()){
+                var turn=new Turn<>(e.getKey(),before,e.getValue());
+                var previous=deferred.remove(e.getKey());
+                if(previous!=null)turn.escalated.addAll(previous);
+                turns.add(turn);
+            }
+            phase(turns,work::packets);
             var escalations=new ArrayList<Escalation<M>>();
-            for(var t:turns)escalations.addAll(t.escalated);
+            for(var t:turns){
+                escalations.addAll(t.escalated);
+                t.escalated.clear();
+            }
             escalations.sort((a,b)->{
                 int c=Long.compareUnsigned(a.sequence,b.sequence);return c==0?Long.compare(a.from,b.from):c;
             });
@@ -94,6 +107,7 @@ public final class RegionScheduler<M> implements AutoCloseable {
                 var kept=delivered.remove(r.id());
                 pending.put(r.id(),kept==null?new ArrayList<>():kept);
             }
+            for(var turn:turns)if(!turn.escalated.isEmpty())deferred.put(turn.actor,turn.escalated);
             // Append retiring actors' mail in old actor-id order to each heir's retained mail.
             for(var r:before.regions()) {
                 var retired=delivered.remove(r.id());
@@ -104,6 +118,11 @@ public final class RegionScheduler<M> implements AutoCloseable {
                     heir=after.regionOfTicket(t.dim(),t.x(),t.z());if(heir!=RegionLayout.GLOBAL)break;
                 }
                 pending.get(heir).addAll(retired);
+                var commands=deferred.remove(r.id());
+                if(commands!=null){
+                    var inherited=deferred.computeIfAbsent(heir,id->new ArrayList<>());
+                    for(var cmd:commands)inherited.add(new Escalation<>(cmd.sequence,heir,cmd.note));
+                }
             }
             work.migrated(before,after);
         }catch(RuntimeException|Error ex){failed=true;throw ex;}
@@ -111,14 +130,14 @@ public final class RegionScheduler<M> implements AutoCloseable {
     }
     private void phase(List<Turn<M>> actors, java.util.function.Consumer<Turn<M>> action){
         // One CPU gives the coordinating thread all turns and avoids a worker round trip.
-        if(actors.size()==1||parallelism==1){actors.forEach(action);return;}
+        if(actors.size()==1||parallelism==1){actors.forEach(t->t.run(action));return;}
         // Bounded work packets retain load balancing without allocating one Future per actor.
         int lanes=Math.min(actors.size(),parallelism);
         int stripes=lanes>Integer.MAX_VALUE/4?actors.size():Math.min(actors.size(),4*lanes);
         var jobs=new CompletableFuture<?>[stripes];
         for(int i=0;i<stripes;i++){
             int lo=(int)((long)i*actors.size()/stripes),hi=(int)((long)(i+1)*actors.size()/stripes);
-            jobs[i]=CompletableFuture.runAsync(()->{for(int j=lo;j<hi;j++)action.accept(actors.get(j));},workers);
+            jobs[i]=CompletableFuture.runAsync(()->{for(int j=lo;j<hi;j++)actors.get(j).run(action);},workers);
         }
         var barrier=CompletableFuture.allOf(jobs);
         try {

@@ -11,6 +11,7 @@ import java.util.concurrent.locks.StampedLock;
 public final class RegionLayout {
     public static final int MERGE_DISTANCE = 9;
     public static final long GLOBAL = 0;
+    public static final long WHOLE = 1;
     public record Player(int id, int dim, int x, int z, int simulation, int slot) {}
     public record Ticket(int dim, int x, int z, int radius) {}
     public record Region(long id, Long parent, int dim, List<Integer> players, List<Integer> slots, List<Ticket> tickets) {
@@ -26,13 +27,28 @@ public final class RegionLayout {
         }
     }
     private record Claim(long id, Anchor anchor) {}
-    public static final class Snapshot {
+    public interface Ownership {
+        long owner(int dim,int chunkX,int chunkZ);
+        List<Long> regionsIn(int dim);
+        OptionalLong sole(int dim);
+        OptionalLong soleRegion();
+        boolean hasOtherDimRegions(int dim);
+        boolean ownsChunkBox(int dim,long actor,int x0,int z0,int x1,int z1);
+        OptionalDouble distanceToOtherRegionSquared(int dim,long actor,double x,double z);
+        OptionalDouble distanceToOutsideSquared(int dim,long actor,double x,double z);
+    }
+
+    static final Ownership ALL = new Snapshot(List.of(), Map.of(), true);
+
+    public static final class Snapshot implements Ownership {
+        private final boolean whole;
         private final List<Region> regions;
         private final Map<Integer,List<Long>> byDim;
         private final Map<Integer,List<Claim>> claims;
         private final Map<Integer,Long> byPlayer;
         private final Map<Site,Long> byTicket;
-        private Snapshot(List<Region> regions, Map<Integer,Player> placed) {
+        private Snapshot(List<Region> regions, Map<Integer,Player> placed, boolean whole) {
+            this.whole=whole;
             this.regions=List.copyOf(regions);
             byDim=new HashMap<>(); claims=new HashMap<>(); byPlayer=new HashMap<>(); byTicket=new HashMap<>();
             for (Region r:regions) {
@@ -50,7 +66,7 @@ public final class RegionLayout {
             byDim.replaceAll((k,v)->List.copyOf(v));
         }
         public List<Region> regions() {return regions;}
-        public List<Long> regionsIn(int dim) {return byDim.getOrDefault(dim,List.of());}
+        public List<Long> regionsIn(int dim) {return whole?List.of(WHOLE):byDim.getOrDefault(dim,List.of());}
         public long regionOfPlayer(int player) {return byPlayer.getOrDefault(player,GLOBAL);}
         public long regionOfTicket(int dim,int x,int z) {return byTicket.getOrDefault(new Site(dim,x,z),GLOBAL);}
         public long owner(int dim,int chunkX,int chunkZ) {
@@ -67,9 +83,9 @@ public final class RegionLayout {
             var ids=regionsIn(dim);return ids.size()==1?OptionalLong.of(ids.getFirst()):OptionalLong.empty();
         }
         public OptionalLong soleRegion(){
-            return regions.size()==1?OptionalLong.of(regions.getFirst().id):OptionalLong.empty();
+            return whole?OptionalLong.of(WHOLE):regions.size()==1?OptionalLong.of(regions.getFirst().id):OptionalLong.empty();
         }
-        public boolean hasOtherDimRegions(int dim){return byDim.size()>(byDim.containsKey(dim)?1:0);}
+        public boolean hasOtherDimRegions(int dim){return !whole&&byDim.size()>(byDim.containsKey(dim)?1:0);}
 
         private record Rect(long x0,long z0,long x1,long z1) {
             // Half-open intervals in chunk coordinates.
@@ -149,7 +165,7 @@ public final class RegionLayout {
     }
 
     private final StampedLock lock=new StampedLock();
-    private Snapshot snapshot=new Snapshot(List.of(),Map.of());
+    private Snapshot snapshot=new Snapshot(List.of(),Map.of(),false);
     private long next=1;
     private List<Player> prevPlayers=List.of();
     private List<Ticket> prevTickets=List.of();
@@ -206,7 +222,7 @@ public final class RegionLayout {
                 var a=regions.get(i);var b=snapshot.regions.get(i);
                 if(a.id!=b.id || a.dim!=b.dim || !a.players.equals(b.players) || !a.tickets.equals(b.tickets)) {changed=true;break;}
             }
-            snapshot=new Snapshot(regions,placed);
+            snapshot=new Snapshot(regions,placed,false);
             prevPlayers=List.copyOf(sorted);prevTickets=normalized;
             return changed;
         }finally{lock.unlockWrite(stamp);}
