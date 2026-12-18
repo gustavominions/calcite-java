@@ -18,6 +18,7 @@ from score_oracle import VERSION, blob, digest, exchange, read_cases
 
 HERE = Path(__file__).resolve().parent
 MANIFEST = HERE / "reference" / "26.4.1-strict-manifest.json"
+DIVERGENCES = HERE / "reference" / "pinned-upstream-divergences.json"
 STATUSES = (
     "match", "mismatch", "java_unimplemented", "java_error", "reference_error",
     "comparison_unsupported", "native_unimplemented", "native_error", "native_not_run",
@@ -222,6 +223,27 @@ def sweep(upstream, expected, selected, jp, j_hello, native, n_hello, selected_n
     return gold, original
 
 
+def annotate_divergences(gold, native, rows, native_verified):
+    """Explain verified upstream differences without reclassifying mismatches or passing gates."""
+    if not native_verified:
+        return []
+    verified_differences = []
+    for row in rows:
+        probe, case = row["probe"], row["case_id"]
+        other_results = native["remaining_cases"].get(probe, {})
+        comparable = native["by_probe"].get(probe, {}).get("match", 0)
+        if not comparable or any((r.get("case_id") if isinstance(r, dict) else r) == case
+                                 for failures in other_results.values() for r in failures):
+            continue
+        for mismatch in gold["remaining_cases"].get(probe, {}).get("mismatch", []):
+            if (mismatch["case_id"], mismatch["expected"], mismatch["observed"]) != (
+                    case, row["vanilla_sha256"], row["native_sha256"]):
+                continue
+            mismatch["verified_upstream_difference"] = {"source": row["source"], "reason": row["reason"]}
+            verified_differences.append({"probe": probe, "case_id": case, **mismatch["verified_upstream_difference"]})
+    return verified_differences
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--upstream", required=True, type=Path)
@@ -256,6 +278,7 @@ def main():
             gold, original = sweep(upstream, expected, selected, jp, j_hello, native, n_hello, selected_native)
         gv = gold.report(denominator)
         nv = original.report(denominator)
+        differences = annotate_divergences(gv, nv, json.loads(DIVERGENCES.read_text()), native_verified)
         for axis, axis_selected in ((gv, selected), (nv, selected_native)):
             axis["slice_match"] = slice_match(axis, j_hello["probes"], axis_selected, expected)
         nv["full_match"] = nv["full_match"] and native_verified
@@ -274,6 +297,7 @@ def main():
             "axes": {"vanilla_goldens": gv, "original_calcite": nv},
             "axis_semantics": {"vanilla_goldens": "ordered blobs unless pinned Vanilla case declares registry-content normalization",
                                "original_calcite": "exact ordered blob bytes; never normalized"},
+            "verified_upstream_differences": differences,
             "gates": gates, "requested_gate": a.gate,
             "server_parity_claim": False,
         }

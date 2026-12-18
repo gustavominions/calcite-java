@@ -1,0 +1,34 @@
+[
+  {
+    "probe": "nbt",
+    "case_id": "snbt-compound-depth-513",
+    "native_sha256": "f6757675e1af9455e9bfd23fe6947a76b4fa874df75e37ef47a813b05997f7c4",
+    "vanilla_sha256": "fca7e00e3828cee8bf35738f102f0c9f249b92dada2bb210ac8bfb1fae841a98",
+    "source": "rig/differences/snbt-depth.md",
+    "reason": "Original Calcite rejects SNBT nesting above 512 deterministically; the recorded Vanilla outcome depends on JVM parser stack state."
+  },
+  {
+    "probe": "nbt",
+    "case_id": "snbt-list-depth-513",
+    "native_sha256": "66a554a4d880b7b7156b93669a8520387a875b963c5bdf50870b8bf44fcc7baa",
+    "vanilla_sha256": "bb49cb56c1f34463ad08032e8b16961fc1d32349ed05cde925a6fcb4a5567e70",
+    "source": "rig/differences/snbt-depth.md",
+    "reason": "Original Calcite rejects SNBT nesting above 512 deterministically; the recorded Vanilla outcome depends on JVM parser stack state."
+  },
+  {
+    "probe": "nbt",
+    "case_id": "snbt-compound-depth-514",
+    "native_sha256": "f6757675e1af9455e9bfd23fe6947a76b4fa874df75e37ef47a813b05997f7c4",
+    "vanilla_sha256": "7ee9f8cf3978b41e740cfd56e6c21c3b3cbbbeaa6146e214568e46ac9deeff62",
+    "source": "rig/differences/snbt-depth.md",
+    "reason": "Original Calcite rejects SNBT nesting above 512 deterministically; the recorded Vanilla outcome depends on JVM parser stack state."
+  },
+  {
+    "probe": "nbt",
+    "case_id": "snbt-list-depth-514",
+    "native_sha256": "66a554a4d880b7b7156b93669a8520387a875b963c5bdf50870b8bf44fcc7baa",
+    "vanilla_sha256": "9656da825eae987eb9408bfb5b121c721f6e60f59f5b5a0774dd3b9973d3e921",
+    "source": "rig/differences/snbt-depth.md",
+    "reason": "Original Calcite rejects SNBT nesting above 512 deterministically; the recorded Vanilla outcome depends on JVM parser stack state."
+  }
+]

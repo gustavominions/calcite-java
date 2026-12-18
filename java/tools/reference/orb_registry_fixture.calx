@@ -1,0 +1,76 @@
+module orb_registry_fixture
+
+import nbt.tag.{Tag}
+import protocol.play.{ClientboundBundleDelimiter,ClientboundAddEntity,ClientboundSetEntityData}
+import protocol.state.{State}
+import protocol.wire.{Packet,Wire,Writer,write_packet}
+import registry.builtin.{builtin_entries}
+import world.body.{Body}
+import world.item_tracker.{Tracker,Sent}
+
+fn emit<T:Wire+Packet>(p:T) {
+    var w=Writer.new()
+    write_packet(p,State.Play,mut w)
+    if let problem=w.problem() { panic(problem) }
+    let digits:[rune;16]=['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f']
+    var line=String()
+    for b in w.into_bytes() {
+        line.push(digits[usize(b/16)])
+        line.push(digits[usize(b&15)])
+    }
+    println(line)
+}
+
+fn pair(tr:Tracker,e:Body) {
+    var kind=-1
+    let types=builtin_entries(7)
+    for i in 0..types.len() { if types[i]=="experience_orb" { kind=i32.wrap(i) } }
+    if kind<0 { panic("missing experience orb entity type") }
+    emit(ClientboundBundleDelimiter {})
+    emit(ClientboundAddEntity {entity_id:e.id,body:tr.add_entity_body(e,kind)})
+    if let Tag.Int(value)=tr.data {
+        var w=Writer.new()
+        w.u8(8)
+        w.varint(1)
+        w.varint(value)
+        w.u8(255u8)
+        emit(ClientboundSetEntityData {entity_id:e.id,items:w.into_bytes()})
+    }
+    emit(ClientboundBundleDelimiter {})
+}
+
+
+pub fn main() {
+    var e=Body.made(301,42,0.75,-63.0,0.5,0.5f32,0.5f32,0.425f32,0.03)
+    e.uuid=(3,4)
+    var tr=Tracker.of_orb(e,Tag.Int(7))
+    tr.add_viewer(99,0)
+    pair(tr,e)
+
+    // The original world tracker keeps ticking. Its outbound Play changes are gated by
+    // registry_configuring, so the old listener does not receive these two frames.
+    e.x=0.875
+    e.vx=0.125
+    var out=List<Sent>()
+    tr.send_changes(mut e,none,([],[]),none,none,mut out)
+    if out.len()!=2 { panic("expected the hidden motion and position updates") }
+
+    // resume_registry_play removes seenBy membership without sending remove_entities.
+    tr.remove_viewer(99,true)
+    if tr.seen_set.contains(99) { panic("fresh listener kept stale tracker membership") }
+    tr.add_viewer(99,0)
+    pair(tr,e)
+
+    // Optional fixture case: an authoritative new dirty value was sampled at ACK,
+    // so sendChanges carries it once on the next owner tick, after this new pairing.
+    out.clear()
+    tr.send_changes(mut e,none,([],[]),none,some(Tag.Int(9)),mut out)
+    if out.len()!=1 { panic("expected exactly one new dirty update") }
+    let Sent.Data(_,_,_,_,some(Tag.Int(value)))=out[0] else { panic("expected orb value metadata") }
+    var w=Writer.new()
+    w.u8(8)
+    w.varint(1)
+    w.varint(value)
+    w.u8(255u8)
+    emit(ClientboundSetEntityData {entity_id:e.id,items:w.into_bytes()})
+}

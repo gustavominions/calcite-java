@@ -188,6 +188,13 @@ public final class ExperienceOrbTracking {
         return List.copyOf(out);
     }
 
+    /** The replacement client listener has no known entities; preserve the still-live tracker. */
+    void forgetViewerForRegistryResume() {
+        owned();
+        if (removed) throw new IllegalStateException("orb already removed");
+        known = false; // Upstream removes the seenBy entry, not the entity or a Play packet.
+    }
+
     /** The tracker ends permanently when the represented orb is removed or untracked by the level. */
     public List<byte[]> remove() throws IOException {
         owned();

@@ -14,8 +14,8 @@ orb changes before the current tick queues new chunk batches, and never treats
 an unqueued chunk as already sent. An accessible column not ready in the
 original world can still pair through Calcite's existing exception; the
 exercised ready column is delivered before its orb. Removal retires the
-lease. A conflicting registry-resume option is explicitly rejected pending
-support for replaying the observer state across reconfiguration.
+lease. The same observer can also stay installed across the controlled
+registry restart described below.
 
 `LoopbackPlayTranscriptTest` uses an encrypted and compressed TCP loopback,
 a local fixture verifier, the coordinator thread and a persisted Anvil
@@ -41,3 +41,30 @@ To regenerate the synthetic packet oracle in a disposable checkout of
     /tmp/orb-owner-fixture
 
 Run `./build.sh test` from the Java project to exercise the loopback.
+
+## Same-player registry reentry
+
+Pinned `Network.resume_registry_play` replaces the connection's chunk
+sender and silently removes the player's entry from the level tracker
+memberships. The replacement Play listener is empty; there is **no**
+`remove_entities` packet merely because the listener was replaced. The
+orb tracker remains alive during configuration: its pose and last sent
+state can change, but it publishes no Play packets to the configuring
+viewer. The clean resume recomputes pairing against the new view, before
+post effects and inventory. An accessible unready column can pair at that
+point; a ready column waits for a fresh chunk batch. An orb removed while
+configuring cannot appear again. Fresh dirty state observed at ACK is held
+for the next owner tick rather than injected into the bootstrap bundle.
+
+`PlayerReconnectTest` exercises the original no-orb case and ready,
+not-ready and removed orb cases over a real encrypted/compressed fixture
+connection with a second independent peer. The ready case resends the actual
+stored Anvil column before pairing; the not-ready case supplies a deliberately
+unavailable replacement column and compares pairing before post effects.
+The scripted pose change during configuration is reflected in the second
+spawn's base and motion, without replaying the old movement packets.
+`tools/reference/orb_registry_fixture.calx` generated the nine
+`src/test/resources/wire/orb-registry-779.hex` packet bodies using the
+pinned native tracker and encoders. All nine also pass the pinned official
+Minecraft packet codecs. The private Calcite network ordering is reflected
+by the fixture; the fixture does not start the original server.

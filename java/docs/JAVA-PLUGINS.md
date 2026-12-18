@@ -157,6 +157,13 @@ Use a separate process or a metered runtime before accepting untrusted plugins.
   fire `player_move_block`. It never accepts or corrects motion, changes state,
   waits for actual guests, or installs server hooks.
   See [original HostBox fixture](../optional/chicory/fixtures/reference/MOVEMENT-EVENT.md).
+- Detached `block_place` rehearsal uses an actor-owned player and a committed
+  priority. Its unnamed-NBT envelope is rereadable during edits. Only the
+  `state` proposal is mutable, represented by unsigned 32-bit `TAG_Int` bits.
+  Observers cannot write, and a failed return drops both cancellation and edits.
+  A proposal is not a placement and must not bypass the simulator's block,
+  registry and inventory checks. No execution or server hook is added.
+  See [original HostBox fixture](../optional/chicory/fixtures/reference/BLOCK-PLACE.md).
 - `calcite.plugin.PluginHostTest` builds and loads real fixture JARs with a full
   JDK. `LegacyBundleTest` exercises metadata validation and path rejection
   without extraction. `CalciteV1CoreTest` checks wire golden vectors and

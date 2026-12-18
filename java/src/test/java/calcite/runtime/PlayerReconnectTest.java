@@ -254,6 +254,8 @@ public final class PlayerReconnectTest {
         }
     }
 
+    private enum OrbReplay { NONE, READY, NOT_READY, REMOVED }
+
     private static final class Peer implements ConfigSpawnBridge.Host,BoundedPlayTranscript.Host {
         final Fixture f;
         final LoginPackets.Profile profile;
@@ -269,6 +271,9 @@ public final class PlayerReconnectTest {
         final AtomicInteger closed=new AtomicInteger();
         AuthoritativeMovement movement;
         final boolean hasInventory,hasHeld,hasReload;
+        final OrbReplay orbReplay;
+        final AtomicBoolean changeOrbDuringConfig=new AtomicBoolean(),orbAdvanced=new AtomicBoolean(),dirtyAtOrbResume=new AtomicBoolean();
+        private static final ExperienceOrbTracking.Values ORB_VALUE=new ExperienceOrbTracking.Values((byte)0,false,0,7);
         volatile FixtureInventory inventory;
         volatile FixtureHeld held;
         int entity;
@@ -277,7 +282,11 @@ public final class PlayerReconnectTest {
         Peer(Fixture f,LoginPackets.Profile profile,boolean hasInventory){this(f,profile,hasInventory,false);}
         Peer(Fixture f,LoginPackets.Profile profile,boolean hasInventory,boolean hasHeld){this(f,profile,hasInventory,hasHeld,false);}
         Peer(Fixture f,LoginPackets.Profile profile,boolean hasInventory,boolean hasHeld,boolean hasReload){
+            this(f,profile,hasInventory,hasHeld,hasReload,OrbReplay.NONE);
+        }
+        Peer(Fixture f,LoginPackets.Profile profile,boolean hasInventory,boolean hasHeld,boolean hasReload,OrbReplay orbReplay){
             this.f=f;this.profile=profile;this.hasInventory=hasInventory;this.hasHeld=hasHeld;this.hasReload=hasReload;
+            this.orbReplay=orbReplay;
             require(!hasHeld||hasInventory,"held fixture shares the admitted inventory");
         }
         public PlayerPlacement begin(Result authenticated)throws IOException{
@@ -333,7 +342,8 @@ public final class PlayerReconnectTest {
                     new PlayWorldPackets.ChunkCenter(center.x(),center.z()),tail.postEffects(),tail.inventory());
             int radius=PlayerChunkView.negotiatedRadius(retained.clientInformation().viewDistance(),2,0);
             return new PlayRegistryResume.State(original.prefix(),original.recipes(),original.permissions(),original.commands(),
-                    original.bookSettings(),original.book(),level,new PlayRegistryResume.View(f.feed::read,PlayerChunkView.Rate.vanilla(),
+                    original.bookSettings(),original.book(),level,new PlayRegistryResume.View(
+                    p->orbReplay==OrbReplay.NOT_READY?Optional.empty():f.feed.read(p),PlayerChunkView.Rate.vanilla(),
                     radius,2,2,PlayerChunkView.DEFAULT_BYTES_PER_TICK));
         }
         void requestedReload(){
@@ -348,7 +358,32 @@ public final class PlayerReconnectTest {
             var chunks=new SavedChunkViewSource(f.feed,2);
             return new BoundedPlayTranscript.Session(new PlayMotionBinding(movement,()->AuthoritativeMovement.Rules.DEFAULT,()->true),
                     new PlayerChunkView(chunks,PlayerChunkView.Rate.vanilla(),PlayerChunkView.DEFAULT_BYTES_PER_TICK),
-                    chunks,2,2,movement.snapshot(),(a,reply)->latest.set(reply.snapshot()),inventory==null?null:inventory.route(),held==null?null:held.route());
+                    chunks,2,2,movement.snapshot(),(a,reply)->latest.set(reply.snapshot()),inventory==null?null:inventory.route(),
+                    held==null?null:held.route(),null,orbReplay==OrbReplay.NONE?null:orbRoute());
+        }
+        private static ExperienceOrbTracking.Pose orbPose(boolean changed) {
+            return new ExperienceOrbTracking.Pose(new PackedVelocity.Vec(changed?.875:.75,-63,.5),
+                    new PackedVelocity.Vec(changed?.125:0,0,0),0,0,false);
+        }
+        private PlayOrbTracking orbRoute(){
+            var tracker=new ExperienceOrbTracking(301,new UUID(3,4),50,orbPose(false),ORB_VALUE);
+            return new PlayOrbTracking(tracker,viewer->{
+                boolean advanced=changeOrbDuringConfig.get();
+                if(advanced&&orbReplay==OrbReplay.REMOVED){
+                    orbAdvanced.set(true);
+                    return Optional.of(new PlayOrbTracking.Removed());
+                }
+                boolean tick=advanced&&orbAdvanced.compareAndSet(false,true);
+                boolean ready=orbReplay!=OrbReplay.NOT_READY||resumedOptions.get()==null;
+                var frame=ExperienceOrbTracking.Tick.unchanged(orbPose(advanced),ORB_VALUE);
+                if(!ready){
+                    boolean newDirty=dirtyAtOrbResume.compareAndSet(false,true);
+                    tick|=newDirty;
+                    frame=new ExperienceOrbTracking.Tick(orbPose(advanced),
+                            new ExperienceOrbTracking.Values((byte)0,false,0,9),false,false,newDirty,false,false,false,false);
+                }
+                return Optional.of(new PlayOrbTracking.Present(frame,tick,true,false,false,ready));
+            },100);
         }
         public void closed(Result auth,BoundedPlayTranscript.CloseInfo end){
             eq(auth.profile(),profile);
@@ -464,8 +499,14 @@ public final class PlayerReconnectTest {
                 }finally{for(var p:f.peers){p.play.shutdownOnCoordinator();p.spawn.shutdownOnCoordinator();}}
                 return null;
             });
+            Throwable primary=null;
             try{work.run(f,listener,pipe);}
-            finally{f.firstSaveRelease.countDown();stopping.set(true);ticker.get(5,TimeUnit.SECONDS);}
+            catch(Exception|Error failed){primary=failed;throw failed;}
+            finally{
+                f.firstSaveRelease.countDown();stopping.set(true);
+                try{ticker.get(5,TimeUnit.SECONDS);}
+                catch(Exception cleanup){if(primary==null)throw cleanup;primary.addSuppressed(cleanup);}
+            }
         }
     }
     private static void run(Path folder)throws Exception{
@@ -629,12 +670,26 @@ public final class PlayerReconnectTest {
             "player_position","initialize_border","set_time","set_default_spawn_position","game_event","ticking_state",
             "ticking_step","set_chunk_cache_center","post_effects","container_set_content");
 
-    private static void runRegistry(Path folder)throws Exception{
+    private static List<String> orbRegistryFixture()throws IOException{
+        try(var r=new BufferedReader(new InputStreamReader(Objects.requireNonNull(
+                PlayerReconnectTest.class.getResourceAsStream("/wire/orb-registry-779.hex"))))){
+            var expected=r.lines().toList();
+            eq(expected.size(),9);
+            return expected;
+        }
+    }
+    private static void readOrbPair(Client peer,List<String> expected,int offset)throws IOException{
+        for(int i=offset;i<offset+4;i++)eq(HexFormat.of().formatHex(peer.read()),expected.get(i));
+    }
+
+    private static void runRegistry(Path folder,OrbReplay orbReplay)throws Exception{
+        var expectedOrb=orbReplay==OrbReplay.NONE?List.<String>of():orbRegistryFixture();
         withPeers(folder,(f,listener,pipe)->{
             f.holdFirstSave.set(false);
-            var first=new Peer(f,A,true,false,true);var other=new Peer(f,B,true,false,true);
+            var first=new Peer(f,A,true,false,true,orbReplay);var other=new Peer(f,B,true,false,true);
             try(var a=new Client(listener,pipe,first);var b=new Client(listener,pipe,other)){
                 eq(f.active,Set.of(A.id(),B.id()));
+                if(orbReplay!=OrbReplay.NONE)readOrbPair(a,expectedOrb,0);
                 a.send(PlayMovementPackets.write(new PlayMovementPackets.PositionRotation(.75,-63,.5,31,9,1)));
                 a.send(PlayMovementPackets.write(new PlayMovementPackets.TickEnd()));
                 a.send(FixtureInventory.click(1,36,0,0,5));
@@ -642,6 +697,10 @@ public final class PlayerReconnectTest {
                 until(()->first.latest.get().position().x()==.75&&first.inventory.activity.get()==2);
                 first.reloadRequested.set(true);
                 RegistryReconfiguration.readStart(a.read());
+                if(orbReplay!=OrbReplay.NONE){
+                    first.changeOrbDuringConfig.set(true);
+                    until(first.orbAdvanced::get);
+                }
 
                 a.send(PlayMovementPackets.write(new PlayMovementPackets.PositionRotation(.875,-63,.5,70,1,1)));
                 a.send(FixtureInventory.click(1,37,0,0,5)); // old Play, dropped, not applied or interpreted as config
@@ -667,6 +726,7 @@ public final class PlayerReconnectTest {
 
                 PlayJoinBootstrap.PlayerPosition reteleport=null;
                 for(var name:RESUME_ORDER){
+                    if(name.equals("post_effects")&&orbReplay==OrbReplay.NOT_READY)readOrbPair(a,expectedOrb,4);
                     byte[] body=a.read();
                     eq(PacketRegistry.name(PLAY,CLIENTBOUND,new PacketReader(body).varInt()),name);
                     switch(name){
@@ -695,9 +755,18 @@ public final class PlayerReconnectTest {
                 eq(first.beforeRegistry.get().facing(),new AuthoritativeMovement.Angles(31,9));
                 eq(first.beforeRegistry.get().physics().velocity(),RELOAD_VELOCITY);
                 eq(first.inventory.closeCalls.get(),1);eq(other.inventory.closeCalls.get(),0);
-                PlayWorldPackets.readBatchStart(a.read());
-                require(Arrays.equals(a.read(),f.preloaded.encode()),"fresh client view resends the actual saved chunk");
-                eq(PlayWorldPackets.readBatchFinish(a.read()),1);a.send(PlayWorldPackets.writeBatchAcknowledged(30));
+                if(orbReplay==OrbReplay.NOT_READY){
+                    // Dirty state sampled while rebuilding the listener belongs to the next
+                    // owner tick, not the bootstrap's pairing baseline and not a lost event.
+                    eq(HexFormat.of().formatHex(a.read()),expectedOrb.get(8));
+                }
+                if(orbReplay!=OrbReplay.NOT_READY){
+                    PlayWorldPackets.readBatchStart(a.read());
+                    require(Arrays.equals(a.read(),f.preloaded.encode()),"fresh client view resends the actual saved chunk");
+                    eq(PlayWorldPackets.readBatchFinish(a.read()),1);
+                    if(orbReplay==OrbReplay.READY)readOrbPair(a,expectedOrb,4);
+                    a.send(PlayWorldPackets.writeBatchAcknowledged(30));
+                }
                 until(()->first.latest.get().awaitingTeleport());
                 eq(first.latest.get().physics().velocity(),RELOAD_VELOCITY);
                 require(reteleport!=null,"reentry must arm a fresh teleport");
@@ -719,6 +788,8 @@ public final class PlayerReconnectTest {
                 a.send(PlayMovementPackets.write(new PlayMovementPackets.TickEnd()));
                 until(()->first.latest.get().facing().yaw()==41);
                 a.leave(A);eq(first.closedOptions.get(),first.resumedOptions.get());
+                // No extra remove or duplicate old/new pairing may be left unread.
+                if(orbReplay!=OrbReplay.NONE)eq(a.in.read(),-1);
                 require(f.active.isEmpty(),"registry reentry peers drained");
                 until(()->f.peers.stream().allMatch(p->p.spawn.pending()==0&&!p.play.connected()));
             }
@@ -744,11 +815,15 @@ public final class PlayerReconnectTest {
     public static void main(String[] args)throws Exception{
         inventoryOutputScope();
         var dir=Files.createTempDirectory("calcite-player-reconnect");
-        try{run(dir.resolve("reconnect"));runInventory(dir.resolve("inventory"));runHeld(dir.resolve("held"));runRegistry(dir.resolve("registry"));}
+        try{
+            run(dir.resolve("reconnect"));runInventory(dir.resolve("inventory"));runHeld(dir.resolve("held"));
+            for(var orbCase:OrbReplay.values())runRegistry(dir.resolve("registry-"+orbCase),orbCase);
+        }
         finally{try(var files=Files.walk(dir)){for(var file:files.sorted(Comparator.reverseOrder()).toList())Files.delete(file);}}
         System.out.println("Two-peer reconnect: independent verified fixture identities, real TCP/Anvil/GZIP, persisted authoritative pose and isolated cleanup passed");
         System.out.println("Two-peer container zero: initial snapshot, silent prediction, ordered slot/cursor repair, stale-state full refresh, close and malformed-peer isolation passed");
         System.out.println("Two-peer held input: loaded gate, own selected stack, observer-only swings and no stale viewer transfer on reconnect passed");
         System.out.println("Two-peer registry reentry: same encrypted connection, authoritative player/pose/velocity, actual Anvil and inventory resync, independent peer passed");
+        System.out.println("Orb registry reentry: suppressed old Play movement, exact fresh pair before post-effects or after resent Anvil, silently retired while configuring");
     }
 }

@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 
 sys.dont_write_bytecode = True
-from parity_inventory import Axis, checked_file, sha, slice_match, sweep, verify_native_receipt
+from parity_inventory import Axis, annotate_divergences, checked_file, sha, slice_match, sweep, verify_native_receipt
 from score_oracle import digest
 from oracle_unordered import sorted_registry_contents
 from test_unordered_registry_nbt import compound, frame, entry, record
@@ -106,6 +106,25 @@ class InventoryTest(unittest.TestCase):
             fixture.write_bytes(b"replaced")
             with self.assertRaisesRegex(ValueError, "sealed reference file differs"):
                 checked_file(directory, "fixture.json", pin)
+
+    def test_upstream_difference_annotation_never_turns_a_mismatch_into_a_match(self):
+        golden = Axis()
+        golden.add("nbt", "deep", "mismatch", expected="vanilla", observed="original")
+        original = Axis()
+        original.add("nbt", "deep", "match")
+        rows = [{"probe": "nbt", "case_id": "deep", "native_sha256": "original", "vanilla_sha256": "vanilla",
+                 "source": "rig/differences/snbt-depth.md", "reason": "distinct upstream rule"}]
+        g, n = golden.report(1), original.report(1)
+        self.assertEqual(annotate_divergences(g, n, rows, False), [])
+        self.assertEqual(annotate_divergences(g, n, [{**rows[0], "native_sha256": "different"}], True), [])
+        self.assertEqual(len(annotate_divergences(g, n, rows, True)), 1)
+        self.assertEqual(g["totals"], {"mismatch": 1})
+        self.assertFalse(g["full_match"])
+        self.assertFalse(slice_match(g, {"nbt": 1}, {"nbt"}, {"nbt": {"probe_version": 1, "hashes": {"deep": "vanilla"}}}))
+        failing = Axis()
+        failing.add("nbt", "other", "match")
+        failing.add("nbt", "deep", "native_error", reason="unverifiable native output")
+        self.assertEqual(annotate_divergences(g, failing.report(2), rows, True), [])
 
     def test_receipt_cannot_be_applied_to_a_mutated_binary(self):
         import json

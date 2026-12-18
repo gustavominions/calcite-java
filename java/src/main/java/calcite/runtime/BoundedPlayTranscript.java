@@ -265,7 +265,6 @@ public final class BoundedPlayTranscript {
                 if(e.eof&&e.inbound.isEmpty()){finish(e,CloseReason.PEER_EOF);return;}
                 e.session=Objects.requireNonNull(host.open(e.authenticated));
                 e.latest=e.session.initial;
-                if(e.session.orb!=null&&e.reload!=null)throw new ProtocolException("orb presence across registry resume is not supported");
                 e.viewer=new SwingViewer(e,Thread.currentThread());
                 e.liveness=new ConnectionKeepAlive(now);
                 // The pre-chunk tail already emitted the initial center field.
@@ -331,11 +330,13 @@ public final class BoundedPlayTranscript {
             e.latest=s.motion.snapshot();
             var output=plan.packets(resumed,state,e.latest,teleport,inventory);
             s.reenter(state.view(),e.latest);
-            e.emit(output);
+            var pairs=s.orb==null?List.<byte[]>of():s.orb.resume(e.latest,s.view);
+            e.emit(output.withPairings(pairs));
             e.authenticated=resumed;e.liveness.openListener(now);e.reconfiguring=false;
             return; // Preserve any pipelined new-Play body for the next ordinary owner tick.
         }
-        if(e.eof&&e.inbound.isEmpty())finish(e,CloseReason.PEER_EOF);
+        if(e.eof&&e.inbound.isEmpty()){finish(e,CloseReason.PEER_EOF);return;}
+        if(e.session.orb!=null)e.session.orb.whileConfiguring(e.latest,e.session.view);
     }
 
     private static void apply(Exchange e,PlayMotionBinding.Reply reply,TickOutput outputs)throws IOException{

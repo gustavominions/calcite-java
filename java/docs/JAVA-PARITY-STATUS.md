@@ -7,9 +7,9 @@ Functional equivalence comes first. Performance is a later, separately measured 
 
 Use the percentage of the published, sealed cases that match the **original Calcite
 adapter**, including its platform-specific cases in the total. The baseline is
-**3,975 / 85,976 (4.62%)**: 81,620 are unimplemented and 381 Windows-only cases
+**4,065 / 85,976 (4.73%)**: 81,530 are unimplemented and 381 Windows-only cases
 are not verified on Linux. The suite does not represent a known fraction of the
-server's code or functionality. This count includes 265 published legacy inputs that all return no chunk; excluding that group leaves 3,710 matches. The [corrected supplemental corpus](JAVA-CHUNK-NBT-ORACLE.md) is verified separately, not added to this total. Java/vanilla and Java/Calcite are distinct comparisons.
+server's code or functionality. This count includes 265 published legacy inputs that all return no chunk; excluding that group leaves 3,800 matches. The [corrected supplemental corpus](JAVA-CHUNK-NBT-ORACLE.md) is verified separately, not added to this total. The published Vanilla axis matches 4,061 (4.72%), with four documented deep SNBT discrepancies against original Calcite. Java/Vanilla and Java/Calcite are distinct comparisons.
 
 Run the [full replay inventory](JAVA-ORACLE.md#full-parity-inventory) for the latest
 counts. A result marked not run, unsupported, native error, platform-excluded or
@@ -19,7 +19,7 @@ unimplemented does not count as a match, even if the implemented slice passes.
 
 | Release gate | Status |
 | --- | --- |
-| Authenticated client can join, remain in Play and disconnect cleanly | Initial encrypted transcripts and bounded Play handoff are verified in isolation. A loopback test covers the first persisted chunk, movement into a new chunk, view changes and owner-side cleanup. A separate loopback test persists and reconnects one player while another stays active. Both generated vanilla registry variants install in the official loader, which also decodes the 22 initial Play packets against the actual registry IDs. Default server does not admit players. |
+| Authenticated client can join, remain in Play and disconnect cleanly | Initial encrypted transcripts and bounded Play handoff are verified in isolation. A loopback test covers the first persisted chunk, movement into a new chunk, view changes and owner-side cleanup. A separate loopback test persists and reconnects one player while another stays active. An encrypted fixture also admits a saved player in the correct Anvil-backed realm. Both generated vanilla registry variants install in the official loader, which also decodes the 22 initial Play packets against the actual registry IDs. Default server does not admit players. |
 | Server streams its world, tracks normal play and persists/reopens equivalent state | Independent Anvil reads, recorded chunk batches, movements and digging pass. The live world session and complete simulation/persistence are unverified. |
 | World generation, dimensions, light and saves agree across a pinned seed/edit/restart corpus | All 210 published biome and climate cases match both references; all 35 original block-light and skylight fixtures pass both references. Controlled Play tests break and place ordinary blocks, then reopen an Anvil fixture including neighboring light and an explicit save plan; this is not a live-world save test. Full procedural generation, live scheduling and complete saves are unverified. |
 | Supported Calcite plugins run with equivalent state and callbacks on the real server | Selected ABI paths have exact fixtures. Direct native/Wasm parity and live server dispatch are unverified. |

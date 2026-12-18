@@ -1,0 +1,120 @@
+// Original HostBox block_place ABI proof. No guest, connection, placement or game process.
+module block_place_reference
+import nbt.tag.{Tag}
+import plugin.abi_v1.{CtxToken, HostV1, Memory, SCOPE_REGION, dispatch}
+import plugin.host.{Bindings, EventCall, HostBox, collect_effects, frame_event}
+import std.bytes.{hex}
+
+const PLAYER: u64 = 0x0100000300000008
+
+struct Buffer { bytes: List<u8> }
+impl Memory for Buffer {
+    fn fits(self, ptr: u64, len: u64) -> bool {
+        let size = u64(self.bytes.len())
+        return len == 0 or (ptr <= size and len <= size - ptr)
+    }
+    fn read(self, ptr: u64, len: u64) -> List<u8>? {
+        if len == 0 { return some([]) }
+        if not self.fits(ptr, len) { return none }
+        return some(self.bytes[usize.wrap(ptr)..usize.wrap(ptr + len)])
+    }
+    fn write(mut self, ptr: u64, data: List<u8>) -> bool {
+        if not self.fits(ptr, u64(data.len())) { return false }
+        for i in 0..data.len() { self.bytes[usize.wrap(ptr) + i] = data[i] }
+        return true
+    }
+}
+
+fn same(actual: i32, expected: i32) {
+    if actual != expected { panic("expected {expected}, got {actual}") }
+}
+
+fn frame(state: i32) -> List<u8> {
+    var fields = JavaHashMap<String, Tag>()
+    fields.insert(String("player"), Tag.Long(i64.wrap(PLAYER)))
+    fields.insert(String("pos"), Tag.IntArray([-1, 64, 3]))
+    fields.insert(String("state"), Tag.Int(state))
+    fields.insert(String("against"), Tag.IntArray([-1, 63, 3]))
+    return frame_event(fields)!
+}
+
+fn set(h: mut dyn HostV1, mem: mut dyn Memory, ctx: CtxToken, key: String, value: List<u8>) -> i32 {
+    if not mem.write(256, key.to_bytes()) or not mem.write(300, value) { panic("fixture state field") }
+    return dispatch(mut h, mut mem, 77, ctx, [256,u64(key.len()),300,u64(value.len())])
+}
+
+fn read(h: mut dyn HostV1, mem: mut dyn Memory, ctx: CtxToken, expect: List<u8>) {
+    same(dispatch(mut h, mut mem, 6, ctx, [0,256]), i32.wrap(u64(expect.len())))
+    if mem.read(0,u64(expect.len()))! != expect { panic("unexpected block placement frame read") }
+}
+
+fn check(keep: bool, observer: bool) {
+    let before = frame(352)
+    var host = HostBox.new(String("script"), 1, 1)
+    let ctx = host.begin(SCOPE_REGION, false, before)
+    var b = Bindings.empty(none)
+    b.event = some(EventCall { event: 15, cancelled: false, writable: not observer, mutable: not observer })
+    _ = host.attach(b)
+    var h = host.wasm_host()
+    var mem: dyn Memory = Buffer { bytes: [0u8; 384] }
+    read(mut h, mut mem, ctx, before)
+    same(dispatch(mut h, mut mem, 76, ctx, []), 0)
+    same(set(mut h, mut mem, ctx, String("pos"), []), -10)
+    same(set(mut h, mut mem, ctx, String("against"), []), -10)
+    same(set(mut h, mut mem, ctx, String("player"), []), -10)
+    same(set(mut h, mut mem, ctx, String("missing"), []), -9)
+    same(set(mut h, mut mem, ctx, String("state"), []), if observer { -10 } else { -1 })
+    same(set(mut h, mut mem, ctx, String("state"), [1u8, 7u8]), if observer { -10 } else { -1 })
+    same(set(mut h, mut mem, ctx, String("state"), [3u8, 0u8]), if observer { -10 } else { -14 })
+    same(set(mut h, mut mem, ctx, String("state"), [3u8, 0u8, 0u8, 0u8, 2u8, 0u8]), if observer { -10 } else { -14 })
+    read(mut h, mut mem, ctx, before)
+
+    if not observer {
+        same(set(mut h, mut mem, ctx, String("state"), [3u8, 0u8, 0u8, 0u8, 5u8]), 0)
+        read(mut h, mut mem, ctx, frame(5))
+        same(set(mut h, mut mem, ctx, String("state"), [3u8, 255u8, 255u8, 255u8, 255u8]), 0)
+        read(mut h, mut mem, ctx, frame(-1))
+    } else {
+        same(set(mut h, mut mem, ctx, String("state"), [3u8, 255u8, 255u8, 255u8, 255u8]), -10)
+        read(mut h, mut mem, ctx, before)
+    }
+
+    same(dispatch(mut h, mut mem, 75, ctx, [2]), -1)
+    same(dispatch(mut h, mut mem, 75, ctx, [1]), if observer { -10 } else { 0 })
+    same(dispatch(mut h, mut mem, 76, ctx, []), if observer { 0 } else { 1 })
+    let got = collect_effects(host.state_addr(), keep)
+    if keep and not observer {
+        if got.event_input != frame(-1) or got.cancelled != some(true) or got.touched.len() != 1 or got.touched[0] != "state" {
+            panic("committed placement effect")
+        }
+    } else if not got.event_input.is_empty() or got.cancelled != none or not got.touched.is_empty() {
+        panic("uncommitted placement effect")
+    }
+    host.end()
+}
+
+fn subscriptions() {
+    var host = HostBox.new(String("script"), 1, 1)
+    let ctx = host.begin_load()
+    _ = host.attach(Bindings.empty(none))
+    var h = host.wasm_host()
+    var mem: dyn Memory = Buffer { bytes: [0u8; 8] }
+    same(dispatch(mut h, mut mem, 74, ctx, [15,0,0]), 0)
+    same(dispatch(mut h, mut mem, 74, ctx, [15,3,0]), 0)
+    let got = collect_effects(host.state_addr(), true)
+    let reg = got.load!
+    if reg.events.get(15)! != 9 { panic("placement mask") }
+    host.end()
+}
+
+pub fn main() {
+    subscriptions()
+    check(true, false)
+    check(false, false)
+    check(true, true)
+    let start = hex(frame(352))
+    let next = hex(frame(-1))
+    println("initial {start}")
+    println("highbits {next}")
+    println("original block_place: mask, exact frames, strict typed state, cancel/read, observer, rollback")
+}

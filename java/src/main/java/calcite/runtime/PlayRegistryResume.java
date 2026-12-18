@@ -41,7 +41,15 @@ public record PlayRegistryResume(RegistryReconfiguration machine, int entityId, 
         }
     }
 
-    List<byte[]> packets(Result retained,State state,AuthoritativeMovement.Snapshot position,
+    record JoinedPackets(List<byte[]> beforePairing, List<byte[]> afterPairing) {
+        List<byte[]> withPairings(List<byte[]> pairs) {
+            var out=new ArrayList<byte[]>(beforePairing.size()+pairs.size()+afterPairing.size());
+            out.addAll(beforePairing);out.addAll(pairs);out.addAll(afterPairing);
+            return List.copyOf(out);
+        }
+    }
+
+    JoinedPackets packets(Result retained,State state,AuthoritativeMovement.Snapshot position,
                          byte[] teleport,byte[] inventory) throws IOException {
         var prefix=state.prefix();var level=state.level();
         if(prefix.login().entityId()!=entityId||state.permissions().entityId()!=entityId)
@@ -66,8 +74,9 @@ public record PlayRegistryResume(RegistryReconfiguration machine, int entityId, 
         out.add(PlayRecipePackets.writeBookAdd(state.book()));
         out.add(PlayPlayerListPacket.writeUpdate(new PlayPlayerListPacket.Update(255,list)));
         out.add(teleport);
-        out.addAll(levelPackets.subList(2,levelPackets.size()-1));
-        out.add(inventory==null?levelPackets.getLast():inventory);
-        return List.copyOf(out);
+        // Original resume: level info and cache view, then items_see, then post effects and inventory.
+        out.addAll(levelPackets.subList(2,levelPackets.size()-2));
+        return new JoinedPackets(List.copyOf(out),List.of(levelPackets.get(levelPackets.size()-2),
+                inventory==null?levelPackets.getLast():inventory));
     }
 }
