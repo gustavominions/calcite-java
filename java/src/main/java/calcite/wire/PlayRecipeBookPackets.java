@@ -149,9 +149,24 @@ public final class PlayRecipeBookPackets {
 
     public static byte[] writeAdd(Add add) throws ProtocolException {
         var w = new PacketWriter().varInt(ADD).varInt(bounded(add.entries().size(), MAX_ENTRIES));
+        writeEntries(w,add.entries());
+        return finish(w.bool(add.replace()));
+    }
+
+    /** Projects trusted, typed displays into the entry section used by the prepared join packets. */
+    public static PlayRecipePackets.BookAdd packAdd(Add add) throws ProtocolException {
+        int count = bounded(add.entries().size(),MAX_ENTRIES);
+        var header = new PacketWriter().varInt(ADD).varInt(count);
+        var body = new PacketWriter();
+        writeEntries(body,add.entries());
+        if (header.size()+body.size()+1 > MAX_PAYLOAD) throw new ProtocolException("Recipe-book packet over budget");
+        return new PlayRecipePackets.BookAdd(new PlayRecipePackets.RegistryEntries(count,body.toByteArray()),add.replace());
+    }
+
+    private static void writeEntries(PacketWriter w, List<Entry> entries) throws ProtocolException {
         var budget = new EntryBudget();
         var ids = new HashSet<Integer>();
-        for (var entry : add.entries()) {
+        for (var entry : entries) {
             if (!ids.add(entry.displayId())) throw new ProtocolException("Duplicate recipe display ID");
             w.varInt(nonnegative(entry.displayId()));
             writeDisplay(w, entry.display(), budget);
@@ -166,7 +181,6 @@ public final class PlayRecipeBookPackets {
             w.u8((entry.notification() ? 1 : 0) | (entry.highlighted() ? 2 : 0));
             if (w.size() > MAX_PAYLOAD) throw new ProtocolException("Recipe-book packet over budget");
         }
-        return finish(w.bool(add.replace()));
     }
 
     public static Add readAdd(byte[] body) throws ProtocolException {

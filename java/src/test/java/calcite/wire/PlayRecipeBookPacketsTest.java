@@ -127,7 +127,8 @@ public final class PlayRecipeBookPacketsTest {
 
     private static void add(Map<String,byte[]> fixtures,String label,Add expected) throws Exception {
         var data=fixtures.remove("a:"+label);
-        check(readAdd(data).equals(expected) && Arrays.equals(data,writeAdd(expected)),"exact native recipe add "+label);
+        check(readAdd(data).equals(expected) && Arrays.equals(data,writeAdd(expected)) &&
+                Arrays.equals(data,PlayRecipePackets.writeBookAdd(packAdd(expected))),"exact native recipe add "+label);
     }
 
     private static void selectors() throws Exception {

@@ -40,6 +40,28 @@ order. Saved witnesses SHA-256:
 `87cd745607be1acad8ee458212a8850b0255a2d1ae543f6a6af00c036b75c698`.
 
 This is an explicit data provider. It is not selected by the default
-launcher, does not grant recipes, and is not connected to join or to
-production authentication. The export and native packet bodies stay
-local.
+launcher and does not grant recipes or change production authentication.
+The export and native packet bodies stay local.
+
+## Prepared saved-book inputs
+
+An owner that already has the committed placement can explicitly use
+`PreparedJoinPresentation.Recipes.fromPinnedSavedBook` on its existing
+prepared turn. It uses the same profile and committed-placement check
+as the prepared border, then reads only that placement's saved data.
+The typed entry serializer builds the replacing packet directly.
+No file or user-provided book is substituted at this stage.
+
+The stock update stays before the permission event and commands, then
+the original sends recipe tab settings followed by the replacing book.
+`calcite.runtime.PreparedLearnedJoinRecipesTest` checks that packet
+order and compares those three bodies for a freshly saved book,
+an empty saved book with nondefault tabs, a special-only book, and a
+mixed learned book. Use the authenticated registry, property export,
+stonecutter export, original update body, complete catalog and native
+saved witness as its six arguments.
+
+An absent file and an incomplete saved compound are not distinct in
+this bounded placement view. Neither is treated as an empty saved
+book. Unknown IDs, missing lists and unsupported saved flags also
+produce no prepared book. The existing fresh-only adapter is unchanged.

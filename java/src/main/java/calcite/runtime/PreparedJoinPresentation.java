@@ -4,14 +4,17 @@ import calcite.command.StockCommandTree;
 import calcite.game.PlayerInventory;
 import calcite.wire.LoginConfigurationSession.Result;
 import calcite.wire.NbtCodec.CompoundTag;
+import calcite.wire.PinnedStockRecipeBook;
 import calcite.wire.PinnedStockRecipeUpdate;
 import calcite.wire.PinnedVanillaRegistrySnapshot;
 import calcite.wire.PlayJoinBootstrap;
 import calcite.wire.PlayLevelInfoPackets;
 import calcite.wire.PlayPreChunkJoin;
+import calcite.wire.PlayRecipeBookPackets;
 import calcite.wire.PlayRecipePackets;
 import calcite.wire.PlayWorldPackets;
 import calcite.wire.PlayerEffectPresentation;
+import calcite.wire.PlayerRecipeBook;
 import calcite.wire.ProtocolException;
 import calcite.wire.SavedEmptyRecipeBook;
 import calcite.wire.WireServer;
@@ -36,6 +39,20 @@ public final class PreparedJoinPresentation implements PreparedWorldPlay.JoinPac
             Objects.requireNonNull(stock,"verified stock recipe update");
             return SavedEmptyRecipeBook.fromPlayerData(savedPlayer)
                     .map(saved->new Recipes(stock.update(),saved.settings(),saved.book()));
+        }
+
+        /** Opt-in saved-book presentation for the already committed placement, with no fallback. */
+        static Optional<Recipes> fromPinnedSavedBook(PinnedStockRecipeUpdate stock,PinnedStockRecipeBook catalog,
+                SavedWorldStart.Prepared saved,Result acknowledged,PlayerPlacement.Join placed)throws ProtocolException {
+            Objects.requireNonNull(stock,"verified stock recipe update");
+            Objects.requireNonNull(catalog,"verified stock recipe book");
+            saved.border(acknowledged,placed);
+            var data=placed.savedData();
+            if(data==null)return Optional.empty();
+            var book=PlayerRecipeBook.fromSaved(catalog.catalog(),data);
+            if(book.isEmpty())return Optional.empty();
+            var restored=book.orElseThrow();
+            return Optional.of(new Recipes(stock.update(),restored.settings(),PlayRecipeBookPackets.packAdd(restored.snapshot())));
         }
     }
 
