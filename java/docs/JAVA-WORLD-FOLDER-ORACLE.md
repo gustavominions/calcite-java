@@ -61,5 +61,29 @@ python3 tools/parity_inventory.py --upstream "$PINNED_UPSTREAM" \
 
 Nine of 175 sealed cases match the complete output from both references:
 all nine replace level metadata and six replace the rules file.
-Older layouts, already-current filefix versions, nonmetadata files,
-region files and interrupted filefixes remain unimplemented.
+This flag excludes older layouts, already-current filefix versions, nonmetadata files,
+region files and interrupted filefixes.
+
+### Virtual level metadata split
+
+`--filefix-split-level-slice` covers a separate metadata-only shape: a
+4770 or 4771 `level.dat`, optionally with a typed old backup and empty
+global data directories. The 4771 step prepares difficulty, weather,
+trader, scheduled events and dragon fight tags. The 4772 step removes
+the prepared saved fields from the level and writes their typed
+replacements, including per-dimension borders. The Nether border
+centres are divided by eight. At these versions world generation
+settings move without an older dimension upgrade.
+
+```sh
+python3 tools/parity_inventory.py --upstream "$PINNED_UPSTREAM" \
+  --native-adapter "$NATIVE_ADAPTER" --native-receipt "$NATIVE_RECEIPT" \
+  --filefix-split-level-slice --probe filefix --gate observe --report target/filefix-split-level.json
+```
+
+Four more sealed cases match both references in full: `bare-4771`
+moves boss events and three other cases move raw world generation
+settings. With both metadata flags, 13 of 175 filefix cases match.
+The split rejects stamp-only cases, embedded players, pre-existing
+sidecars, other layouts and all region files. It produces only a virtual
+tree and does not open, stage or change an actual world.
