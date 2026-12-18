@@ -17,6 +17,7 @@ Upstream revision: `2246d8100a78d9ab7784a3907e5d95fb0e051c80`; data version: Min
 | `PlayerDigging`, `PlayDiggingBinding`, `PlayBlockActionPackets` | `server/network.calx`, `world/digging.calx`, `protocol/play.calx` | Start/face/stop/abort, one-tick vs delayed break, protected blocks, same-target cancellation, progress animation, prediction ACK and retained block-entity order; 21 official native wire vectors. Level mutation, rewards, wear, and plugin transactions are delegated to a live-level adapter. |
 | `Mining` | `world/digging.calx`, `world/block_facts.calx` | Built-in block hardness/tool rules and ported digging speed/progress and scaled reach checks |
 | `MobPathSearch`, `WalkNodeEvaluator`, `VanillaPathTerrain` | `world/path_finder.calx`, `world/paths.calx`, `world/entity_facts.calx` | 37,840 built-in path types, direct-mapped block path cache, 14 upstream hazard cases, floors/doors/rails, and upstream straight/step/drop path, debug, target-order and thin-fence probes. The wired level, data-pack classification and flying/swimming evaluators are not ported. |
+| `MobEffects`, `PotionContents`, `ConsumeEffects`, `PlayerEffects` | `world/effects.calx`, `world/consume_effects.calx`, `world/player_effects.calx` | 41 effects in registry order, 3,157 tick decisions, 48 stock potion definitions and colors, exact saved NBT and detached player lifecycle tests |
 | `CombatRules` | `world/living.calx` | Upstream cases for armor, resistance, protection, hit cooldown and in-game knockback vectors |
 | `FlowingFluid` | `world/flowing.calx` | In-memory tests for downward and sideways water, slopes, source conversion, lava contact, delayed rescheduling, plugin veto, and waterlogged fire extinguishing |
 
@@ -29,3 +30,24 @@ python3 tools/gameplay-fixtures.py /path/to/upstream/calcite .
 `FlowingFluid.World` is the implementation boundary for block facts, read/write, scheduler, sounds, and game events. These tests use an in-memory adapter; there is no live level adapter in this workstream. Its custom routing slope is bounded at 12; upstream routing accepts generic numeric overrides. Experience orb, inventory, and cooldown snapshots are domain values, not claims of NBT or hot-restart byte parity. Stored movement fixtures cover per-shape clipping, not complete entity movement, networking, or whole-world determinism. Full entities, AI, combat orchestration, redstone propagation, the item-component registry, menus, and vanilla command parity are outside these implemented slices.
 
 The block-action packet vectors are in `src/test/resources/calcite/game/digging-native-26.4.1.tsv`. To regenerate, compile `tools/DiggingPacketVectors.java` against the pinned official Minecraft 26.4.1 server and its libraries, using the upstream vanilla adapter's `calcite.rig.vanilla.RegistriesProbe` and a Java 25 runtime. Run `calcite.rig.vanilla.DiggingPacketVectors <output.tsv>` on that same classpath. The default Java 21 tests only consume the small text fixture; neither proprietary classes nor external network access are needed to run them.
+
+
+## Effects and potions
+
+`MobEffectsTest` checks `src/test/resources/calcite/game/effects-native-26.4.1.tsv`
+against the Java implementation. The data was generated from the pinned
+original revision using `tools/reference/mob_effect_fixture.calx`. Copy
+that fixture into `src/rig/` of the original checkout and run
+`calx run src/rig/mob_effect_fixture.calx` to regenerate it. The Java
+test runs offline without the Minecraft JAR. It compares registry IDs,
+metadata and modifier bits, tick rules over seven amplifiers, stock potion
+effects and opaque colors, and exact binary NBT for three saved instances.
+
+The player state queues additions, refreshes, removals, criterion snapshots,
+sounds, raid and freeze events in original order. It leaves damage and
+event delivery to its owner and receives real attributes and player status
+through an adapter. Its test adapter covers expiry, healing and ordered
+refreshes, but the model is not yet wired to a live player owner. Item
+consumable and death-protection actions are decoded; executing them against
+a level, totem handling, and the full living-entity effect tick are separate
+work. This slice does not change the sealed replay percentages.

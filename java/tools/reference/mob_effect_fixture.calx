@@ -1,0 +1,56 @@
+module rig.mob_effect_fixture
+
+import nbt.tag.{Tag}
+import registry.builtin.{builtin_entries}
+import world.effects.{ActiveEffect, Details, contents_color, effect_facts, effect_names, potion_effects}
+
+fn hex(bytes: List<u8>) -> String {
+    let digits: [rune; 16] = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f']
+    var text = String()
+    for b in bytes {
+        text.push(digits[usize(u32(b) >> 4)])
+        text.push(digits[usize(b & 15)])
+    }
+    return text
+}
+
+fn saved(key: str, effect: ActiveEffect) {
+    var bytes = List<u8>()
+    effect.saved(effect_names()).write_any(mut bytes)!
+    let h = hex(bytes)
+    println("saved\t{key}\t{h}")
+}
+
+pub fn main() {
+    for effect in effect_facts() {
+        let (particle, opaque) = effect.particle_of(false)
+        let (_, faint) = effect.particle_of(true)
+        let flag = if effect.instantaneous() { 1 } else { 0 }
+        var ticks = String()
+        for amplifier in [0, 1, 5, 6, 31, 32, 255] {
+            for count in [0, 1, 7, 20, 24, 25, 39, 40, 49, 50, 600] {
+                ticks.push_str(if effect.should_tick(count, amplifier) { "1" } else { "0" })
+            }
+        }
+        var modifier = String("-")
+        if let (id, path, amount, op) = effect.modifier {
+            let bits = amount.to_bits()
+            modifier = "{id},{path},{bits},{op}"
+        }
+        let sound = effect.sound.copy() ?? String("-")
+        println("effect\t{effect.name}\t{effect.category}\t{effect.color}\t{particle}\t{opaque ?? 0}\t{faint ?? 0}\t{flag}\t{ticks}\t{modifier}\t{sound}")
+    }
+    for name in builtin_entries(9) {
+        var row = String()
+        for e in potion_effects(name.copy()) {
+            row.push_str("{e.id}:{e.duration()}:{e.amplifier()};")
+        }
+        let color = contents_color(Tag.Str(name.copy()))
+        println("potion\t{name}\t{row}\t{color}")
+    }
+    saved("default", ActiveEffect.new(0, 0, 0))
+    var chain = ActiveEffect.new(9, 100, 0)
+    _ = chain.update(Details { duration: 50, amplifier: 1 })
+    saved("hidden", chain)
+    saved("flags", ActiveEffect { id: 18, now: Details { duration: -1, amplifier: 200, ambient: true, visible: false, show_icon: true } })
+}
