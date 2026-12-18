@@ -1,0 +1,98 @@
+/// capture finalized and lit chunks resumed from the original flat Void protochunks.
+module void_lit
+
+import json.tree.{parse}
+import pack.data.{Data}
+import pack.vanilla.{vanilla_jar}
+import rig.registries.{load_vanilla}
+import server.play.{block_states}
+import server.log.{Entry}
+import server.chunk_jobs.{ChunkContext, saved_bytes}
+import server.light_service.{LightAsk, LightBody, LightService}
+import std.bytes.{hex}
+import nbt.tag.{Tag}
+import storage.region.{Compression}
+import storage.regions.{read_root}
+import world.flat.{FlatChunk}
+import world.light.{LightStates, SkySources}
+import world.pos.{ChunkPos}
+import std.hash.{sha256}
+import storage.chunk.{ChunkData, ChunkFormat}
+import worldgen.flat_gen.{FlatGen}
+import worldgen.generator.{GenSetup, decorated_chunk, parked_data}
+import worldgen.scheduler.{Generator, Saved}
+
+pub fn main() {
+    let loaded = load_vanilla()!
+    let zip = Data.of_zip(vanilla_jar(String("oracle/jars/server-26.4.1.jar"))!)
+    let block = loaded.registries.find_builtin(String("block"))!
+    let fluid = loaded.registries.find_builtin(String("fluid"))!
+    let biome = loaded.registries.find(String("worldgen/biome"))!
+    let table = block_states(loaded.registries)!
+    let format = ChunkFormat.new(loaded.registries)!
+    let source = parse(#"{"type":"minecraft:fixed","biome":"minecraft:the_void"}"#)
+    let overrides = parse(String("[]"))
+    for seed in [548373029i64, -9i64] {
+        let setup = GenSetup { settings: String("minecraft:overworld"),
+            blocks: loaded.registries.builtin[block].copy(), fluids: loaded.registries.builtin[fluid].copy(),
+            biomes: loaded.registries.synced[biome].copy(), table: table.copy(), uncarvable: [],
+            seed: seed, source: source.copy(), structures: false,
+            flat: some(FlatGen { layers: [0u32], overrides: overrides.copy(), features: true }) }
+        let states = LightStates.with_table(some(table.copy()))
+        let context = ChunkContext { format: format.copy(), table: table.copy(), min_section: -4,
+            sections: 24, sky_light: true, compression: Compression.Stored }
+        for (x, z) in [(0, 0), (-1, 0), (1, 1), (2, 0), (5, -6)] {
+            var parked = Generator.new(zip.copy(), setup.copy())!
+            var g = Generator.new(zip.copy(), setup.copy())!
+            let pos = ChunkPos { x: x, z: z }
+            for cx in x - 1..x + 2 {
+                for cz in z - 1..z + 2 {
+                    let p = parked.decorated(cx, cz)!
+                    var bytes = List<u8>()
+                    parked_data(format, table, p).write_bytes(format, mut bytes)!
+                    let Tag.Compound(fields) = read_root(bytes)! else panic("parked chunk is not a compound")
+                    var lines = List<Entry>()
+                    let data = ChunkData.parse(format, -4, 24, fields, mut lines)! ?? panic("missing parked status")
+                    g.give(cx, cz, Saved.Decorated(data))
+                }
+            }
+            let (full, rest) = g.full(x, z)!
+            var service = LightService.new(-4, 24, true, FlatChunk.with_table(full.copy(), some(table.copy())))
+            service.set_table(table.copy())
+            var asks = Deque<LightAsk>()
+            for cx in x - 1..x + 2 {
+                for cz in z - 1..z + 2 {
+                    let k = ChunkPos { x: cx, z: cz }.pack()
+                    let body = if cx == x and cz == z {
+                        full.copy()
+                    } else {
+                        let p = g.decorated(cx, cz)!
+                        decorated_chunk(table, p).0
+                    }
+                    var sources = SkySources.new(-64)
+                    sources.fill_from(body, states)
+                    asks.push_last(LightAsk.Came { k: k, body: LightBody.Saved(Shared(body), sources),
+                        sky: [], block: [], lighted: false })
+                }
+            }
+            asks.push_last(LightAsk.Full { k: pos.pack(), full: true })
+            let n = asks.len()
+            let done = service.step(mut asks, n)!
+            if done.initialized.len() != 9 or done.lit != [pos.pack()] {
+                panic("unexpected lighting lifecycle for {x}, {z}: {done.initialized.len()}, {done.lit}")
+            }
+            asks.push_last(LightAsk.Save(pos.pack()))
+            let saves = service.step(mut asks, 1)!.saves
+            let saved = saves[0].copy()
+            if not saved.on or saved.light == none {
+                panic("the original did not save light at {x}, {z}")
+            }
+            let encoded = saved_bytes(context, pos, full, rest, saved.light, saved.on, 0, 0, false, none)!
+            var raw = List<u8>()
+            for i in 5..encoded.len() {
+                raw.push(encoded[i])
+            }
+            println("{seed} {x} {z} {hex(sha256(raw))}")
+        }
+    }
+}

@@ -1,0 +1,43 @@
+/// capture the parked chunks made by the original flat void generator.
+module void_chunk
+
+import json.tree.{parse}
+import pack.data.{Data}
+import pack.vanilla.{vanilla_jar}
+import rig.registries.{load_vanilla}
+import server.play.{block_states}
+import std.bytes.{hex}
+import std.hash.{sha256}
+import storage.chunk.{ChunkFormat}
+import worldgen.flat_gen.{FlatGen}
+import worldgen.generator.{GenSetup, parked_data}
+import worldgen.scheduler.{Generator}
+
+pub fn main() {
+    let loaded = load_vanilla()!
+    let zip = Data.of_zip(vanilla_jar(String("oracle/jars/server-26.4.1.jar"))!)
+    let block = loaded.registries.find_builtin(String("block"))!
+    let fluid = loaded.registries.find_builtin(String("fluid"))!
+    let biome = loaded.registries.find(String("worldgen/biome"))!
+    let table = block_states(loaded.registries)!
+    let format = ChunkFormat.new(loaded.registries)!
+    let source = parse(#"{"type":"minecraft:fixed","biome":"minecraft:the_void"}"#)
+    let overrides = parse(String("[]"))
+    for seed in [548373029i64, -9i64] {
+        let setup = GenSetup { settings: String("minecraft:overworld"),
+            blocks: loaded.registries.builtin[block].copy(), fluids: loaded.registries.builtin[fluid].copy(),
+            biomes: loaded.registries.synced[biome].copy(), table: table.copy(), uncarvable: [],
+            seed: seed, source: source.copy(), structures: false,
+            flat: some(FlatGen { layers: [0u32], overrides: overrides.copy(), features: true }) }
+        var g = Generator.new(zip.copy(), setup)!
+        for (x, z) in [(0, 0), (-1, 0), (0, -1), (1, 0), (0, 1), (-1, -1), (-1, 1), (1, -1), (1, 1), (2, 0), (5, -6)] {
+            let p = g.decorated(x, z)!
+            if not p.decorated {
+                panic("chunk {x}, {z} was not decorated")
+            }
+            var bytes = List<u8>()
+            parked_data(format, table, p).write_bytes(format, mut bytes)!
+            println("{seed} {x} {z} {hex(sha256(bytes))}")
+        }
+    }
+}
