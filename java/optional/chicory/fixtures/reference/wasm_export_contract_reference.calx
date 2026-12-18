@@ -1,0 +1,32 @@
+// Use the pinned generated signature table and constants without opening a sidecar or guest.
+module wasm_export_contract_reference
+import plugin.abi_v1.{ABI_MAJOR, ABI_MINOR, ABI_VERSION}
+import plugin.wasm_v1.{valkinds, wasm_exports}
+
+fn kinds(values: List<u8>) -> String {
+    if values.is_empty() { return String("-") }
+    var words: List<String> = []
+    for k in values { words.push("{k}") }
+    return words.join(",")
+}
+
+pub fn main() {
+    let exports = wasm_exports()
+    if exports.len() != 4 { panic("pinned wasm lifecycle table length changed") }
+    for entry in exports {
+        let p = kinds(valkinds(entry.params))
+        let r = kinds(valkinds(entry.results))
+        let required = if entry.required { 1 } else { 0 }
+        println("export {entry.id} {entry.name} {p} {r} required={required}")
+    }
+    let numerics = kinds(valkinds("iIfF"))
+    println("numeric kinds {numerics}")
+    println("host marker bits={ABI_VERSION} major={ABI_MAJOR} minor={ABI_MINOR}")
+    // The predicate here projects wasm.calx load_compiled's check over synthetic i32 bits.
+    for bits in [0u32, 0xffff, 0x10000, 0x10001, 0x1ffff, 0x20000, 0xffff0001, 0xffffffff] {
+        let major = bits >> 16
+        let minor = bits & 0xffff
+        let known = if major == ABI_MAJOR { 1 } else { 0 }
+        println("candidate marker bits={bits} major={major} minor={minor} known={known}")
+    }
+}

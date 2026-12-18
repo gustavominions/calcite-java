@@ -1,0 +1,55 @@
+module rig.stock_cursor_return_fixture
+
+import nbt.tag.{Tag}
+import rig.registries.{load_vanilla}
+import std.env.{args}
+import std.fs.{read_text}
+import world.inventory.{Inventory}
+import world.menu.{Clicker, count_of, Effect, Menu, Slots, menu_of}
+
+fn item(text: String) -> Tag {
+    let kind = text[..1]
+    let n = i32.parse(text[1..])!
+    var m = JavaHashMap<String, Tag>()
+    m.insert(String("id"), Tag.Str(if kind == "d" { String("minecraft:diamond_sword") } else { String("minecraft:paper") }))
+    m.insert(String("count"), Tag.Int(n))
+    var patch = JavaHashMap<String, Tag>()
+    if kind == "d" {
+        patch.insert(String("minecraft:damage"), Tag.Int(13))
+    } else {
+        patch.insert(String("minecraft:custom_name"), Tag.Str(if kind == "x" { String("Other") } else { String("Owner") }))
+        if kind == "p" { patch.insert(String("minecraft:max_stack_size"), Tag.Int(10)) }
+    }
+    m.insert(String("components"), Tag.Compound(patch))
+    return Tag.Compound(m)
+}
+
+pub fn main() {
+    let argv = args()
+    let input = read_text(argv[0].copy())!!
+    let loaded = load_vanilla()!
+    let items = loaded.items.value.copy()
+    for line in input.split("\n") {
+        if line == "" or line.starts_with("#") { continue }
+        let f = line.split("\t")
+        let selected = i32.parse(f[1].copy())!
+        var slots = Slots { inv: Inventory.empty() }
+        for slot in f[2].split(",") {
+            let kv = slot.split("=")
+            let i = usize.wrap(i32.parse(kv[0].copy())!)
+            slots.inv.set_menu_slot(menu_of(i), some(item(kv[1].copy())))
+        }
+        var menu = Menu()
+        menu.carried = some(item(f[3].copy()))
+        var effects = List<Effect>()
+        menu.close(mut slots, items, Clicker { infinite: false, creative: false, selected: selected }, mut effects)
+        var seen = List<String>()
+        for e in effects {
+            match e {
+                Effect.Placed(slot, stack) => seen.push("{slot}={count_of(stack)}"),
+                _ => panic("ordinary fixture produced a non-placement effect"),
+            }
+        }
+        println("{f[0]}\t{seen.join(",")}")
+    }
+}

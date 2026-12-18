@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Check that missing or filtered cases and differing native output cannot inflate coverage."""
+import io
 import pathlib
 import sys
 import tempfile
@@ -7,7 +8,7 @@ import unittest
 from unittest.mock import patch
 
 sys.dont_write_bytecode = True
-from parity_inventory import Axis, annotate_divergences, checked_file, sha, slice_match, sweep, verify_native_receipt
+from parity_inventory import Axis, SweepProgress, annotate_divergences, checked_file, sha, slice_match, sweep, verify_native_receipt
 from score_oracle import digest
 from oracle_unordered import sorted_registry_contents
 from test_unordered_registry_nbt import compound, frame, entry, record
@@ -47,6 +48,31 @@ class InventoryTest(unittest.TestCase):
         self.assertFalse(g["full_match"])
         self.assertFalse(n["full_match"])
         self.assertFalse(slice_match(n, hello["probes"], {"demo"}, expected))
+
+    def test_optional_progress_reports_classification_without_altering_either_axis(self):
+        expected = {"demo": {"probe_version": 1, "hashes": {"first": "hash", "second": "hash"}},
+                    "missing": {"probe_version": 1, "hashes": {"absent": "hash"}},
+                    "skip": {"probe_version": 1, "hashes": {"excluded": "hash"}}}
+        selected = {"demo", "missing"}
+        cases = {"first": (1, {"input": {}}), "second": (1, {"input": {}})}
+        stdout, progress_output = io.StringIO(), io.StringIO()
+        times = iter((100, 100, 106, 108, 108, 108))
+        progress = SweepProgress(expected, selected, progress_output, clock=lambda: next(times))
+        hello = {"probes": {"demo": 1}}
+        with patch("parity_inventory.read_cases", return_value=cases), \
+                patch("parity_inventory.invoke", return_value=("unimplemented", "partial", [])), \
+                patch("sys.stdout", stdout):
+            old = sweep(pathlib.Path("."), expected, selected, "java", hello, None, None, set())
+            new = sweep(pathlib.Path("."), expected, selected, "java", hello, None, None, set(), progress)
+        self.assertEqual([axis.report(4) for axis in old], [axis.report(4) for axis in new])
+        self.assertEqual(stdout.getvalue(), "")
+        self.assertEqual(progress_output.getvalue().splitlines(), [
+            "parity: demo 0/2 started; selected 0/3 classified; 0.0s elapsed",
+            "parity: demo 1/2 in progress; selected 1/3 classified; 6.0s elapsed",
+            "parity: demo 2/2 finished; selected 2/3 classified; 8.0s elapsed",
+            "parity: missing 0/1 started; selected 2/3 classified; 8.0s elapsed",
+            "parity: missing 1/1 finished; selected 3/3 classified; 8.0s elapsed",
+        ])
 
     def test_vanilla_normalization_does_not_hide_native_byte_difference(self):
         null_name = entry(1, b"\xc0\x80", b"\x13")

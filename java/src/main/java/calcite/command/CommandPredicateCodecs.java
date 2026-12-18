@@ -135,15 +135,10 @@ final class CommandPredicateCodecs {
                 : "Not a string";
     }
 
-    private static String compoundPredicate(Tag value) {
+    static String compoundPredicate(Tag value) {
         if (value instanceof CompoundTag) return null;
-        if (value instanceof StringTag text) {
-            var accepted=CommandSnbtPrefix.read(text.value(),0);
-            if (accepted.isPresent() && accepted.get().translation()==null && accepted.get().value() instanceof CompoundTag &&
-                    text.value().substring(accepted.get().end()).isBlank()) return null;
-            throw new CommandParser.UnsupportedArgument("SNBT-string predicate diagnostic");
-        }
-        return either("Not a string","Not a compound tag: "+show(value));
+        String first=value instanceof StringTag name ? CommandExtraItemCodecs.snbtCompound(name.value()) : "Not a string";
+        return first==null ? null : either(first,"Not a compound tag: "+show(value));
     }
 
     private record Record(CompoundTag data,List<String> errors) {

@@ -1,0 +1,105 @@
+/// Original filter and cache functions, native packets, and detached broadcast selection.
+module chat_routing_fixture
+
+import chat.component.{Component}
+import java.uuid.{Uuid}
+import protocol.chat.{ChatTypeBound,ClientboundPlayerChat,FilterMask,MessageSignature,PackedSignature,SignedBody}
+import protocol.common.{ChatVisibility}
+import protocol.play.{ClientboundSystemChat}
+import protocol.state.{State}
+import protocol.wire.{Writer,write_packet}
+import server.chat.{ChatMessage,SignatureCache}
+import server.text_filter.{apply_mask}
+import std.bytes.{hex}
+
+struct Viewer {
+    visibility:ChatVisibility=ChatVisibility.Full
+    filtering:bool=false
+    excluded:bool=false
+    index:i32=0
+}
+fn emit(w:own Writer){
+    if let e=w.problem(){panic(e)}
+    let out=hex(w.into_bytes())
+    println(out)
+}
+fn packet(m:ChatMessage,v:mut Viewer,mask:FilterMask,cache:mut SignatureCache){
+    var seen=List<PackedSignature>()
+    for sig in m.body.last_seen {seen.push(cache.pack(sig.copy()))}
+    let body=SignedBody{content:m.body.content.copy(),time_stamp:m.body.time_stamp,salt:m.body.salt,last_seen:seen}
+    let chat=ChatTypeBound{chat_type:0,name:Component.literal("Sender"),target_name:none}
+    var w=Writer.new()
+    write_packet(ClientboundPlayerChat{global_index:v.index,sender:m.sender,index:m.index,signature:m.signature.copy(),
+        body:body,unsigned_content:none,filter_mask:mask.copy(),chat_type:chat},State.Play,mut w)
+    v.index+=1
+    if let signature=m.signature {cache.push(m.body.last_seen,some(signature.copy()))}
+    emit(w)
+}
+fn notice(){
+    var w=Writer.new()
+    write_packet(ClientboundSystemChat{content:Component.translatable("chat.filtered_full",[]),overlay:false},State.Play,mut w)
+    emit(w)
+}
+fn detached_broadcast(msg:ChatMessage,peers:mut List<Viewer>,sender:mut Viewer,force:bool){
+    var full=false
+    for i in 0..peers.len(){
+        // Pinned Network.broadcast_chat does this even for excluded or non-Full peers.
+        let selected=force or sender.filtering or peers[i].filtering
+        let hidden=selected and msg.filter_mask==FilterMask.FullyFiltered
+        full=full or hidden
+        if peers[i].excluded or peers[i].visibility!=ChatVisibility.Full or hidden {continue}
+        let mask=if selected {msg.filter_mask.copy()} else {FilterMask.PassThrough}
+        var cache=SignatureCache()
+        packet(msg,mut peers[i],mask,mut cache)
+    }
+    if not sender.excluded and sender.visibility==ChatVisibility.Full {
+        var cache=SignatureCache()
+        packet(msg,mut sender,FilterMask.PassThrough,mut cache)
+    }
+    if full and sender.visibility!=ChatVisibility.Hidden {notice()}
+}
+pub fn main(){
+    let content=String("A🧭BCDEFGHI")
+    let partial=FilterMask.PartiallyFiltered([6u8,1u8])
+    assert(apply_mask(partial.copy(),content.copy())==some(String("A##BCDEF#HI")))
+    let sender_id=Uuid.new(0,42)
+    var sender=Viewer{index:3}
+    var peers:List<Viewer>=[Viewer{filtering:true,index:5},Viewer{index:9},
+        Viewer{visibility:ChatVisibility.Hidden,filtering:true,index:11},Viewer{excluded:true,index:13},
+        Viewer{visibility:ChatVisibility.System,index:15}]
+    var m=ChatMessage.unsigned(sender_id,content.copy(),1234)
+    m.filter_mask=partial.copy()
+    detached_broadcast(m.copy(),mut peers,mut sender,false)
+    m.body.time_stamp=1235
+    m.filter_mask=FilterMask.FullyFiltered
+    detached_broadcast(m.copy(),mut peers,mut sender,false)
+    m.body.time_stamp=1236
+    sender.visibility=ChatVisibility.System
+    sender.excluded=true
+    detached_broadcast(m.copy(),mut peers,mut sender,true)
+    m.body.time_stamp=1237
+    sender.excluded=false
+    sender.filtering=true
+    m.filter_mask=partial.copy()
+    detached_broadcast(m.copy(),mut peers,mut sender,false)
+    assert(peers[0].index==7 and peers[1].index==12 and peers[2].index==11 and peers[3].index==13 and peers[4].index==15)
+    assert(sender.index==5)
+
+    // Signatures are synthetic fixture bytes, not credentials or valid signatures.
+    // Actual original cache code decides whether to emit a reference or the full signature.
+    let previous=MessageSignature{bytes:String("a").repeat(256).to_bytes()}
+    let current=MessageSignature{bytes:String("b").repeat(256).to_bytes()}
+    m.body.last_seen=[previous.copy()]
+    m.body.time_stamp=1238
+    m.body.salt=91
+    m.index=7
+    m.signature=some(current.copy())
+    var known=SignatureCache()
+    var unknown=SignatureCache()
+    known.push([],some(previous.copy()))
+    var filtered_peer=Viewer{index:128}
+    var unfiltered_peer=Viewer{index:255}
+    packet(m,mut filtered_peer,partial.copy(),mut known)
+    packet(m,mut unfiltered_peer,FilterMask.PassThrough,mut unknown)
+    assert(known.find(current.copy())==0 and unknown.find(current)==0)
+}

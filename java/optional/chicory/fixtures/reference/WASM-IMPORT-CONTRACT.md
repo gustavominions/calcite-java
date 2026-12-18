@@ -1,0 +1,32 @@
+# All pinned calcite_v1 Wasm import signatures
+
+Upstream: `2246d8100a78d9ab7784a3907e5d95fb0e051c80`. Copy
+`wasm_import_contract_reference.calx` into that checkout's `src/`:
+
+```sh
+calx build --release src/wasm_import_contract_reference.calx -o /tmp/wasm-import-contract
+/tmp/wasm-import-contract > /tmp/wasm-import-contract.calx.txt
+# From this Java checkout, after ./build.sh test:
+java -ea -cp target/jdk-build/classes:target/jdk-build/test-classes \
+  calcite.plugin.CalciteV1WasmImportContractTest > /tmp/wasm-import-contract.java.txt
+diff -u /tmp/wasm-import-contract.calx.txt /tmp/wasm-import-contract.java.txt
+```
+
+The reference runs the original generated `plugin.wasm_v1.wasm_import`
+and `valkinds` for every one of the 199 known ABI IDs, and checks that
+out-of-range IDs are absent. Java derives its table from the generated
+logical catalog using the lowering rules in `tools/gen_plugin_abi.calx`.
+The comparison covers exact numeric parameter and result types, context
+and handle carriers, pointer/length pairs, scalar output pointers, and
+the distinct output buffer pointer/capacity pairs. All direct Wasm
+results are i32 even for functions with a typed output in memory.
+
+On both sides, synthetic scalar slot values project the widening rule
+from `wasm.calx`: retain 64 bits for i64/f64, and zero-extend i32/f32
+from their low 32 bits. The fixture does not call the Wasmtime adapter.
+The upstream unknown-import status is included as a reference constant;
+Java only reports that a name or ID is unknown to the table. This
+catalog alone does not recognize runtime hooks, link anything, install
+stubs, dispatch calls, read memory, check authorizations or imply any
+coverage of a particular host function. No file or guest module is
+opened or executed by this comparison.

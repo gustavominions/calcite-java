@@ -101,6 +101,18 @@ public final class SavedDistanceOwner {
         vacant(visit);
         return issue(visit,null,null,into);
     }
+    /** Replacement stays detached until the old membership has actually left this graph. */
+    Member rebirth(Member leaving,Result verified,SavedWorldStart.Landing landing,PlaySavedRealmTransfer.Anchor from,
+                   PlaySavedRealmTransfer.Anchor into,int radius)throws ProtocolException{
+        check();leaving.checkRealm(verified,from);
+        if(leaving.graphOwner()!=this||initialCohort==null||radius!=viewRange||!from.sameAdmission(into)||from==into||
+                !from.dimension().equals(into.dimension()))
+            throw new ProtocolException("same-realm respawn must renew its live membership in one graph");
+        initialCohort.requireSameDistanceRespawn(landing);
+        var visit=new Visit(verified.profile().id(),into.entity(),landing.position(),
+                AuthoritativeMovement.Mode.SURVIVAL.name(),into.dimension(),landing.dimensionType());
+        return new Member(visit,null,null,into,leaving);
+    }
     public int members(){check();return members.size();}
     /** Immutable packet handoff; the storage worker cannot mutate membership or advertise new readiness. */
     public SavedChunkViewSource.Reader reader(){check();return p->Optional.ofNullable(ready.get(p));}
@@ -155,11 +167,15 @@ public final class SavedDistanceOwner {
         private final Visit visit;
         private final SavedWorldStart.Prepared admission;
         private final PlayerPlacement.Join placement;
+        private final Member replaces;
         private PlaySavedRealmTransfer.Anchor realm;
         private ChunkPos section;
         private boolean holds,entered,ended;
         private Member(Visit visit,SavedWorldStart.Prepared admission,PlayerPlacement.Join placement,PlaySavedRealmTransfer.Anchor realm){
-            this.visit=visit;this.admission=admission;this.placement=placement;this.realm=realm;
+            this(visit,admission,placement,realm,null);
+        }
+        private Member(Visit visit,SavedWorldStart.Prepared admission,PlayerPlacement.Join placement,PlaySavedRealmTransfer.Anchor realm,Member replaces){
+            this.visit=visit;this.admission=admission;this.placement=placement;this.realm=realm;this.replaces=replaces;
         }
         private SavedDistanceOwner graphOwner(){return SavedDistanceOwner.this;}
         private void checkRealm(Result verified,PlaySavedRealmTransfer.Anchor wanted)throws ProtocolException{
@@ -190,9 +206,12 @@ public final class SavedDistanceOwner {
         }
         void enter(AuthoritativeMovement.Snapshot who){
             check();
-            if(entered||ended||members.get(visit.entity())!=this||!visit.position().equals(who.position())||
-                    !visit.mode().equals(who.profile().mode().name()))
+            if(entered||ended||!visit.position().equals(who.position())||!visit.mode().equals(who.profile().mode().name()))
                 throw new IllegalStateException("saved distance entry does not match admitted player");
+            if(replaces!=null){
+                if(!replaces.ended||members.putIfAbsent(visit.entity(),this)!=null)
+                    throw new IllegalStateException("old saved distance membership still active during rebirth");
+            }else if(members.get(visit.entity())!=this)throw new IllegalStateException("missing reserved distance membership");
             entered=true;moved(who);
         }
         void moved(AuthoritativeMovement.Snapshot who){

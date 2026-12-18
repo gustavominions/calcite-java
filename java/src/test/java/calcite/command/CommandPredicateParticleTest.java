@@ -20,7 +20,7 @@ public final class CommandPredicateParticleTest {
                 "Entity position sources are not allowed");
         unsupported("clear @s *[container~{items:{contains:[{components:{custom_data:{x:1}}}]}}]","nested item predicate component matchers");
         valid("particle minecraft:item{item:{id:\"minecraft:stick\",count:2}}");
-        unsupported("particle minecraft:item{item:{id:\"minecraft:stick\",components:{max_stack_size:2}}}",
+        unsupported("particle minecraft:item{item:{id:\"minecraft:stick\",components:{item_name:2}}}",
                 "nested stack template components");
     }
 

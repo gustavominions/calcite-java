@@ -10,6 +10,7 @@ from pathlib import Path
 import platform
 import subprocess
 import sys
+import time
 
 sys.dont_write_bytecode = True
 from oracle_unordered import normalize_vanilla_blobs
@@ -159,7 +160,40 @@ def failure(axis_pdf, status, case_id, probe, reason=None):
     axis_pdf.add(probe, case_id, status, **({"reason": str(reason)} if reason else {}))
 
 
-def sweep(upstream, expected, selected, jp, j_hello, native, n_hello, selected_native):
+class SweepProgress:
+    """Optional stderr-only progress; numbers count classified selected cases, not matches."""
+
+    def __init__(self, expected, selected, stream, *, clock=time.monotonic, interval=5):
+        self.total = sum(len(expected[probe]["hashes"]) for probe in selected)
+        self.stream = stream
+        self.clock = clock
+        self.interval = interval
+        self.started = self.last = clock()
+        self.completed = 0
+        self.probe = self.size = None
+
+    def _write(self, count, event, now):
+        print(f"parity: {self.probe} {count}/{self.size} {event}; "
+              f"selected {self.completed + count}/{self.total} classified; {now - self.started:.1f}s elapsed",
+              file=self.stream, flush=True)
+        self.last = now
+
+    def start(self, probe, size):
+        self.probe, self.size = probe, size
+        self._write(0, "started", self.clock())
+
+    def between_cases(self, completed):
+        if completed:
+            now = self.clock()
+            if now - self.last >= self.interval:
+                self._write(completed, "in progress", now)
+
+    def finish(self):
+        self._write(self.size, "finished", self.clock())
+        self.completed += self.size
+
+
+def sweep(upstream, expected, selected, jp, j_hello, native, n_hello, selected_native, progress=None):
     gold = Axis()
     original = Axis()
     request_id = 0
@@ -167,8 +201,13 @@ def sweep(upstream, expected, selected, jp, j_hello, native, n_hello, selected_n
         version = baseline["probe_version"]
         is_java = j_hello["probes"].get(probe) == version
         is_native = n_hello is not None and n_hello["probes"].get(probe) == version
+        show_progress = progress is not None and probe in selected
+        if show_progress:
+            progress.start(probe, len(baseline["hashes"]))
         cases = read_cases(upstream, probe) if probe in selected and is_java else {}
-        for ident, expected_digest in baseline["hashes"].items():
+        for complete, (ident, expected_digest) in enumerate(baseline["hashes"].items()):
+            if show_progress:
+                progress.between_cases(complete)
             def both(status, reason=None):
                 failure(gold, status, ident, probe, reason)
                 failure(original, status, ident, probe, reason)
@@ -220,6 +259,8 @@ def sweep(upstream, expected, selected, jp, j_hello, native, n_hello, selected_n
                         original.add(probe, ident, "match")
                     else:
                         original.add(probe, ident, "mismatch", expected=upstream_raw, observed=java_raw)
+        if show_progress:
+            progress.finish()
     return gold, original
 
 
@@ -262,6 +303,7 @@ def main():
     parser.add_argument("--native-probe", action="append", help="Native subset (default: selected, Java-advertised probes)")
     parser.add_argument("--gate", default="vanilla-full", choices=("vanilla-full", "native-full", "vanilla-slice",
                         "native-slice", "observe"))
+    parser.add_argument("--progress", action="store_true", help="Report completed case counts and elapsed time to stderr")
     parser.add_argument("--report", required=True, type=Path)
     a = parser.parse_args()
     try:
@@ -294,7 +336,8 @@ def main():
                 java_command.extend(("--carver-assets", str(a.carver_assets.resolve())))
             jp, j_hello = stack.enter_context(adapter(java_command, upstream, "calcite-java"))
             native, n_hello = stack.enter_context(adapter([str(native_binary)], upstream, "calcite")) if native_binary else (None, None)
-            gold, original = sweep(upstream, expected, selected, jp, j_hello, native, n_hello, selected_native)
+            progress = SweepProgress(expected, selected, sys.stderr) if a.progress else None
+            gold, original = sweep(upstream, expected, selected, jp, j_hello, native, n_hello, selected_native, progress)
         gv = gold.report(denominator)
         nv = original.report(denominator)
         differences = annotate_divergences(gv, nv, json.loads(DIVERGENCES.read_text()), native_verified)

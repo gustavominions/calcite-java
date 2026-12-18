@@ -1,0 +1,54 @@
+// Original ChunkSender copies connection credit while its dead player's view is retired and rebuilt.
+module same_realm_chunk_flow
+
+import server.chunks.{ChunkSender, Chunks, Next, Spiral, column}
+import world.pos.{ChunkPos}
+
+struct Cohort {
+    center: ChunkPos
+}
+
+impl Chunks for Cohort {
+    fn next(mut self,pos: ChunkPos,near: bool) -> Next {
+        return if pos==self.center { Next.Send } else { Next.Skip }
+    }
+    fn ready(self,pos: ChunkPos) -> bool {
+        return pos==self.center
+    }
+}
+
+pub fn main() {
+    let center=ChunkPos {x:0,z:0}
+    var spiral=Spiral()
+    spiral.fit(2)
+    var ready=Cohort {center:center}
+    var old=ChunkSender.with_rate(64,1.0f32,1.0f32).in_batches(1)
+    old.move_to(center,2)
+    old.mark_all()
+    old.moved(center,-1,ready)
+    assert(old.next_batch(mut spiral,mut ready)==[center],"initial sent chunk")
+    assert(old.batches()==1,"initial credit spent")
+    var forget_count=0
+    let alive=false
+    for x in -3..4 {
+        let (lo,hi)=column(center,2,x)
+        for z in lo..hi+1 {
+            let at=ChunkPos {x:x,z:z}
+            let pending=old.is_pending(at)
+            let near=old.near(at)
+            let sent=old.drop_chunk(at)
+            if alive and (sent or (near and not pending)) { forget_count+=1 }
+            old.leave(at)
+        }
+    }
+    assert(forget_count==0,"dead player received forget frames")
+    var fresh=old.copy()
+    fresh.move_to(center,2)
+    fresh.mark_all()
+    fresh.moved(center,-1,ready)
+    assert(fresh.next_batch(mut spiral,mut ready).is_empty(),"respawn erased unacknowledged batch credit")
+    fresh.batch_received(30.0f32)
+    assert(fresh.next_batch(mut spiral,mut ready)==[center],"old receipt did not open replacement view")
+    assert(fresh.chunks_per_tick()==30.0f32 and fresh.batches()==1,"replacement maintains native pacer")
+    println("same realm: old=1, dead-forgets=0, while-unacked=0, after-old-ack=1")
+}

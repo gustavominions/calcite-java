@@ -51,19 +51,19 @@ python3 tools/parity_inventory.py --upstream "$UPSTREAM" \
   --report /tmp/calcite-command-parse-parity.json
 ```
 
-With only `--experimental-command-parse`, the slice matches **72,942/74,813
-sealed parser cases** on both axes, with 1,871 explicitly unimplemented. Add
-`--registry-snapshot PATH` to the same command to read synchronized names from
-the authenticated local 26.4.1 packet snapshot already used by the independent
-registry probe; with both flags **74,116/74,813** match, with 697 unimplemented.
-Neither configuration uses a Mojang bundle, and both have zero mismatches.
-With all three explicit flags, including `--vanilla-bundle PATH`, the same
-checksum-verified bundle used by the environment reader supplies world-registry
-names. This configuration matches **74,736/74,813**, with 77 unimplemented
-and no mismatches. The parser reads archive entry names only and does not ship
-Mojang archive bytes. A verified subset of inline configured-feature codecs is available; other feature codecs, complex item-template arguments, and some typed particle arguments remain unimplemented. A targeted supplemental suite also checks fresh Mojang 26.4.1 diagnostic/UTF-16
-results and expected refusals; those examples are not counted in the sealed
-numbers. The general native and Vanilla full gates do not pass. The strict
-slice gate also deliberately fails when this incomplete probe is selected
-explicitly. This parser's size in the corpus makes its coverage a poor metric
-for whether the Java server works or can execute commands.
+With only `--experimental-command-parse`, the slice matches **73,010/74,813**
+sealed cases on both axes, with 1,803 explicitly unimplemented. Add
+`--registry-snapshot PATH` to read synchronized names from the authenticated
+26.4.1 packet snapshot; that configuration matches **74,193/74,813**, with
+620 unimplemented. With both that input and `--vanilla-bundle PATH`, it matches
+**74,813/74,813** sealed cases on both axes with zero mismatches. The bundle
+supplies world-registry names and is neither shipped nor executed.
+
+The scoped native and published Vanilla gates pass with all those options
+and the probe selected. The parser still abstains on unported input forms
+outside the sealed corpus. It does not execute commands, resolve targets
+in a running world, or verify actual server permissions. The opt-in is
+still required, and both overall full parity gates remain incomplete.
+
+See [the sealed parser result](JAVA-COMMAND-SEALED-RESULT.md) for all modes,
+reproduction steps and the out-of-corpus limits.

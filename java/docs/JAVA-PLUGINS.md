@@ -232,6 +232,24 @@ Use a separate process or a metered runtime before accepting untrusted plugins.
   validation, grant selection or a loader; other section payloads are
   skipped and guest code is never run. See
   [original import reader fixture](../optional/chicory/fixtures/reference/WASM-IMPORTS.md).
+- The Wasm export metadata preview compares already decoded descriptors to
+  the original lifecycle signatures in their lookup order. Unload and
+  exported memory are optional in this original contract. A separate check
+  decodes supplied marker bits without calling an export. Neither check
+  authorizes loading or changes the stricter Chicory fixture profile.
+  See [original export table fixture](../optional/chicory/fixtures/reference/WASM-EXPORT-CONTRACT.md).
+- The known Wasm import contract derives all 199 lowered signatures from
+  the pinned logical catalog and matches the original generated table.
+  It includes the scalar-width rule for synthetic slot bits, not memory
+  access or dispatch. Known signatures are not capability grants or
+  implementation coverage. See
+  [original import table fixture](../optional/chicory/fixtures/reference/WASM-IMPORT-CONTRACT.md).
+- The existing optional Chicory fixture profile takes signatures for its
+  same eleven hard-allowlisted imports from the verified catalog and uses the
+  detached ABI major predicate. Its new fixed-page test compares actual
+  negotiation and an absent unload export with pinned Wasmtime. No loading
+  path, instruction, import or capability was added to the profile.
+  See [pinned negotiation fixture](../optional/chicory/fixtures/reference/WASM-ABI-NEGOTIATION.md).
 - `calcite.plugin.PluginHostTest` builds and loads real fixture JARs with a full
   JDK. `LegacyBundleTest` exercises metadata validation and path rejection
   without extraction. `CalciteV1CoreTest` checks wire golden vectors and

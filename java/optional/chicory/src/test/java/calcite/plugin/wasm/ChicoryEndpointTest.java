@@ -107,6 +107,7 @@ public final class ChicoryEndpointTest {
             oob.load(input); var out = oob.call(0,0,input); check(out.status() == -1 && out.output().length == 0);
         }
         scratchLifecycle();
+        ChicoryAbiNegotiationFixture.main(new String[0]);
         System.out.println("ChicoryEndpointTest: ok (echo and scratch target fixtures, 11 linked imports, bounded profile)");
         if (args.length != 0 && args[0].equals("--bench")) {
             int[] rounds = {10000, 100000, 100000, 100000, 100000, 100000};

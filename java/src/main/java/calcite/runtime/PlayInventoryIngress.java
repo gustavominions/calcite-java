@@ -7,6 +7,7 @@ import calcite.wire.MinecraftProtocol;
 import calcite.wire.PacketReader;
 import calcite.wire.PacketRegistry;
 import calcite.wire.PlayContainerPackets;
+import calcite.wire.PlayStockInventoryReturns;
 import calcite.wire.ProtocolException;
 import calcite.wire.TcpFrameCodec;
 import java.util.Objects;
@@ -19,10 +20,13 @@ public final class PlayInventoryIngress {
     private static final int CONTENT = clientbound("container_set_content");
     private static final int SLOT = clientbound("container_set_slot");
     private static final int CURSOR = clientbound("set_cursor_item");
+    private static final int PLACED = clientbound("set_player_inventory");
     private final Thread owner = Thread.currentThread();
     private final InventoryMenu<?> menu;
     private final PlayInventoryBinding<?> binding;
+    private final boolean stockCloseOutputs;
     private Consumer<byte[]> output;
+    private boolean closeDispatch;
     private int emitted;
     private boolean attached;
 
@@ -33,6 +37,13 @@ public final class PlayInventoryIngress {
      */
     public <S> PlayInventoryIngress(Function<Consumer<byte[]>, InventoryMenu<S>> install,
                                     PlayContainerPackets.Bounds bounds) {
+        this(install, bounds, false);
+    }
+
+    /** Explicit trusted owner opt-in; physical stock returns are confined to close dispatch. */
+    public <S> PlayInventoryIngress(Function<Consumer<byte[]>, InventoryMenu<S>> install,
+                                    PlayContainerPackets.Bounds bounds, boolean stockCloseOutputs) {
+        this.stockCloseOutputs = stockCloseOutputs;
         InventoryMenu<S> owned = Objects.requireNonNull(Objects.requireNonNull(install).apply(this::emit));
         menu = owned;
         binding = new PlayInventoryBinding<>(owned, bounds);
@@ -50,9 +61,14 @@ public final class PlayInventoryIngress {
         begin(out);
         try {
             if (id == PlayContainerPackets.CLICK_ID) binding.click(body);
-            else if (id == PlayContainerPackets.CLOSE_ID) binding.close(body);
-            else throw new IllegalArgumentException("not a container-zero ingress packet");
-        } finally { output = null; }
+            else if (id == PlayContainerPackets.CLOSE_ID) {
+                closeDispatch = true;
+                binding.close(body);
+            } else throw new IllegalArgumentException("not a container-zero ingress packet");
+        } finally {
+            closeDispatch = false;
+            output = null;
+        }
     }
 
     void broadcast(Consumer<byte[]> out) {
@@ -96,8 +112,12 @@ public final class PlayInventoryIngress {
         try {
             var packet = new PacketReader(body);
             int id = packet.varInt();
-            if (id != CURSOR && ((id != CONTENT && id != SLOT) || packet.varInt() != 0))
+            if (id == PLACED) {
+                if (!stockCloseOutputs || !closeDispatch) throw new IllegalStateException("physical inventory output requires the explicit close scope");
+                PlayStockInventoryReturns.read(body);
+            } else if (id != CURSOR && ((id != CONTENT && id != SLOT) || packet.varInt() != 0)) {
                 throw new IllegalStateException("inventory owner emitted a non-container-zero update");
+            }
         } catch (ProtocolException bad) {
             throw new IllegalStateException("invalid inventory owner output", bad);
         }

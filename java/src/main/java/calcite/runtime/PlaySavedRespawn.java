@@ -23,8 +23,8 @@ public record PlaySavedRespawn(SavedWorldStart.WorldRespawn target,PinnedVanilla
     List<byte[]> packets(Result verified,PlaySavedRealmTransfer.Anchor from,AuthoritativeMovement.Snapshot deceased,int id)
             throws IOException{
         var landing=target.landing();
-        if(!from.permits(verified,landing)||from.dimension().equals(landing.dimension()))
-            throw new ProtocolException("ordinary bounded respawn requires its verified saved destination in a different realm");
+        if(!from.permits(verified,landing))
+            throw new ProtocolException("ordinary bounded respawn requires its verified saved world");
         int type=registry.networkId("minecraft:dimension_type",landing.dimensionType())
                 .orElseThrow(()->new ProtocolException("respawn destination type is not registered"));
         var level=landing.catalogue().stream().filter(d->d.instance().equals(landing.dimension())).findFirst().orElseThrow();

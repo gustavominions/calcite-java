@@ -50,7 +50,7 @@ final class CommandGrammar {
                 raw.add(new Raw(Integer.parseInt(item[2]),Integer.parseInt(item[3]),
                         Integer.parseInt(item[4]),item[5],item[6],HexFormat.of().parseHex(item[7])));
             }
-            if (raw.size()!=2471 || registries.size()!=15
+            if (raw.size()!=2471 || registries.size()!=19
                     || registries.getOrDefault("minecraft:entity_type",Set.of()).size()<160
                     || registries.getOrDefault("minecraft:worldgen/feature_type",Set.of()).size()!=59
                     || registries.getOrDefault("minecraft:worldgen/block_state_provider_type",Set.of()).size()!=10)

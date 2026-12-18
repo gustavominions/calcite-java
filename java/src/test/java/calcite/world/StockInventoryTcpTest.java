@@ -10,6 +10,7 @@ import calcite.runtime.PlayerSaveFiles;
 import calcite.runtime.PlayInventoryIngress;
 import calcite.runtime.SavedPlayerPosition;
 import calcite.runtime.StockPlayerSlots;
+import calcite.runtime.StockCursorReturn;
 import calcite.wire.LoginConfigurationSession;
 import calcite.wire.LoginConfigurationSession.Result;
 import calcite.wire.LoginPackets;
@@ -25,6 +26,7 @@ import calcite.wire.PlayJoinPackets;
 import calcite.wire.PlayLevelInfoPackets;
 import calcite.wire.PlayMovementPackets;
 import calcite.wire.PlayPreChunkJoin;
+import calcite.wire.PlayStockInventoryReturns;
 import calcite.wire.PlayWorldPackets;
 import calcite.wire.ProtocolException;
 import calcite.wire.ScalarItemStacks;
@@ -213,6 +215,61 @@ public final class StockInventoryTcpTest {
         throw new AssertionError("unsupported persisted row was silently accepted");
     }
 
+    static void cursorClose(Path root, PinnedVanillaRegistrySnapshot registry, Map<String, byte[]> nativeClose) throws Exception {
+        SavedWorldStartTest.setUp(root);
+        SavedWorldTcpAdmissionTest.addTerrain(root);
+        var before = (CompoundTag) NbtCodec.readNetwork(fixture().get("saved-exit"));
+        var after = (CompoundTag) NbtCodec.readNetwork(nativeClose.get("saved"));
+        var files = new PlayerSaveFiles(root.resolve("players/data"), Clock.systemUTC());
+        files.save(A.id(), player(before, "first"));
+        var expectedChunk = SavedWorldTcpAdmissionTest.feed(root).read(SavedWorldTcpAdmissionTest.CENTER).orElseThrow().encode();
+        try (var world = SavedWorldStart.open(root); var listener = new ServerSocket();
+             var sockets = Executors.newVirtualThreadPerTaskExecutor(); var storage = Executors.newSingleThreadExecutor();
+             var ticks = Executors.newSingleThreadExecutor()) {
+            var stop = new AtomicBoolean();
+            var session = new Peer(root, world, registry, files, storage, A, 604, true);
+            listener.bind(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0));
+            listener.setSoTimeout(9000);
+            var owner = ticks.submit(() -> {
+                try {
+                    while (!stop.get()) {
+                        session.spawn.tick();
+                        session.play.tick(System.nanoTime() / 1_000_000);
+                        Thread.sleep(2);
+                    }
+                } finally {
+                    session.play.shutdownOnCoordinator();
+                    session.spawn.shutdownOnCoordinator();
+                }
+                return null;
+            });
+            try (var client = new Client(listener, sockets, session, B.id(), expectedChunk, nativeClose.get("join"))) {
+                require(client.content.cursor() == null, "fresh stock cursor starts empty");
+                client.wire.send(nativeClose.get("pickup"));
+                client.wire.send(nativeClose.get("close"));
+                byte[] placed = client.wire.read();
+                bytes(placed, nativeClose.get("placed"), "official close first returns the physical selected slot");
+                equal(PlayStockInventoryReturns.read(placed).physicalSlot(), 5);
+                bytes(client.wire.read(), nativeClose.get("slot"), "official subsequent menu slot observation");
+                bytes(client.wire.read(), nativeClose.get("cursor"), "official subsequent empty cursor observation");
+                equal(session.stock.actions.get(), 1);
+                client.socket.shutdownOutput();
+                equal(client.result.get(8, TimeUnit.SECONDS).profile(), A);
+                session.saved.get(8, TimeUnit.SECONDS);
+                var reloaded = files.load(A.id()).orElseThrow().data();
+                equal(reloaded.children().get("Inventory"), after.children().get("Inventory"));
+                bytes(NbtCodec.writeNetwork(new CompoundTag(Map.of("Inventory", reloaded.children().get("Inventory")))),
+                        nativeClose.get("saved"), "real native close save does not duplicate or lose the cursor stock");
+                var savedSlots = StockPlayerSlots.restore(reloaded);
+                equal(savedSlots.selected(5).count(), 4);
+                equal(savedSlots.selected(8), null);
+            } finally {
+                stop.set(true);
+                owner.get(8, TimeUnit.SECONDS);
+            }
+        }
+    }
+
     private static CompoundTag player(CompoundTag inventory, String marker) {
         var fields = new LinkedHashMap<>(inventory.children());
         fields.put("SelectedItemSlot", new IntTag(5));
@@ -229,6 +286,7 @@ public final class StockInventoryTcpTest {
         final ExecutorService storage;
         final PinnedVanillaRegistrySnapshot registry;
         final LoginPackets.Profile profile;
+        final boolean stockCloseOutputs;
         final SavedWorldTcpAdmissionTest.Headless base;
         final ConfigSpawnBridge spawn;
         final BoundedPlayTranscript play;
@@ -240,12 +298,18 @@ public final class StockInventoryTcpTest {
 
         Peer(Path root, SavedWorldStart world, PinnedVanillaRegistrySnapshot registry, PlayerSaveFiles files,
              ExecutorService storage, LoginPackets.Profile profile, int entity) {
+            this(root, world, registry, files, storage, profile, entity, false);
+        }
+
+        Peer(Path root, SavedWorldStart world, PinnedVanillaRegistrySnapshot registry, PlayerSaveFiles files,
+             ExecutorService storage, LoginPackets.Profile profile, int entity, boolean stockCloseOutputs) {
             this.root = root;
             this.world = world;
             this.registry = registry;
             this.files = files;
             this.storage = storage;
             this.profile = profile;
+            this.stockCloseOutputs = stockCloseOutputs;
             this.base = new SavedWorldTcpAdmissionTest.Headless(world, registry, profile, null, null, entity, ORIGIN);
             spawn = new ConfigSpawnBridge(this, 1, Duration.ofSeconds(8));
             play = new BoundedPlayTranscript(this, 16, 4, Duration.ofSeconds(4));
@@ -258,7 +322,7 @@ public final class StockInventoryTcpTest {
         @Override public PlayJoinBootstrap.Bootstrap bootstrap(Result authenticated, PlayerPlacement.Join joined) throws IOException {
             var bootstrap = base.bootstrap(authenticated, joined);
             equal(joined.mode(), PlayJoinPackets.GameMode.SURVIVAL);
-            stock = new StockOwner(StockPlayerSlots.restore(initial), base::inventoryReady);
+            stock = new StockOwner(StockPlayerSlots.restore(initial), base::inventoryReady, stockCloseOutputs);
             var existing = base.tail;
             base.tail = new PlayPreChunkJoin(existing.others(), existing.self(), existing.border(), existing.time(), existing.spawn(),
                     existing.weather(), existing.ticking(), existing.steps(), existing.view(), existing.postEffects(),
@@ -364,22 +428,24 @@ public final class StockInventoryTcpTest {
         final Thread owner = Thread.currentThread();
         final PlayerInventory<Stack> items;
         final BooleanSupplier ready;
+        final boolean stockCloseOutputs;
         final InventoryMenu<Stack> menu;
         final AtomicInteger actions = new AtomicInteger();
         final PlayContainerPackets.ContentUpdate<Stack> initial;
         private PlayContainerPackets.ContentUpdate<Stack> bootstrap;
         private Stack held;
         private Consumer<byte[]> send;
-        StockOwner(PlayerInventory<Stack> items, BooleanSupplier ready) {
+        StockOwner(PlayerInventory<Stack> items, BooleanSupplier ready, boolean stockCloseOutputs) {
             this.items = items;
             this.ready = ready;
+            this.stockCloseOutputs = stockCloseOutputs;
             menu = new InventoryMenu<>(this, 0);
             menu.initialize();
             initial = Objects.requireNonNull(bootstrap);
         }
         PlayInventoryIngress route() {
             owner();
-            return new PlayInventoryIngress(out -> { require(send == null, "one inventory connection"); send = out; return menu; }, BOUNDS);
+            return new PlayInventoryIngress(out -> { require(send == null, "one inventory connection"); send = out; return menu; }, BOUNDS, stockCloseOutputs);
         }
         private void owner() { equal(Thread.currentThread(), owner); }
         public boolean ready() { owner(); return ready.getAsBoolean(); }
@@ -425,6 +491,20 @@ public final class StockInventoryTcpTest {
             owner();
             try { send.accept(PlayContainerPackets.writeCursor(cursor, CODEC)); }
             catch (ProtocolException e) { throw new UncheckedIOException(e); }
+        }
+        @Override public void closeInventory() {
+            owner();
+            if (!stockCloseOutputs || !ready() || held == null) return;
+            try {
+                var plan = StockCursorReturn.plan(items, 5, held).orElseThrow(
+                        () -> new ProtocolException("bounded ordinary close requires a complete no-drop return"));
+                var returned = new java.util.ArrayList<byte[]>();
+                for (var placed : plan.placements()) returned.add(PlayStockInventoryReturns.write(
+                        new PlayStockInventoryReturns.Placed(placed.slot(), placed.resultingStack())));
+                if (!plan.apply(items, 5, held)) throw new ProtocolException("authoritative cursor close plan became stale");
+                held = null;
+                for (byte[] packet : returned) send.accept(packet);
+            } catch (ProtocolException e) { throw new UncheckedIOException(e); }
         }
     }
 

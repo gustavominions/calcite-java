@@ -1,0 +1,95 @@
+// Run only the authored compile-time fixture; no Wasm artifact is opened by this executable.
+module wasm_abi_negotiation_reference
+import plugin.abi_v1.{ABI_VERSION, CtxToken, HostV1, Invocation, SCOPE_GLOBAL, STATUS_OK}
+import plugin.wasm.{WasmConfig, WasmError, WasmLimits, WasmRuntime}
+import plugin.wasm_bridge.{EndpointCall}
+import server.i18n.{Locale}
+import std.bytes.{from_hex, hex}
+
+struct FixtureHost {
+    token: CtxToken
+    output: List<u8> = []
+}
+
+impl HostV1 for FixtureHost {
+    fn invocation(self, ctx: CtxToken) -> Invocation? {
+        return if ctx.raw == self.token.raw { some(Invocation { token: self.token, granted: 0, features: 1 }) } else { none }
+    }
+
+    fn keep_result(mut self, ctx: CtxToken, data: List<u8>) {}
+
+    fn take_kept(mut self, ctx: CtxToken) -> List<u8>? {
+        return some(self.output.copy())
+    }
+
+    fn abi_version(mut self, ctx: CtxToken, out: mut u32) -> i32 {
+        out = ABI_VERSION
+        return STATUS_OK
+    }
+
+    fn invocation_output(mut self, ctx: CtxToken, data: List<u8>) -> i32 {
+        self.output = data.copy()
+        return STATUS_OK
+    }
+}
+
+fn authored() -> List<u8> {
+    var bytes: List<u8> = []
+    for part in [
+        "0061736d01000000011f0560027e7f017f60037e7f7f017f6000017f60017e017f60047e7f7e7f01",
+        "7f0239020a63616c636974655f76310b6162695f76657273696f6e00000a63616c636974655f7631",
+        "11696e766f636174696f6e5f6f75747075740001030403020304050401010101074c04066d656d6f",
+        "727902001563616c636974655f76315f706c7567696e5f61626900021263616c636974655f76315f",
+        "6f6e5f6c6f616400031263616c636974655f76315f6f6e5f63616c6c00040a1f030600418180040b",
+        "11002000411010001a20004110410410010b040041130b"
+    ] {
+        bytes.extend(from_hex(part)!)
+    }
+    if bytes.len() != 223 or bytes[195..200] != [0x41, 0x81, 0x80, 0x04, 0x0b] {
+        panic("audited fixture changed")
+    }
+    return bytes
+}
+
+fn exercise(rt: WasmRuntime, marker: u32) {
+    var bytes = authored()
+    bytes[196] = u8.wrap(0x80 | (marker & 0x7f))
+    bytes[197] = u8.wrap(0x80 | ((marker >> 7) & 0x7f))
+    bytes[198] = u8.wrap(marker >> 14)
+    let compiled = rt.compiler().compile(bytes)!
+    var plugin = match rt.load_compiled("abi-negotiation", compiled, 0, WasmLimits {}) {
+        ok(v) => v,
+        err(WasmError.Abi(_, reported)) => {
+            if marker != 0x20001 or reported != marker { panic("unexpected major refusal") }
+            println("marker={marker} incompatible major")
+            return
+        },
+        err(e) => panic(e.message(Locale.En)),
+    }
+    if marker == 0x20001 or plugin.abi_version != marker { panic("incorrect guest marker") }
+    let ctx = CtxToken.make(SCOPE_GLOBAL, true, 1, 0)
+    var slot: (dyn HostV1)? = some(FixtureHost { token: ctx })
+    let load = match plugin.on_load(mut slot, ctx) { ok(s) => s, err(f) => panic(f.alert(Locale.En)) }
+    var host = slot.take()!
+    let reply = hex(host.take_kept(ctx)!)
+    let next = CtxToken.make(SCOPE_GLOBAL, false, 2, 0)
+    let call = match plugin.on_call(mut slot, EndpointCall { ctx: next, kind: 0, target: 0, input_len: 0 }) {
+        ok(s) => s,
+        err(f) => panic(f.alert(Locale.En)),
+    }
+    let unload = match plugin.on_unload(mut slot, next) { ok(s) => s, err(f) => panic(f.alert(Locale.En)) }
+    if load != 0 or reply != "01000100" or call != 19 or unload != 0 {
+        panic("guest marker, host ABI query and lifecycle differ")
+    }
+    println("marker={marker} load={load} host_abi={reply} call={call} absent_unload={unload}")
+}
+
+pub fn main() {
+    let rt = match unsafe { WasmRuntime.open(WasmConfig { library: some(String("./libwasmtime.so")), allow_download: false }) } {
+        ok(runtime) => runtime,
+        err(e) => panic(e.message(Locale.En)),
+    }
+    for marker in [0x10000u32, 0x10001, 0x1ffff, 0x20001] {
+        exercise(rt, marker)
+    }
+}

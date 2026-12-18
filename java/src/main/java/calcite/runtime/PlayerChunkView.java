@@ -86,6 +86,12 @@ public final class PlayerChunkView {
         this.byteBudget=byteBudget;desired=rate.scaled(9f,true);
     }
     private void owner(){if(Thread.currentThread()!=owner)throw new IllegalStateException("view is coordinator-owned");}
+    /** Ordinary respawn copies the connection's sender flow, not its retired viewport contents. */
+    PlayerChunkView rebuildCarryingFlow(Chunks replacement,int bytes){
+        owner();var next=new PlayerChunkView(replacement,rate,bytes);
+        next.desired=desired;next.quota=quota;next.unacknowledged=unacknowledged;next.window=window;
+        return next;
+    }
     public float desiredPerTick(){owner();return desired;}
     public int unacknowledged(){owner();return unacknowledged;}
     public boolean sent(ChunkPos c){owner();return seen.contains(c);}

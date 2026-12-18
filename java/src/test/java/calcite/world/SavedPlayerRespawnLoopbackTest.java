@@ -29,23 +29,29 @@ public final class SavedPlayerRespawnLoopbackTest {
     private static final List<String> ORDER=List.of("player_abilities","respawn","player_position","set_default_spawn_position",
             "change_difficulty","set_experience","post_effects","initialize_border","set_time","set_default_spawn_position",
             "game_event","ticking_state","ticking_step","entity_event","commands","set_chunk_cache_center","container_set_content","set_health");
-    private record Actor(LoginPackets.Profile profile,int id,Vec3 origin,boolean canRespawn){}
-    private static final Actor A=new Actor(new LoginPackets.Profile(new UUID(501,1),"LoadedPlayer",List.of()),551,A_OLD,true);
-    private static final Actor B=new Actor(new LoginPackets.Profile(new UUID(501,72),"SecondPlayer",List.of()),552,B_OLD,false);
+    private record Actor(LoginPackets.Profile profile,int id,Vec3 origin,boolean canRespawn,String realm,BlockPos feet){}
+    private static final Actor A=new Actor(new LoginPackets.Profile(new UUID(501,1),"LoadedPlayer",List.of()),551,A_OLD,true,DEEP,OLD_FEET);
+    private static final Actor B=new Actor(new LoginPackets.Profile(new UUID(501,72),"SecondPlayer",List.of()),552,B_OLD,false,DEEP,OLD_FEET);
+    private static final Actor LOCAL_A=new Actor(A.profile(),A.id(),new Vec3(8.25,64,8.5),true,SURFACE,NEW_FEET);
+    private static final Actor LOCAL_B=new Actor(B.profile(),B.id(),new Vec3(8.5,64,9.5),false,SURFACE,NEW_FEET);
     private static final UUID CLAIM=new UUID(22,379);
     private record Prepared(SavedWorldStart.Prepared admission,SavedWorldStart.Landing initial,SavedWorldStart.WorldRespawn respawn){}
     private record Graphs(int deepMembers,int surfaceMembers,int deepHolders,int surfaceHolders,SavedDistanceOwner.Levels deep,SavedDistanceOwner.Levels surface){}
     private static final class Coordinator {
         SavedDistanceOwner deep,surface;
+        final ChunkPos source;
+        Coordinator(ChunkPos source){this.source=source;}
         final AtomicInteger constructionDraws=new AtomicInteger();
         final AtomicReference<Graphs> latest=new AtomicReference<>();
         void settle(){
             if(deep==null)return;
             deep.settleBetweenTicks();if(deep.members()==0)deep.reclaimUnloaded();
             if(surface==null)return;
-            surface.settleBetweenTicks();if(surface.members()==0)surface.reclaimUnloaded();
+            if(surface!=deep){
+                surface.settleBetweenTicks();if(surface.members()==0)surface.reclaimUnloaded();
+            }
             latest.set(new Graphs(deep.members(),surface.members(),deep.holders(),surface.holders(),
-                    deep.levels(OLD_FEET.chunk()),surface.levels(NEW_FEET.chunk())));
+                    deep.levels(source),surface.levels(NEW_FEET.chunk())));
         }
     }
     private static final class Host implements ConfigSpawnBridge.Host,BoundedPlayTranscript.Host {
@@ -60,6 +66,7 @@ public final class SavedPlayerRespawnLoopbackTest {
         final AtomicBoolean death=new AtomicBoolean(),markedDead=new AtomicBoolean();
         AuthoritativeMovement motion;
         PlayerPlacement.Join joined;
+        volatile PlaySavedRealmTransfer.Anchor initialRealm;
         volatile PlayPreChunkJoin tail;
         private Thread tick;
         Host(SavedWorldStart world,PinnedVanillaRegistrySnapshot registry,Coordinator owner,Actor actor){
@@ -75,7 +82,7 @@ public final class SavedPlayerRespawnLoopbackTest {
             return new CommandTreePacket.Tree(List.of(new CommandTreePacket.Node(new CommandTreePacket.Root(),false,false,List.of(),OptionalInt.empty())),0);
         }
         public PlayJoinBootstrap.Bootstrap bootstrap(Result verified,PlayerPlacement.Join join)throws IOException{
-            check();equal(join.mode(),PlayJoinPackets.GameMode.SURVIVAL);equal(join.dimension(),DEEP);joined=join;
+            check();equal(join.mode(),PlayJoinPackets.GameMode.SURVIVAL);equal(join.dimension(),actor.realm());joined=join;
             var p=join.position();equal(new Vec3(p.x(),p.y(),p.z()),actor.origin());
             var angles=new AuthoritativeMovement.Angles(join.rotation().yaw(),join.rotation().pitch());
             motion=new AuthoritativeMovement(saved.get().initial().collision(),actor.origin(),angles);
@@ -85,7 +92,7 @@ public final class SavedPlayerRespawnLoopbackTest {
                     join.mode(),true,0,Optional.empty(),0,true);
             var empty=PlayLevelInfoPackets.Stack.empty();
             tail=new PlayPreChunkJoin(List.of(),me,world.border(),world.time(registry),world.worldSpawn(),List.of(),
-                    new PlayLevelInfoPackets.TickingState(20,false),0,new PlayWorldPackets.ChunkCenter(-1,-1),List.of(),
+                    new PlayLevelInfoPackets.TickingState(20,false),0,new PlayWorldPackets.ChunkCenter(join.chunk().x(),join.chunk().z()),List.of(),
                     new PlayLevelInfoPackets.Content(0,1,Collections.nCopies(46,empty),empty));
             var tab=new PlayRecipePackets.BookTab(false,false);
             return new PlayJoinBootstrap.Bootstrap(prefix,new PlayRecipePackets.Update(List.of(),PlayRecipePackets.RegistryEntries.empty()),
@@ -96,17 +103,17 @@ public final class SavedPlayerRespawnLoopbackTest {
         }
         public BoundedPlayTranscript.Session open(Result auth)throws IOException{
             check();equal(opens.incrementAndGet(),1);var prep=saved.get();
-            var anchor=prep.admission().realmAnchor(auth,joined);
+            var anchor=prep.admission().realmAnchor(auth,joined);initialRealm=anchor;
             SavedDistanceOwner.Member member;
             if(owner.deep==null){
                 owner.deep=new SavedDistanceOwner(prep.admission(),joined,2,2,true);member=owner.deep.member();
             }else member=owner.deep.member(prep.admission(),joined);
-            var sourcePacket=prep.admission().packet(OLD_FEET.chunk()).orElseThrow();
-            var source=new SavedChunkViewSource(c->c.equals(OLD_FEET.chunk())?Optional.of(sourcePacket):Optional.empty(),1);
+            var sourcePacket=prep.admission().packet(actor.feet().chunk()).orElseThrow();
+            var source=new SavedChunkViewSource(c->c.equals(actor.feet().chunk())?Optional.of(sourcePacket):Optional.empty(),1);
             var view=new PlayerChunkView(source,PlayerChunkView.Rate.vanilla(),PlayerChunkView.DEFAULT_BYTES_PER_TICK);
             PlaySavedRespawn route=null;
             if(actor.canRespawn()){
-                owner.surface=new SavedDistanceOwner(prep.respawn().landing(),2,2,true);
+                owner.surface=actor.realm().equals(SURFACE)?owner.deep:new SavedDistanceOwner(prep.respawn().landing(),2,2,true);
                 route=new PlaySavedRespawn(prep.respawn(),registry,joined.previousMode(),commands(),0,2,
                         ()->{check();return 811+owner.constructionDraws.incrementAndGet();},owner.surface);
             }
@@ -150,7 +157,7 @@ public final class SavedPlayerRespawnLoopbackTest {
                 equal(MinecraftProtocol.Handshake.decode(TcpFrameCodec.uncompressed().read(in)).intent(),MinecraftProtocol.Intent.LOGIN);
                 return login.runWithPlayConversation(in,peer.getOutputStream(),peer.getInetAddress(),r->{
                     try {
-                        host.saved.set(disk.submit(()->new Prepared(host.world.prepare(r),host.world.prepareLanding(r,DEEP,OLD_FEET),
+                        host.saved.set(disk.submit(()->new Prepared(host.world.prepare(r),host.world.prepareLanding(r,host.actor.realm(),host.actor.feet()),
                                 host.actor.canRespawn()?host.world.prepareWorldRespawn(r):null)).get(10,TimeUnit.SECONDS));
                     }catch(ExecutionException failed){throw new IOException("respawn saved terrain not ready",failed.getCause());}
                     catch(TimeoutException timedOut){throw new IOException("respawn prepare timeout",timedOut);}
@@ -178,7 +185,7 @@ public final class SavedPlayerRespawnLoopbackTest {
             for(String name:SavedWorldTcpAdmissionTest.PLAY_ORDER){
                 byte[] p=c.read();equal(packetName(p),name);
                 if(name.equals("login")){
-                    var read=PlayJoinPackets.readLogin(p);equal(read.entityId(),host.actor.id());equal(read.spawn().dimension(),DEEP);
+                    var read=PlayJoinPackets.readLogin(p);equal(read.entityId(),host.actor.id());equal(read.spawn().dimension(),host.actor.realm());
                 }
                 if(name.equals("player_position"))warp=PlayJoinBootstrap.readPosition(p);
             }
@@ -192,16 +199,26 @@ public final class SavedPlayerRespawnLoopbackTest {
     public static void main(String[] args)throws Exception{
         String asset=System.getenv("CALCITE_TEST_REGISTRY_SNAPSHOT");
         if(asset==null){System.out.println("Saved respawn fixture skipped: requires pinned official local registries");return;}
-        var registry=PinnedVanillaRegistrySnapshot.load(Path.of(asset));var root=Files.createTempDirectory("calcite-saved-respawn-");
+        var registry=PinnedVanillaRegistrySnapshot.load(Path.of(asset));
+        fixture(registry,A,B,false);
+        System.out.println("Ordinary saved respawn: two real encrypted peers, owner gates dead survival state, unchanged principal/network ID, fresh saved target ACK and real Anvil, no writes");
+    }
+    static void sameRealmFixtures(PinnedVanillaRegistrySnapshot registry)throws Exception{
+        fixture(registry,LOCAL_A,LOCAL_B,false);
+        fixture(registry,LOCAL_A,LOCAL_B,true);
+    }
+    private static void fixture(PinnedVanillaRegistrySnapshot registry,Actor first,Actor other,boolean earlyCredit)throws Exception{
+        var root=Files.createTempDirectory("calcite-saved-respawn-");
         try{
             SavedWorldStartTest.setUp(root);plantWall(root);supportSurvivalPlayers(root);
+            if(first.realm().equals(SURFACE))supportLocalPeer(root);
             var level=LevelDatFile.readCurrent(root);
             LevelDatFile.saveCurrent(root,new LevelData(level.name(),0,new LevelData.Difficulty("hard",false,true),false,level.time(),level.spawn(),
                     level.initialized(),level.brands(),level.modded(),level.removedFeatures(),level.versionHistory(),level.player(),level.packs(),level.features()),20001);
             var saves=new PlayerSaveFiles(root.resolve("players/data"),Clock.systemUTC());
-            for(var actor:List.of(A,B))saves.save(actor.profile().id(),PlayerSaveFiles.withPose(new NbtCodec.CompoundTag(Map.of(
+            for(var actor:List.of(first,other))saves.save(actor.profile().id(),PlayerSaveFiles.withPose(new NbtCodec.CompoundTag(Map.of(
                     "playerGameType",new NbtCodec.IntTag(0),"SelectedItemSlot",new NbtCodec.IntTag(5),"PortalCooldown",new NbtCodec.IntTag(9))),
-                    DEEP,new Position(actor.origin().x(),actor.origin().y(),actor.origin().z()),new Rotation(-45,12)));
+                    actor.realm(),new Position(actor.origin().x(),actor.origin().y(),actor.origin().z()),new Rotation(-45,12)));
             var stocked=new LoginPackets.Profile(new UUID(501,404),"Stocked",List.of());
             saves.save(stocked.id(),PlayerSaveFiles.withPose(new NbtCodec.CompoundTag(Map.of("Inventory",
                     new NbtCodec.ListTag(10,List.of(new NbtCodec.CompoundTag(Map.of("Slot",new NbtCodec.ByteTag((byte)0),
@@ -213,9 +230,8 @@ public final class SavedPlayerRespawnLoopbackTest {
                 try{locked.prepareWorldRespawn(r);throw new AssertionError("unsupported stocked respawn accepted");}
                 catch(IOException refused){require(refused.getMessage().contains("discard nonempty gameplay data"),"unrelated stocked denial");}
             }
-            run(root,registry);
+            run(root,registry,first,other,earlyCredit);
             checkSavedBytes(root,before);
-            System.out.println("Ordinary saved respawn: two real encrypted peers, owner gates dead survival state, unchanged principal/network ID, fresh saved target ACK and real Anvil, no writes");
         }finally{try(var files=Files.walk(root)){for(var p:files.sorted(Comparator.reverseOrder()).toList())Files.delete(p);}}
     }
     private static void supportSurvivalPlayers(Path root)throws IOException{
@@ -230,18 +246,34 @@ public final class SavedPlayerRespawnLoopbackTest {
             doc.withSection(f.withPalette(RuntimePalette.Kind.BLOCK_STATES,states,blocks)).writeTo(region,AnvilCompression.DEFLATE,78);
         }
     }
-    private static void run(Path root,PinnedVanillaRegistrySnapshot registry)throws Exception{
+    private static void supportLocalPeer(Path root)throws IOException{
+        var at=NEW_FEET.chunk();var states=VanillaWorldRegistries.v26_4_1().blockStates();
+        try(var region=AnvilRegionFile.open(root.resolve("dimensions/minecraft/overworld/region"),at.regionX(),at.regionZ(),false)){
+            var doc=ChunkNbtDocument.readFrom(region,at).orElseThrow();var f=doc.section(3).orElseThrow();
+            var blocks=f.palette(RuntimePalette.Kind.BLOCK_STATES,states).orElseThrow();
+            blocks.set(8,15,9,1);
+            doc.withSection(f.withPalette(RuntimePalette.Kind.BLOCK_STATES,states,blocks)).writeTo(region,AnvilCompression.DEFLATE,78);
+        }
+    }
+    private static void quiet(Socket socket,SavedWorldTcpAdmissionTest.Client client,String error)throws IOException{
+        socket.setSoTimeout(120);
+        try{client.read();throw new AssertionError(error);}
+        catch(SocketTimeoutException ignored){}finally{socket.setSoTimeout(10000);}
+    }
+    private static void run(Path root,PinnedVanillaRegistrySnapshot registry,Actor first,Actor other,boolean earlyCredit)throws Exception{
+        boolean same=first.realm().equals(SURFACE);
         List<String> nativeBodies;
-        try(var in=Objects.requireNonNull(SavedPlayerRespawnLoopbackTest.class.getResourceAsStream("/saved-respawn-779.hex"))){
+        String resource=same?"/saved-respawn-same-779.hex":"/saved-respawn-779.hex";
+        try(var in=Objects.requireNonNull(SavedPlayerRespawnLoopbackTest.class.getResourceAsStream(resource))){
             nativeBodies=new String(in.readAllBytes(),StandardCharsets.US_ASCII).lines().toList();
         }
         equal(nativeBodies.size(),ORDER.size());
-        var before=feed(root,DEEP).read(OLD_FEET.chunk()).orElseThrow().encode();
+        var before=feed(root,first.realm()).read(first.feet().chunk()).orElseThrow().encode();
         var dest=feed(root,SURFACE).read(NEW_FEET.chunk()).orElseThrow().encode();
-        var state=new Coordinator();var stop=new AtomicBoolean();
+        var state=new Coordinator(first.feet().chunk());var stop=new AtomicBoolean();
         try(var world=SavedWorldStart.open(root);var listener=new ServerSocket();var socketA=new Socket();var socketB=new Socket();
             var reader=Executors.newVirtualThreadPerTaskExecutor();var storage=Executors.newSingleThreadExecutor();var tick=Executors.newSingleThreadExecutor()){
-            var a=new Peer(world,registry,state,A);var b=new Peer(world,registry,state,B);var peers=List.of(a,b);
+            var a=new Peer(world,registry,state,first);var b=new Peer(world,registry,state,other);var peers=List.of(a,b);
             listener.bind(new InetSocketAddress(InetAddress.getLoopbackAddress(),0));listener.setSoTimeout(10000);
             var coordinator=tick.submit(()->{
                 try{
@@ -262,7 +294,7 @@ public final class SavedPlayerRespawnLoopbackTest {
                 var clientB=b.start(socketB,listener,before);
                 waitFor(()->state.latest.get()!=null&&state.latest.get().deepMembers()==2);
                 var initial=state.latest.get();
-                equal(initial.surfaceMembers(),0);equal(initial.surfaceHolders(),0);
+                equal(initial.surfaceMembers(),same?2:0);equal(initial.surfaceHolders(),same?initial.deepHolders():0);
                 int firstTick=a.host.current.get().tick();
                 var retry=PlayRespawnPackets.writeClientCommand(PlayRespawnPackets.ClientCommand.PERFORM_RESPAWN);
                 clientA.client().send(retry);
@@ -280,14 +312,14 @@ public final class SavedPlayerRespawnLoopbackTest {
                         case "respawn" -> {
                             var m=PlayRespawnPackets.readRespawn(p);
                             equal(m.dataToKeep(),0);equal(m.spawn().dimension(),SURFACE);equal(m.spawn().dimensionType(),0);
-                            equal(m.spawn().portalCooldown(),0);equal(m.spawn().lastDeath(),Optional.of(new PlayJoinPackets.GlobalPos(DEEP,OLD_FEET)));
+                            equal(m.spawn().portalCooldown(),0);equal(m.spawn().lastDeath(),Optional.of(new PlayJoinPackets.GlobalPos(first.realm(),first.feet())));
                         }
                         case "player_position" -> {
                             arrival=PlayJoinBootstrap.readPosition(p);
                             equal(pos(arrival),NEW);equal(arrival.teleportId(),clientA.warp().teleportId()+1);
                             equal(arrival.yaw(),91F);equal(arrival.pitch(),2F);equal(arrival.relativeFlags(),0);
                         }
-                        case "entity_event" -> equal(PlayJoinBootstrap.readEntityEvent(p).entityId(),A.id());
+                        case "entity_event" -> equal(PlayJoinBootstrap.readEntityEvent(p).entityId(),first.id());
                         case "set_experience" -> equal(PlayRespawnPackets.readExperience(p),new PlayRespawnPackets.Experience(0,0,0));
                         case "container_set_content" -> {
                             var content=PlayLevelInfoPackets.readContent(p);equal(content.state(),1);
@@ -298,36 +330,43 @@ public final class SavedPlayerRespawnLoopbackTest {
                     }
                 }
                 require(arrival!=null,"fresh respawn teleport absent");
-                waitFor(()->state.latest.get().surfaceMembers()==1&&state.latest.get().surface().loading()==31);
-                equal(state.latest.get().deepMembers(),1);
+                waitFor(()->state.latest.get().surfaceMembers()==(same?2:1)&&state.latest.get().surface().loading()==31);
+                equal(state.latest.get().deepMembers(),same?2:1);
+                if(same)equal(state.latest.get(),initial);
                 equal(state.latest.get().deep(),initial.deep());
                 equal(state.constructionDraws.get(),1);
                 waitFor(()->a.host.firstNew.get()!=null);
                 require(!a.host.firstNew.get().loaded()&&a.host.firstNew.get().awaitingTeleport(),"new client load gate not reset");
-                ack(clientA.client(),clientA.warp());move(clientA.client(),A_OLD,80,9);
+                ack(clientA.client(),clientA.warp());move(clientA.client(),first.origin(),80,9);
+                if(same&&earlyCredit)clientA.client().send(PlayWorldPackets.writeBatchAcknowledged(30));
                 int awaiting=a.host.current.get().tick();
                 waitFor(()->a.host.current.get().tick()>awaiting+4);
                 equal(a.host.current.get().position(),NEW);require(a.host.current.get().awaitingTeleport(),"old ACK affected new life");
-                socketA.setSoTimeout(100);
-                try{clientA.client().read();throw new AssertionError("destination read before real ACK");}
-                catch(SocketTimeoutException ignored){}finally{socketA.setSoTimeout(10000);}
+                quiet(socketA,clientA.client(),"destination read before real ACK");
                 clientB.client().send(PlayMovementPackets.write(new PlayMovementPackets.Rotation(21,4,1)));
                 clientB.client().send(PlayMovementPackets.write(new PlayMovementPackets.TickEnd()));
                 waitFor(()->b.host.current.get().facing().yaw()==21);
                 ack(clientA.client(),arrival);
+                if(same&&!earlyCredit){
+                    waitFor(()->!a.host.current.get().awaitingTeleport());
+                    quiet(socketA,clientA.client(),"same-realm respawn reset its outstanding prior batch debt");
+                    clientA.client().send(PlayWorldPackets.writeBatchAcknowledged(30));
+                }
                 require(verifyBatch(clientA.client(),dest)>=1,"no destination Anvil batch");
                 clientA.client().send(PlayMovementPackets.write(new PlayMovementPackets.PlayerLoaded()));
                 move(clientA.client(),MOVED,54,7);
                 waitFor(()->a.host.current.get().position().equals(MOVED));
-                equal(b.host.current.get().position(),B_OLD);
+                equal(b.host.current.get().position(),other.origin());
                 clientA.client().send(retry); // duplicate while alive returns without new entity allocation
-                socketA.shutdownOutput();equal(acceptingA.get(10,TimeUnit.SECONDS).profile(),A.profile());
-                waitFor(()->state.latest.get().surfaceHolders()==0);
+                socketA.shutdownOutput();equal(acceptingA.get(10,TimeUnit.SECONDS).profile(),first.profile());
+                waitFor(()->same?state.latest.get().surfaceMembers()==1:state.latest.get().surfaceHolders()==0);
                 equal(state.latest.get().deep(),initial.deep());equal(state.latest.get().deepMembers(),1);
-                equal(a.host.closed.get().savedRealm().orElseThrow().dimension(),SURFACE);
+                var after=a.host.closed.get().savedRealm().orElseThrow();
+                equal(after.dimension(),SURFACE);
+                require(after!=a.host.initialRealm&&after.sameAdmission(a.host.initialRealm),"old life anchor did not retire");
                 require(b.play.connected()&&b.host.closed.get()==null,"other authenticated peer was closed");
                 equal(state.constructionDraws.get(),1);
-                socketB.shutdownOutput();equal(acceptingB.get(10,TimeUnit.SECONDS).profile(),B.profile());
+                socketB.shutdownOutput();equal(acceptingB.get(10,TimeUnit.SECONDS).profile(),other.profile());
                 waitFor(()->state.latest.get().deepHolders()==0);
                 for(var peer:peers){equal(peer.auths.get(),1);equal(peer.host.opens.get(),1);equal(peer.host.admissions.get(),1);}
             }finally{stop.set(true);coordinator.get(8,TimeUnit.SECONDS);}

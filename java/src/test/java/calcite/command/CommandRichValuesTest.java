@@ -23,7 +23,7 @@ public final class CommandRichValuesTest {
         malformed("give @s potion[potion_contents={potion:\"minecraft:qa^new\"}]","minecraft:potion_contents",
                 "Not a valid resource location: minecraft:qa^new Non [a-z0-9/._-] character in path of location: minecraft:qa^new");
         try {
-            CommandParser.parse("tellraw @s {selector:'@e[bad=1]'}",4,NAMES);
+            CommandParser.parse("tellraw @s {type:selector,selector:'@e[bad=1]'}",4,NAMES);
             throw new AssertionError("guessed selector component diagnostic");
         } catch (CommandParser.UnsupportedArgument expected) {
             assert expected.getMessage().contains("selector diagnostic");

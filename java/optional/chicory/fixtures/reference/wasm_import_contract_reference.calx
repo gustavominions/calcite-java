@@ -1,0 +1,26 @@
+// Compare every pinned known import without opening a Wasmtime sidecar or reading any guest.
+module wasm_import_contract_reference
+import plugin.abi_v1.{FN_COUNT}
+import plugin.wasm_v1.{IMPORT_MODULE, WASM_I64, WASM_F64, UNKNOWN_IMPORT_STATUS, valkinds, wasm_import}
+
+pub fn main() {
+    println("module {IMPORT_MODULE} imports={FN_COUNT}")
+    for id in 0u32..FN_COUNT {
+        let f = wasm_import(id)!
+        var wide: u64 = 0
+        var raw: List<String> = []
+        // Synthetic carrier bits projected as by wasm.calx's wide_mask and run_import_callback.
+        for (k, kind) in valkinds(f.params).enumerate() {
+            let slot = 0xfedcba9889abcdefu64 ^ (u64(k) << 32) ^ u64(k)
+            let full = kind == WASM_I64 or kind == WASM_F64
+            if full { wide |= 1u64 << u64(k) }
+            let projected = if full { slot } else { u64(u32.wrap(slot)) }
+            raw.push("{projected}")
+        }
+        println("{f.id} {f.name} ({f.params})->{f.results} wide={wide} raw={raw.join(",")}")
+    }
+    if wasm_import(FN_COUNT) != none or wasm_import(u32.MAX) != none {
+        panic("out of range import unexpectedly present")
+    }
+    println("first unknown id={FN_COUNT} upstream stub status={UNKNOWN_IMPORT_STATUS}")
+}

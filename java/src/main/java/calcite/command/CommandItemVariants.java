@@ -102,7 +102,7 @@ final class CommandItemVariants {
     }
 
     private static String sound(Tag value,CommandGrammar grammar,Function<String,Set<String>> snapshot) {
-        return holder(value,"minecraft:sound_event",grammar,snapshot,false);
+        return CommandExtraItemCodecs.sound(value,grammar);
     }
 
     private static String holder(Tag value,String registry,CommandGrammar grammar,Function<String,Set<String>> snapshot,boolean fixed) {

@@ -179,7 +179,10 @@ public final class CommandParser {
             case "time" -> time(r,node.properties());
             case "template_mirror" -> enumeration(r,"argument.enum.invalid","none","left_right","front_back");
             case "item_stack" -> CommandItemArgument.stack(r,grammar,snapshotNames);
-            case "component" -> CommandComponentArgument.require(r.snbt(false),grammar.entities);
+            case "component" -> CommandComponentArgument.parse(r,grammar.entities);
+            case "dialog" -> CommandDialogArgument.parse(r,grammar,snapshotNames);
+            case "style" -> CommandComponentArgument.style(r);
+            case "hex_color" -> hexColor(r);
             case "objective_criteria" -> CommandCriteriaArgument.parse(r,grammar,COLORS);
             case "item_predicate" -> CommandItemPredicateArgument.parse(r,grammar,snapshotNames);
             case "loot_modifier" -> CommandSlotArgument.reloadableValidation(r,"minecraft:item_modifier");
@@ -311,6 +314,16 @@ public final class CommandParser {
         int start=r.at;
         while (r.more() && r.peek()!=' ') r.at++;
         return r.text.substring(start,r.at);
+    }
+
+    private static void hexColor(CommandReader r) {
+        String word=r.word();
+        if (word.length()!=3 && word.length()!=6) throw r.error("argument.hexcolor.invalid",word);
+        int width=word.length()/3;
+        for (int i=0;i<word.length();i+=width) {
+            try { Integer.parseInt(word,i,i+width,16); }
+            catch (NumberFormatException invalid) { throw r.error("command.exception",invalid.getMessage()); }
+        }
     }
 
     private static void enumeration(CommandReader r,String key,String... permitted) {

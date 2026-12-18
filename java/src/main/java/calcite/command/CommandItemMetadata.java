@@ -34,14 +34,14 @@ final class CommandItemMetadata {
             }
             case "equippable" -> equippable(value,grammar);
             case "lodestone_tracker" -> lodestone(value);
-            case "can_break","can_place_on" -> blockPredicates(value);
+            case "can_break","can_place_on" -> blockPredicates(value,grammar,snapshot);
             case "written_book_content","writable_book_content" -> book(value,grammar,id.endsWith("written_book_content"));
             case "use_remainder","sulfur_cube_content" -> CommandStackTemplate.error(value,grammar,snapshot);
             case "charged_projectiles" -> list(value,tag -> CommandStackTemplate.error(tag,grammar,snapshot),1024);
             case "container" -> list(value,tag -> new Row(tag).required("slot",slot -> range(slot,0,255))
                     .required("item",item -> CommandStackTemplate.error(item,grammar,snapshot)).finish(),256);
             case "instrument" -> instrument(value,grammar,snapshot);
-            case "consumable" -> consumable(value,grammar);
+            case "consumable" -> consumable(value,grammar,snapshot);
             default -> throw new CommandParser.UnsupportedArgument("item component "+id);
         };
     }
@@ -49,12 +49,12 @@ final class CommandItemMetadata {
     private static String equippable(Tag data,CommandGrammar grammar) {
         var row=new Row(data);
         return row.required("slot",tag -> name(tag,EQUIPMENT))
-                .optional("equip_sound",CommandItemMetadata::sound).optional("asset_id",CommandItemMetadata::identifier)
+                .optional("equip_sound",tag -> CommandExtraItemCodecs.sound(tag,grammar)).optional("asset_id",CommandItemMetadata::identifier)
                 .optional("camera_overlay",CommandItemMetadata::identifier)
                 .optional("allowed_entities",tag -> holderSet(tag,grammar.entities::contains,"entity type"))
                 .optional("dispensable",CommandItemMetadata::numeric).optional("swappable",CommandItemMetadata::numeric)
                 .optional("damage_on_hurt",CommandItemMetadata::numeric).optional("equip_on_interact",CommandItemMetadata::numeric)
-                .optional("can_be_sheared",CommandItemMetadata::numeric).optional("shearing_sound",CommandItemMetadata::sound)
+                .optional("can_be_sheared",CommandItemMetadata::numeric).optional("shearing_sound",tag -> CommandExtraItemCodecs.sound(tag,grammar))
                 .finish();
     }
 
@@ -63,20 +63,17 @@ final class CommandItemMetadata {
                 .required("pos",pos -> intVector(pos,3)).finish()).optional("tracked",CommandItemMetadata::numeric).finish();
     }
 
-    private static String blockPredicates(Tag value) {
-        if (value instanceof CompoundTag) return blockPredicate(value);
+    private static String blockPredicates(Tag value,CommandGrammar grammar,Function<String,Set<String>> snapshot) {
+        if (value instanceof CompoundTag) return blockPredicate(value,grammar,snapshot);
         if (!(value instanceof ListTag entries)) return "Failed to parse either. First: Not a list: "+show(value)+
                 "; Second: Not a map: "+show(value);
         if (entries.elements().isEmpty()) return "List must have contents";
-        for (Tag element:entries.elements()) {
-            String malformed=blockPredicate(unwrap(element));
-            if (malformed!=null) throw new CommandParser.UnsupportedArgument("adventure predicate list error composition");
-        }
-        return null;
+        return CommandExtraItemCodecs.list(value,tag -> blockPredicate(tag,grammar,snapshot));
     }
 
-    private static String blockPredicate(Tag value) {
-        return new Row(value).optional("blocks",ids -> holderSet(ids,CommandBlockProperties::defined,"block"))
+    private static String blockPredicate(Tag value,CommandGrammar grammar,Function<String,Set<String>> snapshot) {
+        var codecs=new CommandPredicateCodecs(grammar,snapshot);
+        return new Row(value).optional("blocks",ids -> codecs.holders(ids,"minecraft:block"))
                 .optional("state",state -> {
                     if (!(state instanceof CompoundTag fields)) return "Not a map: "+show(state);
                     for (Tag criterion:fields.children().values()) {
@@ -87,7 +84,7 @@ final class CommandItemMetadata {
                         if (error!=null) throw new CommandParser.UnsupportedArgument("block state matcher diagnostics");
                     }
                     return null;
-                }).optional("nbt",tag -> tag instanceof CompoundTag ? null : "Not a map: "+show(tag))
+                }).optional("nbt",CommandPredicateCodecs::compoundPredicate)
                 .optional("components",CommandItemMetadata::emptyMatcher)
                 .optional("predicates",CommandItemMetadata::emptyMatcher).finish();
     }
@@ -142,47 +139,32 @@ final class CommandItemMetadata {
     private static String instrument(Tag data,CommandGrammar grammar,Function<String,Set<String>> snapshot) {
         if (data instanceof StringTag id) {
             Set<String> live=snapshot.apply("minecraft:instrument");
-            if (live!=null && live.contains(qualified(id.value()))) return null;
-            throw new CommandParser.UnsupportedArgument("instrument registry reference");
+            String syntax=identifier(data);
+            if (syntax!=null) return "Not a map: "+show(data);
+            if (live==null) throw new CommandParser.UnsupportedArgument("instrument registry reference");
+            return CommandItemValueCodecs.entryError(id.value(),live,"minecraft:instrument",true);
         }
-        return new Row(data).required("sound_event",CommandItemMetadata::sound)
-                .required("use_duration",CommandItemMetadata::numeric).required("range",CommandItemMetadata::numeric)
-                .required("description",tag -> { CommandComponentArgument.require(tag,grammar.entities); return null; }).finish();
+        return new Row(data).required("sound_event",tag -> CommandExtraItemCodecs.sound(tag,grammar))
+                .required("use_duration",tag -> CommandExtraItemCodecs.floatRange(tag,true))
+                .required("range",tag -> CommandExtraItemCodecs.floatRange(tag,true))
+                .optional("durability_damage",tag -> CommandExtraItemCodecs.nonnegative(tag))
+                .required("description",tag -> CommandComponentArgument.error(tag,grammar.entities)).finish();
     }
 
-    private static String consumable(Tag data,CommandGrammar grammar) {
-        return new Row(data).optional("consume_seconds",CommandItemMetadata::numeric)
-                .optional("animation",CommandItemMetadata::text).optional("sound",CommandItemMetadata::sound)
+    private static String consumable(Tag data,CommandGrammar grammar,Function<String,Set<String>> snapshot) {
+        return new Row(data).optional("consume_seconds",tag -> CommandExtraItemCodecs.floatRange(tag,false))
+                .optional("animation",tag -> name(tag,Set.of("none","eat","drink","block","bow","trident",
+                        "crossbow","spyglass","toot_horn","brush","bundle","spear")))
+                .optional("sound",tag -> CommandExtraItemCodecs.sound(tag,grammar))
                 .optional("has_consume_particles",CommandItemMetadata::numeric)
-                .optional("on_consume_effects",tag -> {
-                    if (!(tag instanceof ListTag effects)) return "Not a list: "+show(tag);
-                    if (effects.elements().isEmpty()) return null;
-                    for (Tag effect:effects.elements()) {
-                        var map=unwrap(effect);
-                        if (!(map instanceof CompoundTag row) || !(row.children().get("type") instanceof StringTag type) ||
-                                !qualified(type.value()).equals("minecraft:remove_effects") ||
-                                !(row.children().get("effects") instanceof StringTag name) || !name.value().startsWith("#"))
-                            throw new CommandParser.UnsupportedArgument("consume effect codec");
-                        String why=holderSet(name,grammar.registries.get("minecraft:mob_effect")::contains,"mob effect");
-                        if (why!=null) return why;
-                    }
-                    return null;
-                }).finish();
+                .optional("on_consume_effects",tag -> CommandExtraItemCodecs.list(tag,
+                        effect -> CommandExtraItemCodecs.consume(effect,grammar,snapshot))).finish();
     }
 
     private static String resolvableInt(Tag tag) {
         if (number(tag)!=null) return null;
         String error=identifier(tag);
         return error==null ? null : "Failed to parse either. First: Not a number; Second: "+error;
-    }
-
-    private static String sound(Tag tag) {
-        if (tag instanceof StringTag) {
-            String invalid=identifier(tag);
-            if (invalid!=null) return "Not a map: "+show(tag);
-            throw new CommandParser.UnsupportedArgument("sound registry reference");
-        }
-        return new Row(tag).required("sound_id",CommandItemMetadata::identifier).finish();
     }
 
     private static String list(Tag tag,Function<Tag,String> element,int limit) {

@@ -78,7 +78,7 @@ public final class BoundedPlayTranscript {
         private final PlayOrbTracking orb;
         private SavedDistanceOwner.Member distance;
         private final PlaySavedRespawn respawn;
-        private boolean didRespawn;
+        private boolean didRespawn,sameRealmRespawnPending;
         private PlaySavedRealmTransfer.Anchor realm;
         private int awaitingRealmAck=-1;
         private long realmAckBegan=Long.MIN_VALUE;
@@ -150,10 +150,14 @@ public final class BoundedPlayTranscript {
             this.inventory=inventory;this.held=held;this.digging=digging;this.orb=orb;
         }
         private void reenter(PlayRegistryResume.View next,AuthoritativeMovement.Snapshot snapshot,SavedDistanceOwner.Member arrived){
+            reenter(next,snapshot,arrived,false);
+        }
+        private void reenter(PlayRegistryResume.View next,AuthoritativeMovement.Snapshot snapshot,SavedDistanceOwner.Member arrived,boolean carryFlow){
             var source=new SavedChunkViewSource(next.chunks(),next.slots());
             try {
                 if(arrived!=null)source.restrictTo(arrived::eligible);
-                var replacement=new PlayerChunkView(source,next.rate(),next.bytesPerTick());
+                var replacement=carryFlow?view.rebuildCarryingFlow(source,next.bytesPerTick()):
+                        new PlayerChunkView(source,next.rate(),next.bytesPerTick());
                 replacement.track(new PlayerChunkView.View(chunk(snapshot),next.radius()),snapshot.profile().body().alive());
                 saved.close();view=replacement;saved=source;radius=next.radius();readBudget=next.requestsPerTick();
             } catch(RuntimeException failure) {
@@ -382,8 +386,13 @@ public final class BoundedPlayTranscript {
                         var ack=(calcite.wire.PlayMovementPackets.TeleportAccepted)calcite.wire.PlayMovementPackets.read(packet);
                         if(ack.teleportId()==s.awaitingRealmAck){
                             apply(e,s.motion.receive(ack),outputs);
-                            if(!e.latest.awaitingTeleport())s.awaitingRealmAck=-1;
+                            if(!e.latest.awaitingTeleport()){
+                                s.awaitingRealmAck=-1;s.sameRealmRespawnPending=false;
+                            }
                         }
+                    }else if(s.sameRealmRespawnPending&&id==CHUNK_ACK){
+                        // Same realm kept the connection's batch flow; this is not a movement or teleport acknowledgement.
+                        s.view.batchReceived(packet);
                     }
                     continue;
                 }
@@ -430,9 +439,13 @@ public final class BoundedPlayTranscript {
                 before.profile().posture().credits())throw new ProtocolException("not an ordinary dead survival player");
         var request=s.respawn;var landing=request.target().landing();var warp=s.motion.nextTeleportId();
         var packets=request.packets(e.authenticated,s.realm,before,warp);
+        boolean same=s.realm.dimension().equals(landing.dimension());
+        if(same&&s.distance==null)throw new ProtocolException("same-realm saved respawn requires the existing checked distance graph");
         var next=s.realm.arrive(landing.dimension());var nextView=landing.view(request.viewRadius());
-        var arrived=s.distance==null?null:request.targetDistance().arrival(s.distance,e.authenticated,landing,s.realm,next,
-                request.viewRadius(),AuthoritativeMovement.Mode.SURVIVAL.name());
+        var arrived=s.distance==null?null:same?
+                request.targetDistance().rebirth(s.distance,e.authenticated,landing,s.realm,next,request.viewRadius()):
+                request.targetDistance().arrival(s.distance,e.authenticated,landing,s.realm,next,request.viewRadius(),
+                        AuthoritativeMovement.Mode.SURVIVAL.name());
         try{
             // Original PlayerList consumes a construction ID for the new entity but publishes its former ID.
             int drawn=request.reserveConstructionEntity().getAsInt();
@@ -441,9 +454,9 @@ public final class BoundedPlayTranscript {
             var placed=s.motion.respawn(landing.collision(),landing.position(),new AuthoritativeMovement.Angles(spawn.yaw(),spawn.pitch()));
             if(placed.id()!=warp)throw new IllegalStateException("saved respawn teleport ID changed");
             e.latest=s.motion.snapshot();
-            s.reenter(nextView,e.latest,arrived);
+            s.reenter(nextView,e.latest,arrived,same);
             if(arrived!=null){s.distance.close();s.distance=arrived;s.distance.enter(e.latest);}
-            s.realm=next;s.didRespawn=true;s.awaitingRealmAck=warp;s.realmAckBegan=Long.MIN_VALUE;
+            s.realm=next;s.didRespawn=true;s.sameRealmRespawnPending=same;s.awaitingRealmAck=warp;s.realmAckBegan=Long.MIN_VALUE;
             for(var p:packets)outputs.add(p);
             outputs.add(calcite.wire.PlayRespawnPackets.writeHealth(new calcite.wire.PlayRespawnPackets.Health(20,20,5)));
         }catch(RuntimeException failed){

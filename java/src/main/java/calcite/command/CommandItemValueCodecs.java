@@ -82,9 +82,11 @@ final class CommandItemValueCodecs {
             if (error!=null) errors.add(error);
         }
         if (fields.containsKey("custom_color") && number(fields.get("custom_color"))==null) errors.add("Not a number");
-        if (fields.containsKey("custom_effects") &&
-                (!(fields.get("custom_effects") instanceof ListTag list) || !list.elements().isEmpty()))
-            throw new CommandParser.UnsupportedArgument("potion custom effects codec");
+        if (fields.containsKey("custom_effects")) {
+            String issue=CommandExtraItemCodecs.list(fields.get("custom_effects"),
+                    entry -> CommandExtraItemCodecs.effect(entry,grammar,true));
+            if (issue!=null) errors.add(issue);
+        }
         if (fields.containsKey("custom_name") && !(fields.get("custom_name") instanceof StringTag)) errors.add("Not a string");
         // The record's optional fields retain a partial value. Either reports that arm's
         // diagnostics alone, unlike when both arms lack any value.

@@ -1,0 +1,6 @@
+# case	selected	ordinary slots (index=kind+count)	cursor
+selected-then-other-then-free	5	0=n63,5=n60	n7
+different-patch	5	0=n60,5=x2	n7
+damaged-first-free	0	0=n2,1=n3	d1
+custom-capacity	5	5=p9	p3
+selected-only	7	0=n10,7=n6	n3

@@ -59,15 +59,20 @@ final class CommandItemArgument {
     static void validate(CommandReader r,String component,Tag value,int at,
                                  CommandGrammar grammar,Function<String,Set<String>> snapshot) {
         if (component.equals("minecraft:custom_name") || component.equals("minecraft:item_name")) {
-            CommandComponentArgument.require(value,grammar.entities);
+            String error=CommandComponentArgument.error(value,grammar.entities);
+            if (error!=null) {
+                r.at=at;
+                throw r.error(PREFIX+"malformed",component,error);
+            }
             return;
         }
         if (CommandItemValueCodecs.handles(component) || CommandItemMetadata.handles(component) ||
-                CommandItemVariants.handles(component)) {
+                CommandItemVariants.handles(component) || CommandExtraItemCodecs.handles(component)) {
             String error=CommandItemValueCodecs.handles(component)
                     ? CommandItemValueCodecs.error(component,value,grammar,snapshot)
                     : CommandItemMetadata.handles(component) ? CommandItemMetadata.error(component,value,grammar,snapshot)
-                    : CommandItemVariants.error(component,value,grammar,snapshot);
+                    : CommandItemVariants.handles(component) ? CommandItemVariants.error(component,value,grammar,snapshot)
+                    : CommandExtraItemCodecs.error(component,value,grammar,snapshot);
             if (error!=null) {
                 r.at=at;
                 throw r.error(PREFIX+"malformed",component,error);
@@ -87,8 +92,9 @@ final class CommandItemArgument {
             case "minecraft:ominous_bottle_amplifier" -> { lo=0; hi=4; }
             default -> throw new CommandParser.UnsupportedArgument("item component "+component);
         }
-        if (value instanceof IntTag n) {
-            int count=n.value();
+        Number n=CommandExtraItemCodecs.number(value);
+        if (n!=null) {
+            int count=n.intValue();
             if (count<lo || count>hi) {
                 r.at=at;
                 String constraint=switch (component) {
@@ -100,7 +106,8 @@ final class CommandItemArgument {
             }
             return;
         }
-        throw new CommandParser.UnsupportedArgument("non-int value for item component "+component);
+        r.at=at;
+        throw r.error(PREFIX+"malformed",component,"Not a number");
     }
 
     private static String qualified(String name) {

@@ -3,6 +3,7 @@ package calcite.plugin.wasm;
 import calcite.plugin.CalciteV1;
 import calcite.plugin.CalciteV1Catalog;
 import calcite.plugin.CalciteV1Core;
+import calcite.plugin.CalciteV1WasmExportPreview.AbiMarker;
 import com.dylibso.chicory.runtime.ByteArrayMemory;
 import com.dylibso.chicory.runtime.HostFunction;
 import com.dylibso.chicory.runtime.ImportValues;
@@ -41,7 +42,7 @@ public final class ChicoryEndpoint implements AutoCloseable {
         var imports = ImportValues.builder();
         for (var h : StraightLineProfile.HOST) {
             var params = new ArrayList<ValType>();
-            for (char c : h.params().toCharArray()) params.add(c == 'I' ? ValType.I64 : ValType.I32);
+            for (char c : h.signature().parameters().toCharArray()) params.add(c == 'I' ? ValType.I64 : ValType.I32);
             var type = FunctionType.of(params, List.of(ValType.I32));
             imports.addFunction(new HostFunction(CalciteV1Catalog.IMPORT_MODULE, h.name(), type,
                     (caller, args) -> new long[] {imported(caller, h.id(), args)}));
@@ -52,7 +53,7 @@ public final class ChicoryEndpoint implements AutoCloseable {
         if (instance.memory().pages() != 1 || instance.memory().maximumPages() != 1)
             throw new IllegalStateException("incorrect engine page limit");
         int abi = (int) instance.export(StraightLineProfile.ABI).apply()[0];
-        if ((abi >>> 16) != CalciteV1Catalog.ABI_MAJOR) throw new IllegalArgumentException("unsupported ABI major");
+        if (!new AbiMarker(abi).hasKnownMajor()) throw new IllegalArgumentException("unsupported ABI major");
     }
 
     public Result load(byte[] input) {

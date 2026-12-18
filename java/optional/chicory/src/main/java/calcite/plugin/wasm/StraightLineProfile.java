@@ -1,5 +1,6 @@
 package calcite.plugin.wasm;
 
+import calcite.plugin.CalciteV1WasmImportContract;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -14,14 +15,10 @@ import java.util.Set;
  */
 final class StraightLineProfile {
     static final int MAX_MODULE_BYTES = 8192, MAX_OPS = 128, PAGE = 65536;
-    record Host(int id, String name, String params) {}
-    static final List<Host> HOST = List.of(
-            new Host(0, "abi_version", "Ii"), new Host(1, "has_feature", "Ii"),
-            new Host(2, "has_capability", "Ii"), new Host(3, "last_error", "Iii"),
-            new Host(4, "log", "Iiii"), new Host(5, "plugin_id", "Iii"),
-            new Host(6, "invocation_input", "Iii"), new Host(7, "invocation_output", "Iii"),
-            new Host(8, "scratch_read", "IIIiii"), new Host(9, "scratch_free", "II"),
-            new Host(135, "take_result", "Iii"));
+    // This remains an explicit profile allowlist, not all imports known to the ABI.
+    private static final List<Integer> HOST_IDS = List.of(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 135);
+    static final List<CalciteV1WasmImportContract.Entry> HOST = HOST_IDS.stream()
+            .map(id -> CalciteV1WasmImportContract.byId(id).orElseThrow()).toList();
     static final String ABI = "calcite_v1_plugin_abi", LOAD = "calcite_v1_on_load",
             CALL = "calcite_v1_on_call", UNLOAD = "calcite_v1_on_unload";
     private static final Map<String, String> EXPORTS =
@@ -63,7 +60,7 @@ final class StraightLineProfile {
                 var host = HOST.stream().filter(h -> h.name().equals(name)).findFirst()
                         .orElseThrow(() -> new IllegalArgumentException("Wasm profile: unsupported import " + name));
                 im.expect(0);
-                require(types.get(im.u(typeCount - 1)).equals(host.params()), "host signature");
+                require(types.get(im.u(typeCount - 1)).equals(host.signature().parameters()), "host signature");
             }
             im.done();
         }

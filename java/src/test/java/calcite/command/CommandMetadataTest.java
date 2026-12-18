@@ -18,7 +18,7 @@ public final class CommandMetadataTest {
         error("give @s goat_horn[instrument={sound_event:\"minecraft:rig^bad\",use_duration:1.0f,range:24.0f,description:\"QA\"}]",
                 "Not a map: \"minecraft:rig^bad\"");
         try {
-            CommandParser.parse("give @s bone_meal[use_remainder={id:\"minecraft:bowl\",components:{max_stack_size:5}}]",4);
+            CommandParser.parse("give @s bone_meal[use_remainder={id:\"minecraft:bowl\",components:{item_name:5}}]",4);
             throw new AssertionError("guessed nested stack component validation");
         } catch (CommandParser.UnsupportedArgument expected) {
             assert expected.getMessage().contains("nested stack template components");

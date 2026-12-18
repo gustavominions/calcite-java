@@ -179,12 +179,13 @@ public final class SavedWorldStart implements AutoCloseable {
         var weather=readData(directory("data/minecraft",true).resolve("weather.dat"),false);
         if(flag(weather.children().get("raining"),false)||flag(weather.children().get("thundering"),false))
             throw new IOException("saved respawn requires clear weather");
-        var columns=load(realm,x,z,0,false).columns();
+        var destination=load(realm,x,z,0,true);
+        var columns=destination.columns();
         var terrain=new SpawnTerrain((cx,cz)->columns.get(new ChunkPos(cx,cz)).terrain());
         int y=terrain.safeColumnY(x,z).orElseThrow(()->new IOException("saved respawn spawn column is obstructed or has no safe floor"));
         if(y<realm.bounds().minY()||y>=realm.bounds().maxY()-1)
             throw new IOException("saved respawn is outside destination world height");
-        return new WorldRespawn(new Landing(verified.profile(),realm,new BlockPos(x,y,z),columns));
+        return new WorldRespawn(new Landing(verified.profile(),realm,new BlockPos(x,y,z),columns,destination.packetDigest()));
     }
 
     /** Explicit verified death destination, distinct from an administrator's arbitrary realm landing. */
@@ -208,11 +209,17 @@ public final class SavedWorldStart implements AutoCloseable {
         private final BlockPos feet;
         private final Map<ChunkPos,Column> columns;
         private final MovementShapeCatalog shapes;
+        private final byte[] packetDigest;
         private final AtomicReference<Thread> collisionOwner=new AtomicReference<>();
 
         private Landing(LoginPackets.Profile profile,Realm realm,BlockPos feet,Map<ChunkPos,Column> columns)throws IOException {
-            this.profile=profile;this.realm=realm;this.feet=feet;this.columns=columns;shapes=MovementShapeCatalog.builtin();
+            this(profile,realm,feet,columns,null);
         }
+        private Landing(LoginPackets.Profile profile,Realm realm,BlockPos feet,Map<ChunkPos,Column> columns,byte[] packetDigest)throws IOException {
+            this.profile=profile;this.realm=realm;this.feet=feet;this.columns=columns;this.packetDigest=packetDigest;
+            shapes=MovementShapeCatalog.builtin();
+        }
+        private SavedWorldStart world(){return SavedWorldStart.this;}
         public boolean matches(Result verified,SavedWorldStart source){
             return SavedWorldStart.this==source&&!closed&&lock.isValid()&&profile.equals(verified.profile());
         }
@@ -384,6 +391,13 @@ public final class SavedWorldStart implements AutoCloseable {
             if(SavedWorldStart.this!=other.world()||!realm.equals(other.realm)||!chunks.keySet().equals(other.chunks.keySet())||
                     !MessageDigest.isEqual(packetDigest,other.packetDigest))
                 throw new ProtocolException("saved distance cohort differs from this live world snapshot");
+        }
+        /** Same-realm rebirth reuses one graph only if its exact checked Anvil projection is unchanged. */
+        public void requireSameDistanceRespawn(Landing landing)throws ProtocolException{
+            check();
+            if(landing.world()!=SavedWorldStart.this||!realm.equals(landing.realm)||!chunks.keySet().equals(landing.columns.keySet())||
+                    landing.packetDigest==null||!MessageDigest.isEqual(packetDigest,landing.packetDigest))
+                throw new ProtocolException("same-realm respawn must retain the exact checked saved cohort");
         }
         private SavedWorldStart world(){return SavedWorldStart.this;}
         private void requireDistanceJoin(PlayerPlacement.Join joined)throws ProtocolException{

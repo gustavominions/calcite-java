@@ -36,12 +36,16 @@ final class CommandStackTemplate {
                     String kind=qualify(entry.getKey());
                     if (!grammar.registries.get("minecraft:data_component_type").contains(kind))
                         throw new CommandParser.UnsupportedArgument("nested component key diagnostic");
-                    if (!Set.of("minecraft:repairable","minecraft:consumable","minecraft:custom_data").contains(kind))
+                    if (!Set.of("minecraft:repairable","minecraft:consumable","minecraft:custom_data",
+                            "minecraft:max_stack_size","minecraft:bundle_contents").contains(kind))
                         throw new CommandParser.UnsupportedArgument("nested stack template components");
                     var reader=new CommandReader("",0);
                     try { CommandItemArgument.validate(reader,kind,entry.getValue(),0,grammar,snapshot); }
                     catch (CommandReader.Syntax invalid) {
-                        throw new CommandParser.UnsupportedArgument("nested stack template partial diagnostic");
+                        if (!invalid.key.equals("arguments.item.component.malformed") || invalid.arguments.size()!=2
+                                || !(invalid.arguments.get(1) instanceof StringTag message))
+                            throw new CommandParser.UnsupportedArgument("nested stack template partial diagnostic");
+                        errors.add(message.value()+" missed input: "+show(new CompoundTag(java.util.Map.of(entry.getKey(),entry.getValue()))));
                     }
                 }
             }
