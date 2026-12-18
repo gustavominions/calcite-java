@@ -184,7 +184,9 @@ final class WorldFolderOracle {
                     if(value instanceof Regular r) {
                         saved=readCompound(r.bytes,isGzip(r.bytes));
                         if(saved==null) throw new IOException("not saved NBT");
-                        saved=WorldFolderSavedData.upgrade(id,saved);
+                        var upgraded=WorldFolderSavedData.upgrade(id,saved);
+                        for(String warning:upgraded.warnings()) warn(1,warning);
+                        saved=upgraded.data();
                     }
                 } catch(IOException failure) {
                     warn(2,"Error loading saved data: SavedDataType["+id+"]");
