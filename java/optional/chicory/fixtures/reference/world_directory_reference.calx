@@ -1,0 +1,125 @@
+// Compare pinned original world directory readings using real HostBox and WorldOpens, no files.
+module world_directory_reference
+
+import plugin.abi_v1.{CtxToken, HostV1, Location, Memory, SCOPE_GLOBAL, SCOPE_REGION, SCOPE_WORLDGEN, Uuid, dispatch}
+import plugin.host.{Bindings, HostBox, PermissionSubject}
+import resources.identifier.{Identifier}
+import server.link.{WorldOpen, WorldOpenOutcome}
+import server.world_opens.{WorldOpens}
+import std.bytes.{u32_le, u64_le}
+import storage.store.{WorldId}
+
+const ROOT: u64 = 0x0300000100000000
+const OVERWORLD: str = "minecraft:overworld"
+
+struct Buffer { bytes: List<u8> }
+impl Memory for Buffer {
+    fn fits(self, ptr: u64, len: u64) -> bool {
+        let size = u64(self.bytes.len())
+        return len == 0 or (ptr <= size and len <= size - ptr)
+    }
+    fn read(self, ptr: u64, len: u64) -> List<u8>? {
+        if len == 0 { return some([]) }
+        if not self.fits(ptr, len) { return none }
+        return some(self.bytes[usize.wrap(ptr)..usize.wrap(ptr + len)])
+    }
+    fn write(mut self, ptr: u64, data: List<u8>) -> bool {
+        if not self.fits(ptr, u64(data.len())) { return false }
+        for i in 0..data.len() { self.bytes[usize.wrap(ptr) + i] = data[i] }
+        return true
+    }
+}
+
+fn same(actual: i32, expected: i32) {
+    if actual != expected { panic("expected {expected}, got {actual}") }
+}
+
+fn lookup(h: mut dyn HostV1, mem: mut dyn Memory, ctx: CtxToken, key: String, out: u64) -> i32 {
+    let bytes = key.to_bytes()
+    let size = u64(bytes.len())
+    if not mem.write(0, bytes) { panic("fixture name") }
+    return dispatch(mut h, mut mem, 51, ctx, [0, size, out])
+}
+
+pub fn main() {
+    var opens = WorldOpens()
+    let a = opens.request(Identifier.parse(String("fixture:pending"))!, [])!
+    let b = opens.request(Identifier.parse(String("fixture:failed"))!, [])!
+    let c = opens.request(Identifier.parse(String("fixture:ready"))!, [])!
+    if not opens.settle(WorldOpen { tick: 1, request: b.sequence, outcome: WorldOpenOutcome.Failed(String("fixture")) }, none) {
+        panic("failed fixture transition")
+    }
+    let w = WorldId.parse(String("11111111111111111111111111111111"))!
+    if not opens.settle(WorldOpen { tick: 1, request: c.sequence, outcome: WorldOpenOutcome.Ready(w) }, some(2)) {
+        panic("ready fixture transition")
+    }
+    let pending = a.handle.raw
+    let failed = b.handle.raw
+    let ready = c.handle.raw
+    let world_opens = Shared(opens)
+    var bind = Bindings.empty(none)
+    bind.world_opens = some(world_opens)
+    bind.worlds = some(Shared([(ROOT, String(OVERWORLD)), (0u64, String("fixture:retired")), (ready, String("fixture:ready"))]))
+    var host = HostBox.new(String("world-fixture"), 1u64 << 11, 1 | (1u64 << 2))
+    let g = host.begin(SCOPE_GLOBAL, false, [])
+    _ = host.attach(bind.copy())
+    var h = host.wasm_host()
+    var mem: dyn Memory = Buffer { bytes: [0u8; 128] }
+    _ = mem.write(90, [255u8])
+    same(dispatch(mut h, mut mem, 51, g, [90, 1, u64.MAX]), -13)
+    same(dispatch(mut h, mut mem, 51, g, [u64.MAX, 1, u64.MAX]), -1)
+    same(lookup(mut h, mut mem, g, String("fixture:retired"), 120), -9)
+    same(lookup(mut h, mut mem, g, String("fixture:pending"), 120), -9)
+    same(lookup(mut h, mut mem, g, String("Minecraft:Overworld"), 120), -9)
+    same(lookup(mut h, mut mem, g, String(OVERWORLD), 121), -1)
+    same(lookup(mut h, mut mem, g, String(OVERWORLD), 120), 0)
+    if u64_le(mem.read(120,8)!,0) != ROOT { panic("static handle bytes") }
+    same(lookup(mut h, mut mem, g, String("fixture:ready"), 120), 0)
+    if u64_le(mem.read(120,8)!,0) != ready { panic("dynamic handle bytes") }
+    same(dispatch(mut h, mut mem, 52, g, [0, u64.MAX, 1]), -2)
+    same(dispatch(mut h, mut mem, 52, g, [pending, u64.MAX, 1]), -1)
+    same(dispatch(mut h, mut mem, 52, g, [pending, 0, 20]), -18)
+    same(dispatch(mut h, mut mem, 52, g, [failed, 0, 20]), -17)
+    same(dispatch(mut h, mut mem, 52, g, [ready + 99, 0, 20]), -3)
+    same(dispatch(mut h, mut mem, 52, g, [ROOT + 1, 0, 20]), -3)
+    same(dispatch(mut h, mut mem, 52, g, [ROOT, u64.MAX, 0]), 19)
+    same(dispatch(mut h, mut mem, 135, g, [100, 20]), 19)
+    if mem.read(100,19)! != String(OVERWORLD).to_bytes() { panic("static name bytes") }
+    same(dispatch(mut h, mut mem, 52, g, [ready, 100, 20]), 13)
+    if mem.read(100,13)! != "fixture:ready".to_bytes() { panic("dynamic name bytes") }
+    same(dispatch(mut h, mut mem, 170, g, [0, u64.MAX]), -2)
+    same(dispatch(mut h, mut mem, 170, g, [ready, 125]), -1)
+    same(dispatch(mut h, mut mem, 170, g, [ROOT, 124]), -3)
+    for (handle, value) in [(pending, 0u32), (ready, 1u32), (failed, 2u32)] {
+        same(dispatch(mut h, mut mem, 170, g, [handle, 124]), 0)
+        if u32_le(mem.read(124,4)!,0) != value { panic("wrong wire open state") }
+    }
+    host.end()
+    let r = host.begin(SCOPE_REGION, false, [])
+    _ = host.attach(bind.copy())
+    same(lookup(mut h, mut mem, r, String("fixture:ready"), 120), 0)
+    same(dispatch(mut h, mut mem, 170, r, [ready, 0]), -5)
+    host.end()
+    let gen = host.begin(SCOPE_WORLDGEN, false, [])
+    _ = host.attach(bind.copy())
+    same(lookup(mut h, mut mem, gen, String("fixture:ready"), 120), -5)
+    same(dispatch(mut h, mut mem, 52, gen, [ready, 0, 100]), 13)
+    host.end()
+    let sub = host.begin(SCOPE_GLOBAL, false, [])
+    var private_bind = bind.copy()
+    private_bind.subject = some(PermissionSubject { player: 0, mode: 0, uuid: Uuid(), location: Location { world: pending }, dimension: String("fixture:subject") })
+    _ = host.attach(private_bind)
+    same(lookup(mut h, mut mem, sub, String(OVERWORLD), 120), -6)
+    same(dispatch(mut h, mut mem, 52, sub, [ROOT, 0, 40]), -3)
+    same(dispatch(mut h, mut mem, 52, sub, [pending, 0, 40]), 15)
+    if mem.read(0,15)! != "fixture:subject".to_bytes() { panic("subject name bytes") }
+    host.end()
+    let hidden = host.begin(SCOPE_GLOBAL, false, [])
+    bind.worlds = none
+    _ = host.attach(bind)
+    same(dispatch(mut h, mut mem, 52, hidden, [ROOT, 0, 40]), -6)
+    same(dispatch(mut h, mut mem, 52, hidden, [ready, 0, 40]), -6)
+    same(dispatch(mut h, mut mem, 52, hidden, [pending, 0, 40]), -18)
+    host.end()
+    println("original world directory: names, generation-2 open states, permission visibility, scope")
+}

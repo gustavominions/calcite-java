@@ -1,5 +1,7 @@
 package calcite.plugin;
 
+import calcite.world.ChunkPos;
+
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
@@ -12,7 +14,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.Objects;
 
 /**
- * Standalone byte-array implementation of twelve calcite_v1 calls.
+ * Standalone byte-array implementation of sixteen calcite_v1 calls.
  * Not an engine, and does not advertise or implement the entire core feature.
  */
 public final class CalciteV1Core implements AutoCloseable {
@@ -35,6 +37,7 @@ public final class CalciteV1Core implements AutoCloseable {
     private final byte[] input;
     private final byte[] targets;
     private final CalciteV1ChunkView chunkView;
+    private final CalciteV1WorldView worldView;
     private final ScratchSequence scratchSequence;
     private final Map<Long, byte[]> scratch;
     private int scratchLeft = SCRATCH_BYTES;
@@ -71,12 +74,19 @@ public final class CalciteV1Core implements AutoCloseable {
     /** Region snapshot is optional; no chunk capabilities are bound in the default constructor. */
     public CalciteV1Core(CalciteV1.Invocation invocation, String pluginId, byte[] input, byte[] targets,
                          CalciteV1ChunkView chunkView, ScratchSequence scratchSequence) {
+        this(invocation, pluginId, input, targets, chunkView, scratchSequence,
+                chunkView == null ? null : chunkView.worldView());
+    }
+
+    public CalciteV1Core(CalciteV1.Invocation invocation, String pluginId, byte[] input, byte[] targets,
+                         CalciteV1ChunkView chunkView, ScratchSequence scratchSequence, CalciteV1WorldView worldView) {
         this.invocation = Objects.requireNonNull(invocation, "invocation");
         if (invocation.token().raw() == 0) throw new IllegalArgumentException("invocation token is null");
         this.pluginId = utf8(pluginId);
         this.input = input.clone();
         this.targets = targets.clone();
         this.chunkView = chunkView;
+        this.worldView = worldView;
         this.scratchSequence = chunkView == null ? null : Objects.requireNonNull(scratchSequence, "scratch sequence");
         scratch = chunkView == null ? null : new HashMap<>();
     }
@@ -108,8 +118,9 @@ public final class CalciteV1Core implements AutoCloseable {
         int arity = switch (id) {
             case 0, 1, 2, 9 -> 1;
             case 8 -> 5;
-            case 3, 5, 6, 7, 67, 135 -> 2;
-            case 4 -> 3;
+            case 3, 5, 6, 7, 67, 135, 170 -> 2;
+            case 4, 51, 52 -> 3;
+            case 66 -> 4;
             default -> -1;
         };
         if (arity < 0) return CalciteV1.UNSUPPORTED;
@@ -125,8 +136,12 @@ public final class CalciteV1Core implements AutoCloseable {
             case 7 -> setOutput(memory, args[0], args[1]);
             case 8 -> scratchRead(memory, args[0], args[1], args[2], args[3], args[4]);
             case 9 -> scratchFree(args[0]);
+            case 51 -> worldByName(memory, args[0], args[1], args[2]);
+            case 52 -> worldName(memory, args[0], args[1], args[2]);
+            case 66 -> chunkAt(memory, args[0], (int)args[1], (int)args[2], args[3]);
             case 67 -> chunkNbtRead(memory, args[0], args[1]);
             case 135 -> take(memory, args[0], args[1]);
+            case 170 -> worldOpenState(memory, args[0], args[1]);
             default -> throw new AssertionError(id);
         };
     }
@@ -173,6 +188,56 @@ public final class CalciteV1Core implements AutoCloseable {
         return scratch != null && scratch.remove(raw) != null ? CalciteV1.OK : STALE_HANDLE;
     }
 
+    private int worldByName(byte[] memory, long ptr, long length, long outputPtr) {
+        if (!fits(memory, ptr, length)) return BAD_ARGUMENT;
+        final String key;
+        try {
+            key = decodeUtf8(memory, ptr, length);
+        } catch (CharacterCodingException e) {
+            return BAD_UTF8;
+        }
+        if (!fits(memory, outputPtr, Long.BYTES)) return BAD_ARGUMENT;
+        if (worldView == null || !worldView.directoryAvailable()) return CalciteV1.WRONG_PHASE;
+        long found = worldView.findByName(key);
+        if (found == 0) return NOT_FOUND;
+        writeWord(memory, outputPtr, found);
+        return CalciteV1.OK;
+    }
+
+    private int worldName(byte[] memory, long raw, long ptr, long capacity) {
+        var world = new CalciteV1.Handle(raw);
+        if (!world.isKind(CalciteV1WorldView.WORLD_KIND)) return BAD_HANDLE;
+        if (!fits(memory, ptr, capacity)) return BAD_ARGUMENT;
+        if (worldView == null) return world.generation() == 2 ? STALE_HANDLE : CalciteV1.WRONG_PHASE;
+        var result = worldView.name(world);
+        return result.status() == CalciteV1.OK ? give(memory, ptr, capacity, utf8(result.name())) : result.status();
+    }
+
+    private int worldOpenState(byte[] memory, long raw, long outputPtr) {
+        var world = new CalciteV1.Handle(raw);
+        if (!world.isKind(CalciteV1WorldView.WORLD_KIND)) return BAD_HANDLE;
+        if (!fits(memory, outputPtr, Integer.BYTES)) return BAD_ARGUMENT;
+        var state = worldView == null ? null : worldView.open(world);
+        if (state == null) return STALE_HANDLE;
+        for (int i = 0; i < Integer.BYTES; i++) memory[(int)outputPtr + i] = (byte)(state.wire >>> (i * Byte.SIZE));
+        return CalciteV1.OK;
+    }
+
+    private int chunkAt(byte[] memory, long world, int x, int z, long outputPtr) {
+        if (!new CalciteV1.Handle(world).isKind(CalciteV1ChunkView.WORLD_KIND)) return BAD_HANDLE;
+        if (!fits(memory, outputPtr, Long.BYTES)) return BAD_ARGUMENT;
+        if (!CalciteV1ChunkView.blockCoordinateRange(x) || !CalciteV1ChunkView.blockCoordinateRange(z))
+            return BAD_ARGUMENT;
+        if (chunkView == null) return CalciteV1.UNSUPPORTED;
+        var pos = new ChunkPos(x, z);
+        int status = chunkView.checkChunkAt(world, pos);
+        if (status != CalciteV1.OK) return status;
+        long handle = chunkView.remember(world, pos);
+        if (handle == 0) return BUDGET_EXCEEDED;
+        writeWord(memory, outputPtr, handle);
+        return CalciteV1.OK;
+    }
+
     private int chunkNbtRead(byte[] memory, long raw, long outputPtr) {
         var chunk = new CalciteV1.Handle(raw);
         if (!chunk.isKind(CalciteV1ChunkView.CHUNK_KIND)) return BAD_HANDLE;
@@ -189,9 +254,13 @@ public final class CalciteV1Core implements AutoCloseable {
         scratchLeft -= bytes.length;
         long handle = scratchSequence.next();
         scratch.put(handle, bytes);
+        writeWord(memory, outputPtr, handle);
+        return CalciteV1.OK;
+    }
+
+    private static void writeWord(byte[] memory, long outputPtr, long handle) {
         for (int i = 0; i < Long.BYTES; i++)
             memory[(int)outputPtr + i] = (byte)(handle >>> (i * Byte.SIZE));
-        return CalciteV1.OK;
     }
 
     private int take(byte[] memory, long pointer, long capacity) {
@@ -211,10 +280,9 @@ public final class CalciteV1Core implements AutoCloseable {
 
     private int log(byte[] memory, long level, long pointer, long length) {
         if (level < 0 || level > 4 || !fits(memory, pointer, length)) return BAD_ARGUMENT;
-        var bytes = length == 0 ? ByteBuffer.allocate(0) : ByteBuffer.wrap(memory, (int) pointer, (int) length);
         final String message;
         try {
-            message = StandardCharsets.UTF_8.newDecoder().decode(bytes).toString();
+            message = decodeUtf8(memory, pointer, length);
         } catch (CharacterCodingException e) {
             return BAD_UTF8;
         }
@@ -238,6 +306,11 @@ public final class CalciteV1Core implements AutoCloseable {
         // The unsigned range must fit a Java array without wrapping. Zero bytes exist at any pointer.
         return length == 0 || (length > 0 && length <= memory.length && pointer >= 0
                 && pointer <= memory.length - length);
+    }
+
+    private static String decodeUtf8(byte[] memory, long pointer, long length) throws CharacterCodingException {
+        if (length == 0) return "";
+        return StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(memory, (int) pointer, (int) length)).toString();
     }
 
     private static byte[] utf8(String text) {

@@ -1,0 +1,118 @@
+// Pinned original HostBox, ServiceHost and ABI dispatcher. The World view is in-memory.
+module region_chunk_reference
+
+import plugin.abi_v1.{BlockBox, Memory, SCOPE_REGION, dispatch}
+import plugin.host.{Bindings, HostBox, LentWorlds, services_at}
+import plugin.net_hooks.{Declarations}
+import plugin.registries.{PluginRegistries}
+import plugin.service_host.{ServiceHost, Snapshot}
+import server.layout.{Layout, Placed, Region}
+import server.regions.{Owners}
+import std.bytes.{u64_le}
+
+const WORLD_RAW: u64 = 0x0300000100000000
+const NETHER_RAW: u64 = 0x0300000100000001
+const WORLD: str = "minecraft:overworld"
+const NETHER: str = "minecraft:the_nether"
+
+fn nbt() -> List<u8> {
+    // Named root, xPos=3 and zPos=-2, matching CalciteV1ChunkScratchTest.
+    return [10u8,0,0,3,0,4,120,80,111,115,0,0,0,3,3,0,4,122,80,111,115,255,255,255,254,0]
+}
+
+struct FixtureLevels {}
+impl LentWorlds for FixtureLevels {
+    fn state(self, dim: usize, x: i32, y: i32, z: i32) -> u32? { return none }
+    fn read(self, dim: usize, box: BlockBox, out: mut List<u8>) -> bool { return false }
+    fn top(self, dim: usize, kind: i32, x: i32, z: i32) -> i32? { return none }
+    fn height(self, dim: usize) -> (i32, i32)? { return some((-64, 320)) }
+    fn full(self, dim: usize, cx: i32, cz: i32) -> bool { return dim == 0 and ((cx == 3 and (cz == -2 or cz == -1)) or (cx == 55 and cz == 10)) }
+    fn states(self, dim: usize) -> u32 { return 1 }
+    fn loot_container(self, dim: usize, state: u32) -> bool { return false }
+    fn chunk_nbt(self, dim: usize, cx: i32, cz: i32) -> List<u8>? {
+        if dim == 0 and cx == 11 and cz == 0 { return some([0u8; 4500000]) }
+        return if dim == 0 and cx == 3 and cz == -2 { some(nbt()) } else { none }
+    }
+}
+
+struct Buffer { bytes: List<u8> }
+impl Memory for Buffer {
+    fn fits(self, ptr: u64, len: u64) -> bool {
+        let size = u64(self.bytes.len())
+        return len == 0 or (ptr <= size and len <= size - ptr)
+    }
+    fn read(self, ptr: u64, len: u64) -> List<u8>? {
+        if len == 0 { return some([]) }
+        if not self.fits(ptr, len) { return none }
+        return some(self.bytes[usize.wrap(ptr)..usize.wrap(ptr + len)])
+    }
+    fn write(mut self, ptr: u64, data: List<u8>) -> bool {
+        if not self.fits(ptr, u64(data.len())) { return false }
+        for i in 0..data.len() { self.bytes[usize.wrap(ptr) + i] = data[i] }
+        return true
+    }
+}
+
+fn same(actual: i32, expected: i32) {
+    if actual != expected { panic("expected {expected}, got {actual}") }
+}
+
+fn placement(swapped: bool) -> List<Placed> {
+    return [
+        Placed { player: 7, dim: 0, x: if swapped { 55 } else { 3 }, z: if swapped { 10 } else { -2 }, simulation: 1 },
+        Placed { player: 8, dim: 0, x: if swapped { 3 } else { 55 }, z: if swapped { -2 } else { 10 }, simulation: 1 },
+    ]
+}
+
+pub fn main() {
+    var service = ServiceHost.new(String("."), String("."), 0, false, Snapshot {})
+    let carry = service.remember_chunk(String(WORLD), 55, 10)!.raw
+    if carry != 0x0400000100000000 { panic("wrong carried chunk handle") }
+    let service_addr = unsafe { u64(Box(service).into_ptr().addr()) }
+    let topology = Layout { regions: [
+        Region { id: 1, dim: 0, players: [7] }, Region { id: 2, dim: 0, players: [8] },
+    ] }
+    var binding = Bindings {
+        vanilla: none, custom: Shared(PluginRegistries.new([], 0)), hooks: Shared(Declarations()),
+        plugin: 0, region: 1, region_world: WORLD_RAW, owners: some(Shared(Owners.of_layout(topology.copy(), placement(false)))),
+        worlds: some(Shared([(WORLD_RAW, String(WORLD)), (NETHER_RAW, String(NETHER))])),
+        services: service_addr, levels: some(FixtureLevels()),
+    }
+    var host = HostBox.new(String("region-fixture"), 0, 1)
+    let ctx = host.begin(SCOPE_REGION, false, [])
+    _ = host.attach(binding.copy())
+    var h = host.wasm_host()
+    var mem: dyn Memory = Buffer { bytes: [0u8; 96] }
+    same(dispatch(mut h, mut mem, 66, ctx, [0, 3, u64.MAX - 1, u64.MAX]), -2)
+    same(dispatch(mut h, mut mem, 66, ctx, [WORLD_RAW, 3, u64.MAX - 1, u64.MAX]), -1)
+    same(dispatch(mut h, mut mem, 66, ctx, [WORLD_RAW, u64.wrap(i32.MAX), u64.MAX - 1, 0]), -1)
+    same(dispatch(mut h, mut mem, 66, ctx, [WORLD_RAW + 33, 3, u64.MAX - 1, 0]), -3)
+    same(dispatch(mut h, mut mem, 66, ctx, [WORLD_RAW, 55, 10, 0]), -11)
+    same(dispatch(mut h, mut mem, 66, ctx, [WORLD_RAW, 20, 4, 0]), -11)
+    same(dispatch(mut h, mut mem, 66, ctx, [NETHER_RAW, 3, u64.MAX - 1, 0]), -11)
+    same(dispatch(mut h, mut mem, 66, ctx, [WORLD_RAW, 4, u64.MAX - 1, 0]), -9)
+    if mem.read(0, 8)! != [0u8; 8] { panic("refused call wrote output") }
+    same(dispatch(mut h, mut mem, 66, ctx, [WORLD_RAW, 3 | (1u64 << 32), u64.MAX - 1, 0]), 0)
+    let issued = u64_le(mem.read(0,8)!, 0)
+    if issued != 0x0400000100000001 { panic("wrong chunk handle") }
+    same(dispatch(mut h, mut mem, 67, ctx, [issued, 0]), 0)
+    let scratch = u64_le(mem.read(0,8)!, 0)
+    same(dispatch(mut h, mut mem, 8, ctx, [scratch, 0, 0xffffffff, 0, 96]), 26)
+    if mem.read(0, 26)! != nbt() { panic("changed named NBT bytes") }
+    same(dispatch(mut h, mut mem, 67, ctx, [carry, 0]), -11)
+    same(dispatch(mut h, mut mem, 66, ctx, [WORLD_RAW, 3, u64.MAX, 0]), 0)
+    let no_nbt_handle = u64_le(mem.read(0, 8)!, 0)
+    same(dispatch(mut h, mut mem, 67, ctx, [no_nbt_handle, 0]), -9)
+    host.end()
+    binding.owners = some(Shared(Owners.of_layout(topology, placement(true))))
+    let next = host.begin(SCOPE_REGION, false, [])
+    _ = host.attach(binding)
+    same(dispatch(mut h, mut mem, 66, next, [WORLD_RAW, 3, u64.MAX - 1, 0]), -11)
+    same(dispatch(mut h, mut mem, 67, next, [issued, 0]), -11)
+    same(dispatch(mut h, mut mem, 66, next, [WORLD_RAW, 55, 10, 0]), 0)
+    if u64_le(mem.read(0, 8)!, 0) != carry { panic("handle changed with owners") }
+    host.end()
+    let owned_service = unsafe { services_at(service_addr) }
+    _ = owned_service
+    println("original chunk_at: matching owner handoff, wire handles and denial vectors")
+}

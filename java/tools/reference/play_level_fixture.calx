@@ -1,0 +1,45 @@
+module play_level_fixture
+
+import auth.profile.{ProfileProperty}
+import chat.component.{Component}
+import java.uuid.{Uuid}
+import world.modes.{GameType}
+import protocol.play.{ClientboundPlayerInfoUpdate,ClientboundPlayerInfoRemove,PlayerEntry,PlayerInfo,UPDATE_LATENCY,ClientboundInitializeBorder,ClientboundSetTime,ClockUpdate,ClientboundSetDefaultSpawnPosition,GlobalPos,ClientboundGameEvent,ClientboundTickingState,ClientboundTickingStep,ClientboundSetChunkCacheCenter,ClientboundContainerSetContent}
+import protocol.common.{ClientboundPostEffects}
+import protocol.state.{State}
+import protocol.wire.{Wire, Packet, Writer, write_packet}
+import resources.identifier.{Identifier}
+import world.pos.{BlockPos}
+import world.item.{SentStack}
+
+fn emit<T: Wire + Packet>(p:T) {
+    var w=Writer.new()
+    write_packet(p,State.Play,mut w)
+    if let problem=w.problem() { panic(problem) }
+    let digits: [rune;16]=['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f']
+    var line=String()
+    for b in w.into_bytes() {
+        line.push(digits[usize(b / 16)])
+        line.push(digits[usize(b & 15)])
+    }
+    println(line)
+}
+
+pub fn main() {
+    let uid=Uuid.parse("00000000-0000-0000-0000-000000000002") else panic("fixture UUID")
+    let entries: List<PlayerEntry>=[PlayerEntry { id:uid, name:"Player", properties:[ProfileProperty { name:"textures", value:"demo", signature:some("signature") }], game_type:GameType.Creative, listed:true, latency:300, display_name:some(Component.literal("Tester")), list_order:2, show_hat:true }]
+    emit(ClientboundPlayerInfoUpdate { info: PlayerInfo.initializing([]) })
+    emit(ClientboundPlayerInfoUpdate { info: PlayerInfo.initializing(entries) })
+    emit(ClientboundInitializeBorder { center_x: -10.0, center_z: 0.5, old_size: 59999968.0, new_size: 1024.0, lerp_time: 1000000, absolute_max_size: 29999984, warning_blocks: 5, warning_time: 300 })
+    let clocks: List<ClockUpdate>=[ClockUpdate { clock: 0, total_ticks: 100000, partial_tick: 0.25, rate: 1.0 }]
+    emit(ClientboundSetTime { game_time: 12345678900, clocks: clocks })
+    emit(ClientboundSetDefaultSpawnPosition { pos: GlobalPos { dimension: Identifier.parse("overworld")!, pos: BlockPos { x: -7, y: -60, z: 12 } }, yaw: -15.0, pitch: 25.0 })
+    emit(ClientboundGameEvent { event: 13, param: 0.0 })
+    emit(ClientboundTickingState { tick_rate: 20.0, frozen: true })
+    emit(ClientboundTickingStep { steps: 300 })
+    emit(ClientboundSetChunkCacheCenter { x: -12, z: 345 })
+    emit(ClientboundPostEffects { effects: [] })
+    emit(ClientboundContainerSetContent { container_id: 0, state_id: 17, items: [SentStack.empty(),SentStack.empty()], carried: SentStack.empty() })
+    emit(ClientboundPlayerInfoUpdate { info: PlayerInfo { actions: UPDATE_LATENCY, entries:[PlayerEntry { id:uid, latency:450 }] } })
+    emit(ClientboundPlayerInfoRemove { profile_ids:[uid] })
+}

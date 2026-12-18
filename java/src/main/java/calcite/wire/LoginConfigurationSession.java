@@ -18,6 +18,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static calcite.wire.MinecraftProtocol.State.CONFIGURATION;
 import static calcite.wire.PacketRegistry.Direction.CLIENTBOUND;
@@ -168,7 +169,7 @@ public final class LoginConfigurationSession {
 
     /** Call once per connection, after validation of the fresh version-779 LOGIN handshake. */
     public Result run(InputStream input, OutputStream output, InetAddress peer) throws IOException {
-        return runInternal(input, output, peer, null, null);
+        return runInternal(input, output, peer, null, null, null);
     }
 
     /** A server-owned source of join data. Called only after authenticated configuration is acknowledged. */
@@ -184,7 +185,7 @@ public final class LoginConfigurationSession {
      */
     public Result runWithPlayPrefix(InputStream input, OutputStream output, InetAddress peer,
                                     PlayPrefixSource source) throws IOException {
-        return runInternal(input, output, peer, Objects.requireNonNull(source), null);
+        return runInternal(input, output, peer, Objects.requireNonNull(source), null, null);
     }
 
     /** Supply a spawn preparation handle after registry sync, before the server sends configuration finish. */
@@ -196,14 +197,58 @@ public final class LoginConfigurationSession {
     public interface PreparedSpawn extends AutoCloseable {
         /** Called only after a valid client acknowledgement. The final client options may differ from the prepare snapshot. */
         PlayJoinBootstrap.Bootstrap admit(Result authenticated) throws IOException;
+        /** Optional next part of a fresh join through inventory, still excluding chunk delivery. */
+        default Optional<PlayPreChunkJoin> preChunkTail(Result authenticated) throws IOException { return Optional.empty(); }
         /** Release an unadmitted reservation or transient resources. Called after both success and failure. */
         @Override void close() throws IOException;
     }
 
-    /** Explicitly opt into the verifier-gated, partial eleven-packet Play bootstrap. Not a live Play loop. */
+    /** Opt into the verifier-gated Play bootstrap and, if supplied, the pre-chunk tail. Does not run active Play. */
     public Result runWithPlayBootstrap(InputStream input, OutputStream output, InetAddress peer,
                                       SpawnPreparation preparation) throws IOException {
-        return runInternal(input, output, peer, null, Objects.requireNonNull(preparation));
+        return runInternal(input, output, peer, null, Objects.requireNonNull(preparation), null);
+    }
+
+    /** Scoped Play transport: one reader on the callback thread and one exclusive writer. */
+    public interface ActivePlayChannel {
+        /** Read one bounded decrypted/decompressed body. Null means the stream closed cleanly. */
+        byte[] receive() throws IOException;
+        /** The first caller claims the exclusive write side. No implicit writer transfer. */
+        void send(byte[] body) throws IOException;
+    }
+
+    @FunctionalInterface public interface PlayConversation {
+        void run(Result authenticated, ActivePlayChannel channel) throws IOException;
+    }
+
+    /**
+     * Explicit opt-in handoff after the complete pre-chunk sequence; no listening socket is opened.
+     * The caller owns socket lifetime, deadlines and world/gameplay admission. A separate writer
+     * must finish before a healthy callback returns; on failure the caller closes the socket.
+     */
+    public Result runWithPlayConversation(InputStream input, OutputStream output, InetAddress peer,
+                                         SpawnPreparation preparation, PlayConversation play) throws IOException {
+        return runInternal(input,output,peer,null,Objects.requireNonNull(preparation),Objects.requireNonNull(play));
+    }
+
+    private static final class ScopedPlayChannel implements ActivePlayChannel {
+        private final Channel channel;
+        private final Thread reader = Thread.currentThread();
+        private final AtomicReference<Thread> writer = new AtomicReference<>();
+        private volatile boolean ended;
+        private ScopedPlayChannel(Channel channel) { this.channel=channel; }
+        @Override public byte[] receive() throws IOException {
+            if (Thread.currentThread()!=reader || ended)
+                throw new IllegalStateException("Play channel receive is outside its owning conversation");
+            return channel.inbound.read(channel.input);
+        }
+        @Override public void send(byte[] body) throws IOException {
+            var caller=Thread.currentThread();
+            if (ended || writer.get()!=caller && !writer.compareAndSet(null,caller))
+                throw new IllegalStateException("Play channel send is outside its owning writer");
+            if (ended) throw new IllegalStateException("Play conversation has ended");
+            channel.send(body);
+        }
     }
 
     private static final class PreparedScope implements AutoCloseable {
@@ -217,7 +262,7 @@ public final class LoginConfigurationSession {
     }
 
     private Result runInternal(InputStream input, OutputStream output, InetAddress peer, PlayPrefixSource source,
-                               SpawnPreparation preparation)
+                               SpawnPreparation preparation, PlayConversation play)
             throws IOException {
         Channel channel = new Channel(input, output);
         var hello = LoginPackets.readHello(channel.receive());
@@ -266,12 +311,24 @@ public final class LoginConfigurationSession {
                 var bootstrap = Objects.requireNonNull(prepared.spawn.admit(result));
                 requireOnline(bootstrap.prefix());
                 bodies = bootstrap.encode();
+                var tail = Objects.requireNonNull(prepared.spawn.preChunkTail(result));
+                if (play!=null && tail.isEmpty()) throw new ProtocolException("active Play requires the complete pre-chunk tail");
+                if (tail.isPresent()) {
+                    var all = new ArrayList<>(bodies);
+                    all.addAll(tail.get().encode(result.profile()));
+                    bodies = List.copyOf(all);
+                }
             } else if (source != null) {
                 var prefix = Objects.requireNonNull(source.forPlayer(result));
                 requireOnline(prefix);
                 bodies = prefix.encode();
             }
             for (byte[] packet : bodies) channel.send(packet);
+            if (play!=null) {
+                var scoped = new ScopedPlayChannel(channel);
+                try { play.run(result,scoped); }
+                finally { scoped.ended=true; }
+            }
             return result;
         }
     }

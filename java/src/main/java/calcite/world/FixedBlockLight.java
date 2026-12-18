@@ -1,0 +1,203 @@
+package calcite.world;
+
+import java.util.ArrayDeque;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+import java.util.function.LongConsumer;
+
+/**
+ * Pinned 26.4.1 block-light queue propagation over a fixed set of tracked sections.
+ * The owning light service supplies current block states and section geometry. Loading/removing
+ * tracked sections, queued saved layers and lighting notifications are outside this bounded port.
+ */
+public final class FixedBlockLight {
+    public record Section(int x, int y, int z) {}
+
+    /** Return bedrock for missing chunk columns, and air above/below the loaded chunk bounds. */
+    @FunctionalInterface public interface StateSource { int get(int x, int y, int z); }
+
+    private record Work(long key, int level, int directions, boolean emission) {}
+    public static final int MISSING_CHUNK_STATE = 88;
+    private static final int ALL = 63;
+    // Direction's 3D values: down, up, north, south, west, east.
+    private static final int[] DX = {0, 0, 0, 0, -1, 1}, DY = {-1, 1, 0, 0, 0, 0}, DZ = {0, 0, -1, 1, 0, 0};
+    private final LightStates states;
+    private final StateSource blocks;
+    private final Map<Section, NibbleLayer> tracked = new HashMap<>();
+    private final Set<ChunkPos> lit = new HashSet<>();
+    private final ArrayDeque<Work> dec = new ArrayDeque<>(), inc = new ArrayDeque<>();
+    private final PendingChecks checks = new PendingChecks();
+
+    public FixedBlockLight(LightStates states, StateSource blocks, Collection<Section> sections) {
+        this.states = Objects.requireNonNull(states, "light states");
+        this.blocks = Objects.requireNonNull(blocks, "block state reader");
+        for (Section section : sections) tracked.put(Objects.requireNonNull(section, "section"), new NibbleLayer(0));
+    }
+
+    public void setLightEnabled(ChunkPos column, boolean enabled) {
+        Objects.requireNonNull(column, "column");
+        if (enabled) lit.add(column);
+        else lit.remove(column);
+    }
+
+    /**
+     * Enqueues known emitters from an active source chunk in the original caller's Y/Z/X order.
+     * The set of tracked sections and source blocks must stay fixed during each drain.
+     */
+    public void propagateLightSources(ChunkPos column, Iterable<BlockPos> sources) {
+        setLightEnabled(column, true);
+        for (BlockPos source : sources) {
+            if (!source.chunk().equals(column)) throw new IllegalArgumentException("source is not in the chunk");
+            if (layer(source) == null) continue;
+            int emit = emission(source);
+            if (emit > 0) inc.addLast(new Work(source.pack(), emit, ALL, true));
+        }
+    }
+
+    /** Schedules a block check after the external state accessor was changed. */
+    public void checkBlock(BlockPos pos) { checks.add(pos.pack()); }
+    public boolean hasLightWork() { return !checks.isEmpty() || !dec.isEmpty() || !inc.isEmpty(); }
+
+    public int level(BlockPos pos) {
+        NibbleLayer layer = layer(pos);
+        return layer == null ? 0 : layer.get(pos.x() & 15, pos.y() & 15, pos.z() & 15);
+    }
+
+    public Optional<NibbleLayer> snapshot(Section section) {
+        var layer = tracked.get(section);
+        return layer == null ? Optional.empty() : Optional.of(layer.copy());
+    }
+
+    /** Checks queued nodes then runs every decrease before increases, returning dequeued count. */
+    public int runUpdates() {
+        checks.drain(this::checkNode);
+        int count = 0;
+        while (!dec.isEmpty()) { decrease(dec.removeFirst()); count++; }
+        while (!inc.isEmpty()) { increase(inc.removeFirst()); count++; }
+        return count;
+    }
+
+    private void checkNode(long key) {
+        BlockPos p = BlockPos.unpack(key);
+        if (layer(p) == null) return;
+        int emit = emission(p), was = level(p);
+        if (emit < was) {
+            level(p, 0);
+            dec.addLast(new Work(key, was, ALL, false));
+        } else {
+            // Pull surviving light from all adjacent blocks into a newly transparent block.
+            dec.addLast(new Work(key, 1, ALL, false));
+        }
+        if (emit > 0) inc.addLast(new Work(key, emit, ALL, true));
+    }
+
+    private void decrease(Work from) {
+        BlockPos p = BlockPos.unpack(from.key);
+        for (int dir = 0; dir < 6; dir++) {
+            if ((from.directions & 1 << dir) == 0) continue;
+            BlockPos to = step(p, dir);
+            NibbleLayer layer = layer(to);
+            if (layer == null) continue;
+            int old = level(to);
+            if (old == 0) continue;
+            int opposite = 1 << (dir ^ 1);
+            if (old > from.level - 1) {
+                inc.addLast(new Work(to.pack(), old, opposite, false));
+                continue;
+            }
+            int emit = emission(to);
+            level(to, 0);
+            if (emit < old) dec.addLast(new Work(to.pack(), old, ALL ^ opposite, false));
+            if (emit > 0) inc.addLast(new Work(to.pack(), emit, ALL, true));
+        }
+    }
+
+    private void increase(Work from) {
+        BlockPos p = BlockPos.unpack(from.key);
+        int was = level(p);
+        if (from.emission && was < from.level) {
+            level(p, from.level);
+            was = from.level;
+        }
+        if (was != from.level || was <= 1) return;
+        int sender = blocks.get(p.x(), p.y(), p.z());
+        for (int dir = 0; dir < 6; dir++) {
+            if ((from.directions & 1 << dir) == 0) continue;
+            BlockPos target = step(p, dir);
+            if (layer(target) == null) continue;
+            int previous = level(target);
+            if (was - 1 <= previous) continue;
+            int next = blocks.get(target.x(), target.y(), target.z());
+            int after = was - Math.max(1, states.dampening(next));
+            if (after <= previous || states.occluded(sender, next, dir)) continue;
+            level(target, after);
+            if (after > 1) inc.addLast(new Work(target.pack(), after, ALL ^ (1 << (dir ^ 1)), false));
+        }
+    }
+
+    private int emission(BlockPos p) {
+        return lit.contains(p.chunk()) ? states.emission(blocks.get(p.x(), p.y(), p.z())) : 0;
+    }
+
+    private NibbleLayer layer(BlockPos p) { return tracked.get(new Section(p.x() >> 4, p.y() >> 4, p.z() >> 4)); }
+    private void level(BlockPos p, int newLevel) {
+        layer(p).set(p.x() & 15, p.y() & 15, p.z() & 15, newLevel);
+    }
+
+    private static BlockPos step(BlockPos p, int dir) {
+        return new BlockPos(p.x() + DX[dir], p.y() + DY[dir], p.z() + DZ[dir]);
+    }
+
+    /**
+     * Vanilla uses a long open set at load factor 0.5. Its reverse-table iteration determines
+     * check order for a batched tick and therefore the number of dequeued entries.
+     */
+    private static final class PendingChecks {
+        private static final int BASE = 1024;
+        private long[] keys = new long[BASE];
+        private boolean hasZero;
+        private int size;
+
+        boolean isEmpty() { return size == 0; }
+
+        void add(long value) {
+            if (value == 0) {
+                if (hasZero) return;
+                hasZero = true;
+            } else {
+                int at = slot(keys, value);
+                if (keys[at] == value) return;
+                keys[at] = value;
+            }
+            if (size++ >= keys.length / 2) {
+                var old = keys;
+                keys = new long[keys.length * 2];
+                for (int i = old.length - 1; i >= 0; i--)
+                    if (old[i] != 0) keys[slot(keys, old[i])] = old[i];
+            }
+        }
+
+        void drain(LongConsumer action) {
+            if (hasZero) action.accept(0);
+            for (int i = keys.length - 1; i >= 0; i--) if (keys[i] != 0) action.accept(keys[i]);
+            keys = new long[BASE];
+            hasZero = false;
+            size = 0;
+        }
+
+        private static int slot(long[] keys, long value) {
+            long h = value * -7046029254386353131L;
+            h ^= h >>> 32;
+            h ^= h >>> 16;
+            int mask = keys.length - 1;
+            int at = (int) h & mask;
+            while (keys[at] != 0 && keys[at] != value) at = (at + 1) & mask;
+            return at;
+        }
+    }
+}

@@ -51,8 +51,8 @@ pinned upstream checkout, JDK 25, local official bundle and `./build.sh test`):
 ## Limits
 
 This is not a full network join or live session. Optional plugin and scoreboard
-packets, tab list, level metadata/effects, initial inventory, complete chunk
-delivery, signed chat and the play loop are not covered by this session seam.
+packets, registry-patched inventory, complete chunk delivery, signed chat
+verification and the stateful play loop are not covered by this seam.
 Nonempty stonecutting and book displays need registry-aware encoding; the
 registry-neutral reader rejects them, as upstream's standalone reader does.
 The transport codecs do not replace authoritative movement validation or
@@ -81,3 +81,30 @@ alter the default no-pack path. The Java loopback and standalone codecs
 compare against eleven native Calx resource-pack bodies in
 `src/test/resources/wire/resource-pack-779.hex` (two offers, eight statuses,
 and the required-pack disconnect).
+
+
+## Clean pre-chunk tail and explicit Play handoff
+
+The ordinary fresh join fixture now covers all 22 packet bodies in the exact
+order of upstream `test.play.joining()`, through the player's inventory:
+the first eleven above followed by two tab-list initializations, border,
+world time, spawn position, initial load event, tick state and step, chunk
+view center, post effects and inventory. Optional weather events can be
+inserted before the load event. The initializing player entry must match the
+authenticated UUID, name and profile properties. Tab-list fields and key
+encoding do not implement signed chat verification.
+
+`PreparedSpawn.preChunkTail` is opt-in; keeping it empty preserves the former
+eleven-packet behavior. `runWithPlayConversation` requires this complete tail
+and gives the caller a scoped encrypted/compressed channel only after it has
+been sent. No listener invokes this path by default. The caller must supply
+authoritative state, manage socket deadlines, and implement chunks and active
+gameplay. One reader is bound to the callback thread and the first writer claims the write
+side for the conversation. The tested callback can send its Play response from
+a separate writer without enabling any second reader or writer.
+
+The native level-tail fixture has 13 bodies: the eleven ordered tail packets,
+one selective tab-list update and one removal. Its generator is
+`tools/reference/play_level_fixture.calx`. The official Mojang checker accepts
+all 13 Java bodies; rerun using `tools/check-vanilla-play-prefix.py --tail`
+with the same paths as above.

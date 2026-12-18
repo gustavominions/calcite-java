@@ -84,19 +84,32 @@ Use a separate process or a metered runtime before accepting untrusted plugins.
   capability and feature bits, and five lifecycle export declarations.
   `CalciteV1` ports wire bit layouts and call-gate ordering. A passed gate
   indicates admissibility only, not a Java implementation. `CalciteV1Core`
-  additionally ports twelve calls (IDs 0–9, 67 and 135) in a standalone
+  additionally ports sixteen calls (IDs 0–9, 51–52, 66–67, 135 and 170) in a standalone
   byte-array adapter: ABI version/capability queries, invocation I/O, strict
   UTF-8 and log quotas, a reserved read-only scratch target map, and stable
   retained-result retry. This is not an
   advertised full ABI core feature. An [optional Chicory prototype](../optional/chicory/README.md)
   links the 11 non-world calls for small fixture guests; it is disabled in the normal server.
-- The standalone `chunk_nbt_read` path accepts a trusted, already-loaded region snapshot
-  and existing generation-1 chunk directory. It emits named-root Anvil NBT with
+- The standalone `chunk_at` and `chunk_nbt_read` paths can use a trusted
+  `RegionScheduler.Turn` snapshot. World and chunk ownership are checked before issuing
+  or reading stable generation-1 chunk handles; full chunk availability and serialized NBT
+  availability are separate. The host supplies the loaded snapshot and owns the directory.
+  Issuance is thread-safe, but the first-seen order of simultaneous registrations is not promised
+  for replay; the coordinator should carry an explicit stable directory order.
+  The reader emits named-root Anvil NBT with
   `ChunkNbtDocument`, uses scoped raw scratch handles, and charges an 8 MiB cumulative
   per-invocation quota. Free and call expiry invalidate handles; free is not a budget refund.
-  No I/O, runtime region binding, new chunk tickets or automatic guest authorization is added.
+  No I/O, default server callback registration, new chunk tickets or automatic guest authorization is added.
   `CalciteV1ChunkScratchTest` covers this path, including invalid/foreign handles and the
   [original-host reference](../optional/chicory/fixtures/reference/CHUNK-SCRATCH.md).
+  `CalciteV1RegionChunkTest` uses two actual Java scheduler actors, including an ownership handoff,
+  and [compares ABI behavior with upstream](../optional/chicory/fixtures/reference/REGION-CHUNK.md).
+- The read-only world metadata adapter lists only published world names. It respects
+  world handle generations, reports pending/failed/ready for known open requests, and limits
+  permission callbacks to the subject's world. Names use the original UTF-8 and retained
+  result rules. It never opens or mutates a world. An ordinary region turn gets its names
+  from the same bound directory; permission subject and generation-2 open states can be
+  supplied as an explicit trusted snapshot. See [original-host comparison](../optional/chicory/fixtures/reference/WORLD-DIRECTORY.md).
 - `calcite.plugin.PluginHostTest` builds and loads real fixture JARs with a full
   JDK. `LegacyBundleTest` exercises metadata validation and path rejection
   without extraction. `CalciteV1CoreTest` checks wire golden vectors and

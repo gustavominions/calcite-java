@@ -41,13 +41,34 @@ public final class EmitPlayPrefix {
 }
 """
 
+TAIL_EMITTER = """package calcite.wire;
+import java.io.*;
+import java.nio.file.*;
+import java.util.*;
+public final class EmitPlayPrefix {
+    public static void main(String[] args) throws Exception {
+        var profile = PlayLevelInfoPacketsTest.profile();
+        var packets = new ArrayList<>(PlayLevelInfoPacketsTest.tail(profile).encode(profile));
+        var change = new PlayPlayerListPacket.Entry(profile.id(),"",List.of(),Optional.empty(),
+                PlayJoinPackets.GameMode.SURVIVAL,false,450,Optional.empty(),0,false);
+        packets.add(PlayPlayerListPacket.writeUpdate(new PlayPlayerListPacket.Update(PlayPlayerListPacket.LATENCY,List.of(change))));
+        packets.add(PlayPlayerListPacket.writeRemove(List.of(profile.id())));
+        try(var d=new DataOutputStream(Files.newOutputStream(Path.of(args[0])))) {
+            for(byte[] p:packets) { d.writeByte(4); d.writeInt(p.length); d.write(p); }
+        }
+    }
+}
+"""
+
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--upstream", required=True, type=Path, help="clean pinned ellipog/calcite Git checkout")
     p.add_argument("--bundle", required=True, type=Path, help="local official Mojang server bundle, version 26.4.1")
     p.add_argument("--jdk25", required=True, type=Path, help="JDK 25 home")
-    p.add_argument("--bootstrap", action="store_true", help="check 21 additional clientbound and serverbound fixtures")
+    choice = p.add_mutually_exclusive_group()
+    choice.add_argument("--bootstrap", action="store_true", help="check 21 additional clientbound and serverbound fixtures")
+    choice.add_argument("--tail", action="store_true", help="check 13 Java-emitted level and tab-list fixtures")
     p.add_argument("--ecj", type=Path, help="local Eclipse Java compiler when --jdk25 points to a JRE")
     p.add_argument("--build", type=Path, default=Path(__file__).resolve().parents[1] / "target/jdk-build",
                    help="directory with classes and test-classes after ./build.sh test")
@@ -76,7 +97,7 @@ def main():
                 if entry.startswith(("META-INF/libraries/", "META-INF/versions/")) and entry.endswith(".jar"):
                     with (jars / Path(entry).name).open("xb") as jar:
                         jar.write(bundle.read(entry))
-        emit = tmp / "EmitPlayPrefix.java"; emit.write_text(BOOTSTRAP_EMITTER if a.bootstrap else EMITTER, encoding="utf-8")
+        emit = tmp / "EmitPlayPrefix.java"; emit.write_text(BOOTSTRAP_EMITTER if a.bootstrap else TAIL_EMITTER if a.tail else EMITTER, encoding="utf-8")
         local = os.pathsep.join(map(str, [out, build/"classes", build/"test-classes"]))
         check(*compile_java, "-proc:none", "-cp", local, "-d", out, emit, cwd=tmp)
         data = tmp / "java-prefix.bin"

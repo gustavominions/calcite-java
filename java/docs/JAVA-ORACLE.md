@@ -70,9 +70,10 @@ If you already have the exact unmodified bundle, it may be placed in the
 detached reference checkout at `oracle/jars/server-26.4.1.jar`. The inventory
 checks the pinned SHA-256 before passing the local path to the native adapter.
 Do not use an unpacked inner JAR or distribute the game bundle with the port.
-On Linux, both slices match 2,758 cases with the read-only bundle present.
-That includes 379 lexical symlink allowlist fixture results. The 381
-Windows-only cases remain platform-excluded, not passed; 82,837 others
+On Linux, both slices match 3,028 cases with the read-only bundle present.
+That includes 379 lexical symlink allowlist results and 270 ordered chunk-level
+propagation results. The 381
+Windows-only cases remain platform-excluded, not passed; 82,567 others
 remain unimplemented. Without the local bundle the native axis reports
 13 chunk-native errors.
 

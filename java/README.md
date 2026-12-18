@@ -34,11 +34,11 @@ status and ping only; it does not enable playable login.
 - The JDK-only build passes, including a packaged-JAR TCP smoke test for
   status, exact pong, refused login and 80-tick shutdown.
 - The test suite includes 841 exact binary64 movement-fixture comparisons.
-- The independent oracle scorer verified 2,758 of 85,976 published 26.4.1
-  hashes, including 420 collection-order and 379 Linux allow-list cases.
-  All 2,758 match the compiled original; on Linux, 381 Windows-only
-  fixtures are excluded rather than passed, and 82,837 are not implemented. Both [full replay gates](docs/JAVA-ORACLE.md#full-parity-inventory) fail.
-- The optional login transcript reaches the first 11 Play packets in a verified
+- The independent oracle scorer verified 3,028 of 85,976 published 26.4.1
+  hashes, including 270 ordered chunk-level cases.
+  All 3,028 match the compiled original; on Linux, 381 Windows-only
+  fixtures are excluded rather than passed, and 82,567 are not implemented. Both [full replay gates](docs/JAVA-ORACLE.md#full-parity-inventory) fail.
+- The optional login transcript reaches the first 22 Play packets in a verified
   clean join, with spawn preparation before FinishConfiguration and admission
   checked after the client acknowledgement.
   It also tests the optional code-of-conduct and resource-pack tasks. It does
@@ -63,6 +63,6 @@ status and ping only; it does not enable playable login.
 - Trusted Java plugins run with process privileges, not in a sandbox. No
   Minecraft game JAR or assets are bundled.
 
-See [deterministic QA and fixture provenance](docs/JAVA-ORACLE.md) and
+See [parity status and release gates](docs/JAVA-PARITY-STATUS.md), [deterministic QA and fixture provenance](docs/JAVA-ORACLE.md) and
 [Java plugins](docs/JAVA-PLUGINS.md). Upstream copyright and MIT terms are
 included in the JAR and preserved in the fork's root license.

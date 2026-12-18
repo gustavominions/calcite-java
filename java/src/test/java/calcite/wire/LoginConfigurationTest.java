@@ -145,6 +145,30 @@ public final class LoginConfigurationTest {
         var prepared = new AtomicInteger();
         var admitted = new AtomicInteger();
         var released = new AtomicInteger();
+        var observed = new AtomicInteger();
+        LoginConfigurationSession.PlayConversation active = disconnect ? null : (result, channel) -> {
+            check(result.profile().equals(AUTHENTICATED), "only verified identity reaches Play callback");
+            check(PlayMovementPackets.read(channel.receive()) instanceof PlayMovementPackets.TickEnd, "Play transport reads through ciphers");
+            var writer=new FutureTask<Void>(() -> {
+                try { channel.receive(); throw new AssertionError("writer became an additional reader"); }
+                catch(IllegalStateException expected) { }
+                channel.send(PlayWorldPackets.writeChunkCenter(new PlayWorldPackets.ChunkCenter(-12,345)));
+                return null;
+            });
+            Thread.ofVirtual().start(writer);
+            try { writer.get(4,TimeUnit.SECONDS); }
+            catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new java.io.IOException("interrupted active writer",e);
+            } catch(ExecutionException | java.util.concurrent.TimeoutException e) {
+                throw new java.io.IOException("active writer failed",e);
+            }
+            try {
+                channel.send(PlayWorldPackets.writeBatchStart()); throw new AssertionError("reader became an additional writer");
+            } catch(IllegalStateException expected) { }
+            observed.incrementAndGet();
+            check(channel.receive() == null, "active Play sees EOF");
+        };
         try (Fixture fixture = new Fixture(flow, null, initial -> {
             check(initial.profile().equals(AUTHENTICATED), "spawn uses the verifier profile");
             prepared.incrementAndGet();
@@ -155,9 +179,12 @@ public final class LoginConfigurationTest {
                     admitted.incrementAndGet();
                     return PlayJoinBootstrapTest.fixture();
                 }
+                @Override public Optional<PlayPreChunkJoin> preChunkTail(LoginConfigurationSession.Result current) {
+                    return Optional.of(PlayLevelInfoPacketsTest.tail(current.profile()));
+                }
                 @Override public void close() { released.incrementAndGet(); }
             };
-        })) {
+        }, active)) {
             Client client = fixture.client;
             client.begin(false); client.awaitEncryption(); client.awaitConfiguration(20);
             client.send(ConfigurationPackets.writeKnownPacks(SERVERBOUND, PACKS));
@@ -174,11 +201,17 @@ public final class LoginConfigurationTest {
                 client.send(ConfigurationPackets.acceptedFinish());
                 var expected = new java.util.ArrayList<>(PlayJoinPacketsTest.oracle());
                 expected.addAll(PlayJoinBootstrapTest.reference().subList(0,7));
+                expected.addAll(PlayLevelInfoPacketsTest.reference().subList(0,11));
                 for (byte[] nativeFrame : expected) check(Arrays.equals(client.receive(),nativeFrame), "native clean-join order");
-                check(client.receive() == null, "bootstrap does not synthesize remaining packets");
+                client.send(PlayMovementPackets.write(new PlayMovementPackets.TickEnd()));
+                check(PlayWorldPackets.readChunkCenter(client.receive()).equals(new PlayWorldPackets.ChunkCenter(-12,345)),
+                        "explicit Play callback sends through negotiated ciphers");
+                fixture.socket.shutdownOutput();
+                check(client.receive() == null, "active handoff closes cleanly");
                 fixture.result.get(4, TimeUnit.SECONDS);
             }
             check(admitted.get() == (disconnect ? 0 : 1) && released.get() == 1, "admission and release of prepared spawn");
+            check(observed.get() == (disconnect ? 0 : 1), "active callback requires complete authentic join");
         }
     }
 
@@ -391,12 +424,19 @@ public final class LoginConfigurationTest {
 
         Fixture(LoginConfigurationSession flow, LoginConfigurationSession.PlayPrefixSource prefix,
                 LoginConfigurationSession.SpawnPreparation preparation) throws Exception {
+            this(flow,prefix,preparation,null);
+        }
+
+        Fixture(LoginConfigurationSession flow, LoginConfigurationSession.PlayPrefixSource prefix,
+                LoginConfigurationSession.SpawnPreparation preparation, LoginConfigurationSession.PlayConversation active) throws Exception {
             listener.bind(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0));
             listener.setSoTimeout(4000);
             result = new FutureTask<>(() -> {
                 try (var server = listener.accept()) {
                     server.setSoTimeout(4000);
                     server.setTcpNoDelay(true);
+                    if (active != null)
+                        return flow.runWithPlayConversation(server.getInputStream(), server.getOutputStream(), server.getInetAddress(), preparation,active);
                     if (preparation != null)
                         return flow.runWithPlayBootstrap(server.getInputStream(), server.getOutputStream(), server.getInetAddress(), preparation);
                     return prefix == null ? flow.run(server.getInputStream(), server.getOutputStream(), server.getInetAddress())
