@@ -1,0 +1,22 @@
+gate 1 false 40 3:0:0
+gate 2 true 40 3:0:0
+blocks 41 - 3:3:0
+fluids 41 - 3:3:3
+barrier 2 0 3:3:3
+distance edge 4:3:3
+gate 3 true 41 4:3:3
+blocks 41 - 4:3:3
+fluids 41 - 4:3:3
+barrier 3 3 4:3:3
+range edge 4:3:3
+body edge 5:3:3
+gate 4 true 41 5:3:3
+blocks 42 0:41,2:41 5:5:3
+between queues 6:5:3
+fluids 42 0:41,2:41,1:41 6:5:6
+barrier 4 3 6:5:6
+gate 5 true 42 6:5:6
+blocks 43 1:41 6:6:6
+fluids 43 - 6:6:6
+barrier 5 3 6:6:6
+complete 4 43 6:6:6

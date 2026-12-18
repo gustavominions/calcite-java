@@ -1,0 +1,190 @@
+module level_tick_readiness_fixture
+
+import server.layout.{Layout, Placed, TicketAnchor}
+import server.regions.{Owners, Regions, WholeTick}
+import server.tick_rate.{TickRate}
+import storage.chunk.{SavedTick}
+import test.support.region_sim.{Bodies}
+import world.pos.{ChunkPos}
+import world.ticks.{ChunkTicks, LevelTicks}
+
+fn key(x: i32) -> i64 {
+    return ChunkPos{x:x,z:0}.pack()
+}
+
+fn saved_queue(kind: u32) -> LevelTicks {
+    var out = LevelTicks.new()
+    for x in 0..3 {
+        out.add_container(key(x), ChunkTicks.saved([SavedTick{kind:kind,x:x*16,y:64,z:0,delay:1,priority:0}]))
+        out.unpack(key(x),40)
+    }
+    return out
+}
+
+// Source projection of Level.take_*_ticks, with prepared registrations already checked.
+fn drain(queue: mut LevelTicks, time: i64, recheck: bool, range: List<bool>, body: List<bool>, entities: List<bool>) -> String {
+    let due = queue.due_fast(time,recheck)
+    var eligible = OpenHashSet<i64>()
+    for k in due {
+        let x = usize.wrap(i32.wrap(k))
+        if range[x] and body[x] and entities[x] { eligible.insert(k) }
+        else { queue.defer_stalled(k) }
+    }
+    var labels = List<String>()
+    if not eligible.is_empty() {
+        for (k,t) in queue.collect_fast_with_owner(time,10,eligible) {
+            labels.push("{i32.wrap(k)}:{t.trigger}")
+        }
+    }
+    return if labels.is_empty() { String("-") } else { labels.join(",") }
+}
+
+struct Owner {
+    rate: TickRate = TickRate{frozen:true}
+    blocks: LevelTicks
+    fluids: LevelTicks
+    layout: Layout
+    time: i64 = 40
+    attempt: u64 = 0
+    // Level.ticking_gen and one cursor per queue, not the distance manager's entity generation.
+    epoch: u64 = 1
+    block_epoch: u64 = 0
+    fluid_epoch: u64 = 0
+    range: List<bool> = [false,false,false]
+    body: List<bool> = [false,false,false]
+    entities: List<bool> = [false,false,false]
+    entered: List<i64> = []
+}
+
+impl Owner {
+    fn epochs(self) -> String {
+        return "{self.epoch}:{self.block_epoch}:{self.fluid_epoch}"
+    }
+
+    fn wake(mut self, k: i64) {
+        self.blocks.wake_stalled(k)
+        self.fluids.wake_stalled(k)
+    }
+
+    fn simulation_level(mut self, x: i32, level: i32) {
+        let at = usize.wrap(x)
+        if not self.range[at] and level <= 32 { self.entered.push(key(x)) }
+        self.range[at] = level <= 32
+    }
+
+    fn apply_distance_wakes(mut self) {
+        let arrived = self.entered.copy()
+        self.entered.clear()
+        for k in arrived { self.wake(k) }
+    }
+
+    fn promote(mut self, x: i32) {
+        self.body[usize.wrap(x)] = true
+        self.wake(key(x))
+        self.epoch += 1
+    }
+
+    fn loaded(mut self, x: i32) {
+        self.entities[usize.wrap(x)] = true
+        self.wake(key(x))
+    }
+}
+
+impl WholeTick for Owner {
+    fn packet_phase(mut self, now: u64) -> bool {
+        self.attempt = now
+        let ready = now > 1
+        println("gate {now} {ready} {self.time} {self.epochs()}")
+        if not ready { return false }
+        if now == 4 { self.rate.frozen = false }
+        self.rate.tick()
+        return true
+    }
+
+    fn global_phase(mut self, now: u64) { _ = now }
+
+    fn world_phase(mut self, now: u64) {
+        var blocks = String("-")
+        var fluids = String("-")
+        if self.rate.runs {
+            self.time += 1
+            self.apply_distance_wakes()
+            let recheck = self.block_epoch != self.epoch
+            self.block_epoch = self.epoch
+            blocks = drain(mut self.blocks,self.time,recheck,self.range,self.body,self.entities)
+        }
+        println("blocks {self.time} {blocks} {self.epochs()}")
+        if now == 4 {
+            self.loaded(1)
+            self.epoch += 1
+            println("between queues {self.epochs()}")
+        }
+        if self.rate.runs {
+            self.apply_distance_wakes()
+            let recheck = self.fluid_epoch != self.epoch
+            self.fluid_epoch = self.epoch
+            fluids = drain(mut self.fluids,self.time,recheck,self.range,self.body,self.entities)
+        }
+        println("fluids {self.time} {fluids} {self.epochs()}")
+    }
+
+    fn barrier(mut self) {
+        let x = if self.attempt == 2 { -1 } else { 0 }
+        let tickets: List<TicketAnchor> = [TicketAnchor{dim:1,x:x,z:-1,radius:0},TicketAnchor{dim:1,x:20,z:-1,radius:0}]
+        let players = List<Placed>()
+        _ = self.layout.update_with_tickets(players,tickets)
+        let owners = Owners.of_layout(self.layout,players)
+        println("barrier {self.attempt} {owners.of(1,0,-1)} {self.epochs()}")
+    }
+}
+
+// Neither targeted release advances the level epoch.
+fn targeted_edges() {
+    for missing_range in [true,false] {
+        var owner = Owner{blocks:saved_queue(1),fluids:saved_queue(2),layout:Layout.new()}
+        owner.promote(0)
+        if missing_range { owner.loaded(0) }
+        else { owner.simulation_level(0,32) }
+        owner.apply_distance_wakes()
+        assert(drain(mut owner.blocks,41,true,owner.range,owner.body,owner.entities) == "-")
+        assert(drain(mut owner.fluids,41,true,owner.range,owner.body,owner.entities) == "-")
+        if missing_range { owner.simulation_level(0,32) }
+        else { owner.loaded(0) }
+        owner.apply_distance_wakes()
+        assert(owner.epoch == 2)
+        assert(drain(mut owner.blocks,42,false,owner.range,owner.body,owner.entities) == "0:41")
+        assert(drain(mut owner.fluids,42,false,owner.range,owner.body,owner.entities) == "0:41")
+    }
+}
+
+pub fn main() {
+    targeted_edges()
+    var owner = Owner{blocks:saved_queue(1),fluids:saved_queue(2),layout:Layout.new()}
+    assert(owner.rate.step(1))
+    owner.simulation_level(0,33)
+    owner.promote(0)
+    owner.loaded(0)
+    owner.simulation_level(1,32)
+    owner.promote(1)
+    owner.simulation_level(2,32)
+    owner.loaded(2)
+    owner.apply_distance_wakes()
+    var done = 0
+    for i in 1u64..6 {
+        if Regions<Bodies,i64>.tick_whole(mut owner,i) {
+            done += 1
+            if i == 2 {
+                owner.epoch += 1
+                println("distance edge {owner.epochs()}")
+            }
+            if i == 3 {
+                owner.simulation_level(0,32)
+                owner.apply_distance_wakes()
+                println("range edge {owner.epochs()}")
+                owner.promote(2)
+                println("body edge {owner.epochs()}")
+            }
+        }
+    }
+    println("complete {done} {owner.time} {owner.epochs()}")
+}
