@@ -2,6 +2,7 @@ package calcite.oracle;
 
 import calcite.runtime.TicketsOracle;
 import calcite.runtime.TicksOracle;
+import calcite.world.BlockStateOracle;
 import calcite.world.ChunkOracle;
 import calcite.world.LevelsOracle;
 import calcite.world.NoiseOracle;
@@ -29,7 +30,7 @@ public final class Main {
     private static final Map<String, Integer> PROBES = Map.ofEntries(
             Map.entry("ping", 1), Map.entry("math", 2), Map.entry("strictmath", 2), Map.entry("mth", 2),
             Map.entry("rng", 1), Map.entry("ticks", 1), Map.entry("tickets", 1), Map.entry("palette", 1),
-            Map.entry("collections", 1), Map.entry("allow_list", 1), Map.entry("levels", 1), Map.entry("noise", 1), Map.entry("chunk", 1));
+            Map.entry("collections", 1), Map.entry("allow_list", 1), Map.entry("levels", 1), Map.entry("block_state", 1), Map.entry("noise", 1), Map.entry("chunk", 1));
     private Main() {}
 
     public static void main(String[] args) throws IOException {
@@ -124,6 +125,11 @@ public final class Main {
                     if (!f.blobs.isEmpty()) throw new IllegalArgumentException("levels takes no blobs");
                     h.put("output", Map.of());
                     yield new Frame(h, List.of(LevelsOracle.run(input)));
+                }
+                case "block_state" -> {
+                    if (!f.blobs.isEmpty()) throw new IllegalArgumentException("block_state takes no blobs");
+                    h.put("output", BlockStateOracle.run(input));
+                    yield new Frame(h, List.of());
                 }
                 case "palette" -> {
                     if (!f.blobs.isEmpty()) throw new IllegalArgumentException("palette takes no blobs");

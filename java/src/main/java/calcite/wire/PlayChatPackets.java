@@ -14,6 +14,7 @@ import static calcite.wire.PlayPacketSupport.*;
 public final class PlayChatPackets {
     private static final int CHAT=id(SERVERBOUND,"chat"), ACK=id(SERVERBOUND,"chat_ack"), COMMAND=id(SERVERBOUND,"chat_command");
     private static final int SIGNED_COMMAND=id(SERVERBOUND,"chat_command_signed"), PLAYER=id(CLIENTBOUND,"player_chat");
+    private static final int SESSION=id(SERVERBOUND,"chat_session_update");
     private static final int DISGUISED=id(CLIENTBOUND,"disguised_chat");
     private static final int SIGNATURE_BYTES=256;
     private PlayChatPackets() {}
@@ -33,7 +34,10 @@ public final class PlayChatPackets {
             return (windowBits & (1<<index))!=0;
         }
     }
-    public sealed interface Inbound permits Message,Ack,Command,SignedCommand {}
+    public sealed interface Inbound permits Message,Ack,Command,SignedCommand,SessionUpdate {}
+    public record SessionUpdate(PlayPlayerListPacket.ChatSession session) implements Inbound {
+        public SessionUpdate { Objects.requireNonNull(session); }
+    }
     public record Message(String message,long timestampMs,long salt,Optional<Signature> signature,Seen seen) implements Inbound {
         public Message { Objects.requireNonNull(message); Objects.requireNonNull(signature); Objects.requireNonNull(seen); }
     }
@@ -86,7 +90,8 @@ public final class PlayChatPackets {
             var args=new ArrayList<Argument>(n);
             for(int i=0;i<n;i++) args.add(new Argument(r.string(16),new Signature(r.bytes(SIGNATURE_BYTES))));
             v=new SignedCommand(command,time,salt,args,seen(r));
-        } else throw new ProtocolException("not an inbound chat packet "+id);
+        } else if(id==SESSION) v=new SessionUpdate(PlayPlayerListPacket.readChatSession(r));
+        else throw new ProtocolException("not an inbound chat packet "+id);
         r.finish(); return v;
     }
     public static byte[] writeInbound(Inbound v) throws ProtocolException {
@@ -98,6 +103,7 @@ public final class PlayChatPackets {
             }
             case Ack a -> w.varInt(ACK).varInt(a.offset());
             case Command c -> w.varInt(COMMAND).string(c.command(),MAX_STRING);
+            case SessionUpdate u -> { w.varInt(SESSION); PlayPlayerListPacket.writeChatSession(w,u.session()); }
             case SignedCommand c -> {
                 if(c.arguments().size()>8) throw new ProtocolException("too many command signatures");
                 w.varInt(SIGNED_COMMAND).string(c.command(),MAX_STRING).i64(c.timestampMs()).i64(c.salt()).varInt(c.arguments().size());

@@ -1,0 +1,32 @@
+module connection_packets_fixture
+
+import chat.component.{Component}
+import protocol.common.{ClientboundKeepAlive,ServerboundKeepAlive,ClientboundPing,ServerboundPong,ClientboundDisconnect}
+import protocol.status.{ClientboundPongResponse,ServerboundPingRequest}
+import protocol.state.{State}
+import protocol.wire.{Wire,Packet,Writer,write_packet}
+
+fn emit<T: Wire + Packet>(p:T,state:State) {
+    var w=Writer.new()
+    write_packet(p,state,mut w)
+    if let problem=w.problem() { panic(problem) }
+    let digits: [rune;16]=['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f']
+    var line=String()
+    for b in w.into_bytes() {
+        line.push(digits[usize(b / 16)])
+        line.push(digits[usize(b & 15)])
+    }
+    println(line)
+}
+pub fn main() {
+    let token:i64=-1234567891234
+    for state in [State.Configuration,State.Play] {
+        emit(ClientboundKeepAlive { challenge:token },state)
+        emit(ServerboundKeepAlive { challenge:token },state)
+        emit(ClientboundPing { token:-10 },state)
+        emit(ServerboundPong { token:-10 },state)
+        emit(ClientboundDisconnect { reason:Component.translatable("disconnect.timeout",[]) },state)
+    }
+    emit(ServerboundPingRequest { time:token },State.Play)
+    emit(ClientboundPongResponse { time:token },State.Play)
+}

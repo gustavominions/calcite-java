@@ -60,9 +60,7 @@ public final class PlayPlayerListPacket {
             if (has(mask,INITIALIZE_CHAT)) {
                 w.bool(e.chat().isPresent());
                 if(e.chat().isPresent()) {
-                    var c=e.chat().get();
-                    parseKey(c.publicKeyDer);
-                    w.uuid(c.id()).i64(c.expiryMs()).byteArray(c.publicKeyDer,512).byteArray(c.keySignature,4096);
+                    writeChatSession(w,e.chat().get());
                 }
             }
             if(has(mask,GAME_MODE)) w.varInt(e.mode().ordinal());
@@ -92,8 +90,7 @@ public final class PlayPlayerListPacket {
             }
             Optional<ChatSession> chat=Optional.empty();
             if(has(mask,INITIALIZE_CHAT)&&r.bool()) {
-                UUID session=r.uuid(); long expires=r.i64(); byte[] der=r.byteArray(512); parseKey(der);
-                chat=Optional.of(new ChatSession(session,expires,der,r.byteArray(4096)));
+                chat=Optional.of(readChatSession(r));
             }
             var mode=has(mask,GAME_MODE)?PlayJoinPackets.GameMode.byId(r.varInt()):PlayJoinPackets.GameMode.SURVIVAL;
             boolean listed=has(mask,LISTED)&&r.bool(); int latency=has(mask,LATENCY)?r.varInt():0;
@@ -114,8 +111,16 @@ public final class PlayPlayerListPacket {
         r.finish(); return List.copyOf(v);
     }
     private static boolean has(int mask,int bit) { return (mask & bit)!=0; }
-    private static void parseKey(byte[] der) throws ProtocolException {
-        try { KeyFactory.getInstance("RSA").generatePublic(new X509EncodedKeySpec(der)); }
+    static void writeChatSession(PacketWriter w,ChatSession c) throws ProtocolException {
+        parseKey(c.publicKeyDer);
+        w.uuid(c.id()).i64(c.expiryMs()).byteArray(c.publicKeyDer,512).byteArray(c.keySignature,4096);
+    }
+    static ChatSession readChatSession(PacketReader r) throws ProtocolException {
+        UUID session=r.uuid(); long expires=r.i64(); byte[] der=r.byteArray(512); parseKey(der);
+        return new ChatSession(session,expires,der,r.byteArray(4096));
+    }
+    static java.security.PublicKey parseKey(byte[] der) throws ProtocolException {
+        try { return KeyFactory.getInstance("RSA").generatePublic(new X509EncodedKeySpec(der)); }
         catch (GeneralSecurityException invalid) { throw new ProtocolException("Malformed public key bytes",invalid); }
     }
 }

@@ -7,7 +7,7 @@ Functional equivalence comes first. Performance is a later, separately measured 
 
 Use the percentage of the published, sealed cases that match the **original Calcite
 adapter**, including its platform-specific cases in the total. The baseline is
-**3,028 / 85,976 (3.52%)**: 82,567 are unimplemented and 381 Windows-only cases
+**3,132 / 85,976 (3.64%)**: 82,463 are unimplemented and 381 Windows-only cases
 are not verified on Linux. The suite does not represent a known fraction of the
 server's code or functionality. Java/vanilla and Java/Calcite are distinct comparisons.
 

@@ -1,0 +1,27 @@
+module signed_chat_validation_fixture
+
+import java.uuid.{Uuid}
+import protocol.chat.{MessageSignature}
+import server.chat.{MessageBody, signed_payload, checksum}
+
+fn hex(bytes: List<u8>) -> String {
+    let digits: [rune;16]=['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f']
+    var line=String()
+    for b in bytes {
+        line.push(digits[usize(b / 16)])
+        line.push(digits[usize(b & 15)])
+    }
+    return line
+}
+
+pub fn main() {
+    let sender=Uuid.parse("00000000-0000-0000-0000-000000000002") else panic("fixture sender")
+    let session=Uuid.parse("00000000-0000-0000-0000-000000000065") else panic("fixture session")
+    var bytes=List<u8>()
+    for i in 0..256 { bytes.push(u8.wrap(i)) }
+    let seen: List<MessageSignature>=[MessageSignature { bytes:bytes }]
+    let body=MessageBody { content:"héllo", time_stamp:-3001, salt:-10, last_seen: seen.copy() }
+    println(hex(signed_payload(sender,session,300,body)))
+    let sum=checksum(seen)
+    println("{sum}")
+}

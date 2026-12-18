@@ -120,3 +120,17 @@ bytes and Mojang round-trips agree. Use the checker with `--chat` for the
 Mojang verification. These fixture signatures are synthetic bytes; neither
 message signature validation, authority trust, replay verification nor
 broadcasting is enabled by the codec.
+
+`SignedChatValidation` adds an opt-in per-player verification primitive and
+chat-session update codecs. Certificate keys must be injected as trusted
+public keys; there is no network lookup or automatic trust fallback.
+The authenticated UUID is part of the certified key payload, and the chat
+session UUID, chain index, salt, floor-rounded epoch seconds, exact UTF-8
+and last-seen signatures are all covered by the message signature. Native
+Calx comparisons cover the signed payload (including a negative epoch
+value) and acknowledgement checksum; cryptographic tests use only local
+ephemeral keys to verify wrong identity, replay, ordering and expiry
+rejection. The ACK window refuses invalid offsets or unknown/forgotten
+acknowledgements and enforces the pending ceiling. This primitive is not
+wired to a production chat handler, plugin routing, trust-key updates
+or broadcasting.

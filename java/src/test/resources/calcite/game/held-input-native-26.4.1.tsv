@@ -1,0 +1,26 @@
+# Minecraft 26.4.1 official GameProtocols: case<TAB>unframed body including packet ID
+carried:0	360000
+carried:8	360008
+carried:-1	36ffff
+carried:-32768	368000
+carried:32767	367fff
+input:0	2b00
+input:1	2b01
+input:2	2b02
+input:4	2b04
+input:8	2b08
+input:16	2b10
+input:32	2b20
+input:64	2b40
+input:127	2b7f
+input:37	2b25
+punch	2e
+swing:127:0:0:1	7c7f000001
+swing:127:0:1:6	7c7f000106
+swing:127:0:2:130	7c7f00028201
+swing:300:1:0:1	7cac02010001
+swing:300:1:1:6	7cac02010106
+swing:300:1:2:130	7cac0201028201
+held:0	6c00
+held:8	6c08
+held:128	6c8001

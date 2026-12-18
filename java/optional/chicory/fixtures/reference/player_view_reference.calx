@@ -1,0 +1,161 @@
+// Pinned original HostBox with invented identities, no authentication or network calls.
+module player_view_reference
+
+import java.uuid.{Uuid as ProfileId}
+import plugin.abi_v1.{CtxToken, HostV1, Location, Memory, PlayerInfo, SCOPE_GLOBAL, SCOPE_NET, SCOPE_WORLDGEN, Uuid, dispatch}
+import plugin.host.{Bindings, HostBox, NetSubject, OnlinePlayer, PermissionSubject}
+import server.access.{Named}
+import server.users.{Profiles}
+import std.bytes.{hex, u64_le}
+import std.hash.{sha256}
+
+const ALICE: u64 = 0x0100000100000007
+const FORWARDED: u64 = 0x0100000100000008
+const NET_PLAYER: u64 = 0x010000010000000a
+const JOINING: u64 = 0x010000010000000b
+const CACHED: u64 = 0x0100000180000003
+const WORLD: u64 = 0x0300000100000000
+const MOST: u64 = 0x0123456789abcdef
+const LEAST: u64 = 0xfedcba9876543210
+const STALE: u64 = ALICE ^ (1u64 << 32)
+
+struct Buffer { bytes: List<u8> }
+impl Memory for Buffer {
+    fn fits(self, ptr: u64, len: u64) -> bool {
+        let size = u64(self.bytes.len())
+        return len == 0 or (ptr <= size and len <= size - ptr)
+    }
+    fn read(self, ptr: u64, len: u64) -> List<u8>? {
+        if len == 0 { return some([]) }
+        if not self.fits(ptr, len) { return none }
+        return some(self.bytes[usize.wrap(ptr)..usize.wrap(ptr + len)])
+    }
+    fn write(mut self, ptr: u64, data: List<u8>) -> bool {
+        if not self.fits(ptr, u64(data.len())) { return false }
+        for i in 0..data.len() { self.bytes[usize.wrap(ptr) + i] = data[i] }
+        return true
+    }
+}
+
+fn same(actual: i32, expected: i32) {
+    if actual != expected { panic("expected {expected}, got {actual}") }
+}
+
+fn lookup(h: mut dyn HostV1, mem: mut dyn Memory, ctx: CtxToken, key: String, out: u64) -> i32 {
+    let bytes = key.to_bytes()
+    let size = u64(bytes.len())
+    if not mem.write(0, bytes) { panic("fixture name") }
+    return dispatch(mut h, mut mem, 26, ctx, [0, size, out])
+}
+
+pub fn main() {
+    let known = OnlinePlayer {
+        info: PlayerInfo { player: ALICE, world: WORLD, uuid_most: MOST, uuid_least: LEAST, x: 3.25, y: -64.0, z: -0.0, game_mode: 3, ping_ms: 50 },
+        name: String("ALICE"),
+    }
+    let forwarded = OnlinePlayer {
+        info: PlayerInfo { player: FORWARDED, world: WORLD, uuid_most: 1, uuid_least: 2, x: 1.0, y: 2.0, z: 3.0, ping_ms: 12, name_len: 3, name: "Old".to_bytes() },
+        name: String("Éclair"),
+    }
+    let packet_view = OnlinePlayer { info: PlayerInfo { player: NET_PLAYER, world: WORLD, uuid_most: 5, uuid_least: 6, ping_ms: 50 }, name: String("OldNet") }
+    let joining = NetSubject { player: JOINING, name: String("Joiner"), uuid: Uuid { most: 7, least: 8 } }
+    var cache = Profiles()
+    let live_id = ProfileId.new(i64.wrap(MOST), i64.wrap(LEAST))
+    let archive_id = ProfileId.new(3, 4)
+    cache.entries.insert(0x80000002u32, Named { id: live_id, name: String("Alice") })
+    cache.entries.insert(0x80000003u32, Named { id: archive_id, name: String("Archived") })
+    cache.names.insert(String("alice"), 0x80000002u32)
+    cache.names.insert(String("archived"), 0x80000003u32)
+    cache.ids.insert(live_id.to_string(), 0x80000002u32)
+    cache.ids.insert(archive_id.to_string(), 0x80000003u32)
+    var bind = Bindings.empty(none)
+    bind.online = some(Shared([known, forwarded]))
+    bind.net_players = some(Shared([packet_view]))
+    bind.profiles = some(Shared(cache))
+    bind.net_subject = some(joining)
+    var host = HostBox.new(String("player-fixture"), 0, 1)
+    let g = host.begin(SCOPE_GLOBAL, false, [])
+    _ = host.attach(bind.copy())
+    var h = host.wasm_host()
+    var mem: dyn Memory = Buffer { bytes: [0u8; 256] }
+    same(dispatch(mut h, mut mem, 25, g, [u64.MAX, 15, u64.MAX]), -14)
+    same(dispatch(mut h, mut mem, 25, g, [u64.MAX, 16, 0]), -1)
+    _ = mem.write(90, [255u8])
+    same(dispatch(mut h, mut mem, 26, g, [90, 1, u64.MAX]), -13)
+    same(lookup(mut h, mut mem, g, String("Alice"), 249), -1)
+    same(lookup(mut h, mut mem, g, String("aLiCe"), 248), 0)
+    if u64_le(mem.read(248,8)!, 0) != ALICE { panic("live name precedence") }
+    let id = Uuid { most: MOST, least: LEAST }
+    _ = mem.write(0, id.encode())
+    same(dispatch(mut h, mut mem, 25, g, [0, 16, 248]), 0)
+    if u64_le(mem.read(248,8)!, 0) != ALICE { panic("live UUID precedence") }
+    same(lookup(mut h, mut mem, g, String("ÉCLAIR"), 248), 0)
+    if u64_le(mem.read(248,8)!, 0) != FORWARDED { panic("forwarded name lookup") }
+    same(lookup(mut h, mut mem, g, String("ARCHIVED"), 248), 0)
+    if u64_le(mem.read(248,8)!, 0) != CACHED { panic("cached handle kind") }
+    let cached_id = Uuid { most: 3, least: 4 }
+    _ = mem.write(0, cached_id.encode())
+    same(dispatch(mut h, mut mem, 25, g, [0, 16, 248]), 0)
+    if u64_le(mem.read(248,8)!, 0) != CACHED { panic("cached UUID lookup") }
+    same(lookup(mut h, mut mem, g, String("does-not-exist"), 248), -9)
+    same(dispatch(mut h, mut mem, 29, g, [ALICE]), 1)
+    same(dispatch(mut h, mut mem, 29, g, [CACHED]), 0)
+    same(dispatch(mut h, mut mem, 29, g, [STALE]), 0)
+    same(dispatch(mut h, mut mem, 29, g, [WORLD]), -2)
+    same(dispatch(mut h, mut mem, 27, g, [STALE, 0, 48]), -3)
+    same(dispatch(mut h, mut mem, 27, g, [WORLD, u64.MAX, 1]), -2)
+    same(dispatch(mut h, mut mem, 27, g, [CACHED, 90, 30]), 8)
+    if mem.read(90,8)! != "Archived".to_bytes() { panic("archived name bytes") }
+    same(dispatch(mut h, mut mem, 27, g, [FORWARDED, 90, 30]), 7)
+    if mem.read(90,7)! != "Éclair".to_bytes() { panic("forwarded name bytes") }
+    same(dispatch(mut h, mut mem, 28, g, [ALICE, u64.MAX, 0]), 16)
+    same(dispatch(mut h, mut mem, 135, g, [170, 16]), 16)
+    if mem.read(170,16)! != id.encode() { panic("retained UUID byte order") }
+    same(dispatch(mut h, mut mem, 28, g, [CACHED, 170, 16]), 16)
+    if mem.read(170,16)! != cached_id.encode() { panic("cached UUID wire bytes") }
+    same(dispatch(mut h, mut mem, 12, g, [240, 20]), -1)
+    same(dispatch(mut h, mut mem, 12, g, [u64.MAX, 0]), 176)
+    same(dispatch(mut h, mut mem, 135, g, [0, 176]), 176)
+    let listing = hex(sha256(mem.read(0,176)!))
+    if listing != "3e7aaaa3906941ed71666b71a82ff2f43b06ecdfc34623da2a3c29584905c6a2" { panic("wire listing changed: {listing}") }
+    host.end()
+    let net = host.begin(SCOPE_NET, false, [])
+    _ = host.attach(bind.copy())
+    same(dispatch(mut h, mut mem, 12, net, [0, 88]), 88)
+    if u64_le(mem.read(0,8)!, 0) != NET_PLAYER { panic("not the packet directory") }
+    same(lookup(mut h, mut mem, net, String("OldNet"), 248), 0)
+    same(lookup(mut h, mut mem, net, String("Alice"), 248), -9)
+    same(lookup(mut h, mut mem, net, String("Archived"), 248), -9)
+    same(lookup(mut h, mut mem, net, String("Joiner"), 248), -9)
+    let joined = Uuid { most: 7, least: 8 }
+    _ = mem.write(0, joined.encode())
+    same(dispatch(mut h, mut mem, 25, net, [0, 16, 248]), -9)
+    same(dispatch(mut h, mut mem, 29, net, [JOINING]), 0)
+    same(dispatch(mut h, mut mem, 27, net, [JOINING, 0, 64]), 6)
+    if mem.read(0,6)! != "Joiner".to_bytes() { panic("configuring peer identity") }
+    same(dispatch(mut h, mut mem, 28, net, [JOINING, 0, 64]), 16)
+    if mem.read(0,16)! != joined.encode() { panic("configuring peer UUID") }
+    host.end()
+    let voting = host.begin(SCOPE_GLOBAL, false, [])
+    var permission = bind.copy()
+    permission.subject = some(PermissionSubject { player: ALICE, mode: 0, uuid: id, location: Location(), dimension: String("fixture:dim") })
+    _ = host.attach(permission)
+    same(dispatch(mut h, mut mem, 12, voting, [0, 0]), -6)
+    same(dispatch(mut h, mut mem, 29, voting, [ALICE]), -6)
+    same(lookup(mut h, mut mem, voting, String("Alice"), 248), -6)
+    same(dispatch(mut h, mut mem, 27, voting, [ALICE, 0, 30]), -3)
+    same(dispatch(mut h, mut mem, 28, voting, [FORWARDED, 0, 30]), -3)
+    same(dispatch(mut h, mut mem, 28, voting, [ALICE, 0, 30]), 16)
+    if mem.read(0,16)! != id.encode() { panic("subject UUID") }
+    host.end()
+    let absent = host.begin(SCOPE_NET, false, [])
+    bind.net_players = none
+    _ = host.attach(bind)
+    same(dispatch(mut h, mut mem, 12, absent, [0, 0]), -6)
+    same(dispatch(mut h, mut mem, 27, absent, [JOINING, 0, 32]), 6)
+    host.end()
+    let terrain = host.begin(SCOPE_WORLDGEN, false, [])
+    same(dispatch(mut h, mut mem, 29, terrain, [ALICE]), -5)
+    host.end()
+    println("original player view: exact 176-byte listing, online/cache precedence, configuring peer, permission redaction")
+}

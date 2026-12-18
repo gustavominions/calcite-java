@@ -98,14 +98,17 @@ public final class VanillaWorldRegistries {
         return b.first + offset;
     }
 
-    private Block blockAt(int state) {
+    int blockTypeCount() { return blocks.length; }
+    Block definitionAt(int type) { return blocks[Objects.checkIndex(type, blocks.length)]; }
+    Block definedBlock(String name) { return byName.get(name); }
+    Block blockAt(int state) {
         Objects.checkIndex(state, states);
         int at = Arrays.binarySearch(firsts, state);
         return blocks[at < 0 ? -2 - at : at];
     }
     private static String qualified(String name) { return name.indexOf(':') < 0 ? "minecraft:" + name : name; }
 
-    private record Block(String name, int first, int defaultOffset, Property[] props) {
+    record Block(String name, int first, int defaultOffset, Property[] props) {
         int[] indices(int offset) {
             int[] result = new int[props.length];
             for (int i = props.length - 1; i >= 0; i--) {
@@ -117,7 +120,7 @@ public final class VanillaWorldRegistries {
         }
     }
 
-    private record Property(String name, String[] options, Integer firstInteger) {
+    record Property(String name, String[] options, Integer firstInteger) {
         int index(String key) {
             if (firstInteger != null) {
                 try {

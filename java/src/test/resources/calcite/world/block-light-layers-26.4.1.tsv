@@ -1,0 +1,3753 @@
+case	emptied
+run
+retain	-1	-1	0
+run
+retain	-1	0	0
+run
+retain	-1	1	0
+run
+retain	0	-1	0
+run
+retain	0	0	0
+run
+retain	0	1	0
+run
+retain	1	-1	0
+run
+retain	1	0	0
+run
+retain	1	1	0
+run
+run
+run
+run
+run
+run
+run
+run
+run
+layer	-1	-5	-1
+layer	-1	-4	-1
+layer	-1	-3	-1
+layer	-1	-2	-1
+layer	-1	-1	-1
+layer	-1	0	-1
+layer	-1	1	-1
+layer	-1	2	-1
+layer	-1	3	-1
+layer	-1	4	-1
+layer	-1	5	-1
+layer	-1	6	-1
+layer	-1	7	-1
+layer	-1	8	-1
+layer	-1	9	-1
+layer	-1	10	-1
+layer	-1	11	-1
+layer	-1	12	-1
+layer	-1	13	-1
+layer	-1	14	-1
+layer	-1	15	-1
+layer	-1	16	-1
+layer	-1	17	-1
+layer	-1	18	-1
+layer	-1	19	-1
+layer	-1	20	-1
+layer	-1	-5	0
+layer	-1	-4	0
+layer	-1	-3	0
+layer	-1	-2	0
+layer	-1	-1	0
+layer	-1	0	0
+layer	-1	1	0
+layer	-1	2	0
+layer	-1	3	0
+layer	-1	4	0
+layer	-1	5	0
+layer	-1	6	0
+layer	-1	7	0
+layer	-1	8	0
+layer	-1	9	0
+layer	-1	10	0
+layer	-1	11	0
+layer	-1	12	0
+layer	-1	13	0
+layer	-1	14	0
+layer	-1	15	0
+layer	-1	16	0
+layer	-1	17	0
+layer	-1	18	0
+layer	-1	19	0
+layer	-1	20	0
+layer	-1	-5	1
+layer	-1	-4	1
+layer	-1	-3	1
+layer	-1	-2	1
+layer	-1	-1	1
+layer	-1	0	1
+layer	-1	1	1
+layer	-1	2	1
+layer	-1	3	1
+layer	-1	4	1
+layer	-1	5	1
+layer	-1	6	1
+layer	-1	7	1
+layer	-1	8	1
+layer	-1	9	1
+layer	-1	10	1
+layer	-1	11	1
+layer	-1	12	1
+layer	-1	13	1
+layer	-1	14	1
+layer	-1	15	1
+layer	-1	16	1
+layer	-1	17	1
+layer	-1	18	1
+layer	-1	19	1
+layer	-1	20	1
+layer	0	-5	-1
+layer	0	-4	-1
+layer	0	-3	-1
+layer	0	-2	-1
+layer	0	-1	-1
+layer	0	0	-1
+layer	0	1	-1
+layer	0	2	-1
+layer	0	3	-1
+layer	0	4	-1
+layer	0	5	-1
+layer	0	6	-1
+layer	0	7	-1
+layer	0	8	-1
+layer	0	9	-1
+layer	0	10	-1
+layer	0	11	-1
+layer	0	12	-1
+layer	0	13	-1
+layer	0	14	-1
+layer	0	15	-1
+layer	0	16	-1
+layer	0	17	-1
+layer	0	18	-1
+layer	0	19	-1
+layer	0	20	-1
+layer	0	-5	0
+layer	0	-4	0
+layer	0	-3	0
+layer	0	-2	0
+layer	0	-1	0
+layer	0	0	0
+layer	0	1	0
+layer	0	2	0
+layer	0	3	0
+layer	0	4	0
+layer	0	5	0
+layer	0	6	0
+layer	0	7	0
+layer	0	8	0
+layer	0	9	0
+layer	0	10	0
+layer	0	11	0
+layer	0	12	0
+layer	0	13	0
+layer	0	14	0
+layer	0	15	0
+layer	0	16	0
+layer	0	17	0
+layer	0	18	0
+layer	0	19	0
+layer	0	20	0
+layer	0	-5	1
+layer	0	-4	1
+layer	0	-3	1
+layer	0	-2	1
+layer	0	-1	1
+layer	0	0	1
+layer	0	1	1
+layer	0	2	1
+layer	0	3	1
+layer	0	4	1
+layer	0	5	1
+layer	0	6	1
+layer	0	7	1
+layer	0	8	1
+layer	0	9	1
+layer	0	10	1
+layer	0	11	1
+layer	0	12	1
+layer	0	13	1
+layer	0	14	1
+layer	0	15	1
+layer	0	16	1
+layer	0	17	1
+layer	0	18	1
+layer	0	19	1
+layer	0	20	1
+layer	1	-5	-1
+layer	1	-4	-1
+layer	1	-3	-1
+layer	1	-2	-1
+layer	1	-1	-1
+layer	1	0	-1
+layer	1	1	-1
+layer	1	2	-1
+layer	1	3	-1
+layer	1	4	-1
+layer	1	5	-1
+layer	1	6	-1
+layer	1	7	-1
+layer	1	8	-1
+layer	1	9	-1
+layer	1	10	-1
+layer	1	11	-1
+layer	1	12	-1
+layer	1	13	-1
+layer	1	14	-1
+layer	1	15	-1
+layer	1	16	-1
+layer	1	17	-1
+layer	1	18	-1
+layer	1	19	-1
+layer	1	20	-1
+layer	1	-5	0
+layer	1	-4	0
+layer	1	-3	0
+layer	1	-2	0
+layer	1	-1	0
+layer	1	0	0
+layer	1	1	0
+layer	1	2	0
+layer	1	3	0
+layer	1	4	0
+layer	1	5	0
+layer	1	6	0
+layer	1	7	0
+layer	1	8	0
+layer	1	9	0
+layer	1	10	0
+layer	1	11	0
+layer	1	12	0
+layer	1	13	0
+layer	1	14	0
+layer	1	15	0
+layer	1	16	0
+layer	1	17	0
+layer	1	18	0
+layer	1	19	0
+layer	1	20	0
+layer	1	-5	1
+layer	1	-4	1
+layer	1	-3	1
+layer	1	-2	1
+layer	1	-1	1
+layer	1	0	1
+layer	1	1	1
+layer	1	2	1
+layer	1	3	1
+layer	1	4	1
+layer	1	5	1
+layer	1	6	1
+layer	1	7	1
+layer	1	8	1
+layer	1	9	1
+layer	1	10	1
+layer	1	11	1
+layer	1	12	1
+layer	1	13	1
+layer	1	14	1
+layer	1	15	1
+layer	1	16	1
+layer	1	17	1
+layer	1	18	1
+layer	1	19	1
+layer	1	20	1
+retain	0	0	1
+run
+layer	-1	-5	-1
+layer	-1	-4	-1
+layer	-1	-3	-1
+layer	-1	-2	-1
+layer	-1	-1	-1
+layer	-1	0	-1
+layer	-1	1	-1
+layer	-1	2	-1
+layer	-1	3	-1
+layer	-1	4	-1
+layer	-1	5	-1
+layer	-1	6	-1
+layer	-1	7	-1
+layer	-1	8	-1
+layer	-1	9	-1
+layer	-1	10	-1
+layer	-1	11	-1
+layer	-1	12	-1
+layer	-1	13	-1
+layer	-1	14	-1
+layer	-1	15	-1
+layer	-1	16	-1
+layer	-1	17	-1
+layer	-1	18	-1
+layer	-1	19	-1
+layer	-1	20	-1
+layer	-1	-5	0
+layer	-1	-4	0
+layer	-1	-3	0
+layer	-1	-2	0
+layer	-1	-1	0
+layer	-1	0	0
+layer	-1	1	0
+layer	-1	2	0
+layer	-1	3	0
+layer	-1	4	0
+layer	-1	5	0
+layer	-1	6	0
+layer	-1	7	0
+layer	-1	8	0
+layer	-1	9	0
+layer	-1	10	0
+layer	-1	11	0
+layer	-1	12	0
+layer	-1	13	0
+layer	-1	14	0
+layer	-1	15	0
+layer	-1	16	0
+layer	-1	17	0
+layer	-1	18	0
+layer	-1	19	0
+layer	-1	20	0
+layer	-1	-5	1
+layer	-1	-4	1
+layer	-1	-3	1
+layer	-1	-2	1
+layer	-1	-1	1
+layer	-1	0	1
+layer	-1	1	1
+layer	-1	2	1
+layer	-1	3	1
+layer	-1	4	1
+layer	-1	5	1
+layer	-1	6	1
+layer	-1	7	1
+layer	-1	8	1
+layer	-1	9	1
+layer	-1	10	1
+layer	-1	11	1
+layer	-1	12	1
+layer	-1	13	1
+layer	-1	14	1
+layer	-1	15	1
+layer	-1	16	1
+layer	-1	17	1
+layer	-1	18	1
+layer	-1	19	1
+layer	-1	20	1
+layer	0	-5	-1
+layer	0	-4	-1
+layer	0	-3	-1
+layer	0	-2	-1
+layer	0	-1	-1
+layer	0	0	-1
+layer	0	1	-1
+layer	0	2	-1
+layer	0	3	-1
+layer	0	4	-1
+layer	0	5	-1
+layer	0	6	-1
+layer	0	7	-1
+layer	0	8	-1
+layer	0	9	-1
+layer	0	10	-1
+layer	0	11	-1
+layer	0	12	-1
+layer	0	13	-1
+layer	0	14	-1
+layer	0	15	-1
+layer	0	16	-1
+layer	0	17	-1
+layer	0	18	-1
+layer	0	19	-1
+layer	0	20	-1
+layer	0	-5	0
+layer	0	-4	0
+layer	0	-3	0
+layer	0	-2	0
+layer	0	-1	0
+layer	0	0	0
+layer	0	1	0
+layer	0	2	0
+layer	0	3	0
+layer	0	4	0
+layer	0	5	0
+layer	0	6	0
+layer	0	7	0
+layer	0	8	0
+layer	0	9	0
+layer	0	10	0
+layer	0	11	0
+layer	0	12	0
+layer	0	13	0
+layer	0	14	0
+layer	0	15	0
+layer	0	16	0
+layer	0	17	0
+layer	0	18	0
+layer	0	19	0
+layer	0	20	0
+layer	0	-5	1
+layer	0	-4	1
+layer	0	-3	1
+layer	0	-2	1
+layer	0	-1	1
+layer	0	0	1
+layer	0	1	1
+layer	0	2	1
+layer	0	3	1
+layer	0	4	1
+layer	0	5	1
+layer	0	6	1
+layer	0	7	1
+layer	0	8	1
+layer	0	9	1
+layer	0	10	1
+layer	0	11	1
+layer	0	12	1
+layer	0	13	1
+layer	0	14	1
+layer	0	15	1
+layer	0	16	1
+layer	0	17	1
+layer	0	18	1
+layer	0	19	1
+layer	0	20	1
+layer	1	-5	-1
+layer	1	-4	-1
+layer	1	-3	-1
+layer	1	-2	-1
+layer	1	-1	-1
+layer	1	0	-1
+layer	1	1	-1
+layer	1	2	-1
+layer	1	3	-1
+layer	1	4	-1
+layer	1	5	-1
+layer	1	6	-1
+layer	1	7	-1
+layer	1	8	-1
+layer	1	9	-1
+layer	1	10	-1
+layer	1	11	-1
+layer	1	12	-1
+layer	1	13	-1
+layer	1	14	-1
+layer	1	15	-1
+layer	1	16	-1
+layer	1	17	-1
+layer	1	18	-1
+layer	1	19	-1
+layer	1	20	-1
+layer	1	-5	0
+layer	1	-4	0
+layer	1	-3	0
+layer	1	-2	0
+layer	1	-1	0
+layer	1	0	0
+layer	1	1	0
+layer	1	2	0
+layer	1	3	0
+layer	1	4	0
+layer	1	5	0
+layer	1	6	0
+layer	1	7	0
+layer	1	8	0
+layer	1	9	0
+layer	1	10	0
+layer	1	11	0
+layer	1	12	0
+layer	1	13	0
+layer	1	14	0
+layer	1	15	0
+layer	1	16	0
+layer	1	17	0
+layer	1	18	0
+layer	1	19	0
+layer	1	20	0
+layer	1	-5	1
+layer	1	-4	1
+layer	1	-3	1
+layer	1	-2	1
+layer	1	-1	1
+layer	1	0	1
+layer	1	1	1
+layer	1	2	1
+layer	1	3	1
+layer	1	4	1
+layer	1	5	1
+layer	1	6	1
+layer	1	7	1
+layer	1	8	1
+layer	1	9	1
+layer	1	10	1
+layer	1	11	1
+layer	1	12	1
+layer	1	13	1
+layer	1	14	1
+layer	1	15	1
+layer	1	16	1
+layer	1	17	1
+layer	1	18	1
+layer	1	19	1
+layer	1	20	1
+retain	0	0	0
+run
+layer	-1	-5	-1
+layer	-1	-4	-1
+layer	-1	-3	-1
+layer	-1	-2	-1
+layer	-1	-1	-1
+layer	-1	0	-1
+layer	-1	1	-1
+layer	-1	2	-1
+layer	-1	3	-1
+layer	-1	4	-1
+layer	-1	5	-1
+layer	-1	6	-1
+layer	-1	7	-1
+layer	-1	8	-1
+layer	-1	9	-1
+layer	-1	10	-1
+layer	-1	11	-1
+layer	-1	12	-1
+layer	-1	13	-1
+layer	-1	14	-1
+layer	-1	15	-1
+layer	-1	16	-1
+layer	-1	17	-1
+layer	-1	18	-1
+layer	-1	19	-1
+layer	-1	20	-1
+layer	-1	-5	0
+layer	-1	-4	0
+layer	-1	-3	0
+layer	-1	-2	0
+layer	-1	-1	0
+layer	-1	0	0
+layer	-1	1	0
+layer	-1	2	0
+layer	-1	3	0
+layer	-1	4	0
+layer	-1	5	0
+layer	-1	6	0
+layer	-1	7	0
+layer	-1	8	0
+layer	-1	9	0
+layer	-1	10	0
+layer	-1	11	0
+layer	-1	12	0
+layer	-1	13	0
+layer	-1	14	0
+layer	-1	15	0
+layer	-1	16	0
+layer	-1	17	0
+layer	-1	18	0
+layer	-1	19	0
+layer	-1	20	0
+layer	-1	-5	1
+layer	-1	-4	1
+layer	-1	-3	1
+layer	-1	-2	1
+layer	-1	-1	1
+layer	-1	0	1
+layer	-1	1	1
+layer	-1	2	1
+layer	-1	3	1
+layer	-1	4	1
+layer	-1	5	1
+layer	-1	6	1
+layer	-1	7	1
+layer	-1	8	1
+layer	-1	9	1
+layer	-1	10	1
+layer	-1	11	1
+layer	-1	12	1
+layer	-1	13	1
+layer	-1	14	1
+layer	-1	15	1
+layer	-1	16	1
+layer	-1	17	1
+layer	-1	18	1
+layer	-1	19	1
+layer	-1	20	1
+layer	0	-5	-1
+layer	0	-4	-1
+layer	0	-3	-1
+layer	0	-2	-1
+layer	0	-1	-1
+layer	0	0	-1
+layer	0	1	-1
+layer	0	2	-1
+layer	0	3	-1
+layer	0	4	-1
+layer	0	5	-1
+layer	0	6	-1
+layer	0	7	-1
+layer	0	8	-1
+layer	0	9	-1
+layer	0	10	-1
+layer	0	11	-1
+layer	0	12	-1
+layer	0	13	-1
+layer	0	14	-1
+layer	0	15	-1
+layer	0	16	-1
+layer	0	17	-1
+layer	0	18	-1
+layer	0	19	-1
+layer	0	20	-1
+layer	0	-5	0
+layer	0	-4	0
+layer	0	-3	0
+layer	0	-2	0
+layer	0	-1	0
+layer	0	0	0
+layer	0	1	0
+layer	0	2	0
+layer	0	3	0
+layer	0	4	0
+layer	0	5	0
+layer	0	6	0
+layer	0	7	0
+layer	0	8	0
+layer	0	9	0
+layer	0	10	0
+layer	0	11	0
+layer	0	12	0
+layer	0	13	0
+layer	0	14	0
+layer	0	15	0
+layer	0	16	0
+layer	0	17	0
+layer	0	18	0
+layer	0	19	0
+layer	0	20	0
+layer	0	-5	1
+layer	0	-4	1
+layer	0	-3	1
+layer	0	-2	1
+layer	0	-1	1
+layer	0	0	1
+layer	0	1	1
+layer	0	2	1
+layer	0	3	1
+layer	0	4	1
+layer	0	5	1
+layer	0	6	1
+layer	0	7	1
+layer	0	8	1
+layer	0	9	1
+layer	0	10	1
+layer	0	11	1
+layer	0	12	1
+layer	0	13	1
+layer	0	14	1
+layer	0	15	1
+layer	0	16	1
+layer	0	17	1
+layer	0	18	1
+layer	0	19	1
+layer	0	20	1
+layer	1	-5	-1
+layer	1	-4	-1
+layer	1	-3	-1
+layer	1	-2	-1
+layer	1	-1	-1
+layer	1	0	-1
+layer	1	1	-1
+layer	1	2	-1
+layer	1	3	-1
+layer	1	4	-1
+layer	1	5	-1
+layer	1	6	-1
+layer	1	7	-1
+layer	1	8	-1
+layer	1	9	-1
+layer	1	10	-1
+layer	1	11	-1
+layer	1	12	-1
+layer	1	13	-1
+layer	1	14	-1
+layer	1	15	-1
+layer	1	16	-1
+layer	1	17	-1
+layer	1	18	-1
+layer	1	19	-1
+layer	1	20	-1
+layer	1	-5	0
+layer	1	-4	0
+layer	1	-3	0
+layer	1	-2	0
+layer	1	-1	0
+layer	1	0	0
+layer	1	1	0
+layer	1	2	0
+layer	1	3	0
+layer	1	4	0
+layer	1	5	0
+layer	1	6	0
+layer	1	7	0
+layer	1	8	0
+layer	1	9	0
+layer	1	10	0
+layer	1	11	0
+layer	1	12	0
+layer	1	13	0
+layer	1	14	0
+layer	1	15	0
+layer	1	16	0
+layer	1	17	0
+layer	1	18	0
+layer	1	19	0
+layer	1	20	0
+layer	1	-5	1
+layer	1	-4	1
+layer	1	-3	1
+layer	1	-2	1
+layer	1	-1	1
+layer	1	0	1
+layer	1	1	1
+layer	1	2	1
+layer	1	3	1
+layer	1	4	1
+layer	1	5	1
+layer	1	6	1
+layer	1	7	1
+layer	1	8	1
+layer	1	9	1
+layer	1	10	1
+layer	1	11	1
+layer	1	12	1
+layer	1	13	1
+layer	1	14	1
+layer	1	15	1
+layer	1	16	1
+layer	1	17	1
+layer	1	18	1
+layer	1	19	1
+layer	1	20	1
+run
+layer	-1	-5	-1
+layer	-1	-4	-1
+layer	-1	-3	-1
+layer	-1	-2	-1
+layer	-1	-1	-1
+layer	-1	0	-1
+layer	-1	1	-1
+layer	-1	2	-1
+layer	-1	3	-1
+layer	-1	4	-1
+layer	-1	5	-1
+layer	-1	6	-1
+layer	-1	7	-1
+layer	-1	8	-1
+layer	-1	9	-1
+layer	-1	10	-1
+layer	-1	11	-1
+layer	-1	12	-1
+layer	-1	13	-1
+layer	-1	14	-1
+layer	-1	15	-1
+layer	-1	16	-1
+layer	-1	17	-1
+layer	-1	18	-1
+layer	-1	19	-1
+layer	-1	20	-1
+layer	-1	-5	0
+layer	-1	-4	0
+layer	-1	-3	0
+layer	-1	-2	0
+layer	-1	-1	0
+layer	-1	0	0
+layer	-1	1	0
+layer	-1	2	0
+layer	-1	3	0
+layer	-1	4	0
+layer	-1	5	0
+layer	-1	6	0
+layer	-1	7	0
+layer	-1	8	0
+layer	-1	9	0
+layer	-1	10	0
+layer	-1	11	0
+layer	-1	12	0
+layer	-1	13	0
+layer	-1	14	0
+layer	-1	15	0
+layer	-1	16	0
+layer	-1	17	0
+layer	-1	18	0
+layer	-1	19	0
+layer	-1	20	0
+layer	-1	-5	1
+layer	-1	-4	1
+layer	-1	-3	1
+layer	-1	-2	1
+layer	-1	-1	1
+layer	-1	0	1
+layer	-1	1	1
+layer	-1	2	1
+layer	-1	3	1
+layer	-1	4	1
+layer	-1	5	1
+layer	-1	6	1
+layer	-1	7	1
+layer	-1	8	1
+layer	-1	9	1
+layer	-1	10	1
+layer	-1	11	1
+layer	-1	12	1
+layer	-1	13	1
+layer	-1	14	1
+layer	-1	15	1
+layer	-1	16	1
+layer	-1	17	1
+layer	-1	18	1
+layer	-1	19	1
+layer	-1	20	1
+layer	0	-5	-1
+layer	0	-4	-1
+layer	0	-3	-1
+layer	0	-2	-1
+layer	0	-1	-1
+layer	0	0	-1
+layer	0	1	-1
+layer	0	2	-1
+layer	0	3	-1
+layer	0	4	-1
+layer	0	5	-1
+layer	0	6	-1
+layer	0	7	-1
+layer	0	8	-1
+layer	0	9	-1
+layer	0	10	-1
+layer	0	11	-1
+layer	0	12	-1
+layer	0	13	-1
+layer	0	14	-1
+layer	0	15	-1
+layer	0	16	-1
+layer	0	17	-1
+layer	0	18	-1
+layer	0	19	-1
+layer	0	20	-1
+layer	0	-5	0
+layer	0	-4	0
+layer	0	-3	0
+layer	0	-2	0
+layer	0	-1	0
+layer	0	0	0
+layer	0	1	0
+layer	0	2	0
+layer	0	3	0
+layer	0	4	0
+layer	0	5	0
+layer	0	6	0
+layer	0	7	0
+layer	0	8	0
+layer	0	9	0
+layer	0	10	0
+layer	0	11	0
+layer	0	12	0
+layer	0	13	0
+layer	0	14	0
+layer	0	15	0
+layer	0	16	0
+layer	0	17	0
+layer	0	18	0
+layer	0	19	0
+layer	0	20	0
+layer	0	-5	1
+layer	0	-4	1
+layer	0	-3	1
+layer	0	-2	1
+layer	0	-1	1
+layer	0	0	1
+layer	0	1	1
+layer	0	2	1
+layer	0	3	1
+layer	0	4	1
+layer	0	5	1
+layer	0	6	1
+layer	0	7	1
+layer	0	8	1
+layer	0	9	1
+layer	0	10	1
+layer	0	11	1
+layer	0	12	1
+layer	0	13	1
+layer	0	14	1
+layer	0	15	1
+layer	0	16	1
+layer	0	17	1
+layer	0	18	1
+layer	0	19	1
+layer	0	20	1
+layer	1	-5	-1
+layer	1	-4	-1
+layer	1	-3	-1
+layer	1	-2	-1
+layer	1	-1	-1
+layer	1	0	-1
+layer	1	1	-1
+layer	1	2	-1
+layer	1	3	-1
+layer	1	4	-1
+layer	1	5	-1
+layer	1	6	-1
+layer	1	7	-1
+layer	1	8	-1
+layer	1	9	-1
+layer	1	10	-1
+layer	1	11	-1
+layer	1	12	-1
+layer	1	13	-1
+layer	1	14	-1
+layer	1	15	-1
+layer	1	16	-1
+layer	1	17	-1
+layer	1	18	-1
+layer	1	19	-1
+layer	1	20	-1
+layer	1	-5	0
+layer	1	-4	0
+layer	1	-3	0
+layer	1	-2	0
+layer	1	-1	0
+layer	1	0	0
+layer	1	1	0
+layer	1	2	0
+layer	1	3	0
+layer	1	4	0
+layer	1	5	0
+layer	1	6	0
+layer	1	7	0
+layer	1	8	0
+layer	1	9	0
+layer	1	10	0
+layer	1	11	0
+layer	1	12	0
+layer	1	13	0
+layer	1	14	0
+layer	1	15	0
+layer	1	16	0
+layer	1	17	0
+layer	1	18	0
+layer	1	19	0
+layer	1	20	0
+layer	1	-5	1
+layer	1	-4	1
+layer	1	-3	1
+layer	1	-2	1
+layer	1	-1	1
+layer	1	0	1
+layer	1	1	1
+layer	1	2	1
+layer	1	3	1
+layer	1	4	1
+layer	1	5	1
+layer	1	6	1
+layer	1	7	1
+layer	1	8	1
+layer	1	9	1
+layer	1	10	1
+layer	1	11	1
+layer	1	12	1
+layer	1	13	1
+layer	1	14	1
+layer	1	15	1
+layer	1	16	1
+layer	1	17	1
+layer	1	18	1
+layer	1	19	1
+layer	1	20	1
+status	3	10	3	0
+run
+status	3	10	3	1
+status	3	10	3	1
+run
+layer	3	-5	3
+layer	3	-4	3
+layer	3	-3	3
+layer	3	-2	3
+layer	3	-1	3
+layer	3	0	3
+layer	3	1	3
+layer	3	2	3
+layer	3	3	3
+layer	3	4	3
+layer	3	5	3
+layer	3	6	3
+layer	3	7	3
+layer	3	8	3
+layer	3	9	3
+layer	3	10	3
+layer	3	11	3
+layer	3	12	3
+layer	3	13	3
+layer	3	14	3
+layer	3	15	3
+layer	3	16	3
+layer	3	17	3
+layer	3	18	3
+layer	3	19	3
+layer	3	20	3
+case	chaos-one-section
+run
+retain	-1	-1	0
+run
+retain	-1	0	0
+run
+retain	-1	1	0
+run
+retain	0	-1	0
+run
+retain	0	0	0
+run
+retain	0	1	0
+run
+retain	1	-1	0
+run
+retain	1	0	0
+run
+retain	1	1	0
+run
+run
+run
+run
+run
+run
+run
+run
+run
+run
+run
+run
+retain	-2	1	1
+run
+run
+status	-2	-1	-1	1
+status	2	1	1	0
+run
+run
+queue	-2	0	-2	0	0
+run
+status	2	-1	1	0
+status	0	0	2	1
+status	-2	-1	2	0
+run
+retain	2	-2	0
+retain	1	0	0
+queue	0	0	-2	1	14
+run
+queue	0	1	2	0	0
+run
+run
+retain	1	-1	0
+status	-1	1	0	0
+run
+run
+run
+run
+status	-2	0	1	0
+status	0	1	0	1
+run
+queue	-1	0	0	2	-1417922208525718070
+run
+retain	2	0	1
+status	0	1	-1	0
+status	0	0	-1	0
+status	-1	-1	-2	1
+run
+run
+run
+queue	-1	-1	-1	2	7325607350956657919
+run
+run
+retain	1	2	0
+status	1	1	2	0
+run
+run
+retain	0	-2	1
+run
+status	-2	-1	2	1
+run
+queue	1	0	2	0	0
+run
+run
+run
+status	1	0	1	0
+run
+run
+queue	0	1	1	2	7946132358907346021
+retain	2	2	0
+run
+retain	2	1	1
+run
+status	1	0	0	1
+status	-1	-1	-2	1
+run
+run
+status	0	0	-2	1
+status	1	0	0	1
+run
+run
+retain	0	-1	0
+run
+retain	0	1	1
+retain	1	-1	0
+status	0	1	2	0
+status	2	1	1	1
+run
+status	2	-1	2	0
+retain	2	2	0
+status	2	1	2	0
+retain	2	-2	0
+queue	0	-1	2	0	0
+queue	-1	1	-2	1	14
+queue	1	0	-2	2	7403524526629584113
+status	2	0	0	1
+retain	-2	-1	1
+run
+run
+run
+queue	0	-1	1	2	796016887391802070
+retain	-1	-2	1
+run
+run
+retain	2	-1	0
+run
+queue	-2	0	0	0	0
+run
+run
+status	-2	-1	2	1
+retain	2	1	1
+status	2	1	0	1
+run
+run
+queue	-1	1	0	0	0
+status	0	1	0	0
+run
+status	-2	0	-1	0
+run
+run
+run
+run
+retain	-1	0	1
+run
+run
+run
+run
+status	-2	1	0	0
+queue	2	-1	-2	1	3
+run
+run
+run
+queue	-1	1	2	2	5357891113388633106
+run
+run
+status	-1	-1	2	0
+status	0	0	-1	1
+run
+run
+status	1	1	0	1
+status	0	-1	-1	1
+queue	-1	-1	0	2	-7459180736182320899
+queue	-1	-1	0	2	2322503718921920965
+retain	-2	2	1
+run
+retain	0	1	1
+run
+retain	2	2	0
+run
+run
+run
+queue	0	-1	0	2	-1197658624572633154
+run
+run
+run
+run
+status	0	0	-2	0
+status	2	-1	0	0
+run
+status	0	0	-2	1
+run
+retain	1	-1	1
+run
+run
+run
+queue	2	0	-1	0	0
+run
+retain	-2	-1	1
+run
+status	0	1	-1	1
+run
+retain	2	1	1
+status	1	-1	0	0
+status	-2	0	0	0
+queue	-1	1	-1	1	14
+status	2	-1	2	0
+run
+status	1	0	1	0
+run
+run
+status	1	0	-1	1
+retain	2	0	0
+run
+run
+run
+run
+retain	-2	-2	1
+run
+run
+retain	-2	1	1
+status	2	0	1	0
+retain	2	2	1
+retain	-2	2	1
+retain	0	1	1
+queue	0	1	2	1	13
+run
+run
+status	2	-1	2	1
+run
+run
+status	0	-1	1	0
+status	-1	0	2	1
+status	2	1	-2	0
+retain	-1	1	0
+queue	-2	0	-1	0	0
+status	-1	-1	2	1
+run
+status	2	0	1	0
+run
+status	2	1	-2	1
+run
+run
+status	2	-1	-2	0
+run
+run
+run
+run
+retain	1	1	1
+run
+run
+run
+run
+retain	2	-2	1
+run
+run
+retain	-2	1	0
+status	2	-1	-2	1
+run
+run
+run
+run
+queue	-2	1	0	0	0
+status	1	-1	1	1
+retain	-2	0	1
+run
+run
+run
+status	-2	0	-2	1
+run
+status	0	-1	0	1
+run
+status	-2	0	0	1
+run
+status	-2	0	2	1
+queue	-2	-1	-1	0	0
+retain	1	0	1
+run
+run
+run
+run
+run
+status	1	1	1	1
+queue	-2	0	-1	1	9
+status	-1	1	0	0
+run
+queue	2	1	-2	1	12
+run
+queue	-1	0	2	2	706932999828361806
+run
+run
+run
+retain	-1	-2	0
+run
+run
+run
+retain	-2	0	0
+status	-2	1	-1	0
+retain	0	0	0
+status	1	0	-2	0
+retain	1	-1	0
+retain	1	-1	0
+status	-2	0	0	0
+run
+run
+run
+retain	2	-1	0
+run
+retain	-2	0	1
+run
+retain	2	-1	0
+status	0	1	2	1
+run
+run
+run
+queue	-1	-1	-1	2	7641323321390196608
+retain	0	-2	1
+run
+run
+queue	-2	0	2	2	-3210172257025675408
+status	0	-1	1	0
+status	2	-1	1	0
+status	-2	0	-2	0
+status	-1	0	-1	1
+queue	-1	0	-2	0	0
+run
+status	-2	1	0	0
+queue	0	0	-1	0	0
+status	2	1	2	0
+retain	-1	2	1
+queue	0	-1	0	0	0
+run
+run
+retain	1	2	0
+run
+run
+status	-2	0	0	0
+run
+status	1	-1	-2	0
+run
+run
+status	0	0	2	0
+status	-2	0	1	0
+retain	1	-1	0
+status	2	-1	0	1
+retain	-2	-2	0
+queue	-1	-1	2	2	-7380946036131232470
+run
+run
+queue	1	0	-1	1	2
+run
+status	2	1	-1	0
+run
+status	1	1	2	1
+run
+status	-2	1	2	0
+run
+status	2	0	0	1
+retain	-2	-1	1
+retain	-1	0	1
+status	1	-1	0	0
+status	2	-1	0	1
+run
+run
+run
+retain	-2	1	0
+run
+run
+status	0	-1	-1	0
+status	-2	-1	2	0
+run
+status	2	0	2	0
+retain	1	0	1
+retain	-2	2	1
+status	1	1	-2	0
+run
+status	-2	1	0	1
+run
+run
+queue	1	-1	2	2	-2165162965912476458
+queue	1	-1	2	1	14
+run
+status	-1	1	2	1
+run
+status	-1	0	-1	1
+status	0	1	2	0
+status	-2	-1	1	0
+retain	2	-2	1
+run
+run
+queue	-1	1	-1	1	8
+status	-1	0	-1	1
+status	0	1	-1	0
+status	-1	1	-1	0
+run
+run
+run
+run
+run
+run
+run
+queue	1	1	-2	0	0
+status	-1	1	1	1
+queue	-1	-1	2	0	0
+run
+run
+retain	-2	1	1
+queue	-2	1	-2	1	15
+run
+run
+run
+run
+status	2	-1	-1	1
+status	0	0	-2	1
+queue	0	0	-2	0	0
+status	1	1	1	0
+run
+status	-1	0	0	1
+run
+run
+run
+status	-2	-1	0	0
+status	0	0	1	1
+status	-1	-1	0	0
+run
+retain	-1	0	0
+status	-2	-1	2	0
+run
+run
+run
+run
+run
+run
+run
+run
+run
+queue	-2	1	2	0	0
+status	-1	1	-2	1
+run
+status	2	0	1	1
+retain	1	0	0
+run
+run
+status	2	-1	-1	0
+queue	2	1	-1	1	8
+queue	2	1	-1	1	12
+status	1	-1	1	1
+status	0	1	0	1
+run
+status	-1	-1	-2	1
+status	1	1	2	0
+queue	0	1	-1	2	-7805991892001925242
+status	-2	1	2	0
+status	1	0	2	1
+run
+retain	0	0	0
+run
+status	1	0	0	1
+retain	2	-1	1
+retain	1	2	0
+status	2	1	-2	1
+run
+run
+run
+run
+run
+status	2	-1	0	0
+run
+run
+retain	-2	-2	0
+status	-1	1	2	1
+status	0	1	-2	0
+status	2	0	1	1
+retain	-2	2	0
+status	0	0	1	0
+run
+retain	2	-1	1
+run
+run
+run
+status	-2	-1	1	0
+status	-2	-1	-1	0
+status	-1	0	-1	0
+retain	0	1	0
+queue	-2	-1	-1	2	1757929208656035452
+run
+retain	-1	0	1
+status	1	1	2	1
+status	0	0	-2	0
+status	1	-1	-2	0
+run
+run
+status	1	1	0	0
+retain	0	-2	0
+run
+status	-1	0	1	0
+status	-1	-1	-2	0
+run
+status	2	-1	0	0
+queue	0	0	2	1	14
+status	2	1	0	1
+run
+queue	-2	0	2	0	0
+status	1	1	2	0
+run
+run
+layer	-1	-1	-1
+layer	-1	0	-1
+layer	-1	1	-1
+layer	-1	-1	0
+layer	-1	0	0
+layer	-1	1	0
+layer	-1	-1	1
+layer	-1	0	1
+layer	-1	1	1
+layer	0	-1	-1
+layer	0	0	-1
+layer	0	1	-1
+layer	0	-1	0
+layer	0	0	0
+layer	0	1	0
+layer	0	-1	1
+layer	0	0	1
+layer	0	1	1
+layer	1	-1	-1
+layer	1	0	-1
+layer	1	1	-1
+layer	1	-1	0
+layer	1	0	0
+layer	1	1	0
+layer	1	-1	1
+layer	1	0	1
+layer	1	1	1
+case	churn-no-sky
+run
+retain	-1	-1	0
+run
+retain	-1	0	0
+run
+retain	-1	1	0
+run
+retain	0	-1	0
+run
+retain	0	0	0
+run
+retain	0	1	0
+run
+retain	1	-1	0
+run
+retain	1	0	0
+run
+retain	1	1	0
+run
+run
+run
+run
+run
+run
+run
+run
+run
+status	-1	0	0	1
+status	-1	-5	-1	1
+run
+status	0	-5	0	1
+layer	0	-3	0
+queue	0	-1	0	1	2
+retain	1	-1	1
+layer	0	-4	1
+run
+layer	0	0	1
+layer	1	-4	0
+status	-1	-1	-1	0
+status	0	-1	0	1
+run
+status	0	-4	0	1
+status	1	0	1	1
+status	1	0	0	0
+retain	-1	-1	0
+status	1	-1	-1	1
+status	1	0	-1	1
+status	-1	0	0	0
+retain	-1	0	0
+status	0	0	0	1
+queue	0	-4	1	0	0
+retain	1	1	0
+queue	1	-4	-1	2	5950727078327262792
+retain	1	1	0
+status	1	-1	0	0
+status	0	-4	0	1
+layer	-1	-5	1
+retain	-1	-1	1
+layer	0	0	0
+run
+queue	-1	-3	-1	0	0
+status	-1	-5	-1	1
+layer	-1	-5	-1
+status	-1	-3	0	0
+retain	-1	0	1
+status	0	-2	-1	0
+queue	-1	-3	0	1	2
+status	-1	-5	0	0
+retain	1	1	0
+status	0	-2	0	1
+queue	-1	-4	0	1	12
+layer	0	-3	1
+queue	0	0	0	0	0
+queue	1	-5	0	2	1492289614470731956
+layer	-1	-1	1
+retain	1	-1	0
+retain	0	1	1
+status	0	-4	0	0
+layer	-1	-2	0
+queue	1	0	-1	2	7160046055011940352
+layer	0	-3	0
+status	1	-5	0	1
+retain	1	-1	1
+layer	1	-2	0
+status	0	-3	-1	1
+status	-1	-3	0	0
+layer	1	-4	1
+queue	1	-1	0	2	-1176444031646918293
+queue	0	-2	1	2	456170143030713501
+run
+status	1	-4	1	0
+queue	0	-2	0	2	-1437341825244283409
+run
+status	0	-3	1	0
+status	0	-3	1	0
+layer	1	-3	1
+queue	0	0	-1	0	0
+layer	1	-3	0
+layer	-1	-1	1
+queue	1	-4	0	1	8
+status	1	-5	-1	0
+status	0	-2	0	0
+status	-1	-2	1	0
+retain	-1	-1	0
+queue	0	-3	0	1	9
+retain	-1	1	0
+retain	1	-1	0
+layer	0	-4	-1
+status	0	-5	-1	0
+status	1	-4	1	1
+status	0	-1	0	0
+layer	-1	-2	0
+queue	1	-5	0	1	14
+status	-1	-1	0	0
+status	0	-3	1	1
+layer	1	-4	-1
+retain	0	0	1
+queue	0	-4	0	1	1
+layer	1	-1	-1
+status	0	0	-1	1
+status	-1	-4	1	1
+queue	1	-2	1	1	3
+queue	1	-5	0	1	1
+layer	1	-4	0
+queue	0	-2	0	2	-1702522754376602708
+status	0	-3	-1	0
+layer	0	-2	1
+run
+queue	-1	-5	1	2	-2557131295505352954
+queue	1	-4	-1	0	0
+status	-1	-5	-1	0
+run
+retain	-1	0	0
+layer	1	-5	0
+layer	0	0	-1
+layer	-1	-5	1
+status	1	-5	-1	1
+status	1	0	1	1
+queue	0	-5	0	1	13
+run
+status	0	-3	-1	1
+status	0	-5	1	1
+retain	-1	-1	0
+retain	-1	-1	0
+retain	-1	1	1
+queue	0	-5	-1	0	0
+status	-1	-1	0	0
+status	0	-4	1	0
+status	1	0	0	1
+status	-1	-1	-1	0
+queue	1	0	1	0	0
+status	1	-5	1	0
+layer	1	-4	-1
+status	-1	-4	-1	1
+queue	1	-3	0	0	0
+queue	1	-1	1	0	0
+status	1	-2	1	0
+retain	-1	0	0
+queue	-1	-5	0	0	0
+retain	0	1	1
+layer	1	-5	-1
+status	0	-4	1	0
+status	1	-4	0	1
+status	0	-1	-1	0
+status	-1	0	-1	1
+queue	0	-2	1	2	8678160949228425124
+status	1	-3	0	1
+status	-1	-1	-1	0
+retain	-1	-1	1
+retain	-1	-1	1
+run
+retain	-1	0	0
+retain	0	0	0
+run
+run
+run
+status	-1	-3	-1	0
+run
+layer	-1	-5	1
+run
+layer	0	-5	-1
+layer	0	-3	0
+queue	-1	-3	0	0	0
+status	1	0	1	0
+retain	-1	-1	1
+retain	1	-1	1
+queue	0	-1	0	0	0
+queue	1	-5	-1	1	12
+run
+status	-1	0	1	0
+queue	-1	-4	0	0	0
+queue	1	-4	1	0	0
+status	0	-3	0	0
+retain	0	-1	0
+status	-1	-1	-1	0
+status	0	-5	-1	1
+status	-1	0	0	1
+layer	0	0	-1
+status	-1	-5	0	0
+layer	0	-1	-1
+layer	0	-5	0
+queue	0	-4	0	2	-7974322199691570860
+layer	0	-2	-1
+run
+queue	-1	-2	-1	0	0
+queue	-1	0	-1	2	-4873123948363167984
+status	-1	-2	0	1
+retain	-1	0	0
+layer	-1	-3	1
+status	1	-4	0	0
+run
+run
+queue	-1	0	1	0	0
+queue	1	-5	1	1	6
+retain	0	0	0
+run
+queue	1	-2	1	0	0
+layer	1	-2	0
+layer	1	-2	0
+status	1	-5	1	0
+run
+run
+layer	0	-3	1
+queue	0	-1	1	0	0
+queue	1	0	1	1	1
+status	0	-5	0	1
+retain	0	0	1
+layer	1	-1	-1
+status	-1	-5	0	0
+status	1	-2	-1	0
+queue	1	-3	1	2	-2565332244626874107
+status	1	0	1	0
+run
+layer	1	-1	1
+queue	0	-4	0	1	3
+status	-1	-4	0	1
+status	-1	-2	1	0
+queue	-1	-5	1	1	14
+layer	-1	-3	0
+status	1	-1	1	1
+status	1	0	1	0
+layer	1	-3	1
+layer	1	-3	0
+status	1	-5	-1	1
+status	1	-5	0	1
+status	0	0	-1	0
+status	0	-2	-1	1
+status	1	-5	-1	0
+status	-1	-1	1	0
+queue	1	-4	-1	1	15
+status	1	-3	0	0
+run
+run
+queue	-1	-4	0	2	7698904201102432873
+layer	-1	-3	-1
+status	-1	-1	0	1
+status	-1	-2	1	0
+layer	0	-2	-1
+layer	1	0	1
+queue	1	-1	-1	0	0
+run
+queue	1	-1	0	1	15
+retain	0	0	0
+status	0	-5	1	1
+layer	1	-2	0
+queue	1	-2	-1	2	1315906487420611311
+status	1	0	0	1
+status	0	-5	0	1
+layer	-1	-3	-1
+status	1	-4	0	1
+layer	-1	0	1
+retain	0	0	0
+queue	1	-3	-1	0	0
+layer	1	-1	-1
+layer	1	-5	0
+retain	-1	0	1
+run
+status	1	-5	-1	0
+status	0	-4	-1	0
+status	0	-3	1	0
+run
+run
+queue	0	-1	1	1	4
+queue	-1	0	-1	1	5
+queue	0	0	-1	2	-8528212558623085963
+queue	0	0	1	0	0
+status	1	-1	1	0
+layer	-1	-4	-1
+queue	-1	-3	-1	0	0
+status	-1	-4	0	1
+status	-1	0	-1	0
+queue	-1	-1	0	2	-2190838139574007291
+status	0	-3	-1	0
+retain	1	-1	0
+run
+layer	1	-5	1
+queue	1	-2	1	0	0
+status	1	-5	0	0
+layer	0	-2	1
+run
+queue	1	-3	-1	1	7
+run
+run
+run
+retain	0	-1	1
+queue	0	-2	1	2	-5120381171465497181
+status	1	-1	0	0
+retain	-1	1	0
+status	0	-1	1	1
+queue	-1	-2	1	1	12
+run
+queue	0	0	0	0	0
+retain	0	-1	1
+run
+retain	0	1	0
+layer	0	-4	1
+queue	-1	0	0	2	-6875743753723284823
+retain	0	1	1
+status	1	0	-1	1
+status	-1	-4	1	0
+layer	0	-2	1
+retain	-1	-1	0
+status	1	-5	-1	0
+retain	0	1	1
+status	1	-3	1	1
+status	1	-4	-1	1
+layer	0	-5	0
+queue	-1	-4	0	1	1
+queue	-1	-4	-1	2	7770255944184194897
+queue	1	0	0	0	0
+queue	-1	-4	-1	2	-8526681298476819651
+status	0	-1	1	0
+layer	-1	-2	-1
+layer	-1	-4	-1
+status	1	-4	0	0
+layer	0	-3	-1
+queue	-1	0	-1	0	0
+run
+queue	0	-5	-1	2	1943540509708396053
+retain	-1	-1	1
+retain	0	0	1
+queue	1	-5	0	2	-5946476124424517577
+queue	-1	0	-1	0	0
+status	1	-3	0	1
+run
+retain	-1	-1	0
+layer	1	-2	1
+status	0	-3	1	1
+queue	-1	-1	0	1	1
+status	0	0	1	1
+retain	0	-1	1
+status	-1	-3	-1	1
+run
+status	0	-4	0	1
+retain	1	-1	0
+status	-1	-5	1	1
+run
+queue	-1	-5	0	0	0
+retain	-1	0	0
+run
+layer	0	-1	1
+status	1	0	-1	1
+retain	1	1	1
+status	1	-3	0	1
+queue	0	-4	-1	1	1
+queue	0	-4	1	2	3742674171953574832
+queue	1	-1	0	1	1
+retain	-1	1	0
+layer	1	-5	0
+status	0	0	-1	0
+queue	-1	-1	0	2	7178293656437178174
+status	-1	-2	-1	0
+queue	0	-3	1	2	-7916333295060210177
+queue	0	0	0	0	0
+retain	-1	1	1
+retain	1	0	1
+layer	0	0	-1
+queue	-1	0	1	0	0
+retain	0	-1	0
+status	-1	-3	1	0
+run
+queue	-1	-1	1	2	8464203499505212306
+queue	0	-3	1	2	1378399365918743541
+run
+retain	1	0	0
+layer	0	-2	1
+status	-1	-2	0	1
+status	1	-3	-1	1
+retain	0	1	1
+status	0	-5	1	0
+queue	0	0	-1	0	0
+queue	1	-2	0	2	5338774595647605233
+run
+retain	-1	1	1
+status	0	-2	1	0
+retain	-1	-1	1
+run
+run
+run
+status	-1	-2	0	1
+run
+queue	-1	-3	-1	2	-235258300088838560
+status	0	-5	-1	1
+status	0	-1	1	0
+retain	-1	0	1
+retain	1	0	0
+retain	0	1	1
+status	0	-5	-1	1
+layer	1	0	-1
+layer	1	-2	0
+layer	1	0	-1
+status	1	-4	0	1
+layer	-1	-1	1
+layer	1	0	0
+queue	1	-1	1	0	0
+status	1	-5	0	1
+queue	-1	-2	0	1	4
+run
+status	0	-4	-1	0
+queue	1	-4	-1	0	0
+retain	0	0	0
+queue	1	-5	-1	0	0
+layer	1	-4	-1
+queue	-1	-5	0	1	15
+run
+layer	0	-4	1
+run
+retain	-1	0	0
+status	1	-3	1	1
+layer	1	-3	-1
+queue	-1	-2	-1	1	9
+queue	0	-5	1	1	14
+retain	0	0	1
+retain	1	-1	0
+run
+status	-1	-5	1	1
+retain	1	0	1
+queue	-1	-4	0	1	13
+run
+queue	-1	-4	0	1	0
+status	0	-3	0	0
+run
+status	0	-4	0	1
+retain	1	-1	1
+run
+status	1	-2	1	1
+run
+status	-1	-1	-1	1
+run
+queue	1	-1	-1	0	0
+status	0	-5	-1	0
+status	-1	-4	-1	0
+queue	-1	0	0	0	0
+queue	1	-4	1	2	8368744817411939148
+status	-1	-3	-1	0
+retain	1	-1	1
+retain	-1	1	0
+status	0	0	-1	1
+status	1	-3	0	0
+layer	-1	-1	1
+layer	0	0	1
+queue	-1	-2	-1	2	-5007810841727522699
+status	0	-4	0	1
+layer	1	-5	1
+status	0	-4	1	0
+queue	1	0	1	2	-7939974988444072205
+run
+status	-1	-2	-1	0
+layer	0	0	1
+layer	0	-1	-1
+layer	0	-3	-1
+status	1	-2	0	0
+run
+layer	-1	-4	0
+layer	-1	0	1
+status	1	-1	1	1
+queue	-1	-5	1	0	0
+retain	0	0	0
+retain	0	0	0
+status	0	-4	-1	1
+run
+retain	-1	1	0
+retain	0	0	1
+run
+layer	1	-1	-1
+run
+queue	-1	-4	-1	1	12
+layer	0	-1	0
+retain	1	0	1
+status	0	-2	0	1
+queue	-1	-4	-1	2	-1108713438318785317
+retain	1	1	0
+status	0	-1	1	1
+status	0	-5	-1	1
+run
+queue	1	-4	-1	0	0
+layer	0	-1	0
+run
+layer	0	-1	-1
+run
+layer	1	-1	-1
+status	1	-4	-1	0
+layer	1	-1	1
+queue	1	0	1	1	15
+status	-1	-1	-1	0
+retain	1	1	1
+retain	1	0	1
+status	1	0	0	0
+layer	-1	-4	-1
+run
+status	0	0	-1	0
+retain	0	-1	0
+retain	1	1	1
+status	1	0	0	1
+queue	1	-1	1	0	0
+queue	0	-5	-1	1	9
+status	0	0	-1	1
+queue	1	-2	-1	0	0
+queue	1	-3	0	1	3
+layer	0	-2	-1
+queue	1	0	0	2	-5661481048515986111
+status	0	-1	0	1
+retain	-1	-1	0
+layer	1	-1	1
+queue	0	-3	0	2	3633990788966555868
+status	1	-1	1	1
+layer	0	-1	1
+layer	-1	0	0
+retain	-1	-1	1
+status	1	-2	-1	0
+queue	0	-4	-1	1	12
+queue	0	-2	-1	1	6
+queue	-1	-1	1	1	12
+run
+retain	-1	1	1
+queue	-1	-3	-1	0	0
+run
+retain	1	1	0
+layer	0	-5	0
+run
+run
+layer	-1	-3	-1
+run
+status	0	-3	0	1
+status	-1	-1	0	1
+status	-1	0	-1	0
+status	-1	-5	1	1
+layer	0	-4	-1
+run
+queue	-1	-1	-1	0	0
+status	1	-3	1	1
+retain	-1	0	1
+status	0	0	1	0
+queue	-1	-4	-1	1	11
+queue	0	-2	0	1	15
+retain	1	1	1
+queue	1	-2	-1	0	0
+run
+status	-1	-3	0	0
+run
+run
+status	-1	-3	0	0
+queue	0	-1	1	2	-2833257091422278175
+layer	1	0	-1
+retain	0	0	0
+queue	-1	-4	0	0	0
+queue	-1	-2	1	0	0
+status	-1	-4	0	1
+queue	1	0	0	1	8
+queue	-1	-1	1	2	3656842908169131455
+run
+status	1	-5	0	1
+queue	0	-1	1	0	0
+status	1	-5	0	0
+layer	1	-1	-1
+status	1	0	-1	0
+retain	0	1	0
+status	-1	-2	-1	1
+retain	1	-1	0
+run
+retain	1	-1	0
+retain	1	-1	1
+retain	0	0	1
+layer	0	-4	-1
+layer	1	-3	-1
+run
+queue	-1	-5	-1	2	-7819291754097469976
+status	1	0	-1	0
+status	-1	-2	0	1
+run
+run
+queue	0	-3	-1	0	0
+run
+status	1	-2	0	1
+status	-1	-5	1	1
+status	0	0	0	1
+layer	-1	-4	1
+run
+status	-1	-1	0	0
+queue	0	-4	1	1	11
+retain	0	0	1
+run
+layer	0	-5	-1
+run
+queue	1	-3	1	0	0
+queue	0	-1	0	0	0
+queue	1	-2	-1	2	7585303393645863126
+layer	0	-1	1
+retain	0	1	0
+queue	1	-1	1	1	0
+queue	1	-3	-1	0	0
+status	-1	-3	-1	1
+queue	1	-3	-1	2	-6412815114368186648
+run
+layer	1	0	-1
+status	1	-1	0	0
+layer	-1	-2	1
+status	0	-1	1	0
+layer	0	-5	1
+queue	1	-4	0	0	0
+status	1	-1	1	0
+queue	1	-1	-1	0	0
+status	0	-3	0	1
+run
+status	0	-4	0	1
+status	0	-5	0	0
+queue	0	-2	1	2	-8749563702119456435
+status	0	-3	-1	0
+status	1	-5	-1	0
+retain	0	0	1
+status	1	-4	1	0
+run
+status	0	-5	0	0
+status	0	0	1	0
+queue	1	-5	1	0	0
+status	-1	-5	0	1
+status	-1	0	1	0
+status	0	-4	-1	0
+status	-1	-2	-1	1
+status	1	0	1	1
+retain	0	0	1
+layer	1	0	1
+retain	-1	1	0
+status	1	0	-1	0
+run
+run
+layer	1	-5	0
+status	0	-2	-1	0
+layer	0	-3	-1
+status	-1	-5	0	1
+layer	-1	-4	1
+status	-1	0	0	0
+status	-1	-3	1	1
+retain	-1	-1	1
+layer	1	-1	1
+retain	1	1	1
+queue	-1	-2	1	1	6
+layer	-1	-3	-1
+run
+queue	-1	-2	0	2	-5556011492110703357
+layer	-1	-3	1
+layer	1	-3	-1
+run
+status	0	-3	1	1
+run
+status	0	-2	1	0
+queue	0	-2	1	1	9
+queue	-1	-2	0	0	0
+run
+status	0	-4	0	0
+queue	1	-2	0	0	0
+queue	-1	0	0	0	0
+layer	1	-5	0
+status	1	-5	-1	0
+layer	-1	0	-1
+retain	1	-1	1
+queue	-1	-2	-1	1	14
+layer	1	0	1
+queue	0	-1	0	2	-1936515152629889415
+layer	1	-4	1
+retain	0	-1	1
+run
+status	-1	-4	0	0
+retain	-1	-1	0
+status	1	0	0	0
+layer	1	-5	-1
+queue	0	-5	1	1	13
+status	0	-4	1	0
+layer	1	-4	1
+run
+layer	-1	-1	1
+run
+status	0	-1	0	0
+layer	1	-2	-1
+queue	1	-2	0	0	0
+retain	-1	-1	1
+run
+layer	0	-5	0
+queue	-1	-3	-1	2	-1975098810275288649
+status	-1	-1	1	0
+status	1	-5	1	1
+run
+status	-1	0	0	1
+layer	1	-2	0
+run
+run
+queue	1	-5	0	1	8
+layer	0	-4	1
+run
+queue	-1	-1	-1	2	9009935779496674528
+retain	-1	1	1
+queue	0	-4	-1	0	0
+status	0	-1	0	0
+status	-1	0	1	0
+status	-1	-1	0	0
+status	0	-2	0	0
+status	1	-3	1	0
+status	0	0	1	1
+queue	1	-5	1	2	-6869735994380896025
+queue	0	-5	0	0	0
+run
+run
+status	1	-3	-1	1
+queue	-1	-4	1	1	4
+retain	0	-1	1
+layer	0	0	1
+status	1	0	0	0
+layer	1	-3	-1
+status	1	0	0	1
+retain	1	-1	1
+retain	-1	0	0
+queue	0	0	1	2	4965714350029214684
+retain	0	1	1
+status	1	-4	0	0
+status	-1	-1	0	1
+layer	0	0	-1
+run
+layer	-1	-1	-1
+status	-1	-2	0	0
+queue	-1	-3	-1	1	6
+status	-1	0	0	1
+queue	0	-4	0	2	-4815706899664343018
+run
+status	-1	-1	1	0
+run
+retain	-1	1	1
+run
+status	1	-4	-1	1
+status	-1	-5	1	0
+run
+run
+run
+status	1	-2	0	1
+retain	-1	-1	1
+status	1	-1	-1	0
+status	0	0	-1	0
+queue	-1	-1	0	1	10
+run
+status	-1	-1	1	1
+status	-1	-3	0	1
+status	0	0	-1	1
+status	-1	-4	0	0
+status	-1	-2	1	0
+queue	0	-1	-1	0	0
+layer	-1	-2	1
+queue	0	-5	0	2	-6225981576952460788
+status	1	-3	1	0
+run
+status	-1	-2	-1	0
+status	-1	-4	1	0
+layer	0	0	1
+status	0	0	-1	0
+layer	0	-2	-1
+retain	0	-1	1
+status	1	-3	1	0
+retain	1	-1	1
+status	0	-3	0	1
+run
+run
+status	-1	-5	-1	0
+layer	0	-5	1
+queue	1	-1	0	1	14
+queue	-1	-1	1	1	3
+status	1	-4	-1	0
+status	1	-2	0	1
+retain	1	1	0
+status	0	-4	-1	0
+status	-1	-3	0	0
+run
+layer	-1	-5	0
+layer	0	-4	0
+status	-1	-2	0	1
+layer	-1	-5	-1
+run
+run
+queue	-1	-3	0	1	15
+run
+run
+status	0	0	0	0
+run
+queue	-1	-1	1	2	-5347943806050471619
+status	1	-3	-1	0
+run
+layer	1	-2	0
+status	1	0	-1	1
+queue	-1	-4	0	0	0
+retain	1	1	1
+run
+retain	-1	-1	1
+retain	1	1	1
+status	-1	-2	1	1
+status	-1	-2	0	0
+status	1	-2	0	0
+status	1	-1	-1	1
+queue	0	-5	0	2	-4050981058947575906
+layer	-1	-5	0
+queue	-1	0	0	1	2
+retain	-1	0	1
+layer	0	-4	1
+layer	-1	-3	-1
+run
+layer	1	-4	-1
+queue	1	-4	-1	2	-1281351987330721702
+status	0	-5	1	0
+layer	1	0	1
+status	0	0	0	1
+status	-1	-1	0	0
+run
+run
+layer	0	-3	1
+status	-1	0	1	1
+queue	1	-5	-1	1	14
+retain	0	-1	1
+run
+layer	1	-3	0
+run
+status	-1	-2	-1	0
+queue	-1	-1	-1	0	0
+queue	-1	0	1	2	7723158630719227463
+status	0	-3	0	1
+status	1	-4	1	0
+status	-1	-1	-1	1
+queue	-1	-1	1	2	-5676690582619642201
+status	0	-4	-1	1
+layer	0	-3	-1
+retain	0	1	1
+status	1	-1	0	0
+status	0	-5	1	1
+queue	-1	-3	-1	2	4760664687641237786
+status	0	-5	0	0
+status	0	-2	-1	1
+status	-1	-4	-1	1
+queue	0	-5	1	1	5
+status	-1	-5	-1	0
+status	0	-3	0	1
+queue	0	-5	-1	0	0
+status	0	-3	-1	0
+run
+queue	1	-1	-1	2	7277314807453869894
+status	0	-5	-1	1
+status	0	-1	0	0
+queue	-1	-3	1	2	-119360325734625406
+layer	0	0	0
+status	0	0	0	1
+retain	0	0	1
+queue	-1	-5	-1	0	0
+run
+status	1	-5	-1	1
+layer	0	-3	1
+queue	0	-5	0	2	7315025060216532244
+run
+queue	1	-4	-1	1	6
+run
+status	1	-1	1	1
+layer	0	-1	0
+retain	-1	1	0
+run
+retain	1	-1	0
+layer	0	-4	0
+layer	0	-2	1
+status	1	-2	1	0
+retain	0	1	1
+layer	1	-3	0
+layer	-1	-1	-1
+retain	0	0	1
+queue	1	0	0	1	2
+status	1	-5	1	0
+retain	-1	-1	1
+queue	1	-3	1	1	10
+layer	0	-3	-1
+status	0	-2	1	1
+status	-1	-4	-1	0
+queue	-1	-3	1	0	0
+status	0	-4	0	1
+status	1	-5	1	1
+status	1	-1	1	1
+status	0	-2	-1	1
+retain	-1	-1	0
+queue	-1	-1	0	2	1424095220550742543
+status	1	0	1	1
+status	1	-3	-1	1
+run
+layer	-1	-4	1
+retain	-1	1	1
+status	1	-3	1	1
+layer	0	-4	1
+queue	1	-3	-1	2	-4640234136241258138
+status	0	0	1	0
+status	1	-3	-1	1
+status	0	-3	-1	0
+queue	-1	0	0	1	10
+run
+queue	-1	0	0	0	0
+layer	-1	-4	0
+run
+status	0	0	0	1
+layer	0	-5	0
+status	-1	-5	1	1
+status	1	-5	0	0
+run
+run
+run
+status	1	-4	0	0
+layer	0	-4	1
+layer	-1	-3	-1
+retain	-1	1	0
+layer	1	-2	-1
+status	0	-3	0	0
+queue	0	-5	0	1	10
+status	0	-1	-1	0
+retain	0	-1	0
+run
+retain	0	0	0
+retain	0	0	1
+queue	0	0	-1	2	530017420418442509
+layer	0	-3	-1
+queue	-1	-1	1	2	-8239125401937695841
+status	1	-3	-1	0
+run
+run
+status	1	-4	0	0
+status	1	-2	-1	0
+retain	-1	0	0
+run
+queue	0	-2	-1	0	0
+status	1	-1	-1	0
+status	1	-1	1	1
+status	1	0	1	1
+retain	0	1	0
+layer	0	0	-1
+layer	-1	-2	0
+status	0	-2	0	1
+status	-1	-4	-1	1
+status	-1	-2	0	0
+queue	-1	0	0	2	2454686119428555364
+queue	-1	-2	-1	1	5
+status	0	-3	1	1
+status	-1	-1	-1	1
+layer	0	-4	1
+run
+run
+queue	-1	-1	1	2	-5356563187479978820
+status	0	-2	0	0
+run
+status	-1	0	-1	0
+retain	0	0	1
+retain	-1	-1	1
+status	-1	0	0	0
+run
+layer	-1	-1	0
+status	-1	0	-1	0
+status	0	-2	0	0
+queue	1	-1	1	0	0
+retain	1	-1	1
+status	0	-4	0	1
+layer	1	-1	0
+queue	-1	-2	0	2	-6189616056743196608
+queue	0	-3	1	2	-9161891190682734621
+status	0	-3	1	0
+status	-1	-1	1	0
+status	1	-3	0	0
+retain	1	-1	0
+layer	-1	-1	-1
+layer	0	-1	1
+queue	0	-2	1	2	-4768411227741907399
+run
+queue	1	-5	1	0	0
+queue	0	-1	1	1	1
+retain	-1	0	0
+status	-1	0	-1	0
+run
+status	-1	-3	0	0
+status	0	-2	-1	0
+queue	0	-4	0	0	0
+status	-1	-2	1	1
+status	1	-1	0	0
+run
+queue	0	-5	1	2	4282269259177562798
+status	-1	-2	-1	0
+retain	-1	1	1
+queue	1	-2	1	0	0
+layer	-1	-1	-1
+status	0	-1	0	0
+status	0	-2	1	0
+status	0	-4	1	1
+layer	-1	-5	1
+retain	0	-1	0
+status	-1	0	-1	1
+queue	-1	-5	1	2	3835469241705638634
+queue	-1	-4	0	0	0
+retain	-1	0	1
+retain	-1	1	0
+queue	-1	-3	-1	0	0
+queue	0	-3	1	0	0
+layer	0	-1	0
+run
+status	-1	-4	0	0
+layer	1	-5	-1
+run
+retain	1	0	0
+retain	0	1	0
+run
+run
+retain	0	0	0
+queue	0	-5	1	1	6
+retain	0	-1	0
+run
+run
+queue	0	-2	-1	2	7989961488274394892
+status	0	-1	-1	1
+status	-1	-5	0	0
+status	-1	-3	0	0
+status	-1	-2	0	0
+status	-1	-4	-1	1
+retain	1	0	1
+run
+run
+run
+retain	1	0	1
+queue	-1	0	0	1	11
+status	1	-5	0	1
+status	0	-5	-1	0
+queue	1	0	-1	0	0
+queue	-1	0	0	1	12
+layer	-1	-5	1
+status	0	0	1	1
+queue	1	-5	-1	1	9
+retain	-1	0	0
+retain	1	1	0
+status	1	-5	-1	0
+status	0	-2	1	0
+run
+retain	1	0	0
+run
+queue	-1	-4	1	1	3
+status	1	0	-1	0
+status	-1	-5	-1	1
+status	0	0	1	0
+layer	1	-3	1
+run
+status	0	-3	0	1
+run
+status	0	0	-1	0
+status	-1	-4	0	0
+run
+status	-1	-2	0	0
+retain	0	1	0
+status	1	-2	-1	1
+layer	1	-4	0
+run
+retain	1	1	1
+layer	-1	-4	-1
+status	-1	-1	0	0
+retain	0	0	0
+retain	-1	-1	1
+run
+retain	-1	-1	1
+status	0	-5	0	1
+layer	1	-2	1
+status	0	-2	0	0
+retain	0	0	1
+run
+status	-1	-5	-1	0
+queue	-1	-5	1	2	8285902742489271980
+status	1	0	0	0
+status	0	-4	0	0
+status	0	-3	-1	0
+run
+queue	0	-4	0	0	0
+retain	0	-1	1
+run
+retain	0	0	0
+queue	0	-5	1	2	-3977779438053927120
+layer	1	-5	1
+queue	1	0	-1	0	0
+run
+status	1	-2	0	1
+retain	1	1	1
+run
+run
+queue	1	-2	-1	1	11
+status	-1	-5	0	1
+retain	0	0	1
+queue	0	-3	-1	2	3076571433236381839
+queue	1	0	1	1	3
+layer	1	-1	1
+layer	0	-4	-1
+retain	1	1	0
+layer	0	0	0
+run
+status	1	0	0	0
+status	-1	-2	-1	1
+retain	1	1	1
+queue	1	0	-1	2	4953548292886897217
+status	0	0	0	1
+retain	1	0	1
+layer	0	-3	1
+run
+layer	0	0	1
+status	1	-3	-1	0
+status	0	-2	0	1
+queue	-1	-2	0	2	4252299131582695982
+retain	-1	1	0
+queue	1	0	1	2	3180530819249816797
+layer	0	-3	0
+run
+status	1	-1	-1	0
+run
+run
+status	-1	-4	-1	1
+layer	0	-4	-1
+layer	1	-4	0
+retain	-1	1	1
+layer	1	-3	-1
+status	-1	-4	0	0
+run
+layer	1	-2	1
+layer	0	0	-1
+run
+run
+status	-1	0	1	1
+run
+status	-1	0	0	1
+queue	1	-3	1	1	3
+status	1	-2	0	0
+run
+status	-1	0	0	1
+queue	0	-5	-1	1	5
+run
+layer	1	0	-1
+run
+run
+run
+layer	1	0	1
+queue	-1	-3	-1	0	0
+status	1	-2	1	0
+run
+run
+queue	-1	-5	0	0	0
+status	0	0	1	1
+queue	1	0	1	0	0
+retain	0	0	1
+status	1	-5	0	0
+queue	-1	-4	-1	2	65246336303001393
+layer	0	-1	0
+retain	-1	-1	0
+status	1	-4	-1	1
+status	0	0	-1	0
+run
+queue	1	-3	-1	2	8912947110761584461
+layer	0	0	-1
+status	0	-3	1	0
+queue	-1	-2	-1	1	13
+queue	0	-4	-1	1	9
+status	0	-4	0	1
+status	-1	-3	1	1
+status	0	-2	-1	1
+status	1	-2	1	1
+queue	1	-3	1	1	1
+retain	-1	0	1
+queue	1	-3	1	2	-72411052431845806
+queue	1	0	0	0	0
+retain	1	0	1
+status	0	-4	1	1
+queue	0	-3	-1	0	0
+queue	1	-4	-1	2	2661419499655721533
+run
+retain	-1	1	0
+retain	1	-1	1
+queue	-1	-3	0	2	4075670759815284030
+run
+status	1	-3	-1	1
+run
+layer	1	-5	0
+status	-1	-3	1	1
+retain	-1	1	1
+queue	-1	-5	-1	2	2981533385132197724
+status	1	-5	0	1
+run
+run
+layer	1	-3	1
+run
+status	0	-2	0	1
+status	0	-4	1	0
+run
+status	0	-4	1	0
+run
+run
+status	0	-3	0	1
+status	1	-2	-1	0
+queue	0	-2	-1	1	11
+retain	1	1	0
+status	0	-2	0	1
+queue	-1	-3	1	2	-957462266210484464
+run
+status	-1	-3	-1	0
+status	0	-1	-1	1
+run
+retain	1	0	0
+status	-1	-2	0	1
+status	-1	-5	-1	1
+status	-1	-3	0	0
+retain	0	-1	0
+retain	1	-1	1
+status	0	-2	0	1
+run
+run
+layer	0	-3	0
+retain	1	-1	1
+queue	-1	-1	0	0	0
+queue	-1	0	-1	2	-8633889719931286264
+queue	0	-4	0	2	1176764337156510155
+run
+status	1	0	0	1
+retain	1	0	1
+status	1	-5	1	1
+status	-1	-2	-1	1
+queue	-1	0	1	0	0
+retain	-1	1	0
+layer	-1	0	1
+queue	1	-4	0	2	4521479934229939372
+layer	1	-2	-1
+run
+run
+status	1	0	1	0
+run
+run
+layer	1	-1	1
+status	-1	-4	-1	1
+layer	-1	-2	-1
+layer	0	0	-1
+layer	1	-1	0
+queue	0	0	-1	1	8
+layer	-1	-4	0
+run
+layer	-1	-5	0
+layer	1	-4	0
+run
+retain	-1	0	0
+queue	-1	-2	-1	1	12
+status	-1	-5	1	1
+queue	1	-2	-1	0	0
+status	-1	0	0	1
+status	1	-4	0	0
+status	1	-5	0	0
+status	0	-4	1	0
+status	0	-3	-1	0
+layer	-1	-4	0
+run
+queue	1	-5	-1	1	11
+run
+layer	0	-1	1
+run
+retain	1	0	1
+run
+run
+status	-1	-2	0	1
+queue	1	-2	-1	0	0
+run
+retain	-1	-1	1
+queue	0	-2	1	1	14
+status	-1	-4	1	0
+layer	1	0	-1
+status	1	0	-1	0
+retain	0	0	1
+layer	0	-3	-1
+status	0	-3	1	0
+queue	1	-1	-1	2	512003149616195796
+layer	-1	-5	1
+layer	1	-5	0
+retain	0	1	1
+queue	0	-5	1	0	0
+layer	0	-1	1
+layer	-1	-5	1
+queue	1	-3	-1	2	-8703078260654835239
+queue	-1	-2	0	1	7
+queue	-1	0	0	1	15
+layer	0	-3	0
+retain	-1	0	1
+queue	0	-3	-1	1	5
+status	0	-3	1	1
+retain	-1	1	1
+queue	0	-5	0	0	0
+queue	1	0	0	2	8309045759942474666
+run
+status	0	-1	-1	1
+queue	-1	-3	1	0	0
+status	-1	-4	1	1
+queue	0	-4	1	1	6
+status	0	-5	-1	0
+queue	0	-2	1	0	0
+retain	0	1	1
+status	1	-3	-1	1
+layer	0	0	0
+queue	1	-2	1	2	5873975888057222921
+status	-1	-1	0	0
+run
+run
+status	1	0	1	1
+queue	0	-3	1	2	-5690842643279837670
+queue	0	-4	0	2	-6330181940267792349
+layer	1	-2	-1
+retain	-1	-1	1
+retain	1	-1	1
+queue	-1	-2	0	1	13
+status	1	-2	-1	1
+status	0	-2	0	0
+status	-1	-2	0	1
+retain	1	0	0
+status	-1	-3	-1	0
+run
+status	-1	-5	1	0
+retain	0	0	1
+status	-1	-4	0	1
+layer	0	-4	-1
+status	0	-4	-1	1
+run
+retain	1	0	0
+retain	0	-1	0
+status	-1	-2	0	0
+layer	1	-2	0
+layer	-1	-3	-1
+run
+queue	1	-1	-1	2	7355063130870673367
+run
+layer	0	-3	0
+status	-1	-2	0	1
+status	0	-3	0	0
+status	1	-4	-1	0
+status	0	-5	0	0
+retain	0	-1	1
+run
+queue	1	-1	-1	0	0
+status	1	-5	0	1
+status	-1	-4	-1	1
+layer	1	-2	-1
+run
+queue	1	-5	0	2	661986513862000064
+retain	-1	1	0
+status	-1	-1	0	0
+queue	0	-2	-1	2	-4748185445675160877
+run
+run
+queue	1	0	1	2	-1060545965328864905
+queue	0	-2	1	0	0
+queue	-1	-2	1	0	0
+status	1	-3	0	0
+queue	0	-4	0	2	-4296235742772298001
+retain	1	-1	0
+status	-1	0	1	1
+retain	-1	0	1
+run
+status	1	-5	0	0
+layer	1	-5	1
+status	0	-1	1	1
+layer	-1	-2	-1
+status	-1	-1	0	0
+status	-1	-1	-1	0
+status	0	-4	0	1
+status	-1	-4	-1	1
+retain	1	1	0
+status	0	-3	1	1
+status	-1	-3	-1	1
+layer	0	0	1
+layer	1	-3	0
+retain	0	1	0
+queue	-1	0	-1	0	0
+run
+queue	0	-4	0	2	-6904534602925024280
+layer	1	-2	1
+layer	0	-5	0
+status	-1	-3	-1	0
+run
+status	-1	-4	1	1
+retain	0	-1	0
+status	0	0	-1	1
+status	-1	0	0	0
+status	1	-2	-1	0
+queue	1	-3	-1	2	-3637318326184854014
+status	1	-4	-1	0
+retain	1	1	1
+queue	0	0	-1	1	0
+layer	-1	-1	0
+status	-1	-2	1	1
+status	0	-2	-1	0
+run
+queue	0	-4	1	0	0
+layer	1	0	0
+retain	0	0	1
+status	0	-1	-1	1
+status	-1	-2	-1	1
+queue	-1	-2	0	1	10
+status	0	-1	-1	1
+queue	-1	-3	-1	2	-1265727299804885094
+layer	0	0	1
+retain	0	1	0
+status	0	0	1	0
+run
+status	0	-3	1	1
+status	1	-2	1	1
+status	-1	0	-1	0
+retain	1	-1	0
+layer	0	-4	-1
+status	-1	-5	0	1
+retain	-1	0	0
+retain	1	0	1
+run
+layer	0	-4	0
+status	0	-2	-1	1
+status	0	-2	0	1
+status	-1	-5	-1	1
+run
+retain	0	0	0
+status	1	-4	-1	1
+status	0	-1	1	0
+run
+queue	1	-1	0	2	8290762616017044473
+status	0	-3	1	0
+queue	0	-2	1	2	6901095020508674194
+queue	1	-5	-1	0	0
+status	0	-4	0	0
+layer	0	-5	1
+queue	1	-4	1	0	0
+status	-1	0	1	1
+retain	0	0	1
+queue	0	-3	1	2	6827884451728072397
+status	-1	-5	0	0
+run
+status	-1	0	-1	0
+run
+run
+retain	1	-1	0
+queue	0	-3	1	1	11
+run
+status	0	-2	-1	0
+status	0	-2	0	0
+queue	1	-2	1	1	10
+queue	1	-2	0	1	1
+status	1	0	0	1
+status	0	-4	0	1
+status	0	-1	1	1
+layer	1	-1	1
+queue	-1	-2	-1	1	13
+run
+status	0	-4	1	0
+retain	1	0	0
+queue	-1	-1	0	0	0
+layer	1	-3	0
+queue	0	-4	0	1	6
+queue	1	-3	-1	2	-9215322112925505314
+status	1	0	1	0
+retain	0	0	0
+layer	0	-2	-1
+retain	1	1	1
+status	0	-1	-1	0
+queue	0	-2	1	0	0
+layer	-1	-1	-1
+queue	-1	-3	1	1	13
+queue	1	-1	0	2	-3481353006553048707
+status	1	-4	-1	0
+status	1	0	-1	0
+run
+status	-1	0	0	0
+status	0	-5	1	1
+layer	0	-1	1
+retain	1	-1	1
+retain	1	1	0
+queue	-1	-1	-1	1	12
+retain	-1	-1	0
+run
+status	-1	-3	0	0
+status	-1	-1	-1	1
+status	0	-2	-1	0
+retain	0	-1	1
+layer	0	0	-1
+layer	-1	-4	0
+run
+queue	0	-1	-1	2	-8895447028071850420
+queue	-1	-4	-1	0	0
+queue	0	0	1	0	0
+status	0	0	1	0
+layer	-1	-3	0
+retain	-1	-1	1
+status	-1	-3	-1	1
+retain	-1	0	1
+queue	1	-4	1	0	0
+status	-1	-5	1	1
+status	-1	0	-1	0
+status	1	-3	-1	0
+layer	-1	-4	1
+retain	0	1	0
+status	1	-2	0	1
+retain	1	0	1
+queue	1	-3	0	1	11
+run
+queue	-1	-5	0	1	10
+retain	0	0	0
+retain	0	-1	1
+run
+run
+queue	1	-1	0	0	0
+retain	1	1	0
+run
+queue	0	-2	0	2	-5654154946852612811
+status	1	0	0	1
+status	0	-3	1	1
+status	0	-5	-1	1
+retain	0	-1	1
+layer	1	0	1
+queue	0	-2	-1	1	3
+run
+status	0	-1	-1	1
+queue	1	-5	1	0	0
+status	1	-5	1	0
+status	1	-5	1	0
+status	0	-4	-1	1
+queue	1	0	1	2	-3356632798802184582
+queue	0	0	-1	2	-3248821927240236742
+retain	1	-1	1
+queue	-1	-4	-1	1	14
+queue	-1	-5	-1	2	4057784699173472228
+run
+status	1	-5	1	0
+run
+queue	-1	-3	-1	1	13
+retain	1	-1	0
+status	0	-5	1	0
+status	0	-3	-1	0
+queue	0	-5	1	1	2
+layer	0	-2	0
+retain	-1	1	0
+queue	1	0	0	2	-5752261466771213401
+status	0	-2	1	0
+layer	0	-3	1
+layer	1	-5	-1
+retain	0	1	0
+status	1	-2	-1	0
+status	1	-5	1	0
+retain	1	1	1
+queue	0	-5	-1	0	0
+run
+retain	1	0	0
+layer	-1	0	1
+queue	-1	-1	0	1	10
+status	-1	0	0	1
+status	1	-4	0	1
+queue	0	-4	0	2	-1972875269332135604
+layer	0	0	0
+retain	-1	0	1
+status	1	-3	-1	0
+status	1	-4	-1	1
+status	0	-5	0	0
+run
+status	1	-1	1	0
+status	1	-4	0	1
+layer	1	-3	-1
+queue	1	-2	-1	1	13
+queue	1	-4	1	1	10
+queue	1	-1	-1	1	12
+status	0	0	1	1
+retain	-1	1	0
+queue	-1	-5	1	0	0
+queue	1	-3	-1	0	0
+status	1	-3	-1	0
+layer	0	-1	0
+layer	-1	-4	-1
+run
+status	-1	-1	1	1
+status	0	0	-1	0
+retain	-1	1	1
+status	-1	0	1	0
+retain	1	-1	0
+run
+queue	1	-3	1	2	-7614678427326876358
+run
+status	1	-2	1	0
+status	1	-4	1	1
+run
+run
+retain	-1	0	1
+queue	1	-2	1	2	-5175558682327028339
+queue	1	-3	1	0	0
+queue	0	-4	1	2	-8883239485615205910
+status	-1	-5	-1	0
+layer	0	0	0
+layer	-1	-1	-1
+layer	-1	-1	0
+run
+status	1	-1	1	1
+retain	-1	1	0
+status	0	-2	0	0
+status	0	-3	-1	0
+queue	-1	0	1	1	0
+status	1	-4	-1	0
+retain	0	-1	1
+run
+layer	-1	-3	-1
+status	1	0	0	0
+status	1	-2	0	1
+layer	1	-5	-1
+layer	1	-4	0
+status	-1	0	-1	1
+retain	1	1	1
+layer	1	-5	0
+layer	-1	-3	1
+run
+status	0	-4	1	1
+queue	-1	-4	-1	1	6
+run
+layer	-1	-5	-1
+status	0	-3	1	0
+retain	1	0	0
+layer	1	-3	1
+layer	-1	-2	1
+status	-1	-2	1	0
+run
+queue	0	-1	1	2	-6175131517235556296
+retain	0	0	1
+queue	1	-1	0	1	15
+retain	0	1	1
+layer	-1	-3	-1
+run
+status	1	0	0	1
+run
+status	-1	-2	0	1
+layer	-1	-5	1
+layer	0	0	0
+status	0	-1	-1	0
+status	-1	-2	1	1
+status	0	-2	0	0
+retain	1	-1	0
+layer	1	0	0
+status	-1	-1	0	0
+status	1	-3	1	1
+layer	0	-4	0
+queue	1	-5	-1	1	10
+layer	1	-2	0
+retain	-1	1	1
+queue	1	-3	0	1	6
+retain	0	-1	1
+status	1	-3	1	0
+status	-1	-3	1	1
+status	0	-1	0	1
+status	-1	-1	1	1
+queue	0	0	0	1	7
+status	0	-3	0	1
+status	0	-1	1	1
+queue	-1	0	0	1	7
+queue	-1	-1	0	0	0
+status	1	-1	1	1
+status	0	0	-1	1
+retain	0	0	1
+queue	-1	-4	-1	2	4034585003809435056
+status	1	-3	-1	1
+run
+status	-1	0	0	1
+retain	0	-1	1
+layer	-1	-1	0
+run
+layer	1	-5	-1
+status	1	0	1	1
+status	1	-5	0	0
+run
+queue	1	-2	-1	0	0
+layer	0	-4	-1
+run
+retain	1	1	1
+layer	-1	-4	1
+retain	-1	0	1
+status	1	-5	-1	1
+status	0	-4	0	1
+retain	1	-1	1
+status	0	-5	0	0
+retain	0	-1	1
+queue	1	-4	0	1	8
+queue	0	-2	0	0	0
+retain	-1	0	1
+layer	-1	-4	-1
+layer	0	-3	-1
+queue	0	-3	0	0	0
+retain	-1	-1	0
+run
+layer	1	-5	0
+queue	0	0	1	0	0
+status	1	-3	1	0
+retain	1	0	0
+queue	-1	-1	-1	0	0
+queue	-1	-1	0	1	12
+status	0	-5	-1	0
+layer	-1	0	0
+status	1	-3	0	0
+layer	1	-5	0
+retain	-1	1	0
+run
+queue	0	-1	0	2	4636965722683307386
+layer	1	-3	0
+layer	1	0	0
+queue	1	-5	-1	1	1
+status	0	-3	-1	1
+status	-1	-5	-1	0
+queue	0	-1	1	2	7418375175878268254
+run
+queue	1	-2	0	2	3329886133352478757
+layer	-1	-4	0
+run
+layer	1	-2	1
+layer	0	-3	-1
+run
+status	-1	-2	1	1
+layer	0	-1	-1
+retain	0	-1	1
+queue	0	-3	0	2	-6838251857729107941
+layer	-1	-1	0
+layer	0	0	0
+queue	1	-3	1	1	14
+retain	0	-1	1
+status	-1	-5	-1	1
+queue	0	-4	0	2	-5889453514718242460
+status	1	-2	0	1
+retain	0	-1	0
+status	-1	0	-1	1
+retain	0	-1	1
+queue	-1	0	1	2	-6954611930704665609
+run
+queue	0	-2	0	2	-805567919531138920
+status	0	0	0	1
+run
+run
+status	-1	-1	0	0
+retain	-1	-1	0
+queue	-1	0	0	2	-8089549853529817908
+status	0	0	-1	0
+layer	1	-4	1
+status	1	-2	-1	0
+status	1	-2	1	0
+run
+status	0	-1	0	1
+retain	0	0	0
+layer	1	-2	1
+run
+status	0	0	-1	0
+retain	1	0	1
+status	1	-1	-1	1
+run
+queue	0	0	-1	0	0
+status	-1	-5	1	1
+status	0	-2	0	1
+retain	1	-1	1
+layer	0	-4	0
+layer	1	-4	-1
+status	1	-4	-1	0
+retain	0	0	0
+queue	1	-5	0	1	11
+status	1	0	-1	0
+status	-1	-4	0	1
+run
+layer	-1	-2	1
+queue	1	-1	1	0	0
+queue	0	-5	0	0	0
+retain	-1	0	1
+retain	-1	0	0
+status	-1	-5	0	0
+layer	-1	-5	0
+queue	0	-2	-1	1	13
+layer	1	-2	1
+queue	0	-4	-1	2	-7510574959666383225
+run
+retain	1	0	0
+run
+status	0	-4	-1	0
+run
+status	-1	-5	0	0
+retain	0	1	1
+status	1	-4	0	1
+queue	0	-3	0	0	0
+queue	0	-2	-1	0	0
+status	-1	-4	0	0
+run
+status	1	-3	-1	1
+layer	1	0	0
+status	-1	-5	1	1
+layer	-1	-3	0
+status	-1	-1	-1	1
+run
+layer	-1	-1	-1
+run
+run
+layer	-1	-2	-1
+status	-1	-1	0	1
+layer	-1	-5	0
+queue	-1	-5	-1	0	0
+retain	0	0	0
+status	0	-5	1	1
+retain	1	-1	0
+status	0	-4	0	1
+status	-1	0	0	1
+run
+status	0	-1	1	0
+run
+layer	-1	-1	0
+retain	-1	0	1
+status	1	-5	0	1
+status	1	0	-1	0
+retain	-1	0	0
+queue	0	-1	-1	0	0
+run
+retain	-1	0	0
+status	0	0	1	1
+status	-1	-1	-1	0
+run
+status	-1	0	-1	1
+queue	1	-2	-1	0	0
+retain	0	1	1
+retain	1	-1	0
+retain	0	1	1
+retain	0	-1	1
+status	1	0	0	0
+layer	-1	-5	-1
+status	1	-5	0	1
+queue	-1	-4	-1	2	6882694386304294691
+layer	0	0	0
+run
+status	-1	-1	-1	1
+retain	1	1	0
+run
+layer	1	-2	1
+retain	-1	-1	0
+retain	1	1	1
+queue	0	-3	0	0	0
+layer	1	-3	-1
+run
+run
+run
+layer	0	-5	-1
+run
+retain	1	0	0
+status	1	-4	1	0
+status	0	-5	-1	1
+run
+queue	1	-2	0	2	6040584022044058344
+layer	-1	-2	-1
+status	-1	-3	-1	1
+status	1	-3	0	1
+status	1	-2	1	1
+queue	-1	-2	0	2	5734731864738222916
+status	-1	-3	1	1
+queue	-1	-3	0	1	15
+retain	0	-1	1
+status	0	-5	0	1
+run
+status	1	0	1	0
+run
+queue	1	-1	-1	2	-6113290225448778824
+status	-1	-1	1	1
+layer	1	-5	-1
+status	0	-4	0	0
+status	1	-4	0	0
+status	-1	-4	0	0
+status	0	0	-1	0
+status	0	-2	-1	1
+queue	1	-1	1	0	0
+queue	0	-3	0	0	0
+status	0	-2	0	0
+layer	-1	-4	1
+layer	0	-5	-1
+layer	0	-4	0
+run
+queue	1	-3	0	2	974099510822072093
+status	-1	-5	-1	0
+status	0	-1	1	1
+status	-1	-3	-1	1
+status	1	0	1	0
+status	1	-4	-1	1
+retain	-1	-1	0
+layer	1	-3	-1
+queue	1	-1	1	0	0
+queue	0	-4	0	1	7
+status	1	-3	1	1
+layer	1	-5	1
+queue	1	-1	-1	2	-1351499619608291717
+run
+retain	1	1	1
+run
+queue	1	-2	1	1	14
+queue	-1	-5	1	1	5
+layer	-1	-3	0
+status	0	-1	0	1
+layer	1	-3	-1
+layer	0	-2	-1
+retain	1	-1	1
+status	-1	-1	0	0
+queue	0	-3	0	0	0
+queue	0	-4	0	1	5
+layer	-1	-2	-1
+status	0	-4	-1	1
+queue	0	0	1	2	8171592849219164059
+queue	1	-1	-1	1	15
+status	1	-4	0	0
+status	0	-3	-1	0
+status	-1	-3	1	1
+run
+status	-1	-3	1	1
+retain	0	-1	1
+status	-1	-5	0	1
+layer	0	-5	0
+status	0	-5	1	1
+run
+queue	0	0	1	2	3491821688301811560
+queue	0	-3	0	0	0
+layer	-1	0	1
+run
+run
+layer	0	-3	-1
+status	0	-4	1	1
+layer	1	0	1
+queue	-1	0	0	0	0
+run
+queue	1	-2	-1	0	0
+status	0	-3	0	1
+layer	1	-4	-1
+status	-1	-4	0	0
+status	-1	-2	1	0
+run
+status	-1	-3	1	1
+retain	-1	0	1
+run
+queue	0	-2	1	1	5
+status	1	-1	0	1
+retain	1	1	0
+layer	1	-5	0
+status	1	-3	-1	1
+queue	-1	-2	-1	0	0
+status	-1	0	-1	0
+status	0	-2	-1	0
+queue	0	0	0	0	0
+layer	1	-3	1
+status	0	-5	-1	0
+layer	1	-3	-1
+layer	0	-5	0
+layer	1	-4	-1
+run
+layer	0	-3	1
+retain	0	-1	0
+run
+queue	-1	-3	1	0	0
+retain	-1	-1	1
+status	0	-1	1	0
+status	1	-3	1	0
+status	0	-3	1	0
+retain	-1	0	1
+status	1	0	1	0
+retain	1	0	1
+queue	-1	-2	1	1	9
+status	-1	-3	0	0
+status	1	-3	0	1
+run
+layer	-1	-5	-1
+queue	1	0	-1	1	0
+layer	0	-5	0
+retain	1	-1	1
+status	0	-3	-1	1
+queue	-1	-3	1	2	2651561795633663378
+queue	0	-2	1	0	0
+status	-1	-1	0	1
+queue	0	-1	0	1	10
+layer	0	-2	-1
+queue	-1	-3	-1	2	-6116587657143896093
+queue	1	-3	-1	2	4377537729725189692
+status	1	-5	1	1
+run
+retain	-1	1	1
+layer	-1	-2	0
+queue	0	-1	0	0	0
+run
+run
+layer	0	-2	0
+run
+layer	-1	-5	-1
+layer	-1	-4	-1
+layer	-1	-3	-1
+layer	-1	-2	-1
+layer	-1	-1	-1
+layer	-1	0	-1
+layer	-1	1	-1
+layer	-1	2	-1
+layer	-1	3	-1
+layer	-1	4	-1
+layer	-1	5	-1
+layer	-1	6	-1
+layer	-1	7	-1
+layer	-1	8	-1
+layer	-1	9	-1
+layer	-1	10	-1
+layer	-1	11	-1
+layer	-1	12	-1
+layer	-1	13	-1
+layer	-1	14	-1
+layer	-1	15	-1
+layer	-1	16	-1
+layer	-1	17	-1
+layer	-1	18	-1
+layer	-1	19	-1
+layer	-1	20	-1
+layer	-1	-5	0
+layer	-1	-4	0
+layer	-1	-3	0
+layer	-1	-2	0
+layer	-1	-1	0
+layer	-1	0	0
+layer	-1	1	0
+layer	-1	2	0
+layer	-1	3	0
+layer	-1	4	0
+layer	-1	5	0
+layer	-1	6	0
+layer	-1	7	0
+layer	-1	8	0
+layer	-1	9	0
+layer	-1	10	0
+layer	-1	11	0
+layer	-1	12	0
+layer	-1	13	0
+layer	-1	14	0
+layer	-1	15	0
+layer	-1	16	0
+layer	-1	17	0
+layer	-1	18	0
+layer	-1	19	0
+layer	-1	20	0
+layer	-1	-5	1
+layer	-1	-4	1
+layer	-1	-3	1
+layer	-1	-2	1
+layer	-1	-1	1
+layer	-1	0	1
+layer	-1	1	1
+layer	-1	2	1
+layer	-1	3	1
+layer	-1	4	1
+layer	-1	5	1
+layer	-1	6	1
+layer	-1	7	1
+layer	-1	8	1
+layer	-1	9	1
+layer	-1	10	1
+layer	-1	11	1
+layer	-1	12	1
+layer	-1	13	1
+layer	-1	14	1
+layer	-1	15	1
+layer	-1	16	1
+layer	-1	17	1
+layer	-1	18	1
+layer	-1	19	1
+layer	-1	20	1
+layer	0	-5	-1
+layer	0	-4	-1
+layer	0	-3	-1
+layer	0	-2	-1
+layer	0	-1	-1
+layer	0	0	-1
+layer	0	1	-1
+layer	0	2	-1
+layer	0	3	-1
+layer	0	4	-1
+layer	0	5	-1
+layer	0	6	-1
+layer	0	7	-1
+layer	0	8	-1
+layer	0	9	-1
+layer	0	10	-1
+layer	0	11	-1
+layer	0	12	-1
+layer	0	13	-1
+layer	0	14	-1
+layer	0	15	-1
+layer	0	16	-1
+layer	0	17	-1
+layer	0	18	-1
+layer	0	19	-1
+layer	0	20	-1
+layer	0	-5	0
+layer	0	-4	0
+layer	0	-3	0
+layer	0	-2	0
+layer	0	-1	0
+layer	0	0	0
+layer	0	1	0
+layer	0	2	0
+layer	0	3	0
+layer	0	4	0
+layer	0	5	0
+layer	0	6	0
+layer	0	7	0
+layer	0	8	0
+layer	0	9	0
+layer	0	10	0
+layer	0	11	0
+layer	0	12	0
+layer	0	13	0
+layer	0	14	0
+layer	0	15	0
+layer	0	16	0
+layer	0	17	0
+layer	0	18	0
+layer	0	19	0
+layer	0	20	0
+layer	0	-5	1
+layer	0	-4	1
+layer	0	-3	1
+layer	0	-2	1
+layer	0	-1	1
+layer	0	0	1
+layer	0	1	1
+layer	0	2	1
+layer	0	3	1
+layer	0	4	1
+layer	0	5	1
+layer	0	6	1
+layer	0	7	1
+layer	0	8	1
+layer	0	9	1
+layer	0	10	1
+layer	0	11	1
+layer	0	12	1
+layer	0	13	1
+layer	0	14	1
+layer	0	15	1
+layer	0	16	1
+layer	0	17	1
+layer	0	18	1
+layer	0	19	1
+layer	0	20	1
+layer	1	-5	-1
+layer	1	-4	-1
+layer	1	-3	-1
+layer	1	-2	-1
+layer	1	-1	-1
+layer	1	0	-1
+layer	1	1	-1
+layer	1	2	-1
+layer	1	3	-1
+layer	1	4	-1
+layer	1	5	-1
+layer	1	6	-1
+layer	1	7	-1
+layer	1	8	-1
+layer	1	9	-1
+layer	1	10	-1
+layer	1	11	-1
+layer	1	12	-1
+layer	1	13	-1
+layer	1	14	-1
+layer	1	15	-1
+layer	1	16	-1
+layer	1	17	-1
+layer	1	18	-1
+layer	1	19	-1
+layer	1	20	-1
+layer	1	-5	0
+layer	1	-4	0
+layer	1	-3	0
+layer	1	-2	0
+layer	1	-1	0
+layer	1	0	0
+layer	1	1	0
+layer	1	2	0
+layer	1	3	0
+layer	1	4	0
+layer	1	5	0
+layer	1	6	0
+layer	1	7	0
+layer	1	8	0
+layer	1	9	0
+layer	1	10	0
+layer	1	11	0
+layer	1	12	0
+layer	1	13	0
+layer	1	14	0
+layer	1	15	0
+layer	1	16	0
+layer	1	17	0
+layer	1	18	0
+layer	1	19	0
+layer	1	20	0
+layer	1	-5	1
+layer	1	-4	1
+layer	1	-3	1
+layer	1	-2	1
+layer	1	-1	1
+layer	1	0	1
+layer	1	1	1
+layer	1	2	1
+layer	1	3	1
+layer	1	4	1
+layer	1	5	1
+layer	1	6	1
+layer	1	7	1
+layer	1	8	1
+layer	1	9	1
+layer	1	10	1
+layer	1	11	1
+layer	1	12	1
+layer	1	13	1
+layer	1	14	1
+layer	1	15	1
+layer	1	16	1
+layer	1	17	1
+layer	1	18	1
+layer	1	19	1
+layer	1	20	1

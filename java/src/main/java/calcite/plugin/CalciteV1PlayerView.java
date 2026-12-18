@@ -1,0 +1,159 @@
+package calcite.plugin;
+
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.UUID;
+
+/** Trusted read-only identity snapshots. No authentication, UUID generation, cache refresh or I/O. */
+public final class CalciteV1PlayerView {
+    static final int PLAYER_KIND = 1;
+    static final int INFO_BYTES = 88;
+    private static final long FIRST_CACHED = 0x8000_0000L, LAST_INDEX = 0xffff_ffffL;
+
+    public record Identity(long handle, String name, UUID uuid) {
+        public Identity {
+            if (!new CalciteV1.Handle(handle).isKind(PLAYER_KIND)) throw new IllegalArgumentException("not a player handle");
+            Objects.requireNonNull(name);
+            Objects.requireNonNull(uuid);
+        }
+    }
+
+    public record PermissionSubject(long handle, UUID uuid) {
+        public PermissionSubject { Objects.requireNonNull(uuid); }
+    }
+
+    /** Fallback entry in the fixed ASCII slot, preserved if the forwarded display name doesn't fit. */
+    public record WireName(byte[] bytes, int used) {
+        public WireName {
+            if (bytes.length > 16 || used < 0 || used > bytes.length) throw new IllegalArgumentException("invalid wire-name width");
+            bytes = bytes.clone();
+        }
+        @Override public byte[] bytes() { return bytes.clone(); }
+    }
+
+    public record Player(Identity identity, long world, double x, double y, double z,
+                         int gameMode, int pingMillis, WireName fallback, int reserved) {
+        public Player { Objects.requireNonNull(identity); Objects.requireNonNull(fallback); }
+    }
+
+    public record Cached(long index, String name, UUID uuid) {
+        public Cached {
+            if (index < FIRST_CACHED || index > LAST_INDEX) throw new IllegalArgumentException("not a cached profile index");
+            Objects.requireNonNull(name);
+            Objects.requireNonNull(uuid);
+        }
+        long handle() { return CalciteV1.Handle.make(PLAYER_KIND, index, 1).raw(); }
+        Identity identity() { return new Identity(handle(), name, uuid); }
+    }
+
+    private record Directory(List<Player> players, Map<Long, Identity> handles,
+                             Map<String, Identity> names, Map<UUID, Identity> uuids,
+                             Map<Long, Identity> cached) {
+        static Directory capture(List<Player> entries, List<Cached> profiles) {
+            if (entries == null) return null;
+            var handles = new HashMap<Long, Identity>();
+            var names = new HashMap<String, Identity>();
+            var uuids = new HashMap<UUID, Identity>();
+            for (var entry : entries) {
+                var p = entry.identity();
+                handles.putIfAbsent(p.handle(), p);
+                names.putIfAbsent(fold(p.name()), p);
+                uuids.putIfAbsent(p.uuid(), p);
+            }
+            var cached = new HashMap<Long, Identity>();
+            for (var profile : profiles) {
+                var id = profile.identity();
+                if (cached.putIfAbsent(id.handle(), id) != null) throw new IllegalArgumentException("duplicate cached index");
+                names.putIfAbsent(fold(id.name()), id);
+                uuids.putIfAbsent(id.uuid(), id);
+            }
+            return new Directory(List.copyOf(entries), Map.copyOf(handles), Map.copyOf(names), Map.copyOf(uuids), Map.copyOf(cached));
+        }
+    }
+
+    private final Directory tick;
+    private final Directory net;
+    private final Identity configuring;
+    private final PermissionSubject permission;
+
+    /** Null player lists are unavailable views, distinct from a published empty directory. */
+    public CalciteV1PlayerView(List<Player> tick, List<Cached> tickCache,
+                              List<Player> net, List<Cached> netCache, Identity configuring, PermissionSubject permission) {
+        this.tick = permission == null ? Directory.capture(tick, tickCache) : null;
+        this.net = permission == null ? Directory.capture(net, netCache) : null;
+        this.configuring = configuring;
+        this.permission = permission;
+    }
+
+    boolean available(int scope) { return directory(scope) != null; }
+
+    long byName(int scope, String name) {
+        var p = directory(scope).names().get(fold(name));
+        return p == null ? 0 : p.handle();
+    }
+
+    long byUuid(int scope, UUID uuid) {
+        var p = directory(scope).uuids().get(uuid);
+        return p == null ? 0 : p.handle();
+    }
+
+    boolean online(int scope, long raw) { return directory(scope).handles().containsKey(raw); }
+
+    String name(int scope, CalciteV1.Handle handle) {
+        var identity = identity(scope, handle);
+        return identity == null ? null : identity.name();
+    }
+
+    UUID uuid(int scope, CalciteV1.Handle handle) {
+        if (permission != null) return permission.handle() == handle.raw() ? permission.uuid() : null;
+        var identity = identity(scope, handle);
+        return identity == null ? null : identity.uuid();
+    }
+
+    byte[] records(int scope) {
+        var players = directory(scope).players();
+        var buf = ByteBuffer.allocate(Math.multiplyExact(players.size(), INFO_BYTES)).order(ByteOrder.LITTLE_ENDIAN);
+        for (var p : players) {
+            var id = p.identity();
+            buf.putLong(id.handle()).putLong(p.world()).putLong(id.uuid().getMostSignificantBits()).putLong(id.uuid().getLeastSignificantBits());
+            buf.putLong(Double.doubleToRawLongBits(p.x())).putLong(Double.doubleToRawLongBits(p.y())).putLong(Double.doubleToRawLongBits(p.z()));
+            buf.putInt(p.gameMode()).putInt(p.pingMillis());
+            byte[] ascii = asciiName(id.name());
+            if (ascii == null) putName(buf, p.fallback().bytes, p.fallback().used());
+            else putName(buf, ascii, ascii.length);
+            buf.putInt(p.reserved());
+        }
+        return buf.array();
+    }
+
+    private Identity identity(int scope, CalciteV1.Handle handle) {
+        if (scope == CalciteV1.Scope.NET.code() && configuring != null && configuring.handle() == handle.raw())
+            return configuring;
+        var dir = directory(scope);
+        if (dir == null) return null;
+        return handle.index() >= FIRST_CACHED && handle.generation() == 1
+                ? dir.cached().get(handle.raw()) : dir.handles().get(handle.raw());
+    }
+
+    private Directory directory(int scope) { return scope == CalciteV1.Scope.NET.code() ? net : tick; }
+
+    private static String fold(String name) { return name.toLowerCase(Locale.ROOT); }
+    private static byte[] asciiName(String name) {
+        if (name.length() > 16) return null;
+        var out = new byte[name.length()];
+        for (int i = 0; i < name.length(); i++) {
+            if (name.charAt(i) > 127) return null;
+            out[i] = (byte) name.charAt(i);
+        }
+        return out;
+    }
+    private static void putName(ByteBuffer buf, byte[] bytes, int used) {
+        buf.putInt(used).put(bytes);
+        for (int i = bytes.length; i < 16; i++) buf.put((byte) 0);
+    }
+}
