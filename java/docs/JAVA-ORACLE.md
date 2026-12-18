@@ -114,7 +114,8 @@ a partial implementation use `--gate observe`, or opt into a deliberately
 partial `vanilla-slice` or `native-slice` CI check (the latter requires a receipt).
 Platform-specific exclusions are omitted only from the local slice gate;
 they still block the complete gate.
-Use `--progress` for classified-case counts on stderr during long local replays; it does not influence matching or check results.
+Use `--progress` for classified-case counts on stderr during long local replays; it does not influence matching or check results. Report object keys are sorted
+so adapter hello fields cannot change the report bytes between equivalent runs.
 
 An unmet gate exits 1; invalid setup, corrupted reference files or rig
 protocol failure exits 2. Even full success here would establish recorded

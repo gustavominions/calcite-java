@@ -457,7 +457,7 @@ def main():
         }
         if a.cases_per_session is not None:
             result["cases_per_adapter_session"] = a.cases_per_session
-        a.report.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        a.report.write_text(json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8")
         for name, axis in result["axes"].items():
             counts = ", ".join(f"{k}={v}" for k, v in sorted(axis["totals"].items()))
             print(f"{name}: {axis['totals'].get('match', 0)}/{denominator}; {counts}")
