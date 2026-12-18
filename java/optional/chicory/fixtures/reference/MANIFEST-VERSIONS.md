@@ -21,3 +21,17 @@ Copy `manifest_versions_reference.calx` into `src/` of pinned Calcite
 `java/src/test/resources/calcite/plugin/manifest-version-vectors.tsv`.
 Every input is an in-memory string. The Java test compares acceptance
 and canonical versions, not diagnostic text or plugin load decisions.
+
+## Detached version requirements
+
+`CalciteV1VersionRequirement` keeps the number of components written in a
+bound, separately from its canonical version. For example, `=1.2` accepts
+`1.2.3`, while `=1.2.0` does not. All bounds must accept a candidate, and
+prereleases additionally need at least one bound naming their release core.
+The result is a metadata comparison, not a plugin admission decision.
+
+Run `manifest_requirements_reference.calx` the same way to produce
+`java/src/test/resources/calcite/plugin/manifest-requirement-vectors.tsv`.
+The pinned fixture evaluates each fixed in-memory declaration against the
+same version list and returns its original stored text and a match mask.
+There is no dependency graph, plugin execution, or host access in this fixture.

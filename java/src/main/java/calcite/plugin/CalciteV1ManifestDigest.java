@@ -26,11 +26,8 @@ public final class CalciteV1ManifestDigest {
 
         /** Canonical version from a detached manifest value. The raw declaration is kept by the caller. */
         public static Version parse(String declaration) {
-            int start = 0, end = declaration.length();
-            while (start < end && whitespace(declaration.charAt(start))) start++;
-            while (end > start && whitespace(declaration.charAt(end - 1))) end--;
-            if (start < end && declaration.charAt(start) == 'v') start++;
-            String value = declaration.substring(start, end);
+            String value = trim(declaration);
+            if (value.startsWith("v")) value = value.substring(1);
             int plus = value.indexOf('+');
             if (plus >= 0) {
                 checkIdentifiers(value.substring(plus + 1), false);
@@ -59,6 +56,38 @@ public final class CalciteV1ManifestDigest {
             return new Version(numbers[0], numbers[1], numbers[2], pre);
         }
 
+        int compare(Version other) {
+            int c = Long.compareUnsigned(major, other.major);
+            if (c == 0) c = Long.compareUnsigned(minor, other.minor);
+            if (c == 0) c = Long.compareUnsigned(patch, other.patch);
+            if (c != 0 || preRelease.equals(other.preRelease)) return c;
+            if (preRelease.isEmpty()) return 1;
+            if (other.preRelease.isEmpty()) return -1;
+            String[] a = preRelease.split("\\.", -1), b = other.preRelease.split("\\.", -1);
+            for (int i = 0; i < Math.min(a.length, b.length); i++) {
+                c = compareIdentifier(a[i], b[i]);
+                if (c != 0) return c;
+            }
+            return Integer.compare(a.length, b.length);
+        }
+
+        private static int compareIdentifier(String a, String b) {
+            boolean aNumeric = DIGITS.matcher(a).matches(), bNumeric = DIGITS.matcher(b).matches();
+            if (aNumeric != bNumeric) return aNumeric ? -1 : 1;
+            if (aNumeric) {
+                a = skipLeadingZeros(a);
+                b = skipLeadingZeros(b);
+                if (a.length() != b.length()) return Integer.compare(a.length(), b.length());
+            }
+            return Integer.signum(a.compareTo(b));
+        }
+
+        private static String skipLeadingZeros(String digits) {
+            int i = 0;
+            while (i + 1 < digits.length() && digits.charAt(i) == '0') i++;
+            return digits.substring(i);
+        }
+
         private static void checkIdentifiers(String text, boolean prerelease) {
             for (String part : text.split("\\.", -1)) {
                 if (!IDENTIFIER.matcher(part).matches() || prerelease && part.length() > 1 && part.charAt(0) == '0'
@@ -67,6 +96,13 @@ public final class CalciteV1ManifestDigest {
         }
 
         // Calx trim uses Unicode White_Space, not Java trim or strip.
+        static String trim(String value) {
+            int start = 0, end = value.length();
+            while (start < end && whitespace(value.charAt(start))) start++;
+            while (end > start && whitespace(value.charAt(end - 1))) end--;
+            return value.substring(start, end);
+        }
+
         private static boolean whitespace(char c) {
             return c >= 0x09 && c <= 0x0d || c >= 0x2000 && c <= 0x200a
                     || c == 0x20 || c == 0x85 || c == 0xa0 || c == 0x1680 || c == 0x2028 || c == 0x2029
