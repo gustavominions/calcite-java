@@ -226,6 +226,26 @@ Both reference axes match 23 older migrations: 11 statistics files and
 12 advancement files. Together the five datafix flags match 141 of
 1,701 cases, with 1,560 still unimplemented.
 
+### Historical scoreboard slice
+
+`--datafix-scoreboard-slice` reads detached scoreboard SNBT from before
+data version 5125. It upgrades old statistic criteria, display slots,
+objective render types and supported literal labels. Literal hover text
+and stock URL or command label fields are converted as data; no actions
+are executed. Unsupported text, conflicting slots and unchanged inputs
+remain outside this slice.
+
+```sh
+python3 tools/parity_inventory.py --upstream "$PINNED_UPSTREAM" \
+  --native-adapter "$NATIVE_ADAPTER" --native-receipt "$NATIVE_RECEIPT" \
+  --datafix-scoreboard-slice --probe datafix --gate observe --report target/datafix-scoreboard.json
+```
+
+All 42 changed scoreboard fixtures match both references. The other 13
+scoreboard cases are six unchanged inputs and seven reference rejections.
+Neither reference needs the local game bundle. With all six datafix
+flags, 183 of 1,701 cases match and 1,518 remain unimplemented.
+
 
 The build checks the exact source revision, tracked cleanliness, and the
 compiler's version; the receipt binds the released adapter target to a

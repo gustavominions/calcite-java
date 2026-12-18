@@ -142,7 +142,7 @@ final class ProgressDataFixOracle {
         };
     }
 
-    private static String renameItem(String id, int from) {
+    static String renameItem(String id, int from) {
         if (!id.startsWith(STOCK)) return id;
         String name = id.substring(STOCK.length());
         if (from < 2717 && name.equals("azalea_leaves_flowers")) name = "flowering_azalea_leaves";
@@ -226,7 +226,7 @@ final class ProgressDataFixOracle {
         return next == null ? name : prefix + next;
     }
 
-    private static String qualified(String name) {
+    static String qualified(String name) {
         if (name.equals("DUMMY")) return name;
         int separator = name.indexOf(':');
         return separator < 0 ? STOCK + name : separator == 0 ? "minecraft" + name : name;

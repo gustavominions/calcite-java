@@ -18,7 +18,7 @@ final class LegacyProgressTables {
     static final int GROUPED_COUNTERS = 14516;
     private static final String RESOURCE = "/calcite/oracle/progress-legacy-26.4.1.tsv";
     private record Fix(int key, Map<String, String> names) {}
-    private record Criterion(String group, String name) {}
+    record Criterion(String group, String name) {}
     private record Tables(Map<String, Map<String, String>> legacy, Map<String, List<Fix>> renames) {}
     private static final Tables TABLES = load();
 
@@ -52,7 +52,7 @@ final class LegacyProgressTables {
         return Map.of("stats", groups);
     }
 
-    private static Criterion unpack(String key) {
+    static Criterion unpack(String key) {
         if (lookup("legacy_skip", key) != null) return null;
         String stat = lookup("legacy_custom", key);
         if (stat != null) return new Criterion("minecraft:custom", stat);
