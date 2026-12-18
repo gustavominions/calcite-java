@@ -95,3 +95,12 @@ owner stop; the writer stays alive through drain, and the adapter closes the
 socket on return or failure. The caller still needs a connection deadline.
 `PreparedLoopbackTransportTest` checks the read stop and final Play frame
 over a same-machine connection. There is no new listener or login default.
+
+For a separate library caller, `PreparedLoopbackLauncher` can bind exactly
+`127.0.0.1` or `::1`, accept once and read only the protocol 779 LOGIN
+handshake before using that adapter. It never changes the normal server
+listener. The caller supplies the existing direct verifier session and its spawn
+preparation, drives the same owner and handles storage under the same save
+lease after the connection drains. A launcher close aborts socket I/O; for
+an orderly shutdown first stop the owner. This is not a gameplay CLI flag
+or an official client session.

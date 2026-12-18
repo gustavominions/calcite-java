@@ -258,6 +258,8 @@ public final class LoginConfigurationSession {
         this.verifyAddress = verifyAddress;
     }
 
+    boolean usesDirectVerifier() { return verifier != null; }
+
     /** Call once per connection, after validation of the fresh version-779 LOGIN handshake. */
     public Result run(InputStream input, OutputStream output, InetAddress peer) throws IOException {
         return runInternal(input, output, peer, null, null, null, null);
