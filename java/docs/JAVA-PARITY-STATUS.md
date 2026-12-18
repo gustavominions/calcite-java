@@ -7,7 +7,7 @@ Functional equivalence comes first. Performance is a later, separately measured 
 
 Use the percentage of the published, sealed cases that match the **original Calcite
 adapter**, including its platform-specific cases in the total. The baseline is
-**3,153 / 85,976 (3.67%)**: 82,442 are unimplemented and 381 Windows-only cases
+**3,316 / 85,976 (3.86%)**: 82,279 are unimplemented and 381 Windows-only cases
 are not verified on Linux. The suite does not represent a known fraction of the
 server's code or functionality. Java/vanilla and Java/Calcite are distinct comparisons.
 
@@ -21,7 +21,7 @@ unimplemented does not count as a match, even if the implemented slice passes.
 | --- | --- |
 | Authenticated client can join, remain in Play and disconnect cleanly | Initial encrypted transcripts and bounded Play handoff are verified in isolation. A loopback test covers the first persisted chunk, movement into a new chunk, view changes and owner-side cleanup. A separate loopback test persists and reconnects one player while another stays active. Default server does not admit players. |
 | Server streams its world, tracks normal play and persists/reopens equivalent state | Independent Anvil reads, recorded chunk batches, movements and digging pass. The live world session and complete simulation/persistence are unverified. |
-| World generation, dimensions, light and saves agree across a pinned seed/edit/restart corpus | Selected generators, palette/storage codecs, sky sources and all three sky-disabled block-light cases pass. Full procedural generation and dynamic light are unverified. |
+| World generation, dimensions, light and saves agree across a pinned seed/edit/restart corpus | Selected generators and palette/storage codecs pass; all 35 original block-light and skylight fixtures pass both references. Full procedural generation, lighting ownership during live play and complete saves are unverified. |
 | Supported Calcite plugins run with equivalent state and callbacks on the real server | Selected ABI paths have exact fixtures. Direct native/Wasm parity and live server dispatch are unverified. |
 | Full recorded oracle gate passes on required platforms | Incomplete; see the denominator above. This gate alone would not certify a live server. |
 | Equivalent functional builds meet or exceed original throughput and tail latency | Deferred until the functional gates pass. |

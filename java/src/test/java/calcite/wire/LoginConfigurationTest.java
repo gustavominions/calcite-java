@@ -50,6 +50,7 @@ public final class LoginConfigurationTest {
         preparedSpawnBootstrap(false);
         preparedSpawnBootstrap(true);
         authenticatedChatPlay();
+        registryReloadPlay();
         nativeConductCodecs();
         conductsAndBenignConfig();
         nativeResourcePackCodecs();
@@ -61,7 +62,7 @@ public final class LoginConfigurationTest {
         denied();
         rejectsInvalidIntegrity();
         rejectsPrematureFinish();
-        System.out.println("LoginConfigurationTest: native configuration and resource pack tasks, encrypted Play prefixes (+/- compression), spawn lifecycle, signed chat/ACK, denial and integrity passed");
+        System.out.println("LoginConfigurationTest: native configuration and resource pack tasks, encrypted Play prefixes (+/- compression), spawn lifecycle, signed chat/ACK, registry reload, denial and integrity passed");
     }
 
     private static LoginConfigurationSession.Configuration configuration() throws Exception {
@@ -326,6 +327,72 @@ public final class LoginConfigurationTest {
 
     private static NbtCodec.CompoundTag translated(String name) {
         return new NbtCodec.CompoundTag(Map.of("translate",new NbtCodec.StringTag(name)));
+    }
+
+    private static void registryReloadPlay() throws Exception {
+        var nativeFrames=RegistryReconfigurationTest.reference();
+        var replacement=RegistryReconfigurationTest.replacement();
+        var duringReload=new ConfigurationPackets.ClientInformation("en_gb",(byte)7,ConfigurationPackets.ChatVisibility.FULL,
+                true,34,ConfigurationPackets.MainHand.LEFT,false,true,ConfigurationPackets.ParticleStatus.ALL);
+        var verifies=new AtomicInteger();
+        var resumed=new AtomicInteger();
+        var flow=new LoginConfigurationSession((name,digest,peer)->{
+            verifies.incrementAndGet(); return Optional.of(AUTHENTICATED);
+        },configuration(),SERVER_SESSION_ID,20,true);
+        try(var fixture=new Fixture(flow,null,start->new LoginConfigurationSession.PreparedSpawn() {
+            @Override public PlayJoinBootstrap.Bootstrap admit(LoginConfigurationSession.Result result) {
+                return PlayJoinBootstrapTest.fixture();
+            }
+            @Override public Optional<PlayPreChunkJoin> preChunkTail(LoginConfigurationSession.Result result) {
+                return Optional.of(PlayLevelInfoPacketsTest.tail(result.profile()));
+            }
+            @Override public void close() {}
+        },(authenticated,channel)->{
+            for(int i=0;i<2;i++) {
+                var machine=channel.bindRegistryReload(replacement);
+                for(byte[] packet:machine.begin().packets()) channel.send(packet);
+                try { channel.bindRegistryReload(replacement); throw new AssertionError("second pending registry reload"); }
+                catch(IllegalStateException expected) { }
+                while(machine.phase()!=RegistryReconfiguration.Phase.COMPLETE) {
+                    byte[] packet=channel.receive();
+                    if(packet==null) throw new java.io.EOFException("unexpected reload EOF");
+                    var next=machine.receive(packet);
+                    for(byte[] payload:next.packets()) channel.send(payload);
+                    if(next.resume().isPresent()) {
+                        var result=next.resume().get().connection();
+                        check(result.profile().equals(AUTHENTICATED) && result.clientInformation().equals(duringReload) &&
+                                result.clientBrand().orElseThrow().equals("during-reload") && result.acceptedAllKnownPacks()==(i==0),"resume original verifier id and latest settings");
+                        resumed.incrementAndGet();
+                    }
+                }
+            }
+        })) {
+            var client=fixture.client;
+            client.begin(false); client.awaitEncryption(); client.awaitConfiguration(20);
+            client.send(ConfigurationPackets.writeClientInformation(CLIENT_INFO));
+            client.send(ConfigurationPackets.writeKnownPacks(SERVERBOUND,PACKS));
+            ConfigurationPackets.readRegistry(client.receive()); ConfigurationPackets.readTags(client.receive());
+            check(Arrays.equals(client.receive(),ConfigurationPackets.finish()),"fresh config before active Play");
+            client.send(ConfigurationPackets.acceptedFinish());
+            for(int i=0;i<22;i++) check(client.receive()!=null,"fresh authenticated Play sequence");
+            for(int i=0;i<2;i++) {
+                check(Arrays.equals(client.receive(),nativeFrames.get(0)),"encrypted start_configuration");
+                client.send(PlayMovementPackets.write(new PlayMovementPackets.TickEnd())); // pipelined old-world packet
+                client.send(nativeFrames.get(1));
+                check(Arrays.equals(client.receive(),nativeFrames.get(2)),"only registry task offer after Play acknowledgement");
+                if(i==0) {
+                    client.send(ConfigurationPackets.writeClientInformation(duringReload));
+                    client.send(ConfigurationPackets.writeBrand(SERVERBOUND,"during-reload"));
+                }
+                client.send(nativeFrames.get(i==0?3:4));
+                check(Arrays.equals(client.receive(),nativeFrames.get(i==0?5:6)),"exact compact/full pinned registry bytes");
+                check(Arrays.equals(client.receive(),nativeFrames.get(7)),"exact tags");
+                check(Arrays.equals(client.receive(),nativeFrames.get(8)),"no brand, conduct, fresh spawn, or optional pack");
+                client.send(nativeFrames.get(9));
+            }
+            fixture.result.get(4,TimeUnit.SECONDS);
+            check(client.receive()==null&&verifies.get()==1&&resumed.get()==2,"same connection, verifier invoked once; world owns resume output");
+        }
     }
 
     private static List<byte[]> configReference() throws Exception {

@@ -2,6 +2,7 @@ package calcite.runtime;
 
 import calcite.game.*;
 import calcite.wire.*;
+import calcite.wire.ProtocolException;
 import calcite.wire.LoginConfigurationSession.Result;
 import calcite.world.*;
 import javax.crypto.CipherInputStream;
@@ -104,6 +105,88 @@ public final class PlayerReconnectTest {
         }
     }
 
+    // Independently owned, vanilla no-component test stacks; the menu/binding are production classes.
+    private static final class FixtureInventory implements InventoryMenu.World<PlayLevelInfoPackets.Stack> {
+        private static final PlayContainerPackets.Bounds BOUNDS=new PlayContainerPackets.Bounds(1686,123);
+        private static final int STONE=1; // 26.4.1 verified in inventory-native-26.4.1.tsv
+        private static final PlayLevelInfoPackets.Stack EMPTY=PlayLevelInfoPackets.Stack.empty();
+        private static final PlayContainerPackets.StackCodec<PlayLevelInfoPackets.Stack> STACKS=new PlayContainerPackets.StackCodec<>(){
+            public PlayLevelInfoPackets.Stack read(PacketReader r)throws ProtocolException{
+                int count=r.varInt();if(count==0)return null;
+                int item=r.varInt();
+                if(r.varInt()!=0||r.varInt()!=0)throw new ProtocolException("unexpected components in fixture");
+                return new PlayLevelInfoPackets.Stack(count,item);
+            }
+            public void write(PacketWriter w,PlayLevelInfoPackets.Stack s){
+                w.varInt(s==null?0:s.count());if(s!=null)w.varInt(s.item()).varInt(0).varInt(0);
+            }
+        };
+        final Thread owner=Thread.currentThread();
+        final PlayerInventory<PlayLevelInfoPackets.Stack> slots=new PlayerInventory<>();
+        final InventoryMenu<PlayLevelInfoPackets.Stack> menu;
+        final AtomicInteger activity=new AtomicInteger(),closeCalls=new AtomicInteger();
+        PlayLevelInfoPackets.Stack carried;
+        PlayLevelInfoPackets.Content preChunk;
+        java.util.function.Consumer<byte[]> output;
+        FixtureInventory(int initialState,int initialCount){
+            slots.setMenuSlot(36,stack(initialCount));
+            menu=new InventoryMenu<>(this,initialState);menu.initialize();
+        }
+        PlayInventoryIngress route(){
+            onOwner();
+            return new PlayInventoryIngress(out->{require(output==null,"only one installed inventory route");output=out;return menu;},BOUNDS);
+        }
+        void onOwner(){eq(Thread.currentThread(),owner);}
+        public boolean ready(){onOwner();return true;}
+        public void acted(){onOwner();activity.incrementAndGet();}
+        public PlayLevelInfoPackets.Stack slot(int n){onOwner();return slots.menuSlot(n);}
+        public PlayLevelInfoPackets.Stack carried(){onOwner();return carried;}
+        public void setSlot(int n,PlayLevelInfoPackets.Stack value){onOwner();slots.setMenuSlot(n,value);}
+        public void setCarried(PlayLevelInfoPackets.Stack value){onOwner();carried=value;}
+        public PlayLevelInfoPackets.Stack withCount(PlayLevelInfoPackets.Stack value,int count){return new PlayLevelInfoPackets.Stack(count,value.item());}
+        public int count(PlayLevelInfoPackets.Stack value){return value.count();}
+        public boolean sameStack(PlayLevelInfoPackets.Stack a,PlayLevelInfoPackets.Stack b){return Objects.equals(a,b);}
+        public boolean sameComponents(PlayLevelInfoPackets.Stack a,PlayLevelInfoPackets.Stack b){return a.item()==b.item();}
+        public boolean mayPickup(int n){return true;}
+        public boolean mayPlace(int n,PlayLevelInfoPackets.Stack value){return true;}
+        public int itemMaximum(PlayLevelInfoPackets.Stack value){return 64;}
+        public int slotMaximum(int n,PlayLevelInfoPackets.Stack value){return 64;}
+        public PlayContainerPackets.HashedStack hashVisible(PlayLevelInfoPackets.Stack value){
+            return new PlayContainerPackets.HashedStack(value.item(),value.count(),Map.of(),Set.of());
+        }
+        public void sendFull(int state,List<PlayLevelInfoPackets.Stack> values,PlayLevelInfoPackets.Stack cursor){
+            onOwner();
+            var content=new PlayLevelInfoPackets.Content(0,state,values.stream().map(FixtureInventory::visible).toList(),visible(cursor));
+            if(output==null){require(preChunk==null,"join inventory initialized twice");preChunk=content;}
+            else try{output.accept(PlayLevelInfoPackets.writeContent(content));}
+            catch(ProtocolException p){throw new UncheckedIOException(p);}
+        }
+        public void sendSlot(int state,int n,PlayLevelInfoPackets.Stack value){
+            onOwner();
+            try{output.accept(PlayContainerPackets.writeSlot(new PlayContainerPackets.SlotUpdate<>(0,state,(short)n,value),STACKS));}
+            catch(ProtocolException p){throw new UncheckedIOException(p);}
+        }
+        public void sendCursor(PlayLevelInfoPackets.Stack cursor){
+            onOwner();
+            try{output.accept(PlayContainerPackets.writeCursor(cursor,STACKS));}
+            catch(ProtocolException p){throw new UncheckedIOException(p);}
+        }
+        public void closeInventory(){
+            onOwner();
+            eq(carried,null);for(int n=0;n<=4;n++)eq(slot(n),null); // Exercise close dispatch, not synthetic crafting/return behavior.
+            closeCalls.incrementAndGet();
+        }
+        static PlayLevelInfoPackets.Stack visible(PlayLevelInfoPackets.Stack v){return v==null?EMPTY:v;}
+        static PlayLevelInfoPackets.Stack stack(int count){return new PlayLevelInfoPackets.Stack(count,STONE);}
+        static PlayContainerPackets.HashedStack hash(int count){
+            return count==0?PlayContainerPackets.HashedStack.EMPTY:new PlayContainerPackets.HashedStack(STONE,count,Map.of(),Set.of());
+        }
+        static byte[] click(int state,int slot,int button,int changed,int carried)throws ProtocolException{
+            return PlayContainerPackets.writeClick(new PlayContainerPackets.Header(0,state,(short)slot,(byte)button,0),
+                    new PlayContainerPackets.Predictions(Map.of((short)slot,hash(changed)),hash(carried)),BOUNDS);
+        }
+    }
+
     private static final class Peer implements ConfigSpawnBridge.Host,BoundedPlayTranscript.Host {
         final Fixture f;
         final LoginPackets.Profile profile;
@@ -114,7 +197,11 @@ public final class PlayerReconnectTest {
         volatile PlayPreChunkJoin tail;
         final AtomicInteger closed=new AtomicInteger();
         AuthoritativeMovement movement;
-        Peer(Fixture f,LoginPackets.Profile profile){this.f=f;this.profile=profile;}
+        final boolean hasInventory;
+        volatile FixtureInventory inventory;
+        volatile BoundedPlayTranscript.CloseReason expectedClose=BoundedPlayTranscript.CloseReason.PEER_EOF;
+        Peer(Fixture f,LoginPackets.Profile profile){this(f,profile,false);}
+        Peer(Fixture f,LoginPackets.Profile profile,boolean hasInventory){this.f=f;this.profile=profile;this.hasInventory=hasInventory;}
         public PlayerPlacement begin(Result authenticated)throws IOException{
             eq(authenticated.profile(),profile);
             return PlayerPlacement.begin(profile.id(),new PlayerPlacement.Settings(PlayJoinPackets.GameMode.SURVIVAL,false,10),f,
@@ -139,10 +226,11 @@ public final class PlayerReconnectTest {
             var warp=movement.teleport(pos,look);
             var self=new PlayPlayerListPacket.Entry(profile.id(),profile.name(),profile.properties(),Optional.empty(),
                     joined.mode(),true,0,Optional.empty(),0,true);
+            if(hasInventory)inventory=profile.equals(A)?new FixtureInventory(0,5):new FixtureInventory(7,7);
             tail=new PlayPreChunkJoin(List.of(),self,new PlayLevelInfoPackets.Border(0,0,59999968,59999968,0,29999984,5,15),
                     new PlayLevelInfoPackets.Time(0,List.of()),new PlayLevelInfoPackets.Spawn(new PlayJoinPackets.GlobalPos(DIM,SPAWN),0,0),
                     List.of(),new PlayLevelInfoPackets.TickingState(20,false),0,new PlayWorldPackets.ChunkCenter(0,0),List.of(),
-                    new PlayLevelInfoPackets.Content(0,0,List.of(PlayLevelInfoPackets.Stack.empty()),PlayLevelInfoPackets.Stack.empty()));
+                    inventory==null?new PlayLevelInfoPackets.Content(0,0,List.of(PlayLevelInfoPackets.Stack.empty()),PlayLevelInfoPackets.Stack.empty()):inventory.preChunk);
             var tab=new PlayRecipePackets.BookTab(false,false);
             return new PlayJoinBootstrap.Bootstrap(prefix,new PlayRecipePackets.Update(List.of(),PlayRecipePackets.RegistryEntries.empty()),
                     new PlayJoinBootstrap.EntityEvent(joined.entityId(),(byte)24),
@@ -156,11 +244,13 @@ public final class PlayerReconnectTest {
             var chunks=new SavedChunkViewSource(f.feed,2);
             return new BoundedPlayTranscript.Session(new PlayMotionBinding(movement,()->AuthoritativeMovement.Rules.DEFAULT,()->true),
                     new PlayerChunkView(chunks,PlayerChunkView.Rate.vanilla(),PlayerChunkView.DEFAULT_BYTES_PER_TICK),
-                    chunks,2,2,movement.snapshot(),(a,reply)->latest.set(reply.snapshot()));
+                    chunks,2,2,movement.snapshot(),(a,reply)->latest.set(reply.snapshot()),inventory==null?null:inventory.route());
         }
         public void closed(Result auth,BoundedPlayTranscript.CloseInfo end){
             eq(auth.profile(),profile);
-            eq(end.reason(),BoundedPlayTranscript.CloseReason.PEER_EOF);
+            eq(end.reason(),expectedClose);
+            if(expectedClose==BoundedPlayTranscript.CloseReason.REJECTED_PACKET)
+                require(end.failure().orElseThrow() instanceof ProtocolException,"wire decode error owned by the rejected peer");
             require(f.active.remove(profile.id()),"closed a different player");
             eq(closed.incrementAndGet(),1);
             f.saveLater(profile,initialData,end.snapshot());
@@ -196,6 +286,7 @@ public final class PlayerReconnectTest {
         private OutputStream out;
         private TcpFrameCodec frames=TcpFrameCodec.uncompressed();
         private PlayJoinBootstrap.PlayerPosition pos;
+        private PlayLevelInfoPackets.Content content;
         final Future<Result> completion;
         int entity;
         Client(ServerSocket listener,ExecutorService pipe,Peer expected)throws Exception{
@@ -227,6 +318,7 @@ public final class PlayerReconnectTest {
                 byte[] packet=read();String name=PacketRegistry.name(PLAY,CLIENTBOUND,new PacketReader(packet).varInt());
                 if(i==0)entity=PlayJoinPackets.readLogin(packet).entityId();
                 if(name.equals("player_position"))pos=PlayJoinBootstrap.readPosition(packet);
+                if(name.equals("container_set_content"))content=PlayLevelInfoPackets.readContent(packet);
             }
             PlayWorldPackets.readBatchStart(read());eq(ChunkPacket.decode(read()).position(),CHUNK);
             eq(PlayWorldPackets.readBatchFinish(read()),1);send(PlayWorldPackets.writeBatchAcknowledged(30));
@@ -239,7 +331,10 @@ public final class PlayerReconnectTest {
         public void close()throws IOException{socket.close();}
     }
 
-    private static void run(Path folder)throws Exception{
+    @FunctionalInterface private interface WithPeers {
+        void run(Fixture fixture,ServerSocket listener,ExecutorService sockets)throws Exception;
+    }
+    private static void withPeers(Path folder,WithPeers work)throws Exception{
         try(var disk=Executors.newSingleThreadExecutor();var pipe=Executors.newVirtualThreadPerTaskExecutor();
             var owner=Executors.newSingleThreadExecutor();var listener=new ServerSocket()){
             var f=new Fixture(folder,disk);var stopping=new AtomicBoolean();
@@ -254,52 +349,126 @@ public final class PlayerReconnectTest {
                 }finally{for(var p:f.peers){p.play.shutdownOnCoordinator();p.spawn.shutdownOnCoordinator();}}
                 return null;
             });
-            try{
-                var first=new Peer(f,A);var other=new Peer(f,B);
-                try(var a=new Client(listener,pipe,first);var b=new Client(listener,pipe,other)){
-                    eq(f.active,Set.of(A.id(),B.id()));require(a.entity!=b.entity,"different runtime IDs");
-                    a.send(PlayMovementPackets.write(new PlayMovementPackets.PositionRotation(.75,-63,.5,31,9,1)));
-                    a.send(PlayMovementPackets.write(new PlayMovementPackets.TickEnd()));
-                    a.leave(A);eq(first.closed.get(),1);eq(f.active,Set.of(B.id()));
-                    // Start the reconnect while its predecessor's actual disk write is held.
-                    require(f.firstSaveEntered.await(5,TimeUnit.SECONDS),"first save started");
-                    var again=new Peer(f,A);
-                    var reopen=pipe.submit(()->new Client(listener,pipe,again));
-                    try {
-                        require(f.reconnectWaiting.await(5,TimeUnit.SECONDS),"reconnect is waiting on prior save");
-                        require(!reopen.isDone(),"reconnect cannot see stale .dat");
-                        eq(SavedPlayerPosition.read(f.saves.load(A.id()).orElseThrow().data()).position().orElseThrow().x(),.5);
-                        // The other socket still handles ingress on the same tick owner while A waits.
-                        b.send(PlayMovementPackets.write(new PlayMovementPackets.Rotation(42,-3,1)));
-                        b.send(PlayMovementPackets.write(new PlayMovementPackets.TickEnd()));
-                        until(()->other.latest.get()!=null&&other.latest.get().facing().yaw()==42f);
-                        require(!f.pendingSaves.containsKey(B.id()),"do not save/clear the other peer");
-                    } finally{f.firstSaveRelease.countDown();}
-                    try(var resumed=reopen.get(8,TimeUnit.SECONDS)){
-                        eq(resumed.pos.x(),.75);eq(resumed.pos.yaw(),31f);eq(resumed.pos.pitch(),9f);
-                        require(resumed.entity!=a.entity&&resumed.entity!=b.entity,"fresh IDs for reconnect, no hot restart");
-                        eq(f.active,Set.of(A.id(),B.id()));
-                        var restored=f.saves.load(A.id()).orElseThrow();
-                        eq(restored.data().children().get("FixtureOwner"),new NbtCodec.StringTag(A.name()));
-                        eq(restored.from(),PlayerSaveFiles.From.CURRENT);
-                        var untouched=f.saves.load(B.id()).orElseThrow();
-                        eq(SavedPlayerPosition.read(untouched.data()).rotation().orElseThrow(),new Rotation(0,0));
-                        resumed.leave(A);
-                    }
-                    eq(f.active,Set.of(B.id()));
-                    b.leave(B);eq(other.closed.get(),1);require(f.active.isEmpty(),"all owner sessions drained");
-                    f.pendingSaves.get(A.id()).get(5,TimeUnit.SECONDS);f.pendingSaves.get(B.id()).get(5,TimeUnit.SECONDS);
-                    eq(f.authChecks.get(),3);require(f.saves.load(CLAIMED).isEmpty(),"claimed UUID never persisted");
-                    eq(SavedPlayerPosition.read(f.saves.load(B.id()).orElseThrow().data()).rotation().orElseThrow(),new Rotation(42,-3));
-                    until(()->f.peers.stream().allMatch(p->p.spawn.pending()==0&&!p.play.connected()));
-                }
-            }finally{f.firstSaveRelease.countDown();stopping.set(true);ticker.get(5,TimeUnit.SECONDS);}
+            try{work.run(f,listener,pipe);}
+            finally{f.firstSaveRelease.countDown();stopping.set(true);ticker.get(5,TimeUnit.SECONDS);}
         }
     }
+    private static void run(Path folder)throws Exception{
+        withPeers(folder,(f,listener,pipe)->{
+            var first=new Peer(f,A);var other=new Peer(f,B);
+            try(var a=new Client(listener,pipe,first);var b=new Client(listener,pipe,other)){
+                eq(f.active,Set.of(A.id(),B.id()));require(a.entity!=b.entity,"different runtime IDs");
+                a.send(PlayMovementPackets.write(new PlayMovementPackets.PositionRotation(.75,-63,.5,31,9,1)));
+                a.send(PlayMovementPackets.write(new PlayMovementPackets.TickEnd()));
+                a.leave(A);eq(first.closed.get(),1);eq(f.active,Set.of(B.id()));
+                // Start the reconnect while its predecessor's actual disk write is held.
+                require(f.firstSaveEntered.await(5,TimeUnit.SECONDS),"first save started");
+                var again=new Peer(f,A);
+                var reopen=pipe.submit(()->new Client(listener,pipe,again));
+                try {
+                    require(f.reconnectWaiting.await(5,TimeUnit.SECONDS),"reconnect is waiting on prior save");
+                    require(!reopen.isDone(),"reconnect cannot see stale .dat");
+                    eq(SavedPlayerPosition.read(f.saves.load(A.id()).orElseThrow().data()).position().orElseThrow().x(),.5);
+                    // The other socket still handles ingress on the same tick owner while A waits.
+                    b.send(PlayMovementPackets.write(new PlayMovementPackets.Rotation(42,-3,1)));
+                    b.send(PlayMovementPackets.write(new PlayMovementPackets.TickEnd()));
+                    until(()->other.latest.get()!=null&&other.latest.get().facing().yaw()==42f);
+                    require(!f.pendingSaves.containsKey(B.id()),"do not save/clear the other peer");
+                } finally{f.firstSaveRelease.countDown();}
+                try(var resumed=reopen.get(8,TimeUnit.SECONDS)){
+                    eq(resumed.pos.x(),.75);eq(resumed.pos.yaw(),31f);eq(resumed.pos.pitch(),9f);
+                    require(resumed.entity!=a.entity&&resumed.entity!=b.entity,"fresh IDs for reconnect, no hot restart");
+                    eq(f.active,Set.of(A.id(),B.id()));
+                    var restored=f.saves.load(A.id()).orElseThrow();
+                    eq(restored.data().children().get("FixtureOwner"),new NbtCodec.StringTag(A.name()));
+                    eq(restored.from(),PlayerSaveFiles.From.CURRENT);
+                    var untouched=f.saves.load(B.id()).orElseThrow();
+                    eq(SavedPlayerPosition.read(untouched.data()).rotation().orElseThrow(),new Rotation(0,0));
+                    resumed.leave(A);
+                }
+                eq(f.active,Set.of(B.id()));
+                b.leave(B);eq(other.closed.get(),1);require(f.active.isEmpty(),"all owner sessions drained");
+                f.pendingSaves.get(A.id()).get(5,TimeUnit.SECONDS);f.pendingSaves.get(B.id()).get(5,TimeUnit.SECONDS);
+                eq(f.authChecks.get(),3);require(f.saves.load(CLAIMED).isEmpty(),"claimed UUID never persisted");
+                eq(SavedPlayerPosition.read(f.saves.load(B.id()).orElseThrow().data()).rotation().orElseThrow(),new Rotation(42,-3));
+                until(()->f.peers.stream().allMatch(p->p.spawn.pending()==0&&!p.play.connected()));
+            }
+        });
+    }
+
+    private static void runInventory(Path folder)throws Exception{
+        withPeers(folder,(f,listener,pipe)->{
+            f.holdFirstSave.set(false);
+            var first=new Peer(f,A,true);var other=new Peer(f,B,true);
+            try(var a=new Client(listener,pipe,first);var b=new Client(listener,pipe,other)){
+                eq(f.active,Set.of(A.id(),B.id()));
+                eq(a.content.state(),1);eq(b.content.state(),8);
+                eq(a.content.slots().size(),46);eq(b.content.slots().size(),46);
+                eq(a.content.slots().get(36),FixtureInventory.stack(5));eq(b.content.slots().get(36),FixtureInventory.stack(7));
+                eq(a.content.carried(),FixtureInventory.EMPTY);eq(b.content.carried(),FixtureInventory.EMPTY);
+
+                // Successful prediction sends nothing; the next correction must be state 2, not a join/state reset.
+                a.send(FixtureInventory.click(1,36,1,2,3));
+                a.send(FixtureInventory.click(1,37,1,64,63));
+                eq(PlayContainerPackets.readSlot(a.read(),FixtureInventory.STACKS),
+                        new PlayContainerPackets.SlotUpdate<>(0,2,(short)37,FixtureInventory.stack(1)));
+                eq(PlayContainerPackets.readCursor(a.read(),FixtureInventory.STACKS),FixtureInventory.stack(2));
+
+                // B's state 8 and stack 7 are independent. A's state number cannot make B's stale prediction authoritative.
+                b.send(FixtureInventory.click(2,36,1,2,3));
+                var repair=PlayLevelInfoPackets.readContent(b.read());
+                eq(repair.state(),9);eq(repair.container(),0);
+                eq(repair.slots().get(36),FixtureInventory.stack(3));
+                eq(repair.slots().get(37),FixtureInventory.EMPTY);
+                eq(repair.carried(),FixtureInventory.stack(4));
+
+                a.send(FixtureInventory.click(2,38,0,2,0)); // exact prediction: puts the remaining cursor down
+                a.send(PlayContainerPackets.writeClose(0));
+                until(()->first.inventory.closeCalls.get()==1);
+                eq(other.inventory.closeCalls.get(),0);
+                eq(first.inventory.activity.get(),3);eq(other.inventory.activity.get(),1);
+
+                // Malformed predictions close the authenticated sender only; another owner session still processes TCP input.
+                other.expectedClose=BoundedPlayTranscript.CloseReason.REJECTED_PACKET;
+                byte[] malformed=FixtureInventory.click(9,36,0,0,7);
+                b.send(Arrays.copyOf(malformed,malformed.length-1));
+                try{b.completion.get(5,TimeUnit.SECONDS);throw new AssertionError("truncated click should reject");}
+                catch(ExecutionException declared){require(declared.getCause() instanceof ProtocolException,"malformed inventory classification");}
+                eq(other.closed.get(),1);eq(f.active,Set.of(A.id()));
+                a.send(FixtureInventory.click(900,36,1,0,0));
+                var survives=PlayLevelInfoPackets.readContent(a.read());
+                eq(survives.state(),3);eq(survives.slots().get(36),FixtureInventory.stack(1));
+                eq(survives.slots().get(37),FixtureInventory.stack(1));eq(survives.slots().get(38),FixtureInventory.stack(2));
+                eq(survives.carried(),FixtureInventory.stack(1));
+                a.leave(A);
+                require(f.active.isEmpty(),"inventory peers drained");eq(first.closed.get(),1);
+                until(()->f.peers.stream().allMatch(p->p.spawn.pending()==0&&!p.play.connected()));
+            }
+        });
+    }
+
+    private static void inventoryOutputScope()throws Exception{
+        var fixture=new FixtureInventory(0,5);var route=fixture.route();
+        try{route.broadcast(p->{});throw new AssertionError("unattached inventory route broadcast");}
+        catch(IllegalStateException expected){}
+        route.attach();route.broadcast(p->{throw new AssertionError("unchanged inventory broadcast");});
+        try{route.attach();throw new AssertionError("duplicate inventory route attachment");}
+        catch(IllegalStateException expected){}
+        try{fixture.sendCursor(FixtureInventory.stack(5));throw new AssertionError("inventory output leaked outside dispatch");}
+        catch(IllegalStateException expected){}
+        try(var wrong=Executors.newSingleThreadExecutor()){
+            Future<?> denied=wrong.submit(()->route.broadcast(p->{}));
+            try{denied.get(5,TimeUnit.SECONDS);throw new AssertionError("non-owner inventory broadcast");}
+            catch(ExecutionException expected){require(expected.getCause() instanceof IllegalStateException,"inventory owner exception");}
+        }
+    }
+
     public static void main(String[] args)throws Exception{
+        inventoryOutputScope();
         var dir=Files.createTempDirectory("calcite-player-reconnect");
-        try{run(dir);}
+        try{run(dir.resolve("reconnect"));runInventory(dir.resolve("inventory"));}
         finally{try(var files=Files.walk(dir)){for(var file:files.sorted(Comparator.reverseOrder()).toList())Files.delete(file);}}
         System.out.println("Two-peer reconnect: independent verified fixture identities, real TCP/Anvil/GZIP, persisted authoritative pose and isolated cleanup passed");
+        System.out.println("Two-peer container zero: initial snapshot, silent prediction, ordered slot/cursor repair, stale-state full refresh, close and malformed-peer isolation passed");
     }
 }

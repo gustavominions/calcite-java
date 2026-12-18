@@ -146,7 +146,7 @@ public final class ChunkPacket {
             return new Packed(present, empty, data);
         }
 
-        private void write(PacketWriter w) {
+        void write(PacketWriter w) {
             w.byteArray(skyMask, MAX_LIGHT_SECTIONS / 8).byteArray(blockMask, MAX_LIGHT_SECTIONS / 8)
                     .byteArray(emptySkyMask, MAX_LIGHT_SECTIONS / 8).byteArray(emptyBlockMask, MAX_LIGHT_SECTIONS / 8);
             w.varInt(sky.size());

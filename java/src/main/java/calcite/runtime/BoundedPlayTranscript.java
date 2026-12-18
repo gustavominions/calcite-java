@@ -22,6 +22,15 @@ import java.util.concurrent.atomic.AtomicLong;
  */
 public final class BoundedPlayTranscript {
     private record Output(List<byte[]> bodies,long bytes) {}
+    private static final class TickOutput {
+        final List<byte[]> bodies=new ArrayList<>();
+        private long bytes;
+        void add(byte[] packet){
+            bytes+=packet.length;
+            if(bytes>EGRESS_BYTE_LIMIT)throw new IllegalStateException("Play transcript tick egress limit exceeded");
+            bodies.add(packet);
+        }
+    }
     private static final int EGRESS_BYTE_LIMIT=32<<20, PACKET_LIMIT=16<<10, CHUNK_ACK=id("chunk_batch_received"), KEEP_ALIVE=id("keep_alive");
     private static final MinecraftProtocol.State PLAY=MinecraftProtocol.State.PLAY;
     private static int id(String name){return PacketRegistry.id(MinecraftProtocol.State.PLAY,PacketRegistry.Direction.SERVERBOUND,name);}
@@ -54,16 +63,25 @@ public final class BoundedPlayTranscript {
         private final int radius,readBudget;
         private final AuthoritativeMovement.Snapshot initial;
         private final OwnerObservation observed;
+        private final PlayInventoryIngress inventory;
 
         /** Actual admitted snapshot and matching motion controller, not packet defaults. */
         public Session(PlayMotionBinding motion,PlayerChunkView view,SavedChunkViewSource saved,
                        int radius,int readBudget,AuthoritativeMovement.Snapshot initial,OwnerObservation observed){
+            this(motion,view,saved,radius,readBudget,initial,observed,null);
+        }
+        /** Optional owner-bound container-zero route; the original transcript remains unchanged without it. */
+        public Session(PlayMotionBinding motion,PlayerChunkView view,SavedChunkViewSource saved,
+                       int radius,int readBudget,AuthoritativeMovement.Snapshot initial,OwnerObservation observed,
+                       PlayInventoryIngress inventory){
             this.motion=Objects.requireNonNull(motion);this.view=Objects.requireNonNull(view);
             this.saved=Objects.requireNonNull(saved);this.initial=Objects.requireNonNull(initial);
             this.observed=Objects.requireNonNull(observed);
             if(radius<1||radius>PlayerChunkView.VANILLA_MAX_VIEW||readBudget<1||readBudget>64)
                 throw new IllegalArgumentException("invalid Play transcript view limits");
             this.radius=radius;this.readBudget=readBudget;
+            if(inventory!=null)inventory.attach();
+            this.inventory=inventory;
         }
         @Override public void close(){saved.close();}
     }
@@ -178,7 +196,7 @@ public final class BoundedPlayTranscript {
                 // The pre-chunk tail already emitted the initial center field.
                 e.session.view.track(new PlayerChunkView.View(chunk(e.session.initial),e.session.radius),e.session.initial.profile().body().alive());
             }
-            var s=e.session;var outputs=new ArrayList<byte[]>();s.motion.beginOwnerTick();
+            var s=e.session;var outputs=new TickOutput();s.motion.beginOwnerTick();
             // Do not process any packet concurrently with the mutable gameplay or chunk view.
             for(int i=0;i<inboundCount;i++){
                 byte[] packet=e.inbound.poll();if(packet==null)break;
@@ -188,12 +206,14 @@ public final class BoundedPlayTranscript {
                     var d=PacketRegistry.Direction.SERVERBOUND;
                     if(!e.liveness.answer(ConnectionKeepAlive.challenge(PLAY,d,packet),now))throw new ProtocolException(ConnectionKeepAlive.TIMEOUT_TRANSLATION);
                 }else if(PlayMotionBinding.supports(id))apply(e,s.motion.receive(packet),outputs);
+                else if(s.inventory!=null&&PlayInventoryIngress.supports(id))s.inventory.receive(id,packet,outputs::add);
                 else throw new ProtocolException("unsupported Play transcript packet "+id);
             }
             var end=s.motion.endOwnerTick(true);apply(e,end,outputs);
-            if(e.eof&&e.inbound.isEmpty()){e.emit(outputs);finish(e,CloseReason.PEER_EOF);return;}
+            if(s.inventory!=null)s.inventory.broadcast(outputs::add);
+            if(e.eof&&e.inbound.isEmpty()){e.emit(outputs.bodies);finish(e,CloseReason.PEER_EOF);return;}
             // View center changes precede subsequent chunk batches, not gameplay correction packets.
-            e.emit(outputs);moveView(e,end.snapshot());s.saved.pump(s.view,s.readBudget);
+            e.emit(outputs.bodies);moveView(e,end.snapshot());s.saved.pump(s.view,s.readBudget);
             var center=chunk(end.snapshot());
             for(var batch:s.view.next(center,false))e.emit(batch.packets());
             var alive=e.liveness.tick(now);
@@ -204,7 +224,7 @@ public final class BoundedPlayTranscript {
             finish(e,failed instanceof ProtocolException?CloseReason.REJECTED_PACKET:CloseReason.OWNER_FAILURE);
         }
     }
-    private static void apply(Exchange e,PlayMotionBinding.Reply reply,List<byte[]> outputs)throws IOException{
+    private static void apply(Exchange e,PlayMotionBinding.Reply reply,TickOutput outputs)throws IOException{
         e.latest=reply.snapshot();
         e.session.observed.accepted(e.authenticated,reply);
         if(reply.disconnectKey()!=null)throw new ProtocolException(reply.disconnectKey());

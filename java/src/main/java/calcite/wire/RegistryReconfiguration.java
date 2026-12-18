@@ -1,0 +1,179 @@
+package calcite.wire;
+
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
+import static calcite.wire.MinecraftProtocol.State.CONFIGURATION;
+import static calcite.wire.MinecraftProtocol.State.PLAY;
+import static calcite.wire.PacketRegistry.Direction.CLIENTBOUND;
+import static calcite.wire.PacketRegistry.Direction.SERVERBOUND;
+
+/**
+ * Opt-in same-connection registry reload, not a new login or a new player.
+ * This boundary stops at the acknowledgement. Owners must replace the client's state themselves.
+ */
+public final class RegistryReconfiguration {
+    private static final int START=PlayPacketSupport.id(CLIENTBOUND,"start_configuration");
+    private static final int ACK=PlayPacketSupport.id(SERVERBOUND,"configuration_acknowledged");
+    private static final int BETWEEN_STATES_BUDGET=64;
+
+    public enum Phase { NEW, WAIT_PLAY_ACK, SYNCHRONIZING, WAIT_CONFIGURATION_ACK, COMPLETE, FAILED }
+
+    /** The old identity, most recent settings, and known-pack result, with no synthetic spawn. */
+    public record Resume(LoginConfigurationSession.Result connection) {}
+
+    /** Ordered packet bodies; resume and terminal response are mutually exclusive. */
+    public record Step(List<byte[]> packets,Optional<Resume> resume,Optional<String> closeKey) {
+        public Step {
+            packets=List.copyOf(packets);
+            Objects.requireNonNull(resume); Objects.requireNonNull(closeKey);
+            if(resume.isPresent() && closeKey.isPresent()) throw new IllegalArgumentException("cannot close and resume");
+        }
+    }
+
+    private final AtomicReference<Thread> owner=new AtomicReference<>();
+    private final BooleanSupplier alive;
+    private final LoginConfigurationSession.Result original;
+    private final List<ConfigurationPackets.KnownPack> knownPacks;
+    // Private references to immutable, pre-encoded Configuration bodies. Each outbound step copies
+    // just the bodies it actually hands to a writer, so a caller cannot corrupt future admissions.
+    private final byte[] offer,tags;
+    private final List<byte[]> compact, full;
+    private final boolean packRequired;
+    private volatile Phase phase=Phase.NEW;
+    private Resume committed;
+    private ConfigurationPackets.ClientInformation information;
+    private Optional<String> brand;
+    private boolean accepted;
+    private int seen;
+
+    RegistryReconfiguration(LoginConfigurationSession.Result original,List<ConfigurationPackets.KnownPack> knownPacks,
+                            byte[] offer,List<byte[]> compact,List<byte[]> full,byte[] tags,boolean packRequired,
+                            BooleanSupplier alive) {
+        this.original=original; this.knownPacks=knownPacks; this.offer=offer; this.compact=compact;
+        this.full=full; this.tags=tags; this.packRequired=packRequired; this.alive=alive;
+        this.information=original.clientInformation(); this.brand=original.clientBrand();
+    }
+
+    /** Strict typed encoders for each side of the otherwise-empty Play transition. */
+    public static byte[] startPacket() { return new PacketWriter(2).varInt(START).toByteArray(); }
+    public static byte[] ackPacket() { return new PacketWriter(2).varInt(ACK).toByteArray(); }
+    public static void readStart(byte[] p) throws ProtocolException { PlayPacketSupport.expect(p,START).finish(); }
+    public static void readAck(byte[] p) throws ProtocolException { PlayPacketSupport.expect(p,ACK).finish(); }
+
+    public Phase phase() { return phase; }
+    LoginConfigurationSession.Result completedConnection() {
+        if(phase!=Phase.COMPLETE) throw new IllegalStateException("registry reload has not completed");
+        return committed.connection();
+    }
+
+    /** The owner must stop sending ordinary Play packets once it queues this body. */
+    public Step begin() {
+        claim();
+        if(phase!=Phase.NEW) throw new IllegalStateException("registry reload already started");
+        phase=Phase.WAIT_PLAY_ACK;
+        return packets(List.of(startPacket()));
+    }
+
+    /** Close or time out an unfinished handoff without ever delivering a resume capability. */
+    public void abort() {
+        claim();
+        if(phase!=Phase.COMPLETE) phase=Phase.FAILED;
+    }
+
+    public Step receive(byte[] body) throws IOException {
+        claim();
+        if(phase==Phase.NEW || phase==Phase.COMPLETE || phase==Phase.FAILED)
+            throw new IllegalStateException("registry reload is not awaiting inbound packets");
+        try {
+            if(++seen>BETWEEN_STATES_BUDGET) throw new ProtocolException("registry reload packet budget exceeded");
+            var peek=PlayPacketSupport.reader(body);
+            int id=peek.varInt();
+            if(phase==Phase.WAIT_PLAY_ACK) {
+                // Old Play packets can already be queued on the client. Drop their whole bodies
+                // while waiting; a malformed ACK cannot change the protocol state.
+                if(id!=ACK) return packets(List.of());
+                peek.finish();
+                phase=Phase.SYNCHRONIZING;
+                return packets(List.of(offer.clone()));
+            }
+            return configure(PacketRegistry.name(CONFIGURATION,SERVERBOUND,id),body);
+        } catch(IOException | RuntimeException failed) {
+            phase=Phase.FAILED;
+            throw failed;
+        }
+    }
+
+    private Step configure(String packet,byte[] body) throws IOException {
+        switch(packet) {
+            case "select_known_packs" -> {
+                var reply=ConfigurationPackets.readKnownPacks(SERVERBOUND,body);
+                if(phase==Phase.WAIT_CONFIGURATION_ACK) return packets(List.of());
+                accepted=knownPacks.equals(reply);
+                var source=accepted?compact:full;
+                var out=new ArrayList<byte[]>(source.size()+2);
+                for(var p:source) out.add(p.clone());
+                out.add(tags.clone());
+                out.add(ConfigurationPackets.finish());
+                phase=Phase.WAIT_CONFIGURATION_ACK;
+                return packets(out);
+            }
+            case "finish_configuration" -> {
+                ConfigurationPackets.readAcceptedFinish(body);
+                if(phase!=Phase.WAIT_CONFIGURATION_ACK) throw new ProtocolException("configuration finished before registry synchronization");
+                var kept=new LoginConfigurationSession.Result(original.profile(),information,brand,accepted);
+                committed=new Resume(kept);
+                phase=Phase.COMPLETE;
+                return new Step(List.of(),Optional.of(committed),Optional.empty());
+            }
+            case "client_information" -> information=ConfigurationPackets.readClientInformation(body);
+            case "pong" -> ConfigurationPackets.readPong(body);
+            case "custom_click_action" -> ConfigurationPackets.readCustomClickAction(body);
+            case "custom_payload" -> {
+                var message=ConfigurationPackets.readCustomPayload(SERVERBOUND,body);
+                if(message.channel().equals("minecraft:brand")) {
+                    brand=Optional.of(new PacketReader(message.bytes()).string(32767));
+                }
+            }
+            case "cookie_response" -> {
+                ConfigurationPackets.readCookieReply(body);
+                return close("multiplayer.disconnect.unexpected_query_response");
+            }
+            case "keep_alive" -> {
+                // This bounded machine does not issue or carry over liveness prompts.
+                ConfigurationPackets.readKeepAliveReply(body);
+                return close("disconnect.timeout");
+            }
+            case "resource_pack" -> {
+                var response=ConfigurationPackets.readResourcePackReply(body);
+                if(packRequired && response.action()==ConfigurationPackets.ResourcePackAction.DECLINED)
+                    return close("multiplayer.requiredTexturePrompt.disconnect");
+            }
+            case "accept_code_of_conduct" -> {
+                ConfigurationPackets.readAcceptedCodeOfConduct(body);
+                throw new ProtocolException("registry reload has no code of conduct task");
+            }
+            default -> throw new ProtocolException("unsupported reload packet "+packet);
+        }
+        return packets(List.of());
+    }
+
+    private Step close(String key) throws IOException {
+        phase=Phase.FAILED;
+        var reason=new NbtCodec.CompoundTag(java.util.Map.of("translate",new NbtCodec.StringTag(key)));
+        return new Step(List.of(ConnectionPackets.disconnect(CONFIGURATION,reason)),Optional.empty(),Optional.of(key));
+    }
+
+    private static Step packets(List<byte[]> p) { return new Step(p,Optional.empty(),Optional.empty()); }
+
+    private void claim() {
+        if(!alive.getAsBoolean()) throw new IllegalStateException("not an active authenticated Play conversation");
+        Thread current=Thread.currentThread();
+        if(owner.get()!=current && !owner.compareAndSet(null,current))
+            throw new IllegalStateException("registry reload belongs to one Play owner thread");
+    }
+}

@@ -34,18 +34,18 @@ status and ping only; it does not enable playable login.
 - The JDK-only build passes, including a packaged-JAR TCP smoke test for
   status, exact pong, refused login and 80-tick shutdown.
 - The test suite includes 841 exact binary64 movement-fixture comparisons.
-- The independent oracle scorer verified 3,153 of 85,976 published 26.4.1
-  hashes, including 21 new spawn terrain cases measuring standability, fitting and candidate order.
-  All 3,153 match the compiled original; on Linux, 381 Windows-only
-  fixtures are excluded rather than passed, and 82,442 are not implemented. Both [full replay gates](docs/JAVA-ORACLE.md#full-parity-inventory) fail.
+- The independent oracle scorer verified 3,316 of 85,976 published 26.4.1
+  hashes, including all 35 light propagation and 128 level metadata cases.
+  All 3,316 match the compiled original; on Linux, 381 Windows-only
+  fixtures are excluded rather than passed, and 82,279 are not implemented. Both [full replay gates](docs/JAVA-ORACLE.md#full-parity-inventory) fail.
 - The optional login transcript reaches the first 22 Play packets in a verified
   clean join, with spawn preparation before FinishConfiguration and admission
   checked after the client acknowledgement.
   It also tests the optional code-of-conduct and resource-pack tasks. It does
-  not open login on the development listener. The [isolated Play test](docs/JAVA-LOOPBACK-PLAY.md) crosses a saved chunk boundary. A [two-peer reconnect test](docs/JAVA-PLAYER-RECONNECT.md) persists and restores one player without blocking the other.
+  not open login on the development listener. The [isolated Play test](docs/JAVA-LOOPBACK-PLAY.md) crosses a saved chunk boundary. A [two-peer reconnect test](docs/JAVA-PLAYER-RECONNECT.md) persists and restores one player without blocking the other. [Inventory ingress](docs/JAVA-INVENTORY-LOOPBACK.md) is tested on the same owner.
 - [Saved chunk streaming](docs/JAVA-WORLD.md#chunk-data-for-authenticated-play-sessions)
   can encode already-lit 26.4.1 Anvil chunks. The incremental
-  [direct sky-source tracker](docs/JAVA-SKY-SOURCES.md), [dynamic block light](docs/JAVA-DYNAMIC-BLOCK-LIGHT.md), player movement and
+  [direct sky-source tracker](docs/JAVA-SKY-SOURCES.md), [dynamic light propagation](docs/JAVA-LIGHT-PROPAGATION.md), player movement and
   digging, and region-snapshot plugin calls have standalone parity tests. No
   production listener is wired to the [chunk-view scheduler](docs/JAVA-CHUNK-VIEW.md).
 - [Startup compatibility](docs/JAVA-STARTUP.md) covers arguments, properties, and

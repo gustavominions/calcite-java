@@ -285,7 +285,8 @@ final class SnbtText {
         if (INTEGER.matcher(token).matches()) {
             int start = token.charAt(0) == '+' || token.charAt(0) == '-' ? 1 : 0;
             boolean hex = token.regionMatches(true, start, "0x", 0, 2);
-            boolean binary = token.regionMatches(true, start, "0b", 0, 2);
+            // A bare 0b/0B is zero with a byte suffix, not a binary radix marker.
+            boolean binary = token.length() > start + 2 && token.regionMatches(true, start, "0b", 0, 2);
             char last = Character.toLowerCase(token.charAt(token.length() - 1));
             // In hexadecimal a trailing b is a digit, not a byte suffix.
             boolean suffix = last == 's' || last == 'i' || last == 'l' || last == 'b' && !hex;

@@ -151,6 +151,11 @@ public final class LoginConfigurationSession {
             fullRegistryPackets = List.copyOf(full);
             this.tags = ConfigurationPackets.writeTags(tags);
         }
+
+        private RegistryReconfiguration reload(Result original,java.util.function.BooleanSupplier alive) {
+            return new RegistryReconfiguration(original,offeredPacks,opening.getLast(),knownRegistryPackets,
+                    fullRegistryPackets,tags,resourcePackRequired,alive);
+        }
     }
 
     private void finishConfiguration(Channel channel, PreparedScope prepared, Result current) throws IOException {
@@ -220,6 +225,10 @@ public final class LoginConfigurationSession {
         default AuthenticatedPlayChat bindChat(List<PublicKey> trustedCertificateKeys) {
             throw new IllegalStateException("not a verified Play transport");
         }
+        /** Bind an explicit owner-thread registry reload after the real authenticated Play handoff. */
+        default RegistryReconfiguration bindRegistryReload(Configuration updated) {
+            throw new IllegalStateException("not a verified Play transport");
+        }
     }
 
     @FunctionalInterface public interface PlayConversation {
@@ -243,6 +252,7 @@ public final class LoginConfigurationSession {
         private volatile boolean ended;
         private final Result authenticated;
         private final boolean secureChat;
+        private RegistryReconfiguration reload;
         private boolean chatBound;
         private ScopedPlayChannel(Channel channel,Result authenticated,boolean secureChat) {
             this.channel=channel; this.authenticated=authenticated; this.secureChat=secureChat;
@@ -254,6 +264,14 @@ public final class LoginConfigurationSession {
             var result = new AuthenticatedPlayChat(authenticated,secureChat,trustedCertificateKeys,()->!ended);
             chatBound=true;
             return result;
+        }
+        @Override public RegistryReconfiguration bindRegistryReload(Configuration updated) {
+            if (Thread.currentThread()!=reader || ended ||
+                    reload!=null && reload.phase()!=RegistryReconfiguration.Phase.COMPLETE)
+                throw new IllegalStateException("registry reload already pending or outside authenticated Play");
+            Result previous=reload==null?authenticated:reload.completedConnection();
+            reload=Objects.requireNonNull(updated).reload(previous,()->!ended);
+            return reload;
         }
         @Override public byte[] receive() throws IOException {
             if (Thread.currentThread()!=reader || ended)

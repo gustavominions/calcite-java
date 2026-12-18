@@ -127,6 +127,10 @@ public final class BlockLightLayerStore {
         }
     }
 
+    NibbleLayer borrowedUpdatingLayerForWrite(Section section) {
+        return stores(section) ? layerToWrite(section) : null;
+    }
+
     void fillStoredLayer(Section section, int value) {
         if (value < 0 || value > 15) throw new IllegalArgumentException("light value must be 0..15");
         layerToWrite(section).fillWith(value);

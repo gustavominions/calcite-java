@@ -1,0 +1,40 @@
+module registry_reload_fixture
+
+import nbt.tag.{Tag}
+import pack.resources.{KnownPack}
+import protocol.common.{ClientboundUpdateTags,RegistryTags,TagIds}
+import protocol.configuration.{ClientboundSelectKnownPacks,ServerboundSelectKnownPacks,ClientboundRegistryData,RegistryEntry,ClientboundFinishConfiguration,ServerboundFinishConfiguration}
+import protocol.play.{ClientboundStartConfiguration,ServerboundConfigurationAcknowledged}
+import protocol.state.{State}
+import protocol.wire.{Packet,Wire,Writer,write_packet}
+import resources.identifier.{Identifier}
+
+fn emit<T: Wire + Packet>(p:T,state:State) {
+    var w=Writer.new()
+    write_packet(p,state,mut w)
+    if let problem=w.problem() { panic(problem) }
+    let digits: [rune;16]=['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f']
+    var line=String()
+    for b in w.into_bytes() {
+        line.push(digits[usize(b / 16)])
+        line.push(digits[usize(b & 15)])
+    }
+    println(line)
+}
+
+pub fn main() {
+    let pack=KnownPack { namespace:"minecraft", id:"core", version:"26.4.1" }
+    emit(ClientboundStartConfiguration {},State.Play)
+    emit(ServerboundConfigurationAcknowledged {},State.Play)
+    emit(ClientboundSelectKnownPacks { packs:[pack.copy()] },State.Configuration)
+    emit(ServerboundSelectKnownPacks { packs:[pack] },State.Configuration)
+    emit(ServerboundSelectKnownPacks { packs:[] },State.Configuration)
+    let registry=Identifier.parse("example:registry")!
+    let base=Identifier.parse("minecraft:baseline")!
+    let extra=RegistryEntry { id:Identifier.parse("example:custom")!, data:some(Tag.Int(789)) }
+    emit(ClientboundRegistryData { registry:registry.copy(), entries:[RegistryEntry { id:base.copy(), data:none },extra.copy()] },State.Configuration)
+    emit(ClientboundRegistryData { registry:registry.copy(), entries:[RegistryEntry { id:base, data:some(Tag.Str("vanilla fixture")) },extra] },State.Configuration)
+    emit(ClientboundUpdateTags { registries:[RegistryTags { registry:registry, tags:[TagIds { name:Identifier.parse("example:selected")!, ids:[0,1,128] }] }] },State.Configuration)
+    emit(ClientboundFinishConfiguration {},State.Configuration)
+    emit(ServerboundFinishConfiguration {},State.Configuration)
+}

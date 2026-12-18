@@ -191,7 +191,7 @@ public final class FixedBlockLight {
      * Vanilla uses a long open set at load factor 0.5. Its reverse-table iteration determines
      * check order for a batched tick and therefore the number of dequeued entries.
      */
-    private static final class PendingChecks {
+    static final class PendingChecks {
         private static final int BASE = 1024;
         private long[] keys = new long[BASE];
         private boolean hasZero;

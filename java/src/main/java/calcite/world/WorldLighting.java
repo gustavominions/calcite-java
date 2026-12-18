@@ -1,0 +1,134 @@
+package calcite.world;
+
+import calcite.world.LightSectionTopology.Section;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
+
+/**
+ * The dimension's combined light service. A region owner supplies chunks and source maps,
+ * schedules drains, and decides how to dispatch publication notifications and persistence.
+ */
+public final class WorldLighting {
+    @FunctionalInterface public interface Chunks {
+        WorldChunk get(ChunkPos position);
+    }
+
+    public record Run(int drainedEntries, BlockLightLayerStore.Publication block,
+                      Optional<BlockLightLayerStore.Publication> sky) {}
+
+    private final int minSection, sections;
+    private final LightStates states;
+    private final Chunks chunks;
+    private final PersistentSkyLight.SourceChunks sources;
+    private final PersistentBlockLight block;
+    private final PersistentSkyLight sky;
+
+    public WorldLighting(int minY, int sections, boolean hasSky, LightStates states, Chunks chunks,
+                         PersistentSkyLight.SourceChunks sources) {
+        if ((minY & 15) != 0 || minY < -2032 || sections < 1 || sections > (2032 - minY) / 16)
+            throw new IllegalArgumentException("light sections must fit within -2032 to 2032");
+        minSection = minY >> 4;
+        this.sections = sections;
+        this.states = Objects.requireNonNull(states, "light states");
+        this.chunks = Objects.requireNonNull(chunks, "chunks");
+        this.sources = Objects.requireNonNull(sources, "sky-source chunks");
+        block = new PersistentBlockLight(states, this::state);
+        sky = hasSky ? new PersistentSkyLight(states, this::state, sources) : null;
+    }
+
+    private int state(int x, int y, int z) {
+        WorldChunk chunk = chunks.get(new ChunkPos(x >> 4, z >> 4));
+        return chunk == null ? FixedBlockLight.MISSING_CHUNK_STATE : chunk.block(x & 15, y, z & 15);
+    }
+
+    public void updateSectionStatus(Section section, boolean empty) {
+        block.updateSectionStatus(section, empty);
+        if (sky != null) sky.updateSectionStatus(section, empty);
+    }
+
+    public void initializeChunkSections(ChunkPos position) {
+        var chunk = Objects.requireNonNull(chunks.get(position), "chunk");
+        for (int i = 0; i < chunk.sectionCount(); i++) {
+            if (chunk.counts(i).nonEmpty() != 0)
+                updateSectionStatus(new Section(position.x(), (chunk.minY() >> 4) + i, position.z()), false);
+        }
+    }
+
+    public void setLightEnabled(ChunkPos position, boolean enabled) {
+        block.setLightEnabled(position, enabled);
+        if (sky != null) sky.setLightEnabled(position, enabled);
+    }
+
+    public void retainData(ChunkPos chunk, boolean retain) {
+        block.retainData(chunk, retain);
+        if (sky != null) sky.retainData(chunk, retain);
+    }
+
+    public void checkBlock(BlockPos position) {
+        block.checkBlock(position);
+        if (sky != null) sky.checkBlock(position);
+    }
+
+    public void propagateChunk(ChunkPos position) {
+        block.propagateChunk(position, chunks.get(position));
+        if (sky != null) sky.propagateChunk(position);
+    }
+
+    /** Apply a real edit once and notify the engines only when occupancy or light properties change. */
+    public int editBlock(BlockPos position, int newState) {
+        var pos = BlockPos.unpack(position.pack());
+        ChunkPos column = pos.chunk();
+        WorldChunk chunk = Objects.requireNonNull(chunks.get(column), "chunk");
+        int sectionIndex = (pos.y() - chunk.minY()) >> 4;
+        if (sectionIndex < 0 || sectionIndex >= chunk.sectionCount()) return -1;
+        // Validate the required source map before mutating chunk data.
+        var source = sky == null ? null : Objects.requireNonNull(sources.get(column), "sky sources");
+        boolean wasEmpty = chunk.counts(sectionIndex).nonEmpty() == 0;
+        int old = chunk.setBlock(pos.x() & 15, pos.y(), pos.z() & 15, newState);
+        if (old < 0) return -1;
+        boolean empty = chunk.counts(sectionIndex).nonEmpty() == 0;
+        if (wasEmpty != empty) updateSectionStatus(SkyLightLayerStore.section(pos), empty);
+        if (LightStateChanges.differ(states, old, newState)) {
+            if (source != null) source.update(pos.x() & 15, pos.y(), pos.z() & 15);
+            checkBlock(pos);
+        }
+        return old;
+    }
+
+    public void queueSectionData(boolean forSky, Section section, NibbleLayer data) {
+        if (!forSky) block.queueSectionData(section, data);
+        else if (sky != null) sky.queueSectionData(section, data);
+    }
+
+    public Run runLightUpdates() {
+        var b = block.runLightUpdates();
+        if (sky == null) return new Run(b.drainedEntries(), b.publication(), Optional.empty());
+        var s = sky.runLightUpdates();
+        return new Run(b.drainedEntries() + s.drainedEntries(), b.publication(), Optional.of(s.publication()));
+    }
+
+    public boolean hasLightWork() { return block.hasLightWork() || sky != null && sky.hasLightWork(); }
+    public boolean lightEnabled(ChunkPos c) { return block.lightEnabled(c) && (sky == null || sky.lightEnabled(c)); }
+
+    public int lightValue(boolean forSky, BlockPos pos) {
+        return !forSky ? block.lightValue(pos) : sky == null ? 0 : sky.lightValue(pos);
+    }
+
+    public Optional<NibbleLayer> dataForPacket(boolean forSky, Section section) {
+        return !forSky ? block.dataForPacket(section) : sky == null ? Optional.empty() : sky.dataForPacket(section);
+    }
+
+    public ChunkPacket.Light lightData(ChunkPos pos) {
+        List<NibbleLayer> blocks = new ArrayList<>(sections + 2);
+        List<NibbleLayer> skies = sky == null ? List.of() : new ArrayList<>(sections + 2);
+        for (int i = 0; i < sections + 2; i++) {
+            var section = new Section(pos.x(), minSection - 1 + i, pos.z());
+            blocks.add(block.dataForPacket(section).orElse(null));
+            if (sky != null) skies.add(sky.dataForPacket(section).orElse(null));
+        }
+        return ChunkPacket.Light.fromLayers(skies, blocks);
+    }
+}

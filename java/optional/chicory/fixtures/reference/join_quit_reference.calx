@@ -1,0 +1,102 @@
+// Read-only original lifecycle frame and gates. Runs no plugin code.
+module join_quit_reference
+
+import nbt.tag.{Tag}
+import plugin.abi_v1.{CtxToken, Memory, PlayerInfo, SCOPE_REGION, dispatch}
+import plugin.host.{Bindings, EventCall, HostBox, OnlinePlayer, frame_event}
+import plugin.wasm.{event_call}
+import std.bytes.{hex}
+
+const WORLD: u64 = 0x0300000100000000
+const JOINER: u64 = 0x0100000300000007
+const LEAVING: u64 = 0x0100000300000008
+
+struct Buffer { bytes: List<u8> }
+impl Memory for Buffer {
+    fn fits(self, ptr: u64, len: u64) -> bool {
+        let size = u64(self.bytes.len())
+        return len == 0 or (ptr <= size and len <= size - ptr)
+    }
+    fn read(self, ptr: u64, len: u64) -> List<u8>? {
+        if len == 0 { return some([]) }
+        if not self.fits(ptr, len) { return none }
+        return some(self.bytes[usize.wrap(ptr)..usize.wrap(ptr + len)])
+    }
+    fn write(mut self, ptr: u64, data: List<u8>) -> bool {
+        if not self.fits(ptr, u64(data.len())) { return false }
+        for i in 0..data.len() { self.bytes[usize.wrap(ptr) + i] = data[i] }
+        return true
+    }
+}
+
+fn same(actual: i32, expected: i32) {
+    if actual != expected { panic("expected {expected}, got {actual}") }
+}
+
+// The player_message callback falls back to player-only input when frame_event refuses the message.
+fn frame(raw: u64, message: String?) -> List<u8> {
+    var fields = JavaHashMap<String, Tag>()
+    fields.insert(String("player"), Tag.Long(i64.wrap(raw)))
+    if let text = message { fields.insert(String("message"), Tag.Str(text.copy())) }
+    return match frame_event(fields) {
+        ok(data) => data,
+        err(_) => {
+            var minimal = JavaHashMap<String, Tag>()
+            minimal.insert(String("player"), Tag.Long(i64.wrap(raw)))
+            frame_event(minimal)!
+        },
+    }
+}
+
+fn player(raw: u64, departing: bool) -> OnlinePlayer {
+    return OnlinePlayer { info: PlayerInfo { player: raw, world: WORLD, y: 64.0 },
+        name: String("Fixture"), region: 1, locale: String("en_US"), departing: departing }
+}
+
+fn run(host: mut HostBox, event: u32, player_raw: u64, message: String?, golden: str, observe: bool) {
+    let bytes = frame(player_raw, message)
+    let context = host.begin(SCOPE_REGION, false, bytes)
+    var bind = Bindings.empty(none)
+    bind.online = some(Shared([player(JOINER, false), player(LEAVING, true)]))
+    bind.region = 1
+    bind.region_world = WORLD
+    bind.region_player = player_raw
+    bind.event = some(EventCall { event: event, cancelled: false, writable: false, mutable: not observe })
+    _ = host.attach(bind)
+    let call = event_call(context, event, u32.wrap(u64(bytes.len())))
+    if call.kind != 0 or call.target != u64(event) or usize(call.input_len) != bytes.len() { panic("base event target") }
+    var h = host.wasm_host()
+    var mem: dyn Memory = Buffer { bytes: [0u8; 96] }
+    let size = i32.wrap(u64(bytes.len()))
+    same(dispatch(mut h, mut mem, 6, context, [u64.MAX, 0]), size)
+    same(dispatch(mut h, mut mem, 135, context, [0, 96]), size)
+    let payload = hex(mem.read(0, u64(bytes.len()))!)
+    if payload != golden { panic("lifecycle payload bytes: {payload}") }
+    same(dispatch(mut h, mut mem, 76, context, []), 0)
+    same(dispatch(mut h, mut mem, 75, context, [1]), -10)
+    same(dispatch(mut h, mut mem, 75, context, [0]), -10)
+    same(dispatch(mut h, mut mem, 75, context, [2]), -1)
+    same(dispatch(mut h, mut mem, 76, context, []), 0)
+    same(dispatch(mut h, mut mem, 31, context, [player_raw, 0, 40]), 40)
+    same(dispatch(mut h, mut mem, 38, context, [player_raw, 0]), if event == 4 { -3 } else { 0 })
+    same(dispatch(mut h, mut mem, 76, CtxToken { raw: 0 }, []), -8)
+    host.end()
+    same(dispatch(mut h, mut mem, 76, context, []), -8)
+}
+
+pub fn main() {
+    var host = HostBox.new(String("fixture"), 0, 1)
+    run(mut host, 3, JOINER, some(String("welcome")), "0a0800076d657373616765000777656c636f6d65040006706c61796572010000030000000700", false)
+    run(mut host, 4, LEAVING, some(String("bye")), "0a0800076d6573736167650003627965040006706c61796572010000030000000800", true)
+    let fallback = "0a040006706c61796572010000030000000800"
+    run(mut host, 4, LEAVING, some(String("x").repeat(65536)), fallback, true)
+    run(mut host, 4, LEAVING, none, fallback, true)
+    let context = host.begin(SCOPE_REGION, false, [])
+    var h = host.wasm_host()
+    var mem: dyn Memory = Buffer { bytes: [] }
+    same(dispatch(mut h, mut mem, 75, context, [1]), -6)
+    same(dispatch(mut h, mut mem, 76, context, []), -6)
+    same(dispatch(mut h, mut mem, 75, context, [2]), -1)
+    host.end()
+    println("original join/quit: same NBT frames, fallback, target, non-cancellation, owner-state and stale dispatch")
+}

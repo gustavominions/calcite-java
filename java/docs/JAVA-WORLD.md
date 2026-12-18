@@ -103,3 +103,20 @@ are byte-for-byte the same source geometry. Regenerate with:
 python3 tools/extract-spawn-collision.py /path/to/pinned/calcite \
   src/main/resources/calcite/world/spawn-collision-26.4.1.b64
 ```
+
+## Current-version level.dat metadata
+
+`LevelData` decodes the 26.4.1 Data compound and writes the canonical named
+NBT consumed by the original Calcite save path: bounded spawn fields,
+difficulty, game mode, time and flags, ordered version/brand history, UUID
+and pack/feature lists. The 128 published oracle outputs match both original
+Calcite and vanilla, including byte-level field order and fallback defaults.
+
+`LevelDatFile` reads and writes the gzip wrapper for a world whose exclusive
+session lock is already held by the caller. It keeps the existing NBT byte
+and depth budgets, keeps the prior file as `level.dat_old` on replacement,
+and fails before writing if the current file is malformed, outdated, from
+another version series, or a symbolic link. It does not implement world
+migration or wire the metadata into the default listener. The oracle checks
+the uncompressed named NBT; gzip bytes and backup rotation are tested
+separately as file behavior, not claimed as complete world-storage parity.

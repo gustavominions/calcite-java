@@ -16,7 +16,7 @@ import java.util.Objects;
 import java.util.UUID;
 
 /**
- * Standalone byte-array implementation of twenty-seven calcite_v1 calls.
+ * Standalone byte-array implementation of twenty-nine calcite_v1 calls.
  * Not an engine, and does not advertise or implement the entire core feature.
  */
 public final class CalciteV1Core implements AutoCloseable {
@@ -25,6 +25,7 @@ public final class CalciteV1Core implements AutoCloseable {
     private static final int BAD_HANDLE = -2;
     private static final int STALE_HANDLE = -3;
     private static final int NOT_FOUND = -9;
+    private static final int DENIED = -10;
     private static final int BAD_UTF8 = -13;
     private static final int BAD_LAYOUT = -14;
     private static final int BUDGET_EXCEEDED = -15;
@@ -43,6 +44,7 @@ public final class CalciteV1Core implements AutoCloseable {
     private final CalciteV1WorldView worldView;
     private final CalciteV1PlayerView playerView;
     private final CalciteV1AdmissionView admission;
+    private final boolean joinQuitEvent;
     private final ScratchSequence scratchSequence;
     private final Map<Long, byte[]> scratch;
     private int scratchLeft = SCRATCH_BYTES;
@@ -97,6 +99,12 @@ public final class CalciteV1Core implements AutoCloseable {
     public CalciteV1Core(CalciteV1.Invocation invocation, String pluginId, byte[] input, byte[] targets,
                          CalciteV1ChunkView chunkView, ScratchSequence scratchSequence, CalciteV1WorldView worldView,
                          CalciteV1PlayerView playerView, CalciteV1AdmissionView admission) {
+        this(invocation, pluginId, input, targets, chunkView, scratchSequence, worldView, playerView, admission, false);
+    }
+
+    CalciteV1Core(CalciteV1.Invocation invocation, String pluginId, byte[] input, byte[] targets,
+                  CalciteV1ChunkView chunkView, ScratchSequence scratchSequence, CalciteV1WorldView worldView,
+                  CalciteV1PlayerView playerView, CalciteV1AdmissionView admission, boolean joinQuitEvent) {
         this.invocation = Objects.requireNonNull(invocation, "invocation");
         if (invocation.token().raw() == 0) throw new IllegalArgumentException("invocation token is null");
         this.pluginId = utf8(pluginId);
@@ -106,6 +114,7 @@ public final class CalciteV1Core implements AutoCloseable {
         this.worldView = worldView;
         this.playerView = playerView;
         this.admission = admission;
+        this.joinQuitEvent = joinQuitEvent;
         this.scratchSequence = chunkView == null ? null : Objects.requireNonNull(scratchSequence, "scratch sequence");
         scratch = chunkView == null ? null : new HashMap<>();
     }
@@ -135,7 +144,8 @@ public final class CalciteV1Core implements AutoCloseable {
         int status = CalciteV1.checkCall(id, token, invocation);
         if (status != CalciteV1.OK) return status;
         int arity = switch (id) {
-            case 0, 1, 2, 9, 29 -> 1;
+            case 0, 1, 2, 9, 29, 75 -> 1;
+            case 76 -> 0;
             case 8 -> 5;
             case 3, 5, 6, 7, 12, 33, 38, 67, 135, 170, 174 -> 2;
             case 4, 25, 26, 27, 28, 31, 36, 51, 52 -> 3;
@@ -170,6 +180,9 @@ public final class CalciteV1Core implements AutoCloseable {
             case 52 -> worldName(memory, args[0], args[1], args[2]);
             case 66 -> chunkAt(memory, args[0], (int)args[1], (int)args[2], args[3]);
             case 67 -> chunkNbtRead(memory, args[0], args[1]);
+            case 75 -> args[0] != 0 && args[0] != 1 ? BAD_ARGUMENT
+                    : joinQuitEvent ? DENIED : CalciteV1.WRONG_PHASE;
+            case 76 -> joinQuitEvent ? 0 : CalciteV1.WRONG_PHASE;
             case 135 -> take(memory, args[0], args[1]);
             case 170 -> worldOpenState(memory, args[0], args[1]);
             default -> throw new AssertionError(id);

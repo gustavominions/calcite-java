@@ -87,6 +87,7 @@ public final class SkyLightLayerStore {
 
     // Used by the owning propagation service, which performs bulk source initialization
     // without emitting the adjacent-block callback footprint of individual voxel writes.
+    NibbleLayer borrowedUpdatingLayerForWrite(Section section) { return layers.borrowedUpdatingLayerForWrite(section); }
     void fillStoredLayer(Section section, int level) { layers.fillStoredLayer(section, level); }
     int storedLevel(BlockPos pos) { return layers.storedLevel(pos); }
 
