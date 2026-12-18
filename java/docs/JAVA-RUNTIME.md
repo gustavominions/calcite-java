@@ -8,7 +8,7 @@ Requires a full JDK 21. From the repository root:
 java -jar target/jdk-build/calcite-java.jar --host 127.0.0.1 --port 25565 --data ./calcite-data
 ```
 
-The listener serves a Minecraft 26.4.1 status response (protocol 779) and an echoed ping. **This is not a playable server.** The server disconnects login and transfer clients; it does not perform an offline-mode fallback. By default the service is visible only to the local computer. Port `0` selects a free local port; Ctrl-C shuts down the listener, waits for the final tick, then flushes/closes plugin state. To exercise a bounded run, add `--ticks 30`.
+The listener serves a Minecraft 26.4.1 status response (protocol 779) and an echoed ping. **This is not a playable server.** The server disconnects login and transfer clients; it does not perform an offline-mode fallback. By default the service is visible only to the local computer. Port `0` selects a free local port; Ctrl-C lets the tick owner finish its current tick, dispatches the stop callback and flushes plugin state on that owner, then closes the listener. To exercise a bounded run, add `--ticks 30`.
 
 No plugin is loaded automatically. Optional `--trusted-plugin ID=/absolute/path/to/plugin.jar` must be repeated for each trusted ID/file pair. Every manifest ID is checked against its corresponding argument. Do not grant this to untrusted code: Java SPI isolation is not a sandbox. Java tick event fields use a signed little-endian i64 in a detached 8-byte array. The production native/Wasm plugin ABI is not implied by these SPI events.
 

@@ -85,7 +85,7 @@ public final class ServerMain {
             wire=new WireServer(address,()->status);
             loop=new TickLoop(new TickRate(),this::tick,warning->System.err.println(
                 "Can't keep up! Is the server overloaded? Running "+warning.behindMillis()
-                +"ms or "+warning.skippedTicks()+" ticks behind"));
+                +"ms or "+warning.skippedTicks()+" ticks behind"),this::stopPlugins);
         }
         synchronized void start()throws IOException {
             if(closed||started)throw new IllegalStateException("already closed or started");
@@ -114,11 +114,15 @@ public final class ServerMain {
             if(n>=options.ticks)loop.requestStop();
             return true;
         }
+        private void stopPlugins(){
+            try(plugins){
+                if(!options.trusted.isEmpty())plugins.dispatch(event("server_stopping",Map.of()));
+            }catch(IOException e){throw new UncheckedIOException(e);}
+        }
         @Override public synchronized void close() throws IOException {
             if(closed)return;closed=true;
-            wire.close();
             loop.close();
-            try{if(started&&!options.trusted.isEmpty())plugins.dispatch(event("server_stopping",Map.of()));}
+            try{wire.close();}
             finally{plugins.close();}
         }
     }

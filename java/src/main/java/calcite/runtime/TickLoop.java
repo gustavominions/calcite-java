@@ -13,7 +13,7 @@ import java.util.function.LongSupplier;
  * Single-owner paced server loop. The callback still advances network/console when simulation
  * is frozen: check rate.runs() inside the world phase. The phased entry advances the rate
  * manager only after packets let the tick through. requestStop wakes pacing, without
- * interrupting a commit/save in progress. close waits for the final callback.
+ * interrupting a commit/save in progress. close waits for the final tick and owner stop action.
  */
 public final class TickLoop implements AutoCloseable {
     public record OverloadWarning(long behindMillis, long skippedTicks, long windowSeconds, long averageMillis) {}
@@ -30,6 +30,7 @@ public final class TickLoop implements AutoCloseable {
 
     private final LongPredicate tick;
     private final boolean phased;
+    private final Runnable stopOnOwner;
     private final Consumer<OverloadWarning> overload;
     private final LongSupplier nanoTime;
     private final LongConsumer park;
@@ -46,9 +47,15 @@ public final class TickLoop implements AutoCloseable {
         this(rate, tick, overload, System::nanoTime, LockSupport::parkNanos);
     }
 
+    /** Runs the stop action once on the owner after the last tick on orderly shutdown. */
+    public TickLoop(TickRate rate, LongPredicate tick, Consumer<OverloadWarning> overload,
+                    Runnable stopOnOwner) {
+        this(rate, tick, overload, System::nanoTime, LockSupport::parkNanos, false, stopOnOwner);
+    }
+
     TickLoop(TickRate rate, LongPredicate tick, Consumer<OverloadWarning> overload,
              LongSupplier nanoTime, LongConsumer park) {
-        this(rate, tick, overload, nanoTime, park, false);
+        this(rate, tick, overload, nanoTime, park, false, () -> {});
     }
 
     public TickLoop(TickRate rate, Phases phases, Consumer<OverloadWarning> overload) {
@@ -57,14 +64,15 @@ public final class TickLoop implements AutoCloseable {
 
     TickLoop(TickRate rate, Phases phases, Consumer<OverloadWarning> overload,
              LongSupplier nanoTime, LongConsumer park) {
-        this(rate, afterPackets(rate, phases), overload, nanoTime, park, true);
+        this(rate, afterPackets(rate, phases), overload, nanoTime, park, true, () -> {});
     }
 
     private TickLoop(TickRate rate, LongPredicate tick, Consumer<OverloadWarning> overload,
-                     LongSupplier nanoTime, LongConsumer park, boolean phased) {
+                     LongSupplier nanoTime, LongConsumer park, boolean phased, Runnable stopOnOwner) {
         this.rate = Objects.requireNonNull(rate);
         this.tick = Objects.requireNonNull(tick);
         this.phased = phased;
+        this.stopOnOwner = Objects.requireNonNull(stopOnOwner);
         this.overload = Objects.requireNonNull(overload);
         this.nanoTime = Objects.requireNonNull(nanoTime);
         this.park = Objects.requireNonNull(park);
@@ -125,6 +133,7 @@ public final class TickLoop implements AutoCloseable {
                 }
                 pacing.done(done, step);
             }
+            stopOnOwner.run();
         } catch (Throwable err) {
             failure = err;
         } finally {
