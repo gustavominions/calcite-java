@@ -91,3 +91,30 @@ Every `pick` performs discovery (including bundled metadata) and emits its
 diagnostics. The three cases without explicit file setup also perform either
 resource listing or registry loading. The component-level comparison above
 does not change the end-to-end score.
+
+## Indexed resource stacks
+
+`PackResourceStacks` accepts in-memory resource identifiers and opaque
+references that a caller has already indexed. Within a pack, its active
+overlays cover its base and the last declared overlay has priority. Across
+packs, a higher pack can hide lower resources but not its own. Namespace and
+path can match separate rules within one higher pack; matches from separate
+higher packs don't combine. Stacks are returned by path, then namespace, with
+surviving pack references from low to high. The plain listing takes the last
+reference of each stack, and both forms leave out resource metadata entries.
+
+`PackResourceStacksTest` compares 12 exact native scenarios (both stack and
+plain listings), and also checks that decoded metadata selects the expected
+already indexed overlays. It does not implement filter JSON decoding, resource
+discovery, opening or reading, filesystem diagnostics, or registry codecs.
+No sealed `packs` case is counted as completed.
+
+To generate the vectors, append `java/tools/reference/pack_stack_cases.calx`
+to `src/pack/resources.calx` in the disposable checkout of the same pinned
+source. The fixture supplies ordinary resource descriptors to the unchanged
+`finish` and `Resources.stacks/list` functions, with no archives and no reads.
+
+```sh
+calx build src/pack/resources.calx -o /tmp/calcite-pack-stack-reference
+/tmp/calcite-pack-stack-reference > pack-stacks-native.tsv
+```

@@ -1,0 +1,98 @@
+
+// Append to src/pack/resources.calx in a disposable checkout.
+import java.regex.{Pattern}
+
+struct FixtureLayeredPack {
+    layers: List<List<String>>
+    rules: List<String>
+}
+
+fn fixture_pack(layers: List<List<String>>, rules: List<String> = []) -> FixtureLayeredPack {
+    return FixtureLayeredPack { layers: layers.copy(), rules: rules.copy() }
+}
+
+fn fixture_pattern(s: String) -> Pattern? {
+    if s == "-" { return none }
+    return some(Pattern.compile(s, 0)!)
+}
+
+fn fixture_contents(index: usize, input: FixtureLayeredPack) -> Pack {
+    var g = Gathered.new()
+    var namespaces = List<String>()
+    for level in 0..input.layers.len() {
+        let layer = input.layers.len() - 1 - level
+        for entry in input.layers[layer] {
+            let sep = entry.find("=")!
+            let key = Identifier.parse(entry[..sep])!
+            let at = usize.parse(entry[sep + 1..])!
+            if not namespaces.contains(key.namespace) { namespaces.push(key.namespace.copy()) }
+            g.add(key.namespace, key.path, level, at, none)
+        }
+    }
+    var filter = List<Block>()
+    for rule in input.rules {
+        let sep = rule.find("~")!
+        filter.push(Block { namespace: fixture_pattern(rule[..sep]), path: fixture_pattern(rule[sep + 1..]) })
+    }
+    return finish("fixture{index}", none, none, false, g, namespaces, some(filter), [])
+}
+
+fn fixture_join(parts: List<String>, sep: String) -> String {
+    return if parts.is_empty() { "-" } else { parts.join(sep) }
+}
+
+fn fixture_run(label: String, group: String, suffix: String, packs: List<FixtureLayeredPack>) {
+    var input = List<String>()
+    var indexed = List<Pack>()
+    for i in 0..packs.len() {
+        var layers = List<String>()
+        for layer in packs[i].layers { layers.push(fixture_join(layer, ",")) }
+        input.push("{fixture_join(layers, "|")}@{fixture_join(packs[i].rules, ",")}")
+        indexed.push(fixture_contents(i, packs[i]))
+    }
+    var logs = List<Entry>()
+    let resources = Resources.new([], indexed, mut logs)
+    var stacks_out = List<String>()
+    for stack in resources.stacks(group, suffix, mut logs)! {
+        var refs = List<String>()
+        for ref in stack.resources { refs.push("{ref.pack}:{ref.file}") }
+        stacks_out.push("{stack.id.to_string()}={fixture_join(refs, ",")}")
+    }
+    var list_out = List<String>()
+    for ref in resources.list(group, suffix, mut logs)! {
+        list_out.push("{ref.id.to_string()}={ref.pack}:{ref.file}")
+    }
+    if not logs.is_empty() { panic("unexpected synthetic resource logs") }
+    let used_suffix = if suffix.is_empty() { String("-") } else { suffix.copy() }
+    println("{label}\t{group}\t{used_suffix}\t{fixture_join(input, ";")}\t{fixture_join(stacks_out, ";")}\t{fixture_join(list_out, ";")}")
+}
+
+pub fn main() {
+    let a = fixture_pack([["minecraft:biome/plains.json=1", "orchard:biome/plains.json=2", "orchard:biome/hills.json=3",
+                          "minecraft:feature/rock.json=4", "minecraft:biome/snow.json.mcmeta=5",
+                          "minecraft:biomes.json=6", "orchard:biome/deep/lake.json=7"]])
+    let b = fixture_pack([["orchard:biome/hills.json=11", "minecraft:biome/plains.json=12", "minecraft:biome/swamp.json=13"]])
+    let overlay = fixture_pack([["minecraft:biome/plains.json=21", "minecraft:biome/mist.json=22"],
+                                ["minecraft:biome/plains.json=23", "orchard:biome/temp.json=24"],
+                                ["minecraft:biome/plains.json=25", "minecraft:biome/plains.json=27",
+                                 "orchard:biome/hills.json=26"]])
+    let namespace_only = fixture_pack([[]], ["^orchard$~-"])
+    let path_only = fixture_pack([[]], ["-~plains[.]json$"])
+    let self_filter = fixture_pack([["minecraft:biome/plains.json=31"]], ["^minecraft$~^biome/plains[.]json$"])
+    let split_matches = fixture_pack([[]], ["^orchard$~^feature/", "^elsewhere$~hills[.]json$"])
+    let cross_namespace = fixture_pack([[]], ["^orchard$~^feature/"])
+    let cross_path = fixture_pack([[]], ["^elsewhere$~hills[.]json$"])
+    let wildcard = fixture_pack([[]], ["-~-"])
+    fixture_run("empty", "biome", ".json", [])
+    fixture_run("one", "biome", ".json", [a.copy()])
+    fixture_run("all-suffixes", "biome", "", [a.copy()])
+    fixture_run("subgroup", "biome/deep", ".json", [a.copy(), b.copy()])
+    fixture_run("ordered-same-id", "biome", ".json", [a.copy(), b.copy()])
+    fixture_run("overlay-priority", "biome", ".json", [a.copy(), overlay.copy(), b.copy()])
+    fixture_run("filter-namespace", "biome", ".json", [a.copy(), b.copy(), namespace_only])
+    fixture_run("filter-path", "biome", ".json", [a.copy(), path_only, b.copy()])
+    fixture_run("filter-self", "biome", ".json", [a.copy(), self_filter])
+    fixture_run("filter-cross-rule", "biome", ".json", [a.copy(), split_matches])
+    fixture_run("filter-no-cross-pack", "biome", ".json", [a.copy(), cross_namespace, cross_path])
+    fixture_run("filter-wildcard", "biome", ".json", [a.copy(), wildcard, overlay])
+}
