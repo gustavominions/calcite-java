@@ -115,16 +115,20 @@ public final class RegionScheduler<M> implements AutoCloseable {
         // Bounded work packets retain load balancing without allocating one Future per actor.
         int lanes=Math.min(actors.size(),parallelism);
         int stripes=lanes>Integer.MAX_VALUE/4?actors.size():Math.min(actors.size(),4*lanes);
-        var jobs=new ArrayList<Callable<Void>>(stripes);
+        var jobs=new CompletableFuture<?>[stripes];
         for(int i=0;i<stripes;i++){
             int lo=(int)((long)i*actors.size()/stripes),hi=(int)((long)(i+1)*actors.size()/stripes);
-            jobs.add(()->{for(int j=lo;j<hi;j++)action.accept(actors.get(j));return null;});
+            jobs[i]=CompletableFuture.runAsync(()->{for(int j=lo;j<hi;j++)action.accept(actors.get(j));},workers);
         }
+        var barrier=CompletableFuture.allOf(jobs);
         try {
-            // All workers meet the phase barrier before an exception is propagated.
-            for(var f:workers.invokeAll(jobs))f.get();
-        }catch(InterruptedException ex){Thread.currentThread().interrupt();throw new IllegalStateException("coordinator interrupted",ex);}
-        catch(ExecutionException ex){Throwable t=ex.getCause();if(t instanceof Error e)throw e;if(t instanceof RuntimeException r)throw r;throw new IllegalStateException(t);}
+            barrier.get();
+        }catch(InterruptedException ex){
+            // let every actor give up its turn before the coordinator exits
+            barrier.exceptionally(ignored->null).join();
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("coordinator interrupted",ex);
+        }catch(ExecutionException ex){Throwable t=ex.getCause();if(t instanceof Error e)throw e;if(t instanceof RuntimeException r)throw r;throw new IllegalStateException(t);}
     }
     public synchronized void close(){
         if(!busy.compareAndSet(false,true))throw new IllegalStateException("close after tick completes");

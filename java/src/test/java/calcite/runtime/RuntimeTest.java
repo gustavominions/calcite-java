@@ -2,8 +2,10 @@ package calcite.runtime;
 
 import java.util.*;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import calcite.runtime.RegionLayout.Player;
 import calcite.runtime.RegionLayout.Ticket;
 import static calcite.runtime.RegionLayout.near;
@@ -97,6 +99,44 @@ public final class RuntimeTest {
         eq(log.get(1L),List.of("A0","B0","W0","A1","B1","W1","A2","B2","W2"));
         eq(events.get(1),"[cmd2, cmd1, cmd0]");return events;
     }
+    static void interruptedPhase() throws Exception {
+        var entered=new CountDownLatch(1);
+        var returned=new CountDownLatch(1);
+        var release=new Semaphore(0);
+        var outcome=new AtomicReference<Throwable>();
+        var far=new RegionScheduler.Placement(List.of(p(5,0),p(7,60)),List.of());
+        try(var scheduler=new RegionScheduler<Void>(2)){
+            var work=new RegionScheduler.Work<Void>(){
+                public void packets(RegionScheduler.Turn<Void> t){}
+                public void global(List<RegionScheduler.Escalation<Void>> commands,RegionLayout.Snapshot layout){}
+                public void world(RegionScheduler.Turn<Void> t){
+                    if(t.actor()!=1)return;
+                    entered.countDown();
+                    release.acquireUninterruptibly();
+                }
+                public RegionScheduler.Placement barrier(){
+                    if(entered.getCount()==0)throw new AssertionError("published an interrupted tick");
+                    return far;
+                }
+            };
+            scheduler.tick(work);
+            Thread coordinator=Thread.ofPlatform().start(()->{
+                try{scheduler.tick(work);}
+                catch(Throwable ex){if(Thread.currentThread().isInterrupted())outcome.set(ex);}
+                finally{returned.countDown();}
+            });
+            try{
+                check(entered.await(5,TimeUnit.SECONDS));
+                coordinator.interrupt();
+                check(!returned.await(200,TimeUnit.MILLISECONDS));
+            }finally{
+                release.release();
+                coordinator.join(5000);
+            }
+            check(!coordinator.isAlive());
+            check(outcome.get() instanceof IllegalStateException ex && ex.getCause() instanceof InterruptedException);
+        }
+    }
     static void rateAndLife() throws Exception {
         var r=new TickRate();eq(r.nanos(),50_000_000L);
         r.setRate(Float.NaN);eq(r.nanos(),1_000_000_000L);
@@ -116,7 +156,7 @@ public final class RuntimeTest {
         crashed.close();new TickLoop(new TickRate(),t->false).close();
     }
     public static void main(String[] args) throws Exception{
-        topology();oracleGrid();eq(replay(1),replay(4));rateAndLife();
+        topology();oracleGrid();eq(replay(1),replay(4));interruptedPhase();rateAndLife();
         System.out.println("Runtime: layout/owner vectors, 40 seeded oracle clouds, deterministic phase replay and lifecycle passed");
     }
 }
