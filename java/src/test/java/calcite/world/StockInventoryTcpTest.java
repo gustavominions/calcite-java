@@ -270,6 +270,88 @@ public final class StockInventoryTcpTest {
         }
     }
 
+    static void shiftTransfer(Path root, PinnedVanillaRegistrySnapshot registry, Map<String, byte[]> nativeMove) throws Exception {
+        SavedWorldStartTest.setUp(root);
+        SavedWorldTcpAdmissionTest.addTerrain(root);
+        var before = (CompoundTag) NbtCodec.readNetwork(nativeMove.get("saved-before"));
+        var after = (CompoundTag) NbtCodec.readNetwork(nativeMove.get("saved-after"));
+        var files = new PlayerSaveFiles(root.resolve("players/data"), Clock.systemUTC());
+        files.save(A.id(), player(before, "transfer"));
+        files.save(B.id(), player(new CompoundTag(Map.of()), "untouched"));
+        Path otherPath = root.resolve("players/data/" + B.id() + ".dat");
+        byte[] otherBefore = Files.readAllBytes(otherPath);
+        var expectedChunk = SavedWorldTcpAdmissionTest.feed(root).read(SavedWorldTcpAdmissionTest.CENTER).orElseThrow().encode();
+        try (var world = SavedWorldStart.open(root); var listener = new ServerSocket();
+             var sockets = Executors.newVirtualThreadPerTaskExecutor(); var storage = Executors.newSingleThreadExecutor();
+             var ticks = Executors.newSingleThreadExecutor()) {
+            var stop = new AtomicBoolean();
+            var peers = new CopyOnWriteArrayList<Peer>();
+            listener.bind(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0));
+            listener.setSoTimeout(9000);
+            require(listener.getInetAddress().isLoopbackAddress(), "stock transfer scope is disposable loopback only");
+            var owner = ticks.submit(() -> {
+                try {
+                    while (!stop.get()) {
+                        long now = System.nanoTime() / 1_000_000;
+                        for (var peer : peers) { peer.spawn.tick(); peer.play.tick(now); }
+                        Thread.sleep(2);
+                    }
+                } finally {
+                    for (var peer : peers) { peer.play.shutdownOnCoordinator(); peer.spawn.shutdownOnCoordinator(); }
+                }
+                return null;
+            });
+            try {
+                var session = new Peer(root, world, registry, files, storage, A, 605);
+                peers.add(session);
+                try (var client = new Client(listener, sockets, session, B.id(), expectedChunk, nativeMove.get("join"))) {
+                    require(client.content.cursor() == null && client.content.slots().get(45) == null,
+                            "fresh ordinary stock begins without cursor or offhand");
+                    equal(session.verified.get(), 1);
+                    client.wire.send(nativeMove.get("hotbar-to-main"));
+                    client.wire.send(nativeMove.get("main-to-hotbar"));
+                    for (int slot : new int[] {11, 36, 44}) {
+                        String key = "repair-slot-" + slot;
+                        bytes(client.wire.read(), nativeMove.get(key), "honest shift was silent; next repair is " + key);
+                    }
+                    client.wire.send(nativeMove.get("stale-transfer"));
+                    bytes(client.wire.read(), nativeMove.get("stale-full"), "stale shift executes then repairs actual stock");
+                    equal(session.stock.actions.get(), 3);
+                    client.socket.shutdownOutput();
+                    equal(client.result.get(8, TimeUnit.SECONDS).profile(), A);
+                    session.saved.get(8, TimeUnit.SECONDS);
+                }
+                var persisted = files.load(A.id()).orElseThrow().data();
+                equal(persisted.children().get("Inventory"), after.children().get("Inventory"));
+                bytes(NbtCodec.writeNetwork(new CompoundTag(Map.of("Inventory", persisted.children().get("Inventory")))),
+                        nativeMove.get("saved-after"), "stock quick-transfer persisted Inventory exact after storage roundtrip");
+                equal(persisted.children().get("SelectedItemSlot"), new IntTag(5));
+                equal(persisted.children().get("playerGameType"), new IntTag(0));
+                equal(persisted.children().get("FixtureOwner"), new StringTag("transfer"));
+                require(!persisted.children().containsKey("equipment"), "shift-transfer did not write equipment");
+
+                var reopened = new Peer(root, world, registry, files, storage, A, 606);
+                peers.add(reopened);
+                try (var client = new Client(listener, sockets, reopened, B.id(), expectedChunk, nativeMove.get("reconnect"))) {
+                    equal(client.content.slots().get(36).count(), 64);
+                    equal(client.content.slots().get(37).count(), 2);
+                    equal(client.content.slots().get(44).count(), 64);
+                    equal(client.content.slots().get(10).count(), 20);
+                    require(client.content.cursor() == null && client.content.slots().get(45) == null,
+                            "no claimed cursor or equipment survives authoritative save");
+                    client.socket.shutdownOutput();
+                    equal(client.result.get(8, TimeUnit.SECONDS).profile(), A);
+                    reopened.saved.get(8, TimeUnit.SECONDS);
+                }
+                until(() -> peers.stream().noneMatch(p -> p.play.connected() || p.spawn.pending() != 0));
+            } finally {
+                stop.set(true);
+                owner.get(8, TimeUnit.SECONDS);
+            }
+        }
+        bytes(Files.readAllBytes(otherPath), otherBefore, "quick-transfer never rewrote a claimed UUID's file");
+    }
+
     private static CompoundTag player(CompoundTag inventory, String marker) {
         var fields = new LinkedHashMap<>(inventory.children());
         fields.put("SelectedItemSlot", new IntTag(5));

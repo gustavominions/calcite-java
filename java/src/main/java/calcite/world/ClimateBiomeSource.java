@@ -105,6 +105,7 @@ public final class ClimateBiomeSource {
 
     public Resolver resolver(ClimateRouter climate) { return new Resolver(climate); }
     public List<String> possibleBiomes() { return List.copyOf(new LinkedHashSet<>(names)); }
+    boolean fixedBiome() { return kind==Kind.FIXED; }
     boolean multiNoise() { return kind==Kind.MULTI_NOISE; }
     List<Point> points() { return points; }
 

@@ -29,6 +29,7 @@ public final class SavedPlayerRespawnLoopbackTest {
     private static final List<String> ORDER=List.of("player_abilities","respawn","player_position","set_default_spawn_position",
             "change_difficulty","set_experience","post_effects","initialize_border","set_time","set_default_spawn_position",
             "game_event","ticking_state","ticking_step","entity_event","commands","set_chunk_cache_center","container_set_content","set_health");
+    private enum Bed { NONE, OPEN_SECOND_OFFSET, BLOCKED }
     private record Actor(LoginPackets.Profile profile,int id,Vec3 origin,boolean canRespawn,String realm,BlockPos feet){}
     private static final Actor A=new Actor(new LoginPackets.Profile(new UUID(501,1),"LoadedPlayer",List.of()),551,A_OLD,true,DEEP,OLD_FEET);
     private static final Actor B=new Actor(new LoginPackets.Profile(new UUID(501,72),"SecondPlayer",List.of()),552,B_OLD,false,DEEP,OLD_FEET);
@@ -200,25 +201,36 @@ public final class SavedPlayerRespawnLoopbackTest {
         String asset=System.getenv("CALCITE_TEST_REGISTRY_SNAPSHOT");
         if(asset==null){System.out.println("Saved respawn fixture skipped: requires pinned official local registries");return;}
         var registry=PinnedVanillaRegistrySnapshot.load(Path.of(asset));
-        fixture(registry,A,B,false);
+        fixture(registry,A,B,false,Bed.NONE);
         System.out.println("Ordinary saved respawn: two real encrypted peers, owner gates dead survival state, unchanged principal/network ID, fresh saved target ACK and real Anvil, no writes");
     }
     static void sameRealmFixtures(PinnedVanillaRegistrySnapshot registry)throws Exception{
-        fixture(registry,LOCAL_A,LOCAL_B,false);
-        fixture(registry,LOCAL_A,LOCAL_B,true);
+        fixture(registry,LOCAL_A,LOCAL_B,false,Bed.NONE);
+        fixture(registry,LOCAL_A,LOCAL_B,true,Bed.NONE);
     }
-    private static void fixture(PinnedVanillaRegistrySnapshot registry,Actor first,Actor other,boolean earlyCredit)throws Exception{
+    static void bedFixtures(PinnedVanillaRegistrySnapshot registry)throws Exception{
+        fixture(registry,A,B,false,Bed.OPEN_SECOND_OFFSET);
+        fixture(registry,A,B,false,Bed.BLOCKED);
+    }
+    private static void fixture(PinnedVanillaRegistrySnapshot registry,Actor first,Actor other,boolean earlyCredit,Bed bed)throws Exception{
         var root=Files.createTempDirectory("calcite-saved-respawn-");
         try{
             SavedWorldStartTest.setUp(root);plantWall(root);supportSurvivalPlayers(root);
             if(first.realm().equals(SURFACE))supportLocalPeer(root);
+            if(bed!=Bed.NONE)prepareBed(root,bed==Bed.BLOCKED);
             var level=LevelDatFile.readCurrent(root);
             LevelDatFile.saveCurrent(root,new LevelData(level.name(),0,new LevelData.Difficulty("hard",false,true),false,level.time(),level.spawn(),
                     level.initialized(),level.brands(),level.modded(),level.removedFeatures(),level.versionHistory(),level.player(),level.packs(),level.features()),20001);
             var saves=new PlayerSaveFiles(root.resolve("players/data"),Clock.systemUTC());
-            for(var actor:List.of(first,other))saves.save(actor.profile().id(),PlayerSaveFiles.withPose(new NbtCodec.CompoundTag(Map.of(
-                    "playerGameType",new NbtCodec.IntTag(0),"SelectedItemSlot",new NbtCodec.IntTag(5),"PortalCooldown",new NbtCodec.IntTag(9))),
-                    actor.realm(),new Position(actor.origin().x(),actor.origin().y(),actor.origin().z()),new Rotation(-45,12)));
+            for(var actor:List.of(first,other)){
+                var tags=new LinkedHashMap<String,NbtCodec.Tag>(Map.of("playerGameType",new NbtCodec.IntTag(0),
+                        "SelectedItemSlot",new NbtCodec.IntTag(5),"PortalCooldown",new NbtCodec.IntTag(9)));
+                if(actor==first&&bed!=Bed.NONE)tags.put("respawn",savedBed(false));
+                saves.save(actor.profile().id(),PlayerSaveFiles.withPose(new NbtCodec.CompoundTag(tags),actor.realm(),
+                        new Position(actor.origin().x(),actor.origin().y(),actor.origin().z()),new Rotation(-45,12)));
+            }
+            if(bed!=Bed.NONE)saves.save(CLAIM,PlayerSaveFiles.withPose(new NbtCodec.CompoundTag(Map.of("respawn",savedBed(true))),
+                    SURFACE,new Position(8.5,64,8.5),new Rotation(11,1)));
             var stocked=new LoginPackets.Profile(new UUID(501,404),"Stocked",List.of());
             saves.save(stocked.id(),PlayerSaveFiles.withPose(new NbtCodec.CompoundTag(Map.of("Inventory",
                     new NbtCodec.ListTag(10,List.of(new NbtCodec.CompoundTag(Map.of("Slot",new NbtCodec.ByteTag((byte)0),
@@ -230,7 +242,7 @@ public final class SavedPlayerRespawnLoopbackTest {
                 try{locked.prepareWorldRespawn(r);throw new AssertionError("unsupported stocked respawn accepted");}
                 catch(IOException refused){require(refused.getMessage().contains("discard nonempty gameplay data"),"unrelated stocked denial");}
             }
-            run(root,registry,first,other,earlyCredit);
+            run(root,registry,first,other,earlyCredit,bed);
             checkSavedBytes(root,before);
         }finally{try(var files=Files.walk(root)){for(var p:files.sorted(Comparator.reverseOrder()).toList())Files.delete(p);}}
     }
@@ -260,14 +272,47 @@ public final class SavedPlayerRespawnLoopbackTest {
         try{client.read();throw new AssertionError(error);}
         catch(SocketTimeoutException ignored){}finally{socket.setSoTimeout(10000);}
     }
-    private static void run(Path root,PinnedVanillaRegistrySnapshot registry,Actor first,Actor other,boolean earlyCredit)throws Exception{
+    private static NbtCodec.CompoundTag savedBed(boolean forced){
+        return new NbtCodec.CompoundTag(Map.of("dimension",new NbtCodec.StringTag(SURFACE),"pos",new NbtCodec.IntArrayTag(new int[]{10,64,10}),
+                "yaw",new NbtCodec.FloatTag(0),"pitch",new NbtCodec.FloatTag(0),"forced",new NbtCodec.ByteTag((byte)(forced?1:0))));
+    }
+    private static void prepareBed(Path root,boolean blocked)throws IOException{
+        var at=NEW_FEET.chunk();var registry=VanillaWorldRegistries.v26_4_1();var states=registry.blockStates();
+        int head=BlockStateSyntax.parse(registry,"minecraft:red_bed[facing=north,part=head,occupied=false]",false).state();
+        int foot=BlockStateSyntax.parse(registry,"minecraft:red_bed[facing=north,part=foot,occupied=false]",false).state();
+        try(var region=AnvilRegionFile.open(root.resolve("dimensions/minecraft/overworld/region"),at.regionX(),at.regionZ(),false)){
+            var doc=ChunkNbtDocument.readFrom(region,at).orElseThrow();var f=doc.section(3).orElseThrow();
+            var floor=f.palette(RuntimePalette.Kind.BLOCK_STATES,states).orElseThrow();
+            var above=doc.section(4).orElseThrow();
+            var map=above.palette(RuntimePalette.Kind.BLOCK_STATES,states).orElseThrow();
+            for(int x=9;x<=11;x++)for(int z=9;z<=12;z++){
+                floor.set(x,15,z,1);
+                if(blocked){
+                    map.set(x,0,z,1);map.set(x,1,z,1);map.set(x,2,z,1);
+                }
+            }
+            map.set(10,0,10,head);map.set(10,0,11,foot);
+            map.set(11,0,10,1);map.set(11,1,10,1); // preferred first east offset is blocked in both cases
+            doc.withSection(f.withPalette(RuntimePalette.Kind.BLOCK_STATES,states,floor))
+                    .withSection(above.withPalette(RuntimePalette.Kind.BLOCK_STATES,states,map)).writeTo(region,AnvilCompression.DEFLATE,79);
+        }
+    }
+    private static void run(Path root,PinnedVanillaRegistrySnapshot registry,Actor first,Actor other,boolean earlyCredit,Bed bed)throws Exception{
         boolean same=first.realm().equals(SURFACE);
+        var landing=bed==Bed.OPEN_SECOND_OFFSET?new Vec3(11.5,64,11.5):NEW;
+        var walked=bed==Bed.OPEN_SECOND_OFFSET?new Vec3(11.5,64,11.625):MOVED;
+        var order=new ArrayList<>(ORDER);
+        if(bed==Bed.BLOCKED)order.add(1,"game_event");
         List<String> nativeBodies;
-        String resource=same?"/saved-respawn-same-779.hex":"/saved-respawn-779.hex";
+        String resource=switch(bed){
+            case OPEN_SECOND_OFFSET -> "/saved-respawn-bed-779.hex";
+            case BLOCKED -> "/saved-respawn-bed-blocked-779.hex";
+            case NONE -> same?"/saved-respawn-same-779.hex":"/saved-respawn-779.hex";
+        };
         try(var in=Objects.requireNonNull(SavedPlayerRespawnLoopbackTest.class.getResourceAsStream(resource))){
             nativeBodies=new String(in.readAllBytes(),StandardCharsets.US_ASCII).lines().toList();
         }
-        equal(nativeBodies.size(),ORDER.size());
+        equal(nativeBodies.size(),order.size());
         var before=feed(root,first.realm()).read(first.feet().chunk()).orElseThrow().encode();
         var dest=feed(root,SURFACE).read(NEW_FEET.chunk()).orElseThrow().encode();
         var state=new Coordinator(first.feet().chunk());var stop=new AtomicBoolean();
@@ -304,8 +349,8 @@ public final class SavedPlayerRespawnLoopbackTest {
                 waitFor(()->!a.host.current.get().profile().body().alive()&&a.host.current.get().profile().posture().waitingForRespawn());
                 clientA.client().send(retry);clientA.client().send(retry);
                 PlayJoinBootstrap.PlayerPosition arrival=null;
-                for(int i=0;i<ORDER.size();i++){
-                    String name=ORDER.get(i);var p=clientA.client().read();equal(packetName(p),name);
+                for(int i=0;i<order.size();i++){
+                    String name=order.get(i);var p=clientA.client().read();equal(packetName(p),name);
                     String actual=HexFormat.of().formatHex(p);
                     require(actual.equals(nativeBodies.get(i)),"native "+name+" respawn body: "+actual+" != "+nativeBodies.get(i));
                     switch(name){
@@ -316,8 +361,11 @@ public final class SavedPlayerRespawnLoopbackTest {
                         }
                         case "player_position" -> {
                             arrival=PlayJoinBootstrap.readPosition(p);
-                            equal(pos(arrival),NEW);equal(arrival.teleportId(),clientA.warp().teleportId()+1);
-                            equal(arrival.yaw(),91F);equal(arrival.pitch(),2F);equal(arrival.relativeFlags(),0);
+                            equal(pos(arrival),landing);equal(arrival.teleportId(),clientA.warp().teleportId()+1);
+                            if(bed==Bed.OPEN_SECOND_OFFSET){
+                                require(Math.abs(arrival.yaw()-135F)<.01,"bed angle did not turn toward the head");equal(arrival.pitch(),0F);
+                            }else {equal(arrival.yaw(),91F);equal(arrival.pitch(),2F);}
+                            equal(arrival.relativeFlags(),0);
                         }
                         case "entity_event" -> equal(PlayJoinBootstrap.readEntityEvent(p).entityId(),first.id());
                         case "set_experience" -> equal(PlayRespawnPackets.readExperience(p),new PlayRespawnPackets.Experience(0,0,0));
@@ -341,7 +389,7 @@ public final class SavedPlayerRespawnLoopbackTest {
                 if(same&&earlyCredit)clientA.client().send(PlayWorldPackets.writeBatchAcknowledged(30));
                 int awaiting=a.host.current.get().tick();
                 waitFor(()->a.host.current.get().tick()>awaiting+4);
-                equal(a.host.current.get().position(),NEW);require(a.host.current.get().awaitingTeleport(),"old ACK affected new life");
+                equal(a.host.current.get().position(),landing);require(a.host.current.get().awaitingTeleport(),"old ACK affected new life");
                 quiet(socketA,clientA.client(),"destination read before real ACK");
                 clientB.client().send(PlayMovementPackets.write(new PlayMovementPackets.Rotation(21,4,1)));
                 clientB.client().send(PlayMovementPackets.write(new PlayMovementPackets.TickEnd()));
@@ -354,8 +402,8 @@ public final class SavedPlayerRespawnLoopbackTest {
                 }
                 require(verifyBatch(clientA.client(),dest)>=1,"no destination Anvil batch");
                 clientA.client().send(PlayMovementPackets.write(new PlayMovementPackets.PlayerLoaded()));
-                move(clientA.client(),MOVED,54,7);
-                waitFor(()->a.host.current.get().position().equals(MOVED));
+                move(clientA.client(),walked,54,7);
+                waitFor(()->a.host.current.get().position().equals(walked));
                 equal(b.host.current.get().position(),other.origin());
                 clientA.client().send(retry); // duplicate while alive returns without new entity allocation
                 socketA.shutdownOutput();equal(acceptingA.get(10,TimeUnit.SECONDS).profile(),first.profile());

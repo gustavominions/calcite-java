@@ -1,0 +1,96 @@
+/// Reference protocol 779 statistics corpus. Uses pinned PlayerStats and writers.
+module stats_wire_fixture
+import protocol.state.{State}
+import protocol.wire.{Writer,write_packet}
+import protocol.play.{ClientboundAwardStats,SentStat,ServerboundClientCommand,REQUEST_STATS,PERFORM_RESPAWN}
+import registry.components.{ItemCodecs}
+import registry.registries.{Registries,ItemExtensions,ItemView,builtin_registries}
+import resources.identifier.{Identifier}
+import nbt.tag.{Tag}
+import world.stats.{PlayerStats,stat_ids,stat_types}
+import std.bytes.{hex}
+
+fn id_line(c:ItemCodecs,registry:str,key:String){
+    let id=c.builtin_id(registry,key.copy())!
+    println("id {registry} {key} {id}")
+}
+fn request(label:str,action:i32){
+    var w=Writer.new()
+    write_packet(ServerboundClientCommand{action:action},State.Play,mut w)
+    assert(w.problem()==none)
+    println("r {label} {hex(w.into_bytes())}")
+}
+fn send(stats:mut PlayerStats,c:ItemCodecs?,label:str){
+    // Projection from Network.send_stats, using actual dirty state, registry IDs and packet writer.
+    let drained=stats.take_dirty()
+    var sent=List<SentStat>()
+    if let codecs=c{
+        for stat in drained{
+            if let (kind,value)=stat_ids(codecs,stat.kind.copy(),stat.value.copy()){
+                sent.push(SentStat{kind:kind,value:value,count:stat.count})
+            }
+        }
+    }
+    var w=Writer.new()
+    write_packet(ClientboundAwardStats{stats:sent},State.Play,mut w)
+    assert(w.problem()==none)
+    println("a {label} {hex(w.into_bytes())}")
+}
+pub fn main(){
+    var registries=Registries{synced:[],builtin:builtin_registries()}
+    let item=registries.find_builtin(String("item"))!
+    registries.builtin[item].add(Identifier.parse("test:visual")!,none)
+    var extensions=ItemExtensions()
+    extensions.views.insert(String("test:visual"),Shared(ItemView{base:"minecraft:stone",
+        base_defaults:JavaHashMap<String,Tag>(),shown:JavaHashMap<String,Tag>()}))
+    registries.item_extensions=some(Shared(extensions))
+    let codecs=ItemCodecs.new(Shared(registries))
+    for (kind,_) in stat_types(){id_line(codecs,"stat_type",kind.copy())}
+    let names:List<(String,String)>=[("mined","stone"),("crafted","crafting_table"),("used","stick"),
+        ("broken","wooden_pickaxe"),("picked_up","diamond"),("dropped","iron_ingot"),
+        ("killed","zombie"),("killed_by","skeleton"),("custom","play_time")]
+    request("stats",REQUEST_STATS)
+    request("respawn",PERFORM_RESPAWN)
+    request("rules",2)
+    var stats=PlayerStats()
+    send(mut stats,some(codecs.copy()),"empty")
+    let types=stat_types()
+    for i in 0..names.len(){
+        let (kind,short_name)=names[i].copy()
+        let key="minecraft:{short_name}"
+        let (_,reg)=types[i].copy()
+        let (_,wire_id)=stat_ids(codecs,"minecraft:{kind}",key.copy())!
+        println("id {reg} {key} {wire_id}")
+        stats.set("minecraft:{kind}",key,i32.wrap(i)*37-2)
+    }
+    stats.set("minecraft:used","minecraft:stick",129)
+    stats.set("minecraft:custom","minecraft:play_time",2147483642)
+    stats.award_custom("play_time",11)
+    assert(stats.value("minecraft:custom","minecraft:play_time")==2147483647)
+    stats.set("minecraft:crafted","test:visual",912)
+    stats.set("minecraft:used","test:unmapped",981)
+    id_line(codecs,"item",String("test:visual"))
+    send(mut stats,some(codecs.copy()),"mixed")
+    send(mut stats,some(codecs.copy()),"clean")
+    for i in 0..40 {
+        let key=codecs.builtin_name("custom_stat",i)!
+        if i!=1 {id_line(codecs,"custom_stat",key.copy())}
+        stats.set("minecraft:custom",key,(i-5)*128)
+        if i%11==0{stats.award("minecraft:custom",codecs.builtin_name("custom_stat",i)!,2147483647)}
+        if i%7==0{stats.award("minecraft:custom",codecs.builtin_name("custom_stat",i)!,-17)}
+    }
+    send(mut stats,some(codecs.copy()),"grown")
+    stats.mark_all_dirty()
+    send(mut stats,some(codecs.copy()),"rejoin")
+    stats.reset_custom("play_time")
+    stats.set("minecraft:mined","minecraft:stone",i32.wrap(-2147483648i64))
+    stats.award("minecraft:mined","minecraft:stone",-1)
+    assert(stats.value("minecraft:mined","minecraft:stone")==2147483647)
+    stats.set("minecraft:killed","minecraft:zombie",i32.wrap(-2147483648i64))
+    send(mut stats,some(codecs.copy()),"delta")
+    stats.set("minecraft:custom","minecraft:play_time",42)
+    send(mut stats,none,"no_registry")
+    send(mut stats,some(codecs.copy()),"no_retry")
+    stats.mark_all_dirty()
+    send(mut stats,some(codecs.copy()),"rejoin_after_unknown")
+}

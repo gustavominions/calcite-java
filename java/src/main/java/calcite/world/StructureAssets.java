@@ -1,0 +1,141 @@
+package calcite.world;
+
+import calcite.data.JsonReader;
+
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.zip.GZIPInputStream;
+
+/** Explicit, instance-owned pack metadata used by detached structure placement. */
+public final class StructureAssets {
+    private static final int LIMIT=1024*1024;
+    private static final String ARCHIVE_SHA="216f0bb8545af54ca8d950d7f5c25e674068b326492007ae2030ec2955e73fb1";
+    private static final String PAYLOAD_SHA="46909c9ad2f3626583f1fa45951104f8664a0b07d9970cad6271d5784c95746a";
+    private final Map<?,?> classes;
+    private final Map<?,?> biomeTags, templateSizes;
+    private final List<StructurePlacements.Entry> sets;
+    private final List<String> order;
+
+    private StructureAssets(List<?> payload) {
+        classes=SurfaceAssets.map(payload.get(1));
+        biomeTags=SurfaceAssets.map(payload.get(2));
+        templateSizes=SurfaceAssets.map(payload.get(3));
+        order=classes.keySet().stream().map(StructureAssets::id).sorted(StructureAssets::order).toList();
+        var biomeCache=new HashMap<String,Set<String>>();
+        var setEntries=SurfaceAssets.map(payload.get(0)).entrySet().stream().sorted((a,b)->order(id(a.getKey()),id(b.getKey()))).toList();
+        var result=new ArrayList<StructurePlacements.Entry>();
+        for(var pair:setEntries) {
+            String key=id(pair.getKey());
+            var input=SurfaceAssets.map(pair.getValue());
+            var members=new ArrayList<StructurePlacements.Member>();
+            for(var item:ClimateRouter.list(input.get("structures"))) {
+                var member=SurfaceAssets.map(item);
+                String name=id(member.get("structure"));
+                var allowed=biomeCache.computeIfAbsent(name,n->biomes(definition(n).get("biomes")));
+                members.add(new StructurePlacements.Member(name,SurfaceAssets.i(member.get("weight")),allowed));
+            }
+            result.add(new StructurePlacements.Entry(key,readPlacement(input.get("placement")),List.copyOf(members)));
+        }
+        sets=List.copyOf(result);
+    }
+
+    public static StructureAssets open(Path local) throws IOException {
+        if(!Files.isRegularFile(local)||Files.size(local)>LIMIT) throw new IOException("not a bounded generated structure asset");
+        byte[] raw;
+        try(var f=Files.newInputStream(local)) { raw=f.readNBytes(LIMIT+1); }
+        if(raw.length>LIMIT||!ARCHIVE_SHA.equals(hash(raw))) throw new IOException("structure asset file SHA-256 mismatch");
+        byte[] payload;
+        try(var f=new GZIPInputStream(new ByteArrayInputStream(raw))) { payload=f.readNBytes(LIMIT+1); }
+        if(payload.length>LIMIT||!PAYLOAD_SHA.equals(hash(payload))) throw new IOException("structure asset content SHA-256 mismatch");
+        var decoded=ClimateRouter.list(JsonReader.parseFrame(new String(payload,StandardCharsets.US_ASCII)));
+        if(decoded.size()!=4) throw new IOException("incorrect structure asset schema");
+        return new StructureAssets(decoded);
+    }
+
+    List<String> registryOrder() { return order; }
+    List<StructurePlacements.Entry> sets() { return sets; }
+    record TemplateSize(int x,int y,int z) {}
+    TemplateSize size(String name) {
+        var row=ClimateRouter.list(templateSizes.get(name));
+        return new TemplateSize(SurfaceAssets.i(row.get(0)),SurfaceAssets.i(row.get(1)),SurfaceAssets.i(row.get(2)));
+    }
+
+    Map<?,?> definition(String name) { return SurfaceAssets.map(classes.get(name)); }
+
+    Set<String> biomes(Object value) {
+        var result=new HashSet<String>();
+        addBiomes(value,result,new HashSet<>(),0);
+        return Set.copyOf(result);
+    }
+
+    private void addBiomes(Object value,Set<String> out,Set<String> active,int depth) {
+        if(depth>64) throw new IllegalArgumentException("structure biome tag depth");
+        if(value instanceof List<?> list) {
+            for(var element:list) addBiomes(element,out,active,depth);
+            return;
+        }
+        if(value instanceof Map<?,?> row) {
+            String key=SurfaceAssets.text(row.get("id"));
+            if(Boolean.FALSE.equals(row.get("required"))&&key.startsWith("#")&&!biomeTags.containsKey(id(key.substring(1)))) return;
+            addBiomes(key,out,active,depth);
+            return;
+        }
+        String name=SurfaceAssets.text(value);
+        if(!name.startsWith("#")) { out.add(id(name)); return; }
+        String key=id(name.substring(1));
+        if(!active.add(key)) throw new IllegalArgumentException("cyclic structure biome tag");
+        addBiomes(SurfaceAssets.map(biomeTags.get(key)).get("values"),out,active,depth+1);
+        active.remove(key);
+    }
+
+    private StructurePlacements.Placement readPlacement(Object value) {
+        var p=SurfaceAssets.map(value);
+        String type=id(p.get("type"));
+        if(type.equals("minecraft:dimension_origin")) return new StructurePlacements.Origin();
+        var reducer=p.containsKey("frequency_reduction_method")?switch(SurfaceAssets.text(p.get("frequency_reduction_method"))) {
+            case "legacy_type_1" -> StructurePlacements.Reducer.LEGACY_1;
+            case "legacy_type_2" -> StructurePlacements.Reducer.LEGACY_2;
+            case "legacy_type_3" -> StructurePlacements.Reducer.LEGACY_3;
+            case "default" -> StructurePlacements.Reducer.DEFAULT;
+            default -> throw new IllegalArgumentException("unknown structure frequency method");
+        }:StructurePlacements.Reducer.DEFAULT;
+        float frequency=p.containsKey("frequency")?(float)SurfaceAssets.number(p.get("frequency")):1f;
+        int salt=SurfaceAssets.i(p.get("salt")), excess=0;
+        String exclusion=null;
+        if(p.containsKey("exclusion_zone")) {
+            var rule=SurfaceAssets.map(p.get("exclusion_zone"));
+            exclusion=id(rule.get("other_set"));
+            excess=SurfaceAssets.i(rule.get("chunk_count"));
+        }
+        var core=new StructurePlacements.Common(reducer,frequency,salt,exclusion,excess);
+        if(type.equals("minecraft:concentric_rings"))
+            return new StructurePlacements.Concentric(core,SurfaceAssets.i(p.get("distance")),SurfaceAssets.i(p.get("spread")),
+                    SurfaceAssets.i(p.get("count")),biomes(p.get("preferred_biomes")));
+        if(!type.equals("minecraft:random_spread")) throw new IllegalArgumentException("unknown structure placement");
+        return new StructurePlacements.RandomSpread(core,SurfaceAssets.i(p.get("spacing")),SurfaceAssets.i(p.get("separation")),
+                "triangular".equals(p.get("spread_type")));
+    }
+
+    private static int order(String a,String b) {
+        int na=a.indexOf(':'),nb=b.indexOf(':');
+        int p=a.substring(na+1).compareTo(b.substring(nb+1));
+        return p==0?a.substring(0,na).compareTo(b.substring(0,nb)):p;
+    }
+    private static String id(Object value) { return ClimateRouter.qualified(SurfaceAssets.text(value)); }
+    private static String hash(byte[] bytes) {
+        try { return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)); }
+        catch(NoSuchAlgorithmException impossible) { throw new AssertionError(impossible); }
+    }
+}

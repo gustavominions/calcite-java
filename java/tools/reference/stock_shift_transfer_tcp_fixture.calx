@@ -1,0 +1,108 @@
+module rig.stock_shift_transfer_tcp_fixture
+
+import nbt.tag.{Accounter, Tag, read_any}
+import protocol.play.{ClientboundContainerSetContent, ClientboundContainerSetSlot, ServerboundContainerClick}
+import protocol.state.{State}
+import protocol.wire.{Packet, Reader, Wire, Writer, write_packet}
+import registry.components.{ItemCodecs}
+import registry.registries.{Registries}
+import registry.streams.{Streams}
+import rig.registries.{load_vanilla}
+import std.bytes.{from_hex, hex}
+import std.env.{args}
+import std.fs.{read_text}
+import world.inventory.{Inventory}
+import world.item.{ItemStack, SentStack}
+import world.menu.{Clicker, Effect, HashedStack, Menu, QUICK_MOVE, Slots}
+
+fn sent(stack: Tag?, streams: Streams, registries: Registries) -> SentStack {
+    return if let t = stack { ItemStack.from_saved(t).sent(streams, registries) } else { SentStack.empty() }
+}
+
+fn emit<T: Wire + Packet>(label: String, packet: T) {
+    var out = Writer.new()
+    write_packet(packet, State.Play, mut out)
+    if let why = out.problem() { panic(why) }
+    println("{label}\t{hex(out.into_bytes())}")
+}
+
+fn full(label: String, state: i32, menu: mut Menu, slots: Slots, streams: Streams, registries: Registries) {
+    var contents = List<SentStack>()
+    for n in 0usize..46 {
+        contents.push(sent(slots.inv.menu_slot(n), streams, registries))
+    }
+    emit(label, ClientboundContainerSetContent { container_id: 0, state_id: state, items: contents,
+        carried: sent(menu.carried.copy(), streams, registries) })
+    menu.sent_all(slots)
+}
+
+fn size(r: Registries, key: String) -> usize {
+    let i = r.find_builtin(key)!
+    return r.builtin[i].entries.len()
+}
+
+fn transfer(raw: List<u8>, menu: mut Menu, slots: mut Slots, items: ItemCodecs, r: Registries) -> i32 {
+    var body = Reader.new(raw.copy())
+    assert(body.varint()! == ServerboundContainerClick.id(State.Play), "native container_click id")
+    let p = ServerboundContainerClick.read(mut body)!
+    assert(p.container_id == 0 and p.input == QUICK_MOVE and body.left() == 0, "ordinary quick move")
+    let ni = size(r, String("item"))
+    let nt = size(r, String("data_component_type"))
+    var data = Reader.new(p.rest.copy())
+    let count = data.varint()!
+    assert(count >= 0 and count <= 128, "fixture bounded changed-slot list")
+    menu.suppress()
+    var effects = List<Effect>()
+    assert(menu.click(mut slots, items, Clicker { selected: 5 }, i32(p.slot), i32(p.button), QUICK_MOVE, mut effects), "original click")
+    assert(effects.is_empty(), "ordinary quick move does not run equipment or drop effects")
+    for _ in 0..usize.wrap(count) {
+        let slot = data.i16()!
+        let change = HashedStack.read(mut data, ni, nt)!
+        menu.receive(i32(slot), change)
+    }
+    menu.receive_carried(HashedStack.read(mut data, ni, nt)!)
+    assert(data.left() == 0, "exhaust actual native prediction bytes")
+    menu.resume()
+    return p.state_id
+}
+
+pub fn main() {
+    let input = read_text(args()[0].copy())!!
+    var packets = JavaHashMap<String, List<u8>>()
+    for line in input.split("\n") {
+        if line == "" or line.starts_with("#") { continue }
+        let fields = line.split("\t")
+        packets.insert(fields[0].copy(), from_hex(fields[1].copy())!)
+    }
+    let loaded = load_vanilla()!
+    let registries = loaded.registries
+    let items = loaded.items.value.copy()
+    let streams = Streams.new()
+    var accounter = Accounter.unlimited()
+    var offset: usize = 0
+    let Tag.Compound(saved) = read_any(packets["saved-before"], mut offset, mut accounter)! else panic("native Inventory shape")
+    var slots = Slots { inv: Inventory.read(saved, items) }
+    var menu = Menu()
+    full(String("join"), 1, mut menu, slots, streams, registries)
+    assert(transfer(packets["hotbar-to-main"], mut menu, mut slots, items, registries) == 1, "first state")
+    assert(menu.changes(slots, items).is_empty(), "successful original predictions are silent")
+    assert(transfer(packets["main-to-hotbar"], mut menu, mut slots, items, registries) == 1, "second state")
+    let changes = menu.changes(slots, items)
+    assert(changes.len() == 3, "second click has three original authoritative repairs")
+    var state = 1
+    for (slot, stack) in changes {
+        state += 1
+        emit("repair-slot-{slot}", ClientboundContainerSetSlot { container_id: 0, state_id: state,
+            slot: i16.wrap(slot), stack: sent(stack, streams, registries) })
+    }
+    assert(transfer(packets["stale-transfer"], mut menu, mut slots, items, registries) != state and state == 4, "stale move")
+    full(String("stale-full"), state + 1, mut menu, slots, streams, registries)
+    var saved_out = JavaHashMap<String, Tag>()
+    slots.inv.write(mut saved_out, 5)
+    assert(not saved_out.contains("equipment"), "no selected stock or equipment remains")
+    var bytes = List<u8>()
+    Tag.Compound(saved_out.copy()).write_any(mut bytes)!
+    println("saved-after\t{hex(bytes)}")
+    var reopened = Menu()
+    full(String("reconnect"), 1, mut reopened, Slots { inv: Inventory.read(saved_out, items) }, streams, registries)
+}

@@ -450,8 +450,7 @@ public final class BoundedPlayTranscript {
             // Original PlayerList consumes a construction ID for the new entity but publishes its former ID.
             int drawn=request.reserveConstructionEntity().getAsInt();
             if(drawn<0||drawn==s.realm.entity())throw new IllegalStateException("invalid reserved respawn construction ID");
-            var spawn=request.target().defaultSpawn();
-            var placed=s.motion.respawn(landing.collision(),landing.position(),new AuthoritativeMovement.Angles(spawn.yaw(),spawn.pitch()));
+            var placed=s.motion.respawn(landing.collision(),landing.position(),request.target().facing());
             if(placed.id()!=warp)throw new IllegalStateException("saved respawn teleport ID changed");
             e.latest=s.motion.snapshot();
             s.reenter(nextView,e.latest,arrived,same);

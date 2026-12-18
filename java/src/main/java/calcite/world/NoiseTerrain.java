@@ -89,7 +89,13 @@ public final class NoiseTerrain {
         fluid=stateId(settings.fluid);
     }
 
+    @FunctionalInterface interface DensityAdjustment { float sample(int x,int y,int z); }
+
     public Chunk chunk(int chunkX,int chunkZ,Level level) {
+        return chunk(chunkX,chunkZ,level,null);
+    }
+
+    Chunk chunk(int chunkX,int chunkZ,Level level,DensityAdjustment adjustment) {
         int bx=chunkX<<4, bz=chunkZ<<4;
         int[] blocks=new int[level.height*256];
         if (AIR!=0) Arrays.fill(blocks,AIR);
@@ -114,6 +120,8 @@ public final class NoiseTerrain {
                 for(int y=high-1;y>=low;y--) {
                     int part=(y-low)/segmentHeight, local=(y-low)%segmentHeight;
                     float d=samples[part][(x*16+z)*Math.min(segmentHeight,h-part*segmentHeight)+local];
+                    // In each pinned graph the beardifier is added at the final density root, before the aquifer.
+                    if(adjustment!=null) d+=adjustment.sample(bx+x,y,bz+z);
                     int id=aquatic==null?material(y,d):aquatic.substance(bx+x,y,bz+z,d);
                     blocks[((y-level.minY)<<8)|c]=id;
                     if(id!=AIR) surface[c]=Math.max(surface[c],y+1);

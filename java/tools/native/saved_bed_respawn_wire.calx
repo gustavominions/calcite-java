@@ -1,0 +1,64 @@
+// 26.4.1 native packet witness for respawned + level_info + first settled vitals.
+// The actual server orchestration and death/loot simulation are not invoked here.
+module saved_bed_respawn_wire
+
+import std.env.{args}
+import math.mth.{RAD_TO_DEG,table_atan2,wrap_degrees_f64}
+import protocol.common.{ClientboundPostEffects}
+import protocol.play.{Abilities,ClientboundChangeDifficulty,ClientboundCommands,ClientboundContainerSetContent,ClientboundEntityEvent,ClientboundGameEvent,ClientboundInitializeBorder,ClientboundPlayerAbilities,ClientboundPlayerPosition,ClientboundRespawn,ClientboundSetChunkCacheCenter,ClientboundSetDefaultSpawnPosition,ClientboundSetExperience,ClientboundSetHealth,ClientboundSetTime,ClientboundTickingState,ClientboundTickingStep,ClockUpdate,CommandNode,GlobalPos,LEVEL_CHUNKS_LOAD_START,NodeKind,SpawnInfo}
+import protocol.state.{State}
+import protocol.wire.{Packet,Wire,Writer,write_packet}
+import resources.identifier.{Identifier}
+import world.item.{SentStack}
+import world.modes.{Difficulty,GameType,PreviousGameType}
+import world.pos.{BlockPos}
+
+fn emit<T:Wire+Packet>(p:T) {
+    var w=Writer.new()
+    write_packet(p,State.Play,mut w)
+    if let problem=w.problem() { panic(problem) }
+    let digits:[rune;16]=['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f']
+    var line=String()
+    for b in w.into_bytes() { line.push(digits[usize(b/16)]); line.push(digits[usize(b&15)]) }
+    println(line)
+}
+
+fn spawn() -> ClientboundSetDefaultSpawnPosition {
+    return ClientboundSetDefaultSpawnPosition {pos:GlobalPos {dimension:Identifier.parse("minecraft:overworld")!,
+            pos:BlockPos {x:8,y:64,z:8}},yaw:91.0,pitch:2.0}
+}
+
+pub fn main() {
+    let a=args()
+    let blocked=a.len()>0 and a[0]=="blocked"
+    emit(ClientboundPlayerAbilities {abilities:Abilities.of(GameType.Survival)})
+    if blocked { emit(ClientboundGameEvent {event:0,param:0.0}) }
+    emit(ClientboundRespawn {spawn:SpawnInfo {dimension_type:0,dimension:Identifier.parse("minecraft:overworld")!,
+        game_type:GameType.Survival,previous_game_type:PreviousGameType {mode:none},is_flat:true,
+        last_death_location:some(GlobalPos {dimension:Identifier.parse("fixture:deep")!,pos:BlockPos {x:-1,y:64,z:-1}}),
+        portal_cooldown:0,sea_level:-63},data_to_keep:0u8})
+    let p=if blocked {8.5} else {11.5}
+    let cos=-1.0/2.0f64.sqrt()
+    let yaw=if blocked {91.0f32} else {f32.nearest(wrap_degrees_f64((table_atan2(cos,cos) ?? 0.0)*RAD_TO_DEG-90.0))}
+    emit(ClientboundPlayerPosition {teleport_id:2,x:p,y:64.0,z:p,delta_x:0.0,delta_y:0.0,delta_z:0.0,
+        y_rot:yaw,x_rot:if blocked {2.0f32} else {0.0f32},relatives:0})
+    emit(spawn())
+    emit(ClientboundChangeDifficulty {difficulty:Difficulty.Hard,locked:true})
+    emit(ClientboundSetExperience {progress:0.0f32,level:0,total:0})
+    emit(ClientboundPostEffects {effects:[]})
+    emit(ClientboundInitializeBorder {center_x:40.0,center_z:-12.0,old_size:3000.0,new_size:3000.0,
+        lerp_time:0,absolute_max_size:29999984,warning_blocks:8,warning_time:300})
+    emit(ClientboundSetTime {game_time:12345,clocks:[ClockUpdate {clock:0,total_ticks:6000,partial_tick:0.25,rate:2.5},
+        ClockUpdate {clock:1,total_ticks:120,partial_tick:0.75,rate:0.0}]})
+    emit(spawn())
+    emit(ClientboundGameEvent {event:LEVEL_CHUNKS_LOAD_START,param:0.0})
+    emit(ClientboundTickingState {tick_rate:20.0,frozen:false})
+    emit(ClientboundTickingStep {steps:0})
+    emit(ClientboundEntityEvent {entity_id:551,event:24})
+    emit(ClientboundCommands {nodes:[CommandNode {kind:NodeKind.Root,children:[]}],root:0})
+    emit(ClientboundSetChunkCacheCenter {x:0,z:0})
+    var inventory=List<SentStack>()
+    for _ in 0..46 { inventory.push(SentStack.empty()) }
+    emit(ClientboundContainerSetContent {container_id:0,state_id:1,items:inventory,carried:SentStack.empty()})
+    emit(ClientboundSetHealth {health:20.0f32,food:20,saturation:5.0f32})
+}

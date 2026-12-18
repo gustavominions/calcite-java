@@ -10,7 +10,7 @@ import java.io.IOException;
 import java.util.*;
 import java.util.function.IntSupplier;
 
-/** Narrow original default-world survival respawn. Combat/loot and optional gameplay adapters are external. */
+/** Narrow original saved-world survival respawn. Combat/loot and optional gameplay adapters are external. */
 public record PlaySavedRespawn(SavedWorldStart.WorldRespawn target,PinnedVanillaRegistrySnapshot registry,
                                Optional<PlayJoinPackets.GameMode> previous,CommandTreePacket.Tree commands,
                                int permission,int viewRadius,IntSupplier reserveConstructionEntity,SavedDistanceOwner targetDistance) {
@@ -37,9 +37,10 @@ public record PlaySavedRespawn(SavedWorldStart.WorldRespawn target,PinnedVanilla
         var empty=PlayLevelInfoPackets.Stack.empty();
         var out=new ArrayList<byte[]>();
         out.add(PlayJoinPackets.writeAbilities(PlayJoinPackets.Abilities.of(PlayJoinPackets.GameMode.SURVIVAL)));
+        if(target.missing())out.add(PlayLevelInfoPackets.writeGameEvent(new PlayLevelInfoPackets.GameEvent(0,0)));
         out.add(PlayRespawnPackets.writeRespawn(PlayRespawnPackets.Respawn.afterDeath(spawn)));
         out.add(PlayJoinBootstrap.writePosition(new PlayJoinBootstrap.PlayerPosition(id,next.x(),next.y(),next.z(),0,0,0,
-                worldSpawn.yaw(),worldSpawn.pitch(),0)));
+                target.facing().yaw(),target.facing().pitch(),0)));
         out.add(PlayLevelInfoPackets.writeSpawn(worldSpawn));
         out.add(PlayJoinPackets.writeDifficulty(new PlayJoinPackets.DifficultyChange(target.difficulty(),target.difficultyLocked())));
         out.add(PlayRespawnPackets.writeExperience(new PlayRespawnPackets.Experience(0,0,0)));

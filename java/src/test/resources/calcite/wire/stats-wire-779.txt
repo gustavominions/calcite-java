@@ -1,0 +1,70 @@
+id stat_type minecraft:mined 0
+id stat_type minecraft:crafted 1
+id stat_type minecraft:used 2
+id stat_type minecraft:broken 3
+id stat_type minecraft:picked_up 4
+id stat_type minecraft:dropped 5
+id stat_type minecraft:killed 6
+id stat_type minecraft:killed_by 7
+id stat_type minecraft:custom 8
+r stats 0c01
+r respawn 0c00
+r rules 0c02
+a empty 0400
+id block minecraft:stone 1
+id item minecraft:crafting_table 417
+id item minecraft:stick 1083
+id item minecraft:wooden_pickaxe 1050
+id item minecraft:diamond 1035
+id item minecraft:iron_ingot 1041
+id entity_type minecraft:zombie 156
+id entity_type minecraft:skeleton 120
+id custom_stat minecraft:play_time 1
+id item test:visual 1686
+a mixed 0409069c01dc01059108b7010801ffffffff0702bb08810101a103230001feffffff0f07788102048b089201039a086d
+a clean 0400
+id custom_stat minecraft:leave_game 0
+id custom_stat minecraft:total_world_time 2
+id custom_stat minecraft:time_since_death 3
+id custom_stat minecraft:time_since_rest 4
+id custom_stat minecraft:sneak_time 5
+id custom_stat minecraft:walk_one_cm 6
+id custom_stat minecraft:crouch_one_cm 7
+id custom_stat minecraft:sprint_one_cm 8
+id custom_stat minecraft:walk_on_water_one_cm 9
+id custom_stat minecraft:fall_one_cm 10
+id custom_stat minecraft:climb_one_cm 11
+id custom_stat minecraft:fly_one_cm 12
+id custom_stat minecraft:walk_under_water_one_cm 13
+id custom_stat minecraft:minecart_one_cm 14
+id custom_stat minecraft:boat_one_cm 15
+id custom_stat minecraft:pig_one_cm 16
+id custom_stat minecraft:happy_ghast_one_cm 17
+id custom_stat minecraft:horse_one_cm 18
+id custom_stat minecraft:aviate_one_cm 19
+id custom_stat minecraft:swim_one_cm 20
+id custom_stat minecraft:strider_one_cm 21
+id custom_stat minecraft:nautilus_one_cm 22
+id custom_stat minecraft:jump 23
+id custom_stat minecraft:drop 24
+id custom_stat minecraft:damage_dealt 25
+id custom_stat minecraft:damage_dealt_absorbed 26
+id custom_stat minecraft:damage_dealt_resisted 27
+id custom_stat minecraft:damage_taken 28
+id custom_stat minecraft:damage_blocked_by_shield 29
+id custom_stat minecraft:damage_absorbed 30
+id custom_stat minecraft:damage_resisted 31
+id custom_stat minecraft:deaths 32
+id custom_stat minecraft:mob_kills 33
+id custom_stat minecraft:animals_bred 34
+id custom_stat minecraft:player_kills 35
+id custom_stat minecraft:fish_caught 36
+id custom_stat minecraft:talked_to_villager 37
+id custom_stat minecraft:traded_with_villager 38
+id custom_stat minecraft:eat_cake_slice 39
+a grown 04280810800b080480ffffff0f0815ef0f0807ef0108088003080180fcffff0f08068001081e8019081cef160820801b080500081d8018080d80080821ffffffff0708188013080f800a0822801d081780120813800e081b801608278022080eef08081980140816ffffffff070811800c0800eefaffff0708098004080380feffff0f080280fdffff0f08268021080bffffffff07081f801a0824801f081a80150814800f08258020080a8005080c80070823ef1d0812800d
+a rejoin 0430080480ffffff0f059108b7010808800308068001081cef16081e8019081d80180821ffffffff07081880130822801d069c01dc01080eef08081980140811800c01a1032308268021081a80150814800f08258020080c80070823ef1d0810800b0815ef0f0807ef0102bb088101080180fcffff0f0820801b07788102080500080d8008048b089201080f800a081b80160813800e08178012082780220816ffffffff070800eefaffff07080380feffff0f080980040001feffffff0f080bffffffff07080280fdffff0f081f801a0824801f039a086d080a80050812800d
+a delta 0403069c0180808080080801000001ffffffff07
+a no_registry 0400
+a no_retry 0400
+a rejoin_after_unknown 0430080480ffffff0f059108b7010808800308068001081cef16081e8019081d80180821ffffffff07081880130822801d069c018080808008080eef08081980140811800c01a1032308268021081a80150814800f08258020080c80070823ef1d0810800b0815ef0f0807ef0102bb08810108012a0820801b07788102080500080d8008048b089201080f800a081b80160813800e08178012082780220816ffffffff070800eefaffff07080380feffff0f080980040001ffffffff07080bffffffff07080280fdffff0f081f801a0824801f039a086d080a80050812800d

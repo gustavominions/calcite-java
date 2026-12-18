@@ -155,16 +155,15 @@ public final class SavedWorldStart implements AutoCloseable {
         return new Landing(verified.profile(),target,feet,columns);
     }
 
-    /** Off-owner preparation for the bounded default-world death respawn. No saved pose is reused. */
+    /** Off-owner preparation for bounded default-world or verified bed death respawn. No saved pose is reused. */
     public synchronized WorldRespawn prepareWorldRespawn(Result verified)throws IOException{
         active();Objects.requireNonNull(verified);
         var spawn=level.spawn();var realm=realm(spawn.dimension()).orElseThrow();
         int x=spawn.pos().x(),z=spawn.pos().z();
         var saved=players.load(verified.profile().id()).map(PlayerSaveFiles.Loaded::data);
         if(level.difficulty().hardcore()||level.gameType()!=0||keepInventory||immediateRespawn||realm.ceiling()||
-                PlayerPlacement.searchRadius(searchRadius,distanceToBorder(x,z))!=0||
-                saved.filter(d->d.children().containsKey("respawn")).isPresent())
-            throw new IOException("saved respawn requires ordinary survival, radius zero and no configured bed or anchor");
+                PlayerPlacement.searchRadius(searchRadius,distanceToBorder(x,z))!=0)
+            throw new IOException("saved respawn requires ordinary survival and radius zero");
         if(saved.isPresent()){
             var state=saved.get().children();
             for(String key:List.of("Inventory","equipment","active_effects","post_effects","attributes")){
@@ -179,20 +178,71 @@ public final class SavedWorldStart implements AutoCloseable {
         var weather=readData(directory("data/minecraft",true).resolve("weather.dat"),false);
         if(flag(weather.children().get("raining"),false)||flag(weather.children().get("thundering"),false))
             throw new IOException("saved respawn requires clear weather");
-        var destination=load(realm,x,z,0,true);
+        boolean missing=false;LoadedColumns destination=null;
+        Optional<BedSpawn> configured=saved.flatMap(d->parsedBedSpawn(d.children().get("respawn")));
+        if(configured.isPresent()){
+            var bed=configured.get();
+            if(bed.forced())throw new IOException("forced saved spawn and anchor consumption are not supported");
+            var realmForBed=realm(bed.dimension()).orElse(null);
+            if(realmForBed!=null){
+                if(!realmForBed.name().equals(OVERWORLD)||!realmForBed.type().equals(OVERWORLD))
+                    throw new IOException("saved bed rule is verified only for the vanilla Overworld");
+                var p=bed.pos();
+                if(Math.abs((long)p.x())>=WORLD_EDGE-4||Math.abs((long)p.z())>=WORLD_EDGE-4||
+                        p.y()<realmForBed.bounds().minY()+2||p.y()>=realmForBed.bounds().maxY()-4)
+                    throw new IOException("saved bed is outside the supported terrain bounds");
+                var bedCohort=load(realmForBed,p.x(),p.z(),0,true);
+                var here=bedCohort.columns().get(p.chunk()).terrain();
+                if(here.biome(p.x()&15,p.y(),p.z()&15)!=ChunkProperties.vanilla26_4_1().plainsBiome())
+                    throw new IOException("saved bed rule is verified only for the vanilla plains biome");
+                double half=border.oldSize()/2;
+                var bounds=new SavedBedDismount.Border(Math.max(-WORLD_EDGE,border.x()-half),Math.max(-WORLD_EDGE,border.z()-half),
+                        Math.min(WORLD_EDGE,border.x()+half),Math.min(WORLD_EDGE,border.z()+half));
+                var stand=SavedBedDismount.select((bx,by,bz)->bedCohort.columns().get(new ChunkPos(bx>>4,bz>>4))
+                        .terrain().block(bx&15,by,bz&15),MovementShapeCatalog.builtin(),bounds,p,bed.yaw());
+                if(stand.isPresent()){
+                    var found=stand.get();
+                    return new WorldRespawn(new Landing(verified.profile(),realmForBed,found.point(),bedCohort.columns(),bedCohort.packetDigest()),
+                            new AuthoritativeMovement.Angles(found.yaw(),0F),false);
+                }
+                missing=true;
+                if(realmForBed.equals(realm)&&p.chunk().equals(spawn.pos().chunk()))destination=bedCohort;
+            }
+        }
+        if(destination==null)destination=load(realm,x,z,0,true);
         var columns=destination.columns();
         var terrain=new SpawnTerrain((cx,cz)->columns.get(new ChunkPos(cx,cz)).terrain());
         int y=terrain.safeColumnY(x,z).orElseThrow(()->new IOException("saved respawn spawn column is obstructed or has no safe floor"));
         if(y<realm.bounds().minY()||y>=realm.bounds().maxY()-1)
             throw new IOException("saved respawn is outside destination world height");
-        return new WorldRespawn(new Landing(verified.profile(),realm,new BlockPos(x,y,z),columns,destination.packetDigest()));
+        return new WorldRespawn(new Landing(verified.profile(),realm,new Vec3(x+.5,y,z+.5),columns,destination.packetDigest()),
+                new AuthoritativeMovement.Angles(spawn.yaw(),spawn.pitch()),missing);
     }
 
-    /** Explicit verified death destination, distinct from an administrator's arbitrary realm landing. */
+    private record BedSpawn(String dimension,BlockPos pos,float yaw,boolean forced){}
+    private static Optional<BedSpawn> parsedBedSpawn(Tag raw){
+        try{
+            var tag=compound(raw).children();
+            var id=identifier(text(tag.get("dimension")));
+            if(!(tag.get("pos") instanceof IntArrayTag pos)||pos.value().length!=3)return Optional.empty();
+            float yaw=(float)finite(tag.get("yaw"),Double.NaN),pitch=(float)finite(tag.get("pitch"),Double.NaN);
+            if(!(yaw>=-180&&yaw<=180&&pitch>=-90&&pitch<=90))return Optional.empty();
+            int[] xyz=pos.value();
+            return Optional.of(new BedSpawn(id,new BlockPos(xyz[0],xyz[1],xyz[2]),yaw,flag(tag.get("forced"),false)));
+        }catch(IOException invalid){return Optional.empty();}
+    }
+
+    /** Exact saved landing, its look, and whether the recorded spawn could not be used. */
     public final class WorldRespawn {
         private final Landing landing;
-        private WorldRespawn(Landing landing){this.landing=landing;}
+        private final AuthoritativeMovement.Angles facing;
+        private final boolean missing;
+        private WorldRespawn(Landing landing,AuthoritativeMovement.Angles facing,boolean missing){
+            this.landing=landing;this.facing=facing;this.missing=missing;
+        }
         public Landing landing(){active();return landing;}
+        public AuthoritativeMovement.Angles facing(){active();return facing;}
+        public boolean missing(){active();return missing;}
         public PlayLevelInfoPackets.Spawn defaultSpawn(){active();return worldSpawn();}
         public PlayLevelInfoPackets.Border border(){active();return SavedWorldStart.this.border();}
         public PlayLevelInfoPackets.Time time(PinnedVanillaRegistrySnapshot registry)throws ProtocolException{
@@ -206,17 +256,17 @@ public final class SavedWorldStart implements AutoCloseable {
     public final class Landing {
         private final LoginPackets.Profile profile;
         private final Realm realm;
-        private final BlockPos feet;
+        private final Vec3 position;
         private final Map<ChunkPos,Column> columns;
         private final MovementShapeCatalog shapes;
         private final byte[] packetDigest;
         private final AtomicReference<Thread> collisionOwner=new AtomicReference<>();
 
         private Landing(LoginPackets.Profile profile,Realm realm,BlockPos feet,Map<ChunkPos,Column> columns)throws IOException {
-            this(profile,realm,feet,columns,null);
+            this(profile,realm,new Vec3(feet.x()+.5,feet.y(),feet.z()+.5),columns,null);
         }
-        private Landing(LoginPackets.Profile profile,Realm realm,BlockPos feet,Map<ChunkPos,Column> columns,byte[] packetDigest)throws IOException {
-            this.profile=profile;this.realm=realm;this.feet=feet;this.columns=columns;this.packetDigest=packetDigest;
+        private Landing(LoginPackets.Profile profile,Realm realm,Vec3 position,Map<ChunkPos,Column> columns,byte[] packetDigest)throws IOException {
+            this.profile=profile;this.realm=realm;this.position=position;this.columns=columns;this.packetDigest=packetDigest;
             shapes=MovementShapeCatalog.builtin();
         }
         private SavedWorldStart world(){return SavedWorldStart.this;}
@@ -225,7 +275,7 @@ public final class SavedWorldStart implements AutoCloseable {
         }
         public String dimension(){active();return realm.name();}
         public String dimensionType(){active();return realm.type();}
-        public Vec3 position(){active();return new Vec3(feet.x()+.5,feet.y(),feet.z()+.5);}
+        public Vec3 position(){active();return position;}
         public List<PinnedJoinWire.NamedDimension> catalogue(){
             active();
             return realms.stream().map(r->new PinnedJoinWire.NamedDimension(r.name(),r.type(),r.seaLevel(),difficulty,r.flat(),false)).toList();

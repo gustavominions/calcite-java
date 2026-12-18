@@ -1,0 +1,112 @@
+module saved_bed_dismount
+
+import registry.builtin.{builtin_entries}
+import registry.registry.{Registry, Tag as RegistryTag}
+import resources.identifier.{Identifier}
+import world.chunk.{BlockStates}
+import world.collision.{CollisionBlocks}
+import world.dismount.{stand_up_position}
+import world.movement.{MovementStates}
+import worldgen.facts.{Facts, NORTH}
+import math.mth.{RAD_TO_DEG,table_atan2,wrap_degrees_f64}
+
+fn check(got: String, want: String) {
+    if got != want {
+        panic("got {got}, want {want}")
+    }
+}
+
+fn full(name: String) -> Identifier {
+    if let c = name.find(":") {
+        return Identifier { namespace: name[..c], path: name[c + 1..] }
+    }
+    return Identifier { namespace: "minecraft", path: name.copy() }
+}
+
+fn registry(index: usize, name: str) -> Registry {
+    var r = Registry.new(full(String(name)), false)
+    for e in builtin_entries(index) {
+        r.add(full(e), none)
+    }
+    return r
+}
+
+fn facts() -> Facts {
+    // Vanilla's `#invalid_spawn_inside`, which a player isn't put in (CAL-1306).
+    var blocks = registry(5, "block")
+    var inside = List<i32>()
+    for n in ["end_portal", "end_gateway"] {
+        let id = blocks.id(full(String(n))) else panic("no {n}")
+        inside.push(id)
+    }
+    blocks.tags.push(RegistryTag { name: full(String("invalid_spawn_inside")), values: inside })
+    return match Facts.new(blocks, registry(2, "fluid"), BlockStates.new([1], [1], 1)) {
+        ok(f) => f,
+        err(e) => panic("the block facts: {e}"),
+    }
+}
+
+fn state(f: Facts, name: str) -> u32 {
+    let block = f.block_named(String(name)) else panic("no block {name}")
+    return f.default_state(block)
+}
+
+// A world of blocks: stone at y 0 and below, air above, but for the blocks placed.
+struct World {
+    ground: u32
+    placed: Map<i64, u32>
+}
+
+fn key(x: i32, y: i32, z: i32) -> i64 {
+    return (i64(x) & 0xFFFFF) << 40 | (i64(y) & 0xFFFFF) << 20 | (i64(z) & 0xFFFFF)
+}
+
+impl CollisionBlocks for World {
+    fn collision_state(self, x: i32, y: i32, z: i32) -> u32? {
+        let k = key(x, y, z)
+        if self.placed.contains(k) {
+            return some(self.placed[k])
+        }
+        if y <= 63 {
+            return some(self.ground)
+        }
+        return some(0)
+    }
+}
+
+
+fn bed_yaw(x:f64,y:f64,z:f64) -> f32 {
+    let (dx,dy,dz)=(10.5-x,64.0-y,10.5-z)
+    let length=(dx*dx+dy*dy+dz*dz).sqrt()
+    let angle=table_atan2(dz/length,dx/length) ?? 0.0
+    return f32.nearest(wrap_degrees_f64(angle*RAD_TO_DEG-90.0))
+}
+pub fn main(){
+    let f=facts()
+    let m=MovementStates.new(f)
+    let stone=state(f,"stone")
+    let bed=f.with_name(state(f,"red_bed"),String("facing"),String("north"))!
+    let head=f.with_name(bed,String("part"),String("head"))!
+    let foot=f.with_name(bed,String("part"),String("foot"))!
+    var room=World {ground:stone,placed:Map<i64,u32>()}
+    room.placed.insert(key(10,64,10),head)
+    room.placed.insert(key(10,64,11),foot)
+    room.placed.insert(key(11,64,10),stone)
+    room.placed.insert(key(11,65,10),stone)
+    let border=(-1460.0,-1512.0,1540.0,1488.0)
+    let at=stand_up_position(f,m,room,border,10,64,10,NORTH,0.0f32,0.6f32,1.8f32,true)
+    let (x,y,z)=at else panic("original found no prepared bed landing")
+    check("{x} {y} {z}", "11.5 64.0 11.5")
+    let yaw=bed_yaw(x,y,z)
+    println("{x} {y} {z} {yaw}")
+    for bx in 9..12 {
+        for bz in 9..13 {
+            if bx!=10 or (bz!=10 and bz!=11) {room.placed.insert(key(bx,64,bz),stone)}
+            room.placed.insert(key(bx,65,bz),stone)
+            room.placed.insert(key(bx,66,bz),stone)
+        }
+    }
+    let blocked=stand_up_position(f,m,room,border,10,64,10,NORTH,0.0f32,0.6f32,1.8f32,true)
+    assert(blocked==none,"original found an enclosed-bed landing")
+    println("missing respawn point")
+}
