@@ -29,7 +29,7 @@ public final class CalciteV1Teleport {
 
     /** No bounds at the ABI layer: the declared field type only requires three doubles. */
     public record Point(double x, double y, double z) {
-        private boolean spawnable() {
+        boolean spawnable() {
             return x >= -30_000_000.0 && x < 30_000_000.0
                     && y >= -20_000_000.0 && y < 20_000_000.0
                     && z >= -30_000_000.0 && z < 30_000_000.0;

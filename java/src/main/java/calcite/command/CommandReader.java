@@ -4,6 +4,7 @@ package calcite.command;
 // Copyright (c) 2026 Aaen Studios. See META-INF/LICENSE-CALCITE.txt.
 
 import calcite.wire.NbtCodec.Tag;
+import calcite.world.CommandSnbtPrefix;
 import calcite.wire.NbtCodec.StringTag;
 import java.util.List;
 
@@ -13,7 +14,7 @@ final class CommandReader {
         private static final long serialVersionUID=1L;
         final String key;
         final int at;
-        final List<Tag> arguments;
+        transient final List<Tag> arguments;
         Syntax(int at,String key,List<Tag> arguments) {
             super(key,null,false,false);
             this.key=key;this.at=at;this.arguments=arguments;
@@ -93,6 +94,17 @@ final class CommandReader {
             at=start;
             throw error("parsing."+kind+".invalid",input);
         }
+    }
+
+    void snbt(boolean compound) {
+        var accepted=CommandSnbtPrefix.read(text,at).orElseThrow(() ->
+                new CommandParser.UnsupportedArgument("structured SNBT diagnostics"));
+        at=accepted.end();
+        if (accepted.translation()!=null) {
+            if (accepted.argument()==null) throw error(accepted.translation());
+            throw error(accepted.translation(),accepted.argument());
+        }
+        if (compound && !accepted.compound()) throw error("argument.nbt.expected.compound");
     }
 
     void coordinates(int count,boolean integers,boolean localAllowed,String incomplete) {

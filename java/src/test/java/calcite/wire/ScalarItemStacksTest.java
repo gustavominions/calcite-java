@@ -136,6 +136,8 @@ public final class ScalarItemStacksTest {
             case NumberValue n -> Integer.toString(n.value());
             case FlagValue f -> Boolean.toString(f.value());
             case UnitValue ignored -> "unit";
+            case ScalarItemStacks.EnchantmentValue ignored -> throw new AssertionError("not an allowed scalar");
+            case ScalarItemStacks.BundleValue ignored -> throw new AssertionError("not an allowed scalar");
         };
     }
     private static String hex(byte[] bytes) { return HexFormat.of().formatHex(bytes); }

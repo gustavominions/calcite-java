@@ -26,8 +26,7 @@ public final class CommandParserTest {
         expect("summon minecraft:pig ^ ~1 ^0 {}",4,21,"argument.pos.mixed");
         expect("save-all flush bogus",4,15,"command.unknown.argument");
         expect("setidletimeout -1",4,15,"argument.integer.low");
-        unsupported("summon minecraft:pig 1 2 3 {CustomName:\"qa\"}","nbt_compound_tag");
-        unsupported("kill @e[limit=1]","entity");
+        unsupported("tellraw @s {text:\"qa\"}","component");
     }
 
     private static void expect(String text,int level,int cursor,String key) throws IOException {

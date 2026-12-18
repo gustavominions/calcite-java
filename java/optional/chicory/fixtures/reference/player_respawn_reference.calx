@@ -1,0 +1,144 @@
+// Original HostBox player_respawn validation fixture. No actual respawn, plugin or server.
+module player_respawn_reference
+import nbt.tag.{Tag}
+import plugin.abi_v1.{CtxToken, HostV1, Memory, SCOPE_REGION, dispatch}
+import plugin.host.{Bindings, EventCall, HostBox, collect_effects, frame_event}
+import std.bytes.{hex}
+
+const PLAYER: u64 = 0x0100000300000008
+const CURRENT: u64 = 0x0300000100000000
+const VANILLA: u64 = 0x0300000100000002
+const DYNAMIC: u64 = 0x0300000200000009
+
+struct Buffer { bytes: List<u8> }
+impl Memory for Buffer {
+    fn fits(self, ptr: u64, len: u64) -> bool {
+        let size = u64(self.bytes.len())
+        return len == 0 or (ptr <= size and len <= size - ptr)
+    }
+    fn read(self, ptr: u64, len: u64) -> List<u8>? {
+        if len == 0 { return some([]) }
+        if not self.fits(ptr, len) { return none }
+        return some(self.bytes[usize.wrap(ptr)..usize.wrap(ptr + len)])
+    }
+    fn write(mut self, ptr: u64, data: List<u8>) -> bool {
+        if not self.fits(ptr, u64(data.len())) { return false }
+        for i in 0..data.len() { self.bytes[usize.wrap(ptr) + i] = data[i] }
+        return true
+    }
+}
+
+fn same(actual: i32, expected: i32) {
+    if actual != expected { panic("expected {expected}, got {actual}") }
+}
+
+fn vec(x: f64, y: f64, z: f64) -> Tag {
+    return Tag.List([Tag.Double(x),Tag.Double(y),Tag.Double(z)])
+}
+
+fn frame(world: u64, x: f64, y: f64, z: f64) -> List<u8> {
+    var fields = JavaHashMap<String, Tag>()
+    fields.insert(String("player"), Tag.Long(i64.wrap(PLAYER)))
+    fields.insert(String("world"), Tag.Long(i64.wrap(world)))
+    fields.insert(String("at"), vec(x,y,z))
+    return frame_event(fields)!
+}
+
+fn bytes(tag: Tag) -> List<u8> {
+    var result = List<u8>()
+    tag.write_any(mut result)!
+    return result
+}
+
+fn set(h: mut dyn HostV1, mem: mut dyn Memory, ctx: CtxToken, key: String, value: List<u8>) -> i32 {
+    if not mem.write(192,key.to_bytes()) or not mem.write(240,value) { panic("fixture field") }
+    return dispatch(mut h, mut mem, 77, ctx, [192,u64(key.len()),240,u64(value.len())])
+}
+
+fn read(h: mut dyn HostV1, mem: mut dyn Memory, ctx: CtxToken, expected: List<u8>) {
+    same(dispatch(mut h, mut mem, 6, ctx, [0,192]), i32.wrap(u64(expected.len())))
+    if mem.read(0,u64(expected.len()))! != expected { panic("respawn frame") }
+}
+
+fn check(directory: bool, observer: bool, keep: bool) {
+    let initial = frame(VANILLA,8.5,64.0,-2.75)
+    var host = HostBox.new(String("respawn-fixture"), 1, 1)
+    let ctx = host.begin(SCOPE_REGION, false, initial)
+    var b = Bindings.empty(none)
+    b.event = some(EventCall { event: 9, cancelled: false, writable: false, mutable: not observer })
+    if directory {
+        let worlds: List<(u64,String)> = [(CURRENT,String("minecraft:overworld")),(0,String()),(VANILLA,String("fixture:spawn")),
+            (DYNAMIC,String("fixture:dynamic"))]
+        b.worlds = some(Shared(worlds))
+    }
+    _ = host.attach(b)
+    var h = host.wasm_host()
+    var mem: dyn Memory = Buffer { bytes: [0u8; 384] }
+    read(mut h, mut mem, ctx, initial)
+    same(dispatch(mut h, mut mem, 75, ctx, [2]), -1)
+    same(dispatch(mut h, mut mem, 75, ctx, [1]), -10)
+    same(dispatch(mut h, mut mem, 75, ctx, [0]), -10)
+    same(dispatch(mut h, mut mem, 76, ctx, []), 0)
+    same(set(mut h, mut mem, ctx, String("player"), []), -10)
+    same(set(mut h, mut mem, ctx, String("to"), []), -9)
+    same(set(mut h, mut mem, ctx, String("world"), []), if observer { -10 } else { -1 })
+    same(set(mut h, mut mem, ctx, String("world"), [4u8,0u8]), if observer { -10 } else { -14 })
+    same(set(mut h, mut mem, ctx, String("world"), bytes(Tag.Int(4))), if observer { -10 } else { -1 })
+    same(set(mut h, mut mem, ctx, String("world"), bytes(Tag.Long(i64.wrap(PLAYER)))), if observer { -10 } else { -2 })
+    same(set(mut h, mut mem, ctx, String("world"), bytes(Tag.Long(0x0300000100000001))), if observer { -10 } else { -3 })
+    same(set(mut h, mut mem, ctx, String("world"), bytes(Tag.Long(0x0300000100000003))), if observer { -10 } else { -3 })
+    same(set(mut h, mut mem, ctx, String("world"), bytes(Tag.Long(0x030000020000000a))), if observer { -10 } else { -3 })
+    same(set(mut h, mut mem, ctx, String("world"), bytes(Tag.Long(i64.wrap(DYNAMIC)))), if observer { -10 } else if directory { 0 } else { -3 })
+    let active = if directory and not observer { DYNAMIC } else { VANILLA }
+    read(mut h, mut mem, ctx, frame(active,8.5,64.0,-2.75))
+
+    var nan = bytes(vec(0.0,0.0,0.0))
+    nan[6] = 0x7fu8
+    nan[7] = 0xf8u8
+    same(set(mut h, mut mem, ctx, String("at"), nan), if observer { -10 } else { -1 })
+    same(set(mut h, mut mem, ctx, String("at"), bytes(vec(30000000.0,0.0,0.0))), if observer { -10 } else { -1 })
+    same(set(mut h, mut mem, ctx, String("at"), bytes(vec(0.0,20000000.0,0.0))), if observer { -10 } else { -1 })
+    same(set(mut h, mut mem, ctx, String("at"), bytes(Tag.List([Tag.Double(1.0),Tag.Double(2.0)]))), if observer { -10 } else { -1 })
+    same(set(mut h, mut mem, ctx, String("at"), bytes(vec(-30000000.0,-20000000.0,-30000000.0))), if observer { -10 } else { 0 })
+    read(mut h, mut mem, ctx, if observer { initial.copy() } else { frame(active,-30000000.0,-20000000.0,-30000000.0) })
+    same(set(mut h, mut mem, ctx, String("at"), bytes(vec(4.75,70.0,-2.5))), if observer { -10 } else { 0 })
+    let final_frame = if observer { initial.copy() } else { frame(active,4.75,70.0,-2.5) }
+    read(mut h, mut mem, ctx, final_frame)
+    let outcome = collect_effects(host.state_addr(), keep)
+    if outcome.cancelled != none { panic("respawn cannot cancel") }
+    if keep and not observer {
+        if outcome.event_input != final_frame or outcome.touched.len() != (if directory { 2 } else { 1 }) { panic("respawn commit") }
+    } else if not outcome.event_input.is_empty() or not outcome.touched.is_empty() {
+        panic("respawn rollback")
+    }
+    host.end()
+}
+
+fn subscriptions() {
+    var host = HostBox.new(String("respawn-fixture"), 1, 1)
+    let ctx = host.begin_load()
+    _ = host.attach(Bindings.empty(none))
+    var h = host.wasm_host()
+    var mem: dyn Memory = Buffer { bytes: [0u8; 8] }
+    same(dispatch(mut h, mut mem, 74, ctx, [9,1,0]), 0)
+    same(dispatch(mut h, mut mem, 74, ctx, [9,3,0]), 0)
+    let got = collect_effects(host.state_addr(), true)
+    let reg = got.load!
+    if reg.events.get(9)! != 10 { panic("respawn mask") }
+    host.end()
+}
+
+pub fn main() {
+    subscriptions()
+    check(true,false,true)
+    check(true,false,false)
+    check(true,true,true)
+    check(false,false,true)
+    let start = hex(frame(VANILLA,8.5,64.0,-2.75))
+    let edited = hex(frame(DYNAMIC,4.75,70.0,-2.5))
+    let at_only = hex(frame(VANILLA,4.75,70.0,-2.5))
+    println("vanilla {start}")
+    println("redirect {edited}")
+    println("at-only {at_only}")
+    println("original respawn: exact frames, world kind/membership, bounds, noncancellation, observer and rollback")
+}

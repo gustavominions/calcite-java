@@ -300,6 +300,15 @@ public final class SavedWorldStart implements AutoCloseable {
                     (int)(id.getLeastSignificantBits()>>>32),(int)id.getLeastSignificantBits()}));
             return Optional.of(new PlayerPoseWrite(id,original.map(PlayerSaveFiles.Loaded::data),new CompoundTag(fields)));
         }
+        /** Already verified FULL and entity-safe terrain, detached before giving a view to its reader. */
+        public Map<ChunkPos,ChunkPacket> distanceCohort(PlayerPlacement.Join joined)throws ProtocolException{
+            check();
+            if(placement==null||!placement.committed(joined)||!realm.name().equals(joined.dimension())||!chunks.containsKey(joined.chunk()))
+                throw new ProtocolException("saved distance requires the committed placement's cohort");
+            var packets=new HashMap<ChunkPos,ChunkPacket>();
+            for(var e:chunks.entrySet())packets.put(e.getKey(),e.getValue().packet());
+            return Map.copyOf(packets);
+        }
         public Optional<ChunkPacket> packet(ChunkPos chunk){
             check();return Optional.ofNullable(chunks.get(chunk)).map(Column::packet);
         }

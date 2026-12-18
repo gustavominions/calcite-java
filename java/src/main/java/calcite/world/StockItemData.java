@@ -7,6 +7,7 @@ import calcite.wire.PacketWriter;
 import calcite.wire.PlayContainerPackets.HashedStack;
 import calcite.wire.ProtocolException;
 import calcite.wire.ScalarItemStacks;
+import calcite.wire.StockEnchantmentRegistry;
 import calcite.wire.ScalarItemStacks.*;
 import java.math.BigDecimal;
 import java.util.ArrayList;
@@ -23,6 +24,7 @@ import java.util.zip.CRC32C;
 /** Stock scalar item conversion and client-visible hashes. Never use a client hash as item authority. */
 public final class StockItemData {
     private static final ScalarItemStacks REGISTRY = ScalarItemStacks.builtin();
+    private static final StockEnchantmentRegistry ENCHANTMENTS = StockEnchantmentRegistry.builtin();
     private static final Map<String, Integer> ITEMS = items();
     private static final Map<String, Component> COMPONENTS = components();
 
@@ -38,13 +40,21 @@ public final class StockItemData {
     public static Read fromSaved(CompoundTag input) {
         var root = new LinkedHashMap<String, Object>();
         root.putAll(input.children());
-        return fromFields(root, true);
+        return fromFields(root, true, new StockTree(), 0);
     }
 
     // Detached data pack format: original JsonOps reads only present, typed component entries.
-    static Read fromDataPack(Map<?, ?> input) { return fromFields(input, false); }
+    static Read fromDataPack(Map<?, ?> input) { return fromFields(input, false, new StockTree(), 0); }
 
-    private static Read fromFields(Map<?, ?> root, boolean nbt) {
+    private static final class StockTree {
+        private int nodes;
+        boolean take(int depth) {
+            return depth <= ScalarItemStacks.BUNDLE_DEPTH && ++nodes <= ScalarItemStacks.STOCK_TREE_NODES;
+        }
+    }
+
+    private static Read fromFields(Map<?, ?> root, boolean nbt, StockTree tree, int depth) {
+        if (!tree.take(depth)) return Read.unsupported("stock stacked bundle tree exceeds bounds");
         Object rawId = root.get("id");
         if (rawId == null) return Read.invalid("No key id in MapLike[" + displayMap(root, nbt) + "]", false);
         String entry = rawId instanceof StringTag s ? s.value() : rawId instanceof String s ? s : null;
@@ -88,6 +98,37 @@ public final class StockItemData {
                 if (value instanceof CompoundTag || value instanceof Map<?, ?>) {
                     if (!remove) typed = UnitValue.INSTANCE;
                 } else why = (nbt ? "Not a map: " : "Not a JSON object: ") + display(value, nbt);
+            } else if (type == Component.BUNDLE_CONTENTS) {
+                List<?> entries = value instanceof ListTag tag ? tag.elements() : value instanceof List<?> list ? list : null;
+                if (entries == null || entries.size() > ScalarItemStacks.BUNDLE_ENTRIES) {
+                    return Read.unsupported("stock bundle template count outside bounds");
+                }
+                var contents = new ArrayList<Stack>(entries.size());
+                for (Object child : entries) {
+                    Map<?, ?> fields = child instanceof CompoundTag tag ? tag.children() : child instanceof Map<?, ?> map ? map : null;
+                    if (fields == null) return Read.unsupported("stock bundle child is not a supported item template");
+                    var decoded = fromFields(fields, nbt, tree, depth + 1);
+                    if (decoded.status() != Read.DecodedStatus.OK || decoded.stack() == null) {
+                        return Read.unsupported("bundle has a child outside the stock template subset");
+                    }
+                    contents.add(decoded.stack());
+                }
+                typed = new BundleValue(contents);
+            } else if (type.enchantments()) {
+                Map<?, ?> entries = value instanceof CompoundTag tag ? tag.children() : value instanceof Map<?, ?> m ? m : null;
+                if (entries == null || entries.size() > 1) return Read.unsupported("only empty or single stock enchantment maps are projected");
+                if (entries.isEmpty()) typed = EnchantmentValue.EMPTY;
+                else {
+                    var entryPair = entries.entrySet().iterator().next();
+                    if (!(entryPair.getKey() instanceof String keyText)) return Read.unsupported("invalid stock enchantment key");
+                    String keyName = whole(keyText);
+                    int index = ENCHANTMENTS.index(keyName);
+                    Integer level = intValue(entryPair.getValue(), nbt);
+                    if (index < 0 || level == null || level < 1 || level > 255) {
+                        return Read.unsupported("unrecognized stock enchantment or level");
+                    }
+                    typed = new EnchantmentValue(index, level);
+                }
             } else if (type == Component.GLINT_OVERRIDE) {
                 Double number = nbtNumber(value);
                 if (nbt && number != null) typed = new FlagValue(number != 0);
@@ -115,9 +156,12 @@ public final class StockItemData {
     /** Unnamed root as used by ItemStack.CODEC; this is not validateStrict or a creative grant. */
     public static CompoundTag toSaved(Stack raw) throws ProtocolException {
         Stack stack = normalize(raw);
-        if (stack == null) return null;
+        return stack == null ? null : saved(stack, false);
+    }
+
+    private static CompoundTag saved(Stack stack, boolean template) {
         var all = new HashMap<String, Tag>();
-        all.put("count", new IntTag(stack.count()));
+        if (!template || stack.count() != 1) all.put("count", new IntTag(stack.count()));
         all.put("id", new StringTag(REGISTRY.item(stack.item()).key()));
         if (!stack.patch().isEmpty()) {
             var patch = new HashMap<String, Tag>();
@@ -127,6 +171,13 @@ public final class StockItemData {
                     case NumberValue n -> new IntTag(n.value());
                     case FlagValue b -> new ByteTag((byte) (b.value() ? 1 : 0));
                     case UnitValue ignored -> emptyCompound();
+                    case EnchantmentValue enchantment -> enchantment.empty() ? emptyCompound()
+                            : new CompoundTag(Map.of(ENCHANTMENTS.name(enchantment.index()), new IntTag(enchantment.level())));
+                    case BundleValue bundle -> {
+                        var entries = new ArrayList<Tag>(bundle.contents().size());
+                        for (Stack child : bundle.contents()) entries.add(saved(child, true));
+                        yield new ListTag(entries.isEmpty() ? 0 : 10, entries);
+                    }
                 });
             }
             all.put("components", new CompoundTag(patch));
@@ -134,7 +185,7 @@ public final class StockItemData {
         return new CompoundTag(all);
     }
 
-    /** HashOps.CRC32C variants for the seven scalar types only. */
+    /** HashOps.CRC32C for scalar values and registry-bound single stock enchantments. */
     public static HashedStack hashVisible(Stack raw) throws ProtocolException {
         Stack stack = normalize(raw);
         if (stack == null) return HashedStack.EMPTY;
@@ -158,12 +209,12 @@ public final class StockItemData {
 
     public static byte[] toClientboundStack(Stack stack) throws ProtocolException {
         var w = new PacketWriter();
-        REGISTRY.extendedClientboundCodec().write(w, stack);
+        REGISTRY.stockBundleCodec().write(w, stack);
         return w.toByteArray();
     }
 
     public static Stack fromClientboundStack(PacketReader r) throws ProtocolException {
-        return REGISTRY.extendedClientboundCodec().read(r);
+        return REGISTRY.stockBundleCodec().read(r);
     }
 
     private static Stack normalize(Stack raw) throws ProtocolException {
@@ -181,8 +232,7 @@ public final class StockItemData {
         switch (value) {
             case NumberValue n -> {
                 h.update(8);
-                int bits = n.value();
-                for (int i = 0; i < 4; i++) h.update((bits >>> (i * 8)) & 0xff);
+                littleInt(h, n.value());
             }
             case FlagValue flag -> {
                 h.update(13);
@@ -192,8 +242,70 @@ public final class StockItemData {
                 h.update(2); // empty record is the empty map (start and end), not a missing value
                 h.update(3);
             }
+            case EnchantmentValue enchantment -> {
+                h.update(2);
+                if (!enchantment.empty()) {
+                    littleInt(h, hashString(ENCHANTMENTS.name(enchantment.index())));
+                    littleInt(h, hash(new NumberValue(enchantment.level())));
+                }
+                h.update(3);
+            }
+            case BundleValue bundle -> {
+                h.update(4); // HashOps list start/end; entries are template codec hashes in order
+                for (Stack stack : bundle.contents()) littleInt(h, hashTemplate(stack));
+                h.update(5);
+            }
         }
         return (int) h.getValue();
+    }
+
+    private static int hashTemplate(Stack stack) {
+        var fields = new ArrayList<HashEntry>();
+        fields.add(new HashEntry(hashString("id"), hashString(REGISTRY.item(stack.item()).key())));
+        if (stack.count() != 1) fields.add(new HashEntry(hashString("count"), hash(new NumberValue(stack.count()))));
+        if (!stack.patch().isEmpty()) {
+            var patch = new ArrayList<HashEntry>();
+            for (Change change : stack.patch()) {
+                boolean remove = change.value() == null;
+                int k = hashString((remove ? "!" : "") + change.component().key());
+                int v = hash(remove ? UnitValue.INSTANCE : change.value());
+                patch.add(new HashEntry(k, v));
+            }
+            fields.add(new HashEntry(hashString("components"), hashMap(patch)));
+        }
+        return hashMap(fields);
+    }
+
+    private record HashEntry(int key, int value) {}
+    private static int hashMap(List<HashEntry> entries) {
+        entries.sort((left, right) -> {
+            int keys = Integer.compareUnsigned(left.key(), right.key());
+            return keys != 0 ? keys : Integer.compareUnsigned(left.value(), right.value());
+        });
+        var h = new CRC32C();
+        h.update(2);
+        for (HashEntry e : entries) {
+            littleInt(h, e.key());
+            littleInt(h, e.value());
+        }
+        h.update(3);
+        return (int) h.getValue();
+    }
+
+    private static int hashString(String s) {
+        var h = new CRC32C();
+        h.update(12);
+        littleInt(h, s.length());
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            h.update(c & 0xff);
+            h.update(c >>> 8);
+        }
+        return (int) h.getValue();
+    }
+
+    private static void littleInt(CRC32C h, int bits) {
+        for (int i = 0; i < 4; i++) h.update((bits >>> (i * 8)) & 0xff);
     }
 
     private static CompoundTag emptyCompound() { return new CompoundTag(Map.of()); }

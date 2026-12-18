@@ -75,6 +75,7 @@ public final class BoundedPlayTranscript {
         private final PlayHeldIngress held;
         private final PlayDigIngress digging;
         private final PlayOrbTracking orb;
+        private final SavedDistanceOwner.Member distance;
         private PlaySavedRealmTransfer.Anchor realm;
         private int awaitingRealmAck=-1;
         private long realmAckBegan=Long.MIN_VALUE;
@@ -112,6 +113,13 @@ public final class BoundedPlayTranscript {
                        int radius,int readBudget,AuthoritativeMovement.Snapshot initial,OwnerObservation observed,
                        PlayInventoryIngress inventory,PlayHeldIngress held,PlayDigIngress digging,PlayOrbTracking orb,
                        PlaySavedRealmTransfer.Anchor realm){
+            this(motion,view,saved,radius,readBudget,initial,observed,inventory,held,digging,orb,realm,null);
+        }
+        /** Optional fixed-realm saved distance actor; it never changes the default listener or unbound transcript. */
+        public Session(PlayMotionBinding motion,PlayerChunkView view,SavedChunkViewSource saved,
+                       int radius,int readBudget,AuthoritativeMovement.Snapshot initial,OwnerObservation observed,
+                       PlayInventoryIngress inventory,PlayHeldIngress held,PlayDigIngress digging,PlayOrbTracking orb,
+                       PlaySavedRealmTransfer.Anchor realm,SavedDistanceOwner.Member distance){
             this.motion=Objects.requireNonNull(motion);this.view=Objects.requireNonNull(view);
             this.saved=Objects.requireNonNull(saved);this.initial=Objects.requireNonNull(initial);
             this.observed=Objects.requireNonNull(observed);
@@ -120,7 +128,10 @@ public final class BoundedPlayTranscript {
             this.radius=radius;this.readBudget=readBudget;
             if(realm!=null&&(inventory!=null||held!=null||digging!=null||orb!=null))
                 throw new IllegalArgumentException("realm move requires a clean bounded session");
-            this.realm=realm;
+            if(distance!=null&&(realm!=null||inventory!=null||held!=null||digging!=null||orb!=null))
+                throw new IllegalArgumentException("saved distance requires a clean fixed-realm session");
+            this.realm=realm;this.distance=distance;
+            if(distance!=null)saved.restrictTo(distance::eligible);
             if(inventory!=null)inventory.attach();
             if(held!=null)held.attach();
             if(digging!=null)digging.attach();
@@ -137,7 +148,10 @@ public final class BoundedPlayTranscript {
                 source.close();throw failure;
             }
         }
-        @Override public void close(){if(orb!=null)orb.close();saved.close();}
+        @Override public void close(){
+            try{if(orb!=null)orb.close();saved.close();}
+            finally{if(distance!=null)distance.close();}
+        }
     }
 
     private final Host host;
@@ -215,7 +229,7 @@ public final class BoundedPlayTranscript {
     public boolean requestRegistryReload(){
         if(Thread.currentThread()!=owner.get())throw new IllegalStateException("registry reload is owner only");
         var e=lease.get();
-        if(e==null||!e.canTrack()||e.session==null||e.session.awaitingRealmAck>=0||e.reload==null||
+        if(e==null||!e.canTrack()||e.session==null||e.session.distance!=null||e.session.awaitingRealmAck>=0||e.reload==null||
                 e.reload.machine().phase()!=RegistryReconfiguration.Phase.NEW)return false;
         e.reloadRequested=true;return true;
     }
@@ -322,6 +336,7 @@ public final class BoundedPlayTranscript {
                 if(e.eof&&e.inbound.isEmpty()){finish(e,CloseReason.PEER_EOF);return;}
                 e.session=Objects.requireNonNull(host.open(e.authenticated));
                 e.latest=e.session.initial;
+                if(e.session.distance!=null)e.session.distance.enter(e.latest);
                 e.viewer=new SwingViewer(e,Thread.currentThread());
                 e.liveness=new ConnectionKeepAlive(now);
                 // The pre-chunk tail already emitted the initial center field.
@@ -418,6 +433,7 @@ public final class BoundedPlayTranscript {
 
     private static void apply(Exchange e,PlayMotionBinding.Reply reply,TickOutput outputs)throws IOException{
         e.latest=reply.snapshot();
+        if(e.session.distance!=null)e.session.distance.moved(e.latest);
         e.session.observed.accepted(e.authenticated,reply);
         if(reply.disconnectKey()!=null)throw new ProtocolException(reply.disconnectKey());
         byte[] correction=reply.correctionPacket();if(correction!=null)outputs.add(correction);

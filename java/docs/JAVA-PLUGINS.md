@@ -192,6 +192,13 @@ Use a separate process or a metered runtime before accepting untrusted plugins.
   coordinate bounds, and honors cancellation and failed-return rollback.
   Neither stage moves a player or sends a packet. See
   [original HostBox fixture](../optional/chicory/fixtures/reference/TELEPORT-EVENT.md).
+- Detached `player_respawn` rehearsal is noncancellable. In contrast to
+  teleport, respawn rejects stale worlds and out-of-bounds positions during
+  field writes. The checks use the already published world vector, including
+  dynamic handles, not pending open requests. An observer cannot edit;
+  negative returns discard edits. Final selection can fall back to the vanilla
+  destination if the world disappears. No respawn, storage or world change
+  occurs. See [original HostBox fixture](../optional/chicory/fixtures/reference/PLAYER-RESPAWN.md).
 - `calcite.plugin.PluginHostTest` builds and loads real fixture JARs with a full
   JDK. `LegacyBundleTest` exercises metadata validation and path rejection
   without extraction. `CalciteV1CoreTest` checks wire golden vectors and

@@ -81,10 +81,19 @@ public final class CalciteV1WorldView {
             if (state == Open.FAILED) return fail(IO_ERROR);
         }
         if (!published) return fail(CalciteV1.WRONG_PHASE);
+        var entry = publishedEntry(handle);
+        return entry == null ? fail(STALE) : new NameResult(CalciteV1.OK, entry.key());
+    }
+
+    /** The respawn setter consults the published world vector, not world-open request status. */
+    boolean eventWorldKnown(CalciteV1.Handle handle) {
+        return directoryAvailable() && handle.isKind(WORLD_KIND) && publishedEntry(handle) != null;
+    }
+
+    private Entry publishedEntry(CalciteV1.Handle handle) {
         var entry = handle.generation() == 2 ? dynamicByHandle.get(handle.raw())
                 : handle.index() <= Integer.MAX_VALUE ? bySlot.get((int) handle.index()) : null;
-        if (entry == null || entry.raw() != handle.raw()) return fail(STALE);
-        return new NameResult(CalciteV1.OK, entry.key());
+        return entry != null && entry.raw() == handle.raw() ? entry : null;
     }
 
     private static NameResult fail(int status) { return new NameResult(status, ""); }

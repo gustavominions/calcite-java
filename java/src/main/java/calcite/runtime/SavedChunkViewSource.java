@@ -6,6 +6,7 @@ import calcite.world.SavedChunkFeed;
 import java.io.IOException;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.function.Predicate;
 
 /** Bounded, per-dimension loading from already persisted FULL/readable Anvil chunks. */
 public final class SavedChunkViewSource implements PlayerChunkView.Chunks, AutoCloseable {
@@ -20,6 +21,7 @@ public final class SavedChunkViewSource implements PlayerChunkView.Chunks, AutoC
     private final LinkedHashMap<ChunkPos,ChunkPacket> ready=new LinkedHashMap<>();
     private final HashMap<ChunkPos,Failure> failed=new HashMap<>();
     private boolean closed;
+    private Predicate<ChunkPos> ticketed;
 
     public SavedChunkViewSource(SavedChunkFeed feed,int slots){this(Objects.requireNonNull(feed)::read,slots);}
     public SavedChunkViewSource(Reader reader,int slots){
@@ -30,7 +32,14 @@ public final class SavedChunkViewSource implements PlayerChunkView.Chunks, AutoC
                 Thread.ofVirtual().name("calcite-anvil-view-",0).factory(),new ThreadPoolExecutor.AbortPolicy());
     }
     private void owner(){if(Thread.currentThread()!=owner)throw new IllegalStateException("saved view source is coordinator-owned");}
-    @Override public Optional<ChunkPacket> ready(ChunkPos c){owner();return Optional.ofNullable(ready.get(c));}
+    void restrictTo(Predicate<ChunkPos> permitted){
+        owner();
+        if(closed||ticketed!=null||!reading.isEmpty()||!ready.isEmpty())
+            throw new IllegalStateException("saved distance must bind before the first view read");
+        ticketed=Objects.requireNonNull(permitted);
+    }
+    private boolean eligible(ChunkPos p){return ticketed==null||ticketed.test(p);}
+    @Override public Optional<ChunkPacket> ready(ChunkPos c){owner();return eligible(c)?Optional.ofNullable(ready.get(c)):Optional.empty();}
     public Optional<Failure> failure(ChunkPos c){owner();return Optional.ofNullable(failed.get(c));}
     public int buffered(){owner();return reading.size()+ready.size();}
 
@@ -42,12 +51,12 @@ public final class SavedChunkViewSource implements PlayerChunkView.Chunks, AutoC
         owner();if(closed)throw new IllegalStateException("saved view source closed");
         if(requestBudget<0||requestBudget>limit)throw new IllegalArgumentException("invalid per-tick read budget");
         List<ChunkPos> active=view.tracked();var visible=new HashSet<>(active);
-        ready.keySet().removeIf(p->!visible.contains(p)||view.sent(p));
+        ready.keySet().removeIf(p->!visible.contains(p)||!eligible(p)||view.sent(p));
         failed.keySet().removeIf(p->!visible.contains(p));
         var entries=reading.entrySet().iterator();
         while(entries.hasNext()){
             var item=entries.next();var k=item.getKey();var task=item.getValue();
-            if(!visible.contains(k)){cancel(task);entries.remove();continue;}
+            if(!visible.contains(k)||!eligible(k)){cancel(task);entries.remove();continue;}
             if(!task.isDone())continue; // one worker; no wait or region-file I/O on coordinator
             entries.remove();
             try{
@@ -71,7 +80,7 @@ public final class SavedChunkViewSource implements PlayerChunkView.Chunks, AutoC
         ordered.sort(Comparator.comparingInt(c->c.distanceSquared(center)));
         for(var c:ordered){
             if(requestBudget==0||buffered()>=limit)break;
-            if(view.sent(c)||failed.containsKey(c)||ready.containsKey(c)||reading.containsKey(c))continue;
+            if(!eligible(c)||view.sent(c)||failed.containsKey(c)||ready.containsKey(c)||reading.containsKey(c))continue;
             try{reading.put(c,loader.submit(()->reader.read(c)));requestBudget--;}
             catch(RejectedExecutionException noSlot){break;}
         }

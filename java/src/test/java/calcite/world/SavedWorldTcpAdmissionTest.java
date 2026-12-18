@@ -13,6 +13,7 @@ import calcite.runtime.PlayerChunkView;
 import calcite.runtime.PlayerPlacement;
 import calcite.runtime.PlayerSaveFiles;
 import calcite.runtime.SavedChunkViewSource;
+import calcite.runtime.SavedDistanceOwner;
 import calcite.runtime.SavedPlayerPosition;
 import calcite.wire.*;
 import calcite.wire.LoginConfigurationSession.Result;
@@ -38,9 +39,10 @@ public final class SavedWorldTcpAdmissionTest {
     private static final UUID VERIFIED_ID=new UUID(501,1), MISSING_ID=new UUID(501,4), CLAIMED=new UUID(501,77), SERVER=new UUID(33,44);
     private static final String DEEP="fixture:deep", OVERWORLD="minecraft:overworld", END="minecraft:the_end";
     private static final ChunkPos CENTER=new ChunkPos(-1,-1);
+    private static final ChunkPos AFTER_CENTER=new ChunkPos(0,-1), EDGE=new ChunkPos(2,-1);
     private static final BlockPos WALL=new BlockPos(-2,64,-1), FLOOR=new BlockPos(-1,63,-1);
     private static final SavedChunkFeed.Dimension NETHER=new SavedChunkFeed.Dimension(0,16,false);
-    private static final Vec3 SAVED=new Vec3(-.5,64,-.5), ACCEPTED=new Vec3(-.5,64,-.4);
+    private static final Vec3 SAVED=new Vec3(-.5,64,-.5), ACCEPTED=new Vec3(-.5,64,-.4), CROSSED=new Vec3(.20,64,-.4);
     private static final AuthoritativeMovement.Angles SAVED_LOOK=new AuthoritativeMovement.Angles(-45,12);
     private static final int ENTITY=301, THRESHOLD=32;
 
@@ -57,9 +59,11 @@ public final class SavedWorldTcpAdmissionTest {
         private AuthoritativeMovement player;
         private PlayerPlacement.Join join;
         private volatile PlayPreChunkJoin tail;
+        final TicketProbe tickets;
+        SavedDistanceOwner distance;
 
-        Headless(SavedWorldStart world,PinnedVanillaRegistrySnapshot registries,LoginPackets.Profile profile){
-            this.world=world;this.registries=registries;this.profile=profile;
+        Headless(SavedWorldStart world,PinnedVanillaRegistrySnapshot registries,LoginPackets.Profile profile,TicketProbe tickets){
+            this.world=world;this.registries=registries;this.profile=profile;this.tickets=tickets;
         }
         private void checkOwner(){
             if(owner==null)owner=Thread.currentThread();
@@ -95,18 +99,40 @@ public final class SavedWorldTcpAdmissionTest {
                     PlayJoinBootstrap.readPosition(PlayMotionBinding.encodeTeleport(warp)),
                     new PlayJoinBootstrap.ServerData(new StringTag(world.metadata().name()),Optional.empty()));
         }
-        public BoundedPlayTranscript.Session open(Result authenticated){
+        public BoundedPlayTranscript.Session open(Result authenticated)throws IOException{
             checkOwner();equal(authenticated.profile(),profile);equal(opens.incrementAndGet(),1);
             // Prepared.packet belongs to the coordinator. Only its detached cached packet crosses to the worker.
             var detached=ready.get().prepared().packet(join.chunk()).orElseThrow();
-            var source=new SavedChunkViewSource(pos->pos.equals(detached.position())?Optional.of(detached):Optional.empty(),1);
+            var prepared=ready.get().prepared();
+            if(tickets!=null)distance=new SavedDistanceOwner(prepared,join,2,2,true);
+            var reader=tickets==null?null:distance.reader();
+            var source=new SavedChunkViewSource(pos->{
+                if(tickets==null)return pos.equals(detached.position())?Optional.of(detached):Optional.empty();
+                tickets.reads.incrementAndGet();
+                return pos.equals(CENTER)||pos.equals(EDGE)?reader.read(pos):Optional.empty();
+            },1);
             var view=new PlayerChunkView(source,PlayerChunkView.Rate.vanilla(),PlayerChunkView.DEFAULT_BYTES_PER_TICK);
             return new BoundedPlayTranscript.Session(new PlayMotionBinding(player,()->AuthoritativeMovement.Rules.DEFAULT,()->true),
                     view,source,2,1,player.snapshot(),(result,reply)->{
                 checkOwner();equal(result.profile(),profile);
                 if(reply.result()!=null&&(reply.result().outcome()==AuthoritativeMovement.Outcome.BLOCKED
                         ||reply.result().acted()))movement.set(reply.result());
-            });
+            },null,null,null,null,null,distance==null?null:distance.member());
+        }
+        void betweenTicks(){
+            checkOwner();
+            if(distance==null)return;
+            var pos=player.snapshot().position();
+            if(!tickets.advance.get()){
+                tickets.before.set(trace(pos));
+                return;
+            }
+            distance.settleBetweenTicks();
+            if(closed.get()!=null)distance.reclaimUnloaded();
+            tickets.after.set(trace(pos));
+        }
+        private GraphTrace trace(Vec3 p){
+            return new GraphTrace(p,distance.levels(CENTER),distance.levels(AFTER_CENTER),distance.levels(EDGE),distance.holders());
         }
         public void closed(Result authenticated,BoundedPlayTranscript.CloseInfo end){
             checkOwner();equal(authenticated.profile(),profile);
@@ -141,7 +167,29 @@ public final class SavedWorldTcpAdmissionTest {
         }
     }
 
+    static record GraphTrace(Vec3 player,SavedDistanceOwner.Levels origin,SavedDistanceOwner.Levels adjacent,
+                             SavedDistanceOwner.Levels edge,int total){}
+    static final class TicketProbe {
+        final AtomicBoolean advance=new AtomicBoolean();
+        final AtomicReference<GraphTrace> before=new AtomicReference<>(),after=new AtomicReference<>();
+        final AtomicInteger reads=new AtomicInteger();
+    }
+    static void withDistance(PinnedVanillaRegistrySnapshot registry)throws Exception{
+        Path root=Files.createTempDirectory("calcite-owner-distance-");
+        try{
+            SavedWorldStartTest.setUp(root);addTerrain(root);
+            var contents=bytesByRelativePath(root);
+            run(root,registry,feed(root).read(CENTER).orElseThrow().encode(),true,new TicketProbe());
+            checkSavedBytes(root,contents);
+        }finally{
+            try(var all=Files.walk(root)){for(var p:all.sorted(Comparator.reverseOrder()).toList())Files.delete(p);}
+        }
+    }
+
     private static void run(Path root,PinnedVanillaRegistrySnapshot registries,byte[] expected,boolean succeeds)throws Exception{
+        run(root,registries,expected,succeeds,null);
+    }
+    private static void run(Path root,PinnedVanillaRegistrySnapshot registries,byte[] expected,boolean succeeds,TicketProbe tickets)throws Exception{
         var profile=new LoginPackets.Profile(succeeds?VERIFIED_ID:MISSING_ID,succeeds?"LoadedPlayer":"MissingPlayer",List.of());
         var mayLoad=new CountDownLatch(1);
         var loading=new CountDownLatch(1);
@@ -151,7 +199,7 @@ public final class SavedWorldTcpAdmissionTest {
             var network=Executors.newVirtualThreadPerTaskExecutor();
             var storage=Executors.newSingleThreadExecutor(r->Thread.ofPlatform().name("saved-tcp-fixture-storage").unstarted(r));
             var coordinator=Executors.newSingleThreadExecutor()){
-            var host=new Headless(saved,registries,profile);
+            var host=new Headless(saved,registries,profile,tickets);
             var bridge=new ConfigSpawnBridge(host,1,Duration.ofSeconds(8));
             var play=new BoundedPlayTranscript(host,16,4,Duration.ofSeconds(4));
             var config=saved.configuration(registries,"calcite-fixture");
@@ -165,7 +213,11 @@ public final class SavedWorldTcpAdmissionTest {
             launch.setSoTimeout(9000);
             var owner=coordinator.submit(()->{
                 try{
-                    while(!stop.get()){bridge.tick();play.tick(System.nanoTime()/1_000_000);Thread.sleep(2);}
+                    while(!stop.get()){
+                        bridge.tick();play.tick(System.nanoTime()/1_000_000);
+                        if(tickets!=null)host.betweenTicks();
+                        Thread.sleep(2);
+                    }
                 }finally{play.shutdownOnCoordinator();bridge.shutdownOnCoordinator();}
                 return null;
             });
@@ -226,11 +278,18 @@ public final class SavedWorldTcpAdmissionTest {
                 equal(host.allocated.get(),0);equal(host.opens.get(),0);
                 client.send(ConfigurationPackets.acceptedFinish());
                 var first=readJoin(client,profile);
+                if(tickets!=null){
+                    until(()->tickets.before.get()!=null);
+                    var before=tickets.before.get();equal(before.player(),SAVED);equal(before.total(),0);
+                    assertLevels(before.origin(),45,33,null);
+                    equal(tickets.reads.get(),0); // owner admitted and packets were encrypted, but no ticket phase ever ran
+                    tickets.advance.set(true);
+                }
                 PlayWorldPackets.readBatchStart(client.read());
                 require(Arrays.equals(client.read(),expected),"sent actual saved realm chunk, byte for byte");
                 equal(PlayWorldPackets.readBatchFinish(client.read()),1);
                 checkLocked(root);
-                client.send(PlayWorldPackets.writeBatchAcknowledged(30));
+                if(tickets==null)client.send(PlayWorldPackets.writeBatchAcknowledged(30));
                 ack(client,first);
                 client.send(PlayMovementPackets.write(new PlayMovementPackets.PlayerLoaded()));
                 move(client,ACCEPTED,16,7);
@@ -244,13 +303,52 @@ public final class SavedWorldTcpAdmissionTest {
                 equal(new Vec3(rejected.x(),rejected.y(),rejected.z()),ACCEPTED);
                 equal(host.movement.get().outcome(),AuthoritativeMovement.Outcome.BLOCKED);
                 ack(client,rejected);
+                if(tickets!=null){
+                    until(()->tickets.after.get()!=null&&tickets.after.get().origin().loading()==31);
+                    var entered=tickets.after.get();
+                    assertLevels(entered.origin(),31,29,calcite.game.ChunkDistanceManager.EntityReadiness.READY);
+                    assertLevels(entered.adjacent(),31,30,calcite.game.ChunkDistanceManager.EntityReadiness.READY);
+                    assertLevels(entered.edge(),32,32,calcite.game.ChunkDistanceManager.EntityReadiness.UNLOADED);
+                    tickets.advance.set(false);
+                    move(client,CROSSED,31,7);
+                    until(()->tickets.before.get()!=null&&tickets.before.get().player().equals(CROSSED));
+                    var pendingMove=tickets.before.get();
+                    // Accepted physical movement / view position is newer than the simulation-distance barrier.
+                    assertLevels(pendingMove.origin(),31,29,calcite.game.ChunkDistanceManager.EntityReadiness.READY);
+                    assertLevels(pendingMove.adjacent(),31,30,calcite.game.ChunkDistanceManager.EntityReadiness.READY);
+                    equal(PlayWorldPackets.readChunkCenter(client.read()),new PlayWorldPackets.ChunkCenter(0,-1));
+                    for(int z=-4;z<=2;z++){
+                        var packet=new PacketReader(client.read());
+                        equal(packet.varInt(),PacketRegistry.id(PLAY,CLIENTBOUND,"forget_level_chunk"));
+                        equal(ChunkPos.unpack(packet.i64()),new ChunkPos(-4,z));
+                        packet.finish();
+                    }
+                    tickets.advance.set(true);
+                    until(()->tickets.after.get()!=null&&tickets.after.get().adjacent().simulation()==29);
+                    var crossed=tickets.after.get();
+                    assertLevels(crossed.origin(),31,30,calcite.game.ChunkDistanceManager.EntityReadiness.READY);
+                    assertLevels(crossed.adjacent(),31,29,calcite.game.ChunkDistanceManager.EntityReadiness.READY);
+                    // It is itself FULL and sendable, but east-of-cohort neighbors can't complete its entity future.
+                    assertLevels(crossed.edge(),31,31,calcite.game.ChunkDistanceManager.EntityReadiness.WAITING);
+                    client.send(PlayWorldPackets.writeBatchAcknowledged(30));
+                    PlayWorldPackets.readBatchStart(client.read());
+                    require(Arrays.equals(client.read(),feed(root).read(EDGE).orElseThrow().encode()),"different actual Anvil edge packet");
+                    equal(PlayWorldPackets.readBatchFinish(client.read()),1);
+                }
                 clientSocket.shutdownOutput();
                 equal(socketTask.get(8,TimeUnit.SECONDS).profile(),profile);
                 equal(verified.get(),1);equal(host.allocated.get(),1);equal(host.opens.get(),1);
                 require(!play.connected(),"transport lease did not drain");
                 var ended=host.closed.get();
                 equal(ended.reason(),BoundedPlayTranscript.CloseReason.PEER_EOF);
-                equal(ended.snapshot().position(),ACCEPTED);
+                equal(ended.snapshot().position(),tickets==null?ACCEPTED:CROSSED);
+                if(tickets!=null){
+                    until(()->tickets.after.get()!=null&&tickets.after.get().total()==0);
+                    var retired=tickets.after.get();
+                    assertLevels(retired.origin(),45,33,null);
+                    assertLevels(retired.adjacent(),45,33,null);
+                    assertLevels(retired.edge(),45,33,null);
+                }
                 require(ended.snapshot().loaded()&&!ended.snapshot().awaitingTeleport()&&ended.failure().isEmpty(),
                         "owner did not apply socket's last valid acknowledgement");
             }finally{
@@ -260,6 +358,10 @@ public final class SavedWorldTcpAdmissionTest {
                 equal(bridge.pending(),0);
             }
         }
+    }
+    private static void assertLevels(SavedDistanceOwner.Levels got,int loading,int simulation,calcite.game.ChunkDistanceManager.EntityReadiness completeness){
+        equal(got.loading(),loading);equal(got.simulation(),simulation);
+        equal(got.holder().map(calcite.game.ChunkDistanceManager.Holder::readiness).orElse(null),completeness);
     }
     private static void checkLocked(Path root)throws Exception{
         try(var ignored=SavedWorldStart.open(root)){

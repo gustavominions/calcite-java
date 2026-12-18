@@ -36,6 +36,16 @@ final class SnbtInspection {
         return result;
     }
 
+    record Prefix(Tag tag, int end, String diagnostic) {}
+
+    static Prefix prefix(String text,int start) {
+        if (start<0 || start>text.length()) throw new IllegalArgumentException("invalid tag start");
+        var parser=new SnbtInspection(text);
+        parser.pos=start;
+        Tag result=parser.literal();
+        return result==null ? new Prefix(null,parser.errorAt,parser.reason) : new Prefix(result,parser.pos,null);
+    }
+
     private NbtInspection.Error error(String detail, int cursor) {
         int position = Math.clamp(cursor,0,text.length());
         String context = (position > 10 ? "..." : "") + text.substring(Math.max(0,position-10),position);

@@ -1,0 +1,92 @@
+/// Real MapData holdings/dirty patches through the original projection and Play writer.
+module map_wire_fixture
+
+import nbt.tag.{Tag}
+import protocol.play.{ClientboundMapItemData,MapDecorationShown,MapDecorationsShown,MapPixels}
+import protocol.state.{State}
+import protocol.wire.{Writer,write_packet}
+import world.maps.{Carrier,MapData,MapSent,decoration_name,filled_map}
+
+fn emit(id:i32,m:MapSent) {
+    var decorations=MapDecorationsShown()
+    if let shown=m.decorations {
+        var out=List<MapDecorationShown>()
+        for dec in shown {
+            out.push(MapDecorationShown {kind:dec.kind,x:dec.x,y:dec.y,rot:dec.rot,name:decoration_name(dec.name.copy())})
+        }
+        decorations=MapDecorationsShown {shown:some(out)}
+    }
+    var pixels=MapPixels()
+    if let p=m.patch {
+        pixels=MapPixels {width:u8.wrap(p.width),height:u8.wrap(p.height),x:u8.wrap(p.x),y:u8.wrap(p.y),colors:p.colors.copy()}
+    }
+    var w=Writer.new()
+    write_packet(ClientboundMapItemData {map:id,scale:m.scale,locked:m.locked,decorations:decorations,patch:pixels},State.Play,mut w)
+    let digits:[rune;16]=['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f']
+    if let problem=w.problem(){panic(problem)}
+    var line=String()
+    for b in w.into_bytes(){line.push(digits[usize(b/16)]);line.push(digits[usize(b&15)])}
+    println(line)
+}
+
+fn seed_banner(data:MapData) -> MapData {
+    let Tag.Compound(m)=data.pack() else panic("map packed shape")
+    var patch=m.copy()
+    var banner=JavaHashMap<String, Tag>()
+    banner.insert("pos",Tag.IntArray([8,70,9]))
+    banner.insert("color",Tag.Str("blue"))
+    banner.insert("name",Tag.Str("Nørth 🧭"))
+    patch.insert("banners",Tag.List([Tag.Compound(banner)]))
+    var errors=List<String>()
+    let restored=MapData.read(Tag.Compound(patch),mut errors)!
+    assert(errors.is_empty())
+    return restored
+}
+
+pub fn main() {
+    let dimension=String("minecraft:overworld")
+    let id=300
+    let stack=filled_map(id)
+    var map=seed_banner(MapData.fresh(0.0,0.0,0,true,false,dimension.copy()))
+    var carrier=Carrier {entity:42,serial:11,name:"A",dimension:dimension.copy(),x:-15.0,z:18.0,
+        y_rot:90.0f32,maps:[(String("minecraft:filled_map"),id)],hidden:false}
+    _=map.set_pixel(0,1)
+    _=map.set_pixel(12+126*128,255u8)
+    _=map.set_pixel(127+127*128,127)
+    assert(map.update_for(42,11)==none)
+    map.tick_carried_by(carrier.copy(),stack,id,[carrier.copy()],0,none)
+    assert(map.update_for(42,9)==none)
+    emit(id,map.update_for(42,11)!)
+    assert(map.update_for(42,11)==none)
+    _=map.set_pixel(126+126*128,128u8)
+    _=map.set_pixel(127+127*128,64)
+    assert(not map.set_pixel(127+127*128,64))
+    emit(id,map.update_for(42,11)!)
+    assert(map.update_for(42,11)==none)
+    carrier.x=-68.0
+    map.tick_carried_by(carrier.copy(),stack,id,[carrier.copy()],4,none)
+    for _ in 0..4 { assert(map.update_for(42,11)==none) }
+    emit(id,map.update_for(42,11)!)
+    assert(map.update_for(42,11)==none)
+    _=map.set_pixel(127,0xfeu8)
+    emit(id,map.update_for(42,11)!)
+
+    let other_id=16384
+    let other_stack=filled_map(other_id)
+    var tracked=MapData.fresh(0.0,0.0,2,true,false,dimension.copy())
+    carrier.x=f64(tracked.center_x)
+    carrier.z=f64(tracked.center_z)
+    carrier.maps=[(String("minecraft:filled_map"),other_id)]
+    tracked.tick_carried_by(carrier.copy(),other_stack,other_id,[carrier.copy()],0,none)
+    var locked=tracked.locked_copy()
+    tracked.tick_carried_by(carrier.copy(),other_stack,other_id,[carrier.copy()],0,none)
+    emit(other_id,tracked.update_for(42,11)!)
+    carrier.x=9000.0
+    tracked.tick_carried_by(carrier.copy(),other_stack,other_id,[carrier.copy()],1,none)
+    for _ in 0..4 { assert(tracked.update_for(42,11)==none) }
+    emit(other_id,tracked.update_for(42,11)!) // present empty list clears the last marker
+    carrier.maps=[(String("minecraft:filled_map"),other_id+1)]
+    carrier.x=f64(locked.center_x)
+    locked.tick_carried_by(carrier.copy(),filled_map(other_id+1),other_id+1,[carrier.copy()],0,none)
+    emit(other_id+1,locked.update_for(42,11)!)
+}

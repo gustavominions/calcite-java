@@ -1,0 +1,122 @@
+/// Native 779 scoreboard Change and Team state through the stock protocol writers.
+module scoreboard_wire_fixture
+
+import nbt.tag.{Tag}
+import protocol.play.{ClientboundResetScore,ClientboundSetDisplayObjective,ClientboundSetObjective,ClientboundSetPlayerTeam,ClientboundSetScore,NumberFormat,ObjectiveBody,ScoreValue,TeamBody,TeamParams}
+import protocol.state.{State}
+import protocol.wire.{Writer,write_packet}
+import world.scoreboard.{Change,Objective,Scoreboard,Team,format_on_wire}
+
+fn emit(w: own Writer) {
+    let digits:[rune;16]=['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f']
+    if let problem=w.problem(){panic(problem)}
+    var line=String()
+    for b in w.into_bytes(){line.push(digits[usize(b/16)]);line.push(digits[usize(b&15)])}
+    println(line)
+}
+
+fn format(saved: Tag?) -> NumberFormat? {
+    let (kind,payload)=format_on_wire(saved) else return none
+    return some(NumberFormat {kind:kind,payload:payload})
+}
+
+fn changes(ch: List<Change>) {
+    for c in ch {
+        var w=Writer.new()
+        match c {
+            Change.Objective(o,m) => write_packet(ClientboundSetObjective {
+                name:o.name.copy(),
+                body:ObjectiveBody {method:m,display_name:o.display_name.copy(),hearts:o.hearts,format:format(o.format.copy())},
+            },State.Play,mut w),
+            Change.Display(slot,o) => write_packet(ClientboundSetDisplayObjective {slot:i32.wrap(slot),objective:o.copy() ?? String()},State.Play,mut w),
+            Change.Score(sc) => write_packet(ClientboundSetScore {owner:sc.owner.copy(),objective:sc.objective.copy(),
+                value:ScoreValue {value:sc.value,display:sc.display.copy(),format:format(sc.format.copy())}},State.Play,mut w),
+            Change.Reset(owner,o) => write_packet(ClientboundResetScore {owner:owner.copy(),objective:o.copy()},State.Play,mut w),
+        }
+        emit(w)
+    }
+}
+
+fn tpacket(name:String,method:i8,param:Team?,players:List<String>) {
+    var params:TeamParams?=none
+    if let t=param {
+        params=some(TeamParams {display_name:t.display_name.copy(),prefix:t.prefix.copy(),suffix:t.suffix.copy(),
+            name_tags:t.name_tags,collision:t.collision,color:t.color,options:t.options()})
+    }
+    var w=Writer.new()
+    write_packet(ClientboundSetPlayerTeam{name:name.copy(),body:TeamBody{method:method,params:params,players:players.copy()}},State.Play,mut w)
+    emit(w)
+}
+
+fn tagged(kind:String, key:String, maybe:Tag?) -> Tag {
+    var c=JavaHashMap<String, Tag>()
+    c.insert("type",Tag.Str(kind.copy()))
+    if let v=maybe { c.insert(key.copy(),v.copy()) }
+    return Tag.Compound(c)
+}
+
+pub fn main() {
+    let obj=String("gate")
+    let spare=String("spare")
+    let alice=String("Alice")
+    var board=Scoreboard()
+    let blank=tagged("minecraft:blank","",none)
+    let styled=tagged("styled","color",some(Tag.Str("gold")))
+    let fixed=tagged("minecraft:fixed","value",some(Tag.Str("∞")))
+    board.create(Objective {name:obj.copy(),criteria:"dummy",display_name:Tag.Str("Trials")})
+    board.create(Objective {name:spare.copy(),criteria:"dummy",display_name:Tag.Str("Offscreen")})
+    let fresh=board.touch(alice.copy(),obj.copy())
+    let (early,_)=board.set_value(alice.copy(),obj.copy(),-42,none,fresh)
+    assert(early.len()==0)
+    changes(board.set_display(1,some(obj.copy())))
+    changes(board.set_display(18,some(obj.copy())))
+    changes(board.set_hearts(obj.copy(),true))
+    changes(board.set_format(obj.copy(),some(blank.copy())))
+    changes(board.set_format(obj.copy(),some(styled.copy())))
+    changes(board.set_format(obj.copy(),some(fixed.copy())))
+    changes(board.set_format(obj.copy(),none))
+    let (score,_)=board.set_score_display(alice.copy(),obj.copy(),some(Tag.Str("Alicé 🧭")),false)
+    changes(score)
+    changes(board.set_score_format(alice.copy(),obj.copy(),some(fixed.copy())))
+    let fresh_bob=board.touch("Bob",obj.copy())
+    let (bob_score,_)=board.set_value("Bob",obj.copy(),-2147483648,none,fresh_bob)
+    changes(bob_score)
+    changes(board.set_score_format("Bob",obj.copy(),some(blank)))
+    let fresh_charlie=board.touch("Charlie",obj.copy())
+    let (charlie_score,_)=board.set_value("Charlie",obj.copy(),2147483647,none,fresh_charlie)
+    changes(charlie_score)
+    changes(board.set_score_format("Charlie",obj.copy(),some(styled)))
+    _=board.touch(alice.copy(),spare.copy())
+    changes(board.reset_one(alice.copy(),obj.copy()))
+    changes(board.reset_all(alice.copy()))
+    changes(board.set_display(18,none))
+    changes(board.remove(obj.copy()))
+
+    let gold=String("guides")
+    let blue=String("travellers")
+    board.add_team(gold.copy())
+    assert(board.join_team(alice.copy(),gold.copy())==none)
+    let found=board.team(alice.copy())!
+    var members=List<String>()
+    for p in found.players { members.push(p.copy()) }
+    tpacket(gold.copy(),0,some(found.copy()),members)
+    var changed=found.copy()
+    changed.display_name=Tag.Str("Guides")
+    changed.prefix=Tag.Str("[G] ")
+    changed.suffix=Tag.Str(" ◆")
+    changed.name_tags=2
+    changed.collision=3
+    changed.color=some(6)
+    changed.friendly_fire=false
+    changed.death_messages=1 // deliberately not sent in the network parameters
+    board.change_team(changed)
+    tpacket(gold.copy(),2,board.team(alice.copy()),[])
+    assert(board.join_team("Bob",gold.copy())==none)
+    tpacket(gold.copy(),3,none,["Bob"])
+    board.add_team(blue.copy())
+    let left=board.join_team(alice.copy(),blue.copy())!
+    tpacket(left,4,none,[alice.copy()])
+    tpacket(blue.copy(),0,board.team(alice.copy()),[alice.copy()])
+    board.remove_team(gold.copy())
+    tpacket(gold,1,none,[])
+}

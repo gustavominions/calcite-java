@@ -19,21 +19,46 @@ import java.util.Objects;
  */
 public final class ScalarItemStacks {
     private static final int PATCH_BUDGET = 16;
+    public static final int BUNDLE_DEPTH = 2, BUNDLE_ENTRIES = 16, STOCK_TREE_NODES = 64;
     private static final String RESOURCE = "/calcite/wire/scalar-item-defaults-26.4.1.tsv";
     private static final String STOCK_LIMITS = "/calcite/wire/extended-stock-item-defaults-26.4.1.tsv";
 
     public enum Component {
         DAMAGE("damage", false), REPAIR_COST("repair_cost", false), UNBREAKABLE("unbreakable", false),
         GLINT_OVERRIDE("enchantment_glint_override", false),
-        MAX_STACK_SIZE("max_stack_size", true), MAX_DAMAGE("max_damage", true), WAXED("waxed", true);
+        MAX_STACK_SIZE("max_stack_size", true), MAX_DAMAGE("max_damage", true), WAXED("waxed", true),
+        ENCHANTMENTS("enchantments", true), STORED_ENCHANTMENTS("stored_enchantments", true),
+        BUNDLE_CONTENTS("bundle_contents", true);
 
         private final String key;
         private final boolean extendedOnly;
         Component(String key, boolean extendedOnly) { this.key = "minecraft:" + key; this.extendedOnly = extendedOnly; }
         public String key() { return key; }
+        public boolean enchantments() { return this == ENCHANTMENTS || this == STORED_ENCHANTMENTS; }
     }
 
-    public sealed interface Value permits NumberValue, FlagValue, UnitValue {}
+    private enum View { BASIC, SCALAR_LIMITS, STOCK_ENCHANTMENT, STOCK_BUNDLE }
+
+    private static final class StockTree {
+        private int nodes;
+        void take(int depth) throws ProtocolException {
+            if (depth > BUNDLE_DEPTH || ++nodes > STOCK_TREE_NODES) throw new ProtocolException("stock bundle tree outside bounds");
+        }
+    }
+
+    public sealed interface Value permits NumberValue, FlagValue, UnitValue, EnchantmentValue, BundleValue {}
+    /** The stock projection supports empty or a single stock entry; larger maps remain unsupported. */
+    public record EnchantmentValue(int index, int level) implements Value {
+        public static final EnchantmentValue EMPTY = new EnchantmentValue(-1, 0);
+        public boolean empty() { return equals(EMPTY); }
+    }
+    public record BundleValue(List<Stack> contents) implements Value {
+        public static final BundleValue EMPTY = new BundleValue(List.of());
+        public BundleValue {
+            contents = List.copyOf(contents);
+            if (contents.size() > BUNDLE_ENTRIES) throw new IllegalArgumentException("stock bundle entry count outside bounds");
+        }
+    }
     public record NumberValue(int value) implements Value {}
     public record FlagValue(boolean value) implements Value {}
     public enum UnitValue implements Value { INSTANCE }
@@ -96,45 +121,51 @@ public final class ScalarItemStacks {
     }
 
     /** Untrusted creative input uses a length for every added value. */
-    public StackDecoder<Stack> creativeDecoder() { return r -> readStack(r, true, false); }
+    public StackDecoder<Stack> creativeDecoder() { return r -> readStack(r, true, View.BASIC, new StockTree(), 0, false); }
 
     /** Ordinary slot/cursor contents use the undelimited component patch format. */
-    public PlayContainerPackets.StackCodec<Stack> slotCodec() { return slotCodec(false); }
+    public PlayContainerPackets.StackCodec<Stack> slotCodec() { return slotCodec(View.BASIC); }
 
     /** Explicitly opt in to the extended clientbound subset. This is not creative ingress or authorization. */
-    public PlayContainerPackets.StackCodec<Stack> extendedClientboundCodec() { return slotCodec(true); }
+    public PlayContainerPackets.StackCodec<Stack> extendedClientboundCodec() { return slotCodec(View.SCALAR_LIMITS); }
 
-    private PlayContainerPackets.StackCodec<Stack> slotCodec(boolean extended) {
+    /** Detached stock projection; preserves the original four- and seven-scalar codec allowlists. */
+    public PlayContainerPackets.StackCodec<Stack> stockEnchantmentCodec() { return slotCodec(View.STOCK_ENCHANTMENT); }
+
+    /** Detached bounded stock bundles. Never used by the live or creative packet paths. */
+    public PlayContainerPackets.StackCodec<Stack> stockBundleCodec() { return slotCodec(View.STOCK_BUNDLE); }
+
+    private PlayContainerPackets.StackCodec<Stack> slotCodec(View view) {
         return new PlayContainerPackets.StackCodec<>() {
             @Override public Stack read(PacketReader reader) throws ProtocolException {
                 try {
-                    return readStack(reader, false, extended);
+                    return readStack(reader, false, view, new StockTree(), 0, false);
                 } catch (UnsupportedStack e) {
                     throw new ProtocolException(e.getMessage());
                 }
             }
             @Override public void write(PacketWriter writer, Stack value) throws ProtocolException {
-                writeStack(writer, value, false, extended);
+                writeStack(writer, value, false, view, new StockTree(), 0, false);
             }
         };
     }
 
     public byte[] writeCreative(short slot, Stack stack) throws ProtocolException {
         var w = new PacketWriter().varInt(PlayCreativeSlotPackets.CREATIVE_SLOT).i16(slot);
-        writeStack(w, stack, true, false);
+        writeStack(w, stack, true, View.BASIC, new StockTree(), 0, false);
         return PlayPacketSupport.finish(w);
     }
 
     /** Apply the actual vanilla item defaults; update values preserve first-seen component order. */
-    public Stack normalize(Stack stack) throws ProtocolException { return normalize(stack, false); }
+    public Stack normalize(Stack stack) throws ProtocolException { return normalize(stack, View.BASIC); }
 
-    private Stack normalize(Stack stack, boolean extended) throws ProtocolException {
+    private Stack normalize(Stack stack, View view) throws ProtocolException {
         if (stack == null) return null;
         ItemFacts defaults = knownItem(stack.item());
         var changes = new LinkedHashMap<Component, Value>();
         for (Change c : stack.patch()) {
-            if (!extended && c.component().extendedOnly) throw new ProtocolException("extended item component is clientbound only");
-            if (extended) checkValue(c.component(), c.value());
+            if (!allowed(c.component(), view)) throw new ProtocolException("component outside the selected item projection");
+            if (view != View.BASIC) checkValue(c.component(), c.value());
             changes.put(c.component(), c.value());
         }
         return normalize(stack.item(), stack.count(), defaults, changes);
@@ -146,7 +177,7 @@ public final class ScalarItemStacks {
      * Returns null when none of these checks fails.
      */
     public String scalarLimitError(Stack input) throws ProtocolException {
-        Stack stack = normalize(input, true);
+        Stack stack = normalize(input, View.STOCK_ENCHANTMENT);
         if (stack == null) return null;
         int maximumStack = effective(stack, Component.MAX_STACK_SIZE) instanceof NumberValue n ? n.value() : 1;
         Value maxDamage = effective(stack, Component.MAX_DAMAGE);
@@ -164,39 +195,59 @@ public final class ScalarItemStacks {
         return null;
     }
 
-    private Stack readStack(PacketReader r, boolean delimited, boolean extended) throws ProtocolException, UnsupportedStack {
-        int count = r.varInt();
-        if (count <= 0) return null;
-        int item = r.varInt();
+    private Stack readStack(PacketReader r, boolean delimited, View view, StockTree budget, int depth, boolean template)
+            throws ProtocolException, UnsupportedStack {
+        budget.take(depth);
+        int count, item;
+        if (template) {
+            item = r.varInt();
+            count = r.varInt();
+            if (item == air || count <= 0) throw new ProtocolException("empty stock item template");
+        } else {
+            count = r.varInt();
+            if (count <= 0) return null;
+            item = r.varInt();
+        }
         ItemFacts defaults = knownItem(item);
         int adding = r.count(PATCH_BUDGET), removing = r.count(PATCH_BUDGET);
         if (adding + removing > PATCH_BUDGET) throw new ProtocolException("scalar component patch exceeds bound");
         var changes = new LinkedHashMap<Component, Value>();
         for (int n = 0; n < adding; n++) {
-            Component type = knownComponent(r.varInt(), extended);
+            Component type = knownComponent(r.varInt(), view);
             Value value;
             if (delimited) {
                 int maximum = switch (type) {
                     case DAMAGE, REPAIR_COST, MAX_STACK_SIZE, MAX_DAMAGE -> 5;
                     case UNBREAKABLE, WAXED -> 0;
                     case GLINT_OVERRIDE -> 1;
+                    case ENCHANTMENTS, STORED_ENCHANTMENTS, BUNDLE_CONTENTS ->
+                            throw new ProtocolException("structured projection not allowed in creative frames");
                 };
                 var field = new PacketReader(r.bytes(r.count(maximum)));
-                value = readValue(field, type);
+                value = readValue(field, type, view, budget, depth);
                 field.finish(); // the declared scalar value must be fully consumed
-            } else value = readValue(r, type);
-            if (extended) checkValue(type, value);
+            } else value = readValue(r, type, view, budget, depth);
+            if (view != View.BASIC) checkValue(type, value);
             changes.put(type, value);
         }
-        for (int n = 0; n < removing; n++) changes.put(knownComponent(r.varInt(), extended), null);
+        for (int n = 0; n < removing; n++) changes.put(knownComponent(r.varInt(), view), null);
         return normalize(item, count, defaults, changes);
     }
 
-    private static Value readValue(PacketReader r, Component key) throws ProtocolException {
+    private Value readValue(PacketReader r, Component key, View view, StockTree budget, int depth)
+            throws ProtocolException, UnsupportedStack {
         return switch (key) {
             case DAMAGE, REPAIR_COST, MAX_STACK_SIZE, MAX_DAMAGE -> new NumberValue(r.varInt());
             case UNBREAKABLE, WAXED -> UnitValue.INSTANCE;
             case GLINT_OVERRIDE -> new FlagValue(r.bool());
+            case ENCHANTMENTS, STORED_ENCHANTMENTS -> r.count(1) == 0
+                    ? EnchantmentValue.EMPTY : new EnchantmentValue(r.varInt(), r.varInt());
+            case BUNDLE_CONTENTS -> {
+                int count = r.count(BUNDLE_ENTRIES);
+                var contents = new ArrayList<Stack>(count);
+                for (int i = 0; i < count; i++) contents.add(readStack(r, false, view, budget, depth + 1, true));
+                yield new BundleValue(contents);
+            }
         };
     }
 
@@ -213,32 +264,46 @@ public final class ScalarItemStacks {
         return new Stack(item, count, patch);
     }
 
-    private void writeStack(PacketWriter w, Stack input, boolean delimited, boolean extended) throws ProtocolException {
-        Stack stack = normalize(input, extended);
+    private void writeStack(PacketWriter w, Stack input, boolean delimited, View view, StockTree budget, int depth, boolean template)
+            throws ProtocolException {
+        budget.take(depth);
+        Stack stack = normalize(input, view);
         if (stack == null) {
+            if (template) throw new ProtocolException("empty stock item template");
             w.varInt(0);
             return;
         }
         int adding = 0;
         for (Change c : stack.patch()) if (c.value() != null) adding++;
-        w.varInt(stack.count()).varInt(stack.item()).varInt(adding).varInt(stack.patch().size() - adding);
+        if (template) w.varInt(stack.item()).varInt(stack.count());
+        else w.varInt(stack.count()).varInt(stack.item());
+        w.varInt(adding).varInt(stack.patch().size() - adding);
         for (Change c : stack.patch()) {
             if (c.value() == null) continue;
             w.varInt(componentId(c.component()));
             if (delimited) {
                 var value = new PacketWriter(5);
-                writeValue(value, c.value());
+                writeValue(value, c.value(), view, budget, depth);
                 w.varInt(value.size()).raw(value.toByteArray());
-            } else writeValue(w, c.value());
+            } else writeValue(w, c.value(), view, budget, depth);
         }
         for (Change c : stack.patch()) if (c.value() == null) w.varInt(componentId(c.component()));
     }
 
-    private static void writeValue(PacketWriter w, Value value) {
+    private void writeValue(PacketWriter w, Value value, View view, StockTree budget, int depth)
+            throws ProtocolException {
         switch (value) {
             case NumberValue num -> w.varInt(num.value());
             case FlagValue flag -> w.bool(flag.value());
             case UnitValue ignored -> {}
+            case EnchantmentValue enchantment -> {
+                if (enchantment.empty()) w.varInt(0);
+                else w.varInt(1).varInt(enchantment.index()).varInt(enchantment.level());
+            }
+            case BundleValue bundle -> {
+                w.varInt(bundle.contents().size());
+                for (Stack template : bundle.contents()) writeStack(w, template, false, view, budget, depth + 1, true);
+            }
         }
     }
 
@@ -255,6 +320,10 @@ public final class ScalarItemStacks {
             case MAX_DAMAGE -> v instanceof NumberValue n && n.value() >= 1;
             case UNBREAKABLE, WAXED -> v == UnitValue.INSTANCE;
             case GLINT_OVERRIDE -> v instanceof FlagValue;
+            case ENCHANTMENTS, STORED_ENCHANTMENTS -> v instanceof EnchantmentValue e
+                    && (e.empty() || e.index() >= 0 && e.index() < StockEnchantmentRegistry.builtin().size()
+                            && e.level() >= 1 && e.level() <= 255);
+            case BUNDLE_CONTENTS -> v instanceof BundleValue;
         };
     }
 
@@ -263,11 +332,17 @@ public final class ScalarItemStacks {
         return items[item];
     }
 
-    private Component knownComponent(int id, boolean extended) throws ProtocolException, UnsupportedStack {
+    private Component knownComponent(int id, View view) throws ProtocolException, UnsupportedStack {
         if (id < 0 || id >= componentsById.length) throw new ProtocolException("unknown item component registry ID");
         var c = componentsById[id];
-        if (c == null || (c.extendedOnly && !extended)) throw new UnsupportedStack("item component outside the scalar subset");
+        if (c == null || !allowed(c, view)) throw new UnsupportedStack("item component outside the selected subset");
         return c;
+    }
+
+    private static boolean allowed(Component c, View view) {
+        if (c == Component.BUNDLE_CONTENTS) return view == View.STOCK_BUNDLE;
+        if (c.enchantments()) return view == View.STOCK_ENCHANTMENT || view == View.STOCK_BUNDLE;
+        return !c.extendedOnly || view != View.BASIC;
     }
 
     private static ScalarItemStacks load() {
@@ -287,6 +362,17 @@ public final class ScalarItemStacks {
             java.util.Arrays.fill(hasStackDefault, true);
             var waxed = new boolean[count];
             readExtendedDefaults(typeCount, byId, ids, hasStackDefault, waxed);
+            var enchantments = StockEnchantmentRegistry.builtin();
+            for (var type : List.of(Component.ENCHANTMENTS, Component.STORED_ENCHANTMENTS)) {
+                int id = enchantments.typeId(type == Component.STORED_ENCHANTMENTS);
+                require(byId[id] == null, "enchantment patch type ID not shared with scalars");
+                byId[id] = type;
+                ids.put(type, id);
+            }
+            var bundles = StockBundleRegistry.BUILTIN;
+            require(byId[bundles.component()] == null, "unique stock bundle component ID");
+            byId[bundles.component()] = Component.BUNDLE_CONTENTS;
+            ids.put(Component.BUNDLE_CONTENTS, bundles.component());
             for (int i = 0; i < count; i++) {
                 var row = fields(in.readLine(), 9);
                 require(row[0].equals("I") && Integer.parseInt(row[1]) == i, "dense item network IDs");
@@ -304,6 +390,9 @@ public final class ScalarItemStacks {
                 if (hasStackDefault[i]) defaults.put(Component.MAX_STACK_SIZE, new NumberValue(maxStack));
                 if (maxDamage != 0) defaults.put(Component.MAX_DAMAGE, new NumberValue(maxDamage));
                 if (waxed[i]) defaults.put(Component.WAXED, UnitValue.INSTANCE);
+                if (enchantments.hasDefault(i, false)) defaults.put(Component.ENCHANTMENTS, EnchantmentValue.EMPTY);
+                if (enchantments.hasDefault(i, true)) defaults.put(Component.STORED_ENCHANTMENTS, EnchantmentValue.EMPTY);
+                if (bundles.hasDefault(i, row[2])) defaults.put(Component.BUNDLE_CONTENTS, BundleValue.EMPTY);
                 items[i] = new ItemFacts(row[2], maxStack, maxDamage, defaults);
             }
             require(items[air].key().equals("minecraft:air") && in.readLine() == null, "item fixture end");
@@ -332,7 +421,7 @@ public final class ScalarItemStacks {
                     && Integer.parseInt(header[2]) == waxed.length
                     && Integer.parseInt(header[3]) == typeCount, "extended stock item fixture version");
             for (var c : Component.values()) {
-                if (c.extendedOnly) readComponent(in, c, typeCount, byId, ids);
+                if (c.extendedOnly && !c.enchantments() && c != Component.BUNDLE_CONTENTS) readComponent(in, c, typeCount, byId, ids);
             }
             for (String row; (row = in.readLine()) != null;) {
                 var field = fields(row, 2);
@@ -361,6 +450,7 @@ public final class ScalarItemStacks {
                 require(s.equals("true") || s.equals("false"), "boolean item default");
                 yield new FlagValue(Boolean.parseBoolean(s));
             }
+            case ENCHANTMENTS, STORED_ENCHANTMENTS, BUNDLE_CONTENTS -> throw new IllegalArgumentException("not a scalar default column");
         };
     }
 

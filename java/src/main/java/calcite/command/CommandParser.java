@@ -145,17 +145,67 @@ public final class CommandParser {
                 int length=text.length()-r.at;
                 if (length>256) throw new CommandReader.Syntax(-1,"argument.message.too_long",
                         List.of(new NbtCodec.IntTag(length),new NbtCodec.IntTag(256)));
-                if (level>=2 && text.indexOf('@',r.at)>=0) throw new UnsupportedArgument("selectors in messages");
-                r.at=text.length();
+                if (level>=2) CommandSelectors.message(r,grammar.entities);
+                else r.at=text.length();
             }
-            case "bool" -> {
+            case "bool" -> CommandSelectors.bool(r);
+            case "entity" -> {
+                int flags=node.properties()[0]&255;
+                CommandSelectors.check(r,grammar.entities,level>=2,(flags&1)!=0,(flags&2)!=0);
+            }
+            case "nbt_compound_tag" -> r.snbt(true);
+            case "nbt_tag" -> r.snbt(false);
+            case "nbt_path" -> CommandNbtPath.parse(r);
+            case "slot_source","item_slot" -> CommandSlotArgument.parse(r,node.parser().equals("slot_source"));
+            case "loot_predicate" -> CommandSlotArgument.reloadableValidation(r,"minecraft:predicate");
+            case "loot_table" -> CommandSlotArgument.reloadableValidation(r,"minecraft:loot_table");
+            case "context_float_provider","context_int_provider","item_modifier" ->
+                    CommandSlotArgument.reloadableValidation(r,"minecraft:"+node.parser());
+            case "block_state","block_predicate" -> CommandBlockArgument.parse(r,node.parser().equals("block_predicate"));
+            case "score_holder" -> {
+                boolean multiple=(node.properties()[0]&1)!=0;
+                if (r.peek()=='@') {
+                    var selected=CommandSelectors.parse(r,grammar.entities,level>=2);
+                    if (!multiple && selected.most()>1) throw r.error("argument.entity.toomany");
+                } else toSpace(r);
+            }
+            case "game_profile" -> {
+                if (r.peek()=='@') {
+                    if (CommandSelectors.parse(r,grammar.entities,level>=2).entities())
+                        throw r.error("argument.player.entities");
+                } else toSpace(r);
+            }
+            case "operation" -> {
+                if (!r.more()) throw r.error("arguments.operation.invalid");
+                if (!java.util.Set.of("=", "+=", "-=", "*=", "/=", "%=", "<", ">", "><").contains(toSpace(r)))
+                    throw new CommandReader.Syntax(-1,"arguments.operation.invalid",List.of());
+            }
+            case "swizzle" -> {
+                int mask=0;
+                while (r.more() && r.peek()!=' ') {
+                    char axis=r.peek();
+                    r.at++;
+                    int bit=axis=='x' ? 1 : axis=='y' ? 2 : axis=='z' ? 4 : 0;
+                    if (bit==0 || (mask&bit)!=0) throw r.error("arguments.swizzle.invalid");
+                    mask|=bit;
+                }
+            }
+            case "heightmap" -> enumeration(r,"argument.enum.invalid","world_surface","ocean_floor",
+                    "motion_blocking","motion_blocking_no_leaves");
+            case "entity_anchor" -> {
                 int start=r.at;
-                String value=r.quotedOrWord();
-                if (value.equals("true") || value.equals("false")) return;
-                r.at=start;
-                if (value.isEmpty()) throw r.error("parsing.bool.expected");
-                throw r.error("parsing.bool.invalid",value);
+                String name=r.word();
+                if (!name.equals("eyes") && !name.equals("feet")) {
+                    r.at=start;
+                    throw r.error("argument.anchor.invalid",name);
+                }
             }
+            case "function" -> {
+                if (r.peek()=='#') r.at++;
+                r.identifier();
+            }
+            case "int_range" -> CommandSelectors.checkRange(r,"int");
+            case "float_range" -> CommandSelectors.checkRange(r,"double");
             case "integer","long","double","float" -> number(r,node);
             case "resource_location","dimension" -> r.identifier();
             case "vec3" -> r.coordinates(3,false,true,"argument.pos3d.incomplete");
@@ -182,6 +232,12 @@ public final class CommandParser {
             }
             default -> throw new UnsupportedArgument(node.parser());
         }
+    }
+
+    private static String toSpace(CommandReader r) {
+        int start=r.at;
+        while (r.more() && r.peek()!=' ') r.at++;
+        return r.text.substring(start,r.at);
     }
 
     private static void enumeration(CommandReader r,String key,String... permitted) {

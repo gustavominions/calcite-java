@@ -45,6 +45,7 @@ public final class ChunkDistanceManager {
         final LinkedHashMap<Long,MutableHolder> pending = new LinkedHashMap<>();
         final ChunkTickTable dropping = new ChunkTickTable();
         final LinkedHashSet<Long> changed = new LinkedHashSet<>();
+        final LinkedHashSet<Long> waitingOrder = new LinkedHashSet<>();
         final ArrayDeque<Unload> unloads = new ArrayDeque<>();
         long serial;
         boolean modified;
@@ -85,7 +86,9 @@ public final class ChunkDistanceManager {
                 if (holder.readiness != EntityReadiness.UNLOADED)
                     throw new IllegalStateException("holder already ticks entities while entering ticking range");
                 holder.readiness = EntityReadiness.WAITING;
+                waitingOrder.add(chunk);
             } else if (was && !now) {
+                waitingOrder.remove(chunk);
                 waiters(holder,chunk,MainKind.RELEASE);
                 holder.readiness = EntityReadiness.UNLOADED;
             }
@@ -359,6 +362,7 @@ public final class ChunkDistanceManager {
         if (holder == null || holder.readiness != EntityReadiness.WAITING) return false;
         waiters(holder,chunk,releaseImmediately ? MainKind.FREE : MainKind.RELEASE);
         holder.readiness = EntityReadiness.READY;
+        holders.waitingOrder.remove(chunk);
         return true;
     }
     public void holdReleases(boolean hold) { holdReleases = hold; }
@@ -400,6 +404,8 @@ public final class ChunkDistanceManager {
         return true;
     }
 
+    /** Snapshot in original holder-future registration order for the level's readiness pass. */
+    public List<Long> waitingChunks() { return List.copyOf(holders.waitingOrder); }
     public List<Long> activeChunks() { return List.copyOf(holders.active.keySet()); }
     public Holder holder(long chunk) {
         var holder=holders.active.get(chunk);
