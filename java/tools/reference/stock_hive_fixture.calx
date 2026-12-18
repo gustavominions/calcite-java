@@ -1,0 +1,72 @@
+module rig.stock_hive_fixture
+
+import json.tree.{Json, Member, write_object}
+import nbt.tag.{Tag}
+import rig.frame.{Outcome}
+import rig.items.{ItemProbeCache, run_items_cached}
+import rig.nbt.{load_language}
+import rig.registries.{load_vanilla}
+import registry.registries.{Registries}
+
+fn hex(bytes: List<u8>) -> String {
+    let digits: [rune; 16] = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f']
+    var out = String()
+    for b in bytes {
+        out.push(digits[usize(u32(b) >> 4)])
+        out.push(digits[usize(b & 15)])
+    }
+    return out
+}
+
+fn probe(cache: mut ItemProbeCache, registries: Registries, form: str, value: String, blobs: List<List<u8>>, to: str) -> Outcome {
+    let input: List<Member> = [Member { key: "from", value: Json.Str(String(form)) },
+        Member { key: "value", value: Json.Str(value.copy()) },
+        Member { key: "to", value: Json.Str(String(to)) }]
+    return run_items_cached(input, blobs, registries, mut cache)
+}
+
+fn sample(cache: mut ItemProbeCache, registries: Registries, name: str, form: str, value: String, blobs: List<List<u8>> = []) {
+    let Outcome.Done { output: ho, .. } = probe(mut cache, registries, form, value.copy(), blobs.copy(), "hash") else panic("hash probe")
+    let Outcome.Done { blobs: wb, .. } = probe(mut cache, registries, form, value.copy(), blobs.copy(), "wire") else panic("wire probe")
+    let Outcome.Done { blobs: nb, .. } = probe(mut cache, registries, form, value.copy(), blobs.copy(), "nbt") else panic("NBT probe")
+    if wb.len() != 1 or nb.len() != 1 { panic("missing item output") }
+    let wire = hex(wb[0])
+    let nbt = hex(nb[0])
+    var raw = List<u8>()
+    write_object(mut raw, ho)
+    let hashes = String.from_utf8(raw)!
+    println("V\t{name}\t{wire}\t{nbt}\t{hashes}")
+}
+
+pub fn main() {
+    let loaded = load_vanilla()!
+    let r = loaded.registries
+    let item_index = r.find_builtin(String("item")) else panic("missing item registry")
+    let components = r.find_builtin(String("data_component_type")) else panic("missing component registry")
+    let items = r.builtin[item_index].entries.copy()
+    let count = r.builtin[components].entries.len()
+    let id = loaded.items.value.builtin_id("data_component_type", String("minecraft:bees")) else panic("missing bees component")
+    println("R\t26.4.1\t{items.len()}\t{count}")
+    println("C\t{id}\tminecraft:bees")
+    let entities = r.find_builtin(String("entity_type")) else panic("missing entity registry")
+    let bee = loaded.items.value.builtin_id("entity_type", String("minecraft:bee")) else panic("missing bee")
+    println("B\t{r.builtin[entities].entries.len()}\t{bee}\tminecraft:bee")
+    for i in 0..items.len() {
+        let name = items[i].to_string()
+        var fields = JavaHashMap<String, Tag>()
+        fields.insert(String("id"), Tag.Str(name.copy()))
+        let stock = loaded.items.value.component(Tag.Compound(fields), String("minecraft:bees"))
+        if let Tag.List(occupants) = stock ?? Tag.End {
+            if not occupants.is_empty() { panic("unexpected occupied vanilla prototype") }
+            println("E\t{i}")
+        }
+    }
+
+    var cache = ItemProbeCache.new(r, load_language()!)!
+    sample(mut cache, r, "empty-default", "json", String("\{\"id\":\"minecraft:beehive\",\"components\":\{\"bees\":[]\}\}"))
+    sample(mut cache, r, "remove-default", "json", String("\{\"id\":\"minecraft:bee_nest\",\"components\":\{\"!bees\":\{\}\}\}"))
+    sample(mut cache, r, "two-bees", "json", String("\{\"id\":\"minecraft:beehive\",\"components\":\{\"bees\":[\{\"entity_data\":\{\"id\":\"bee\"\},\"ticks_in_hive\":7,\"min_ticks_in_hive\":200\},\{\"entity_data\":\{\"id\":\"minecraft:bee\"\},\"ticks_in_hive\":-15,\"min_ticks_in_hive\":600\}]\}\}"))
+    sample(mut cache, r, "bundle", "json", String("\{\"id\":\"minecraft:bundle\",\"components\":\{\"bundle_contents\":[\{\"id\":\"minecraft:bee_nest\",\"components\":\{\"bees\":[\{\"entity_data\":\{\"id\":\"minecraft:bee\"\},\"ticks_in_hive\":0,\"min_ticks_in_hive\":0\}]\}\}]\}\}"))
+    sample(mut cache, r, "bundle-extra", "json", String("\{\"id\":\"minecraft:bundle\",\"components\":\{\"bundle_contents\":[\{\"id\":\"minecraft:bee_nest\",\"components\":\{\"bees\":[\{\"entity_data\":\{\"id\":\"minecraft:bee\"\},\"ticks_in_hive\":0,\"min_ticks_in_hive\":0\}]\}\},\{\"id\":\"minecraft:feather\"\}]\}\}"))
+    sample(mut cache, r, "empty-override", "json", String("\{\"id\":\"minecraft:paper\",\"components\":\{\"bees\":[]\}\}"))
+}

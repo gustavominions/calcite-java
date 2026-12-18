@@ -94,7 +94,7 @@ public final class StockItemData {
             if (!(e.getKey() instanceof String key)) return Read.unsupported("component map key");
             boolean remove = key.startsWith("!");
             Component type = COMPONENTS.get(whole(remove ? key.substring(1) : key));
-            if (type == null || !detached && (type == Component.FOOD || type == Component.POTION_CONTENTS)) return Read.unsupported("stock item component is outside the scalar subset");
+            if (type == null || !detached && (type == Component.FOOD || type == Component.POTION_CONTENTS || type == Component.BEES)) return Read.unsupported("stock item component is outside the scalar subset");
             if (!seen.add(type)) return Read.unsupported("ambiguous duplicate stock component");
             Object value = e.getValue();
             Value typed = null;
@@ -194,6 +194,9 @@ public final class StockItemData {
                     }
                     typed = new EnchantmentValue(index, level);
                 }
+            } else if (type == Component.BEES) {
+                typed = readHive(value, nbt);
+                if (typed == null) return Read.unsupported("only stock bee identity and hive timers are projected");
             } else if (type == Component.POTION_CONTENTS) {
                 typed = parsePotion(value, nbt);
                 if (typed == null) return Read.unsupported("only bounded stock custom potion effects are projected");
@@ -267,6 +270,17 @@ public final class StockItemData {
                         for (String line : lore.lines()) entries.add(new StringTag(line));
                         yield new ListTag(entries.isEmpty() ? 0 : 8, entries);
                     }
+                    case HiveOccupants hive -> {
+                        var bees = new ArrayList<Tag>();
+                        for (var bee : hive.bees()) {
+                            var fields = new LinkedHashMap<String,Tag>();
+                            fields.put("ticks_in_hive", new IntTag(bee.ticksInHive()));
+                            fields.put("entity_data", new CompoundTag(Map.of("id", new StringTag("minecraft:bee"))));
+                            fields.put("min_ticks_in_hive", new IntTag(bee.minTicksInHive()));
+                            bees.add(new CompoundTag(fields));
+                        }
+                        yield new ListTag(bees.isEmpty() ? 0 : 10, bees);
+                    }
                     case PotionValue potion -> {
                         if (potion.effects().isEmpty()) yield emptyCompound();
                         var effects = new ArrayList<Tag>();
@@ -323,14 +337,14 @@ public final class StockItemData {
 
     static byte[] toClientboundStack(Stack stack, boolean detached) throws ProtocolException {
         var w = new PacketWriter();
-        (detached ? REGISTRY.stockLabelCodec() : REGISTRY.stockLiteralCodec()).write(w, stack);
+        (detached ? REGISTRY.stockHiveCodec() : REGISTRY.stockLiteralCodec()).write(w, stack);
         return w.toByteArray();
     }
 
     public static Stack fromClientboundStack(PacketReader r) throws ProtocolException { return fromClientboundStack(r, false); }
 
     static Stack fromClientboundStack(PacketReader r, boolean detached) throws ProtocolException {
-        return (detached ? REGISTRY.stockLabelCodec() : REGISTRY.stockLiteralCodec()).read(r);
+        return (detached ? REGISTRY.stockHiveCodec() : REGISTRY.stockLiteralCodec()).read(r);
     }
 
     private static Stack normalize(Stack raw, boolean detached) throws ProtocolException {
@@ -393,6 +407,20 @@ public final class StockItemData {
                 for (String line : lore.lines()) littleInt(h, hashString(line));
                 h.update(5);
             }
+            case HiveOccupants hive -> {
+                h.update(4);
+                var identity = new ArrayList<HashEntry>();
+                identity.add(new HashEntry(hashString("id"), hashString("minecraft:bee")));
+                int entity = hashMap(identity);
+                for (var bee : hive.bees()) {
+                    var fields = new ArrayList<HashEntry>();
+                    fields.add(new HashEntry(hashString("entity_data"), entity));
+                    fields.add(new HashEntry(hashString("ticks_in_hive"), hash(new NumberValue(bee.ticksInHive()))));
+                    fields.add(new HashEntry(hashString("min_ticks_in_hive"), hash(new NumberValue(bee.minTicksInHive()))));
+                    littleInt(h, hashMap(fields));
+                }
+                h.update(5);
+            }
             case PotionValue potion -> {
                 if (potion.effects().isEmpty()) return hash(UnitValue.INSTANCE);
                 var effects = new CRC32C();
@@ -444,6 +472,24 @@ public final class StockItemData {
         if (!d.visible()) fields.add(new HashEntry(hashString("show_particles"), hash(new FlagValue(false))));
         fields.add(new HashEntry(hashString("show_icon"), hash(new FlagValue(d.showIcon()))));
         return hashMap(fields);
+    }
+
+    private static HiveOccupants readHive(Object raw, boolean nbt) {
+        List<?> entries = raw instanceof ListTag tag ? tag.elements() : raw instanceof List<?> list ? list : null;
+        if (entries == null || entries.size() > ScalarItemStacks.HIVE_OCCUPANTS) return null;
+        var bees = new ArrayList<BeeOccupant>(entries.size());
+        for (var item : entries) {
+            var fields = record(item);
+            if (fields == null || fields.size() != 3) return null;
+            var entity = record(fields.get("entity_data"));
+            String id = entity == null ? null : string(entity.get("id"));
+            if (entity == null || entity.size() != 1 || id == null || !whole(id).equals("minecraft:bee")) return null;
+            Integer ticks = intValue(fields.get("ticks_in_hive"), nbt);
+            Integer minimum = intValue(fields.get("min_ticks_in_hive"), nbt);
+            if (ticks == null || minimum == null) return null;
+            bees.add(new BeeOccupant(ticks, minimum));
+        }
+        return new HiveOccupants(bees);
     }
 
     private static PotionValue parsePotion(Object value, boolean nbt) {

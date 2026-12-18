@@ -28,6 +28,9 @@ public final class ScalarItemStacks {
     private static final NbtCodec.Limits ITEM_LABEL_READ = new NbtCodec.Limits(3, 20, 6700, ITEM_LITERAL_SIBLINGS);
     private static final NbtCodec.Limits ITEM_LITERAL_READ = new NbtCodec.Limits(1, 1, 3 + 3 * ITEM_LITERAL_UNITS, 1);
     public static final int POTION_EFFECTS = 16, EFFECT_STAGES = 8;
+    public static final int HIVE_OCCUPANTS = 3;
+    private static final NbtCodec.Limits EMPTY_BEE_DATA = new NbtCodec.Limits(1, 1, 8, 1);
+    private static final String STOCK_HIVE = "/calcite/wire/stock-hive-defaults-26.4.1.tsv";
     private static final String STOCK_POTION = "/calcite/wire/stock-potion-defaults-26.4.1.tsv";
     private static final String STOCK_FOOD = "/calcite/wire/stock-food-defaults-26.4.1.tsv";
     private static final String STOCK_LITERAL = "/calcite/wire/stock-literal-item-text-26.4.1.tsv";
@@ -40,17 +43,17 @@ public final class ScalarItemStacks {
         MAX_STACK_SIZE("max_stack_size", true), MAX_DAMAGE("max_damage", true), WAXED("waxed", true),
         ENCHANTMENTS("enchantments", true), STORED_ENCHANTMENTS("stored_enchantments", true),
         BUNDLE_CONTENTS("bundle_contents", true), CONTAINER("container", true), PROFILE("profile", true),
-        CUSTOM_NAME("custom_name", true), LORE("lore", true), FOOD("food", true), POTION_CONTENTS("potion_contents", true);
+        CUSTOM_NAME("custom_name", true), LORE("lore", true), FOOD("food", true), POTION_CONTENTS("potion_contents", true), BEES("bees", true);
 
         private final String key;
         private final boolean extendedOnly;
         Component(String key, boolean extendedOnly) { this.key = "minecraft:" + key; this.extendedOnly = extendedOnly; }
         public String key() { return key; }
         public boolean enchantments() { return this == ENCHANTMENTS || this == STORED_ENCHANTMENTS; }
-        private boolean structured() { return enchantments() || this == BUNDLE_CONTENTS || this == CONTAINER || this == PROFILE || this == CUSTOM_NAME || this == LORE || this == FOOD || this == POTION_CONTENTS; }
+        private boolean structured() { return enchantments() || this == BUNDLE_CONTENTS || this == CONTAINER || this == PROFILE || this == CUSTOM_NAME || this == LORE || this == FOOD || this == POTION_CONTENTS || this == BEES; }
     }
 
-    private enum View { BASIC, SCALAR_LIMITS, STOCK_ENCHANTMENT, STOCK_BUNDLE, STOCK_CONTAINER, STOCK_DISPLAY, STOCK_LITERAL, STOCK_FOOD, STOCK_POTION, STOCK_LABEL }
+    private enum View { BASIC, SCALAR_LIMITS, STOCK_ENCHANTMENT, STOCK_BUNDLE, STOCK_CONTAINER, STOCK_DISPLAY, STOCK_LITERAL, STOCK_FOOD, STOCK_POTION, STOCK_LABEL, STOCK_HIVE }
 
     private static final class StockTree {
         private int nodes;
@@ -59,7 +62,7 @@ public final class ScalarItemStacks {
         }
     }
 
-    public sealed interface Value permits NumberValue, FlagValue, UnitValue, EnchantmentValue, BundleValue, ContainerValue, DisplayProfile, ItemLiteral, ItemLore, FoodValue, PotionValue {}
+    public sealed interface Value permits NumberValue, FlagValue, UnitValue, EnchantmentValue, BundleValue, ContainerValue, DisplayProfile, ItemLiteral, ItemLore, FoodValue, PotionValue, HiveOccupants {}
     /** The stock projection supports empty or a single stock entry; larger maps remain unsupported. */
     public record EnchantmentValue(int index, int level) implements Value {
         public static final EnchantmentValue EMPTY = new EnchantmentValue(-1, 0);
@@ -120,6 +123,15 @@ public final class ScalarItemStacks {
             if (effects.size() > POTION_EFFECTS) throw new IllegalArgumentException("too many stock potion effects");
         }
     }
+    public record BeeOccupant(int ticksInHive, int minTicksInHive) {}
+    public record HiveOccupants(List<BeeOccupant> bees) implements Value {
+        public static final HiveOccupants EMPTY = new HiveOccupants(List.of());
+        public HiveOccupants {
+            bees = List.copyOf(bees);
+            if (bees.size() > HIVE_OCCUPANTS) throw new IllegalArgumentException("stock hive occupant count outside bounds");
+        }
+    }
+
     public record FoodValue(int nutrition, float saturation, boolean canAlwaysEat) implements Value {}
     public record NumberValue(int value) implements Value {}
     public record FlagValue(boolean value) implements Value {}
@@ -149,13 +161,14 @@ public final class ScalarItemStacks {
     private final ItemFacts[] items;
     private final Component[] componentsById;
     private final Map<Component, Integer> componentIds;
-    private final int air;
+    private final int air, beeType;
 
-    private ScalarItemStacks(ItemFacts[] items, Component[] componentsById, Map<Component, Integer> componentIds, int air) {
+    private ScalarItemStacks(ItemFacts[] items, Component[] componentsById, Map<Component, Integer> componentIds, int air, int beeType) {
         this.items = items;
         this.componentsById = componentsById;
         this.componentIds = Map.copyOf(componentIds);
         this.air = air;
+        this.beeType = beeType;
     }
 
     public static ScalarItemStacks builtin() {
@@ -215,6 +228,9 @@ public final class ScalarItemStacks {
     /** Detached stock name siblings, without styles, translations or interactive events. */
     public PlayContainerPackets.StackCodec<Stack> stockLabelCodec() { return slotCodec(View.STOCK_LABEL); }
 
+    /** Detached hive occupant metadata, including hives inside stock item templates. */
+    public PlayContainerPackets.StackCodec<Stack> stockHiveCodec() { return slotCodec(View.STOCK_HIVE); }
+
     private PlayContainerPackets.StackCodec<Stack> slotCodec(View view) {
         return new PlayContainerPackets.StackCodec<>() {
             @Override public Stack read(PacketReader reader) throws ProtocolException {
@@ -245,7 +261,7 @@ public final class ScalarItemStacks {
         var changes = new LinkedHashMap<Component, Value>();
         for (Change c : stack.patch()) {
             if (!allowed(c.component(), view)) throw new ProtocolException("component outside the selected item projection");
-            if (view != View.STOCK_LABEL && c.value() instanceof ItemLiteral label && !label.siblings().isEmpty())
+            if (view != View.STOCK_LABEL && view != View.STOCK_HIVE && c.value() instanceof ItemLiteral label && !label.siblings().isEmpty())
                 throw new ProtocolException("item name siblings outside the selected item projection");
             if (view != View.BASIC) checkValue(c.component(), c.value());
             changes.put(c.component(), c.value());
@@ -302,7 +318,7 @@ public final class ScalarItemStacks {
                     case DAMAGE, REPAIR_COST, MAX_STACK_SIZE, MAX_DAMAGE -> 5;
                     case UNBREAKABLE, WAXED -> 0;
                     case GLINT_OVERRIDE -> 1;
-                    case ENCHANTMENTS, STORED_ENCHANTMENTS, BUNDLE_CONTENTS, CONTAINER, PROFILE, CUSTOM_NAME, LORE, FOOD, POTION_CONTENTS ->
+                    case ENCHANTMENTS, STORED_ENCHANTMENTS, BUNDLE_CONTENTS, CONTAINER, PROFILE, CUSTOM_NAME, LORE, FOOD, POTION_CONTENTS, BEES ->
                             throw new ProtocolException("structured projection not allowed in creative frames");
                 };
                 var field = new PacketReader(r.bytes(r.count(maximum)));
@@ -324,6 +340,7 @@ public final class ScalarItemStacks {
             case GLINT_OVERRIDE -> new FlagValue(r.bool());
             case FOOD -> new FoodValue(r.varInt(), r.f32(), r.bool());
             case POTION_CONTENTS -> readPotion(r);
+            case BEES -> readHive(r);
             case ENCHANTMENTS, STORED_ENCHANTMENTS -> r.count(1) == 0
                     ? EnchantmentValue.EMPTY : new EnchantmentValue(r.varInt(), r.varInt());
             case BUNDLE_CONTENTS -> {
@@ -341,7 +358,7 @@ public final class ScalarItemStacks {
                 yield new ContainerValue(width, occupied);
             }
             case PROFILE -> readDisplayProfile(r);
-            case CUSTOM_NAME -> view == View.STOCK_LABEL ? readItemLabel(r) : new ItemLiteral(readItemLiteral(r));
+            case CUSTOM_NAME -> (view == View.STOCK_LABEL || view == View.STOCK_HIVE) ? readItemLabel(r) : new ItemLiteral(readItemLiteral(r));
             case LORE -> {
                 int count = r.count(ITEM_LORE_LINES);
                 var lines = new ArrayList<String>(count);
@@ -349,6 +366,31 @@ public final class ScalarItemStacks {
                 yield new ItemLore(lines);
             }
         };
+    }
+
+    private HiveOccupants readHive(PacketReader reader) throws ProtocolException {
+        var bees = new ArrayList<BeeOccupant>();
+        int count = reader.count(HIVE_OCCUPANTS);
+        for (int i = 0; i < count; i++) {
+            if (reader.varInt() != beeType) throw new ProtocolException("stock hive requires vanilla bees");
+            try {
+                var data = NbtCodec.readNetwork(reader, EMPTY_BEE_DATA);
+                if (!(data instanceof NbtCodec.CompoundTag c) || !c.children().isEmpty())
+                    throw new ProtocolException("hive occupant has unsupported entity state");
+            } catch (IOException outsideStock) {
+                throw new ProtocolException("hive occupant outside the empty entity payload subset");
+            }
+            bees.add(new BeeOccupant(reader.varInt(), reader.varInt()));
+        }
+        return new HiveOccupants(bees);
+    }
+
+    private void writeHive(PacketWriter writer, HiveOccupants hive) {
+        writer.varInt(hive.bees().size());
+        for (var bee : hive.bees()) {
+            // the entity type is a registry id, followed by the unnamed empty compound
+            writer.varInt(beeType).u8(10).u8(0).varInt(bee.ticksInHive()).varInt(bee.minTicksInHive());
+        }
     }
 
     private static PotionValue readPotion(PacketReader r) throws ProtocolException {
@@ -504,6 +546,7 @@ public final class ScalarItemStacks {
             case FlagValue flag -> w.bool(flag.value());
             case FoodValue food -> w.varInt(food.nutrition()).f32(food.saturation()).bool(food.canAlwaysEat());
             case PotionValue potion -> writePotion(w, potion);
+            case HiveOccupants hive -> writeHive(w, hive);
             case UnitValue ignored -> {}
             case EnchantmentValue enchantment -> {
                 if (enchantment.empty()) w.varInt(0);
@@ -557,6 +600,7 @@ public final class ScalarItemStacks {
             case LORE -> v instanceof ItemLore p && p.lines().size() <= ITEM_LORE_LINES && p.lines().stream().allMatch(ScalarItemStacks::itemLiteralAllowed);
             case FOOD -> v instanceof FoodValue p && p.nutrition() >= 0 && Float.isFinite(p.saturation());
             case POTION_CONTENTS -> v instanceof PotionValue;
+            case BEES -> v instanceof HiveOccupants;
         };
     }
 
@@ -583,6 +627,8 @@ public final class ScalarItemStacks {
     }
 
     private static boolean allowed(Component c, View view) {
+        if (c == Component.BEES) return view == View.STOCK_HIVE;
+        if (view == View.STOCK_HIVE) view = View.STOCK_LABEL;
         if (view == View.STOCK_LABEL) view = View.STOCK_POTION;
         if (c == Component.POTION_CONTENTS) return view == View.STOCK_POTION;
         if (view == View.STOCK_POTION) view = View.STOCK_FOOD;
@@ -637,6 +683,7 @@ public final class ScalarItemStacks {
             boolean[] loreDefaults = readLiteralDefaults(count, typeCount, byId, ids);
             FoodValue[] foodDefaults = readFoodDefaults(count, typeCount, byId, ids);
             boolean[] potionDefaults = readPotionDefaults(count, typeCount, byId, ids);
+            var hives = readHiveDefaults(count, typeCount, byId, ids);
             for (int i = 0; i < count; i++) {
                 var row = fields(in.readLine(), 9);
                 require(row[0].equals("I") && Integer.parseInt(row[1]) == i, "dense item network IDs");
@@ -661,10 +708,11 @@ public final class ScalarItemStacks {
                 if (loreDefaults[i]) defaults.put(Component.LORE, ItemLore.EMPTY);
                 if (foodDefaults[i] != null) defaults.put(Component.FOOD, foodDefaults[i]);
                 if (potionDefaults[i]) defaults.put(Component.POTION_CONTENTS, PotionValue.EMPTY);
+                if (hives.defaults()[i]) defaults.put(Component.BEES, HiveOccupants.EMPTY);
                 items[i] = new ItemFacts(row[2], maxStack, maxDamage, defaults);
             }
             require(items[air].key().equals("minecraft:air") && in.readLine() == null, "item fixture end");
-            return new ScalarItemStacks(items, byId, ids, air);
+            return new ScalarItemStacks(items, byId, ids, air, hives.beeType());
         } catch (IOException | IllegalArgumentException e) {
             throw new IllegalStateException("Pinned scalar item defaults did not load", e);
         }
@@ -703,6 +751,31 @@ public final class ScalarItemStacks {
                     waxed[item] = true;
                 }
             }
+        }
+    }
+
+    private record HiveDefaults(int beeType, boolean[] defaults) {}
+
+    private static HiveDefaults readHiveDefaults(int items, int typeCount, Component[] byId, Map<Component, Integer> ids)
+            throws IOException {
+        var input = ScalarItemStacks.class.getResourceAsStream(STOCK_HIVE);
+        try (var in = new BufferedReader(new InputStreamReader(Objects.requireNonNull(input, STOCK_HIVE), StandardCharsets.UTF_8))) {
+            var header = fields(in.readLine(), 4);
+            require(header[0].equals("R") && header[1].equals("26.4.1") && Integer.parseInt(header[2]) == items
+                    && Integer.parseInt(header[3]) == typeCount, "stock hive fixture version");
+            readComponent(in, Component.BEES, typeCount, byId, ids);
+            var bee = fields(in.readLine(), 4);
+            int entities = Integer.parseInt(bee[1]), beeType = Integer.parseInt(bee[2]);
+            require(bee[0].equals("B") && bee[3].equals("minecraft:bee") && entities == 163
+                    && beeType >= 0 && beeType < entities, "pinned bee registry id");
+            var defaults = new boolean[items];
+            for (String row; (row = in.readLine()) != null;) {
+                var f = fields(row, 2);
+                int item = Integer.parseInt(f[1]);
+                require(f[0].equals("E") && item >= 0 && item < items && !defaults[item], "unique stock hive default");
+                defaults[item] = true;
+            }
+            return new HiveDefaults(beeType, defaults);
         }
     }
 
@@ -781,7 +854,7 @@ public final class ScalarItemStacks {
                 require(s.equals("true") || s.equals("false"), "boolean item default");
                 yield new FlagValue(Boolean.parseBoolean(s));
             }
-            case ENCHANTMENTS, STORED_ENCHANTMENTS, BUNDLE_CONTENTS, CONTAINER, PROFILE, CUSTOM_NAME, LORE, FOOD, POTION_CONTENTS -> throw new IllegalArgumentException("not a scalar default column");
+            case ENCHANTMENTS, STORED_ENCHANTMENTS, BUNDLE_CONTENTS, CONTAINER, PROFILE, CUSTOM_NAME, LORE, FOOD, POTION_CONTENTS, BEES -> throw new IllegalArgumentException("not a scalar default column");
         };
     }
 
