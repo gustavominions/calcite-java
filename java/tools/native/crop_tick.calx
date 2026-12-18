@@ -1,0 +1,110 @@
+/// capture the original level's selected random crop ticks.
+module crop_tick
+
+import protocol.play.{LightData, LightLayer}
+import random.taped.{TapedRandom}
+import rig.registries.{load_vanilla}
+import server.chunk_jobs.{ChunkContext, Loaded, SavedChunk}
+import server.level.{Level, SPAWN_RADIUS}
+import server.light_service.{LightDone}
+import server.play.{block_states}
+import storage.chunk.{ChunkFormat}
+import world.flat.{FlatBlocks, FlatWorld}
+import world.light.{CompactLight}
+import world.pos.{ChunkPos}
+import world.random_ticks.{RandomTicks, TickPlace}
+import worldgen.facts.{Facts}
+import worldgen.providers.{GenContext}
+import worldgen.survive.{Env}
+
+fn state(f: Facts, name: str, prop: str, value: i32) -> u32 {
+    return f.with_int(f.default_state(f.named_block(String(name))!), String(prop), value)!
+}
+
+fn illumination(sky: u8, block: u8) -> CompactLight {
+    let s = u8.wrap(i32(sky) * 17)
+    let b = u8.wrap(i32(block) * 17)
+    return CompactLight.of(LightData { sky_mask: [2u8], block_mask: [2u8], empty_sky_mask: [],
+        empty_block_mask: [], sky: [LightLayer { data: [s; 2048] }], block: [LightLayer { data: [b; 2048] }] })
+}
+
+pub fn main() {
+    let loaded = load_vanilla()!
+    let table = block_states(loaded.registries)!
+    let format = ChunkFormat.new(loaded.registries)!
+    let blocks = loaded.registries.find_builtin(String("block"))!
+    let fluids = loaded.registries.find_builtin(String("fluid"))!
+    let facts = Facts.new(loaded.registries.builtin[blocks].copy(), loaded.registries.builtin[fluids].copy(), table.copy())!
+    let ticks = RandomTicks.new(facts)!
+    let context = ChunkContext { format: format.copy(), table: table.copy(), min_section: -4, sections: 24, sky_light: true }
+    let cases: List<(str, i32, i32, i32, u8, u8, i64)> = [
+        ("wheat", 0, 7, 0, 15, 0, 1), ("wheat", 6, 7, 1, 15, 0, 1), ("wheat", 7, 7, 0, 15, 0, 1),
+        ("wheat", 0, 7, 0, 8, 0, 1), ("wheat", 0, 7, 0, 8, 9, 1),
+        ("wheat", 0, 0, 0, 15, 0, 2), ("wheat", 0, 0, 0, 15, 0, 9), ("wheat", 0, 7, 2, 15, 0, 1), ("wheat", 0, 7, 3, 15, 0, 1),
+        ("wheat", 0, 7, 4, 15, 0, 1), ("wheat", 0, -1, 0, 15, 0, 8),
+        ("carrots", 5, 7, 0, 15, 0, 1), ("potatoes", 6, 0, 0, 15, 0, 9),
+        ("beetroots", 0, 7, 0, 15, 0, 0), ("beetroots", 2, 7, 0, 15, 0, 2),
+        ("beetroots", 2, 7, 0, 8, 0, 1), ("beetroots", 3, 7, 0, 15, 0, 1),
+        ("torchflower_crop", 0, 7, 0, 15, 0, 2), ("torchflower_crop", 1, 7, 0, 15, 0, 2),
+    ]
+    let center = ChunkPos { x: 0, z: 0 }
+    for (crop, age, moist, crowd, sky, block, seed) in cases {
+        var flat = FlatWorld.new(FlatBlocks { bedrock: 88, dirt: 10, grass_block: 9, biome: 0 }, table)
+        let ground = flat.take_chunk()!
+        var body = ground.chunk.copy()
+        if moist >= 0 {
+            for dx in -1..2 {
+                for dz in -1..2 {
+                    _ = body.set_block(table, 8+dx, -61, 8+dz, state(facts, "farmland", "moisture", moist))
+                }
+            }
+        }
+        let before = state(facts, crop, "age", age)
+        _ = body.set_block(table, 8, -60, 8, before)
+        if crowd == 1 or crowd == 2 or crowd == 4 {
+            _ = body.set_block(table, 7, -60, 8, state(facts, crop, "age", 0))
+        }
+        if crowd == 2 {
+            _ = body.set_block(table, 8, -60, 9, state(facts, crop, "age", 0))
+        }
+        if crowd == 3 {
+            _ = body.set_block(table, 9, -60, 9, state(facts, crop, "age", 0))
+        }
+        if crowd == 4 {
+            _ = body.set_block(table, 9, -60, 9, state(facts, "carrots", "age", 0))
+        }
+        var level = Level.new(10, 10)
+        level.ground(ground)
+        level.open(none, context.copy(), none)
+        level.load_spawn(center)
+        let reach = SPAWN_RADIUS + 1
+        for x in -reach..reach + 1 {
+            for z in -reach..reach + 1 {
+                let p = ChunkPos { x: x, z: z }
+                let read = if p == center {
+                    Loaded.Saved(SavedChunk { chunk: Shared(body.copy()), sources: none, sky: [], block: [],
+                        lighted: true, whole: true })
+                } else {
+                    Loaded.Generate
+                }
+                if not level.read_chunk(p, [], read, []) { panic("chunk {x}, {z} wasn't requested") }
+            }
+        }
+        level.add_player(center, 1)
+        level.pump()
+        level.set_env(Env { facts: facts.copy(), ctx: GenContext { min_y: -64, depth: 384, sea: -63 },
+            sky_light: true, gen_depth: 384 })
+        level.keep_light([center])
+        let covered = level.light_taken()
+        level.light_done(LightDone { covered: covered, data: [(center.pack(), illumination(sky, block))] })
+        if level.light_at(true, 8,-60,8) != i32(sky) or level.light_at(false, 8,-60,8) != i32(block) {
+            panic("light sample didn't reach the selected crop")
+        }
+        level.place = TickPlace { darken: 11 }
+        level.set_random(TapedRandom.new(seed))
+        let active = level.random_tick_active(ticks, 8, -60, 8)
+        let after = level.spawn_state(8, -60, 8)
+        let rng = level.lend_random().raw_seed_if_untaped()!
+        println("{crop} {age} {moist} {crowd} {sky} {block} {seed} {active} {before} {after} {rng}")
+    }
+}

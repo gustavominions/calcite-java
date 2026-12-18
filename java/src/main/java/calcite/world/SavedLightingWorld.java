@@ -20,7 +20,7 @@ import java.util.TreeSet;
 /**
  * An owner-thread world over one immutable set of saved chunks: the editable center and all
  * eight lighting neighbors. Edits and light updates have no automatic disk side effects.
- * There is no gameplay simulation, generation, handoff, or default listener integration.
+ * There is no automatic tick dispatch, generation, handoff, or default listener integration.
  */
 public final class SavedLightingWorld {
     public record Initialization(int duringLoad, int afterEnable) {}
@@ -136,6 +136,23 @@ public final class SavedLightingWorld {
         if (!chunks.containsKey(position.chunk()) || !position.equals(BlockPos.unpack(position.pack())))
             throw new IllegalArgumentException("light position is outside the owner neighborhood");
         return lighting.lightValue(sky, position);
+    }
+
+    /** One already-selected vanilla crop tick; the owner supplies its existing level RNG. */
+    public Optional<Edit> tickCrop(BlockPos position, WorldgenRandom.Legacy levelRandom) {
+        requireOwner();
+        Objects.requireNonNull(position, "crop position");
+        Objects.requireNonNull(levelRandom, "level random");
+        if (!position.chunk().equals(center) || !position.equals(BlockPos.unpack(position.pack()))
+                || position.y() < dimension.minY() || position.y() >= dimension.maxY()
+                || position.x() < -30_000_000 || position.x() >= 30_000_000
+                || position.z() < -30_000_000 || position.z() >= 30_000_000)
+            throw new IllegalArgumentException("crop tick is outside the center chunk");
+        int previous = blockState(position);
+        int next = VanillaCropTick.nextState(previous, position,
+                p -> p.y() < dimension.minY() ? 0 : blockState(p),
+                () -> Math.max(lightValue(true, position), lightValue(false, position)), levelRandom);
+        return next == previous ? Optional.empty() : replaceBlock(position, next);
     }
 
     /** Applies a center-chunk ordinary block replacement, then produces its block and light packet values. */
