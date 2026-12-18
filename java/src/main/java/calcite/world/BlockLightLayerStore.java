@@ -80,6 +80,13 @@ public final class BlockLightLayerStore {
     public LightSectionTopology.Pending topology() { return topology.pending(); }
     public boolean hasInconsistencies() { return topology.hasWork() || queuedWork; }
 
+    boolean stores(BlockPos pos) { return updating.containsKey(section(pos)); }
+
+    int storedLevel(BlockPos pos) {
+        var layer = updating.get(section(pos));
+        return layer == null ? 0 : layer.get(pos.x() & 15, pos.y() & 15, pos.z() & 15);
+    }
+
     /** Does not use a pending queued layer: readers see the published light value at the block. */
     public int visibleLevel(BlockPos input) {
         BlockPos pos = BlockPos.unpack(input.pack());

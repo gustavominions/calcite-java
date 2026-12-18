@@ -1,0 +1,9882 @@
+case	nether	0	16	ff3faf1282b1a7587f84014612ee959637294593243030b95c10f980107d9a10
+chunk	-1	-1
+chunk	-1	0
+chunk	-1	1
+chunk	0	-1
+chunk	0	0
+chunk	0	1
+chunk	1	-1
+chunk	1	0
+chunk	1	1
+fill	-16	0	-16	31	4	31	1
+fill	-16	120	-16	31	127	31	1
+fill	-16	31	-16	31	31	31	105
+random	0	8174151748517314386	3000	1,1,0,0,0,8686,105,16826,24333,15178	-16	5	-16	31	119	31
+sources	-1	-1
+sections	-1	-1
+run
+enable	-1	-1	0
+retain	-1	-1	0
+sources	-1	0
+sections	-1	0
+run
+enable	-1	0	0
+retain	-1	0	0
+sources	-1	1
+sections	-1	1
+run
+enable	-1	1	0
+retain	-1	1	0
+sources	0	-1
+sections	0	-1
+run
+enable	0	-1	0
+retain	0	-1	0
+sources	0	0
+sections	0	0
+run
+enable	0	0	0
+retain	0	0	0
+sources	0	1
+sections	0	1
+run
+enable	0	1	0
+retain	0	1	0
+sources	1	-1
+sections	1	-1
+run
+enable	1	-1	0
+retain	1	-1	0
+sources	1	0
+sections	1	0
+run
+enable	1	0	0
+retain	1	0	0
+sources	1	1
+sections	1	1
+run
+enable	1	1	0
+retain	1	1	0
+propagate	-1	-1
+run
+propagate	-1	0
+run
+propagate	-1	1
+run
+propagate	0	-1
+run
+propagate	0	0
+run
+propagate	0	1
+run
+propagate	1	-1
+run
+propagate	1	0
+run
+propagate	1	1
+run
+work
+light	-1	-1
+on	-1	-1
+layer	1	-1	-1	-1
+layer	0	-1	-1	-1
+layer	1	-1	0	-1
+layer	0	-1	0	-1
+layer	1	-1	1	-1
+layer	0	-1	1	-1
+layer	1	-1	2	-1
+layer	0	-1	2	-1
+layer	1	-1	3	-1
+layer	0	-1	3	-1
+layer	1	-1	4	-1
+layer	0	-1	4	-1
+layer	1	-1	5	-1
+layer	0	-1	5	-1
+layer	1	-1	6	-1
+layer	0	-1	6	-1
+layer	1	-1	7	-1
+layer	0	-1	7	-1
+layer	1	-1	8	-1
+layer	0	-1	8	-1
+layer	1	-1	9	-1
+layer	0	-1	9	-1
+layer	1	-1	10	-1
+layer	0	-1	10	-1
+layer	1	-1	11	-1
+layer	0	-1	11	-1
+layer	1	-1	12	-1
+layer	0	-1	12	-1
+layer	1	-1	13	-1
+layer	0	-1	13	-1
+layer	1	-1	14	-1
+layer	0	-1	14	-1
+layer	1	-1	15	-1
+layer	0	-1	15	-1
+layer	1	-1	16	-1
+layer	0	-1	16	-1
+light	-1	0
+on	-1	0
+layer	1	-1	-1	0
+layer	0	-1	-1	0
+layer	1	-1	0	0
+layer	0	-1	0	0
+layer	1	-1	1	0
+layer	0	-1	1	0
+layer	1	-1	2	0
+layer	0	-1	2	0
+layer	1	-1	3	0
+layer	0	-1	3	0
+layer	1	-1	4	0
+layer	0	-1	4	0
+layer	1	-1	5	0
+layer	0	-1	5	0
+layer	1	-1	6	0
+layer	0	-1	6	0
+layer	1	-1	7	0
+layer	0	-1	7	0
+layer	1	-1	8	0
+layer	0	-1	8	0
+layer	1	-1	9	0
+layer	0	-1	9	0
+layer	1	-1	10	0
+layer	0	-1	10	0
+layer	1	-1	11	0
+layer	0	-1	11	0
+layer	1	-1	12	0
+layer	0	-1	12	0
+layer	1	-1	13	0
+layer	0	-1	13	0
+layer	1	-1	14	0
+layer	0	-1	14	0
+layer	1	-1	15	0
+layer	0	-1	15	0
+layer	1	-1	16	0
+layer	0	-1	16	0
+light	-1	1
+on	-1	1
+layer	1	-1	-1	1
+layer	0	-1	-1	1
+layer	1	-1	0	1
+layer	0	-1	0	1
+layer	1	-1	1	1
+layer	0	-1	1	1
+layer	1	-1	2	1
+layer	0	-1	2	1
+layer	1	-1	3	1
+layer	0	-1	3	1
+layer	1	-1	4	1
+layer	0	-1	4	1
+layer	1	-1	5	1
+layer	0	-1	5	1
+layer	1	-1	6	1
+layer	0	-1	6	1
+layer	1	-1	7	1
+layer	0	-1	7	1
+layer	1	-1	8	1
+layer	0	-1	8	1
+layer	1	-1	9	1
+layer	0	-1	9	1
+layer	1	-1	10	1
+layer	0	-1	10	1
+layer	1	-1	11	1
+layer	0	-1	11	1
+layer	1	-1	12	1
+layer	0	-1	12	1
+layer	1	-1	13	1
+layer	0	-1	13	1
+layer	1	-1	14	1
+layer	0	-1	14	1
+layer	1	-1	15	1
+layer	0	-1	15	1
+layer	1	-1	16	1
+layer	0	-1	16	1
+light	0	-1
+on	0	-1
+layer	1	0	-1	-1
+layer	0	0	-1	-1
+layer	1	0	0	-1
+layer	0	0	0	-1
+layer	1	0	1	-1
+layer	0	0	1	-1
+layer	1	0	2	-1
+layer	0	0	2	-1
+layer	1	0	3	-1
+layer	0	0	3	-1
+layer	1	0	4	-1
+layer	0	0	4	-1
+layer	1	0	5	-1
+layer	0	0	5	-1
+layer	1	0	6	-1
+layer	0	0	6	-1
+layer	1	0	7	-1
+layer	0	0	7	-1
+layer	1	0	8	-1
+layer	0	0	8	-1
+layer	1	0	9	-1
+layer	0	0	9	-1
+layer	1	0	10	-1
+layer	0	0	10	-1
+layer	1	0	11	-1
+layer	0	0	11	-1
+layer	1	0	12	-1
+layer	0	0	12	-1
+layer	1	0	13	-1
+layer	0	0	13	-1
+layer	1	0	14	-1
+layer	0	0	14	-1
+layer	1	0	15	-1
+layer	0	0	15	-1
+layer	1	0	16	-1
+layer	0	0	16	-1
+light	0	0
+on	0	0
+layer	1	0	-1	0
+layer	0	0	-1	0
+layer	1	0	0	0
+layer	0	0	0	0
+layer	1	0	1	0
+layer	0	0	1	0
+layer	1	0	2	0
+layer	0	0	2	0
+layer	1	0	3	0
+layer	0	0	3	0
+layer	1	0	4	0
+layer	0	0	4	0
+layer	1	0	5	0
+layer	0	0	5	0
+layer	1	0	6	0
+layer	0	0	6	0
+layer	1	0	7	0
+layer	0	0	7	0
+layer	1	0	8	0
+layer	0	0	8	0
+layer	1	0	9	0
+layer	0	0	9	0
+layer	1	0	10	0
+layer	0	0	10	0
+layer	1	0	11	0
+layer	0	0	11	0
+layer	1	0	12	0
+layer	0	0	12	0
+layer	1	0	13	0
+layer	0	0	13	0
+layer	1	0	14	0
+layer	0	0	14	0
+layer	1	0	15	0
+layer	0	0	15	0
+layer	1	0	16	0
+layer	0	0	16	0
+light	0	1
+on	0	1
+layer	1	0	-1	1
+layer	0	0	-1	1
+layer	1	0	0	1
+layer	0	0	0	1
+layer	1	0	1	1
+layer	0	0	1	1
+layer	1	0	2	1
+layer	0	0	2	1
+layer	1	0	3	1
+layer	0	0	3	1
+layer	1	0	4	1
+layer	0	0	4	1
+layer	1	0	5	1
+layer	0	0	5	1
+layer	1	0	6	1
+layer	0	0	6	1
+layer	1	0	7	1
+layer	0	0	7	1
+layer	1	0	8	1
+layer	0	0	8	1
+layer	1	0	9	1
+layer	0	0	9	1
+layer	1	0	10	1
+layer	0	0	10	1
+layer	1	0	11	1
+layer	0	0	11	1
+layer	1	0	12	1
+layer	0	0	12	1
+layer	1	0	13	1
+layer	0	0	13	1
+layer	1	0	14	1
+layer	0	0	14	1
+layer	1	0	15	1
+layer	0	0	15	1
+layer	1	0	16	1
+layer	0	0	16	1
+light	1	-1
+on	1	-1
+layer	1	1	-1	-1
+layer	0	1	-1	-1
+layer	1	1	0	-1
+layer	0	1	0	-1
+layer	1	1	1	-1
+layer	0	1	1	-1
+layer	1	1	2	-1
+layer	0	1	2	-1
+layer	1	1	3	-1
+layer	0	1	3	-1
+layer	1	1	4	-1
+layer	0	1	4	-1
+layer	1	1	5	-1
+layer	0	1	5	-1
+layer	1	1	6	-1
+layer	0	1	6	-1
+layer	1	1	7	-1
+layer	0	1	7	-1
+layer	1	1	8	-1
+layer	0	1	8	-1
+layer	1	1	9	-1
+layer	0	1	9	-1
+layer	1	1	10	-1
+layer	0	1	10	-1
+layer	1	1	11	-1
+layer	0	1	11	-1
+layer	1	1	12	-1
+layer	0	1	12	-1
+layer	1	1	13	-1
+layer	0	1	13	-1
+layer	1	1	14	-1
+layer	0	1	14	-1
+layer	1	1	15	-1
+layer	0	1	15	-1
+layer	1	1	16	-1
+layer	0	1	16	-1
+light	1	0
+on	1	0
+layer	1	1	-1	0
+layer	0	1	-1	0
+layer	1	1	0	0
+layer	0	1	0	0
+layer	1	1	1	0
+layer	0	1	1	0
+layer	1	1	2	0
+layer	0	1	2	0
+layer	1	1	3	0
+layer	0	1	3	0
+layer	1	1	4	0
+layer	0	1	4	0
+layer	1	1	5	0
+layer	0	1	5	0
+layer	1	1	6	0
+layer	0	1	6	0
+layer	1	1	7	0
+layer	0	1	7	0
+layer	1	1	8	0
+layer	0	1	8	0
+layer	1	1	9	0
+layer	0	1	9	0
+layer	1	1	10	0
+layer	0	1	10	0
+layer	1	1	11	0
+layer	0	1	11	0
+layer	1	1	12	0
+layer	0	1	12	0
+layer	1	1	13	0
+layer	0	1	13	0
+layer	1	1	14	0
+layer	0	1	14	0
+layer	1	1	15	0
+layer	0	1	15	0
+layer	1	1	16	0
+layer	0	1	16	0
+light	1	1
+on	1	1
+layer	1	1	-1	1
+layer	0	1	-1	1
+layer	1	1	0	1
+layer	0	1	0	1
+layer	1	1	1	1
+layer	0	1	1	1
+layer	1	1	2	1
+layer	0	1	2	1
+layer	1	1	3	1
+layer	0	1	3	1
+layer	1	1	4	1
+layer	0	1	4	1
+layer	1	1	5	1
+layer	0	1	5	1
+layer	1	1	6	1
+layer	0	1	6	1
+layer	1	1	7	1
+layer	0	1	7	1
+layer	1	1	8	1
+layer	0	1	8	1
+layer	1	1	9	1
+layer	0	1	9	1
+layer	1	1	10	1
+layer	0	1	10	1
+layer	1	1	11	1
+layer	0	1	11	1
+layer	1	1	12	1
+layer	0	1	12	1
+layer	1	1	13	1
+layer	0	1	13	1
+layer	1	1	14	1
+layer	0	1	14	1
+layer	1	1	15	1
+layer	0	1	15	1
+layer	1	1	16	1
+layer	0	1	16	1
+value	0	-2	243	23
+value	0	7	277	-15
+value	0	11	73	18
+value	0	-4	84	1
+value	0	1	148	12
+value	0	7	114	-15
+value	0	-15	186	-10
+value	0	-5	186	29
+value	0	21	117	13
+value	0	-10	104	-9
+value	0	-11	16	-15
+value	0	19	65	1
+value	0	-4	51	-16
+value	0	25	132	-13
+value	0	28	4	22
+value	0	18	227	-8
+value	0	-13	215	0
+value	0	-2	70	-8
+value	0	-13	279	24
+value	0	-2	-2	7
+value	0	29	265	1
+value	0	-10	64	15
+value	0	-12	-4	17
+value	0	0	190	19
+value	0	0	67	17
+value	0	31	25	10
+value	0	24	36	16
+value	0	-12	4	-7
+value	0	22	214	-11
+value	0	-8	63	22
+value	0	27	96	23
+value	0	-6	6	31
+value	0	-5	188	-13
+value	0	-2	131	3
+value	0	14	42	29
+value	0	22	43	30
+value	0	25	-25	-16
+value	0	17	55	14
+value	0	-5	231	-16
+value	0	-3	-17	26
+value	0	3	-21	-4
+value	0	6	57	1
+value	0	-5	99	-4
+value	0	31	163	-8
+value	0	5	174	1
+value	0	-1	-26	17
+value	0	-8	146	9
+value	0	-5	44	26
+value	0	6	-15	16
+value	0	6	176	14
+value	0	-8	-14	23
+value	0	31	-2	14
+value	0	-9	245	30
+value	0	-5	-20	7
+value	0	2	269	28
+value	0	25	-14	26
+value	0	17	125	23
+value	0	-3	-22	13
+value	0	26	284	-11
+value	0	-3	-30	-1
+value	0	25	237	-16
+value	0	20	59	-14
+value	0	26	59	11
+value	0	-13	216	0
+value	0	21	77	10
+value	0	-6	230	8
+value	0	16	135	-3
+value	0	4	137	-15
+value	0	-5	75	-9
+value	0	1	28	-4
+value	0	-14	241	31
+value	0	1	260	7
+value	0	-1	285	29
+value	0	2	100	28
+value	0	-16	126	24
+value	0	28	76	13
+value	0	-4	2	30
+value	0	8	131	31
+value	0	3	-16	12
+value	0	-3	238	27
+value	0	-5	3	3
+value	0	6	84	-15
+value	0	23	3	-13
+value	0	4	263	14
+value	0	19	190	13
+value	0	-8	117	5
+value	0	-3	76	4
+value	0	16	131	20
+value	0	28	142	-9
+value	0	26	207	-6
+value	0	-12	159	25
+value	0	-12	93	18
+value	0	23	90	11
+value	0	-16	281	18
+value	0	-15	283	21
+value	0	-4	190	21
+value	0	27	95	20
+value	0	15	222	24
+value	0	15	64	10
+value	0	-3	72	-12
+value	0	-16	193	1
+value	0	0	164	-9
+value	0	26	-19	24
+value	0	13	47	8
+value	0	13	180	-1
+value	0	7	7	11
+value	0	15	6	31
+value	0	-1	280	15
+value	0	9	160	10
+value	0	14	227	2
+value	0	-11	77	28
+value	0	16	199	15
+value	0	29	47	-5
+value	0	7	267	-1
+value	0	6	51	5
+value	0	16	119	20
+value	0	23	-24	28
+value	0	27	17	30
+value	0	2	59	11
+value	0	-5	237	18
+value	0	22	8	23
+value	0	-1	274	-5
+value	0	-10	36	14
+value	0	8	104	18
+value	0	9	176	-1
+value	0	-5	12	17
+value	0	11	230	-4
+value	0	-8	19	11
+value	0	30	86	16
+value	0	4	129	-13
+value	0	-5	19	10
+value	0	5	188	21
+value	0	1	250	28
+value	0	14	3	15
+value	0	-9	117	-10
+value	0	1	166	14
+value	0	0	101	-1
+value	0	-2	179	26
+value	0	0	74	19
+value	0	21	186	-14
+value	0	8	153	14
+value	0	-12	29	6
+value	0	9	224	-11
+value	0	8	-5	24
+value	0	12	234	10
+value	0	-16	162	-15
+value	0	26	159	-7
+value	0	-5	139	22
+value	0	2	169	11
+value	0	7	207	2
+value	0	-7	183	20
+value	0	-1	115	16
+value	0	-13	247	-12
+value	0	-16	95	9
+value	0	30	149	17
+value	0	-2	51	-15
+value	0	-5	175	17
+value	0	29	261	15
+value	0	12	203	16
+value	0	-1	37	-15
+value	0	19	90	24
+value	0	22	127	-9
+value	0	7	146	-10
+value	0	19	209	11
+value	0	-15	278	30
+value	0	-12	117	-1
+value	0	-14	160	16
+value	0	26	146	-13
+value	0	23	-30	-15
+value	0	-11	26	-9
+value	0	19	102	6
+value	0	-14	252	-6
+value	0	-9	3	11
+value	0	-1	287	8
+value	0	4	204	25
+value	0	-7	237	18
+value	0	22	75	-12
+value	0	23	247	-8
+value	0	-4	76	26
+value	0	28	-22	23
+value	0	16	252	28
+value	0	-12	131	0
+value	0	-10	262	-12
+value	0	31	248	-13
+value	0	9	35	2
+value	0	27	228	-4
+value	0	3	105	-7
+value	0	7	-19	16
+value	0	-2	74	-10
+value	0	16	168	9
+value	0	23	64	-2
+value	0	-11	193	-12
+value	0	1	250	23
+value	0	6	154	-8
+value	0	26	227	21
+value	0	-12	166	-10
+value	0	-9	253	-8
+value	0	19	65	20
+value	0	-15	177	-2
+value	0	-11	135	30
+value	0	1	143	5
+value	0	11	84	23
+value	0	14	188	15
+value	0	15	247	6
+value	0	-8	176	0
+value	0	17	120	10
+value	0	-14	1	8
+value	0	-14	18	-3
+value	0	-12	274	15
+value	0	-3	60	16
+value	0	8	-14	26
+value	0	1	182	-13
+value	0	6	81	24
+value	0	-11	112	14
+value	0	20	90	8
+value	0	10	220	9
+value	0	12	196	3
+value	0	22	213	0
+value	0	-5	233	13
+value	0	23	218	8
+value	0	5	28	22
+value	0	8	70	-13
+value	0	0	85	-16
+value	0	6	274	-10
+value	0	3	268	15
+value	0	-10	121	31
+value	0	28	140	1
+value	0	16	58	-1
+value	0	16	159	-6
+value	0	12	171	-11
+value	0	20	221	-14
+value	0	17	131	13
+value	0	7	244	26
+value	0	17	195	-15
+value	0	20	22	17
+value	0	14	-32	-11
+value	0	-1	156	9
+value	0	-4	165	-12
+value	0	14	85	29
+value	0	-16	238	-4
+value	0	-1	29	5
+value	0	16	87	8
+value	0	12	-31	29
+value	0	25	173	-11
+value	0	-13	204	2
+value	0	28	198	19
+value	0	12	167	4
+value	0	13	237	4
+value	0	23	264	-11
+value	0	7	184	-7
+value	0	-3	90	-14
+value	0	1	193	-14
+value	0	28	25	27
+value	0	22	115	19
+value	0	-16	54	14
+value	0	6	149	-6
+value	0	13	183	29
+value	0	-5	213	-1
+value	0	-6	252	15
+value	0	22	9	-7
+value	0	10	112	1
+value	0	-11	35	-14
+value	0	5	209	13
+value	0	26	16	30
+value	0	3	205	20
+value	0	16	101	29
+value	0	0	36	4
+value	0	30	101	18
+value	0	-6	215	22
+value	0	-13	175	11
+value	0	17	-28	-5
+value	0	27	146	31
+value	0	-10	160	-7
+value	0	19	169	-5
+value	0	26	47	11
+value	0	-8	44	26
+value	0	-12	-18	31
+value	0	29	245	23
+value	0	-10	76	-9
+value	0	25	19	1
+value	0	10	93	7
+value	0	17	89	-15
+value	0	-9	28	30
+value	0	2	170	24
+value	0	-2	193	-13
+value	0	31	-27	-9
+value	0	23	21	20
+value	0	-3	36	23
+value	0	23	201	-10
+value	0	21	-10	11
+value	0	5	13	3
+value	0	29	113	13
+value	0	6	143	-3
+value	0	-12	251	-1
+value	0	-9	162	-9
+value	0	-14	88	25
+value	0	10	78	8
+value	0	-1	59	8
+value	0	26	-5	-2
+value	0	-8	58	21
+value	0	-5	122	-13
+value	0	0	-5	22
+value	0	24	34	-4
+value	0	-10	48	5
+value	0	26	-5	7
+value	0	-6	61	28
+value	0	-14	86	10
+value	0	13	185	27
+value	0	20	25	20
+value	0	14	-20	25
+value	0	-1	44	0
+value	0	9	250	6
+value	0	16	270	19
+value	0	0	-26	10
+value	0	-4	95	12
+value	0	-14	262	8
+value	0	-5	-29	-9
+value	0	-11	-32	7
+value	0	14	-30	31
+value	0	20	-22	-14
+value	0	-11	264	-7
+value	0	-3	-29	-5
+value	0	28	228	20
+value	0	26	230	6
+value	0	-10	115	-6
+value	0	1	7	3
+value	0	5	93	31
+value	0	12	9	-4
+value	0	12	195	-10
+value	0	21	-9	16
+value	0	-10	224	-9
+value	0	-10	149	-16
+value	0	7	111	-5
+value	0	29	272	15
+value	0	14	38	-4
+value	0	7	281	15
+value	0	-11	163	24
+value	0	14	71	-4
+value	0	20	154	29
+value	0	21	266	13
+value	0	-14	-24	-9
+value	0	27	109	9
+value	0	14	285	5
+value	0	26	41	8
+value	0	28	242	22
+value	0	-3	-12	8
+value	0	8	237	16
+value	0	-8	80	-11
+value	0	-10	229	19
+value	0	18	23	30
+value	0	11	137	12
+value	0	12	133	-16
+value	0	11	57	28
+value	0	-9	89	-15
+value	0	21	199	24
+value	0	22	287	-16
+value	0	-1	233	-8
+value	0	18	216	-5
+value	0	20	-12	-4
+value	0	6	-4	26
+value	0	25	263	-15
+value	0	19	133	29
+value	0	28	246	-4
+value	0	16	187	-3
+value	0	-11	268	-3
+value	0	9	-13	2
+value	0	-15	134	28
+value	0	-2	251	-14
+value	0	1	130	27
+value	0	9	3	-16
+value	0	10	255	21
+value	0	6	193	17
+value	0	-7	6	-13
+value	0	-7	49	-15
+value	0	24	117	3
+value	0	25	7	25
+value	0	16	283	-15
+value	0	6	219	-11
+value	0	13	79	31
+value	0	12	252	0
+value	0	-7	134	4
+value	0	9	105	-9
+value	0	9	279	-15
+value	0	-9	107	2
+value	0	11	-27	13
+value	0	24	229	29
+value	0	19	180	1
+value	0	15	1	4
+value	0	7	34	6
+value	0	-1	245	2
+value	0	-13	-7	29
+value	0	16	182	3
+value	0	-2	281	24
+value	0	-12	-12	28
+value	0	22	167	0
+value	0	2	100	-12
+value	0	25	-7	27
+value	0	25	64	-10
+value	0	-10	189	-3
+value	0	-6	245	-2
+random	1	-3759104618972631825	300	0,1,8686,4926	-16	30	-16	31	60	31
+run
+work
+light	-1	-1
+on	-1	-1
+layer	1	-1	-1	-1
+layer	0	-1	-1	-1
+layer	1	-1	0	-1
+layer	0	-1	0	-1
+layer	1	-1	1	-1
+layer	0	-1	1	-1
+layer	1	-1	2	-1
+layer	0	-1	2	-1
+layer	1	-1	3	-1
+layer	0	-1	3	-1
+layer	1	-1	4	-1
+layer	0	-1	4	-1
+layer	1	-1	5	-1
+layer	0	-1	5	-1
+layer	1	-1	6	-1
+layer	0	-1	6	-1
+layer	1	-1	7	-1
+layer	0	-1	7	-1
+layer	1	-1	8	-1
+layer	0	-1	8	-1
+layer	1	-1	9	-1
+layer	0	-1	9	-1
+layer	1	-1	10	-1
+layer	0	-1	10	-1
+layer	1	-1	11	-1
+layer	0	-1	11	-1
+layer	1	-1	12	-1
+layer	0	-1	12	-1
+layer	1	-1	13	-1
+layer	0	-1	13	-1
+layer	1	-1	14	-1
+layer	0	-1	14	-1
+layer	1	-1	15	-1
+layer	0	-1	15	-1
+layer	1	-1	16	-1
+layer	0	-1	16	-1
+light	-1	0
+on	-1	0
+layer	1	-1	-1	0
+layer	0	-1	-1	0
+layer	1	-1	0	0
+layer	0	-1	0	0
+layer	1	-1	1	0
+layer	0	-1	1	0
+layer	1	-1	2	0
+layer	0	-1	2	0
+layer	1	-1	3	0
+layer	0	-1	3	0
+layer	1	-1	4	0
+layer	0	-1	4	0
+layer	1	-1	5	0
+layer	0	-1	5	0
+layer	1	-1	6	0
+layer	0	-1	6	0
+layer	1	-1	7	0
+layer	0	-1	7	0
+layer	1	-1	8	0
+layer	0	-1	8	0
+layer	1	-1	9	0
+layer	0	-1	9	0
+layer	1	-1	10	0
+layer	0	-1	10	0
+layer	1	-1	11	0
+layer	0	-1	11	0
+layer	1	-1	12	0
+layer	0	-1	12	0
+layer	1	-1	13	0
+layer	0	-1	13	0
+layer	1	-1	14	0
+layer	0	-1	14	0
+layer	1	-1	15	0
+layer	0	-1	15	0
+layer	1	-1	16	0
+layer	0	-1	16	0
+light	-1	1
+on	-1	1
+layer	1	-1	-1	1
+layer	0	-1	-1	1
+layer	1	-1	0	1
+layer	0	-1	0	1
+layer	1	-1	1	1
+layer	0	-1	1	1
+layer	1	-1	2	1
+layer	0	-1	2	1
+layer	1	-1	3	1
+layer	0	-1	3	1
+layer	1	-1	4	1
+layer	0	-1	4	1
+layer	1	-1	5	1
+layer	0	-1	5	1
+layer	1	-1	6	1
+layer	0	-1	6	1
+layer	1	-1	7	1
+layer	0	-1	7	1
+layer	1	-1	8	1
+layer	0	-1	8	1
+layer	1	-1	9	1
+layer	0	-1	9	1
+layer	1	-1	10	1
+layer	0	-1	10	1
+layer	1	-1	11	1
+layer	0	-1	11	1
+layer	1	-1	12	1
+layer	0	-1	12	1
+layer	1	-1	13	1
+layer	0	-1	13	1
+layer	1	-1	14	1
+layer	0	-1	14	1
+layer	1	-1	15	1
+layer	0	-1	15	1
+layer	1	-1	16	1
+layer	0	-1	16	1
+light	0	-1
+on	0	-1
+layer	1	0	-1	-1
+layer	0	0	-1	-1
+layer	1	0	0	-1
+layer	0	0	0	-1
+layer	1	0	1	-1
+layer	0	0	1	-1
+layer	1	0	2	-1
+layer	0	0	2	-1
+layer	1	0	3	-1
+layer	0	0	3	-1
+layer	1	0	4	-1
+layer	0	0	4	-1
+layer	1	0	5	-1
+layer	0	0	5	-1
+layer	1	0	6	-1
+layer	0	0	6	-1
+layer	1	0	7	-1
+layer	0	0	7	-1
+layer	1	0	8	-1
+layer	0	0	8	-1
+layer	1	0	9	-1
+layer	0	0	9	-1
+layer	1	0	10	-1
+layer	0	0	10	-1
+layer	1	0	11	-1
+layer	0	0	11	-1
+layer	1	0	12	-1
+layer	0	0	12	-1
+layer	1	0	13	-1
+layer	0	0	13	-1
+layer	1	0	14	-1
+layer	0	0	14	-1
+layer	1	0	15	-1
+layer	0	0	15	-1
+layer	1	0	16	-1
+layer	0	0	16	-1
+light	0	0
+on	0	0
+layer	1	0	-1	0
+layer	0	0	-1	0
+layer	1	0	0	0
+layer	0	0	0	0
+layer	1	0	1	0
+layer	0	0	1	0
+layer	1	0	2	0
+layer	0	0	2	0
+layer	1	0	3	0
+layer	0	0	3	0
+layer	1	0	4	0
+layer	0	0	4	0
+layer	1	0	5	0
+layer	0	0	5	0
+layer	1	0	6	0
+layer	0	0	6	0
+layer	1	0	7	0
+layer	0	0	7	0
+layer	1	0	8	0
+layer	0	0	8	0
+layer	1	0	9	0
+layer	0	0	9	0
+layer	1	0	10	0
+layer	0	0	10	0
+layer	1	0	11	0
+layer	0	0	11	0
+layer	1	0	12	0
+layer	0	0	12	0
+layer	1	0	13	0
+layer	0	0	13	0
+layer	1	0	14	0
+layer	0	0	14	0
+layer	1	0	15	0
+layer	0	0	15	0
+layer	1	0	16	0
+layer	0	0	16	0
+light	0	1
+on	0	1
+layer	1	0	-1	1
+layer	0	0	-1	1
+layer	1	0	0	1
+layer	0	0	0	1
+layer	1	0	1	1
+layer	0	0	1	1
+layer	1	0	2	1
+layer	0	0	2	1
+layer	1	0	3	1
+layer	0	0	3	1
+layer	1	0	4	1
+layer	0	0	4	1
+layer	1	0	5	1
+layer	0	0	5	1
+layer	1	0	6	1
+layer	0	0	6	1
+layer	1	0	7	1
+layer	0	0	7	1
+layer	1	0	8	1
+layer	0	0	8	1
+layer	1	0	9	1
+layer	0	0	9	1
+layer	1	0	10	1
+layer	0	0	10	1
+layer	1	0	11	1
+layer	0	0	11	1
+layer	1	0	12	1
+layer	0	0	12	1
+layer	1	0	13	1
+layer	0	0	13	1
+layer	1	0	14	1
+layer	0	0	14	1
+layer	1	0	15	1
+layer	0	0	15	1
+layer	1	0	16	1
+layer	0	0	16	1
+light	1	-1
+on	1	-1
+layer	1	1	-1	-1
+layer	0	1	-1	-1
+layer	1	1	0	-1
+layer	0	1	0	-1
+layer	1	1	1	-1
+layer	0	1	1	-1
+layer	1	1	2	-1
+layer	0	1	2	-1
+layer	1	1	3	-1
+layer	0	1	3	-1
+layer	1	1	4	-1
+layer	0	1	4	-1
+layer	1	1	5	-1
+layer	0	1	5	-1
+layer	1	1	6	-1
+layer	0	1	6	-1
+layer	1	1	7	-1
+layer	0	1	7	-1
+layer	1	1	8	-1
+layer	0	1	8	-1
+layer	1	1	9	-1
+layer	0	1	9	-1
+layer	1	1	10	-1
+layer	0	1	10	-1
+layer	1	1	11	-1
+layer	0	1	11	-1
+layer	1	1	12	-1
+layer	0	1	12	-1
+layer	1	1	13	-1
+layer	0	1	13	-1
+layer	1	1	14	-1
+layer	0	1	14	-1
+layer	1	1	15	-1
+layer	0	1	15	-1
+layer	1	1	16	-1
+layer	0	1	16	-1
+light	1	0
+on	1	0
+layer	1	1	-1	0
+layer	0	1	-1	0
+layer	1	1	0	0
+layer	0	1	0	0
+layer	1	1	1	0
+layer	0	1	1	0
+layer	1	1	2	0
+layer	0	1	2	0
+layer	1	1	3	0
+layer	0	1	3	0
+layer	1	1	4	0
+layer	0	1	4	0
+layer	1	1	5	0
+layer	0	1	5	0
+layer	1	1	6	0
+layer	0	1	6	0
+layer	1	1	7	0
+layer	0	1	7	0
+layer	1	1	8	0
+layer	0	1	8	0
+layer	1	1	9	0
+layer	0	1	9	0
+layer	1	1	10	0
+layer	0	1	10	0
+layer	1	1	11	0
+layer	0	1	11	0
+layer	1	1	12	0
+layer	0	1	12	0
+layer	1	1	13	0
+layer	0	1	13	0
+layer	1	1	14	0
+layer	0	1	14	0
+layer	1	1	15	0
+layer	0	1	15	0
+layer	1	1	16	0
+layer	0	1	16	0
+light	1	1
+on	1	1
+layer	1	1	-1	1
+layer	0	1	-1	1
+layer	1	1	0	1
+layer	0	1	0	1
+layer	1	1	1	1
+layer	0	1	1	1
+layer	1	1	2	1
+layer	0	1	2	1
+layer	1	1	3	1
+layer	0	1	3	1
+layer	1	1	4	1
+layer	0	1	4	1
+layer	1	1	5	1
+layer	0	1	5	1
+layer	1	1	6	1
+layer	0	1	6	1
+layer	1	1	7	1
+layer	0	1	7	1
+layer	1	1	8	1
+layer	0	1	8	1
+layer	1	1	9	1
+layer	0	1	9	1
+layer	1	1	10	1
+layer	0	1	10	1
+layer	1	1	11	1
+layer	0	1	11	1
+layer	1	1	12	1
+layer	0	1	12	1
+layer	1	1	13	1
+layer	0	1	13	1
+layer	1	1	14	1
+layer	0	1	14	1
+layer	1	1	15	1
+layer	0	1	15	1
+layer	1	1	16	1
+layer	0	1	16	1
+value	0	-4	61	28
+value	0	-12	231	16
+value	0	-13	156	1
+value	0	-13	74	29
+value	0	-3	163	-7
+value	0	30	184	25
+value	0	15	9	16
+value	0	14	133	-16
+value	0	23	165	-15
+value	0	-1	178	-1
+value	0	-8	87	-11
+value	0	24	164	0
+value	0	-4	244	21
+value	0	3	6	27
+value	0	28	241	16
+value	0	19	-18	17
+value	0	10	-31	12
+value	0	3	224	13
+value	0	13	19	12
+value	0	30	-16	13
+value	0	-13	-7	29
+value	0	10	6	25
+value	0	11	-2	20
+value	0	20	110	-14
+value	0	22	200	-16
+value	0	8	279	26
+value	0	31	-7	25
+value	0	20	51	4
+value	0	17	180	-5
+value	0	10	133	-9
+value	0	29	215	18
+value	0	-16	9	18
+value	0	17	268	-15
+value	0	1	26	15
+value	0	9	37	2
+value	0	29	254	5
+value	0	14	265	-4
+value	0	3	229	9
+value	0	-2	241	5
+value	0	0	130	1
+value	0	17	170	28
+value	0	1	140	7
+value	0	10	172	1
+value	0	5	217	23
+value	0	0	143	14
+value	0	7	206	-14
+value	0	-5	66	-3
+value	0	-4	72	-1
+value	0	-10	163	-12
+value	0	-13	280	1
+value	0	25	69	6
+value	0	26	62	19
+value	0	7	207	-11
+value	0	20	59	-14
+value	0	25	6	17
+value	0	30	124	-16
+value	0	19	19	9
+value	0	6	134	-13
+value	0	2	206	-16
+value	0	-11	77	22
+value	0	28	74	17
+value	0	23	-24	2
+value	0	27	196	24
+value	0	26	18	-8
+value	0	8	-5	7
+value	0	3	-15	13
+value	0	28	128	30
+value	0	13	61	-3
+value	0	-7	-5	16
+value	0	20	80	7
+value	0	4	81	25
+value	0	-9	197	31
+value	0	-7	57	-3
+value	0	20	56	3
+value	0	0	3	-14
+value	0	4	12	1
+value	0	16	213	0
+value	0	30	247	12
+value	0	10	133	12
+value	0	15	90	17
+value	0	9	183	8
+value	0	-11	169	-3
+value	0	27	74	6
+value	0	-1	175	-6
+value	0	2	171	-7
+value	0	-4	159	23
+value	0	9	233	28
+value	0	31	126	15
+value	0	8	141	7
+value	0	27	25	27
+value	0	28	193	14
+value	0	5	-28	-14
+value	0	-12	-21	29
+value	0	-16	279	25
+value	0	-11	154	8
+value	0	0	264	27
+value	0	-14	74	-5
+value	0	26	57	20
+value	0	12	97	-9
+value	0	16	46	10
+value	0	1	198	8
+value	0	19	246	26
+value	0	-15	197	12
+value	0	-8	196	21
+value	0	5	72	-16
+value	0	-12	84	-4
+value	0	-16	17	11
+value	0	23	156	24
+value	0	12	135	3
+value	0	28	133	-16
+value	0	25	55	-5
+value	0	21	125	24
+value	0	-16	103	13
+value	0	30	91	26
+value	0	-11	90	25
+value	0	-12	193	0
+value	0	10	134	-6
+value	0	16	276	-6
+value	0	21	191	-10
+value	0	1	270	-7
+value	0	11	10	24
+value	0	24	176	10
+value	0	1	73	25
+value	0	29	275	6
+value	0	-1	147	-10
+value	0	31	243	4
+value	0	19	274	6
+value	0	-11	81	6
+value	0	8	56	25
+value	0	5	232	-6
+value	0	27	148	4
+value	0	3	44	19
+value	0	28	70	26
+value	0	13	143	10
+value	0	1	72	5
+value	0	-5	136	28
+value	0	23	130	21
+value	0	-3	123	13
+value	0	10	63	4
+value	0	7	47	4
+value	0	5	265	23
+value	0	26	146	14
+value	0	-1	139	10
+value	0	8	17	0
+value	0	15	94	-6
+value	0	19	164	11
+value	0	-16	-4	16
+value	0	16	193	19
+value	0	-10	271	3
+value	0	12	103	29
+value	0	31	20	29
+value	0	-7	2	20
+value	0	14	25	10
+value	0	20	220	15
+value	0	-10	273	16
+value	0	12	46	15
+value	0	-9	130	-9
+value	0	5	-1	10
+value	0	11	165	12
+value	0	9	171	6
+value	0	18	187	-7
+value	0	-2	187	16
+value	0	31	9	-16
+value	0	-13	252	26
+value	0	-11	128	6
+value	0	21	182	21
+value	0	-7	-11	8
+value	0	-5	-31	-8
+value	0	-1	-32	-13
+value	0	10	125	8
+value	0	-11	158	0
+value	0	-7	121	9
+value	0	30	268	4
+value	0	8	185	9
+value	0	-9	148	-9
+value	0	4	231	12
+value	0	20	126	-12
+value	0	28	191	2
+value	0	-9	175	-7
+value	0	-15	159	22
+value	0	19	194	-4
+value	0	18	185	-14
+value	0	-11	119	23
+value	0	-6	28	9
+value	0	11	182	13
+value	0	-3	257	20
+value	0	17	51	-7
+value	0	-9	134	30
+value	0	24	277	26
+value	0	4	-1	-15
+value	0	29	220	29
+value	0	-1	12	18
+value	0	18	73	15
+value	0	26	211	-3
+value	0	14	172	-2
+value	0	28	211	26
+value	0	-1	29	24
+value	0	-3	220	-16
+value	0	11	125	-4
+value	0	20	97	-10
+case	chaos-nether	0	16	578a0dcccb6651bb711fc3b484f89794a1532243f8962a3f70cbf042f34bc39e
+chunk	-1	-1
+chunk	-1	0
+chunk	-1	1
+chunk	0	-1
+chunk	0	0
+chunk	0	1
+chunk	1	-1
+chunk	1	0
+chunk	1	1
+fill	-16	0	-16	31	2	31	1
+random	0	3524234746640385354	6000	0,0,0,18650,661,30518,8597,2362,294,89,8666,5544,0,0,0,18650,661,30518,8597,2362,294,89,8666,5544,0,0,0,18650,661,30518,8597,2362,294,89,8666,5544,1,1,10,88,15182,11214,1,1,10,88,15182,11214,1,1,10,88,15182,11214,4926,8676,8555,16615,24197,8686,14739,8693,24333,16826,11722,11213,105,30521,15178,15180,15179,5474,5524,19170,8589,16796,6875,13062,24144,15178,15180,15179,5474,5524,19170,8589,16796,6875,13062,24144	-16	0	-16	31	100	31
+sources	-1	-1
+sections	-1	-1
+run
+enable	-1	-1	0
+retain	-1	-1	0
+sources	-1	0
+sections	-1	0
+run
+enable	-1	0	0
+retain	-1	0	0
+sources	-1	1
+sections	-1	1
+run
+enable	-1	1	0
+retain	-1	1	0
+sources	0	-1
+sections	0	-1
+run
+enable	0	-1	0
+retain	0	-1	0
+sources	0	0
+sections	0	0
+run
+enable	0	0	0
+retain	0	0	0
+sources	0	1
+sections	0	1
+run
+enable	0	1	0
+retain	0	1	0
+sources	1	-1
+sections	1	-1
+run
+enable	1	-1	0
+retain	1	-1	0
+sources	1	0
+sections	1	0
+run
+enable	1	0	0
+retain	1	0	0
+sources	1	1
+sections	1	1
+run
+enable	1	1	0
+retain	1	1	0
+propagate	-1	-1
+run
+propagate	-1	0
+run
+propagate	-1	1
+run
+propagate	0	-1
+run
+propagate	0	0
+run
+propagate	0	1
+run
+propagate	1	-1
+run
+propagate	1	0
+run
+propagate	1	1
+run
+set	12	66	16	11213
+run
+propagate	2	2
+check	30	38	-10
+set	28	84	7	18650
+set	-15	12	-9	105
+set	5	22	10	18650
+check	-15	147	38
+set	13	41	9	1
+set	27	79	14	0
+retain	2	0	1
+run
+set	25	59	31	8676
+set	-3	95	14	89
+set	5	70	30	16826
+set	14	66	-8	15182
+queue	1	0	14	1	0	0
+work
+on	0	0
+set	11	95	23	15180
+set	-10	51	21	15182
+set	15	110	3	18650
+set	18	54	-6	15182
+value	0	-14	152	-24
+set	-10	118	20	24197
+set	20	18	25	0
+run
+propagate	1	2
+set	0	18	-10	294
+queue	0	-1	12	2	1	0
+enable	1	-2	0
+retain	1	-2	0
+set	-11	17	9	2362
+set	10	62	31	294
+light	1	1
+set	15	96	-9	5544
+set	-16	36	-10	11214
+set	-3	19	0	13062
+set	16	3	4	15182
+check	8	69	12
+value	0	32	72	-20
+check	36	5	-21
+set	28	46	-9	15180
+check	-5	70	20
+retain	-2	-2	1
+propagate	2	-2
+queue	0	-1	-1	1	1	9
+run
+set	16	90	14	0
+check	31	243	24
+set	6	61	12	8686
+retain	-1	2	0
+set	-7	4	29	105
+set	-3	37	16	89
+set	-15	101	21	5474
+set	14	3	31	30518
+check	37	19	-7
+set	29	9	22	4926
+run
+set	29	14	8	11722
+queue	1	0	4	0	2	-2977035045433297911
+set	-8	59	11	1
+enable	-1	0	1
+set	-4	27	20	11213
+check	-20	55	20
+set	-3	100	29	16826
+run
+set	14	50	31	24197
+queue	0	2	0	1	0	0
+run
+propagate	2	2
+check	8	223	22
+run
+status	1	6	0	1
+set	21	74	12	15179
+set	-14	104	11	16615
+work
+set	23	44	10	0
+check	-6	102	-17
+value	0	-20	32	25
+set	-16	75	-12	6875
+set	16	21	-9	15182
+set	-7	106	21	8597
+check	33	214	-4
+set	17	44	8	8597
+retain	0	2	0
+queue	0	0	9	-1	1	5
+check	-19	208	39
+run
+propagate	-1	0
+set	17	44	23	2362
+check	-13	39	30
+run
+set	20	74	3	8597
+status	1	7	1	1
+retain	0	-2	0
+run
+on	-2	0
+set	-15	33	-9	5544
+set	16	117	30	30518
+set	-12	83	-16	24144
+set	-13	21	22	15178
+check	22	15	11
+check	22	179	-24
+set	24	113	13	11213
+run
+queue	0	0	13	0	1	7
+set	28	85	-9	8666
+run
+run
+queue	0	-2	12	-1	2	-2446862739441778723
+set	8	112	17	6875
+check	-12	137	-6
+run
+run
+propagate	-2	-2
+set	-13	58	16	1
+value	0	26	127	-18
+run
+retain	1	2	0
+set	15	0	-15	2362
+set	-9	12	-5	15182
+set	-8	11	6	10
+set	16	78	-16	11722
+propagate	-2	1
+status	0	12	-2	1
+set	29	101	4	6875
+check	19	154	19
+light	-2	1
+check	20	207	-6
+check	-16	254	-4
+set	-14	74	24	10
+enable	-1	0	0
+set	4	63	2	0
+set	17	67	14	5544
+retain	2	2	0
+queue	0	2	0	2	0	0
+propagate	1	-1
+queue	1	1	12	2	2	-7645087765381029285
+set	4	68	21	5474
+set	31	26	-12	89
+check	-15	43	15
+retain	1	0	0
+propagate	0	1
+set	27	90	-4	4926
+retain	0	1	1
+set	15	80	18	5474
+set	-10	119	13	19170
+retain	1	-2	0
+value	0	0	200	2
+set	15	47	16	0
+retain	1	1	0
+queue	0	1	4	0	2	-1173786606275432870
+set	-11	67	19	0
+check	-6	104	36
+on	-1	0
+status	2	2	0	0
+retain	1	-2	1
+status	2	12	-2	1
+set	20	55	-5	88
+set	15	42	25	5474
+check	25	91	28
+queue	0	-2	4	1	1	4
+check	-16	-6	32
+set	-10	81	1	1
+set	10	85	-5	294
+set	30	13	2	5544
+retain	-2	-2	0
+set	21	90	-11	11213
+set	10	3	-16	15179
+on	-1	-2
+set	-4	46	31	0
+set	-1	34	26	88
+set	15	20	-16	294
+set	7	94	4	10
+retain	-2	-2	1
+check	-22	151	-13
+run
+set	31	54	11	19170
+check	21	53	8
+propagate	2	-1
+set	4	114	-15	0
+on	1	2
+set	-9	70	-4	661
+retain	-2	1	0
+run
+status	-2	0	-2	0
+set	17	75	12	8666
+set	3	57	21	8676
+set	24	108	9	2362
+enable	0	-1	0
+set	4	119	-13	6875
+status	-2	12	-1	1
+set	10	18	2	16796
+check	33	182	0
+queue	1	-1	6	-2	0	0
+status	1	1	1	0
+check	-2	142	-24
+propagate	1	1
+set	28	14	-15	1
+enable	-2	2	1
+value	0	27	86	-2
+propagate	2	1
+on	-1	1
+set	11	103	-14	661
+set	15	10	-6	19170
+set	-6	41	4	19170
+check	-17	253	-4
+set	-2	44	20	15180
+run
+status	2	13	0	1
+set	-8	72	2	1
+set	7	55	3	5544
+set	-16	39	16	8666
+run
+set	22	44	-1	8555
+work
+set	30	84	5	8597
+enable	-1	-1	1
+value	0	19	198	28
+queue	0	1	2	-2	2	-4135582178281273469
+set	-12	54	21	89
+set	30	19	22	0
+set	23	76	21	15180
+set	10	94	31	0
+set	22	34	16	11214
+status	1	2	2	1
+set	-16	92	-3	14739
+enable	-2	0	1
+set	5	96	-3	11214
+set	2	32	8	24144
+set	11	115	13	2362
+check	3	232	38
+status	2	14	1	0
+enable	2	0	0
+light	-1	-2
+status	-1	4	2	0
+set	-3	48	15	5524
+queue	0	0	15	-2	1	12
+set	-10	34	-12	661
+set	-11	72	-3	8589
+status	-2	15	2	0
+set	-5	42	5	16796
+check	-20	12	14
+check	32	58	0
+check	0	2	33
+set	-1	71	-4	10
+queue	1	-2	2	-2	1	5
+set	18	66	14	10
+work
+run
+set	14	94	12	8666
+check	33	43	36
+work
+set	21	76	3	11722
+run
+work
+set	-2	13	-1	0
+run
+check	39	142	-14
+set	10	108	27	5474
+propagate	-1	0
+set	10	83	17	1
+set	-12	43	-6	15179
+set	-13	97	9	24144
+set	-12	68	-7	30518
+set	26	6	1	8666
+set	9	70	30	15182
+set	19	6	-16	15182
+run
+run
+set	-7	32	-15	2362
+enable	0	2	1
+set	14	75	11	294
+enable	-1	0	0
+run
+status	-1	4	-1	1
+set	-14	34	20	6875
+enable	0	-1	1
+work
+set	-7	75	13	8666
+retain	1	1	1
+set	10	100	24	5544
+set	29	55	27	15178
+set	-16	34	-12	11213
+set	12	54	-15	8676
+queue	0	-2	4	-2	0	0
+check	27	19	39
+set	-5	115	17	0
+set	30	23	23	1
+set	-2	75	18	88
+set	8	48	19	15179
+check	-10	139	39
+set	2	48	17	5544
+set	-2	94	24	11722
+on	0	0
+set	-2	96	11	8676
+set	-16	21	-8	15179
+run
+set	27	61	9	18650
+set	-1	20	-16	1
+enable	-1	2	0
+retain	-2	1	1
+set	28	78	31	0
+status	0	6	1	0
+status	1	4	0	0
+enable	-2	2	0
+check	-16	174	13
+set	-10	83	16	16826
+run
+check	-12	62	29
+set	18	38	14	10
+set	-7	111	9	0
+set	-7	119	24	1
+value	0	25	60	-6
+set	0	87	22	1
+value	0	-20	141	36
+work
+retain	-2	-2	1
+run
+on	1	-1
+set	17	83	-5	8666
+retain	-2	-1	1
+propagate	-1	1
+enable	-1	2	0
+queue	0	-1	5	-2	1	7
+status	1	2	0	1
+run
+set	0	42	-11	13062
+on	-2	2
+check	-8	6	10
+check	-5	88	-16
+enable	1	-2	0
+set	-16	115	5	8589
+run
+set	-11	70	-2	11214
+set	-7	26	6	88
+status	-1	2	-1	0
+value	0	-20	61	2
+propagate	-1	-1
+check	4	267	36
+set	8	56	15	88
+value	0	3	-29	1
+retain	2	1	0
+set	-11	118	17	16796
+set	16	0	30	30518
+queue	1	2	6	-1	2	8708497081434798815
+set	14	57	-2	0
+check	-17	187	-21
+retain	-1	2	1
+set	2	86	-16	0
+set	15	81	-3	8555
+set	7	33	22	10
+run
+propagate	-1	1
+check	-22	30	21
+run
+run
+set	-13	22	-4	0
+run
+queue	1	1	16	-1	1	3
+run
+propagate	-1	2
+propagate	0	-1
+set	25	60	-7	661
+queue	1	-1	4	-1	2	-1659169099532088493
+set	22	105	12	15179
+run
+set	1	12	-9	5544
+status	2	7	-1	1
+run
+set	-9	90	7	1
+queue	1	1	13	1	2	1863084055991848012
+set	-13	31	31	15178
+set	12	85	18	0
+light	-1	-2
+value	0	30	270	-15
+propagate	1	-1
+set	14	62	13	15179
+status	0	1	2	1
+retain	-2	-2	0
+propagate	2	0
+set	-15	108	-15	10
+check	23	152	33
+queue	0	0	2	-1	2	2237720573324616853
+on	1	2
+run
+set	-14	104	16	8597
+set	27	108	28	88
+run
+value	0	-8	246	30
+retain	1	0	1
+light	2	-2
+propagate	2	0
+run
+set	-11	4	1	8589
+status	2	4	2	1
+set	31	105	14	24333
+check	-21	203	22
+set	14	54	11	88
+run
+check	39	111	-17
+work
+on	-1	2
+status	1	13	-1	1
+set	8	52	6	8693
+set	-16	83	17	0
+set	6	68	0	1
+run
+set	-12	90	19	0
+set	6	17	29	30518
+check	18	211	34
+status	1	8	0	1
+value	0	6	26	32
+set	27	68	3	8693
+run
+value	0	-1	55	29
+run
+set	-11	105	3	8676
+set	18	22	-8	8589
+run
+retain	2	-2	1
+run
+set	-9	41	-11	8555
+queue	1	-1	2	-1	0	0
+status	1	6	1	0
+set	13	77	22	1
+set	29	38	-2	6875
+set	21	22	-5	0
+set	7	65	20	2362
+on	-2	0
+check	-12	250	22
+check	26	106	-7
+queue	0	-1	8	-2	0	0
+set	18	61	8	15178
+set	22	39	18	30518
+set	-9	93	21	18650
+retain	1	-1	1
+queue	0	1	0	0	2	5187219662222875515
+set	-3	56	5	88
+set	-13	113	30	1
+on	2	1
+set	26	19	26	18650
+on	0	1
+set	21	111	25	16796
+set	4	79	-12	8666
+set	-9	35	6	15178
+set	-8	81	-8	5524
+run
+status	2	15	1	1
+check	29	80	28
+run
+check	-24	51	21
+run
+set	19	42	-12	89
+check	-8	-14	-24
+check	-15	150	22
+status	0	1	2	1
+propagate	0	2
+queue	1	0	8	-2	1	1
+run
+work
+retain	2	1	0
+set	31	77	2	11722
+queue	1	2	-1	1	2	2531808985636671543
+check	23	251	17
+set	-1	48	22	5544
+set	-5	111	22	8597
+set	14	96	-4	10
+set	26	13	27	88
+set	-13	106	31	294
+status	2	9	1	0
+set	-2	97	24	5524
+retain	1	-2	1
+run
+set	6	71	-2	294
+value	0	-22	229	-10
+set	0	16	-15	24144
+check	1	78	39
+set	3	39	-8	30521
+status	-2	0	0	1
+queue	1	-1	4	-1	2	6533324792879853339
+propagate	-2	1
+set	-16	19	25	5474
+propagate	-1	1
+status	2	6	0	0
+set	13	11	-9	15182
+set	28	50	21	30521
+set	31	4	-10	1
+work
+set	2	24	22	0
+on	1	1
+set	-3	52	-12	16796
+set	13	76	-16	89
+set	13	103	21	11214
+set	5	39	-6	8666
+status	-1	7	1	1
+set	22	110	13	1
+set	-6	57	27	0
+status	-1	5	-2	0
+set	2	65	7	661
+status	0	5	1	0
+set	-9	24	2	15180
+run
+run
+set	-11	33	30	13062
+retain	2	-2	0
+set	-3	46	-10	294
+status	0	6	1	1
+run
+check	-14	173	24
+set	0	17	-13	8555
+set	26	84	28	661
+set	0	7	4	11214
+set	28	100	6	89
+run
+set	30	71	-5	13062
+set	3	105	14	8686
+set	-8	114	12	11722
+status	-2	4	0	0
+set	-5	80	30	24144
+enable	1	-2	0
+set	7	118	-10	24144
+check	-21	185	-4
+set	26	100	-3	5524
+set	28	82	-10	105
+retain	2	-2	0
+status	2	14	-2	1
+run
+queue	0	1	-1	1	1	2
+set	-15	53	19	16826
+set	-6	99	26	30518
+set	-11	64	-1	8597
+enable	0	2	0
+set	-12	64	1	15178
+set	30	96	-12	10
+set	24	72	9	89
+set	-5	94	31	0
+value	0	-15	218	6
+queue	1	0	15	-2	0	0
+set	23	97	0	88
+set	22	83	-1	8597
+status	-2	10	1	0
+retain	1	1	1
+set	7	27	19	1
+queue	0	-2	11	2	1	7
+status	-2	-1	-2	1
+run
+check	36	61	15
+set	3	39	-3	13062
+set	17	97	23	15180
+run
+set	-15	87	1	105
+status	2	1	0	0
+set	5	51	27	88
+check	37	85	10
+check	-14	188	-11
+retain	-2	0	0
+check	11	207	14
+set	13	60	27	661
+check	-6	260	-24
+propagate	0	-2
+set	-3	87	2	661
+set	6	98	23	11214
+run
+enable	-1	2	1
+check	35	193	22
+queue	0	2	4	2	2	6536600136230774358
+set	7	116	-11	8589
+set	-4	75	-5	10
+set	-15	58	28	10
+work
+run
+set	8	86	4	24144
+set	-8	5	19	0
+run
+set	-8	30	30	294
+set	12	43	-10	24197
+set	30	51	-15	10
+status	0	8	0	1
+set	-6	53	20	8555
+propagate	2	-2
+set	2	105	18	5544
+set	-8	25	23	10
+set	23	35	2	24197
+retain	-2	-1	0
+set	-9	10	20	89
+set	26	57	20	24144
+queue	0	-2	-1	-1	2	6672823183523600321
+run
+check	26	35	-19
+check	31	2	34
+run
+status	2	7	1	1
+work
+set	30	36	-15	661
+run
+status	2	16	-1	1
+set	-15	96	-2	8666
+set	8	19	1	5544
+set	28	116	10	15178
+set	-3	1	28	294
+set	-3	0	-6	8666
+check	36	24	39
+queue	0	0	15	-1	2	-188336123504741482
+run
+set	2	84	25	15180
+queue	0	-1	9	2	1	15
+set	15	116	10	1
+status	0	3	-1	0
+status	-1	2	1	0
+value	0	29	255	-2
+check	8	-15	31
+set	5	44	-3	89
+status	-1	11	-1	1
+set	22	68	-12	8597
+status	2	5	2	0
+queue	1	-2	6	2	1	4
+set	-15	118	-11	2362
+run
+retain	1	1	0
+set	-3	119	10	0
+run
+set	-16	112	10	8686
+retain	-2	-1	1
+propagate	1	2
+work
+on	2	-1
+queue	0	-1	10	0	1	11
+status	2	8	-1	0
+set	14	36	12	0
+run
+run
+value	0	3	251	37
+run
+set	-12	97	5	1
+set	5	92	10	294
+set	-1	101	-6	8666
+run
+set	-2	37	-7	30518
+light	0	0
+set	-11	29	7	88
+run
+run
+check	2	267	29
+value	0	16	229	17
+set	-4	1	11	19170
+set	10	101	-8	0
+set	4	20	1	15180
+check	16	69	23
+set	17	89	1	5474
+set	6	107	-3	10
+status	-1	13	0	1
+work
+set	-3	10	-5	8686
+retain	-1	-2	1
+value	0	-14	95	17
+run
+work
+set	1	24	-5	15180
+run
+set	30	2	13	0
+set	31	20	-10	88
+set	-13	75	22	5544
+set	17	27	-13	8666
+queue	1	-1	12	2	2	-5481133610748573893
+check	6	205	28
+status	1	9	1	1
+run
+set	3	62	28	1
+set	11	15	5	11722
+queue	0	1	14	1	1	7
+run
+status	0	12	0	1
+set	-15	116	20	88
+set	14	66	-3	15182
+status	0	1	2	0
+check	6	101	37
+set	-4	94	-5	13062
+status	1	0	1	0
+set	17	45	24	18650
+value	0	18	269	39
+run
+queue	0	-1	14	0	0	0
+run
+set	29	66	20	19170
+set	19	38	31	15180
+check	-18	-2	15
+check	-12	149	0
+on	0	-2
+value	0	38	93	-20
+value	0	11	169	23
+set	30	58	9	8686
+set	14	91	6	8555
+set	7	74	-12	13062
+run
+light	1	-2
+set	8	22	17	15180
+check	15	175	-13
+set	1	79	17	24333
+set	31	75	21	18650
+set	23	109	18	6875
+check	18	267	-5
+status	-1	7	2	0
+set	-6	111	-6	1
+queue	0	-2	4	0	2	-8610642051488192746
+check	5	255	27
+set	5	67	-2	10
+retain	0	1	0
+set	22	98	0	0
+queue	1	0	16	0	1	10
+on	2	1
+set	13	37	18	15182
+set	-15	96	20	89
+run
+run
+check	-6	87	-10
+set	-8	7	29	10
+set	-1	96	11	88
+status	1	12	-1	1
+status	1	14	-1	0
+retain	2	1	1
+on	2	2
+queue	0	0	2	0	0	0
+set	-5	46	-9	11214
+set	15	56	7	1
+run
+set	6	42	1	24333
+set	9	89	-5	0
+check	-10	216	31
+propagate	-1	-1
+run
+run
+set	1	72	26	11722
+set	4	10	5	13062
+set	18	18	-1	24333
+set	-7	78	-6	8686
+propagate	2	-1
+check	-19	127	-22
+set	14	78	18	5474
+set	-11	6	-1	8676
+value	0	37	262	28
+set	-5	39	22	661
+set	-9	29	-16	15180
+status	-2	12	-2	1
+set	-6	100	20	18650
+enable	2	-1	1
+set	19	9	15	8686
+check	20	256	31
+check	-6	66	17
+set	28	75	-10	8555
+check	36	253	22
+status	-2	8	0	1
+on	0	1
+set	-7	103	16	8597
+set	29	7	10	6875
+set	-5	68	26	8666
+check	-7	127	-5
+set	27	46	27	15179
+set	2	112	-15	661
+set	-9	39	3	8686
+retain	2	0	0
+propagate	0	1
+set	15	35	3	89
+set	1	118	28	16826
+set	-15	64	-14	14739
+status	-1	9	1	1
+set	-10	58	14	24144
+set	6	56	17	5544
+queue	0	1	7	-1	0	0
+on	-1	0
+set	3	85	-15	88
+check	38	54	24
+run
+set	16	111	-10	661
+check	2	38	-22
+set	0	44	8	30518
+check	21	269	-15
+status	1	1	1	1
+set	-10	47	-7	8597
+queue	0	2	16	2	0	0
+enable	2	0	0
+set	24	47	-13	294
+set	-10	3	3	8693
+set	0	99	24	24144
+run
+set	12	102	23	15182
+set	17	79	11	16826
+work
+set	2	47	29	661
+run
+set	-16	39	-9	661
+value	0	-8	173	37
+check	20	222	35
+status	0	6	-1	1
+run
+set	-15	88	30	0
+set	1	79	12	16826
+set	-1	1	6	10
+set	21	75	-11	4926
+set	9	118	30	0
+set	24	87	-11	5524
+set	-12	5	13	8666
+retain	-2	2	1
+run
+queue	1	1	7	1	2	8663730688267446827
+set	16	4	23	11722
+set	14	48	10	11722
+queue	1	0	16	-2	0	0
+status	0	12	1	1
+run
+propagate	-2	1
+set	-9	59	-15	0
+enable	-1	-2	1
+set	3	117	19	1
+run
+set	0	48	21	11214
+on	2	0
+value	0	33	59	32
+set	-14	5	-4	294
+set	-10	54	8	8597
+set	14	51	2	10
+set	-8	33	28	1
+propagate	-1	2
+status	-1	5	-2	0
+set	29	101	-1	11214
+check	-6	-5	29
+enable	2	0	0
+set	-2	15	-8	24333
+set	-6	20	12	15180
+queue	0	-1	3	2	2	2236434859699214510
+on	0	-2
+check	-15	166	-20
+set	27	17	4	5474
+status	-1	15	1	1
+set	25	55	-3	8589
+check	17	-4	21
+status	-1	2	-1	1
+retain	2	0	0
+set	18	72	-10	16796
+on	1	-2
+value	0	6	254	-18
+set	11	60	15	11214
+propagate	1	2
+status	-1	10	0	1
+set	8	30	-15	30518
+queue	1	0	12	1	0	0
+set	26	26	-7	294
+check	-3	198	-12
+set	-12	53	6	5474
+set	-10	81	17	89
+enable	1	1	1
+retain	2	2	1
+set	14	68	-6	0
+queue	0	-1	8	1	1	6
+set	21	27	-4	0
+enable	-1	-2	1
+check	-15	215	-16
+set	-9	39	9	8666
+set	-3	3	24	10
+set	9	96	-1	6875
+set	-7	18	16	0
+retain	-1	1	1
+run
+set	30	114	-15	30518
+set	10	1	-13	5544
+queue	1	-2	4	-1	2	8018538487559717832
+set	6	67	0	661
+check	19	96	21
+set	30	14	28	89
+check	19	21	35
+check	-4	154	37
+check	-16	88	5
+set	0	106	26	294
+run
+queue	0	2	12	-1	2	-8443226513072653585
+run
+set	30	23	21	30518
+propagate	-2	0
+set	-14	99	13	30521
+set	-10	4	16	11214
+set	-3	73	-8	0
+work
+check	18	114	31
+check	33	157	-6
+run
+value	0	6	123	0
+set	4	118	-4	2362
+run
+status	2	3	2	1
+queue	1	0	13	0	2	-1232752619506994864
+run
+set	7	13	-13	0
+set	8	5	14	294
+set	23	53	-1	1
+queue	0	0	1	-1	2	1346309986977550910
+light	-1	-1
+status	1	6	2	0
+set	7	83	4	0
+set	30	2	9	18650
+retain	2	1	1
+retain	-2	2	1
+value	0	-19	111	-22
+status	1	13	2	1
+queue	0	0	1	-2	1	11
+set	-9	37	12	8666
+run
+set	19	49	16	30518
+run
+set	13	103	0	8666
+set	13	39	27	8693
+set	11	68	-8	10
+set	-12	80	12	8597
+run
+status	-1	6	1	0
+set	0	38	4	0
+set	23	49	-15	11213
+enable	-1	1	1
+queue	1	-2	16	0	2	-6803054188737560748
+value	0	31	221	-4
+check	33	234	-5
+set	17	77	20	11213
+on	-2	2
+check	-15	186	37
+run
+value	0	34	203	-15
+set	2	23	0	11214
+set	21	60	27	30518
+check	-13	259	16
+work
+set	-15	80	31	1
+on	1	2
+run
+check	-12	53	4
+on	-1	-2
+value	0	-13	15	22
+set	29	89	5	14739
+propagate	0	-1
+value	0	-7	-11	-17
+set	3	85	-12	13062
+set	29	36	29	30521
+check	26	50	28
+set	-2	45	-4	0
+run
+set	1	97	17	8676
+retain	2	2	1
+queue	1	1	9	0	1	4
+set	2	116	12	8693
+value	0	-2	163	-15
+set	3	85	-2	8589
+status	-2	4	1	0
+run
+set	7	38	30	5474
+value	0	24	69	9
+set	20	40	-2	1
+set	-14	39	-6	5544
+run
+set	8	111	18	1
+set	29	65	7	0
+set	13	113	2	30518
+retain	0	-1	1
+set	2	41	-16	8597
+queue	1	0	12	0	2	-5646825161015028626
+check	18	186	30
+propagate	1	-2
+run
+enable	-1	-1	0
+run
+set	6	117	24	8666
+set	-14	21	-15	14739
+queue	1	2	0	1	0	0
+run
+set	7	106	16	24333
+set	26	18	-7	15182
+set	-14	97	-11	15182
+on	2	2
+check	-12	21	17
+enable	0	1	0
+check	4	37	-3
+set	1	23	5	8693
+run
+set	-11	102	22	8666
+enable	-2	0	1
+propagate	2	1
+set	20	28	7	11214
+set	13	32	30	294
+enable	2	0	1
+status	0	0	1	0
+set	-1	35	26	88
+status	-1	-1	0	1
+set	-5	5	10	88
+run
+check	36	87	13
+value	0	34	126	26
+run
+status	0	1	-1	0
+run
+set	4	98	18	24144
+queue	0	1	0	1	2	2271400682839019328
+check	12	177	-24
+set	26	5	4	14739
+set	12	26	30	1
+set	-6	49	27	11214
+run
+queue	1	-1	13	-2	1	1
+set	6	103	16	8666
+set	-9	51	-2	10
+check	39	220	23
+check	37	91	14
+set	-2	93	3	1
+run
+set	12	14	21	16796
+run
+set	23	81	9	8686
+set	19	108	17	88
+set	31	46	24	16615
+value	0	-14	120	28
+run
+set	18	66	4	24144
+set	14	101	26	11214
+set	-16	16	31	16615
+set	31	3	-3	89
+set	-5	5	24	6875
+run
+retain	1	2	0
+check	38	155	9
+set	25	92	21	2362
+set	24	103	17	15179
+set	5	108	-16	8555
+retain	1	-1	1
+retain	2	-2	1
+set	5	105	15	8666
+on	1	-1
+run
+run
+enable	0	1	1
+check	27	217	31
+run
+set	23	50	19	5524
+on	-1	-2
+queue	0	-2	15	1	2	-6165410113119676509
+set	20	22	1	30518
+check	14	21	-10
+set	1	0	0	1
+propagate	1	-1
+propagate	-1	1
+set	29	95	-14	11214
+propagate	-1	0
+status	1	8	-2	1
+set	-5	75	12	13062
+retain	-1	1	1
+run
+work
+set	22	44	1	89
+status	-2	2	0	0
+value	0	19	-27	23
+run
+status	-1	8	1	0
+set	19	25	-6	8597
+status	-2	11	2	0
+check	35	168	-9
+set	27	83	-16	294
+set	2	68	-14	294
+set	16	3	-7	1
+set	7	92	-1	8555
+retain	0	-2	0
+status	-2	1	0	1
+work
+retain	1	-2	0
+run
+set	2	2	30	30518
+run
+run
+set	-14	59	25	16615
+light	-1	-2
+retain	-1	1	1
+run
+queue	1	-1	3	0	1	6
+retain	2	-1	1
+set	13	40	31	5544
+run
+set	-6	83	9	16796
+check	30	116	17
+set	15	106	9	16615
+set	30	84	11	10
+set	15	68	25	0
+enable	1	-2	1
+set	18	37	25	661
+retain	-1	-2	1
+status	-1	9	1	1
+set	21	50	5	15179
+value	0	36	274	-20
+run
+run
+value	0	-23	-31	22
+set	-11	15	6	14739
+check	0	106	-8
+set	15	72	13	15180
+propagate	2	-2
+set	-1	112	0	14739
+enable	1	2	1
+value	0	22	161	-11
+set	17	112	13	24197
+status	-2	1	0	1
+set	9	93	17	19170
+check	5	126	-9
+set	17	95	21	16615
+set	-13	103	5	15182
+retain	1	0	1
+set	22	72	-10	11214
+set	-11	37	6	15178
+set	17	56	22	11214
+enable	-1	-2	0
+set	6	56	-11	24144
+retain	2	-1	0
+set	-7	93	30	5544
+check	-22	157	-17
+retain	-2	1	1
+set	-8	62	28	11214
+set	-12	101	18	30518
+set	-11	10	-8	15182
+run
+set	26	25	31	8597
+set	15	90	-10	89
+set	17	84	22	8589
+set	22	38	-1	2362
+retain	-1	0	1
+enable	1	-2	0
+run
+set	21	35	-3	89
+queue	0	0	4	-1	2	7415450773353343573
+set	7	83	-15	8666
+status	-2	0	-1	1
+check	-3	129	5
+set	1	89	31	18650
+set	18	89	15	15180
+set	-8	67	31	16826
+check	34	223	5
+set	-3	118	8	8597
+status	-2	-1	-1	0
+status	2	9	-2	1
+propagate	-2	-2
+value	0	22	285	0
+set	11	97	14	0
+set	0	73	13	8597
+status	2	2	2	1
+status	1	5	2	0
+queue	0	-1	9	1	1	6
+set	21	4	-16	15182
+light	1	1
+set	-7	72	13	19170
+run
+queue	0	-2	3	1	0	0
+set	6	46	-1	16826
+propagate	-2	1
+set	22	102	0	24144
+propagate	1	2
+status	2	11	-2	0
+run
+enable	-1	-1	0
+retain	1	1	0
+status	-1	-1	-1	1
+work
+check	21	65	-14
+run
+retain	0	-2	1
+set	-14	119	-3	11213
+run
+check	26	266	-4
+set	28	75	17	6875
+queue	1	1	10	-1	2	-2178937280993726003
+set	1	101	29	8676
+set	-16	15	-16	0
+set	27	6	28	0
+set	-15	87	14	11214
+retain	1	2	0
+set	16	110	8	8686
+set	-3	24	-7	105
+set	31	82	12	11213
+set	17	35	18	1
+enable	1	0	0
+check	-6	14	32
+run
+check	-6	121	24
+value	0	-4	251	3
+set	31	24	20	10
+queue	1	-2	4	-2	1	12
+set	12	22	-8	10
+set	26	53	14	661
+propagate	1	-1
+enable	-1	-1	1
+set	10	101	-3	8589
+run
+check	28	218	24
+run
+light	-1	-1
+set	-6	74	10	0
+check	38	88	29
+set	-16	42	28	8597
+set	-15	8	-14	24144
+status	1	6	0	1
+value	0	13	16	20
+run
+queue	0	1	14	-1	1	5
+set	10	79	8	18650
+set	7	37	5	11214
+work
+queue	1	0	15	2	0	0
+status	2	2	2	1
+set	20	9	-4	16826
+set	-13	37	-5	18650
+check	-15	75	31
+set	29	104	29	0
+check	-2	168	-5
+set	-2	61	21	0
+set	18	55	18	11213
+set	28	13	6	294
+set	2	118	26	8666
+set	6	26	15	8686
+set	-4	69	25	10
+check	-15	81	22
+set	-5	76	-7	10
+set	0	42	19	24144
+value	0	21	-29	-6
+set	10	94	-3	2362
+set	21	54	-3	661
+set	10	91	28	1
+status	1	15	-1	1
+set	31	94	0	10
+run
+set	24	88	11	13062
+run
+set	7	9	-7	89
+set	-7	31	22	6875
+set	-14	15	16	30518
+set	19	26	22	0
+set	13	29	29	1
+run
+queue	0	2	8	1	0	0
+set	5	34	16	30518
+on	-1	2
+set	21	83	3	5524
+enable	0	0	0
+set	12	83	-1	294
+set	16	24	20	0
+set	21	45	18	16796
+check	22	28	21
+check	26	8	20
+status	2	-1	-1	1
+set	5	81	25	18650
+set	31	69	28	294
+light	2	1
+set	22	41	27	294
+check	29	133	3
+retain	2	-1	0
+set	28	61	-3	0
+set	21	112	-12	5474
+set	-13	27	26	0
+set	15	70	27	8597
+set	-11	3	-14	10
+set	16	102	-15	16796
+value	0	14	91	-11
+set	29	8	10	89
+set	-6	26	2	88
+set	-5	57	-4	0
+set	13	22	15	16826
+set	22	0	11	661
+check	3	45	19
+set	15	88	-1	15178
+run
+set	30	46	-10	1
+check	8	135	31
+run
+run
+status	1	1	0	1
+queue	0	-2	1	2	1	11
+work
+enable	1	-2	1
+run
+set	22	76	12	1
+set	-3	87	-12	16826
+set	-8	101	-15	19170
+on	-2	-1
+set	27	83	7	15179
+status	-1	15	1	0
+set	-11	35	17	13062
+set	1	106	5	18650
+set	-4	3	-4	30518
+set	6	106	2	6875
+set	-4	71	12	13062
+set	-15	57	-14	15182
+propagate	2	2
+queue	1	1	-1	-2	0	0
+set	-14	46	3	10
+set	0	36	-12	15182
+set	-6	99	19	1
+set	26	63	-1	15179
+set	4	101	-9	15179
+set	10	106	22	16615
+set	-3	43	18	8589
+status	0	0	-2	0
+queue	0	-2	11	-2	0	0
+propagate	2	-2
+enable	2	2	1
+set	6	60	1	661
+queue	1	2	1	-1	2	-5018958933725890996
+on	1	-2
+run
+set	-14	47	-1	11214
+set	7	61	14	15182
+set	10	56	-7	105
+status	-2	2	-2	0
+set	-13	28	7	5474
+set	-15	31	-9	11722
+set	19	49	31	10
+enable	0	2	1
+set	10	90	24	105
+set	11	73	-13	88
+set	16	103	-2	5524
+retain	-2	0	1
+set	19	98	20	11214
+run
+run
+value	0	11	268	21
+light	-2	0
+enable	-2	1	1
+set	-10	22	7	0
+check	-7	256	-9
+set	4	4	8	5524
+value	0	38	33	20
+queue	1	0	2	2	1	3
+queue	1	2	-1	2	0	0
+run
+value	0	-1	73	36
+set	2	31	30	13062
+queue	0	-1	8	1	0	0
+enable	1	2	1
+set	17	22	17	5474
+check	25	224	-17
+set	14	75	-16	8597
+queue	1	-1	12	2	2	7763464317834254466
+value	0	-15	39	31
+set	27	15	-14	8589
+check	6	217	25
+run
+set	-6	44	18	8666
+run
+value	0	11	113	11
+retain	0	0	1
+check	22	154	25
+on	-2	1
+propagate	0	1
+enable	1	1	0
+status	2	11	2	0
+set	22	34	16	18650
+run
+propagate	1	-1
+set	10	22	19	11214
+set	2	37	-8	2362
+set	14	105	-5	88
+queue	0	2	12	-2	0	0
+run
+check	-23	230	13
+run
+run
+propagate	-2	2
+check	0	37	23
+set	-6	39	13	4926
+work
+enable	0	-1	1
+enable	-1	-2	1
+value	0	26	132	-21
+work
+set	2	32	6	16615
+work
+run
+queue	1	-1	6	-1	1	3
+status	-1	2	-1	1
+set	-10	110	-7	661
+enable	-2	2	0
+set	12	59	-1	5524
+retain	-1	-2	1
+run
+set	25	10	-6	0
+run
+propagate	-1	1
+set	-11	29	11	24197
+set	-9	16	-2	11214
+run
+work
+set	-13	78	31	0
+status	2	5	0	0
+enable	-2	-2	0
+set	-4	10	26	24197
+status	-1	8	1	0
+check	-22	8	39
+check	28	192	12
+on	-2	0
+status	2	1	-2	1
+run
+set	2	66	-9	15180
+run
+set	2	102	16	18650
+queue	1	0	3	-2	0	0
+set	5	103	28	5544
+set	25	83	1	1
+set	7	38	2	294
+set	-12	108	-9	11214
+set	-3	77	30	8686
+value	0	1	203	38
+propagate	1	-1
+set	13	41	29	5474
+value	0	1	12	-17
+set	8	48	4	18650
+set	5	50	-12	8676
+status	1	15	1	1
+set	27	89	16	1
+check	-1	116	-5
+queue	1	2	5	0	2	1915011528709936047
+run
+set	6	23	19	1
+propagate	1	2
+set	-16	26	-13	88
+queue	0	-1	2	2	0	0
+check	12	32	34
+run
+set	-4	30	-8	5544
+set	28	63	16	13062
+retain	2	2	0
+set	-9	53	-3	24197
+set	22	37	23	15182
+value	0	16	67	-18
+queue	0	2	3	0	2	-7864313477088943154
+set	21	26	2	5544
+set	29	28	-7	11214
+set	0	66	9	24144
+queue	0	-2	15	1	1	15
+check	-11	144	21
+set	29	63	-14	18650
+retain	0	2	0
+on	1	-1
+on	-1	2
+set	-9	110	14	8686
+set	0	69	14	294
+status	-1	14	2	0
+value	0	30	106	-9
+set	-10	21	13	11214
+queue	0	1	1	0	2	-5633132044214575500
+status	2	-1	-2	1
+propagate	-1	0
+enable	1	-1	0
+status	2	5	-2	0
+run
+set	-15	17	-8	18650
+set	-13	2	22	16796
+queue	1	-1	16	2	1	14
+set	-6	108	23	0
+set	-4	66	8	0
+set	29	57	5	16826
+set	13	36	-12	1
+set	-11	107	-10	5474
+status	2	14	0	1
+on	-1	0
+set	24	92	12	30518
+set	18	19	-13	5544
+set	-6	104	-7	661
+check	-23	106	-16
+retain	2	-1	1
+status	-2	0	0	1
+status	-1	5	-2	0
+on	-1	1
+run
+status	0	5	-2	1
+check	38	3	22
+set	22	64	30	661
+queue	0	2	2	-2	1	2
+set	20	110	19	294
+set	-3	63	0	8597
+check	-1	267	28
+status	-1	13	0	0
+set	-2	40	-13	10
+run
+run
+set	10	87	10	6875
+queue	0	-1	1	-2	0	0
+status	-1	4	2	0
+set	24	85	-3	88
+set	11	101	-10	8666
+retain	2	-2	0
+set	7	6	31	11214
+retain	0	-2	0
+set	-1	21	5	105
+status	0	9	0	0
+enable	2	0	1
+set	20	82	-13	5544
+status	-1	6	1	1
+work
+value	0	-5	225	16
+enable	-1	-1	0
+set	7	1	4	30518
+set	-14	31	16	30518
+propagate	-2	-2
+set	-11	34	30	88
+propagate	-1	-1
+set	15	104	10	2362
+retain	2	1	0
+set	21	40	10	8686
+set	10	34	8	0
+set	19	28	28	89
+enable	-1	1	0
+check	22	135	-3
+set	-7	83	11	11722
+queue	0	-2	15	-1	2	8938914161156704153
+work
+enable	2	-2	1
+set	-5	118	8	6875
+value	0	-20	-26	33
+set	25	11	-9	88
+propagate	0	0
+set	8	50	31	0
+set	10	73	23	18650
+set	14	59	-3	0
+set	25	34	-10	30518
+status	1	12	2	0
+set	14	39	16	89
+set	27	93	4	18650
+set	4	100	-3	30521
+set	8	67	-4	11214
+propagate	-2	2
+queue	1	0	16	-2	1	5
+check	36	16	-17
+retain	-1	1	0
+check	-16	217	-24
+set	15	15	-9	0
+set	-10	93	18	294
+set	-11	100	19	8676
+set	14	117	-15	5474
+set	15	85	13	24144
+run
+queue	0	-1	6	-1	1	8
+queue	1	1	1	2	2	9205792191453600264
+set	-2	43	-15	1
+queue	1	-1	14	0	1	4
+set	14	27	24	16615
+check	-3	70	0
+set	23	119	26	18650
+set	3	117	-12	0
+set	15	14	12	10
+set	23	58	-14	10
+set	3	69	2	13062
+propagate	0	2
+set	-7	1	30	16826
+set	-5	106	21	0
+value	0	-14	17	-10
+set	19	119	27	6875
+work
+run
+on	-2	0
+run
+check	28	235	18
+queue	0	2	10	1	0	0
+work
+on	0	-1
+check	13	262	33
+set	20	60	16	8589
+set	11	27	17	11214
+check	1	133	1
+work
+queue	1	0	9	0	0	0
+propagate	2	1
+set	-12	79	-15	5544
+enable	-2	0	0
+enable	1	-1	0
+set	-7	35	-13	661
+set	-7	111	13	15180
+queue	1	2	8	-2	2	4419648526896476606
+set	25	91	9	15179
+set	-4	15	-8	15178
+set	30	89	-14	294
+queue	1	0	6	0	0	0
+set	30	58	21	1
+set	-12	99	28	30521
+set	-9	44	-13	11213
+status	-1	0	-2	0
+light	-1	-2
+run
+status	-2	11	1	0
+run
+enable	-2	2	1
+set	19	50	24	11722
+queue	0	1	1	0	1	3
+set	8	60	6	15180
+set	-14	34	-7	24144
+set	3	65	16	6875
+set	24	14	18	15178
+set	4	106	20	6875
+work
+set	15	0	-12	294
+on	-2	0
+run
+set	-4	23	4	13062
+run
+value	0	-7	201	-7
+retain	-2	-1	0
+work
+set	16	5	-8	1
+set	14	15	8	18650
+enable	0	-2	1
+retain	1	1	1
+set	29	9	16	10
+set	27	111	24	0
+set	16	23	21	1
+enable	1	1	0
+check	6	176	0
+status	2	14	-2	0
+set	-5	61	-3	11722
+check	12	-3	14
+check	25	122	38
+set	-1	10	-7	8589
+check	36	156	2
+queue	0	0	10	-2	0	0
+value	0	-16	-7	-24
+status	1	15	2	1
+retain	0	-1	1
+check	-15	270	-4
+set	13	54	-16	0
+run
+set	27	1	-7	15180
+on	1	0
+set	27	42	20	24144
+run
+status	-2	13	-2	0
+enable	1	-1	1
+run
+status	2	6	-2	0
+status	-2	2	1	0
+queue	0	1	2	0	1	14
+retain	2	-2	1
+value	0	39	142	4
+status	-1	16	-2	1
+check	5	115	2
+propagate	2	2
+retain	2	-1	1
+set	-13	106	-10	5524
+set	9	27	31	0
+light	-1	2
+set	6	31	12	661
+set	-11	24	-2	294
+set	16	23	-4	5544
+propagate	-1	-2
+set	-2	107	23	18650
+set	0	45	-8	6875
+run
+check	25	191	10
+status	0	9	-2	0
+set	-15	118	-16	5544
+queue	0	0	16	2	1	6
+run
+status	0	4	-1	1
+set	-10	83	12	1
+set	-1	106	7	13062
+set	-3	37	11	10
+propagate	0	-1
+set	28	0	-14	18650
+retain	-1	1	1
+enable	-2	0	0
+run
+run
+set	-9	54	29	15178
+run
+run
+set	-6	8	29	15180
+set	9	11	-10	89
+run
+run
+set	-13	32	-10	8555
+value	0	-4	228	21
+value	0	-5	5	32
+set	3	97	16	10
+set	5	106	8	5544
+set	15	99	27	8666
+set	15	13	-15	11214
+set	24	66	-16	15179
+set	-15	31	30	0
+retain	2	-1	1
+value	0	36	131	8
+check	-18	143	21
+run
+set	13	32	-4	19170
+set	8	41	2	294
+set	-8	81	-4	105
+set	1	76	-15	8686
+run
+set	28	114	12	0
+run
+set	-16	114	14	89
+check	15	66	3
+set	31	109	-16	18650
+check	-9	75	27
+run
+light	-2	2
+check	16	140	-13
+status	0	1	0	1
+set	-10	12	19	16796
+value	0	-8	197	-9
+check	-24	202	32
+set	17	72	-4	11722
+on	-1	1
+enable	2	-2	1
+status	2	4	1	0
+set	1	72	19	8676
+work
+set	10	87	17	8676
+set	21	88	-5	13062
+retain	-1	2	1
+status	1	4	1	0
+run
+set	28	119	-12	8589
+run
+set	14	92	15	8686
+retain	0	2	0
+set	-5	87	7	24144
+check	27	158	-12
+set	-1	86	25	15182
+set	-14	33	9	10
+set	16	11	-16	16615
+set	-7	29	31	10
+retain	0	-1	0
+set	-1	0	28	8555
+set	29	113	11	11214
+retain	-2	2	0
+enable	2	1	0
+queue	0	0	9	1	1	14
+set	20	7	16	19170
+set	27	70	29	294
+work
+set	24	14	-7	5544
+check	18	124	7
+status	1	1	-2	0
+retain	-1	2	1
+queue	1	0	13	2	0	0
+run
+propagate	-2	1
+run
+set	25	3	15	18650
+set	-10	4	25	16826
+value	0	10	197	-14
+set	19	31	7	89
+run
+queue	1	2	16	2	2	-6484293874758519682
+set	20	98	26	89
+set	-8	21	6	15178
+queue	0	0	7	-2	0	0
+set	15	92	22	1
+on	2	-1
+enable	1	0	1
+check	-1	53	34
+set	14	44	-3	4926
+set	28	104	24	5524
+set	28	98	-13	2362
+check	-13	173	11
+set	-2	57	-15	8597
+run
+status	-1	5	1	1
+run
+set	29	36	20	5544
+set	-14	66	21	10
+set	13	54	-4	10
+set	8	90	14	16796
+queue	0	0	1	-2	2	5260770390995195463
+queue	0	1	8	-1	2	-5957962540148104660
+set	5	44	6	89
+set	20	78	-1	13062
+value	0	-12	235	14
+run
+set	-15	68	15	88
+set	-8	26	26	0
+enable	2	0	0
+status	0	15	-1	0
+set	1	63	25	10
+check	9	169	29
+on	-1	-2
+set	31	99	-2	5474
+set	9	43	-16	8555
+set	11	58	16	15180
+queue	0	1	16	1	0	0
+set	15	51	14	0
+enable	1	1	1
+set	9	75	19	0
+set	-5	79	-6	8555
+enable	-2	-2	0
+set	-1	3	0	661
+status	-1	3	-2	0
+set	9	105	29	16796
+queue	0	2	12	2	2	-3871495472239005937
+set	3	56	27	8666
+set	14	113	21	10
+set	3	83	28	1
+check	37	130	-20
+on	0	-2
+set	24	63	5	14739
+check	-8	225	19
+set	2	29	5	13062
+value	0	23	265	17
+check	33	0	35
+status	-1	3	-2	1
+queue	1	1	5	-1	2	1338835479146771096
+set	16	11	15	5544
+set	8	112	6	5524
+set	9	92	12	30518
+value	0	6	200	-2
+propagate	1	2
+queue	0	1	-1	-2	1	1
+run
+set	31	80	30	10
+set	-10	82	-6	24333
+set	-15	1	-15	18650
+light	1	1
+check	35	244	5
+queue	0	1	11	0	0	0
+set	14	93	28	18650
+set	27	25	16	8597
+value	0	-15	201	37
+set	28	29	-16	0
+status	2	11	0	0
+run
+check	12	202	-13
+light	1	1
+set	22	92	15	5474
+set	-1	70	-4	19170
+run
+check	-17	114	-3
+run
+run
+queue	0	-1	3	0	1	11
+status	2	1	-1	1
+set	8	71	-6	15180
+set	9	86	-9	88
+set	-12	77	24	0
+set	-3	19	17	10
+set	-7	111	27	15182
+set	-8	62	29	294
+retain	2	1	0
+set	22	29	20	5544
+set	-16	34	-7	19170
+status	-1	7	-2	0
+set	4	29	-2	1
+propagate	1	-2
+work
+set	12	29	18	8666
+check	18	220	-18
+check	11	194	19
+status	-2	9	1	0
+run
+set	12	106	29	5474
+set	3	40	5	0
+queue	1	0	0	0	2	-2934184301109344887
+set	11	33	28	1
+run
+set	15	117	-7	1
+run
+set	2	112	27	661
+retain	2	-1	1
+status	2	11	1	0
+run
+set	-15	105	20	10
+value	0	13	286	6
+status	-1	4	-1	1
+set	-12	36	6	11214
+on	-2	-2
+enable	-1	-2	0
+check	19	262	3
+set	5	91	-10	13062
+enable	0	1	1
+status	-2	5	0	0
+set	23	98	3	16796
+run
+run
+check	17	192	29
+set	13	81	-16	8597
+set	27	90	-1	0
+set	31	117	22	89
+run
+run
+run
+value	0	39	168	-3
+work
+enable	2	-1	1
+work
+set	3	38	16	661
+check	3	56	29
+value	0	15	228	24
+run
+set	15	59	4	0
+check	-6	265	9
+run
+set	23	76	-10	6875
+run
+set	18	49	18	13062
+status	-2	10	-1	0
+set	12	28	28	30518
+set	-15	97	25	1
+set	12	114	10	0
+queue	1	-2	11	2	1	14
+value	0	-5	208	3
+run
+set	18	2	-15	5524
+set	28	60	-2	16796
+set	0	70	26	30521
+queue	0	2	5	1	0	0
+check	-17	210	13
+set	4	5	14	0
+light	0	-2
+retain	1	-1	0
+set	31	24	0	8555
+set	8	79	2	0
+run
+set	20	16	14	15180
+status	2	8	2	0
+propagate	-2	1
+run
+check	32	167	-3
+run
+propagate	1	-2
+set	-6	21	-11	18650
+on	-2	2
+run
+set	26	1	11	5544
+set	16	71	5	8693
+value	0	36	57	-12
+set	-12	73	3	294
+set	26	93	16	15178
+check	4	0	20
+set	26	65	-1	1
+set	-6	40	16	11722
+enable	2	-1	1
+status	-1	14	-1	1
+set	20	64	0	14739
+queue	0	-2	8	1	2	-3339592317561256695
+run
+enable	-1	0	0
+on	2	-2
+check	17	189	4
+check	33	267	-2
+set	19	18	10	8666
+retain	2	-1	1
+set	0	82	-12	30521
+run
+set	27	110	19	11214
+light	1	2
+set	24	35	16	14739
+run
+propagate	2	2
+check	38	32	26
+set	17	30	7	0
+check	-5	226	-22
+set	31	17	27	15182
+set	-15	30	22	88
+queue	0	2	0	0	1	3
+check	3	150	-1
+status	2	5	-1	0
+propagate	1	-1
+set	2	63	-1	105
+set	-12	109	-5	8666
+set	-8	38	-4	8666
+on	1	0
+set	27	87	26	11213
+set	-15	38	13	105
+set	27	65	29	5524
+set	-3	15	16	5474
+set	21	32	0	24197
+set	-3	103	-13	30521
+retain	0	-1	0
+set	-10	78	-16	5544
+set	-10	104	10	13062
+set	-16	63	13	8686
+work
+run
+run
+set	23	11	-12	8666
+set	12	12	24	15180
+run
+status	0	14	-1	0
+run
+set	-10	108	3	8597
+set	25	42	12	15180
+set	30	0	-16	8676
+status	-2	11	2	1
+set	5	57	-3	15180
+retain	-1	0	1
+set	11	47	-15	8676
+set	13	12	17	5544
+value	0	13	194	19
+set	28	37	20	1
+run
+status	1	12	-1	1
+set	10	86	-11	11213
+queue	1	-2	13	0	0	0
+set	-12	40	29	8686
+enable	0	2	0
+work
+set	31	79	15	13062
+set	21	57	-13	15179
+set	-9	42	1	88
+set	5	38	27	0
+set	31	105	4	2362
+light	1	2
+set	-3	85	9	5524
+propagate	-2	2
+retain	2	1	1
+set	22	31	-13	89
+set	13	56	24	8555
+run
+check	29	253	2
+set	21	6	-4	8666
+run
+set	-6	13	23	0
+run
+check	16	148	22
+set	0	16	15	294
+status	1	4	0	0
+set	-10	37	-9	294
+set	4	103	5	89
+set	18	13	14	8666
+set	24	60	10	6875
+propagate	1	0
+enable	1	1	1
+check	7	130	7
+check	-3	267	31
+queue	0	-1	14	1	2	-4182711012352085371
+set	15	3	31	8693
+queue	1	0	6	1	2	-6337005575235933630
+retain	-2	1	1
+set	-9	37	26	15179
+retain	1	-2	0
+set	15	15	10	105
+set	-16	3	23	11214
+status	0	-1	0	0
+value	0	10	95	15
+run
+set	15	39	7	0
+enable	0	1	1
+retain	2	1	0
+status	2	9	2	0
+set	-13	56	27	15180
+set	-16	29	-11	8589
+queue	0	-1	13	0	0	0
+run
+set	28	76	5	10
+on	0	2
+run
+set	-4	16	-15	24144
+set	11	103	5	1
+queue	0	1	-1	0	0	0
+run
+run
+check	13	130	8
+run
+queue	1	0	16	1	1	0
+value	0	-2	206	-21
+set	-16	9	21	24333
+set	1	78	13	0
+enable	1	-1	0
+work
+retain	-1	-1	0
+set	2	50	20	8597
+queue	0	1	9	-2	1	2
+set	17	89	23	2362
+queue	1	1	3	1	1	11
+set	28	53	-16	2362
+value	0	9	234	33
+set	22	112	14	0
+set	-10	111	12	1
+set	-5	10	30	6875
+propagate	1	-2
+run
+set	-3	11	-13	10
+set	13	101	15	8597
+set	10	7	30	0
+set	-15	94	-12	8589
+set	14	70	-14	0
+run
+on	0	0
+run
+status	0	12	-2	1
+enable	0	-2	1
+set	17	78	28	8555
+run
+set	-15	23	-9	10
+set	-9	79	1	24144
+status	2	13	0	1
+status	-1	4	0	0
+set	28	39	28	8686
+set	2	80	23	18650
+propagate	2	0
+set	8	112	31	661
+queue	1	0	3	0	1	7
+enable	0	-2	1
+set	5	69	28	294
+status	2	10	0	0
+run
+run
+on	-1	-2
+on	2	-1
+retain	0	2	1
+enable	-1	-1	0
+queue	0	0	12	-1	0	0
+set	26	46	25	8589
+set	8	5	14	10
+set	25	24	5	13062
+run
+queue	1	-1	1	0	2	2558283711657017585
+set	5	17	6	11214
+set	3	1	7	16796
+propagate	1	1
+run
+set	2	104	-7	15182
+set	-13	108	14	24333
+set	-5	115	12	5544
+set	-6	55	-5	6875
+set	-2	47	-11	24144
+set	-4	110	31	10
+set	4	28	-15	1
+retain	-2	0	0
+set	26	30	-2	8597
+set	11	17	-8	2362
+run
+set	13	104	-10	661
+status	2	7	2	1
+set	27	95	26	18650
+retain	0	1	1
+set	3	111	2	24144
+set	-1	89	23	0
+propagate	-1	1
+queue	1	0	7	1	0	0
+retain	-1	-1	0
+set	21	60	23	16796
+propagate	-2	-1
+set	0	100	3	294
+set	19	76	17	89
+run
+set	-10	69	15	24197
+check	26	259	36
+check	-22	58	23
+status	2	0	2	0
+set	14	10	30	0
+status	1	16	-1	0
+set	14	54	4	88
+check	1	269	-11
+enable	2	0	0
+set	-4	12	23	88
+set	18	92	-2	5524
+status	1	9	-2	0
+run
+retain	1	2	1
+status	-1	0	1	0
+queue	1	0	14	2	0	0
+run
+set	-2	12	-11	0
+set	-9	32	7	88
+set	5	94	16	15179
+check	-23	269	-17
+set	13	111	10	0
+run
+run
+propagate	-2	0
+set	9	115	-10	8666
+work
+check	-15	144	9
+check	-6	63	3
+run
+set	-13	92	14	8666
+queue	0	0	8	-1	2	2740503418909611486
+light	-2	-1
+set	-7	72	-10	11214
+run
+check	-15	112	-19
+queue	1	1	14	0	1	3
+set	-3	78	24	24197
+set	16	37	5	0
+set	17	106	13	8693
+status	0	2	-2	0
+set	-6	115	-9	10
+set	-10	87	14	6875
+set	14	7	18	88
+set	8	66	7	10
+set	10	115	-14	10
+set	-10	46	26	661
+check	13	187	21
+set	5	72	29	15178
+status	2	3	0	0
+propagate	1	-2
+check	30	208	-7
+set	30	63	6	0
+set	14	62	-1	88
+queue	0	0	4	-2	2	-7461766659406199097
+value	0	19	52	38
+on	2	2
+retain	2	0	1
+propagate	-1	0
+set	6	83	-13	0
+set	27	33	-2	294
+status	-2	15	-1	0
+run
+run
+enable	0	0	1
+value	0	-22	147	26
+queue	0	-1	1	1	0	0
+queue	0	2	16	-2	2	952859287546944446
+queue	0	-1	1	0	0	0
+check	25	102	21
+work
+run
+check	20	20	-12
+propagate	-2	0
+set	19	88	-8	1
+propagate	1	-2
+check	33	69	39
+status	2	9	1	0
+run
+value	0	34	173	-8
+run
+queue	1	1	9	1	1	5
+check	-20	247	37
+set	-8	47	0	2362
+set	9	0	22	0
+value	0	-1	23	14
+run
+set	26	39	31	11213
+propagate	-2	0
+run
+set	11	17	14	18650
+status	1	15	2	1
+check	-17	13	35
+status	0	6	0	1
+status	-2	9	2	0
+set	24	98	-2	89
+run
+status	2	1	2	1
+check	24	165	29
+set	-9	67	24	30518
+queue	0	1	8	-1	0	0
+set	12	99	21	8589
+check	26	85	24
+set	-2	40	-3	89
+check	3	130	17
+set	6	2	27	661
+set	20	58	1	8597
+queue	1	1	15	1	0	0
+set	23	98	29	8589
+queue	0	-1	9	-1	0	0
+run
+set	13	78	-1	30518
+set	-9	66	3	5544
+run
+set	18	78	25	0
+on	-1	2
+set	1	14	-7	30518
+status	-2	16	-1	1
+set	14	98	8	18650
+set	-6	103	6	19170
+set	19	102	4	294
+set	8	4	2	8666
+status	2	6	-2	1
+check	4	169	-12
+check	-18	138	-9
+set	20	55	30	8686
+retain	1	-1	0
+set	31	8	30	8666
+set	19	13	-15	5544
+set	-6	71	12	2362
+status	0	7	-1	1
+check	30	224	36
+work
+set	-5	17	17	0
+retain	1	0	1
+set	-6	34	-14	89
+status	2	15	2	0
+light	0	-2
+check	37	154	-3
+queue	0	2	7	0	0	0
+set	-4	26	30	5544
+queue	0	1	3	2	0	0
+check	26	7	16
+on	1	-2
+set	10	4	-7	15178
+set	-8	73	14	1
+set	9	19	20	0
+status	-1	2	0	0
+run
+run
+set	8	11	-8	0
+set	-7	59	-7	661
+check	-21	40	31
+status	-1	12	1	1
+set	27	66	-9	0
+set	29	76	-9	13062
+retain	-2	-1	1
+run
+light	-1	1
+on	1	-2
+check	22	203	-5
+enable	0	1	1
+run
+run
+status	2	4	2	0
+check	-8	231	-12
+set	25	42	7	1
+enable	0	-2	0
+set	0	37	19	8597
+set	22	92	-13	18650
+queue	0	-2	9	-1	0	0
+set	3	82	2	15180
+run
+status	0	9	0	0
+run
+queue	1	-2	13	1	2	4975913373764985646
+set	23	61	16	1
+check	39	-9	-12
+check	-15	232	-4
+retain	-2	1	0
+set	25	56	-7	13062
+check	-23	152	-6
+enable	-2	0	0
+set	-13	33	14	105
+set	-8	96	-15	661
+set	0	118	21	2362
+retain	-1	-2	1
+set	-10	119	-9	8686
+set	-2	98	-1	5544
+set	31	15	29	8555
+set	30	75	-12	88
+set	22	64	-13	11214
+set	-9	37	-8	4926
+run
+check	-16	75	39
+set	23	114	30	5524
+on	-2	-2
+enable	1	2	0
+run
+check	3	96	-16
+status	-2	7	-1	0
+run
+run
+set	12	11	-16	6875
+set	10	34	-2	11214
+set	10	70	29	0
+check	-7	40	-3
+set	-9	79	11	15182
+set	12	98	15	8589
+check	-14	-6	5
+run
+set	19	27	24	0
+status	1	12	2	1
+light	1	1
+set	29	105	3	30521
+set	-8	70	26	11214
+set	10	59	7	88
+set	17	117	0	15178
+set	-9	77	-14	18650
+set	-14	28	4	8589
+run
+set	16	85	-16	8597
+propagate	-2	0
+work
+value	0	-6	246	37
+set	-3	66	-15	13062
+enable	-2	1	0
+set	-5	77	20	8597
+set	24	111	6	18650
+run
+run
+set	19	53	20	15179
+enable	0	2	0
+check	39	262	6
+set	11	78	13	18650
+value	0	-22	193	27
+run
+run
+status	-2	4	2	1
+enable	2	-1	1
+enable	1	-2	1
+set	0	86	-7	8666
+retain	-1	1	1
+set	12	64	-9	13062
+check	28	73	27
+check	-23	197	-1
+set	-3	116	-12	0
+check	37	80	12
+status	0	-1	0	1
+run
+retain	0	-2	0
+check	-23	255	37
+set	0	111	-11	2362
+set	15	2	9	1
+set	-8	53	-15	88
+set	-14	74	31	15178
+run
+run
+set	17	33	26	0
+set	23	80	-13	294
+status	0	7	0	0
+set	21	28	2	8589
+set	18	50	31	15182
+retain	-2	1	0
+light	-1	-2
+set	15	80	8	24197
+run
+set	-4	102	-6	661
+set	23	119	15	661
+set	-15	108	-7	661
+set	13	8	31	89
+value	0	0	83	-18
+set	-14	81	30	1
+set	1	64	8	16615
+enable	2	0	0
+propagate	-1	1
+run
+queue	0	0	4	-1	2	-3285451112248245322
+set	14	64	3	1
+set	-1	108	15	2362
+run
+set	-16	87	-14	24144
+set	-9	117	-2	15179
+set	6	13	6	16615
+set	-9	28	-14	24144
+retain	-2	2	1
+enable	-1	2	1
+set	20	73	-11	0
+set	-10	8	18	8676
+run
+check	-10	114	-10
+run
+run
+run
+set	-7	10	19	0
+run
+set	8	37	-2	11722
+set	-2	107	-16	30521
+set	25	55	-13	89
+check	19	188	25
+queue	0	-2	7	1	2	-1203384421210959848
+set	24	56	23	661
+check	17	84	6
+set	18	46	1	0
+value	0	37	101	39
+run
+set	5	80	-13	30518
+set	31	102	28	661
+set	22	65	-3	4926
+set	19	14	17	8597
+set	0	31	-15	8589
+retain	-1	0	0
+run
+run
+set	-14	25	-13	0
+value	0	20	35	17
+retain	2	2	1
+set	10	18	-3	16615
+set	0	5	31	10
+set	-6	61	-4	5544
+set	-15	25	-16	8686
+propagate	1	-2
+set	11	36	-5	24144
+value	0	-15	13	24
+value	0	34	198	-16
+run
+set	10	75	27	1
+set	20	34	-1	11214
+retain	0	-1	1
+status	0	0	-2	1
+propagate	-2	-1
+set	28	55	27	10
+queue	0	-1	5	2	2	7409850395756411143
+run
+set	2	111	18	13062
+run
+retain	1	2	0
+enable	1	0	0
+queue	0	0	10	-2	2	-918830288415749500
+set	1	16	11	15182
+set	-7	23	7	10
+set	21	99	17	89
+set	25	32	-11	10
+queue	0	0	5	-2	0	0
+set	-10	35	13	13062
+retain	0	2	1
+set	-15	94	-6	8666
+run
+set	16	42	-13	30521
+set	-6	34	-6	294
+set	20	108	19	5474
+set	0	33	22	16826
+set	15	13	9	1
+set	24	22	28	1
+value	0	-21	83	28
+light	2	-1
+set	-7	33	22	661
+enable	-1	0	0
+run
+check	22	184	3
+status	2	8	-1	1
+set	5	19	-16	8676
+set	15	23	18	10
+set	-1	47	25	24197
+status	-1	14	1	1
+propagate	0	1
+status	1	1	-2	1
+set	30	47	-12	5544
+set	-12	115	18	10
+run
+value	0	23	60	-1
+set	9	114	23	18650
+set	26	13	-14	88
+check	37	149	16
+status	-2	-1	-1	0
+set	30	40	14	0
+status	2	2	2	0
+check	33	94	-10
+work
+check	38	91	-15
+enable	-2	0	1
+retain	-1	2	0
+status	1	15	-1	1
+run
+set	-4	113	24	10
+set	20	114	15	24144
+run
+enable	1	-2	1
+set	26	16	-13	294
+set	13	68	16	1
+set	-5	8	15	11214
+status	-2	1	2	0
+set	-14	81	1	2362
+set	31	118	-15	5544
+set	1	28	26	5474
+set	22	51	16	88
+set	26	17	13	5544
+retain	0	-2	1
+on	-2	2
+set	-7	32	-9	2362
+set	28	79	-3	16826
+propagate	1	2
+status	1	-1	0	1
+set	18	65	-3	13062
+run
+check	1	69	-12
+set	-7	28	4	16615
+set	18	44	6	1
+retain	1	-2	0
+queue	1	-2	15	-2	0	0
+queue	0	-1	14	1	0	0
+set	-4	110	-3	5544
+check	16	271	23
+set	25	78	30	89
+retain	-1	2	1
+check	5	98	9
+set	24	83	-5	8686
+set	-14	1	17	89
+set	5	51	6	89
+run
+set	-5	69	22	24144
+queue	0	-1	11	-2	0	0
+run
+set	-1	77	9	8555
+set	13	100	21	15180
+propagate	2	1
+set	-8	82	-7	11722
+check	-18	-3	8
+on	1	2
+set	-10	32	-14	8693
+check	8	50	4
+set	31	34	31	16796
+set	16	18	-13	5544
+check	20	75	3
+check	-18	150	-9
+queue	1	2	14	-2	1	13
+check	39	74	13
+value	0	32	117	-9
+check	9	185	1
+set	13	108	-3	0
+run
+run
+run
+queue	0	-2	0	1	1	4
+propagate	2	-2
+set	-11	68	9	88
+set	-9	114	-14	88
+status	-2	8	1	0
+value	0	37	159	-1
+set	11	107	-14	24197
+check	-8	237	8
+status	1	3	1	0
+check	-3	62	10
+check	-4	-7	-4
+run
+queue	0	0	16	-2	0	0
+status	1	14	0	0
+check	-7	93	24
+value	0	36	57	-21
+set	-10	43	5	19170
+value	0	36	245	-21
+set	26	28	15	0
+run
+run
+retain	2	1	0
+set	28	90	3	11213
+status	-1	16	-2	0
+check	29	103	-20
+set	-11	118	23	8589
+run
+run
+propagate	-2	-1
+set	-4	64	12	294
+queue	0	2	9	1	1	1
+on	-1	-1
+status	1	7	-1	0
+set	30	58	-8	15179
+set	27	9	-15	18650
+set	-2	72	16	11214
+run
+set	-9	107	26	15178
+set	-1	81	7	24144
+set	11	61	-1	8597
+set	17	99	-4	16796
+set	6	36	-9	1
+set	18	19	-2	8666
+set	15	44	-14	19170
+run
+set	-15	75	11	8597
+set	11	2	27	8676
+propagate	1	0
+set	-4	76	5	1
+set	-12	43	9	18650
+on	2	-1
+run
+queue	1	0	1	-2	2	-3971897704599195886
+set	26	55	-10	661
+run
+run
+enable	-2	-1	0
+set	11	33	14	6875
+value	0	21	262	18
+run
+value	0	-14	265	-10
+set	7	28	-9	11214
+set	8	7	-12	19170
+set	24	14	18	2362
+set	10	10	31	18650
+propagate	0	-1
+retain	-2	-1	1
+set	19	115	1	0
+status	-2	16	-2	0
+status	0	10	-1	1
+enable	-2	-2	1
+retain	-1	1	1
+run
+on	1	-1
+queue	1	-2	5	-2	1	9
+set	4	91	22	8597
+run
+retain	-1	0	1
+set	16	115	19	294
+on	2	1
+run
+check	21	154	-16
+set	-7	33	-3	5544
+set	13	99	3	16615
+retain	-1	0	0
+set	22	37	19	88
+set	18	76	30	18650
+value	0	22	268	-19
+retain	1	0	1
+set	-2	44	31	30521
+status	2	15	-2	1
+set	-5	9	-12	18650
+set	3	10	2	294
+set	-4	84	3	15179
+status	-1	1	2	0
+enable	1	-2	0
+status	2	-1	-1	0
+set	18	61	-2	8597
+retain	0	-2	0
+run
+check	24	132	26
+queue	1	0	16	-2	1	8
+queue	1	1	8	1	1	14
+set	-1	21	14	6875
+light	1	-2
+set	-7	46	-15	15180
+propagate	-1	1
+run
+set	0	99	21	15182
+queue	1	-1	-1	0	2	6049099214758469376
+queue	0	1	16	-1	2	5549316758416666714
+queue	0	0	12	-2	0	0
+run
+retain	2	-1	1
+queue	1	-1	16	-2	1	7
+set	-3	86	13	5544
+enable	-2	-2	0
+set	11	119	-13	24144
+set	-6	105	14	1
+value	0	39	253	9
+propagate	-2	-2
+set	30	89	-9	0
+work
+queue	0	1	9	-2	2	609874881677026348
+set	14	94	3	11214
+set	-11	86	16	11214
+retain	-2	1	1
+status	-1	8	1	1
+status	0	11	0	0
+set	-14	113	5	24197
+propagate	-2	-2
+on	-1	-2
+set	23	77	8	15182
+set	-4	71	6	8597
+status	-1	1	2	1
+status	0	12	-1	0
+enable	0	1	0
+work
+set	22	115	10	89
+set	15	62	-10	5544
+set	14	30	17	11214
+set	-6	99	6	0
+set	5	5	30	8666
+run
+set	-15	18	-4	16796
+check	-2	123	-2
+check	23	95	31
+status	-2	16	1	1
+set	23	22	22	1
+set	27	99	26	16796
+set	2	34	-9	0
+set	-3	38	13	294
+run
+set	22	26	25	30518
+check	-16	184	5
+status	-1	1	-2	0
+set	23	51	4	0
+run
+set	-6	31	-7	18650
+set	11	3	-1	13062
+queue	0	-2	13	2	2	-8717969554967757684
+run
+set	15	52	1	16796
+set	7	90	22	8693
+set	31	75	-6	15178
+set	15	57	9	8676
+retain	1	1	0
+set	17	20	20	30518
+set	31	119	-13	5474
+on	-2	0
+set	7	91	28	8597
+set	5	91	-14	1
+check	-15	162	9
+set	-4	78	22	24197
+retain	-2	0	0
+status	0	14	2	1
+run
+set	4	14	1	88
+set	25	67	14	11213
+set	19	92	15	0
+queue	1	-1	4	0	1	6
+status	-2	0	2	1
+on	0	-2
+set	15	13	0	15178
+set	0	57	20	8589
+status	1	5	1	1
+run
+retain	-2	0	1
+check	-14	160	-8
+set	15	22	19	0
+set	30	6	13	8666
+set	-5	93	21	11213
+set	1	49	8	15182
+run
+enable	-1	1	0
+set	23	39	18	24333
+status	-2	12	1	1
+run
+run
+set	-3	62	17	18650
+set	-4	56	9	15182
+propagate	-2	1
+set	24	29	-8	5524
+enable	1	0	1
+run
+set	13	16	-7	19170
+check	3	152	-22
+propagate	1	1
+set	30	26	28	8666
+set	10	16	-2	24144
+set	-14	77	2	105
+check	39	123	39
+propagate	2	1
+check	-8	226	2
+light	-1	-1
+set	-10	118	20	8666
+set	-9	20	7	5544
+set	1	101	31	8589
+set	17	70	10	4926
+run
+status	0	1	2	0
+check	16	177	33
+light	-2	1
+status	-2	4	-1	1
+check	21	144	-16
+queue	0	1	11	1	0	0
+set	-13	60	-7	89
+value	0	21	227	38
+set	7	43	-16	0
+set	9	104	15	16615
+run
+check	1	69	34
+set	18	84	15	15179
+enable	-2	2	0
+set	26	27	23	15180
+set	1	13	28	11214
+check	-4	116	-21
+status	1	4	-1	0
+status	-1	1	1	0
+propagate	-2	0
+set	7	59	-1	10
+run
+value	0	-4	105	25
+retain	0	2	0
+set	13	104	4	105
+check	-13	134	18
+check	17	0	6
+check	-2	33	19
+on	0	1
+run
+status	1	3	0	0
+retain	0	0	0
+enable	1	0	1
+value	0	-24	269	23
+status	2	11	-2	0
+retain	1	1	0
+set	-16	49	17	15182
+set	0	83	24	88
+retain	-1	0	1
+set	-3	110	13	1
+status	1	12	-2	0
+status	-2	8	-2	0
+propagate	2	1
+set	26	74	9	2362
+set	-15	75	-1	24144
+set	31	112	13	15180
+queue	1	0	4	2	2	-6455411298059206140
+work
+value	0	-21	38	25
+set	-1	84	29	0
+set	-7	4	12	30518
+check	1	62	-19
+check	-20	168	4
+set	14	119	10	5524
+set	17	33	23	0
+queue	1	0	12	0	2	3746416059332640875
+enable	2	1	0
+set	15	83	23	0
+set	4	31	18	1
+check	17	4	-15
+check	25	115	29
+enable	-2	1	1
+status	-1	1	-2	1
+set	6	83	16	24197
+check	3	113	28
+run
+value	0	33	15	-13
+queue	1	-1	13	-2	1	3
+set	2	69	11	24144
+set	-3	99	5	2362
+set	-10	34	8	89
+run
+value	0	27	141	38
+retain	2	2	0
+status	-2	14	0	1
+status	1	6	-1	0
+work
+set	-9	24	-13	19170
+queue	1	0	5	2	1	10
+queue	1	0	15	2	1	15
+propagate	-1	-2
+set	14	78	7	10
+set	-6	78	-12	6875
+set	-8	69	30	0
+set	-9	112	23	2362
+queue	0	-1	5	0	2	-799629437895212406
+check	-9	65	-6
+run
+queue	0	-2	11	2	2	-8833516420449218064
+queue	1	1	6	-2	1	13
+set	12	85	23	294
+set	23	86	28	88
+check	11	240	-9
+set	15	57	24	5544
+set	29	5	18	15179
+set	22	56	12	10
+run
+set	6	2	-3	8589
+set	22	28	12	30518
+set	-2	53	6	5544
+set	-3	28	-8	0
+retain	1	-2	1
+check	-6	27	31
+status	1	15	2	0
+status	1	3	-2	0
+set	4	55	-1	0
+queue	1	-1	2	1	0	0
+queue	0	-1	13	0	0	0
+check	23	169	1
+queue	1	2	11	2	0	0
+set	24	74	30	30518
+set	-7	83	10	8686
+status	1	15	-1	1
+run
+set	7	95	2	30518
+set	-5	7	21	294
+set	19	73	2	8666
+run
+set	14	114	12	8597
+queue	1	2	14	-2	2	-5375757431997185933
+light	2	1
+set	-3	107	-7	10
+set	29	6	29	1
+set	-3	96	26	14739
+set	13	51	18	11722
+set	3	57	21	89
+set	26	8	7	8693
+set	14	107	10	89
+enable	-2	2	1
+set	17	0	7	5544
+set	-7	82	29	1
+value	0	-21	-29	-1
+status	-1	14	-2	1
+set	-8	68	19	15180
+set	10	48	-2	30521
+check	28	148	20
+check	19	81	7
+set	6	41	31	294
+set	-13	88	8	30518
+run
+check	-22	3	-1
+retain	2	-1	1
+work
+set	10	37	22	24144
+work
+on	0	1
+status	0	8	2	1
+set	-6	7	29	1
+set	-11	101	-6	8666
+set	-6	70	30	8597
+status	-1	2	-1	1
+propagate	1	-1
+set	19	119	-1	19170
+run
+status	1	7	-1	1
+check	32	262	18
+queue	0	1	4	-2	1	12
+run
+set	-4	108	-4	0
+set	2	107	-16	15182
+on	-2	-2
+run
+enable	2	-1	1
+set	-4	73	13	15179
+status	0	-1	0	0
+set	22	20	-10	11214
+set	-6	111	-4	5474
+run
+set	-9	94	17	8686
+set	-12	90	30	2362
+status	0	7	1	1
+status	1	-1	0	0
+set	29	48	-8	0
+set	28	70	29	15178
+set	26	38	-3	11214
+check	-16	40	-11
+status	0	-1	2	1
+set	-1	9	31	8589
+light	-1	2
+set	-13	5	-10	14739
+retain	-1	-1	1
+queue	1	-2	9	2	1	13
+propagate	-1	-1
+set	19	116	19	4926
+set	17	42	17	88
+set	17	49	4	8666
+value	0	-2	128	17
+set	20	89	2	19170
+queue	0	-2	1	-1	0	0
+run
+check	-15	160	17
+set	21	84	-3	0
+set	20	98	-16	0
+check	39	94	18
+propagate	-2	-1
+status	-2	9	-2	0
+run
+work
+light	-1	-1
+on	-1	-1
+layer	1	-1	-1	-1
+layer	0	-1	-1	-1
+layer	1	-1	0	-1
+layer	0	-1	0	-1
+layer	1	-1	1	-1
+layer	0	-1	1	-1
+layer	1	-1	2	-1
+layer	0	-1	2	-1
+layer	1	-1	3	-1
+layer	0	-1	3	-1
+layer	1	-1	4	-1
+layer	0	-1	4	-1
+layer	1	-1	5	-1
+layer	0	-1	5	-1
+layer	1	-1	6	-1
+layer	0	-1	6	-1
+layer	1	-1	7	-1
+layer	0	-1	7	-1
+layer	1	-1	8	-1
+layer	0	-1	8	-1
+layer	1	-1	9	-1
+layer	0	-1	9	-1
+layer	1	-1	10	-1
+layer	0	-1	10	-1
+layer	1	-1	11	-1
+layer	0	-1	11	-1
+layer	1	-1	12	-1
+layer	0	-1	12	-1
+layer	1	-1	13	-1
+layer	0	-1	13	-1
+layer	1	-1	14	-1
+layer	0	-1	14	-1
+layer	1	-1	15	-1
+layer	0	-1	15	-1
+layer	1	-1	16	-1
+layer	0	-1	16	-1
+light	-1	0
+on	-1	0
+layer	1	-1	-1	0
+layer	0	-1	-1	0
+layer	1	-1	0	0
+layer	0	-1	0	0
+layer	1	-1	1	0
+layer	0	-1	1	0
+layer	1	-1	2	0
+layer	0	-1	2	0
+layer	1	-1	3	0
+layer	0	-1	3	0
+layer	1	-1	4	0
+layer	0	-1	4	0
+layer	1	-1	5	0
+layer	0	-1	5	0
+layer	1	-1	6	0
+layer	0	-1	6	0
+layer	1	-1	7	0
+layer	0	-1	7	0
+layer	1	-1	8	0
+layer	0	-1	8	0
+layer	1	-1	9	0
+layer	0	-1	9	0
+layer	1	-1	10	0
+layer	0	-1	10	0
+layer	1	-1	11	0
+layer	0	-1	11	0
+layer	1	-1	12	0
+layer	0	-1	12	0
+layer	1	-1	13	0
+layer	0	-1	13	0
+layer	1	-1	14	0
+layer	0	-1	14	0
+layer	1	-1	15	0
+layer	0	-1	15	0
+layer	1	-1	16	0
+layer	0	-1	16	0
+light	-1	1
+on	-1	1
+layer	1	-1	-1	1
+layer	0	-1	-1	1
+layer	1	-1	0	1
+layer	0	-1	0	1
+layer	1	-1	1	1
+layer	0	-1	1	1
+layer	1	-1	2	1
+layer	0	-1	2	1
+layer	1	-1	3	1
+layer	0	-1	3	1
+layer	1	-1	4	1
+layer	0	-1	4	1
+layer	1	-1	5	1
+layer	0	-1	5	1
+layer	1	-1	6	1
+layer	0	-1	6	1
+layer	1	-1	7	1
+layer	0	-1	7	1
+layer	1	-1	8	1
+layer	0	-1	8	1
+layer	1	-1	9	1
+layer	0	-1	9	1
+layer	1	-1	10	1
+layer	0	-1	10	1
+layer	1	-1	11	1
+layer	0	-1	11	1
+layer	1	-1	12	1
+layer	0	-1	12	1
+layer	1	-1	13	1
+layer	0	-1	13	1
+layer	1	-1	14	1
+layer	0	-1	14	1
+layer	1	-1	15	1
+layer	0	-1	15	1
+layer	1	-1	16	1
+layer	0	-1	16	1
+light	0	-1
+on	0	-1
+layer	1	0	-1	-1
+layer	0	0	-1	-1
+layer	1	0	0	-1
+layer	0	0	0	-1
+layer	1	0	1	-1
+layer	0	0	1	-1
+layer	1	0	2	-1
+layer	0	0	2	-1
+layer	1	0	3	-1
+layer	0	0	3	-1
+layer	1	0	4	-1
+layer	0	0	4	-1
+layer	1	0	5	-1
+layer	0	0	5	-1
+layer	1	0	6	-1
+layer	0	0	6	-1
+layer	1	0	7	-1
+layer	0	0	7	-1
+layer	1	0	8	-1
+layer	0	0	8	-1
+layer	1	0	9	-1
+layer	0	0	9	-1
+layer	1	0	10	-1
+layer	0	0	10	-1
+layer	1	0	11	-1
+layer	0	0	11	-1
+layer	1	0	12	-1
+layer	0	0	12	-1
+layer	1	0	13	-1
+layer	0	0	13	-1
+layer	1	0	14	-1
+layer	0	0	14	-1
+layer	1	0	15	-1
+layer	0	0	15	-1
+layer	1	0	16	-1
+layer	0	0	16	-1
+light	0	0
+on	0	0
+layer	1	0	-1	0
+layer	0	0	-1	0
+layer	1	0	0	0
+layer	0	0	0	0
+layer	1	0	1	0
+layer	0	0	1	0
+layer	1	0	2	0
+layer	0	0	2	0
+layer	1	0	3	0
+layer	0	0	3	0
+layer	1	0	4	0
+layer	0	0	4	0
+layer	1	0	5	0
+layer	0	0	5	0
+layer	1	0	6	0
+layer	0	0	6	0
+layer	1	0	7	0
+layer	0	0	7	0
+layer	1	0	8	0
+layer	0	0	8	0
+layer	1	0	9	0
+layer	0	0	9	0
+layer	1	0	10	0
+layer	0	0	10	0
+layer	1	0	11	0
+layer	0	0	11	0
+layer	1	0	12	0
+layer	0	0	12	0
+layer	1	0	13	0
+layer	0	0	13	0
+layer	1	0	14	0
+layer	0	0	14	0
+layer	1	0	15	0
+layer	0	0	15	0
+layer	1	0	16	0
+layer	0	0	16	0
+light	0	1
+on	0	1
+layer	1	0	-1	1
+layer	0	0	-1	1
+layer	1	0	0	1
+layer	0	0	0	1
+layer	1	0	1	1
+layer	0	0	1	1
+layer	1	0	2	1
+layer	0	0	2	1
+layer	1	0	3	1
+layer	0	0	3	1
+layer	1	0	4	1
+layer	0	0	4	1
+layer	1	0	5	1
+layer	0	0	5	1
+layer	1	0	6	1
+layer	0	0	6	1
+layer	1	0	7	1
+layer	0	0	7	1
+layer	1	0	8	1
+layer	0	0	8	1
+layer	1	0	9	1
+layer	0	0	9	1
+layer	1	0	10	1
+layer	0	0	10	1
+layer	1	0	11	1
+layer	0	0	11	1
+layer	1	0	12	1
+layer	0	0	12	1
+layer	1	0	13	1
+layer	0	0	13	1
+layer	1	0	14	1
+layer	0	0	14	1
+layer	1	0	15	1
+layer	0	0	15	1
+layer	1	0	16	1
+layer	0	0	16	1
+light	1	-1
+on	1	-1
+layer	1	1	-1	-1
+layer	0	1	-1	-1
+layer	1	1	0	-1
+layer	0	1	0	-1
+layer	1	1	1	-1
+layer	0	1	1	-1
+layer	1	1	2	-1
+layer	0	1	2	-1
+layer	1	1	3	-1
+layer	0	1	3	-1
+layer	1	1	4	-1
+layer	0	1	4	-1
+layer	1	1	5	-1
+layer	0	1	5	-1
+layer	1	1	6	-1
+layer	0	1	6	-1
+layer	1	1	7	-1
+layer	0	1	7	-1
+layer	1	1	8	-1
+layer	0	1	8	-1
+layer	1	1	9	-1
+layer	0	1	9	-1
+layer	1	1	10	-1
+layer	0	1	10	-1
+layer	1	1	11	-1
+layer	0	1	11	-1
+layer	1	1	12	-1
+layer	0	1	12	-1
+layer	1	1	13	-1
+layer	0	1	13	-1
+layer	1	1	14	-1
+layer	0	1	14	-1
+layer	1	1	15	-1
+layer	0	1	15	-1
+layer	1	1	16	-1
+layer	0	1	16	-1
+light	1	0
+on	1	0
+layer	1	1	-1	0
+layer	0	1	-1	0
+layer	1	1	0	0
+layer	0	1	0	0
+layer	1	1	1	0
+layer	0	1	1	0
+layer	1	1	2	0
+layer	0	1	2	0
+layer	1	1	3	0
+layer	0	1	3	0
+layer	1	1	4	0
+layer	0	1	4	0
+layer	1	1	5	0
+layer	0	1	5	0
+layer	1	1	6	0
+layer	0	1	6	0
+layer	1	1	7	0
+layer	0	1	7	0
+layer	1	1	8	0
+layer	0	1	8	0
+layer	1	1	9	0
+layer	0	1	9	0
+layer	1	1	10	0
+layer	0	1	10	0
+layer	1	1	11	0
+layer	0	1	11	0
+layer	1	1	12	0
+layer	0	1	12	0
+layer	1	1	13	0
+layer	0	1	13	0
+layer	1	1	14	0
+layer	0	1	14	0
+layer	1	1	15	0
+layer	0	1	15	0
+layer	1	1	16	0
+layer	0	1	16	0
+light	1	1
+on	1	1
+layer	1	1	-1	1
+layer	0	1	-1	1
+layer	1	1	0	1
+layer	0	1	0	1
+layer	1	1	1	1
+layer	0	1	1	1
+layer	1	1	2	1
+layer	0	1	2	1
+layer	1	1	3	1
+layer	0	1	3	1
+layer	1	1	4	1
+layer	0	1	4	1
+layer	1	1	5	1
+layer	0	1	5	1
+layer	1	1	6	1
+layer	0	1	6	1
+layer	1	1	7	1
+layer	0	1	7	1
+layer	1	1	8	1
+layer	0	1	8	1
+layer	1	1	9	1
+layer	0	1	9	1
+layer	1	1	10	1
+layer	0	1	10	1
+layer	1	1	11	1
+layer	0	1	11	1
+layer	1	1	12	1
+layer	0	1	12	1
+layer	1	1	13	1
+layer	0	1	13	1
+layer	1	1	14	1
+layer	0	1	14	1
+layer	1	1	15	1
+layer	0	1	15	1
+layer	1	1	16	1
+layer	0	1	16	1
+value	0	21	227	10
+value	0	6	95	11
+value	0	12	269	16
+value	0	4	44	-9
+value	0	9	166	-2
+value	0	0	105	-10
+value	0	-8	78	-2
+value	0	27	140	-8
+value	0	-11	-24	23
+value	0	31	229	30
+value	0	8	280	5
+value	0	25	238	0
+value	0	0	247	-12
+value	0	7	16	30
+value	0	17	103	31
+value	0	-12	75	26
+value	0	4	29	-15
+value	0	20	28	19
+value	0	1	-13	20
+value	0	-16	-6	-16
+value	0	0	142	-8
+value	0	-2	275	30
+value	0	-15	116	15
+value	0	-12	-3	5
+value	0	16	105	-11
+value	0	-4	25	-12
+value	0	28	73	22
+value	0	-4	-9	13
+value	0	-3	66	26
+value	0	-12	248	-10
+value	0	19	-2	-2
+value	0	17	213	-7
+value	0	-16	-3	-2
+value	0	-14	24	-13
+value	0	26	129	-12
+value	0	-11	118	-5
+value	0	29	39	-2
+value	0	2	219	11
+value	0	7	30	-9
+value	0	23	94	-2
+value	0	19	141	-9
+value	0	20	195	-7
+value	0	23	178	31
+value	0	-12	229	-6
+value	0	21	113	20
+value	0	15	94	16
+value	0	-14	157	23
+value	0	21	-8	-7
+value	0	-13	45	-2
+value	0	-9	-23	20
+value	0	18	196	8
+value	0	29	148	31
+value	0	25	30	18
+value	0	4	-2	12
+value	0	-6	265	22
+value	0	25	64	24
+value	0	-10	92	-11
+value	0	22	-7	21
+value	0	11	49	28
+value	0	9	227	-11
+value	0	24	119	13
+value	0	-4	236	-7
+value	0	23	33	24
+value	0	11	265	-15
+value	0	6	211	-8
+value	0	-6	14	11
+value	0	-3	161	0
+value	0	-16	185	19
+value	0	1	178	29
+value	0	2	165	-1
+value	0	16	274	-5
+value	0	20	146	7
+value	0	8	23	31
+value	0	12	-31	9
+value	0	29	84	-2
+value	0	10	87	6
+value	0	5	97	21
+value	0	-8	185	8
+value	0	-16	161	0
+value	0	-2	275	24
+value	0	-12	197	-1
+value	0	-4	43	21
+value	0	-10	239	1
+value	0	11	285	-6
+value	0	12	236	-12
+value	0	3	272	15
+value	0	-9	48	15
+value	0	28	195	0
+value	0	1	155	5
+value	0	-3	79	30
+value	0	12	39	5
+value	0	9	155	9
+value	0	-8	183	9
+value	0	22	165	-5
+value	0	24	2	28
+value	0	30	135	5
+value	0	7	104	-14
+value	0	5	81	-3
+value	0	2	92	-13
+value	0	-10	133	-16
+value	0	-13	70	21
+value	0	17	-17	-4
+value	0	5	9	12
+value	0	20	269	25
+value	0	7	17	-6
+value	0	-11	135	11
+value	0	11	2	4
+value	0	-3	190	-16
+value	0	13	275	13
+value	0	20	51	-14
+value	0	8	128	25
+value	0	2	281	16
+value	0	8	145	2
+value	0	24	198	2
+value	0	10	72	30
+value	0	-11	4	31
+value	0	-14	93	16
+value	0	-15	279	29
+value	0	22	122	15
+value	0	21	99	-1
+value	0	20	285	-13
+value	0	9	273	0
+value	0	1	11	21
+value	0	-13	33	9
+value	0	11	189	14
+value	0	-10	223	5
+value	0	5	-28	0
+value	0	-7	275	-5
+value	0	30	174	-2
+value	0	15	78	-1
+value	0	29	95	3
+value	0	25	254	0
+value	0	-7	228	-8
+value	0	5	108	7
+value	0	13	174	27
+value	0	3	153	13
+value	0	-10	8	20
+value	0	23	14	5
+value	0	1	198	7
+value	0	-14	66	13
+value	0	-12	240	21
+value	0	0	101	16
+value	0	8	-18	3
+value	0	21	178	14
+value	0	26	-12	1
+value	0	-5	140	7
+value	0	18	139	12
+value	0	30	181	8
+value	0	1	151	5
+value	0	-1	122	-9
+value	0	17	246	-7
+value	0	3	182	24
+value	0	22	219	0
+value	0	-6	98	2
+value	0	23	228	-12
+value	0	4	208	-2
+value	0	-5	135	29
+value	0	-16	116	5
+value	0	-2	31	11
+value	0	6	157	23
+value	0	-5	261	-16
+value	0	0	59	9
+value	0	-12	8	27
+value	0	19	69	-16
+value	0	18	240	13
+value	0	29	149	7
+value	0	6	73	-5
+value	0	-1	223	15
+value	0	8	81	13
+value	0	0	151	21
+value	0	23	57	21
+value	0	-12	181	9
+value	0	-9	243	-9
+value	0	5	45	7
+value	0	3	182	18
+value	0	-16	224	9
+value	0	-11	23	10
+value	0	-8	122	-5
+value	0	23	130	16
+value	0	-5	82	1
+value	0	16	117	23
+value	0	-7	223	14
+value	0	28	78	24
+value	0	-16	183	18
+value	0	9	102	24
+value	0	-6	52	-16
+value	0	10	40	31
+value	0	-9	105	22
+value	0	9	-4	-12
+value	0	-5	25	29
+value	0	-1	183	10
+value	0	-11	13	6
+value	0	17	117	7
+value	0	17	180	17
+value	0	-13	8	-2
+value	0	-2	-3	-6
+value	0	18	271	-15
+value	0	16	131	14
+value	0	-12	86	24
+value	0	19	179	14
+value	0	-8	232	4
+value	0	1	53	22
+value	0	1	134	-13
+value	0	-7	166	-6
+value	0	29	119	31
+value	0	1	267	27
+value	0	-14	-22	7
+value	0	-16	15	6
+value	0	-1	144	5
+value	0	7	-26	8
+value	0	-3	-27	-11
+value	0	9	21	29
+value	0	1	63	27
+value	0	25	171	27
+value	0	-16	49	-9
+value	0	-3	0	16
+value	0	-9	2	-14
+value	0	26	113	4
+value	0	22	70	8
+value	0	13	222	7
+value	0	6	287	-5
+value	0	18	241	15
+value	0	24	-25	-5
+value	0	8	96	7
+value	0	6	257	-7
+value	0	-12	-11	-7
+value	0	3	188	-4
+value	0	28	18	19
+value	0	0	218	-12
+value	0	7	135	17
+value	0	-4	157	19
+value	0	-5	110	-3
+value	0	-13	-13	18
+value	0	24	53	0
+value	0	12	80	7
+value	0	15	112	-7
+value	0	19	252	4
+value	0	-1	13	18
+value	0	-12	131	13
+value	0	31	103	8
+value	0	-4	82	2
+value	0	9	164	0
+value	0	17	-7	-7
+value	0	19	278	30
+value	0	0	0	-8
+value	0	-14	-4	11
+value	0	11	287	9
+value	0	4	232	18
+value	0	15	104	12
+value	0	23	182	10
+value	0	-6	274	-12
+value	0	-3	29	29
+value	0	-9	22	-2
+value	0	20	59	-5
+value	0	21	70	-14
+value	0	13	270	-12
+value	0	13	116	-8
+value	0	-13	99	20
+value	0	30	237	-4
+value	0	-3	181	-4
+value	0	1	267	14
+value	0	-2	223	0
+value	0	-11	157	3
+value	0	26	287	18
+value	0	12	278	-14
+value	0	3	81	5
+value	0	31	205	-11
+value	0	-12	4	10
+value	0	26	250	22
+value	0	3	18	19
+value	0	4	219	-6
+value	0	18	204	-16
+value	0	-3	48	13
+value	0	11	85	11
+value	0	-8	58	7
+value	0	-11	82	-2
+value	0	14	81	-16
+value	0	18	247	28
+value	0	6	-18	13
+value	0	25	-28	-13
+value	0	18	191	1
+value	0	25	1	3
+value	0	-4	220	-1
+value	0	1	159	2
+value	0	25	-31	18
+value	0	17	175	-7
+value	0	-14	69	-7
+value	0	-3	34	28
+value	0	-4	130	-11
+value	0	-16	155	12
+value	0	6	212	31
+value	0	30	127	-6
+value	0	31	145	20
+value	0	16	-1	2
+value	0	-7	220	1
+value	0	27	71	14
+value	0	16	143	-4
+value	0	-11	189	-7
+value	0	10	133	-5
+value	0	20	11	-13
+case	churn-no-sky	-64	24	a410183613ba8819d36e0f04e7d5a7e3583dce44a114e13760d78a86728e099b
+chunk	-1	-1
+chunk	-1	0
+chunk	-1	1
+chunk	0	-1
+chunk	0	0
+chunk	0	1
+chunk	1	-1
+chunk	1	0
+chunk	1	1
+fill	-16	-64	-16	-1	-64	-1	88
+fill	-16	-63	-16	-1	-63	-1	10
+fill	-16	-62	-16	-1	-62	-1	10
+fill	-16	-61	-16	-1	-61	-1	9
+fill	-16	-64	0	-1	-64	15	88
+fill	-16	-63	0	-1	-63	15	10
+fill	-16	-62	0	-1	-62	15	10
+fill	-16	-61	0	-1	-61	15	9
+fill	-16	-64	16	-1	-64	31	88
+fill	-16	-63	16	-1	-63	31	10
+fill	-16	-62	16	-1	-62	31	10
+fill	-16	-61	16	-1	-61	31	9
+fill	0	-64	-16	15	-64	-1	88
+fill	0	-63	-16	15	-63	-1	10
+fill	0	-62	-16	15	-62	-1	10
+fill	0	-61	-16	15	-61	-1	9
+fill	0	-64	0	15	-64	15	88
+fill	0	-63	0	15	-63	15	10
+fill	0	-62	0	15	-62	15	10
+fill	0	-61	0	15	-61	15	9
+fill	0	-64	16	15	-64	31	88
+fill	0	-63	16	15	-63	31	10
+fill	0	-62	16	15	-62	31	10
+fill	0	-61	16	15	-61	31	9
+fill	16	-64	-16	31	-64	-1	88
+fill	16	-63	-16	31	-63	-1	10
+fill	16	-62	-16	31	-62	-1	10
+fill	16	-61	-16	31	-61	-1	9
+fill	16	-64	0	31	-64	15	88
+fill	16	-63	0	31	-63	15	10
+fill	16	-62	0	31	-62	15	10
+fill	16	-61	0	31	-61	15	9
+fill	16	-64	16	31	-64	31	88
+fill	16	-63	16	31	-63	31	10
+fill	16	-62	16	31	-62	31	10
+fill	16	-61	16	31	-61	31	9
+random	0	-4012540225994964598	1500	0,0,0,18650,661,30518,8597,2362,294,89,8666,5544,0,0,0,18650,661,30518,8597,2362,294,89,8666,5544,0,0,0,18650,661,30518,8597,2362,294,89,8666,5544,1,1,10,88,15182,11214,1,1,10,88,15182,11214,1,1,10,88,15182,11214,4926,8676,8555,16615,24197,8686,14739,8693,24333,16826,11722,11213,105,30521,15178,15180,15179,5474,5524,19170,8589,16796,6875,13062,24144,15178,15180,15179,5474,5524,19170,8589,16796,6875,13062,24144	-16	-60	-16	31	-20	31
+sources	-1	-1
+sections	-1	-1
+run
+enable	-1	-1	0
+retain	-1	-1	0
+sources	-1	0
+sections	-1	0
+run
+enable	-1	0	0
+retain	-1	0	0
+sources	-1	1
+sections	-1	1
+run
+enable	-1	1	0
+retain	-1	1	0
+sources	0	-1
+sections	0	-1
+run
+enable	0	-1	0
+retain	0	-1	0
+sources	0	0
+sections	0	0
+run
+enable	0	0	0
+retain	0	0	0
+sources	0	1
+sections	0	1
+run
+enable	0	1	0
+retain	0	1	0
+sources	1	-1
+sections	1	-1
+run
+enable	1	-1	0
+retain	1	-1	0
+sources	1	0
+sections	1	0
+run
+enable	1	0	0
+retain	1	0	0
+sources	1	1
+sections	1	1
+run
+enable	1	1	0
+retain	1	1	0
+propagate	-1	-1
+run
+propagate	-1	0
+run
+propagate	-1	1
+run
+propagate	0	-1
+run
+propagate	0	0
+run
+propagate	0	1
+run
+propagate	1	-1
+run
+propagate	1	0
+run
+propagate	1	1
+run
+enable	0	0	1
+status	-1	0	0	1
+status	-1	-5	-1	1
+run
+propagate	0	1
+status	0	-5	0	1
+set	22	-8	3	8589
+enable	-1	-1	0
+queue	1	1	-3	0	1	9
+enable	1	1	1
+propagate	1	1
+layer	0	0	-3	0
+enable	0	-1	1
+queue	1	1	-3	0	1	4
+queue	0	0	-1	0	1	2
+layer	1	1	-2	-1
+value	0	10	-58	6
+queue	1	1	-2	1	0	0
+retain	1	-1	1
+queue	1	1	-5	0	2	-5581046937925556696
+set	9	-30	15	88
+light	-1	-1
+set	15	-52	1	8666
+layer	0	0	-4	1
+layer	1	1	-4	-1
+run
+enable	1	1	0
+value	0	11	-33	-12
+layer	1	-1	-5	1
+enable	-1	-1	1
+set	14	-19	-3	15180
+set	27	-15	18	1
+set	1	-58	16	10
+set	13	-46	-4	15180
+queue	1	0	-5	1	0	0
+layer	0	0	0	1
+propagate	1	-1
+value	0	-15	-25	-7
+work
+layer	0	1	-4	0
+layer	1	-1	-4	-1
+set	6	-56	10	16796
+status	-1	-1	-1	0
+queue	1	-1	-5	1	0	0
+layer	1	-1	-5	1
+status	0	-1	0	1
+enable	0	-1	1
+work
+run
+status	0	-4	0	1
+status	1	0	1	1
+queue	1	1	-1	0	0	0
+status	1	0	0	0
+retain	-1	-1	0
+enable	-1	-1	0
+status	1	-1	-1	1
+enable	0	-1	1
+queue	1	-1	0	0	0	0
+value	1	21	-76	14
+set	-4	-29	6	8589
+status	1	0	-1	1
+status	-1	0	0	0
+retain	-1	0	0
+propagate	0	0
+enable	-1	-1	1
+status	0	0	0	1
+queue	0	0	-4	1	0	0
+retain	1	1	0
+value	0	-14	-47	26
+value	1	7	-11	31
+queue	1	1	-1	0	1	13
+queue	1	-1	-5	-1	0	0
+set	9	-1	25	8666
+queue	0	1	-4	-1	2	5950727078327262792
+retain	1	1	0
+status	1	-1	0	0
+enable	1	1	1
+propagate	0	1
+status	0	-4	0	1
+layer	0	-1	-5	1
+retain	-1	-1	1
+layer	0	0	0	0
+enable	0	-1	1
+set	24	-23	-13	18650
+enable	-1	-1	0
+run
+queue	0	-1	-3	-1	0	0
+set	-6	-15	2	16826
+status	-1	-5	-1	1
+queue	1	1	-1	1	2	2839240531518700222
+layer	0	-1	-5	-1
+status	-1	-3	0	0
+retain	-1	0	1
+queue	1	0	-2	-1	2	2352432294829757309
+enable	-1	-1	1
+status	0	-2	-1	0
+enable	0	0	0
+value	1	5	-52	0
+set	18	-20	1	8555
+propagate	1	1
+light	-1	1
+value	1	-9	-51	17
+set	29	-7	1	8597
+enable	0	-1	0
+queue	1	-1	-4	-1	1	3
+queue	0	-1	-3	0	1	2
+status	-1	-5	0	0
+retain	1	1	0
+value	0	2	-5	16
+queue	1	-1	-4	0	0	0
+propagate	0	1
+queue	1	-1	0	0	0	0
+status	0	-2	0	1
+layer	1	-1	-5	0
+queue	1	0	-3	0	2	2448107147402593428
+queue	1	1	-1	-1	2	1629532734657894187
+layer	1	-1	-1	1
+queue	0	-1	-4	0	1	12
+layer	0	0	-3	1
+enable	1	-1	1
+set	16	-8	-4	15182
+enable	0	-1	0
+queue	0	0	0	0	0	0
+queue	0	1	-5	0	2	1492289614470731956
+queue	1	1	-4	-1	0	0
+propagate	0	0
+propagate	-1	-1
+layer	0	-1	-1	1
+work
+queue	1	1	0	1	2	8682392060600914422
+value	0	18	-94	4
+layer	1	-1	-4	1
+queue	1	-1	-3	1	1	9
+retain	1	-1	0
+retain	0	1	1
+status	0	-4	0	0
+layer	0	-1	-2	0
+queue	0	1	0	-1	2	7160046055011940352
+layer	0	0	-3	0
+status	1	-5	0	1
+layer	1	0	-2	-1
+retain	1	-1	1
+layer	0	1	-2	0
+set	17	-54	5	8693
+queue	1	-1	-2	-1	1	15
+layer	1	0	-4	-1
+propagate	-1	1
+set	-4	-15	-13	4926
+enable	-1	-1	0
+status	0	-3	-1	1
+status	-1	-3	0	0
+set	-6	-53	3	294
+layer	0	1	-4	1
+queue	0	1	-1	0	2	-1176444031646918293
+queue	1	1	-4	0	0	0
+queue	0	0	-2	1	2	456170143030713501
+run
+status	1	-4	1	0
+queue	0	0	-2	0	2	-1437341825244283409
+enable	1	0	1
+set	21	-42	-15	8555
+run
+propagate	0	-1
+enable	0	0	0
+layer	1	1	0	1
+set	31	-49	14	105
+enable	1	1	0
+set	-13	-15	17	30518
+status	0	-3	1	0
+status	0	-3	1	0
+queue	1	-1	0	1	1	3
+layer	1	-1	0	1
+layer	0	1	-3	1
+value	0	21	-93	-15
+enable	-1	-1	1
+queue	0	0	0	-1	0	0
+value	1	13	-10	28
+layer	0	1	-3	0
+layer	0	-1	-1	1
+queue	0	1	-4	0	1	8
+value	0	-5	-75	14
+status	1	-5	-1	0
+enable	1	-1	1
+queue	1	0	-4	1	2	-634598317636697718
+status	0	-2	0	0
+layer	1	-1	0	0
+status	-1	-2	1	0
+retain	-1	-1	0
+queue	0	0	-3	0	1	9
+retain	-1	1	0
+retain	1	-1	0
+layer	0	0	-4	-1
+status	0	-5	-1	0
+value	0	-11	-92	-14
+status	1	-4	1	1
+queue	1	1	-2	-1	1	14
+set	0	-44	1	8555
+queue	1	1	-5	1	1	12
+status	0	-1	0	0
+queue	1	0	-5	-1	0	0
+queue	1	0	0	-1	2	7481765084943270988
+layer	0	-1	-2	0
+light	1	-1
+set	-11	-59	2	24333
+queue	0	1	-5	0	1	14
+set	-8	-27	-5	8666
+status	-1	-1	0	0
+status	0	-3	1	1
+value	1	3	-6	22
+queue	1	0	-4	1	0	0
+set	22	-26	-14	5544
+set	-8	-57	14	24197
+layer	0	1	-4	-1
+retain	0	0	1
+queue	0	0	-4	0	1	1
+layer	0	1	-1	-1
+enable	-1	1	1
+enable	0	-1	1
+status	0	0	-1	1
+status	-1	-4	1	1
+queue	0	1	-2	1	1	3
+queue	0	1	-5	0	1	1
+layer	0	1	-4	0
+set	-4	-16	-14	11214
+value	0	-10	-47	1
+enable	1	1	1
+layer	1	1	0	0
+enable	-1	0	1
+layer	1	0	-3	1
+set	-3	-50	24	30518
+queue	1	1	-1	0	0	0
+layer	1	1	-5	1
+light	-1	0
+value	1	13	-65	1
+set	-8	-48	15	5474
+queue	0	0	-2	0	2	-1702522754376602708
+status	0	-3	-1	0
+work
+enable	0	0	1
+layer	0	0	-2	1
+run
+propagate	0	-1
+set	26	-8	17	0
+queue	0	-1	-5	1	2	-2557131295505352954
+queue	0	1	-4	-1	0	0
+status	-1	-5	-1	0
+enable	1	1	0
+set	-9	-25	6	8555
+run
+retain	-1	0	0
+layer	0	1	-5	0
+queue	1	-1	-4	-1	2	-6656794271086184059
+layer	0	0	0	-1
+layer	0	-1	-5	1
+status	1	-5	-1	1
+value	1	24	-66	-2
+set	26	-2	24	0
+enable	-1	0	1
+status	1	0	1	1
+value	1	-9	-14	-13
+value	1	-7	-81	26
+set	-1	-31	25	8686
+queue	0	0	-5	0	1	13
+layer	1	1	0	0
+run
+queue	1	1	-3	-1	0	0
+status	0	-3	-1	1
+enable	0	-1	1
+status	0	-5	1	1
+value	1	-11	-29	-5
+value	1	4	-35	31
+retain	-1	-1	0
+retain	-1	-1	0
+enable	1	0	1
+retain	-1	1	1
+queue	0	0	-5	-1	0	0
+status	-1	-1	0	0
+value	0	28	-35	1
+propagate	1	-1
+status	0	-4	1	0
+status	1	0	0	1
+propagate	-1	1
+value	1	26	-33	22
+value	0	-5	-19	24
+value	0	-9	3	8
+enable	1	-1	1
+status	-1	-1	-1	0
+layer	1	0	-3	1
+queue	1	0	-5	1	0	0
+queue	0	1	0	1	0	0
+enable	0	1	0
+status	1	-5	1	0
+layer	0	1	-4	-1
+status	-1	-4	-1	1
+queue	0	1	-3	0	0	0
+queue	1	1	-3	0	0	0
+queue	0	1	-1	1	0	0
+queue	1	1	-4	-1	1	12
+status	1	-2	1	0
+enable	-1	1	0
+retain	-1	0	0
+queue	0	-1	-5	0	0	0
+light	0	1
+queue	1	1	-4	-1	1	7
+retain	0	1	1
+value	1	-4	-20	21
+queue	1	1	-4	0	2	-8368045355328966639
+layer	0	1	-5	-1
+enable	0	1	1
+set	31	-4	25	89
+layer	1	-1	0	0
+status	0	-4	1	0
+propagate	1	0
+propagate	0	1
+layer	1	1	-3	1
+queue	1	0	-3	-1	1	4
+layer	1	0	-2	1
+status	1	-4	0	1
+status	0	-1	-1	0
+layer	1	-1	-5	-1
+status	-1	0	-1	1
+queue	0	0	-2	1	2	8678160949228425124
+status	1	-3	0	1
+status	-1	-1	-1	0
+retain	-1	-1	1
+retain	-1	-1	1
+set	14	-62	-13	5474
+run
+retain	-1	0	0
+value	0	-15	-52	14
+work
+retain	0	0	0
+layer	1	0	-3	-1
+propagate	1	1
+run
+layer	1	0	-3	0
+run
+run
+enable	1	-1	1
+status	-1	-3	-1	0
+run
+layer	0	-1	-5	1
+run
+layer	0	0	-5	-1
+work
+queue	1	1	-4	-1	2	4179717245669847601
+layer	0	0	-3	0
+enable	-1	-1	0
+queue	0	-1	-3	0	0	0
+status	1	0	1	0
+retain	-1	-1	1
+value	0	-10	0	15
+retain	1	-1	1
+queue	1	-1	-2	-1	1	2
+queue	0	0	-1	0	0	0
+queue	0	1	-5	-1	1	12
+run
+status	-1	0	1	0
+queue	0	-1	-4	0	0	0
+layer	1	0	-2	-1
+propagate	0	-1
+set	29	-15	4	24333
+queue	0	1	-4	1	0	0
+enable	0	-1	0
+work
+status	0	-3	0	0
+set	-4	-61	-15	294
+retain	0	-1	0
+work
+propagate	1	-1
+status	-1	-1	-1	0
+status	0	-5	-1	1
+status	-1	0	0	1
+enable	1	-1	0
+layer	0	0	0	-1
+layer	1	-1	-2	-1
+layer	1	1	-4	1
+value	0	22	-42	15
+status	-1	-5	0	0
+layer	0	0	-1	-1
+queue	1	-1	-2	0	0	0
+layer	0	0	-5	0
+queue	0	0	-4	0	2	-7974322199691570860
+layer	0	0	-2	-1
+light	0	-1
+run
+enable	1	-1	0
+queue	0	-1	-2	-1	0	0
+layer	1	0	-3	0
+queue	0	-1	0	-1	2	-4873123948363167984
+status	-1	-2	0	1
+retain	-1	0	0
+layer	0	-1	-3	1
+status	1	-4	0	0
+value	1	27	-85	20
+value	0	-3	-16	-1
+set	8	-50	-2	15179
+set	-1	-35	1	15180
+light	-1	0
+run
+queue	1	1	-5	0	0	0
+run
+value	1	15	-13	23
+queue	0	-1	0	1	0	0
+queue	0	1	-5	1	1	6
+layer	1	1	-5	1
+retain	0	0	0
+run
+queue	0	1	-2	1	0	0
+queue	1	0	-5	-1	2	1807648594288667669
+layer	0	1	-2	0
+queue	1	1	-5	0	2	-4181991254111561391
+layer	0	1	-2	0
+status	1	-5	1	0
+run
+run
+layer	1	1	-2	0
+layer	0	0	-3	1
+value	0	19	-47	2
+queue	0	0	-1	1	0	0
+queue	0	1	0	1	1	1
+status	0	-5	0	1
+retain	0	0	1
+layer	0	1	-1	-1
+queue	1	0	-5	-1	0	0
+light	-1	0
+status	-1	-5	0	0
+layer	1	1	-2	0
+propagate	-1	0
+status	1	-2	-1	0
+propagate	1	0
+queue	0	1	-3	1	2	-2565332244626874107
+set	-6	-31	20	15180
+status	1	0	1	0
+run
+enable	1	1	0
+layer	0	1	-1	1
+queue	0	0	-4	0	1	3
+status	-1	-4	0	1
+value	0	18	-45	25
+enable	0	0	1
+work
+value	0	16	-51	1
+status	-1	-2	1	0
+layer	1	0	-5	0
+enable	0	0	1
+layer	1	-1	-1	1
+value	0	-16	-32	-8
+enable	-1	-1	0
+queue	0	-1	-5	1	1	14
+layer	0	-1	-3	0
+queue	1	1	-4	1	1	6
+status	1	-1	1	1
+status	1	0	1	0
+layer	1	1	0	-1
+layer	0	1	-3	1
+layer	0	1	-3	0
+queue	1	1	-5	1	1	11
+enable	-1	1	0
+value	0	28	-41	23
+status	1	-5	-1	1
+layer	1	-1	-4	0
+status	1	-5	0	1
+propagate	0	0
+status	0	0	-1	0
+status	0	-2	-1	1
+status	1	-5	-1	0
+status	-1	-1	1	0
+propagate	1	-1
+queue	0	1	-4	-1	1	15
+enable	0	1	0
+status	1	-3	0	0
+run
+value	1	-7	-77	5
+layer	1	0	-1	1
+run
+enable	0	-1	0
+queue	0	-1	-4	0	2	7698904201102432873
+layer	0	-1	-3	-1
+status	-1	-1	0	1
+status	-1	-2	1	0
+layer	0	0	-2	-1
+layer	0	1	0	1
+queue	0	1	-1	-1	0	0
+run
+queue	0	1	-1	0	1	15
+queue	1	1	-1	0	1	7
+retain	0	0	0
+enable	-1	-1	1
+status	0	-5	1	1
+enable	0	-1	1
+enable	0	-1	1
+layer	0	1	-2	0
+queue	0	1	-2	-1	2	1315906487420611311
+layer	1	-1	-3	0
+value	1	-1	-6	29
+status	1	0	0	1
+set	-8	-59	-9	19170
+status	0	-5	0	1
+layer	0	-1	-3	-1
+set	0	-21	-1	294
+value	0	9	-33	0
+propagate	1	1
+status	1	-4	0	1
+layer	0	-1	0	1
+enable	-1	-1	0
+retain	0	0	0
+layer	1	0	-4	-1
+queue	0	1	-3	-1	0	0
+propagate	1	1
+value	0	-16	-32	11
+queue	1	1	-5	-1	0	0
+value	1	19	-14	21
+queue	1	0	-4	-1	1	6
+layer	0	1	-1	-1
+set	28	-25	17	15182
+layer	1	0	-2	0
+enable	1	0	0
+layer	0	1	-5	0
+layer	1	-1	-1	1
+retain	-1	0	1
+run
+status	1	-5	-1	0
+status	0	-4	-1	0
+value	1	15	-59	-6
+status	0	-3	1	0
+light	-1	1
+propagate	1	0
+run
+run
+enable	-1	1	1
+queue	0	0	-1	1	1	4
+queue	0	-1	0	-1	1	5
+light	-1	1
+layer	1	1	-5	-1
+queue	0	0	0	-1	2	-8528212558623085963
+queue	0	0	0	1	0	0
+status	1	-1	1	0
+layer	0	-1	-4	-1
+value	1	12	-14	14
+value	1	21	-1	2
+queue	0	-1	-3	-1	0	0
+light	-1	0
+status	-1	-4	0	1
+status	-1	0	-1	0
+enable	-1	0	0
+enable	1	-1	0
+queue	0	-1	-1	0	2	-2190838139574007291
+status	0	-3	-1	0
+retain	1	-1	0
+run
+set	-15	-36	-16	0
+layer	0	1	-5	1
+queue	0	1	-2	1	0	0
+status	1	-5	0	0
+layer	0	0	-2	1
+run
+queue	0	1	-3	-1	1	7
+run
+value	0	-8	-46	-1
+set	4	-30	-5	11213
+queue	1	1	-3	1	2	-3235683255992114630
+propagate	1	1
+run
+value	1	-3	-71	25
+queue	1	-1	-5	0	1	3
+run
+queue	1	0	-3	1	1	12
+retain	0	-1	1
+queue	0	0	-2	1	2	-5120381171465497181
+status	1	-1	0	0
+layer	1	0	-5	0
+work
+value	1	-3	-15	0
+retain	-1	1	0
+status	0	-1	1	1
+queue	1	1	-4	0	0	0
+queue	0	-1	-2	1	1	12
+layer	1	-1	-1	-1
+run
+enable	-1	-1	1
+enable	1	1	1
+queue	0	0	0	0	0	0
+retain	0	-1	1
+run
+retain	0	1	0
+enable	-1	0	0
+layer	0	0	-4	1
+queue	0	-1	0	0	2	-6875743753723284823
+retain	0	1	1
+status	1	0	-1	1
+status	-1	-4	1	0
+layer	0	0	-2	1
+queue	1	1	-4	-1	1	13
+value	1	11	-66	-5
+retain	-1	-1	0
+status	1	-5	-1	0
+retain	0	1	1
+status	1	-3	1	1
+status	1	-4	-1	1
+enable	-1	0	1
+layer	0	0	-5	0
+set	-10	-64	21	0
+set	21	-61	22	10
+queue	0	-1	-4	0	1	1
+enable	-1	1	1
+queue	0	-1	-4	-1	2	7770255944184194897
+queue	0	1	0	0	0	0
+value	1	21	-33	-1
+queue	1	0	-5	0	2	-3719122735772384626
+queue	0	-1	-4	-1	2	-8526681298476819651
+work
+status	0	-1	1	0
+layer	1	-1	-2	0
+layer	0	-1	-2	-1
+layer	0	-1	-4	-1
+work
+value	1	-6	-61	13
+status	1	-4	0	0
+layer	1	1	0	1
+value	1	18	-49	8
+queue	1	0	-2	-1	2	2179607753618486969
+layer	0	0	-3	-1
+queue	0	-1	0	-1	0	0
+enable	1	-1	0
+run
+queue	1	0	-2	0	0	0
+value	0	30	-7	2
+queue	0	0	-5	-1	2	1943540509708396053
+retain	-1	-1	1
+propagate	1	-1
+retain	0	0	1
+queue	0	1	-5	0	2	-5946476124424517577
+queue	0	-1	0	-1	0	0
+propagate	0	1
+value	1	1	-25	6
+status	1	-3	0	1
+propagate	1	1
+set	25	-47	12	5544
+propagate	1	0
+run
+retain	-1	-1	0
+layer	0	1	-2	1
+set	-5	-17	16	11214
+status	0	-3	1	1
+value	0	10	-35	-8
+value	1	20	-74	2
+queue	0	-1	-1	0	1	1
+status	0	0	1	1
+set	0	-26	-6	294
+enable	0	-1	1
+set	24	-34	-5	10
+enable	1	1	0
+retain	0	-1	1
+propagate	0	-1
+status	-1	-3	-1	1
+run
+status	0	-4	0	1
+retain	1	-1	0
+work
+set	-16	-57	-1	8666
+status	-1	-5	1	1
+queue	1	1	-4	0	0	0
+value	1	9	-62	21
+run
+value	0	11	-8	27
+set	-11	-64	-5	1
+set	16	-49	24	0
+set	-14	-9	21	0
+queue	0	-1	-5	0	0	0
+retain	-1	0	0
+run
+set	-11	-57	-11	30518
+layer	0	0	-1	1
+propagate	-1	1
+light	-1	1
+status	1	0	-1	1
+enable	1	-1	0
+queue	1	-1	-5	0	1	4
+retain	1	1	1
+status	1	-3	0	1
+enable	-1	1	0
+enable	0	1	0
+queue	0	0	-4	-1	1	1
+propagate	0	1
+queue	0	0	-4	1	2	3742674171953574832
+propagate	-1	0
+layer	1	1	-2	1
+set	8	-30	-14	11722
+value	1	9	-88	-6
+layer	1	0	-1	0
+propagate	0	0
+layer	1	1	-4	0
+queue	0	1	-1	0	1	1
+enable	-1	1	1
+retain	-1	1	0
+layer	0	1	-5	0
+queue	1	0	-2	-1	1	9
+value	1	5	-8	8
+set	22	-59	2	30518
+queue	1	-1	-3	-1	1	15
+status	0	0	-1	0
+set	30	-39	23	0
+queue	0	-1	-1	0	2	7178293656437178174
+status	-1	-2	-1	0
+layer	1	0	0	1
+layer	1	0	-5	-1
+queue	0	0	-3	1	2	-7916333295060210177
+set	-11	-33	-16	18650
+queue	0	0	0	0	0	0
+retain	-1	1	1
+queue	1	1	-4	-1	2	7072913757038489769
+enable	1	-1	1
+layer	1	-1	-3	-1
+enable	0	1	0
+value	0	0	-6	-9
+set	16	-37	29	1
+propagate	-1	1
+enable	1	0	0
+retain	1	0	1
+propagate	0	-1
+layer	0	0	0	-1
+propagate	1	1
+queue	0	-1	0	1	0	0
+retain	0	-1	0
+status	-1	-3	1	0
+set	-2	-32	6	8693
+layer	1	1	0	0
+run
+work
+light	0	0
+work
+enable	-1	1	0
+queue	0	-1	-1	1	2	8464203499505212306
+queue	0	0	-3	1	2	1378399365918743541
+run
+retain	1	0	0
+value	1	17	-4	12
+layer	0	0	-2	1
+propagate	-1	0
+layer	1	0	-3	1
+queue	1	0	-4	-1	0	0
+enable	1	1	1
+status	-1	-2	0	1
+status	1	-3	-1	1
+work
+retain	0	1	1
+status	0	-5	1	0
+enable	1	1	0
+queue	1	1	-5	-1	1	4
+queue	0	0	0	-1	0	0
+queue	0	1	-2	0	2	5338774595647605233
+run
+retain	-1	1	1
+propagate	-1	-1
+status	0	-2	1	0
+retain	-1	-1	1
+enable	-1	0	1
+propagate	-1	1
+run
+run
+run
+queue	1	0	-3	-1	1	5
+status	-1	-2	0	1
+run
+queue	0	-1	-3	-1	2	-235258300088838560
+status	0	-5	-1	1
+status	0	-1	1	0
+retain	-1	0	1
+queue	1	-1	-3	1	1	11
+retain	1	0	0
+layer	1	-1	-5	0
+queue	1	-1	-5	-1	2	4272855554984338131
+set	18	-13	-5	8666
+value	0	-1	-80	5
+retain	0	1	1
+value	0	23	-10	27
+layer	1	0	0	-1
+set	5	-31	13	30518
+set	12	-15	23	30518
+status	0	-5	-1	1
+layer	1	1	-3	0
+set	11	-58	-6	10
+enable	1	1	1
+set	18	-12	10	15179
+layer	0	1	0	-1
+layer	0	1	-2	0
+layer	1	-1	-1	-1
+value	1	18	-66	-8
+layer	0	1	0	-1
+value	1	-6	-85	28
+status	1	-4	0	1
+layer	0	-1	-1	1
+layer	0	1	0	0
+queue	0	1	-1	1	0	0
+status	1	-5	0	1
+value	0	9	-9	9
+queue	0	-1	-2	0	1	4
+queue	1	0	0	0	1	7
+run
+status	0	-4	-1	0
+queue	0	1	-4	-1	0	0
+queue	1	-1	-5	1	0	0
+value	1	16	-47	0
+retain	0	0	0
+enable	-1	1	1
+queue	0	1	-5	-1	0	0
+work
+layer	0	1	-4	-1
+set	23	-36	28	11213
+queue	0	-1	-5	0	1	15
+propagate	-1	0
+run
+value	1	19	-27	-5
+layer	0	0	-4	1
+enable	1	0	0
+run
+retain	-1	0	0
+status	1	-3	1	1
+layer	0	1	-3	-1
+queue	1	-1	-4	0	1	12
+queue	1	0	-2	-1	2	7844309301923601972
+queue	0	-1	-2	-1	1	9
+enable	1	-1	0
+queue	1	0	-4	1	2	-72739415367382046
+value	1	23	-32	0
+queue	0	0	-5	1	1	14
+retain	0	0	1
+value	0	25	-34	7
+retain	1	-1	0
+run
+enable	1	1	0
+status	-1	-5	1	1
+retain	1	0	1
+enable	-1	-1	0
+queue	0	-1	-4	0	1	13
+run
+queue	0	-1	-4	0	1	0
+status	0	-3	0	0
+layer	1	0	-4	0
+layer	1	0	-4	-1
+set	27	-53	31	5544
+propagate	-1	0
+run
+status	0	-4	0	1
+retain	1	-1	1
+enable	0	1	1
+run
+status	1	-2	1	1
+layer	1	1	0	1
+run
+status	-1	-1	-1	1
+run
+set	-15	-21	-15	661
+queue	0	1	-1	-1	0	0
+layer	1	-1	0	0
+queue	1	-1	-4	1	0	0
+status	0	-5	-1	0
+set	4	-18	-2	2362
+status	-1	-4	-1	0
+set	25	-27	-7	30521
+queue	0	-1	0	0	0	0
+queue	0	1	-4	1	2	8368744817411939148
+enable	-1	0	0
+status	-1	-3	-1	0
+enable	-1	0	1
+value	1	12	-83	0
+retain	1	-1	1
+value	1	-6	-90	0
+enable	-1	1	1
+retain	-1	1	0
+layer	1	0	-4	-1
+status	0	0	-1	1
+enable	0	1	0
+layer	1	-1	-3	-1
+status	1	-3	0	0
+layer	0	-1	-1	1
+layer	1	1	-1	0
+layer	0	0	0	1
+queue	0	-1	-2	-1	2	-5007810841727522699
+status	0	-4	0	1
+queue	1	0	0	1	0	0
+layer	1	-1	-3	-1
+layer	0	1	-5	1
+value	0	6	-24	-1
+set	13	-60	-15	18650
+status	0	-4	1	0
+queue	0	1	0	1	2	-7939974988444072205
+set	20	-11	25	15182
+run
+status	-1	-2	-1	0
+layer	0	0	0	1
+value	0	21	-77	18
+value	0	12	-19	15
+queue	1	-1	-4	1	0	0
+layer	0	0	-1	-1
+set	2	-48	-14	8666
+layer	0	0	-3	-1
+status	1	-2	0	0
+value	1	-13	-83	19
+run
+layer	0	-1	-4	0
+enable	0	0	1
+layer	0	-1	0	1
+status	1	-1	1	1
+queue	0	-1	-5	1	0	0
+retain	0	0	0
+retain	0	0	0
+status	0	-4	-1	1
+run
+propagate	1	0
+retain	-1	1	0
+retain	0	0	1
+queue	1	0	0	-1	1	1
+enable	-1	1	0
+queue	1	-1	-2	0	0	0
+run
+layer	0	1	-1	-1
+run
+layer	1	-1	-5	-1
+queue	0	-1	-4	-1	1	12
+enable	0	1	0
+layer	0	0	-1	0
+value	1	29	-58	21
+retain	1	0	1
+layer	1	-1	-5	1
+value	0	-2	-47	-1
+value	1	10	-24	15
+status	0	-2	0	1
+queue	0	-1	-4	-1	2	-1108713438318785317
+queue	1	0	-1	-1	0	0
+retain	1	1	0
+layer	1	1	-3	0
+queue	1	0	0	-1	2	-5141183681309165222
+set	22	-52	2	8693
+status	0	-1	1	1
+queue	1	1	-5	1	1	13
+set	1	-63	-13	15182
+queue	1	-1	-3	0	1	14
+value	1	-16	-43	12
+status	0	-5	-1	1
+run
+work
+enable	0	1	0
+layer	1	0	-2	1
+queue	0	1	-4	-1	0	0
+layer	0	0	-1	0
+run
+layer	0	0	-1	-1
+run
+layer	0	1	-1	-1
+status	1	-4	-1	0
+value	1	13	-44	-8
+layer	0	1	-1	1
+queue	0	1	0	1	1	15
+status	-1	-1	-1	0
+set	5	-31	-11	2362
+set	1	-51	7	15179
+retain	1	1	1
+retain	1	0	1
+set	13	-32	0	13062
+set	15	-64	13	8666
+status	1	0	0	0
+layer	0	-1	-4	-1
+layer	1	0	-5	0
+layer	1	0	0	1
+run
+layer	1	1	-2	-1
+status	0	0	-1	0
+retain	0	-1	0
+retain	1	1	1
+enable	0	0	1
+status	1	0	0	1
+queue	0	1	-1	1	0	0
+queue	0	0	-5	-1	1	9
+set	-1	-3	-4	88
+status	0	0	-1	1
+queue	0	1	-2	-1	0	0
+queue	0	1	-3	0	1	3
+propagate	0	-1
+layer	1	0	-2	1
+layer	0	0	-2	-1
+queue	0	1	0	0	2	-5661481048515986111
+status	0	-1	0	1
+retain	-1	-1	0
+queue	1	0	-2	1	0	0
+layer	0	1	-1	1
+queue	0	0	-3	0	2	3633990788966555868
+status	1	-1	1	1
+layer	1	0	-1	0
+layer	0	0	-1	1
+set	-15	-63	3	89
+value	1	19	-91	0
+layer	0	-1	0	0
+layer	1	-1	-3	-1
+retain	-1	-1	1
+set	4	-47	12	0
+status	1	-2	-1	0
+set	21	-37	25	1
+queue	0	0	-4	-1	1	12
+queue	0	0	-2	-1	1	6
+queue	0	-1	-1	1	1	12
+run
+retain	-1	1	1
+queue	0	-1	-3	-1	0	0
+set	8	-31	13	0
+set	19	-54	-5	4926
+layer	1	-1	-3	0
+enable	1	0	0
+run
+light	1	1
+set	15	-30	-16	294
+retain	1	1	0
+layer	0	0	-5	0
+layer	1	1	-1	0
+run
+value	1	15	-1	21
+value	0	13	-76	-8
+value	1	-15	-63	17
+queue	1	0	-4	0	0	0
+run
+layer	0	-1	-3	-1
+run
+status	0	-3	0	1
+status	-1	-1	0	1
+status	-1	0	-1	0
+status	-1	-5	1	1
+set	28	-31	23	16615
+layer	1	0	-1	0
+propagate	1	1
+layer	0	0	-4	-1
+layer	1	-1	0	-1
+value	0	-15	-73	20
+light	0	1
+run
+enable	0	0	0
+enable	-1	-1	0
+work
+queue	0	-1	-1	-1	0	0
+light	-1	1
+value	0	6	-42	21
+status	1	-3	1	1
+retain	-1	0	1
+value	0	4	-83	14
+status	0	0	1	0
+queue	0	-1	-4	-1	1	11
+queue	0	0	-2	0	1	15
+enable	0	-1	1
+retain	1	1	1
+queue	0	1	-2	-1	0	0
+layer	1	0	0	1
+enable	-1	1	0
+run
+status	-1	-3	0	0
+run
+run
+value	0	18	-22	25
+status	-1	-3	0	0
+queue	0	0	-1	1	2	-2833257091422278175
+propagate	-1	0
+set	17	-64	15	5544
+layer	0	1	0	-1
+retain	0	0	0
+queue	0	-1	-4	0	0	0
+queue	0	-1	-2	1	0	0
+value	0	-6	-8	2
+propagate	0	0
+layer	1	1	-1	1
+light	0	1
+status	-1	-4	0	1
+propagate	1	1
+queue	0	1	0	0	1	8
+queue	0	-1	-1	1	2	3656842908169131455
+light	1	1
+run
+status	1	-5	0	1
+queue	0	0	-1	1	0	0
+status	1	-5	0	0
+layer	0	1	-1	-1
+status	1	0	-1	0
+retain	0	1	0
+status	-1	-2	-1	1
+retain	1	-1	0
+value	1	29	-41	2
+enable	-1	-1	1
+run
+retain	1	-1	0
+retain	1	-1	1
+value	1	7	-63	-7
+value	0	6	-72	-2
+retain	0	0	1
+layer	1	-1	-4	0
+layer	0	0	-4	-1
+layer	0	1	-3	-1
+propagate	0	0
+run
+enable	0	-1	0
+enable	0	-1	0
+queue	0	-1	-5	-1	2	-7819291754097469976
+queue	1	0	0	-1	2	1921662553340279642
+queue	1	-1	-3	1	2	4861694792514589351
+enable	-1	0	0
+value	0	2	-43	17
+value	0	22	-84	-13
+status	1	0	-1	0
+status	-1	-2	0	1
+work
+run
+light	0	0
+enable	0	0	1
+run
+queue	0	0	-3	-1	0	0
+run
+enable	-1	1	1
+status	1	-2	0	1
+status	-1	-5	1	1
+queue	1	-1	-4	1	0	0
+status	0	0	0	1
+layer	0	-1	-4	1
+run
+status	-1	-1	0	0
+layer	1	1	-2	-1
+set	31	-17	27	18650
+enable	0	-1	0
+layer	1	-1	-5	0
+enable	0	-1	1
+queue	0	0	-4	1	1	11
+retain	0	0	1
+layer	1	-1	-4	1
+run
+layer	0	0	-5	-1
+run
+queue	1	1	-4	0	2	-1370829063291297309
+enable	0	-1	1
+layer	1	-1	-5	0
+queue	0	1	-3	1	0	0
+queue	1	0	-3	-1	0	0
+value	1	15	3	12
+queue	0	0	-1	0	0	0
+value	0	25	-55	-1
+queue	0	1	-2	-1	2	7585303393645863126
+layer	0	0	-1	1
+retain	0	1	0
+set	10	-50	-14	16796
+enable	-1	-1	0
+queue	1	-1	-4	1	2	-3859451929912293049
+value	1	6	-14	1
+set	31	-28	-8	15182
+light	1	-1
+queue	0	1	-1	1	1	0
+queue	0	1	-3	-1	0	0
+status	-1	-3	-1	1
+value	0	-14	-74	-8
+queue	0	1	-3	-1	2	-6412815114368186648
+run
+layer	0	1	0	-1
+status	1	-1	0	0
+queue	1	0	-4	-1	2	-4507187478059439748
+enable	0	0	1
+layer	0	-1	-2	1
+value	0	31	-25	-10
+enable	1	1	1
+layer	1	0	-2	-1
+layer	1	0	-3	1
+status	0	-1	1	0
+queue	1	0	-1	1	0	0
+layer	0	0	-5	1
+queue	0	1	-4	0	0	0
+propagate	0	0
+layer	1	0	0	-1
+status	1	-1	1	0
+layer	1	1	-2	-1
+value	1	-3	-10	-7
+queue	1	1	-3	0	2	-2550419265583281481
+queue	1	-1	-3	1	2	8055897635509695304
+queue	0	1	-1	-1	0	0
+enable	0	1	0
+status	0	-3	0	1
+run
+enable	-1	0	1
+status	0	-4	0	1
+queue	1	-1	-1	1	1	1
+status	0	-5	0	0
+layer	1	1	-3	0
+layer	1	0	-4	-1
+queue	0	0	-2	1	2	-8749563702119456435
+status	0	-3	-1	0
+status	1	-5	-1	0
+enable	-1	-1	0
+retain	0	0	1
+status	1	-4	1	0
+run
+status	0	-5	0	0
+work
+status	0	0	1	0
+propagate	1	-1
+queue	0	1	-5	1	0	0
+queue	1	1	-4	-1	2	7853806787075954001
+layer	1	1	-5	0
+status	-1	-5	0	1
+status	-1	0	1	0
+set	26	-44	1	6875
+layer	1	1	-4	1
+status	0	-4	-1	0
+status	-1	-2	-1	1
+light	1	1
+set	0	-46	0	105
+status	1	0	1	1
+retain	0	0	1
+set	22	-61	22	5544
+value	0	7	-40	27
+value	1	29	-77	29
+queue	1	0	-2	0	0	0
+enable	0	-1	1
+enable	1	1	0
+layer	0	1	0	1
+retain	-1	1	0
+layer	1	-1	0	-1
+enable	-1	0	0
+propagate	0	0
+status	1	0	-1	0
+run
+run
+layer	0	1	-5	0
+status	0	-2	-1	0
+layer	1	-1	-3	1
+layer	0	0	-3	-1
+status	-1	-5	0	1
+layer	0	-1	-4	1
+set	1	-56	28	8666
+status	-1	0	0	0
+queue	1	0	-1	1	0	0
+set	31	-49	25	13062
+propagate	1	1
+status	-1	-3	1	1
+retain	-1	-1	1
+layer	1	-1	-5	1
+layer	0	1	-1	1
+enable	-1	0	0
+retain	1	1	1
+set	-3	-37	2	0
+queue	0	-1	-2	1	1	6
+value	0	-16	-48	-1
+layer	0	-1	-3	-1
+run
+queue	0	-1	-2	0	2	-5556011492110703357
+value	0	27	-22	-3
+set	8	-37	-12	6875
+layer	1	1	-1	-1
+layer	0	-1	-3	1
+layer	0	1	-3	-1
+layer	1	0	-3	0
+run
+queue	1	-1	-4	0	1	7
+layer	1	1	-2	1
+status	0	-3	1	1
+enable	1	1	1
+run
+queue	1	-1	0	1	2	8625146745154547511
+layer	1	-1	-3	-1
+propagate	-1	1
+queue	1	1	-1	-1	2	6604265133336783250
+set	-12	-14	-3	8666
+status	0	-2	1	0
+queue	1	0	-3	0	2	-5581394963703962610
+queue	1	0	-3	0	0	0
+enable	1	-1	1
+queue	0	0	-2	1	1	9
+queue	0	-1	-2	0	0	0
+run
+status	0	-4	0	0
+queue	0	1	-2	0	0	0
+queue	0	-1	0	0	0	0
+layer	0	1	-5	0
+status	1	-5	-1	0
+layer	1	0	-3	-1
+queue	1	-1	-5	1	2	-8096005917543115822
+layer	0	-1	0	-1
+enable	-1	0	1
+retain	1	-1	1
+queue	0	-1	-2	-1	1	14
+layer	0	1	0	1
+set	19	-22	10	0
+queue	0	0	-1	0	2	-1936515152629889415
+set	27	-38	-5	24144
+layer	0	1	-4	1
+light	0	0
+retain	0	-1	1
+value	0	-4	-22	-1
+run
+layer	1	1	-3	-1
+set	20	-60	2	15180
+enable	1	-1	0
+status	-1	-4	0	0
+layer	1	0	0	0
+enable	1	0	0
+propagate	-1	1
+retain	-1	-1	0
+status	1	0	0	0
+layer	0	1	-5	-1
+queue	0	0	-5	1	1	13
+layer	1	-1	-2	0
+status	0	-4	1	0
+layer	0	1	-4	1
+work
+run
+set	25	-14	4	30518
+layer	0	-1	-1	1
+run
+layer	1	1	-4	-1
+status	0	-1	0	0
+enable	-1	-1	1
+enable	0	1	1
+layer	0	1	-2	-1
+queue	1	0	-4	-1	2	-216675648058316693
+layer	1	-1	-3	1
+light	0	-1
+propagate	1	1
+enable	1	1	1
+queue	0	1	-2	0	0	0
+enable	-1	0	0
+retain	-1	-1	1
+enable	1	1	0
+run
+layer	0	0	-5	0
+queue	0	-1	-3	-1	2	-1975098810275288649
+layer	1	0	0	-1
+enable	1	-1	0
+status	-1	-1	1	0
+status	1	-5	1	1
+set	-2	-44	2	5544
+run
+status	-1	0	0	1
+layer	0	1	-2	0
+enable	0	1	0
+run
+queue	1	0	-1	0	0	0
+run
+queue	0	1	-5	0	1	8
+layer	0	0	-4	1
+propagate	0	0
+run
+queue	0	-1	-1	-1	2	9009935779496674528
+retain	-1	1	1
+light	-1	1
+enable	1	-1	0
+propagate	0	1
+queue	1	-1	-1	1	1	11
+queue	0	0	-4	-1	0	0
+queue	1	0	-1	-1	0	0
+layer	1	0	-5	0
+set	10	-43	14	294
+status	0	-1	0	0
+work
+value	1	17	-76	16
+status	-1	0	1	0
+set	7	-54	13	89
+status	-1	-1	0	0
+enable	1	0	1
+queue	1	1	-1	1	1	1
+status	0	-2	0	0
+set	-15	-24	21	18650
+layer	1	-1	-4	-1
+status	1	-3	1	0
+layer	1	-1	0	0
+status	0	0	1	1
+queue	1	-1	-2	1	2	5384826228069384757
+queue	0	1	-5	1	2	-6869735994380896025
+queue	1	0	-4	-1	0	0
+queue	1	-1	-2	0	1	4
+layer	1	1	-5	1
+queue	0	0	-5	0	0	0
+run
+set	4	-62	-10	1
+run
+status	1	-3	-1	1
+queue	0	-1	-4	1	1	4
+queue	1	-1	-4	1	0	0
+retain	0	-1	1
+queue	1	1	0	0	2	8945002589165637191
+queue	1	1	-5	-1	0	0
+layer	0	0	0	1
+enable	-1	1	1
+enable	1	0	1
+status	1	0	0	0
+set	-11	-60	-12	2362
+layer	0	1	-3	-1
+status	1	0	0	1
+retain	1	-1	1
+retain	-1	0	0
+enable	1	0	1
+enable	0	1	0
+value	0	18	-72	-11
+queue	0	0	0	1	2	4965714350029214684
+retain	0	1	1
+set	-9	-36	21	13062
+layer	1	-1	-2	-1
+status	1	-4	0	0
+layer	1	-1	-4	-1
+queue	1	1	-4	0	2	7155163791999505849
+status	-1	-1	0	1
+layer	0	0	0	-1
+run
+layer	0	-1	-1	-1
+value	0	15	-12	-14
+status	-1	-2	0	0
+value	0	20	-23	-5
+work
+propagate	-1	1
+queue	0	-1	-3	-1	1	6
+value	0	20	-52	6
+value	0	-2	-43	28
+layer	1	0	-5	1
+status	-1	0	0	1
+enable	-1	0	1
+queue	0	0	-4	0	2	-4815706899664343018
+queue	1	0	0	-1	2	-5157409944003091332
+queue	1	1	-1	1	1	2
+run
+light	0	-1
+status	-1	-1	1	0
+run
+retain	-1	1	1
+value	1	9	-58	-5
+run
+status	1	-4	-1	1
+status	-1	-5	1	0
+light	1	1
+enable	-1	0	0
+light	0	-1
+queue	1	0	-2	1	0	0
+run
+run
+set	-6	-25	-10	18650
+value	1	0	-71	20
+run
+status	1	-2	0	1
+set	21	-35	12	0
+set	30	-35	20	294
+propagate	-1	0
+retain	-1	-1	1
+value	0	30	-63	15
+status	1	-1	-1	0
+queue	1	-1	-2	0	1	8
+set	13	-43	11	8676
+status	0	0	-1	0
+value	1	2	-73	-1
+layer	1	1	-5	-1
+queue	0	-1	-1	0	1	10
+run
+layer	1	0	-1	1
+status	-1	-1	1	1
+enable	1	1	1
+set	30	-35	17	15182
+queue	1	-1	-2	1	0	0
+layer	1	0	-4	-1
+status	-1	-3	0	1
+status	0	0	-1	1
+queue	1	0	0	-1	0	0
+status	-1	-4	0	0
+status	-1	-2	1	0
+queue	1	0	-5	-1	1	8
+value	0	14	-53	31
+queue	0	0	-1	-1	0	0
+layer	0	-1	-2	1
+queue	0	0	-5	0	2	-6225981576952460788
+enable	1	0	0
+work
+set	-11	-36	17	24144
+status	1	-3	1	0
+queue	1	1	-3	1	2	1773859768434140478
+value	0	5	-43	7
+run
+status	-1	-2	-1	0
+status	-1	-4	1	0
+layer	0	0	0	1
+layer	1	-1	-3	0
+status	0	0	-1	0
+queue	1	0	-1	0	0	0
+layer	0	0	-2	-1
+retain	0	-1	1
+status	1	-3	1	0
+enable	-1	-1	0
+retain	1	-1	1
+status	0	-3	0	1
+run
+run
+status	-1	-5	-1	0
+value	1	8	-12	25
+layer	0	0	-5	1
+queue	0	1	-1	0	1	14
+propagate	-1	1
+queue	0	-1	-1	1	1	3
+layer	1	0	-5	1
+status	1	-4	-1	0
+status	1	-2	0	1
+set	2	-58	-4	105
+retain	1	1	0
+status	0	-4	-1	0
+status	-1	-3	0	0
+run
+layer	0	-1	-5	0
+queue	1	0	0	-1	1	2
+layer	0	0	-4	0
+status	-1	-2	0	1
+layer	0	-1	-5	-1
+set	-12	-40	27	15180
+propagate	0	0
+run
+run
+queue	0	-1	-3	0	1	15
+run
+queue	1	1	-5	-1	2	8930008672022744601
+work
+run
+status	0	0	0	0
+run
+queue	1	-1	-5	0	1	5
+queue	1	0	-2	-1	0	0
+enable	0	0	0
+propagate	-1	0
+queue	1	-1	-3	-1	0	0
+queue	1	-1	-1	0	1	15
+enable	-1	-1	0
+queue	0	-1	-1	1	2	-5347943806050471619
+status	1	-3	-1	0
+set	8	-24	12	8676
+run
+enable	0	1	0
+layer	0	1	-2	0
+status	1	0	-1	1
+queue	0	-1	-4	0	0	0
+queue	1	0	-4	0	0	0
+retain	1	1	1
+propagate	1	0
+run
+layer	1	0	-5	1
+layer	1	0	0	1
+retain	-1	-1	1
+retain	1	1	1
+status	-1	-2	1	1
+value	1	15	-86	9
+set	23	-54	8	2362
+status	-1	-2	0	0
+light	1	0
+status	1	-2	0	0
+status	1	-1	-1	1
+queue	0	0	-5	0	2	-4050981058947575906
+value	0	26	-23	16
+queue	1	1	-3	0	1	10
+layer	0	-1	-5	0
+queue	0	-1	0	0	1	2
+set	8	-55	12	1
+queue	1	1	-2	1	2	5599812938062405097
+propagate	1	-1
+retain	-1	0	1
+set	-4	-32	2	8666
+layer	0	0	-4	1
+layer	0	-1	-3	-1
+light	0	0
+layer	1	0	-1	-1
+run
+layer	0	1	-4	-1
+propagate	1	1
+queue	0	1	-4	-1	2	-1281351987330721702
+value	1	-4	-85	8
+status	0	-5	1	0
+queue	1	0	-5	0	0	0
+layer	0	1	0	1
+status	0	0	0	1
+value	1	0	-41	6
+status	-1	-1	0	0
+run
+run
+layer	0	0	-3	1
+propagate	0	1
+status	-1	0	1	1
+queue	0	1	-5	-1	1	14
+retain	0	-1	1
+set	-1	-45	30	11214
+propagate	0	-1
+run
+set	19	-63	-5	15179
+layer	0	1	-3	0
+propagate	-1	1
+run
+layer	1	1	-1	0
+status	-1	-2	-1	0
+queue	0	-1	-1	-1	0	0
+layer	1	0	-3	1
+set	23	-37	-11	105
+queue	0	-1	0	1	2	7723158630719227463
+enable	-1	1	0
+status	0	-3	0	1
+status	1	-4	1	0
+enable	-1	1	0
+set	-9	-60	1	88
+status	-1	-1	-1	1
+queue	0	-1	-1	1	2	-5676690582619642201
+status	0	-4	-1	1
+layer	0	0	-3	-1
+retain	0	1	1
+status	1	-1	0	0
+status	0	-5	1	1
+enable	-1	-1	1
+queue	0	-1	-3	-1	2	4760664687641237786
+value	1	17	-50	-1
+set	18	-5	-6	15180
+propagate	0	-1
+status	0	-5	0	0
+propagate	-1	0
+propagate	1	0
+propagate	1	0
+queue	1	-1	0	1	1	3
+value	0	-7	3	7
+value	0	-8	-20	-12
+queue	1	1	-4	0	2	-1697314920062802352
+status	0	-2	-1	1
+queue	1	0	-4	-1	0	0
+layer	1	0	-2	-1
+queue	1	0	-4	1	2	3186359389274509890
+value	0	16	-75	-2
+value	0	-12	-30	-16
+status	-1	-4	-1	1
+queue	0	0	-5	1	1	5
+enable	-1	-1	1
+status	-1	-5	-1	0
+status	0	-3	0	1
+queue	0	0	-5	-1	0	0
+set	-10	-58	18	661
+status	0	-3	-1	0
+layer	1	1	-5	0
+propagate	-1	1
+run
+queue	0	1	-1	-1	2	7277314807453869894
+queue	1	-1	-2	-1	0	0
+status	0	-5	-1	1
+layer	1	0	-1	1
+status	0	-1	0	0
+queue	0	-1	-3	1	2	-119360325734625406
+layer	0	0	0	0
+value	1	-13	-3	15
+layer	1	0	-4	-1
+enable	-1	0	1
+set	6	-18	-1	16615
+status	0	0	0	1
+layer	1	-1	-5	0
+work
+retain	0	0	1
+queue	0	-1	-5	-1	0	0
+light	0	1
+run
+enable	0	-1	1
+enable	-1	1	0
+status	1	-5	-1	1
+layer	1	-1	-1	0
+value	0	19	-84	24
+enable	0	0	0
+enable	1	1	0
+layer	0	0	-3	1
+light	0	0
+queue	0	0	-5	0	2	7315025060216532244
+layer	1	-1	-4	-1
+run
+enable	1	1	1
+queue	1	1	-5	0	0	0
+queue	0	1	-4	-1	1	6
+run
+status	1	-1	1	1
+enable	1	0	1
+layer	0	0	-1	0
+retain	-1	1	0
+queue	1	-1	-2	-1	2	4117601933739467984
+value	0	24	-93	-16
+set	21	-28	24	88
+layer	1	1	-2	-1
+value	1	-4	-65	-8
+run
+retain	1	-1	0
+light	0	1
+value	0	-12	-60	7
+value	0	3	-40	-8
+layer	0	0	-4	0
+value	0	6	-36	-13
+layer	0	0	-2	1
+status	1	-2	1	0
+retain	0	1	1
+set	9	-60	-3	19170
+set	18	-9	-16	8597
+queue	1	0	-4	0	0	0
+layer	0	1	-3	0
+set	24	-58	4	0
+layer	0	-1	-1	-1
+propagate	1	1
+retain	0	0	1
+value	0	2	-88	-5
+queue	0	1	0	0	1	2
+enable	1	1	0
+status	1	-5	1	0
+retain	-1	-1	1
+queue	0	1	-3	1	1	10
+layer	0	0	-3	-1
+status	0	-2	1	1
+set	-14	-16	0	1
+value	1	-12	-10	20
+status	-1	-4	-1	0
+queue	1	1	-4	1	2	-5754062092622567392
+value	1	8	-24	25
+enable	0	0	1
+queue	0	-1	-3	1	0	0
+status	0	-4	0	1
+status	1	-5	1	1
+status	1	-1	1	1
+status	0	-2	-1	1
+enable	0	-1	0
+retain	-1	-1	0
+queue	0	-1	-1	0	2	1424095220550742543
+enable	0	0	1
+status	1	0	1	1
+status	1	-3	-1	1
+enable	-1	0	0
+run
+propagate	-1	1
+enable	-1	-1	0
+enable	1	-1	1
+layer	0	-1	-4	1
+layer	1	-1	-5	1
+retain	-1	1	1
+set	25	-22	27	8589
+value	1	7	-79	31
+enable	1	-1	1
+set	14	-9	-3	8666
+layer	1	-1	-3	-1
+status	1	-3	1	1
+layer	0	0	-4	1
+layer	1	0	-3	0
+queue	0	1	-3	-1	2	-4640234136241258138
+work
+status	0	0	1	0
+layer	1	0	-1	-1
+status	1	-3	-1	1
+queue	1	1	-5	1	1	7
+status	0	-3	-1	0
+enable	-1	0	1
+queue	1	0	0	0	1	4
+queue	1	1	-4	-1	1	9
+layer	1	0	-4	-1
+value	0	8	2	-3
+queue	0	-1	0	0	1	10
+layer	1	1	-5	-1
+set	-5	-17	28	19170
+run
+set	-12	-31	-10	294
+queue	0	-1	0	0	0	0
+layer	0	-1	-4	0
+layer	1	-1	-2	-1
+layer	1	0	0	-1
+run
+queue	1	-1	-1	-1	2	-8976209715103060076
+status	0	0	0	1
+layer	0	0	-5	0
+status	-1	-5	1	1
+status	1	-5	0	0
+set	26	-35	14	8555
+enable	0	-1	0
+set	-11	-13	-8	8589
+propagate	-1	-1
+run
+queue	1	1	-5	-1	0	0
+layer	1	1	-3	0
+run
+run
+layer	1	1	0	-1
+status	1	-4	0	0
+value	1	22	-25	24
+layer	1	0	0	0
+layer	1	1	0	-1
+layer	0	0	-4	1
+layer	0	-1	-3	-1
+value	0	8	-81	-13
+retain	-1	1	0
+work
+value	0	-4	-40	4
+layer	0	1	-2	-1
+status	0	-3	0	0
+queue	0	0	-5	0	1	10
+status	0	-1	-1	0
+set	24	-47	0	24144
+retain	0	-1	0
+set	-3	-46	30	89
+run
+propagate	1	-1
+enable	0	1	1
+queue	1	1	0	1	2	-58278037777621949
+retain	0	0	0
+retain	0	0	1
+layer	1	1	-1	1
+queue	0	0	0	-1	2	530017420418442509
+layer	0	0	-3	-1
+queue	0	-1	-1	1	2	-8239125401937695841
+status	1	-3	-1	0
+run
+run
+value	0	-10	-80	-2
+status	1	-4	0	0
+light	1	1
+set	-4	-58	6	105
+layer	1	0	-1	1
+status	1	-2	-1	0
+retain	-1	0	0
+run
+propagate	0	-1
+queue	0	0	-2	-1	0	0
+layer	1	-1	-4	0
+status	1	-1	-1	0
+queue	1	0	-1	-1	2	-5813663714002866774
+status	1	-1	1	1
+status	1	0	1	1
+layer	1	-1	-3	-1
+retain	0	1	0
+layer	0	0	0	-1
+layer	0	-1	-2	0
+value	0	2	-39	18
+queue	1	1	-5	-1	2	-6460497429479536488
+layer	1	1	-1	0
+propagate	1	1
+layer	1	1	-5	0
+status	0	-2	0	1
+status	-1	-4	-1	1
+enable	0	-1	1
+value	0	29	-35	-2
+status	-1	-2	0	0
+enable	1	-1	1
+enable	0	-1	0
+queue	1	1	-3	-1	1	12
+queue	0	-1	0	0	2	2454686119428555364
+value	1	31	-79	15
+layer	1	1	-1	1
+propagate	0	-1
+queue	0	-1	-2	-1	1	5
+propagate	1	-1
+status	0	-3	1	1
+enable	0	0	1
+set	2	-8	3	11214
+queue	1	-1	-3	1	0	0
+set	25	-7	24	2362
+value	1	26	-15	19
+set	22	-29	-16	1
+status	-1	-1	-1	1
+layer	0	0	-4	1
+run
+queue	1	1	-5	1	2	-4471016824225034609
+run
+queue	0	-1	-1	1	2	-5356563187479978820
+status	0	-2	0	0
+run
+queue	1	-1	-2	0	2	2072877581766397798
+status	-1	0	-1	0
+retain	0	0	1
+propagate	1	1
+retain	-1	-1	1
+enable	0	-1	0
+status	-1	0	0	0
+enable	-1	0	0
+value	0	10	-84	28
+layer	1	-1	-2	1
+propagate	1	0
+queue	1	0	0	-1	0	0
+run
+layer	0	-1	-1	0
+value	0	6	-17	11
+status	-1	0	-1	0
+status	0	-2	0	0
+queue	0	1	-1	1	0	0
+retain	1	-1	1
+enable	0	1	1
+layer	1	-1	0	0
+set	27	-49	-10	2362
+status	0	-4	0	1
+queue	1	0	-4	1	1	14
+layer	0	1	-1	0
+queue	0	-1	-2	0	2	-6189616056743196608
+queue	0	0	-3	1	2	-9161891190682734621
+status	0	-3	1	0
+layer	1	1	-1	0
+queue	1	1	-4	1	1	3
+queue	1	-1	-5	1	0	0
+status	-1	-1	1	0
+set	-7	-24	21	661
+value	1	22	-16	9
+status	1	-3	0	0
+set	29	-52	-10	0
+retain	1	-1	0
+layer	0	-1	-1	-1
+work
+layer	0	0	-1	1
+queue	0	0	-2	1	2	-4768411227741907399
+value	0	-14	-53	0
+run
+queue	1	0	0	0	2	8388523624873445278
+layer	1	0	-3	-1
+queue	0	1	-5	1	0	0
+queue	0	0	-1	1	1	1
+layer	1	0	0	-1
+retain	-1	0	0
+propagate	0	0
+enable	0	0	0
+status	-1	0	-1	0
+propagate	0	-1
+queue	1	0	-3	0	2	1740026188244581339
+queue	1	1	-4	0	0	0
+enable	1	1	1
+run
+value	1	-2	-87	-10
+set	20	-53	24	89
+layer	1	-1	0	-1
+queue	1	0	0	1	0	0
+layer	1	0	-3	-1
+status	-1	-3	0	0
+set	2	-45	9	15180
+status	0	-2	-1	0
+set	29	-15	27	8589
+queue	0	0	-4	0	0	0
+status	-1	-2	1	1
+queue	1	-1	-4	-1	0	0
+layer	1	0	-4	0
+status	1	-1	0	0
+run
+queue	0	0	-5	1	2	4282269259177562798
+layer	1	1	-5	1
+set	-2	-16	28	0
+enable	-1	-1	1
+set	-11	-63	17	89
+status	-1	-2	-1	0
+retain	-1	1	1
+set	2	-4	29	18650
+queue	1	-1	0	1	2	3123382579575851777
+layer	1	1	-5	-1
+queue	0	1	-2	1	0	0
+value	0	13	-96	-2
+layer	0	-1	-1	-1
+set	4	-21	-2	30518
+enable	0	1	1
+status	0	-1	0	0
+status	0	-2	1	0
+status	0	-4	1	1
+layer	0	-1	-5	1
+retain	0	-1	0
+value	1	-13	-43	-5
+status	-1	0	-1	1
+set	29	-64	7	15180
+queue	0	-1	-5	1	2	3835469241705638634
+set	-2	-38	22	18650
+queue	1	-1	-3	-1	1	12
+queue	0	-1	-4	0	0	0
+retain	-1	0	1
+set	-3	-49	21	89
+queue	1	-1	-3	0	1	7
+retain	-1	1	0
+queue	1	0	-5	0	1	14
+work
+queue	0	-1	-3	-1	0	0
+queue	0	0	-3	1	0	0
+layer	0	0	-1	0
+propagate	-1	-1
+run
+enable	0	0	1
+queue	1	-1	-4	0	0	0
+status	-1	-4	0	0
+value	1	-5	-90	24
+set	-2	-20	15	89
+layer	1	-1	0	-1
+enable	1	-1	0
+set	18	-12	-13	16796
+layer	0	1	-5	-1
+value	0	17	-11	0
+run
+retain	1	0	0
+retain	0	1	0
+enable	-1	1	1
+run
+run
+retain	0	0	0
+propagate	-1	1
+queue	0	0	-5	1	1	6
+retain	0	-1	0
+set	18	-41	25	8666
+set	9	-1	-10	661
+run
+propagate	1	-1
+set	-12	-36	7	8666
+run
+queue	0	0	-2	-1	2	7989961488274394892
+status	0	-1	-1	1
+layer	1	0	-3	0
+status	-1	-5	0	0
+status	-1	-3	0	0
+enable	1	-1	0
+enable	1	-1	0
+status	-1	-2	0	0
+status	-1	-4	-1	1
+queue	1	1	-1	0	2	-3143342183721599467
+retain	1	0	1
+run
+enable	0	-1	1
+run
+run
+retain	1	0	1
+queue	0	-1	0	0	1	11
+queue	1	0	-1	0	1	1
+status	1	-5	0	1
+status	0	-5	-1	0
+queue	0	1	0	-1	0	0
+queue	0	-1	0	0	1	12
+layer	0	-1	-5	1
+set	20	-54	12	661
+layer	1	0	-1	0
+status	0	0	1	1
+layer	1	1	-5	1
+set	-7	-2	-8	0
+queue	0	1	-5	-1	1	9
+work
+retain	-1	0	0
+retain	1	1	0
+value	1	31	-62	-7
+status	1	-5	-1	0
+layer	1	0	-3	1
+queue	1	-1	-1	1	0	0
+status	0	-2	1	0
+run
+queue	1	1	-4	1	0	0
+retain	1	0	0
+set	17	-38	12	8597
+propagate	0	-1
+run
+queue	0	-1	-4	1	1	3
+status	1	0	-1	0
+queue	1	0	0	1	0	0
+light	1	-1
+status	-1	-5	-1	1
+status	0	0	1	0
+enable	0	-1	1
+set	-14	-7	29	14739
+set	17	-51	11	8597
+layer	0	1	-3	1
+run
+status	0	-3	0	1
+run
+status	0	0	-1	0
+status	-1	-4	0	0
+run
+status	-1	-2	0	0
+layer	1	-1	-4	1
+retain	0	1	0
+status	1	-2	-1	1
+propagate	1	-1
+queue	1	0	-2	1	1	9
+layer	0	1	-4	0
+set	10	-42	5	16796
+run
+value	1	-5	-34	30
+retain	1	1	1
+layer	1	0	-3	0
+layer	0	-1	-4	-1
+status	-1	-1	0	0
+layer	1	0	-4	1
+layer	1	1	-5	1
+retain	0	0	0
+retain	-1	-1	1
+run
+retain	-1	-1	1
+set	16	-12	25	5544
+status	0	-5	0	1
+propagate	1	0
+propagate	0	-1
+layer	0	1	-2	1
+status	0	-2	0	0
+enable	-1	-1	0
+retain	0	0	1
+set	-6	-1	26	0
+layer	1	1	-3	-1
+light	1	0
+set	-6	-31	7	105
+queue	1	0	0	1	2	4195966204675849093
+enable	0	1	0
+layer	1	-1	0	1
+propagate	-1	1
+run
+set	-15	-47	31	8666
+work
+set	12	-14	16	15182
+status	-1	-5	-1	0
+queue	0	-1	-5	1	2	8285902742489271980
+value	0	29	-12	-9
+value	1	-1	-74	7
+value	1	18	-46	31
+queue	1	0	-1	-1	1	7
+queue	1	0	-3	-1	0	0
+set	16	-52	-15	19170
+status	1	0	0	0
+queue	1	-1	-2	-1	1	7
+queue	1	-1	0	-1	0	0
+enable	1	0	1
+enable	-1	1	0
+status	0	-4	0	0
+status	0	-3	-1	0
+run
+enable	0	1	0
+queue	0	0	-4	0	0	0
+queue	1	0	-3	-1	1	10
+layer	1	-1	0	-1
+value	0	23	-3	-7
+retain	0	-1	1
+queue	1	-1	-2	1	0	0
+run
+light	-1	0
+propagate	0	-1
+layer	1	-1	-4	-1
+retain	0	0	0
+layer	1	1	-5	1
+queue	0	0	-5	1	2	-3977779438053927120
+layer	0	1	-5	1
+queue	0	1	0	-1	0	0
+run
+enable	-1	-1	0
+enable	1	-1	0
+queue	1	0	0	-1	1	6
+status	1	-2	0	1
+enable	0	-1	0
+retain	1	1	1
+run
+value	0	-10	-54	-10
+value	1	9	-42	2
+layer	1	-1	-1	0
+value	0	-9	-26	20
+run
+queue	0	1	-2	-1	1	11
+layer	1	1	-2	-1
+queue	1	0	-1	-1	2	6800903037459184784
+queue	1	-1	-3	0	0	0
+status	-1	-5	0	1
+retain	0	0	1
+layer	1	-1	-4	1
+layer	1	0	-3	-1
+set	18	-44	-12	0
+set	3	-5	17	88
+queue	0	0	-3	-1	2	3076571433236381839
+queue	0	1	0	1	1	3
+layer	0	1	-1	1
+enable	1	0	1
+layer	0	0	-4	-1
+queue	1	0	-5	-1	2	-1756178070465149798
+enable	1	0	0
+value	0	4	-86	-6
+retain	1	1	0
+layer	0	0	0	0
+run
+layer	1	0	0	1
+enable	1	0	0
+status	1	0	0	0
+status	-1	-2	-1	1
+retain	1	1	1
+light	1	-1
+queue	1	1	-4	-1	1	1
+queue	0	1	0	-1	2	4953548292886897217
+status	0	0	0	1
+set	-16	-33	20	8589
+value	0	18	-83	-14
+value	1	23	-14	14
+light	1	-1
+light	0	1
+retain	1	0	1
+layer	1	-1	-2	1
+layer	1	1	-2	-1
+queue	1	-1	0	1	0	0
+layer	0	0	-3	1
+value	0	17	-50	0
+work
+queue	1	0	-2	1	2	-6835007488421939512
+run
+layer	0	0	0	1
+enable	0	1	0
+status	1	-3	-1	0
+queue	1	0	-1	0	0	0
+status	0	-2	0	1
+queue	0	-1	-2	0	2	4252299131582695982
+light	0	-1
+enable	-1	0	0
+layer	1	0	-2	1
+layer	1	1	-2	-1
+set	12	-51	-5	8676
+value	0	-2	-24	-10
+work
+enable	1	0	1
+retain	-1	1	0
+queue	0	1	0	1	2	3180530819249816797
+value	1	10	-43	6
+queue	1	0	-5	0	2	-384720633954355258
+propagate	1	0
+enable	1	-1	0
+enable	1	0	1
+enable	-1	0	0
+work
+enable	0	0	1
+set	-5	-28	0	6875
+layer	0	0	-3	0
+run
+status	1	-1	-1	0
+run
+propagate	1	1
+run
+value	0	-2	-50	26
+status	-1	-4	-1	1
+layer	0	0	-4	-1
+set	6	-15	12	18650
+layer	0	1	-4	0
+retain	-1	1	1
+layer	0	1	-3	-1
+queue	1	-1	-1	1	0	0
+propagate	0	-1
+value	1	14	-38	6
+status	-1	-4	0	0
+set	11	-8	31	24144
+run
+layer	1	0	-2	-1
+propagate	-1	-1
+layer	0	1	-2	1
+queue	1	0	-3	0	1	1
+set	-8	-28	22	1
+value	1	20	-62	-3
+layer	0	0	0	-1
+run
+run
+queue	1	0	-5	0	0	0
+status	-1	0	1	1
+run
+status	-1	0	0	1
+value	0	3	-78	10
+layer	1	1	-4	1
+queue	0	1	-3	1	1	3
+enable	-1	0	1
+status	1	-2	0	0
+propagate	0	1
+run
+status	-1	0	0	1
+queue	0	0	-5	-1	1	5
+run
+layer	0	1	0	-1
+propagate	0	-1
+value	1	19	-60	13
+enable	0	1	0
+run
+value	1	5	-1	21
+run
+run
+layer	0	1	0	1
+queue	0	-1	-3	-1	0	0
+status	1	-2	1	0
+run
+queue	1	0	-4	0	1	2
+layer	1	0	0	0
+run
+queue	0	-1	-5	0	0	0
+layer	1	-1	-5	1
+status	0	0	1	1
+set	15	-3	19	13062
+queue	0	1	0	1	0	0
+retain	0	0	1
+status	1	-5	0	0
+queue	0	-1	-4	-1	2	65246336303001393
+layer	0	0	-1	0
+propagate	0	0
+retain	-1	-1	0
+enable	1	-1	1
+set	26	-20	30	15178
+queue	1	0	-1	1	1	4
+status	1	-4	-1	1
+status	0	0	-1	0
+light	1	1
+value	0	-5	-7	23
+set	-2	-52	-16	8693
+light	0	-1
+run
+enable	0	-1	0
+queue	0	1	-3	-1	2	8912947110761584461
+layer	0	0	0	-1
+layer	1	0	0	1
+status	0	-3	1	0
+propagate	-1	1
+value	0	26	-52	-16
+queue	1	0	-5	-1	2	-63082863136016033
+queue	0	-1	-2	-1	1	13
+queue	0	0	-4	-1	1	9
+status	0	-4	0	1
+enable	0	-1	1
+set	22	-33	-7	1
+status	-1	-3	1	1
+value	0	0	-88	-9
+status	0	-2	-1	1
+status	1	-2	1	1
+value	1	14	-42	15
+layer	1	1	-1	0
+queue	0	1	-3	1	1	1
+retain	-1	0	1
+set	9	-63	23	1
+queue	0	1	-3	1	2	-72411052431845806
+queue	0	1	0	0	0	0
+retain	1	0	1
+propagate	-1	-1
+light	1	0
+set	15	-22	-9	10
+status	0	-4	1	1
+queue	0	0	-3	-1	0	0
+queue	0	1	-4	-1	2	2661419499655721533
+run
+retain	-1	1	0
+retain	1	-1	1
+queue	1	0	-2	1	1	0
+set	15	-12	-4	1
+queue	0	-1	-3	0	2	4075670759815284030
+run
+value	1	24	-6	-9
+status	1	-3	-1	1
+run
+layer	0	1	-5	0
+status	-1	-3	1	1
+set	19	-36	-3	24144
+set	-6	-23	-8	1
+set	-13	-17	-12	661
+retain	-1	1	1
+enable	1	1	1
+enable	-1	1	1
+queue	1	-1	-1	1	0	0
+queue	1	1	-1	1	1	3
+propagate	1	1
+queue	0	-1	-5	-1	2	2981533385132197724
+status	1	-5	0	1
+set	30	-60	28	0
+value	1	24	-80	-14
+value	0	-14	2	8
+set	-10	-60	-15	0
+run
+run
+layer	0	1	-3	1
+enable	0	1	0
+run
+value	1	8	-49	19
+enable	0	0	1
+propagate	-1	0
+set	31	-13	25	30518
+set	30	-17	-9	24333
+set	-1	-24	12	11214
+enable	1	-1	1
+status	0	-2	0	1
+set	8	-45	9	24144
+value	1	3	-62	28
+value	0	-16	-29	6
+status	0	-4	1	0
+queue	1	-1	-5	1	1	12
+queue	1	-1	0	1	1	1
+queue	1	-1	-1	0	0	0
+run
+status	0	-4	1	0
+layer	1	0	0	0
+run
+queue	1	-1	-2	-1	2	397174165834763800
+layer	1	1	-5	0
+run
+queue	1	1	-1	0	2	18156407051436140
+enable	1	0	1
+propagate	0	1
+queue	1	-1	-1	0	1	12
+status	0	-3	0	1
+layer	1	-1	-4	0
+queue	1	0	-1	1	1	7
+layer	1	0	-5	0
+queue	1	1	-1	0	1	3
+queue	1	1	-4	0	0	0
+enable	0	-1	1
+enable	0	0	0
+layer	1	1	-3	-1
+status	1	-2	-1	0
+queue	0	0	-2	-1	1	11
+retain	1	1	0
+status	0	-2	0	1
+layer	1	1	0	0
+queue	0	-1	-3	1	2	-957462266210484464
+propagate	0	-1
+enable	1	0	1
+queue	1	1	-5	1	0	0
+set	-6	-3	-13	11214
+queue	1	1	-3	1	2	1427436591942177378
+value	1	-16	-71	4
+enable	1	1	1
+enable	-1	1	1
+run
+value	0	23	-30	15
+set	8	-35	2	2362
+status	-1	-3	-1	0
+light	0	1
+status	0	-1	-1	1
+layer	1	0	-3	0
+run
+retain	1	0	0
+status	-1	-2	0	1
+layer	1	1	-2	1
+status	-1	-5	-1	1
+value	0	20	-81	-2
+enable	0	0	1
+set	7	-44	-15	15182
+status	-1	-3	0	0
+retain	0	-1	0
+retain	1	-1	1
+work
+status	0	-2	0	1
+value	0	13	-3	7
+run
+run
+layer	0	0	-3	0
+enable	0	-1	0
+queue	1	-1	-3	0	0	0
+retain	1	-1	1
+queue	0	-1	-1	0	0	0
+queue	0	-1	0	-1	2	-8633889719931286264
+set	-8	-6	3	10
+enable	-1	1	0
+layer	1	1	-2	-1
+value	1	15	-24	11
+queue	1	-1	-4	1	1	5
+set	28	-22	27	30518
+queue	0	0	-4	0	2	1176764337156510155
+run
+queue	1	1	-4	-1	0	0
+enable	0	-1	0
+status	1	0	0	1
+queue	1	0	-5	0	1	15
+propagate	0	1
+retain	1	0	1
+status	1	-5	1	1
+status	-1	-2	-1	1
+queue	0	-1	0	1	0	0
+retain	-1	1	0
+layer	0	-1	0	1
+propagate	-1	-1
+queue	0	1	-4	0	2	4521479934229939372
+layer	0	1	-2	-1
+enable	-1	-1	0
+run
+enable	0	0	1
+value	1	-5	-4	-12
+enable	1	0	1
+run
+propagate	1	0
+status	1	0	1	0
+layer	1	-1	-1	1
+run
+layer	1	-1	-2	-1
+layer	1	0	0	0
+run
+enable	-1	-1	0
+value	0	19	-41	3
+layer	0	1	-1	1
+status	-1	-4	-1	1
+layer	0	-1	-2	-1
+value	1	-2	-89	8
+layer	0	0	0	-1
+layer	1	0	-1	0
+enable	-1	1	0
+work
+enable	1	-1	1
+enable	-1	0	0
+layer	0	1	-1	0
+enable	0	-1	0
+queue	0	0	0	-1	1	8
+set	10	-38	-9	8555
+queue	1	-1	0	0	2	4275247162976627704
+light	-1	-1
+layer	0	-1	-4	0
+run
+layer	1	1	-5	1
+queue	1	1	-4	1	1	6
+layer	0	-1	-5	0
+layer	0	1	-4	0
+run
+set	-1	-56	1	88
+layer	1	1	-4	-1
+retain	-1	0	0
+enable	-1	1	0
+propagate	0	-1
+queue	0	-1	-2	-1	1	12
+queue	1	0	-2	-1	1	13
+queue	1	1	-1	-1	1	10
+status	-1	-5	1	1
+enable	-1	0	1
+queue	0	1	-2	-1	0	0
+propagate	1	1
+propagate	-1	0
+value	1	-14	3	28
+status	-1	0	0	1
+set	8	-53	7	15178
+queue	1	-1	-5	0	0	0
+status	1	-4	0	0
+enable	0	-1	0
+queue	1	0	-4	1	0	0
+status	1	-5	0	0
+layer	1	0	0	0
+enable	1	1	1
+set	30	-21	27	30518
+queue	1	0	-1	-1	0	0
+propagate	1	0
+status	0	-4	1	0
+layer	1	1	-3	-1
+enable	1	1	1
+queue	1	-1	-4	0	1	1
+set	-14	-11	-6	11214
+value	0	14	-39	20
+status	0	-3	-1	0
+light	-1	1
+layer	0	-1	-4	0
+queue	1	1	-1	1	0	0
+value	1	-6	1	18
+queue	1	1	0	0	1	0
+queue	1	-1	-2	1	2	4382619182346301475
+queue	1	0	-3	1	2	2720642705552703922
+run
+queue	0	1	-5	-1	1	11
+run
+layer	0	0	-1	1
+value	1	27	-72	-6
+value	0	22	-21	21
+run
+enable	0	1	1
+retain	1	0	1
+run
+propagate	0	0
+queue	1	1	0	1	2	3460661966387355726
+queue	1	0	0	-1	2	-4395945820441297865
+run
+enable	-1	1	0
+value	1	12	-15	19
+status	-1	-2	0	1
+queue	0	1	-2	-1	0	0
+run
+retain	-1	-1	1
+value	1	5	2	28
+queue	1	1	-4	-1	1	11
+light	1	0
+layer	1	-1	-3	-1
+queue	1	1	-2	0	0	0
+queue	0	0	-2	1	1	14
+status	-1	-4	1	0
+enable	1	-1	1
+layer	0	1	0	-1
+status	1	0	-1	0
+enable	1	0	1
+retain	0	0	1
+queue	1	1	-3	-1	2	-752689239561624184
+layer	0	0	-3	-1
+status	0	-3	1	0
+queue	0	1	-1	-1	2	512003149616195796
+layer	0	-1	-5	1
+set	31	-30	-2	10
+set	5	-14	7	13062
+set	2	-23	26	11214
+light	0	0
+enable	1	1	1
+propagate	0	0
+layer	0	1	-5	0
+retain	0	1	1
+queue	0	0	-5	1	0	0
+layer	0	0	-1	1
+set	-5	-16	-3	30518
+layer	0	-1	-5	1
+queue	1	0	-3	1	2	5703974983805469029
+queue	0	1	-3	-1	2	-8703078260654835239
+queue	0	-1	-2	0	1	7
+queue	0	-1	0	0	1	15
+queue	1	-1	-5	-1	2	5846184325337192460
+enable	-1	-1	1
+layer	0	0	-3	0
+enable	1	0	1
+work
+retain	-1	0	1
+layer	1	0	-1	1
+queue	0	0	-3	-1	1	5
+value	0	9	-45	2
+status	0	-3	1	1
+set	-12	-32	25	16796
+retain	-1	1	1
+queue	1	0	-1	-1	1	0
+value	1	11	-17	-16
+enable	1	0	1
+queue	0	0	-5	0	0	0
+queue	0	1	0	0	2	8309045759942474666
+run
+layer	1	-1	0	0
+status	0	-1	-1	1
+value	0	18	-9	12
+work
+enable	-1	-1	1
+queue	0	-1	-3	1	0	0
+status	-1	-4	1	1
+queue	0	0	-4	1	1	6
+status	0	-5	-1	0
+queue	0	0	-2	1	0	0
+value	0	-3	-12	-11
+enable	1	-1	0
+retain	0	1	1
+status	1	-3	-1	1
+layer	0	0	0	0
+queue	0	1	-2	1	2	5873975888057222921
+status	-1	-1	0	0
+propagate	1	-1
+enable	0	-1	0
+enable	1	1	1
+run
+layer	1	-1	-1	1
+run
+value	1	18	-72	20
+enable	1	-1	1
+set	26	-46	18	0
+status	1	0	1	1
+queue	0	0	-3	1	2	-5690842643279837670
+queue	1	0	-5	-1	2	-1153870635850349749
+queue	0	0	-4	0	2	-6330181940267792349
+layer	0	1	-2	-1
+layer	1	-1	-1	0
+retain	-1	-1	1
+set	-6	-15	-1	8597
+retain	1	-1	1
+value	1	-3	-61	3
+queue	1	-1	-2	0	2	55354356691141837
+queue	1	-1	-4	-1	1	8
+queue	0	-1	-2	0	1	13
+propagate	0	1
+status	1	-2	-1	1
+status	0	-2	0	0
+enable	1	0	0
+set	-13	-13	0	8589
+status	-1	-2	0	1
+enable	1	-1	1
+retain	1	0	0
+set	13	-50	13	8589
+queue	1	-1	0	1	2	6469220976162274077
+status	-1	-3	-1	0
+run
+status	-1	-5	1	0
+set	-7	-5	-15	8666
+retain	0	0	1
+status	-1	-4	0	1
+light	1	0
+enable	-1	-1	1
+set	30	-64	5	15180
+layer	0	0	-4	-1
+light	1	-1
+status	0	-4	-1	1
+propagate	0	-1
+layer	1	0	-1	0
+run
+retain	1	0	0
+value	0	-10	-14	-10
+layer	1	-1	-5	1
+retain	0	-1	0
+layer	1	-1	-2	1
+queue	1	0	-2	1	1	14
+set	-13	-46	-4	89
+status	-1	-2	0	0
+layer	0	1	-2	0
+enable	0	1	1
+enable	-1	-1	0
+layer	0	-1	-3	-1
+propagate	0	1
+set	-8	-49	25	5474
+run
+queue	0	1	-1	-1	2	7355063130870673367
+value	0	16	-84	-10
+run
+value	0	-15	-36	9
+value	0	6	-71	20
+layer	0	0	-3	0
+status	-1	-2	0	1
+value	1	22	-49	-8
+propagate	-1	1
+value	0	9	-57	-7
+status	0	-3	0	0
+status	1	-4	-1	0
+status	0	-5	0	0
+set	5	-9	5	5544
+retain	0	-1	1
+run
+queue	0	1	-1	-1	0	0
+status	1	-5	0	1
+status	-1	-4	-1	1
+value	0	-4	-96	-14
+layer	0	1	-2	-1
+run
+queue	1	0	0	0	0	0
+light	0	-1
+work
+propagate	-1	0
+queue	0	1	-5	0	2	661986513862000064
+layer	1	0	-5	1
+retain	-1	1	0
+status	-1	-1	0	0
+layer	1	-1	-5	0
+layer	1	1	-5	1
+queue	1	-1	-1	-1	0	0
+value	1	9	-60	27
+enable	-1	1	1
+queue	0	0	-2	-1	2	-4748185445675160877
+layer	1	1	-3	-1
+value	0	30	-46	-16
+queue	1	1	-1	-1	2	3976002980194011720
+run
+value	1	8	-94	-13
+value	0	-5	-9	20
+enable	0	0	1
+enable	1	1	0
+run
+layer	1	0	-3	1
+queue	0	1	0	1	2	-1060545965328864905
+set	-3	-43	31	1
+value	1	22	-84	-7
+set	20	-52	24	8676
+queue	0	0	-2	1	0	0
+queue	0	-1	-2	1	0	0
+status	1	-3	0	0
+layer	1	-1	-2	0
+queue	0	0	-4	0	2	-4296235742772298001
+enable	0	-1	0
+enable	0	0	1
+set	-10	-39	25	18650
+retain	1	-1	0
+status	-1	0	1	1
+retain	-1	0	1
+layer	1	1	0	1
+queue	1	1	-1	-1	1	15
+run
+status	1	-5	0	0
+layer	0	1	-5	1
+propagate	-1	1
+status	0	-1	1	1
+layer	0	-1	-2	-1
+enable	-1	0	1
+queue	1	0	-5	1	2	-836768146408806099
+status	-1	-1	0	0
+status	-1	-1	-1	0
+status	0	-4	0	1
+layer	1	-1	0	-1
+enable	0	1	1
+status	-1	-4	-1	1
+enable	-1	0	1
+value	0	-16	-22	5
+value	1	-8	-9	25
+retain	1	1	0
+light	1	-1
+status	0	-3	1	1
+enable	1	-1	0
+status	-1	-3	-1	1
+layer	0	0	0	1
+queue	1	0	-2	-1	0	0
+layer	0	1	-3	0
+layer	1	-1	-3	-1
+retain	0	1	0
+set	11	-41	30	0
+queue	0	-1	0	-1	0	0
+run
+queue	0	0	-4	0	2	-6904534602925024280
+set	23	-13	12	6875
+set	-4	-2	28	2362
+work
+enable	1	0	0
+layer	0	1	-2	1
+layer	0	0	-5	0
+set	-1	-4	17	16796
+enable	1	0	0
+status	-1	-3	-1	0
+run
+set	10	-18	29	661
+status	-1	-4	1	1
+retain	0	-1	0
+status	0	0	-1	1
+enable	1	1	0
+status	-1	0	0	0
+status	1	-2	-1	0
+queue	1	0	-1	-1	1	5
+queue	0	1	-3	-1	2	-3637318326184854014
+set	26	-8	-4	30521
+enable	-1	-1	0
+status	1	-4	-1	0
+set	-3	-5	28	30518
+queue	1	0	0	1	2	8492114413620537523
+retain	1	1	1
+set	2	-7	-12	5474
+queue	0	0	0	-1	1	0
+layer	0	-1	-1	0
+light	0	-1
+status	-1	-2	1	1
+queue	1	-1	-1	1	0	0
+status	0	-2	-1	0
+run
+queue	0	0	-4	1	0	0
+layer	0	1	0	0
+retain	0	0	1
+queue	1	-1	-4	-1	0	0
+status	0	-1	-1	1
+value	0	17	-82	9
+status	-1	-2	-1	1
+propagate	0	0
+light	0	-1
+queue	0	-1	-2	0	1	10
+status	0	-1	-1	1
+queue	0	-1	-3	-1	2	-1265727299804885094
+layer	0	0	0	1
+retain	0	1	0
+layer	1	0	-4	1
+queue	1	-1	-2	0	2	-5622976935695475474
+status	0	0	1	0
+run
+status	0	-3	1	1
+status	1	-2	1	1
+value	1	9	-89	29
+status	-1	0	-1	0
+propagate	0	-1
+layer	1	0	-5	0
+queue	1	1	-3	0	2	-5724357265961580870
+retain	1	-1	0
+layer	0	0	-4	-1
+light	-1	1
+propagate	1	-1
+status	-1	-5	0	1
+queue	1	-1	-4	1	2	2578326105076678335
+queue	1	1	-2	1	2	-7601786954972299013
+retain	-1	0	0
+retain	1	0	1
+enable	0	-1	0
+value	1	1	-48	19
+propagate	1	-1
+value	0	30	-33	-6
+run
+layer	0	0	-4	0
+status	0	-2	-1	1
+layer	1	-1	0	-1
+value	0	28	-72	9
+status	0	-2	0	1
+status	-1	-5	-1	1
+run
+propagate	-1	-1
+retain	0	0	0
+status	1	-4	-1	1
+queue	1	-1	-4	1	1	6
+status	0	-1	1	0
+layer	1	-1	0	-1
+work
+run
+queue	0	1	-1	0	2	8290762616017044473
+status	0	-3	1	0
+enable	0	0	0
+queue	0	0	-2	1	2	6901095020508674194
+layer	1	0	-5	-1
+enable	1	1	0
+value	1	29	-20	2
+set	1	-9	-14	15178
+queue	0	1	-5	-1	0	0
+set	24	-26	5	1
+status	0	-4	0	0
+layer	0	0	-5	1
+set	-14	-60	14	8666
+queue	0	1	-4	1	0	0
+set	13	-14	18	89
+status	-1	0	1	1
+set	-6	-26	27	24144
+retain	0	0	1
+layer	1	1	-5	-1
+set	-5	-25	-13	5524
+queue	0	0	-3	1	2	6827884451728072397
+enable	0	1	0
+status	-1	-5	0	0
+run
+status	-1	0	-1	0
+run
+set	-14	-61	18	24197
+run
+retain	1	-1	0
+value	0	26	-69	26
+queue	0	0	-3	1	1	11
+layer	1	-1	-4	1
+enable	-1	-1	0
+queue	1	0	0	0	2	-2312126510079245645
+run
+enable	-1	0	1
+queue	1	1	-4	1	1	8
+queue	1	1	-5	-1	0	0
+status	0	-2	-1	0
+layer	1	-1	-3	0
+queue	1	0	-4	1	2	7190091051538227556
+work
+status	0	-2	0	0
+queue	1	0	-5	0	0	0
+queue	0	1	-2	1	1	10
+queue	0	1	-2	0	1	1
+status	1	0	0	1
+status	0	-4	0	1
+set	-5	-17	0	88
+status	0	-1	1	1
+layer	0	1	-1	1
+queue	1	1	-3	1	2	-7208357283058805638
+queue	0	-1	-2	-1	1	13
+layer	1	0	-5	0
+layer	1	-1	-4	-1
+run
+layer	1	1	0	1
+status	0	-4	1	0
+value	1	26	-58	-6
+set	12	-57	-2	30518
+queue	1	-1	-5	-1	2	-8523714649381431660
+retain	1	0	0
+enable	1	0	0
+queue	0	-1	-1	0	0	0
+layer	0	1	-3	0
+enable	0	-1	1
+queue	0	0	-4	0	1	6
+set	8	-46	26	24197
+value	1	-11	-92	21
+queue	1	-1	-1	-1	1	15
+queue	0	1	-3	-1	2	-9215322112925505314
+status	1	0	1	0
+retain	0	0	0
+layer	0	0	-2	-1
+queue	1	-1	0	1	2	2921554790456089469
+set	17	-64	22	1
+value	0	21	-59	17
+enable	-1	0	1
+retain	1	1	1
+status	0	-1	-1	0
+queue	0	0	-2	1	0	0
+enable	-1	0	0
+value	0	29	-33	19
+work
+queue	1	1	-3	1	1	4
+layer	0	-1	-1	-1
+enable	0	1	0
+queue	1	0	-4	1	1	6
+queue	1	0	0	-1	2	-6359576287497650410
+queue	0	-1	-3	1	1	13
+queue	0	1	-1	0	2	-3481353006553048707
+queue	1	0	-4	1	0	0
+layer	1	0	0	0
+value	1	-5	-58	28
+status	1	-4	-1	0
+queue	1	-1	-2	-1	1	15
+status	1	0	-1	0
+layer	1	-1	0	1
+run
+light	-1	0
+value	0	18	-2	9
+status	-1	0	0	0
+value	0	-13	-53	21
+value	1	-1	3	-14
+queue	1	1	-1	1	0	0
+set	-3	-56	28	18650
+work
+layer	1	0	0	1
+layer	1	-1	-3	1
+propagate	0	-1
+propagate	0	-1
+enable	0	1	0
+value	0	12	-71	30
+layer	1	1	0	0
+status	0	-5	1	1
+layer	0	0	-1	1
+set	19	-37	-7	30518
+work
+enable	1	1	0
+set	4	-32	21	18650
+retain	1	-1	1
+layer	1	0	-2	0
+retain	1	1	0
+value	0	10	-28	14
+set	-4	-35	12	15179
+propagate	-1	1
+queue	0	-1	-1	-1	1	12
+value	1	25	-94	-14
+retain	-1	-1	0
+enable	-1	0	1
+run
+queue	1	-1	-3	0	2	1189759124567613021
+status	-1	-3	0	0
+propagate	1	0
+queue	1	-1	-2	0	1	14
+layer	1	-1	-3	-1
+value	1	-6	-77	8
+enable	0	0	0
+status	-1	-1	-1	1
+status	0	-2	-1	0
+layer	1	0	-2	1
+retain	0	-1	1
+work
+value	1	-2	-71	27
+layer	0	0	0	-1
+layer	0	-1	-4	0
+run
+queue	0	0	-1	-1	2	-8895447028071850420
+enable	1	0	0
+queue	0	-1	-4	-1	0	0
+queue	0	0	0	1	0	0
+status	0	0	1	0
+layer	1	1	-2	-1
+layer	0	-1	-3	0
+retain	-1	-1	1
+status	-1	-3	-1	1
+retain	-1	0	1
+queue	1	0	-3	0	2	6412497838120345369
+value	1	14	-57	-13
+set	6	-36	10	8676
+queue	0	1	-4	1	0	0
+status	-1	-5	1	1
+status	-1	0	-1	0
+status	1	-3	-1	0
+layer	0	-1	-4	1
+enable	-1	0	1
+retain	0	1	0
+status	1	-2	0	1
+retain	1	0	1
+queue	0	1	-3	0	1	11
+run
+queue	0	-1	-5	0	1	10
+retain	0	0	0
+retain	0	-1	1
+queue	1	-1	-1	1	1	3
+run
+run
+queue	1	-1	-4	0	1	3
+queue	0	1	-1	0	0	0
+retain	1	1	0
+run
+value	1	-12	-25	-6
+layer	1	1	-1	1
+queue	0	0	-2	0	2	-5654154946852612811
+enable	1	-1	0
+status	1	0	0	1
+queue	1	0	0	-1	2	-7857023216425051948
+layer	1	0	-2	0
+enable	1	-1	1
+enable	-1	1	1
+status	0	-3	1	1
+status	0	-5	-1	1
+retain	0	-1	1
+value	0	-13	-37	17
+queue	1	-1	-1	0	2	-4695590649295678109
+layer	0	1	0	1
+layer	1	-1	-3	1
+value	1	-7	-86	12
+queue	0	0	-2	-1	1	3
+run
+layer	1	-1	-4	-1
+status	0	-1	-1	1
+enable	-1	1	1
+enable	0	0	0
+enable	1	0	0
+queue	0	1	-5	1	0	0
+status	1	-5	1	0
+status	1	-5	1	0
+set	17	-8	18	18650
+status	0	-4	-1	1
+queue	0	1	0	1	2	-3356632798802184582
+queue	0	0	0	-1	2	-3248821927240236742
+retain	1	-1	1
+value	1	12	-3	21
+queue	0	-1	-4	-1	1	14
+value	1	16	-22	14
+queue	0	-1	-5	-1	2	4057784699173472228
+work
+run
+value	0	30	-26	8
+status	1	-5	1	0
+layer	1	0	-4	1
+value	1	-16	-44	13
+enable	-1	-1	1
+set	-14	-63	30	1
+layer	1	-1	-1	1
+queue	1	1	-2	-1	1	8
+run
+layer	1	0	0	0
+layer	1	-1	-4	1
+set	-2	-38	2	0
+queue	0	-1	-3	-1	1	13
+retain	1	-1	0
+status	0	-5	1	0
+status	0	-3	-1	0
+queue	0	0	-5	1	1	2
+enable	0	1	0
+queue	1	1	-3	0	0	0
+enable	0	0	0
+layer	0	0	-2	0
+retain	-1	1	0
+value	1	6	-37	30
+queue	0	1	0	0	2	-5752261466771213401
+layer	1	-1	-2	1
+enable	-1	1	1
+layer	1	0	-3	-1
+layer	1	0	-5	0
+status	0	-2	1	0
+layer	0	0	-3	1
+layer	0	1	-5	-1
+retain	0	1	0
+status	1	-2	-1	0
+enable	0	1	1
+status	1	-5	1	0
+set	-5	-29	21	11722
+retain	1	1	1
+queue	0	0	-5	-1	0	0
+run
+light	-1	-1
+queue	1	1	-3	0	0	0
+retain	1	0	0
+layer	0	-1	0	1
+queue	0	-1	-1	0	1	10
+status	-1	0	0	1
+set	-15	-48	25	15178
+status	1	-4	0	1
+work
+enable	-1	0	1
+queue	0	0	-4	0	2	-1972875269332135604
+value	1	29	-2	-4
+layer	0	0	0	0
+layer	1	-1	-3	0
+retain	-1	0	1
+status	1	-3	-1	0
+status	1	-4	-1	1
+set	30	-41	4	11214
+set	2	-15	27	8666
+enable	1	-1	0
+status	0	-5	0	0
+set	29	-9	5	0
+run
+status	1	-1	1	0
+set	-9	-1	-12	8693
+status	1	-4	0	1
+layer	1	1	-2	1
+layer	1	1	-3	-1
+layer	0	1	-3	-1
+queue	0	1	-2	-1	1	13
+queue	0	1	-4	1	1	10
+queue	0	1	-1	-1	1	12
+queue	1	1	-1	1	1	1
+work
+layer	1	1	-5	0
+queue	1	-1	-3	-1	2	780928874816377372
+status	0	0	1	1
+queue	1	1	-3	-1	0	0
+retain	-1	1	0
+set	28	-7	18	8597
+enable	0	1	0
+layer	1	1	-1	0
+layer	1	-1	-1	1
+work
+value	0	8	-4	6
+value	0	28	-33	13
+value	0	-10	-73	1
+queue	1	0	0	0	0	0
+queue	0	-1	-5	1	0	0
+queue	1	0	-5	0	0	0
+queue	0	1	-3	-1	0	0
+status	1	-3	-1	0
+queue	1	1	-5	0	2	5398873481933991976
+layer	0	0	-1	0
+set	-11	-18	4	5544
+layer	0	-1	-4	-1
+layer	1	-1	-4	1
+work
+queue	1	0	-1	0	0	0
+enable	0	-1	1
+light	-1	-1
+run
+enable	0	0	1
+status	-1	-1	1	1
+status	0	0	-1	0
+work
+value	1	15	-30	14
+layer	1	-1	0	-1
+retain	-1	1	1
+layer	1	1	-5	0
+work
+status	-1	0	1	0
+retain	1	-1	0
+layer	1	-1	0	1
+run
+queue	1	-1	-1	-1	1	8
+propagate	0	-1
+value	0	-4	-7	16
+enable	0	0	0
+queue	0	1	-3	1	2	-7614678427326876358
+run
+set	-6	-59	2	8597
+light	0	0
+queue	1	-1	-5	-1	0	0
+work
+enable	0	1	0
+set	17	-3	-4	15179
+status	1	-2	1	0
+value	0	30	-17	-7
+layer	1	1	-4	-1
+layer	1	1	-3	1
+status	1	-4	1	1
+run
+queue	1	-1	-5	0	2	4599637001508510690
+run
+enable	-1	-1	0
+layer	1	-1	-2	1
+value	0	10	-24	4
+value	1	23	-59	-3
+layer	1	0	-4	0
+retain	-1	0	1
+queue	0	1	-2	1	2	-5175558682327028339
+queue	0	1	-3	1	0	0
+set	-4	-34	17	294
+set	21	-26	-15	16796
+queue	0	0	-4	1	2	-8883239485615205910
+value	0	31	-58	20
+status	-1	-5	-1	0
+enable	0	-1	1
+enable	0	-1	1
+layer	0	0	0	0
+queue	1	1	-2	-1	1	9
+queue	1	0	-3	1	2	5052770830596541728
+queue	1	0	0	-1	2	5893789798206427952
+queue	1	-1	0	0	0	0
+layer	0	-1	-1	-1
+layer	0	-1	-1	0
+run
+status	1	-1	1	1
+queue	1	1	0	1	2	1863952412783613033
+retain	-1	1	0
+status	0	-2	0	0
+status	0	-3	-1	0
+queue	0	-1	0	1	1	0
+status	1	-4	-1	0
+retain	0	-1	1
+run
+layer	0	-1	-3	-1
+status	1	0	0	0
+status	1	-2	0	1
+layer	0	1	-5	-1
+layer	0	1	-4	0
+status	-1	0	-1	1
+queue	1	1	-4	0	1	3
+queue	1	0	-5	1	2	-443709675826030852
+retain	1	1	1
+propagate	0	1
+enable	1	-1	0
+value	1	20	-65	-13
+layer	0	1	-5	0
+set	-8	-2	-12	2362
+value	0	-11	-24	14
+set	18	-37	-7	15182
+layer	0	-1	-3	1
+set	-2	-41	-12	19170
+enable	1	-1	1
+propagate	0	-1
+propagate	1	0
+run
+queue	1	-1	-2	1	2	-1918684312031279905
+enable	0	0	0
+status	0	-4	1	1
+queue	0	-1	-4	-1	1	6
+run
+enable	-1	0	0
+enable	1	-1	0
+layer	0	-1	-5	-1
+value	1	-7	-59	30
+value	1	26	-90	13
+layer	1	1	-3	-1
+enable	1	0	1
+enable	1	-1	0
+status	0	-3	1	0
+layer	1	-1	0	-1
+retain	1	0	0
+layer	0	1	-3	1
+queue	1	-1	-4	1	0	0
+enable	0	1	1
+queue	1	0	-3	0	0	0
+enable	-1	0	0
+layer	0	-1	-2	1
+work
+set	5	-23	-14	8666
+queue	1	0	-1	-1	0	0
+value	1	3	-70	6
+queue	1	1	-1	-1	0	0
+status	-1	-2	1	0
+enable	0	1	1
+run
+set	-15	-11	10	0
+queue	1	0	-2	0	0	0
+queue	0	0	-1	1	2	-6175131517235556296
+retain	0	0	1
+queue	0	1	-1	0	1	15
+retain	0	1	1
+queue	1	0	-4	0	2	-6491427725250365960
+layer	0	-1	-3	-1
+enable	0	-1	1
+run
+status	1	0	0	1
+enable	1	0	1
+light	0	-1
+run
+work
+light	-1	-1
+status	-1	-2	0	1
+layer	0	-1	-5	1
+layer	0	0	0	0
+value	1	-15	-1	3
+value	1	7	-35	-3
+status	0	-1	-1	0
+status	-1	-2	1	1
+status	0	-2	0	0
+work
+retain	1	-1	0
+set	13	-18	11	11214
+layer	0	1	0	0
+queue	1	1	-2	-1	0	0
+status	-1	-1	0	0
+value	0	28	-9	19
+status	1	-3	1	1
+layer	0	0	-4	0
+set	22	-22	27	88
+queue	0	1	-5	-1	1	10
+set	17	-3	11	1
+set	-14	-39	9	15182
+queue	1	-1	-1	1	0	0
+set	4	-44	8	8597
+enable	-1	1	1
+layer	0	1	-2	0
+retain	-1	1	1
+queue	0	1	-3	0	1	6
+retain	0	-1	1
+enable	0	0	1
+enable	1	-1	0
+status	1	-3	1	0
+status	-1	-3	1	1
+status	0	-1	0	1
+set	18	-18	12	15178
+status	-1	-1	1	1
+value	1	-5	-72	29
+queue	0	0	0	0	1	7
+status	0	-3	0	1
+status	0	-1	1	1
+queue	1	-1	0	-1	1	6
+queue	0	-1	0	0	1	7
+queue	0	-1	-1	0	0	0
+status	1	-1	1	1
+status	0	0	-1	1
+retain	0	0	1
+queue	1	-1	-4	1	0	0
+enable	0	0	0
+queue	0	-1	-4	-1	2	4034585003809435056
+layer	1	1	-2	1
+queue	1	-1	-5	-1	0	0
+propagate	0	-1
+light	0	-1
+propagate	1	1
+status	1	-3	-1	1
+value	0	-12	-85	25
+enable	0	0	0
+queue	1	-1	-1	-1	1	7
+queue	1	0	-3	0	1	9
+run
+status	-1	0	0	1
+retain	0	-1	1
+layer	0	-1	-1	0
+queue	1	1	-4	1	0	0
+run
+layer	0	1	-5	-1
+status	1	0	1	1
+layer	1	0	-3	0
+queue	1	1	-2	1	0	0
+set	1	-11	-6	15179
+status	1	-5	0	0
+queue	1	1	-5	1	2	7480564864113931710
+enable	-1	1	0
+layer	1	-1	-1	1
+layer	1	1	-1	-1
+run
+layer	1	-1	0	1
+layer	1	-1	-1	-1
+queue	0	1	-2	-1	0	0
+layer	0	0	-4	-1
+layer	1	1	-1	-1
+set	0	-60	-4	15179
+light	1	0
+run
+retain	1	1	1
+layer	0	-1	-4	1
+set	14	-38	29	18650
+value	1	-14	-26	4
+layer	1	-1	-3	0
+queue	1	1	-4	1	2	5924056572851278824
+propagate	1	0
+light	-1	0
+set	31	-59	24	661
+layer	1	1	-5	0
+retain	-1	0	1
+light	-1	1
+status	1	-5	-1	1
+status	0	-4	0	1
+enable	-1	1	0
+queue	1	-1	-3	0	0	0
+layer	1	-1	-4	-1
+retain	1	-1	1
+status	0	-5	0	0
+work
+retain	0	-1	1
+queue	0	1	-4	0	1	8
+enable	-1	1	0
+layer	1	1	-4	0
+queue	1	-1	-4	1	0	0
+queue	0	0	-2	0	0	0
+retain	-1	0	1
+layer	0	-1	-4	-1
+layer	0	0	-3	-1
+propagate	-1	-1
+queue	1	1	-4	0	2	-7534035580577287323
+enable	-1	1	0
+set	-9	-12	15	6875
+queue	0	0	-3	0	0	0
+retain	-1	-1	0
+run
+layer	0	1	-5	0
+queue	0	0	0	1	0	0
+queue	1	0	0	0	1	4
+set	-4	-55	-5	24144
+layer	1	0	0	0
+status	1	-3	1	0
+layer	1	1	-2	1
+retain	1	0	0
+value	0	11	-27	24
+layer	1	0	-4	1
+value	1	14	-9	6
+queue	0	-1	-1	-1	0	0
+layer	1	-1	-3	0
+queue	0	-1	-1	0	1	12
+status	0	-5	-1	0
+layer	1	0	-2	0
+layer	0	-1	0	0
+queue	1	-1	-4	-1	1	5
+status	1	-3	0	0
+layer	0	1	-5	0
+value	1	5	-48	24
+retain	-1	1	0
+run
+queue	0	0	-1	0	2	4636965722683307386
+layer	0	1	-3	0
+layer	0	1	0	0
+queue	1	-1	-2	1	1	8
+enable	0	1	0
+queue	0	1	-5	-1	1	1
+status	0	-3	-1	1
+value	0	24	3	26
+status	-1	-5	-1	0
+value	0	25	-8	25
+work
+set	14	-18	-1	8666
+queue	1	0	-1	0	2	-8435366232412105845
+queue	0	0	-1	1	2	7418375175878268254
+enable	-1	1	0
+propagate	1	-1
+value	1	23	-93	3
+set	25	-63	22	6875
+run
+queue	0	1	-2	0	2	3329886133352478757
+layer	0	-1	-4	0
+run
+value	1	5	-39	-14
+set	13	-40	10	6875
+value	1	8	-96	-12
+enable	1	1	1
+layer	0	1	-2	1
+layer	0	0	-3	-1
+run
+enable	0	0	1
+value	1	28	-43	4
+value	0	-2	-88	19
+layer	1	0	-5	1
+queue	1	1	0	0	0	0
+enable	0	-1	1
+enable	1	0	1
+status	-1	-2	1	1
+layer	1	-1	-4	0
+set	0	-7	30	18650
+value	0	-12	-60	4
+layer	0	0	-1	-1
+retain	0	-1	1
+queue	1	1	-3	1	2	-6861802549673496423
+queue	0	0	-3	0	2	-6838251857729107941
+layer	0	-1	-1	0
+layer	1	0	-5	-1
+layer	1	0	0	-1
+value	0	8	-25	11
+set	-3	-8	17	5524
+set	-9	-16	15	15179
+queue	1	-1	0	0	2	-1863462932189059663
+layer	0	0	0	0
+propagate	1	1
+queue	1	0	-1	0	0	0
+layer	1	0	0	-1
+enable	-1	0	0
+queue	1	1	-3	1	1	7
+value	1	2	-3	19
+queue	0	1	-3	1	1	14
+value	0	29	-77	-13
+layer	1	1	-5	0
+set	-1	-32	-7	24333
+retain	0	-1	1
+queue	1	-1	0	-1	2	-4367036862339594195
+status	-1	-5	-1	1
+queue	0	0	-4	0	2	-5889453514718242460
+work
+propagate	0	-1
+set	1	-45	31	8555
+layer	1	-1	-3	-1
+value	1	8	-63	6
+status	1	-2	0	1
+retain	0	-1	0
+propagate	1	0
+status	-1	0	-1	1
+queue	1	1	-2	-1	1	10
+set	-3	-24	28	1
+value	0	10	-56	-10
+retain	0	-1	1
+queue	0	-1	0	1	2	-6954611930704665609
+run
+queue	0	0	-2	0	2	-805567919531138920
+queue	1	0	0	-1	1	15
+status	0	0	0	1
+set	17	-52	10	1
+run
+set	23	-54	-3	8597
+layer	1	1	-1	0
+run
+status	-1	-1	0	0
+retain	-1	-1	0
+queue	0	-1	0	0	2	-8089549853529817908
+status	0	0	-1	0
+queue	1	0	-1	-1	1	6
+enable	0	0	1
+layer	0	1	-4	1
+status	1	-2	-1	0
+status	1	-2	1	0
+enable	-1	1	0
+run
+status	0	-1	0	1
+retain	0	0	0
+enable	-1	-1	0
+layer	0	1	-2	1
+value	1	16	-23	2
+layer	1	1	-5	0
+run
+status	0	0	-1	0
+retain	1	0	1
+status	1	-1	-1	1
+run
+queue	0	0	0	-1	0	0
+queue	1	1	0	0	0	0
+status	-1	-5	1	1
+status	0	-2	0	1
+queue	1	1	-4	-1	0	0
+retain	1	-1	1
+layer	0	0	-4	0
+enable	0	0	1
+layer	0	1	-4	-1
+status	1	-4	-1	0
+retain	0	0	0
+layer	1	-1	-1	-1
+value	1	2	-68	2
+queue	0	1	-5	0	1	11
+layer	1	0	-2	0
+status	1	0	-1	0
+status	-1	-4	0	1
+enable	1	0	0
+run
+propagate	0	-1
+layer	0	-1	-2	1
+enable	1	1	1
+queue	0	1	-1	1	0	0
+queue	0	0	-5	0	0	0
+set	15	-28	21	105
+retain	-1	0	1
+queue	1	-1	-4	0	0	0
+set	25	-13	-14	15178
+retain	-1	0	0
+status	-1	-5	0	0
+layer	0	-1	-5	0
+set	20	-49	-14	5524
+queue	0	0	-2	-1	1	13
+set	-5	-58	3	294
+layer	0	1	-2	1
+queue	0	0	-4	-1	2	-7510574959666383225
+run
+enable	0	1	0
+retain	1	0	0
+run
+status	0	-4	-1	0
+layer	1	-1	-4	1
+run
+status	-1	-5	0	0
+set	22	-59	4	89
+retain	0	1	1
+layer	1	1	-1	0
+status	1	-4	0	1
+enable	-1	-1	0
+layer	1	-1	-4	1
+queue	0	0	-3	0	0	0
+queue	0	0	-2	-1	0	0
+status	-1	-4	0	0
+run
+value	1	-6	-45	2
+queue	1	-1	-2	0	2	-3484070694986445295
+status	1	-3	-1	1
+layer	0	1	0	0
+light	1	-1
+status	-1	-5	1	1
+layer	0	-1	-3	0
+status	-1	-1	-1	1
+run
+layer	0	-1	-1	-1
+value	0	7	-16	28
+set	-8	-57	21	14739
+run
+layer	1	1	-5	0
+run
+value	0	-2	-57	9
+layer	0	-1	-2	-1
+layer	1	1	0	1
+enable	0	0	0
+status	-1	-1	0	1
+queue	1	-1	-1	1	0	0
+layer	0	-1	-5	0
+queue	0	-1	-5	-1	0	0
+enable	1	-1	0
+retain	0	0	0
+status	0	-5	1	1
+retain	1	-1	0
+layer	1	1	0	0
+value	0	0	-81	28
+queue	1	-1	0	0	1	1
+status	0	-4	0	1
+enable	0	-1	0
+status	-1	0	0	1
+run
+propagate	1	0
+status	0	-1	1	0
+layer	1	-1	-2	-1
+enable	0	-1	0
+enable	1	0	1
+enable	1	-1	1
+run
+queue	1	0	0	1	1	3
+layer	0	-1	-1	0
+value	0	29	-17	11
+layer	1	0	-2	1
+value	1	3	-81	8
+set	19	-50	5	14739
+retain	-1	0	1
+layer	1	-1	-1	1
+layer	1	1	-1	0
+status	1	-5	0	1
+layer	1	1	-3	1
+status	1	0	-1	0
+layer	1	0	-3	0
+retain	-1	0	0
+queue	1	1	-3	1	0	0
+layer	1	1	-1	1
+enable	1	1	1
+value	1	29	-32	27
+queue	0	0	-1	-1	0	0
+run
+retain	-1	0	0
+layer	1	1	-3	-1
+set	-4	-19	2	16826
+status	0	0	1	1
+value	1	-13	-66	10
+status	-1	-1	-1	0
+run
+enable	1	1	1
+light	-1	0
+enable	-1	0	0
+status	-1	0	-1	1
+layer	1	-1	-3	-1
+layer	1	0	0	1
+set	27	-41	0	294
+queue	0	1	-2	-1	0	0
+retain	0	1	1
+layer	1	1	-5	0
+value	0	18	0	29
+retain	1	-1	0
+set	10	-48	24	89
+layer	1	-1	-2	0
+retain	0	1	1
+retain	0	-1	1
+propagate	1	0
+status	1	0	0	0
+layer	0	-1	-5	-1
+status	1	-5	0	1
+queue	0	-1	-4	-1	2	6882694386304294691
+layer	0	0	0	0
+run
+status	-1	-1	-1	1
+retain	1	1	0
+run
+layer	0	1	-2	1
+set	27	-34	26	30521
+queue	1	0	-3	0	0	0
+retain	-1	-1	0
+queue	1	1	-4	-1	0	0
+value	1	-12	-49	-12
+retain	1	1	1
+queue	1	1	-5	-1	0	0
+set	27	-9	12	1
+layer	1	-1	-1	1
+set	20	-51	10	0
+layer	1	1	-3	0
+queue	0	0	-3	0	0	0
+layer	0	1	-3	-1
+run
+layer	1	1	-1	1
+queue	1	0	-4	0	2	-4957765993151200294
+run
+queue	1	-1	-1	-1	1	8
+run
+enable	-1	0	0
+layer	0	0	-5	-1
+run
+retain	1	0	0
+work
+set	26	-6	-13	8589
+status	1	-4	1	0
+status	0	-5	-1	1
+set	19	-28	5	24144
+run
+layer	1	0	-1	-1
+queue	0	1	-2	0	2	6040584022044058344
+propagate	-1	1
+layer	0	-1	-2	-1
+status	-1	-3	-1	1
+status	1	-3	0	1
+status	1	-2	1	1
+queue	0	-1	-2	0	2	5734731864738222916
+status	-1	-3	1	1
+queue	1	-1	-1	-1	2	7607260210950104854
+queue	0	-1	-3	0	1	15
+retain	0	-1	1
+status	0	-5	0	1
+propagate	0	0
+enable	-1	0	1
+queue	1	-1	-5	1	0	0
+run
+layer	1	1	-3	0
+value	1	21	-10	-7
+status	1	0	1	0
+run
+queue	1	-1	0	0	0	0
+queue	0	1	-1	-1	2	-6113290225448778824
+status	-1	-1	1	1
+layer	0	1	-5	-1
+status	0	-4	0	0
+set	4	-62	2	15178
+set	18	-26	22	8597
+enable	0	0	0
+enable	-1	1	1
+value	1	23	-20	-9
+status	1	-4	0	0
+status	-1	-4	0	0
+status	0	0	-1	0
+status	0	-2	-1	1
+queue	0	1	-1	1	0	0
+queue	0	0	-3	0	0	0
+queue	1	-1	0	1	2	8345858463778606811
+set	-8	-23	-5	1
+status	0	-2	0	0
+queue	1	-1	-3	0	0	0
+light	1	-1
+propagate	-1	-1
+value	1	2	-16	-14
+layer	0	-1	-4	1
+work
+layer	1	-1	-3	1
+layer	0	0	-5	-1
+layer	0	0	-4	0
+run
+queue	0	1	-3	0	2	974099510822072093
+layer	1	0	0	1
+status	-1	-5	-1	0
+layer	1	-1	0	-1
+enable	0	0	0
+light	-1	1
+status	0	-1	1	1
+propagate	0	0
+status	-1	-3	-1	1
+work
+status	1	0	1	0
+status	1	-4	-1	1
+layer	1	-1	-4	-1
+enable	1	0	0
+retain	-1	-1	0
+layer	0	1	-3	-1
+queue	0	1	-1	1	0	0
+queue	0	0	-4	0	1	7
+status	1	-3	1	1
+layer	0	1	-5	1
+value	1	25	-74	-11
+set	5	-17	31	0
+queue	0	1	-1	-1	2	-1351499619608291717
+run
+enable	0	0	1
+queue	1	-1	-2	-1	1	1
+retain	1	1	1
+run
+propagate	1	-1
+work
+propagate	-1	0
+queue	0	1	-2	1	1	14
+queue	0	-1	-5	1	1	5
+layer	0	-1	-3	0
+value	0	-13	-80	14
+enable	1	1	1
+value	0	-12	-91	4
+layer	1	-1	-2	-1
+status	0	-1	0	1
+value	0	4	-62	26
+layer	0	1	-3	-1
+layer	1	1	-2	1
+queue	1	1	-1	-1	2	3878902869099861677
+enable	1	-1	1
+set	-8	-44	14	1
+layer	0	0	-2	-1
+retain	1	-1	1
+enable	-1	0	1
+status	-1	-1	0	0
+queue	0	0	-3	0	0	0
+layer	1	-1	0	0
+queue	0	0	-4	0	1	5
+queue	1	0	-1	-1	0	0
+layer	0	-1	-2	-1
+status	0	-4	-1	1
+queue	1	-1	-3	-1	0	0
+queue	0	0	0	1	2	8171592849219164059
+queue	1	-1	-1	-1	0	0
+queue	0	1	-1	-1	1	15
+status	1	-4	0	0
+status	0	-3	-1	0
+status	-1	-3	1	1
+run
+enable	-1	1	0
+queue	1	0	-4	0	2	-7979496167528037137
+propagate	-1	-1
+layer	1	-1	-1	-1
+set	7	-26	4	11213
+set	12	-23	22	294
+status	-1	-3	1	1
+retain	0	-1	1
+value	1	7	-17	14
+enable	-1	0	1
+layer	1	1	0	1
+layer	1	1	-1	1
+propagate	-1	1
+status	-1	-5	0	1
+layer	0	0	-5	0
+status	0	-5	1	1
+set	9	-16	-16	15179
+run
+set	-11	-55	-16	2362
+queue	0	0	0	1	2	3491821688301811560
+enable	0	-1	1
+queue	1	1	-1	0	1	2
+set	12	-24	21	8666
+queue	0	0	-3	0	0	0
+layer	1	0	-2	1
+layer	0	-1	0	1
+layer	1	0	-4	1
+run
+run
+layer	0	0	-3	-1
+queue	1	0	-3	1	2	-7816548688829078667
+work
+status	0	-4	1	1
+value	1	29	-27	-3
+layer	0	1	0	1
+queue	0	-1	0	0	0	0
+enable	1	1	0
+enable	1	1	1
+enable	1	-1	0
+run
+queue	0	1	-2	-1	0	0
+layer	1	-1	-3	1
+status	0	-3	0	1
+set	30	-45	7	0
+value	0	-15	-3	-14
+enable	1	1	0
+layer	0	1	-4	-1
+enable	1	-1	1
+enable	0	0	0
+status	-1	-4	0	0
+set	20	-36	-8	30518
+value	1	5	-15	6
+set	14	-29	15	0
+status	-1	-2	1	0
+enable	-1	-1	1
+value	1	27	-35	16
+run
+status	-1	-3	1	1
+layer	1	1	0	1
+layer	1	0	-3	1
+retain	-1	0	1
+run
+queue	1	-1	-3	-1	1	12
+set	28	-9	-1	8589
+queue	0	0	-2	1	1	5
+status	1	-1	0	1
+retain	1	1	0
+layer	0	1	-5	0
+status	1	-3	-1	1
+queue	0	-1	-2	-1	0	0
+propagate	1	-1
+status	-1	0	-1	0
+status	0	-2	-1	0
+light	-1	-1
+queue	0	0	0	0	0	0
+layer	0	1	-3	1
+status	0	-5	-1	0
+layer	0	1	-3	-1
+layer	0	0	-5	0
+layer	1	-1	-5	-1
+layer	0	1	-4	-1
+enable	0	1	0
+run
+enable	0	1	0
+layer	0	0	-3	1
+value	0	23	-51	5
+retain	0	-1	0
+work
+run
+queue	0	-1	-3	1	0	0
+set	19	-49	-16	88
+enable	1	-1	0
+retain	-1	-1	1
+queue	1	-1	-1	0	2	7595669053902869895
+queue	1	-1	-1	0	2	-5630685509361252096
+light	-1	0
+status	0	-1	1	0
+status	1	-3	1	0
+set	7	-42	14	8589
+enable	0	-1	1
+status	0	-3	1	0
+layer	1	1	-4	-1
+enable	-1	0	0
+set	-10	-17	-8	18650
+retain	-1	0	1
+status	1	0	1	0
+retain	1	0	1
+set	9	-63	30	8666
+queue	1	0	-2	1	1	7
+set	-14	-43	22	0
+queue	0	-1	-2	1	1	9
+status	-1	-3	0	0
+queue	1	0	-3	0	0	0
+enable	0	1	0
+status	1	-3	0	1
+queue	1	0	-2	-1	2	-3663949855752414060
+run
+layer	0	-1	-5	-1
+queue	0	1	0	-1	1	0
+layer	0	0	-5	0
+layer	1	-1	0	1
+retain	1	-1	1
+queue	1	0	-5	0	2	8523486188360988014
+status	0	-3	-1	1
+queue	0	-1	-3	1	2	2651561795633663378
+queue	0	0	-2	1	0	0
+status	-1	-1	0	1
+queue	0	0	-1	0	1	10
+layer	0	0	-2	-1
+set	-4	-48	5	0
+queue	0	-1	-3	-1	2	-6116587657143896093
+queue	0	1	-3	-1	2	4377537729725189692
+set	-10	-16	14	0
+status	1	-5	1	1
+layer	1	1	-2	1
+enable	0	0	0
+run
+queue	1	-1	-3	0	0	0
+retain	-1	1	1
+layer	0	-1	-2	0
+queue	1	1	-3	0	1	8
+enable	-1	1	0
+queue	0	0	-1	0	0	0
+run
+run
+layer	0	0	-2	0
+work
+layer	1	-1	-3	-1
+run
+work
+light	-1	-1
+on	-1	-1
+layer	1	-1	-5	-1
+layer	0	-1	-5	-1
+layer	1	-1	-4	-1
+layer	0	-1	-4	-1
+layer	1	-1	-3	-1
+layer	0	-1	-3	-1
+layer	1	-1	-2	-1
+layer	0	-1	-2	-1
+layer	1	-1	-1	-1
+layer	0	-1	-1	-1
+layer	1	-1	0	-1
+layer	0	-1	0	-1
+layer	1	-1	1	-1
+layer	0	-1	1	-1
+layer	1	-1	2	-1
+layer	0	-1	2	-1
+layer	1	-1	3	-1
+layer	0	-1	3	-1
+layer	1	-1	4	-1
+layer	0	-1	4	-1
+layer	1	-1	5	-1
+layer	0	-1	5	-1
+layer	1	-1	6	-1
+layer	0	-1	6	-1
+layer	1	-1	7	-1
+layer	0	-1	7	-1
+layer	1	-1	8	-1
+layer	0	-1	8	-1
+layer	1	-1	9	-1
+layer	0	-1	9	-1
+layer	1	-1	10	-1
+layer	0	-1	10	-1
+layer	1	-1	11	-1
+layer	0	-1	11	-1
+layer	1	-1	12	-1
+layer	0	-1	12	-1
+layer	1	-1	13	-1
+layer	0	-1	13	-1
+layer	1	-1	14	-1
+layer	0	-1	14	-1
+layer	1	-1	15	-1
+layer	0	-1	15	-1
+layer	1	-1	16	-1
+layer	0	-1	16	-1
+layer	1	-1	17	-1
+layer	0	-1	17	-1
+layer	1	-1	18	-1
+layer	0	-1	18	-1
+layer	1	-1	19	-1
+layer	0	-1	19	-1
+layer	1	-1	20	-1
+layer	0	-1	20	-1
+light	-1	0
+on	-1	0
+layer	1	-1	-5	0
+layer	0	-1	-5	0
+layer	1	-1	-4	0
+layer	0	-1	-4	0
+layer	1	-1	-3	0
+layer	0	-1	-3	0
+layer	1	-1	-2	0
+layer	0	-1	-2	0
+layer	1	-1	-1	0
+layer	0	-1	-1	0
+layer	1	-1	0	0
+layer	0	-1	0	0
+layer	1	-1	1	0
+layer	0	-1	1	0
+layer	1	-1	2	0
+layer	0	-1	2	0
+layer	1	-1	3	0
+layer	0	-1	3	0
+layer	1	-1	4	0
+layer	0	-1	4	0
+layer	1	-1	5	0
+layer	0	-1	5	0
+layer	1	-1	6	0
+layer	0	-1	6	0
+layer	1	-1	7	0
+layer	0	-1	7	0
+layer	1	-1	8	0
+layer	0	-1	8	0
+layer	1	-1	9	0
+layer	0	-1	9	0
+layer	1	-1	10	0
+layer	0	-1	10	0
+layer	1	-1	11	0
+layer	0	-1	11	0
+layer	1	-1	12	0
+layer	0	-1	12	0
+layer	1	-1	13	0
+layer	0	-1	13	0
+layer	1	-1	14	0
+layer	0	-1	14	0
+layer	1	-1	15	0
+layer	0	-1	15	0
+layer	1	-1	16	0
+layer	0	-1	16	0
+layer	1	-1	17	0
+layer	0	-1	17	0
+layer	1	-1	18	0
+layer	0	-1	18	0
+layer	1	-1	19	0
+layer	0	-1	19	0
+layer	1	-1	20	0
+layer	0	-1	20	0
+light	-1	1
+on	-1	1
+layer	1	-1	-5	1
+layer	0	-1	-5	1
+layer	1	-1	-4	1
+layer	0	-1	-4	1
+layer	1	-1	-3	1
+layer	0	-1	-3	1
+layer	1	-1	-2	1
+layer	0	-1	-2	1
+layer	1	-1	-1	1
+layer	0	-1	-1	1
+layer	1	-1	0	1
+layer	0	-1	0	1
+layer	1	-1	1	1
+layer	0	-1	1	1
+layer	1	-1	2	1
+layer	0	-1	2	1
+layer	1	-1	3	1
+layer	0	-1	3	1
+layer	1	-1	4	1
+layer	0	-1	4	1
+layer	1	-1	5	1
+layer	0	-1	5	1
+layer	1	-1	6	1
+layer	0	-1	6	1
+layer	1	-1	7	1
+layer	0	-1	7	1
+layer	1	-1	8	1
+layer	0	-1	8	1
+layer	1	-1	9	1
+layer	0	-1	9	1
+layer	1	-1	10	1
+layer	0	-1	10	1
+layer	1	-1	11	1
+layer	0	-1	11	1
+layer	1	-1	12	1
+layer	0	-1	12	1
+layer	1	-1	13	1
+layer	0	-1	13	1
+layer	1	-1	14	1
+layer	0	-1	14	1
+layer	1	-1	15	1
+layer	0	-1	15	1
+layer	1	-1	16	1
+layer	0	-1	16	1
+layer	1	-1	17	1
+layer	0	-1	17	1
+layer	1	-1	18	1
+layer	0	-1	18	1
+layer	1	-1	19	1
+layer	0	-1	19	1
+layer	1	-1	20	1
+layer	0	-1	20	1
+light	0	-1
+on	0	-1
+layer	1	0	-5	-1
+layer	0	0	-5	-1
+layer	1	0	-4	-1
+layer	0	0	-4	-1
+layer	1	0	-3	-1
+layer	0	0	-3	-1
+layer	1	0	-2	-1
+layer	0	0	-2	-1
+layer	1	0	-1	-1
+layer	0	0	-1	-1
+layer	1	0	0	-1
+layer	0	0	0	-1
+layer	1	0	1	-1
+layer	0	0	1	-1
+layer	1	0	2	-1
+layer	0	0	2	-1
+layer	1	0	3	-1
+layer	0	0	3	-1
+layer	1	0	4	-1
+layer	0	0	4	-1
+layer	1	0	5	-1
+layer	0	0	5	-1
+layer	1	0	6	-1
+layer	0	0	6	-1
+layer	1	0	7	-1
+layer	0	0	7	-1
+layer	1	0	8	-1
+layer	0	0	8	-1
+layer	1	0	9	-1
+layer	0	0	9	-1
+layer	1	0	10	-1
+layer	0	0	10	-1
+layer	1	0	11	-1
+layer	0	0	11	-1
+layer	1	0	12	-1
+layer	0	0	12	-1
+layer	1	0	13	-1
+layer	0	0	13	-1
+layer	1	0	14	-1
+layer	0	0	14	-1
+layer	1	0	15	-1
+layer	0	0	15	-1
+layer	1	0	16	-1
+layer	0	0	16	-1
+layer	1	0	17	-1
+layer	0	0	17	-1
+layer	1	0	18	-1
+layer	0	0	18	-1
+layer	1	0	19	-1
+layer	0	0	19	-1
+layer	1	0	20	-1
+layer	0	0	20	-1
+light	0	0
+on	0	0
+layer	1	0	-5	0
+layer	0	0	-5	0
+layer	1	0	-4	0
+layer	0	0	-4	0
+layer	1	0	-3	0
+layer	0	0	-3	0
+layer	1	0	-2	0
+layer	0	0	-2	0
+layer	1	0	-1	0
+layer	0	0	-1	0
+layer	1	0	0	0
+layer	0	0	0	0
+layer	1	0	1	0
+layer	0	0	1	0
+layer	1	0	2	0
+layer	0	0	2	0
+layer	1	0	3	0
+layer	0	0	3	0
+layer	1	0	4	0
+layer	0	0	4	0
+layer	1	0	5	0
+layer	0	0	5	0
+layer	1	0	6	0
+layer	0	0	6	0
+layer	1	0	7	0
+layer	0	0	7	0
+layer	1	0	8	0
+layer	0	0	8	0
+layer	1	0	9	0
+layer	0	0	9	0
+layer	1	0	10	0
+layer	0	0	10	0
+layer	1	0	11	0
+layer	0	0	11	0
+layer	1	0	12	0
+layer	0	0	12	0
+layer	1	0	13	0
+layer	0	0	13	0
+layer	1	0	14	0
+layer	0	0	14	0
+layer	1	0	15	0
+layer	0	0	15	0
+layer	1	0	16	0
+layer	0	0	16	0
+layer	1	0	17	0
+layer	0	0	17	0
+layer	1	0	18	0
+layer	0	0	18	0
+layer	1	0	19	0
+layer	0	0	19	0
+layer	1	0	20	0
+layer	0	0	20	0
+light	0	1
+on	0	1
+layer	1	0	-5	1
+layer	0	0	-5	1
+layer	1	0	-4	1
+layer	0	0	-4	1
+layer	1	0	-3	1
+layer	0	0	-3	1
+layer	1	0	-2	1
+layer	0	0	-2	1
+layer	1	0	-1	1
+layer	0	0	-1	1
+layer	1	0	0	1
+layer	0	0	0	1
+layer	1	0	1	1
+layer	0	0	1	1
+layer	1	0	2	1
+layer	0	0	2	1
+layer	1	0	3	1
+layer	0	0	3	1
+layer	1	0	4	1
+layer	0	0	4	1
+layer	1	0	5	1
+layer	0	0	5	1
+layer	1	0	6	1
+layer	0	0	6	1
+layer	1	0	7	1
+layer	0	0	7	1
+layer	1	0	8	1
+layer	0	0	8	1
+layer	1	0	9	1
+layer	0	0	9	1
+layer	1	0	10	1
+layer	0	0	10	1
+layer	1	0	11	1
+layer	0	0	11	1
+layer	1	0	12	1
+layer	0	0	12	1
+layer	1	0	13	1
+layer	0	0	13	1
+layer	1	0	14	1
+layer	0	0	14	1
+layer	1	0	15	1
+layer	0	0	15	1
+layer	1	0	16	1
+layer	0	0	16	1
+layer	1	0	17	1
+layer	0	0	17	1
+layer	1	0	18	1
+layer	0	0	18	1
+layer	1	0	19	1
+layer	0	0	19	1
+layer	1	0	20	1
+layer	0	0	20	1
+light	1	-1
+on	1	-1
+layer	1	1	-5	-1
+layer	0	1	-5	-1
+layer	1	1	-4	-1
+layer	0	1	-4	-1
+layer	1	1	-3	-1
+layer	0	1	-3	-1
+layer	1	1	-2	-1
+layer	0	1	-2	-1
+layer	1	1	-1	-1
+layer	0	1	-1	-1
+layer	1	1	0	-1
+layer	0	1	0	-1
+layer	1	1	1	-1
+layer	0	1	1	-1
+layer	1	1	2	-1
+layer	0	1	2	-1
+layer	1	1	3	-1
+layer	0	1	3	-1
+layer	1	1	4	-1
+layer	0	1	4	-1
+layer	1	1	5	-1
+layer	0	1	5	-1
+layer	1	1	6	-1
+layer	0	1	6	-1
+layer	1	1	7	-1
+layer	0	1	7	-1
+layer	1	1	8	-1
+layer	0	1	8	-1
+layer	1	1	9	-1
+layer	0	1	9	-1
+layer	1	1	10	-1
+layer	0	1	10	-1
+layer	1	1	11	-1
+layer	0	1	11	-1
+layer	1	1	12	-1
+layer	0	1	12	-1
+layer	1	1	13	-1
+layer	0	1	13	-1
+layer	1	1	14	-1
+layer	0	1	14	-1
+layer	1	1	15	-1
+layer	0	1	15	-1
+layer	1	1	16	-1
+layer	0	1	16	-1
+layer	1	1	17	-1
+layer	0	1	17	-1
+layer	1	1	18	-1
+layer	0	1	18	-1
+layer	1	1	19	-1
+layer	0	1	19	-1
+layer	1	1	20	-1
+layer	0	1	20	-1
+light	1	0
+on	1	0
+layer	1	1	-5	0
+layer	0	1	-5	0
+layer	1	1	-4	0
+layer	0	1	-4	0
+layer	1	1	-3	0
+layer	0	1	-3	0
+layer	1	1	-2	0
+layer	0	1	-2	0
+layer	1	1	-1	0
+layer	0	1	-1	0
+layer	1	1	0	0
+layer	0	1	0	0
+layer	1	1	1	0
+layer	0	1	1	0
+layer	1	1	2	0
+layer	0	1	2	0
+layer	1	1	3	0
+layer	0	1	3	0
+layer	1	1	4	0
+layer	0	1	4	0
+layer	1	1	5	0
+layer	0	1	5	0
+layer	1	1	6	0
+layer	0	1	6	0
+layer	1	1	7	0
+layer	0	1	7	0
+layer	1	1	8	0
+layer	0	1	8	0
+layer	1	1	9	0
+layer	0	1	9	0
+layer	1	1	10	0
+layer	0	1	10	0
+layer	1	1	11	0
+layer	0	1	11	0
+layer	1	1	12	0
+layer	0	1	12	0
+layer	1	1	13	0
+layer	0	1	13	0
+layer	1	1	14	0
+layer	0	1	14	0
+layer	1	1	15	0
+layer	0	1	15	0
+layer	1	1	16	0
+layer	0	1	16	0
+layer	1	1	17	0
+layer	0	1	17	0
+layer	1	1	18	0
+layer	0	1	18	0
+layer	1	1	19	0
+layer	0	1	19	0
+layer	1	1	20	0
+layer	0	1	20	0
+light	1	1
+on	1	1
+layer	1	1	-5	1
+layer	0	1	-5	1
+layer	1	1	-4	1
+layer	0	1	-4	1
+layer	1	1	-3	1
+layer	0	1	-3	1
+layer	1	1	-2	1
+layer	0	1	-2	1
+layer	1	1	-1	1
+layer	0	1	-1	1
+layer	1	1	0	1
+layer	0	1	0	1
+layer	1	1	1	1
+layer	0	1	1	1
+layer	1	1	2	1
+layer	0	1	2	1
+layer	1	1	3	1
+layer	0	1	3	1
+layer	1	1	4	1
+layer	0	1	4	1
+layer	1	1	5	1
+layer	0	1	5	1
+layer	1	1	6	1
+layer	0	1	6	1
+layer	1	1	7	1
+layer	0	1	7	1
+layer	1	1	8	1
+layer	0	1	8	1
+layer	1	1	9	1
+layer	0	1	9	1
+layer	1	1	10	1
+layer	0	1	10	1
+layer	1	1	11	1
+layer	0	1	11	1
+layer	1	1	12	1
+layer	0	1	12	1
+layer	1	1	13	1
+layer	0	1	13	1
+layer	1	1	14	1
+layer	0	1	14	1
+layer	1	1	15	1
+layer	0	1	15	1
+layer	1	1	16	1
+layer	0	1	16	1
+layer	1	1	17	1
+layer	0	1	17	1
+layer	1	1	18	1
+layer	0	1	18	1
+layer	1	1	19	1
+layer	0	1	19	1
+layer	1	1	20	1
+layer	0	1	20	1
+value	0	-6	-18	7
+value	0	29	14	-6
+value	1	21	331	-7
+value	1	22	83	2
+value	1	16	59	18
+value	0	14	-79	13
+value	0	-12	-25	31
+value	0	8	43	-11
+value	0	18	75	-12
+value	1	10	47	0
+value	0	-2	118	2
+value	1	-15	158	4
+value	0	0	190	7
+value	0	2	207	26
+value	0	-1	208	23
+value	1	31	149	-3
+value	1	28	59	24
+value	0	26	351	-5
+value	1	26	16	-9
+value	0	10	74	19
+value	1	9	329	18
+value	0	9	224	11
+value	1	24	9	22
+value	0	-4	59	0
+value	1	5	139	-13
+value	1	0	-62	0
+value	0	-3	306	-6
+value	0	0	178	7
+value	0	-1	255	13
+value	0	-7	177	-16
+value	1	26	184	2
+value	0	-12	-11	-12
+value	1	13	154	1
+value	1	29	2	12
+value	1	-2	330	-1
+value	1	24	189	-9
+value	1	-13	330	5
+value	1	7	126	16
+value	1	22	155	-12
+value	1	19	86	-15
+value	0	25	99	1
+value	1	-14	114	13
+value	1	-16	132	19
+value	1	-10	239	-1
+value	1	29	310	1
+value	0	10	272	-9
+value	0	20	64	-4
+value	1	-13	17	-5
+value	0	-9	211	28
+value	0	7	278	-3
+value	0	5	-66	-6
+value	1	14	174	10
+value	1	16	271	15
+value	0	30	6	18
+value	0	-14	186	30
+value	1	7	-92	3
+value	0	-3	262	8
+value	0	4	-20	1
+value	0	-5	225	-11
+value	0	-15	297	-15
+value	1	-2	253	-10
+value	1	12	57	21
+value	1	-16	297	-13
+value	0	28	327	16
+value	1	1	339	4
+value	0	12	66	-10
+value	0	11	15	6
+value	0	5	322	-4
+value	1	4	117	10
+value	1	20	269	-9
+value	1	25	-69	-13
+value	1	-3	-33	26
+value	1	-10	350	-1
+value	0	-8	151	22
+value	0	8	-48	31
+value	0	-7	332	-16
+value	1	22	69	31
+value	0	-7	-28	-2
+value	0	-6	-35	16
+value	0	3	327	-8
+value	0	-10	-8	13
+value	1	10	218	9
+value	1	21	91	-2
+value	1	16	66	29
+value	1	-14	123	1
+value	1	3	-90	19
+value	1	23	149	-4
+value	1	17	253	31
+value	1	21	-85	24
+value	0	-11	216	2
+value	0	0	174	10
+value	0	6	41	-4
+value	0	-4	19	13
+value	0	12	187	-3
+value	1	10	137	11
+value	0	5	219	28
+value	0	19	69	30
+value	0	0	51	26
+value	0	-13	-77	21
+value	0	-3	-92	25
+value	1	11	95	14
+value	1	6	343	16
+value	0	1	282	20
+value	1	11	98	-8
+value	1	15	113	-10
+value	1	1	236	10
+value	0	25	72	15
+value	0	23	64	-8
+value	1	0	217	10
+value	1	20	161	-9
+value	0	19	-62	30
+value	1	26	77	16
+value	0	31	126	-3
+value	1	2	194	24
+value	1	4	209	23
+value	0	-10	234	29
+value	1	27	61	18
+value	0	3	30	-10
+value	0	6	-24	16
+value	1	-8	-22	21
+value	0	-1	259	19
+value	1	15	-8	1
+value	0	-15	204	-15
+value	1	2	122	-15
+value	1	12	311	30
+value	0	21	190	-3
+value	0	11	46	-12
+value	0	-7	-32	1
+value	1	19	335	-15
+value	1	7	214	-12
+value	0	20	132	18
+value	0	-3	235	30
+value	1	16	174	0
+value	1	-5	39	9
+value	1	12	48	-7
+value	0	22	262	29
+value	1	22	21	13
+value	1	-15	-26	-4
+value	1	-10	295	19
+value	1	-2	324	18
+value	1	-4	226	31
+value	1	18	-94	-8
+value	1	6	97	15
+value	1	17	21	23
+value	1	-11	267	10
+value	1	22	340	8
+value	0	-13	-58	2
+value	1	1	-61	-14
+value	0	-3	71	-1
+value	1	11	-7	15
+value	1	13	336	18
+value	1	-2	200	6
+value	1	25	178	16
+value	1	-10	-44	-12
+value	0	-7	330	26
+value	1	27	128	2
+value	0	18	-7	-13
+value	0	29	244	-1
+value	1	6	89	19
+value	0	-5	97	-3
+value	1	16	197	17
+value	1	9	6	22
+value	0	3	251	-13
+value	1	23	-66	23
+value	0	-1	158	10
+value	1	2	110	3
+value	1	17	-8	8
+value	1	20	223	-8
+value	0	29	210	-12
+value	1	13	317	-5
+value	0	-14	225	22
+value	0	27	24	31
+value	0	30	298	9
+value	0	19	37	31
+value	1	-16	31	-13
+value	1	19	-45	3
+value	0	31	273	0
+value	0	17	337	27
+value	1	-15	8	6
+value	1	27	335	-9
+value	1	3	310	10
+value	0	-3	351	10
+value	0	-15	23	-8
+value	1	25	110	10
+value	1	22	115	-13
+value	1	2	176	24
+value	1	10	-84	17
+value	1	28	299	14
+value	1	22	185	-14
+value	1	-7	213	22
+value	0	31	-21	23
+value	1	-9	151	-16
+value	1	26	250	15
+value	0	-9	341	-5
+value	1	-10	205	22
+value	0	-11	343	-1
+value	0	7	248	-14
+value	0	27	64	-9
+value	0	-15	-41	26
+value	0	19	271	11

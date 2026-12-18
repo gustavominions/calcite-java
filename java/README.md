@@ -42,10 +42,10 @@ status and ping only; it does not enable playable login.
   clean join, with spawn preparation before FinishConfiguration and admission
   checked after the client acknowledgement.
   It also tests the optional code-of-conduct and resource-pack tasks. It does
-  not run a live Play loop or open login on the development listener.
+  not open login on the development listener. The [isolated Play test](docs/JAVA-LOOPBACK-PLAY.md) crosses a saved chunk boundary.
 - [Saved chunk streaming](docs/JAVA-WORLD.md#chunk-data-for-authenticated-play-sessions)
   can encode already-lit 26.4.1 Anvil chunks. The incremental
-  [direct sky-source tracker](docs/JAVA-SKY-SOURCES.md), player movement and
+  [direct sky-source tracker](docs/JAVA-SKY-SOURCES.md), [dynamic block light](docs/JAVA-DYNAMIC-BLOCK-LIGHT.md), player movement and
   digging, and region-snapshot plugin calls have standalone parity tests. No
   production listener is wired to the [chunk-view scheduler](docs/JAVA-CHUNK-VIEW.md).
 - [Startup compatibility](docs/JAVA-STARTUP.md) covers arguments, properties, and

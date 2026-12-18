@@ -18,6 +18,12 @@ import java.util.function.LongConsumer;
 public final class FixedBlockLight {
     public record Section(int x, int y, int z) {}
 
+    interface Backing {
+        boolean stores(BlockPos pos);
+        int level(BlockPos pos);
+        void level(BlockPos pos, int value);
+    }
+
     /** Return bedrock for missing chunk columns, and air above/below the loaded chunk bounds. */
     @FunctionalInterface public interface StateSource { int get(int x, int y, int z); }
 
@@ -28,15 +34,44 @@ public final class FixedBlockLight {
     private static final int[] DX = {0, 0, 0, 0, -1, 1}, DY = {-1, 1, 0, 0, 0, 0}, DZ = {0, 0, -1, 1, 0, 0};
     private final LightStates states;
     private final StateSource blocks;
-    private final Map<Section, NibbleLayer> tracked = new HashMap<>();
+    private final Map<Section, NibbleLayer> tracked;
+    private final Backing backing;
     private final Set<ChunkPos> lit = new HashSet<>();
     private final ArrayDeque<Work> dec = new ArrayDeque<>(), inc = new ArrayDeque<>();
     private final PendingChecks checks = new PendingChecks();
 
     public FixedBlockLight(LightStates states, StateSource blocks, Collection<Section> sections) {
+        this(states, blocks, initialSections(sections), null);
+    }
+
+    FixedBlockLight(LightStates states, StateSource blocks, Backing dynamicBacking) {
+        this(states, blocks, null, Objects.requireNonNull(dynamicBacking, "dynamic backing"));
+    }
+
+    private FixedBlockLight(LightStates states, StateSource blocks, Map<Section, NibbleLayer> tracked, Backing dynamic) {
         this.states = Objects.requireNonNull(states, "light states");
         this.blocks = Objects.requireNonNull(blocks, "block state reader");
-        for (Section section : sections) tracked.put(Objects.requireNonNull(section, "section"), new NibbleLayer(0));
+        this.tracked = tracked;
+        if (dynamic != null) {
+            backing = dynamic;
+        } else {
+            backing = new Backing() {
+                public boolean stores(BlockPos pos) { return tracked.containsKey(section(pos)); }
+                public int level(BlockPos pos) {
+                    NibbleLayer data = tracked.get(section(pos));
+                    return data == null ? 0 : data.get(pos.x() & 15, pos.y() & 15, pos.z() & 15);
+                }
+                public void level(BlockPos pos, int value) {
+                    tracked.get(section(pos)).set(pos.x() & 15, pos.y() & 15, pos.z() & 15, value);
+                }
+            };
+        }
+    }
+
+    private static Map<Section,NibbleLayer> initialSections(Collection<Section> sections) {
+        var values = new HashMap<Section,NibbleLayer>();
+        for (Section section : sections) values.put(Objects.requireNonNull(section, "section"), new NibbleLayer(0));
+        return values;
     }
 
     public void setLightEnabled(ChunkPos column, boolean enabled) {
@@ -44,6 +79,8 @@ public final class FixedBlockLight {
         if (enabled) lit.add(column);
         else lit.remove(column);
     }
+
+    public boolean lightEnabled(ChunkPos column) { return lit.contains(column); }
 
     /**
      * Enqueues known emitters from an active source chunk in the original caller's Y/Z/X order.
@@ -53,7 +90,7 @@ public final class FixedBlockLight {
         setLightEnabled(column, true);
         for (BlockPos source : sources) {
             if (!source.chunk().equals(column)) throw new IllegalArgumentException("source is not in the chunk");
-            if (layer(source) == null) continue;
+            if (!backing.stores(source)) continue;
             int emit = emission(source);
             if (emit > 0) inc.addLast(new Work(source.pack(), emit, ALL, true));
         }
@@ -64,11 +101,11 @@ public final class FixedBlockLight {
     public boolean hasLightWork() { return !checks.isEmpty() || !dec.isEmpty() || !inc.isEmpty(); }
 
     public int level(BlockPos pos) {
-        NibbleLayer layer = layer(pos);
-        return layer == null ? 0 : layer.get(pos.x() & 15, pos.y() & 15, pos.z() & 15);
+        return backing.level(pos);
     }
 
     public Optional<NibbleLayer> snapshot(Section section) {
+        if (tracked == null) throw new IllegalStateException("dynamic light snapshots belong to its layer store");
         var layer = tracked.get(section);
         return layer == null ? Optional.empty() : Optional.of(layer.copy());
     }
@@ -84,7 +121,7 @@ public final class FixedBlockLight {
 
     private void checkNode(long key) {
         BlockPos p = BlockPos.unpack(key);
-        if (layer(p) == null) return;
+        if (!backing.stores(p)) return;
         int emit = emission(p), was = level(p);
         if (emit < was) {
             level(p, 0);
@@ -101,8 +138,7 @@ public final class FixedBlockLight {
         for (int dir = 0; dir < 6; dir++) {
             if ((from.directions & 1 << dir) == 0) continue;
             BlockPos to = step(p, dir);
-            NibbleLayer layer = layer(to);
-            if (layer == null) continue;
+            if (!backing.stores(to)) continue;
             int old = level(to);
             if (old == 0) continue;
             int opposite = 1 << (dir ^ 1);
@@ -129,7 +165,7 @@ public final class FixedBlockLight {
         for (int dir = 0; dir < 6; dir++) {
             if ((from.directions & 1 << dir) == 0) continue;
             BlockPos target = step(p, dir);
-            if (layer(target) == null) continue;
+            if (!backing.stores(target)) continue;
             int previous = level(target);
             if (was - 1 <= previous) continue;
             int next = blocks.get(target.x(), target.y(), target.z());
@@ -144,10 +180,8 @@ public final class FixedBlockLight {
         return lit.contains(p.chunk()) ? states.emission(blocks.get(p.x(), p.y(), p.z())) : 0;
     }
 
-    private NibbleLayer layer(BlockPos p) { return tracked.get(new Section(p.x() >> 4, p.y() >> 4, p.z() >> 4)); }
-    private void level(BlockPos p, int newLevel) {
-        layer(p).set(p.x() & 15, p.y() & 15, p.z() & 15, newLevel);
-    }
+    private static Section section(BlockPos p) { return new Section(p.x() >> 4, p.y() >> 4, p.z() >> 4); }
+    private void level(BlockPos p, int newLevel) { backing.level(p, newLevel); }
 
     private static BlockPos step(BlockPos p, int dir) {
         return new BlockPos(p.x() + DX[dir], p.y() + DY[dir], p.z() + DZ[dir]);

@@ -19,9 +19,9 @@ unimplemented does not count as a match, even if the implemented slice passes.
 
 | Release gate | Status |
 | --- | --- |
-| Authenticated client can join, remain in Play and disconnect cleanly | Initial encrypted transcripts and bounded Play handoff are verified in isolation. A loopback test covers the first persisted chunk and owner-side ingress. Default server does not admit players. |
+| Authenticated client can join, remain in Play and disconnect cleanly | Initial encrypted transcripts and bounded Play handoff are verified in isolation. A loopback test covers the first persisted chunk, movement into a new chunk, view changes and owner-side cleanup. Default server does not admit players. |
 | Server streams its world, tracks normal play and persists/reopens equivalent state | Independent Anvil reads, recorded chunk batches, movements and digging pass. The live world session and complete simulation/persistence are unverified. |
-| World generation, dimensions, light and saves agree across a pinned seed/edit/restart corpus | Selected generators, palette/storage codecs, sky sources and fixed block-light cases pass. Full procedural generation and dynamic light are unverified. |
+| World generation, dimensions, light and saves agree across a pinned seed/edit/restart corpus | Selected generators, palette/storage codecs, sky sources and all three sky-disabled block-light cases pass. Full procedural generation and dynamic light are unverified. |
 | Supported Calcite plugins run with equivalent state and callbacks on the real server | Selected ABI paths have exact fixtures. Direct native/Wasm parity and live server dispatch are unverified. |
 | Full recorded oracle gate passes on required platforms | Incomplete; see the denominator above. This gate alone would not certify a live server. |
 | Equivalent functional builds meet or exceed original throughput and tail latency | Deferred until the functional gates pass. |

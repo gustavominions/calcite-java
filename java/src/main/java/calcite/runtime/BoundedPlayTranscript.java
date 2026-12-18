@@ -35,6 +35,13 @@ public final class BoundedPlayTranscript {
     @FunctionalInterface public interface Host {
         /** Consume committed login data for exactly this authenticated result. Owner thread only. */
         Session open(Result authenticated)throws IOException;
+        /** Owner only, exactly once for a successfully installed session; not a socket callback. */
+        default void closed(Result authenticated, CloseInfo info)throws IOException {}
+    }
+    public enum CloseReason { PEER_EOF, REJECTED_PACKET, TRANSPORT_FAILURE, OWNER_FAILURE, OWNER_SHUTDOWN }
+    public record CloseInfo(CloseReason reason, AuthoritativeMovement.Snapshot snapshot,
+                            Optional<IOException> failure) {
+        public CloseInfo { Objects.requireNonNull(reason); Objects.requireNonNull(snapshot); Objects.requireNonNull(failure); }
     }
     @FunctionalInterface public interface OwnerObservation {
         void accepted(Result authenticated,PlayMotionBinding.Reply reply);
@@ -78,7 +85,9 @@ public final class BoundedPlayTranscript {
         final AtomicReference<IOException> reported=new AtomicReference<>();
         volatile boolean eof,finished,transportLeft;
         Session session;    // owner only
+        AuthoritativeMovement.Snapshot latest;
         ConnectionKeepAlive liveness;
+        boolean closing;
         Exchange(Result auth,PacketChannel channel,int in,int out){
             authenticated=auth;this.channel=channel;inbound=new ArrayBlockingQueue<>(in);outbound=new ArrayBlockingQueue<>(out);
         }
@@ -156,11 +165,15 @@ public final class BoundedPlayTranscript {
     /** One authoritative tick; time is recorded monotonic milliseconds. */
     public void tick(long now){
         bindOwner();var e=lease.get();if(e==null||e.finished)return;
-        if(e.reported.get()!=null){finish(e);return;}
+        if(e.reported.get()!=null){
+            finish(e,e.reported.get() instanceof ProtocolException?CloseReason.REJECTED_PACKET:CloseReason.TRANSPORT_FAILURE);
+            return;
+        }
         try{
             if(e.session==null){
-                if(e.eof&&e.inbound.isEmpty()){finish(e);return;}
+                if(e.eof&&e.inbound.isEmpty()){finish(e,CloseReason.PEER_EOF);return;}
                 e.session=Objects.requireNonNull(host.open(e.authenticated));
+                e.latest=e.session.initial;
                 e.liveness=new ConnectionKeepAlive(now);
                 // The pre-chunk tail already emitted the initial center field.
                 e.session.view.track(new PlayerChunkView.View(chunk(e.session.initial),e.session.radius),e.session.initial.profile().body().alive());
@@ -178,7 +191,7 @@ public final class BoundedPlayTranscript {
                 else throw new ProtocolException("unsupported Play transcript packet "+id);
             }
             var end=s.motion.endOwnerTick(true);apply(e,end,outputs);
-            if(e.eof&&e.inbound.isEmpty()){e.emit(outputs);finish(e);return;}
+            if(e.eof&&e.inbound.isEmpty()){e.emit(outputs);finish(e,CloseReason.PEER_EOF);return;}
             // View center changes precede subsequent chunk batches, not gameplay correction packets.
             e.emit(outputs);moveView(e,end.snapshot());s.saved.pump(s.view,s.readBudget);
             var center=chunk(end.snapshot());
@@ -188,10 +201,11 @@ public final class BoundedPlayTranscript {
             if(alive.kind()==ConnectionKeepAlive.Kind.CHALLENGE)e.emit(List.of(ConnectionKeepAlive.packet(PLAY,PacketRegistry.Direction.CLIENTBOUND,alive.challenge())));
         }catch(IOException|RuntimeException failed){
             e.stopInput(failed instanceof IOException io?io:new IOException("owner could not process Play",failed));
-            finish(e);
+            finish(e,failed instanceof ProtocolException?CloseReason.REJECTED_PACKET:CloseReason.OWNER_FAILURE);
         }
     }
     private static void apply(Exchange e,PlayMotionBinding.Reply reply,List<byte[]> outputs)throws IOException{
+        e.latest=reply.snapshot();
         e.session.observed.accepted(e.authenticated,reply);
         if(reply.disconnectKey()!=null)throw new ProtocolException(reply.disconnectKey());
         byte[] correction=reply.correctionPacket();if(correction!=null)outputs.add(correction);
@@ -200,15 +214,24 @@ public final class BoundedPlayTranscript {
     private static void moveView(Exchange e,AuthoritativeMovement.Snapshot snapshot)throws IOException{
         e.emit(e.session.view.track(new PlayerChunkView.View(chunk(snapshot),e.session.radius),snapshot.profile().body().alive()).packets());
     }
-    private void finish(Exchange e){
-        if(e.finished)return;
-        try{if(e.session!=null)e.session.close();}
-        finally{e.finished=true;e.done.countDown();if(e.transportLeft)lease.compareAndSet(e,null);}
+    private void finish(Exchange e, CloseReason reason){
+        if(e.finished||e.closing)return;
+        e.closing=true;
+        try{
+            if(e.session!=null){
+                try{e.session.close();}
+                catch(RuntimeException failure){e.reported.compareAndSet(null,new IOException("Play resource close failed",failure));}
+                try{host.closed(e.authenticated,new CloseInfo(reason,e.latest,Optional.ofNullable(e.reported.get())));}
+                catch(IOException | RuntimeException failure){
+                    e.reported.compareAndSet(null,failure instanceof IOException io?io:new IOException("Play owner close callback failed",failure));
+                }
+            }
+        }finally{e.finished=true;e.done.countDown();if(e.transportLeft)lease.compareAndSet(e,null);}
     }
     /** Stop admitting connections and drain/cancel disk, view and owner state on the owner thread. */
     public void shutdownOnCoordinator(){
         bindOwner();stopped=true;
-        var e=lease.get();if(e==null)return;
-        e.stopInput(null);finish(e);
+        var e=lease.get();if(e==null||e.finished)return;
+        e.stopInput(null);finish(e,CloseReason.OWNER_SHUTDOWN);
     }
 }
