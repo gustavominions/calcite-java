@@ -67,8 +67,11 @@ public final class BootstrapCodecCheck {
                 }
             }
         }
-        check(clientPackets==13 && recipes==2 && serverPackets==8,"fixture accounting");
-        System.out.println("Official Mojang codec: 11 exact clientbound, 2 recipe value checks, 8 exact serverbound");
+        boolean chat = args.length>1 && "chat".equals(args[1]);
+        check(chat ? clientPackets==2 && recipes==0 && serverPackets==5 :
+                clientPackets==13 && recipes==2 && serverPackets==8,"fixture accounting");
+        System.out.println("Official Mojang codec: "+(clientPackets-recipes)+" exact clientbound, "+
+                recipes+" recipe value checks, "+serverPackets+" exact serverbound");
     }
     private static void checkRecipes(ClientboundUpdateRecipesPacket a,ClientboundUpdateRecipesPacket b,int count) {
         check(a.itemSets().size()==1 && b.itemSets().size()==1,"one property set");

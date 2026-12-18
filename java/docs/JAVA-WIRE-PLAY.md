@@ -108,3 +108,15 @@ one selective tab-list update and one removal. Its generator is
 `tools/reference/play_level_fixture.calx`. The official Mojang checker accepts
 all 13 Java bodies; rerun using `tools/check-vanilla-play-prefix.py --tail`
 with the same paths as above.
+
+## Signed-chat wire formats only
+
+`PlayChatPackets` handles seven independently verified 779 fixtures: chat
+with and without a signature, standalone last-seen acknowledgement, command,
+signed command, player chat and disguised chat. The fixtures exercise the
+signature dimensions, wrapped cache reference, full cached signature,
+last-seen bits/checksum, and partial filter encoding. Both native Calx fixture
+bytes and Mojang round-trips agree. Use the checker with `--chat` for the
+Mojang verification. These fixture signatures are synthetic bytes; neither
+message signature validation, authority trust, replay verification nor
+broadcasting is enabled by the codec.

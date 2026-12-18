@@ -1,0 +1,39 @@
+module play_chat_fixture
+
+import chat.component.{Component}
+import java.uuid.{Uuid}
+import protocol.chat.{ServerboundChat,ServerboundChatAck,ServerboundChatCommand,ServerboundChatCommandSigned,ArgumentSignature,LastSeenUpdate,MessageSignature,ClientboundDisguisedChat,ClientboundPlayerChat,ChatTypeBound,SignedBody,PackedSignature,FilterMask}
+import protocol.state.{State}
+import protocol.wire.{Wire,Packet,Writer,write_packet}
+
+fn emit<T: Wire + Packet>(p:T) {
+    var w=Writer.new()
+    write_packet(p,State.Play,mut w)
+    if let problem=w.problem() { panic(problem) }
+    let digits: [rune;16]=['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f']
+    var line=String()
+    for b in w.into_bytes() {
+        line.push(digits[usize(b / 16)])
+        line.push(digits[usize(b & 15)])
+    }
+    println(line)
+}
+
+fn signature() -> MessageSignature {
+    var bytes=List<u8>()
+    for i in 0..256 { bytes.push(u8.wrap(i)) }
+    return MessageSignature { bytes: bytes }
+}
+
+pub fn main() {
+    let id=Uuid.parse("00000000-0000-0000-0000-000000000002") else panic("fixture UUID")
+    let seen=LastSeenUpdate { offset: 128, acknowledged: [1,0,8], checksum: -2 }
+    let source=ChatTypeBound { chat_type: 0, name: Component.literal("Fixture"), target_name: none }
+    emit(ServerboundChat { message: "héllo", time_stamp: 1712345678901, salt: -10, signature: some(signature()), last_seen: seen.copy() })
+    emit(ServerboundChat { message: "unsigned", time_stamp: 0, salt: 0, signature: none, last_seen: LastSeenUpdate.empty() })
+    emit(ServerboundChatAck { offset: 128 })
+    emit(ServerboundChatCommand { command:"help page" })
+    emit(ServerboundChatCommandSigned { command:"msg Fixture test", time_stamp:1712345678901, salt:-42, argument_signatures:[ArgumentSignature { name:"message", signature:signature() }], last_seen:seen })
+    emit(ClientboundDisguisedChat { message:Component.literal("test"), chat_type:source.copy() })
+    emit(ClientboundPlayerChat { global_index:128, sender:id, index:12, signature:some(signature()), body:SignedBody { content:"test", time_stamp:1712345678901, salt:-10, last_seen:[PackedSignature { id:12, full:none },PackedSignature { id:-1, full:some(signature()) }] }, unsigned_content:some(Component.literal("display")), filter_mask:FilterMask.PartiallyFiltered([4]), chat_type:source.copy() })
+}
