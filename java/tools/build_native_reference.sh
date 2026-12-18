@@ -18,7 +18,7 @@ version=$("$calx" --version)
 [[ -d "$(dirname "$binary")" ]] || { echo "Output directory does not exist" >&2; exit 2; }
 # This builds only the stdin/stdout oracle adapter. It never starts or fetches Minecraft.
 (cd "$upstream" && "$calx" build --release src/rig/adapter.calx -o "$binary")
-python3 - "$commit" "$required_calx" "$version" "$binary" <<'PY'
+"${PYTHON:-python3}" - "$commit" "$required_calx" "$version" "$binary" <<'PY'
 import hashlib, json, pathlib, sys
 _, commit, compiler, version, raw = sys.argv
 file = pathlib.Path(raw)

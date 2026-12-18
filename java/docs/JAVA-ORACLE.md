@@ -130,6 +130,9 @@ oracle coverage only, not full playable server, plugin or performance parity.
 
 ### Cross-platform evidence
 
+The [Linux and native Windows quick check](JAVA-CROSS-PLATFORM-ORACLE.md)
+builds matching local inputs for the two report producers.
+
 To check Linux and Windows together, use `--record-replay-inputs` when
 producing each report. Replay the same compiled Java class/resource tree and
 local inputs on both systems, with a separately receipt-verified original
