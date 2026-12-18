@@ -31,3 +31,31 @@ order and reach 44. Trace SHA-256:
 
 No level simulation, data loading, or host integration is selected by this
 component.
+
+## Saved timer callbacks with multiple dimensions
+
+The typed `tick` overload accepts the owner's existing
+`SavedScheduledFunctions` queue. It publishes the newly incremented game
+time through `Work.timeAdvanced`, drains due function and tag references
+one at a time, then returns to Overworld work. End, Nether, and custom
+callbacks observe the new time afterward. Frozen or unaccepted ticks do
+not drain the queue. This overload neither resolves tags nor executes
+commands.
+
+`WholeLevelScheduledFunctionsTest` exercises the accepted/rejected phase
+boundaries in the real Java `TickLoop` and `WholeRegions`. Its detached
+Calx companion `tools/reference/whole_level_scheduled_functions_fixture.calx`
+runs the original `Regions.tick_whole`, `TickRate`, and `ScheduledEvents`
+from `2246d8100a78d9ab7784a3907e5d95fb0e051c80`. It projects only the
+relevant parts of `Network.global_phase`, `all_levels`, `tick_level`,
+`tick_schedule`, and `schedule`, not the full native server. The projection
+publishes time for every registered slot, including inactive dimensions,
+before invoking any timer.
+
+A one-tick delay scheduled at the old time in global work is due the same
+step. The same delay scheduled by a due callback waits through a frozen
+tick for the next increment. An earlier callback clears a later event
+before it can fire. A dimension enabled before a world phase appears in
+the selected order and sees the new time. The 45-line traces matched
+byte for byte; SHA-256:
+`5782e2a585c5d8cbe7cd7b51ebe5ed8dadd4cc64a54546d8f880a1f21beedad7`.

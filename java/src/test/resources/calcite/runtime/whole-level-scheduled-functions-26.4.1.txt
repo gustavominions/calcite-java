@@ -1,0 +1,45 @@
+gate 1 false 41 true
+gate 2 true 41 true
+global 2 true 41
+before minecraft:overworld 41 true
+publish 42 6
+due 42 function test:overdue
+clear 1
+due 42 tag test:group
+due 42 function test:first-global
+after minecraft:overworld 42 true
+before minecraft:the_end 42 true
+after minecraft:the_end 42 true
+before minecraft:the_nether 42 true
+after minecraft:the_nether 42 true
+before test:beta 42 true
+after test:beta 42 true
+barrier 2 42 [test:from-due, test:overdue]
+gate 3 true 42 false
+global 3 false 42
+before minecraft:overworld 42 false
+after minecraft:overworld 42 false
+before minecraft:the_end 42 false
+after minecraft:the_end 42 false
+before minecraft:the_nether 42 false
+after minecraft:the_nether 42 false
+before test:beta 42 false
+after test:beta 42 false
+barrier 3 42 [test:from-due, test:overdue]
+gate 4 true 42 false
+global 4 true 42
+before minecraft:overworld 42 true
+publish 43 6
+due 43 function test:from-due
+due 43 function test:second-global
+after minecraft:overworld 43 true
+before minecraft:the_end 43 true
+after minecraft:the_end 43 true
+before minecraft:the_nether 43 true
+after minecraft:the_nether 43 true
+before test:beta 43 true
+after test:beta 43 true
+before test:late 43 true
+after test:late 43 true
+barrier 4 43 [test:overdue]
+complete 3 43

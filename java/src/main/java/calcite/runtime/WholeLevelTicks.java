@@ -3,10 +3,13 @@ package calcite.runtime;
 // Level order and time boundary from pinned Calcite server/network.calx (MIT).
 // Copyright (c) 2026 Aaen Studios. See META-INF/LICENSE-CALCITE.txt.
 
+import calcite.world.SavedScheduledFunctions;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.function.BiConsumer;
+import java.util.function.LongConsumer;
 
 /** Owner-only order for detached level callbacks and the server's one game-time value. */
 public final class WholeLevelTicks {
@@ -57,9 +60,25 @@ public final class WholeLevelTicks {
 
     /** Called only for an accepted world phase. A frozen tick still visits levels without advancing time. */
     public void tick(List<Level> registered, boolean runsNormally, Work work) {
+        tick(registered, runsNormally, work, ignored -> {});
+    }
+
+    /** Drain saved references after publishing shared time, but before the Overworld's later work. */
+    public void tick(List<Level> registered, boolean runsNormally, Work work, SavedScheduledFunctions scheduled,
+                     BiConsumer<Long, SavedScheduledFunctions.Callback> dueFunction) {
+        Objects.requireNonNull(scheduled);
+        Objects.requireNonNull(dueFunction);
+        tick(registered, runsNormally, work, now -> scheduled.runDue(now, callback -> dueFunction.accept(now, callback)));
+    }
+
+    private void tick(List<Level> registered, boolean runsNormally, Work work, LongConsumer dueFunctions) {
         for (var level : order(registered)) {
             work.beforeTime(new Turn(level, gameTime, runsNormally));
-            if (runsNormally && OVERWORLD.equals(level.id())) work.timeAdvanced(++gameTime);
+            if (runsNormally && OVERWORLD.equals(level.id())) {
+                long now = ++gameTime;
+                work.timeAdvanced(now);
+                dueFunctions.accept(now);
+            }
             work.afterTime(new Turn(level, gameTime, runsNormally));
         }
     }

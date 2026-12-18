@@ -1,0 +1,129 @@
+module whole_level_scheduled_functions_fixture
+
+import resources.identifier.{Identifier}
+import server.regions.{Regions, WholeTick}
+import server.tick_rate.{TickRate}
+import test.support.region_sim.{Bodies}
+import world.scheduled.{Scheduled, ScheduledEvents}
+
+struct Level {
+    id: str
+    inactive: bool = false
+}
+
+fn function(path: str) -> Scheduled {
+    return Scheduled.Function(Identifier{namespace:"test",path:String(path)})
+}
+
+fn label(callback: Scheduled) -> String {
+    return match callback {
+        Scheduled.Function(f) => "function {f.to_string()}",
+        Scheduled.Tag(t) => "tag {t.to_string()}",
+    }
+}
+
+// The ordinary level selection in Network.all_levels, with only dimension IDs and activity.
+fn all_levels(registry: List<Level>) -> List<usize> {
+    var out = List<usize>()
+    var rest = List<usize>()
+    var nether: usize? = none
+    var end: usize? = none
+    for d in 0..registry.len() {
+        if registry[d].inactive { continue }
+        let id = registry[d].id
+        if d == 0 {
+            out.push(d)
+        } else if id == "minecraft:the_end" {
+            end = some(d)
+        } else if id == "minecraft:the_nether" {
+            nether = some(d)
+        } else {
+            rest.push(d)
+        }
+    }
+    if let e = end { out.push(e) }
+    if let n = nether { out.push(n) }
+    out.extend(rest)
+    return out
+}
+
+struct Owner {
+    rate: TickRate = TickRate{frozen:true}
+    game_time: i64 = 41
+    attempt: u64 = 0
+    scheduled: ScheduledEvents
+    published: List<i64> = [41,41,41,41,41,41]
+    levels: List<Level> = [
+        Level{id:"minecraft:overworld"}, Level{id:"test:beta"}, Level{id:"minecraft:the_nether"},
+        Level{id:"test:late",inactive:true}, Level{id:"minecraft:the_end"}, Level{id:"test:asleep",inactive:true},
+    ]
+}
+
+impl WholeTick for Owner {
+    fn packet_phase(mut self, now: u64) -> bool {
+        self.attempt = now
+        let ready = now > 1
+        println("gate {now} {ready} {self.game_time} {self.rate.stepping()}")
+        if not ready { return false }
+        if now == 4 { self.rate.frozen = false }
+        self.rate.tick()
+        return true
+    }
+
+    fn global_phase(mut self, now: u64) {
+        println("global {now} {self.rate.runs} {self.game_time}")
+        if not self.rate.runs { return }
+        let name = if now == 2 { "first-global" } else { "second-global" }
+        self.scheduled.schedule("test:{name}",self.game_time+1,function(name))
+        if now == 4 { self.levels[3].inactive = false }
+    }
+
+    fn world_phase(mut self, now: u64) {
+        _ = now
+        for d in all_levels(self.levels) {
+            let id = self.levels[d].id
+            assert(self.published[d] == self.game_time)
+            println("before {id} {self.game_time} {self.rate.runs}")
+            // Network.tick_level: publish to every level before Network.tick_schedule.
+            if d == 0 and self.rate.runs {
+                self.game_time += 1
+                let time = self.game_time
+                for l in 0..self.levels.len() { self.published[l] = time }
+                println("publish {time} {self.published.len()}")
+                while let callback = self.scheduled.next_due(time) {
+                    for observed in self.published { assert(observed == time) }
+                    let event = label(callback)
+                    println("due {time} {event}")
+                    if event == "function test:overdue" {
+                        let count = self.scheduled.remove("test:clear-me")
+                        println("clear {count}")
+                    }
+                    if event == "function test:first-global" {
+                        self.scheduled.schedule("test:from-due",time+1,function("from-due"))
+                    }
+                }
+            }
+            assert(self.published[d] == self.game_time)
+            println("after {id} {self.game_time} {self.rate.runs}")
+        }
+    }
+
+    fn barrier(mut self) {
+        var ids = self.scheduled.ids()
+        ids.sort()
+        println("barrier {self.attempt} {self.game_time} [{ids.join(", ")}]")
+    }
+}
+
+pub fn main() {
+    var owner = Owner{scheduled:ScheduledEvents.fresh()}
+    assert(owner.rate.step(1))
+    owner.scheduled.schedule("test:overdue",40,function("overdue"))
+    owner.scheduled.schedule("test:clear-me",42,function("clear-me"))
+    owner.scheduled.schedule("#test:group",42,Scheduled.Tag(Identifier{namespace:"test",path:"group"}))
+    var done = 0
+    for t in 1u64..5 {
+        if Regions<Bodies,i64>.tick_whole(mut owner,t) { done += 1 }
+    }
+    println("complete {done} {owner.game_time}")
+}
