@@ -70,6 +70,13 @@ def load_reference(root, manifest_path=MANIFEST):
     return manifest, expected, quarantined, sha(raw)
 
 
+def reference_description(manifest, expected, quarantined, manifest_hash):
+    return {"commit": manifest["source_commit"], "game_version": VERSION, "config": manifest["config"],
+            "manifest_sha256": manifest_hash, "recorded_cases": manifest["recorded_cases"],
+            "quarantined_cases_not_in_denominator": quarantined,
+            "probes": {p: {"version": v["probe_version"], "cases": len(v["hashes"])} for p, v in expected.items()}}
+
+
 def check_local_game_data(upstream, manifest):
     info = manifest["optional_game_data"]
     bundle = upstream / info["path"]
@@ -91,6 +98,28 @@ def verify_native_receipt(path, native, manifest, binary_sha=None):
     require(receipt["target"] == "src/rig/adapter.calx" and receipt["release"] is True,
             "receipt is not for the release rig adapter")
     return True
+
+
+def replay_inputs(args):
+    classes = args.classes.resolve()
+    require(classes.is_dir(), "replay provenance requires a compiled classes directory")
+
+    def file_hash(path):
+        with path.open("rb") as src:
+            return hashlib.file_digest(src, "sha256").hexdigest()
+
+    entries = []
+    for path in sorted(classes.rglob("*"), key=lambda p: p.relative_to(classes).as_posix()):
+        require(not path.is_symlink(), "replay provenance does not accept linked classes or resources")
+        if path.is_file():
+            entries.append((path.relative_to(classes).as_posix(), file_hash(path)))
+    require(bool(entries), "replay provenance requires nonempty classes")
+    assets = {name: file_hash(path.resolve()) if path is not None else None for name, path in (
+        ("registry_snapshot", args.registry_snapshot), ("vanilla_bundle", args.vanilla_bundle),
+        ("surface_assets", args.surface_assets), ("carver_assets", args.carver_assets),
+        ("structure_assets", args.structure_assets), ("feature_facts", args.features_stock_slice))}
+    return {"version": 1, "system": platform.system().lower(), "java_tree_sha256": sha(json.dumps(entries).encode()),
+            "java_assets_sha256": assets}
 
 
 @contextmanager
@@ -366,6 +395,8 @@ def main():
     parser.add_argument("--cases-per-session", type=int,
                         help="Split the isolated structures probe into sessions of this many replayed cases")
     parser.add_argument("--progress", action="store_true", help="Report completed case counts and elapsed time to stderr")
+    parser.add_argument("--record-replay-inputs", action="store_true",
+                        help="Fingerprint Java classes and assets for cross-platform inventory comparison")
     parser.add_argument("--report", required=True, type=Path)
     a = parser.parse_args()
     try:
@@ -392,6 +423,7 @@ def main():
         native_hash = sha(native_binary.read_bytes()) if native_binary else None
         native_verified = verify_native_receipt(a.native_receipt, native_binary, manifest, native_hash)
         local_game_data = check_local_game_data(upstream, manifest) if native_binary else None
+        inputs = replay_inputs(a) if a.record_replay_inputs else None
         with ExitStack() as stack:
             java_command = [a.java, "-cp", str(a.classes.resolve()), "calcite.oracle.Main"]
             if a.registry_snapshot is not None:
@@ -429,6 +461,7 @@ def main():
             progress = SweepProgress(expected, selected, sys.stderr) if a.progress else None
             gold, original = sweep(upstream, expected, selected, jp, j_hello, native, n_hello,
                                    selected_native, progress, before_case)
+        require(inputs is None or inputs == replay_inputs(a), "replay inputs changed while the inventory was running")
         gv = gold.report(denominator)
         nv = original.report(denominator)
         differences = annotate_divergences(gv, nv, json.loads(DIVERGENCES.read_text()), native_verified)
@@ -440,10 +473,7 @@ def main():
         gates = {"vanilla-full": gv["full_match"], "native-full": nv["full_match"],
                  "vanilla-slice": gv["slice_match"], "native-slice": nv["slice_match"], "observe": True}
         result = {
-            "schema_version": 1, "reference": {"commit": manifest["source_commit"], "game_version": VERSION,
-                "config": manifest["config"], "manifest_sha256": manifest_hash, "recorded_cases": denominator,
-                "quarantined_cases_not_in_denominator": quarantined,
-                "probes": {p: {"version": v["probe_version"], "cases": len(v["hashes"])} for p, v in sorted(expected.items())}},
+            "schema_version": 1, "reference": reference_description(manifest, expected, quarantined, manifest_hash),
             "java_adapter": j_hello, "native_adapter": n_hello, "native_binary_sha256": native_hash,
             "native_build_receipt_verified": native_verified, "native_local_game_data": local_game_data,
             "selected_probes": sorted(selected),
@@ -467,6 +497,8 @@ def main():
         }
         if a.cases_per_session is not None:
             result["cases_per_adapter_session"] = a.cases_per_session
+        if inputs is not None:
+            result["replay_inputs"] = inputs
         a.report.write_text(json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8")
         for name, axis in result["axes"].items():
             counts = ", ".join(f"{k}={v}" for k, v in sorted(axis["totals"].items()))

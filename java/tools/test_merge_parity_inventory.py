@@ -1,0 +1,78 @@
+#!/usr/bin/env python3
+import sys
+import unittest
+
+sys.dont_write_bytecode = True
+from merge_parity_inventory import ASSETS, AXES, FLAGS, SYSTEMS, merge
+from parity_inventory import Axis, VERSION
+
+
+class MergeInventoryTest(unittest.TestCase):
+    probes = {"demo": {"probe_version": 1, "hashes": dict.fromkeys(("portable", "unix", "win"), "digest")}}
+    scopes = {("demo", "portable"): SYSTEMS, ("demo", "unix"): {"linux"}, ("demo", "win"): {"windows"}}
+
+    def report(self, system, overrides=None):
+        axis = Axis()
+        for (probe, ident), systems in self.scopes.items():
+            status = (overrides or {}).get(ident, "match" if system in systems else "platform_excluded")
+            axis.add(probe, ident, status)
+        return {"schema_version": 1, "reference": {}, "platform": system.capitalize(),
+                "replay_inputs": {"version": 1, "system": system, "java_tree_sha256": "a" * 64,
+                                  "java_assets_sha256": dict.fromkeys(ASSETS)},
+                "native_local_game_data": {"present": False}, "native_build_receipt_verified": True,
+                "native_binary_sha256": ("b" if system == "linux" else "c") * 64,
+                "java_adapter": {"adapter": "calcite-java", "game_version": VERSION, "probes": {"demo": 1}},
+                "native_adapter": {"adapter": "calcite", "game_version": VERSION, "probes": {"demo": 1}},
+                "selected_probes": ["demo"], "selected_native_probes": ["demo"],
+                "axes": {name: axis.report(3) for name in AXES}, **dict.fromkeys(FLAGS, False)}
+
+    def merged(self, *reports):
+        return merge(reports, {}, self.probes, self.scopes)["axes"]
+
+    def test_exclusions_do_not_pass_without_the_other_system(self):
+        for axis in self.merged(self.report("linux")).values():
+            self.assertFalse(axis["full_match"])
+            self.assertEqual(axis["totals"], {"match": 1, "unverified": 2})
+            self.assertEqual(axis["by_platform"]["windows"], {"unverified": 2})
+        for axis in self.merged(self.report("linux"), self.report("windows")).values():
+            self.assertTrue(axis["full_match"])
+            self.assertEqual(axis["totals"], {"match": 3})
+
+    def test_a_match_does_not_hide_a_same_platform_failure(self):
+        for axis in self.merged(self.report("windows"), self.report("linux"),
+                                self.report("linux", {"portable": "mismatch"})).values():
+            self.assertFalse(axis["full_match"])
+            self.assertEqual(axis["totals"], {"match": 2, "failed": 1})
+
+    def test_an_unimplemented_case_stays_unverified(self):
+        for axis in self.merged(self.report("linux"),
+                                self.report("windows", {"portable": "java_unimplemented"})).values():
+            self.assertEqual(axis["totals"], {"match": 2, "unverified": 1})
+
+    def test_wrong_platform_match_and_in_platform_exclusion_are_invalid(self):
+        for overrides in ({"win": "match"}, {"unix": "platform_excluded"}):
+            with self.subTest(overrides=overrides), self.assertRaises(ValueError):
+                self.merged(self.report("linux", overrides))
+
+    def test_reports_require_same_artifact_and_real_native_evidence(self):
+        linux, windows = self.report("linux"), self.report("windows")
+        windows["replay_inputs"]["java_assets_sha256"]["vanilla_bundle"] = "1" * 64
+        with self.assertRaisesRegex(ValueError, "different Java bytes, assets or options"):
+            self.merged(linux, windows)
+        linux["native_build_receipt_verified"] = False
+        with self.assertRaisesRegex(ValueError, "verified native adapter"):
+            self.merged(linux)
+
+    def test_missing_or_duplicate_case_ids_cannot_be_inferred_as_matches(self):
+        report = self.report("linux", {"portable": "mismatch"})
+        rows = report["axes"]["original_calcite"]["remaining_cases"]["demo"]
+        rows["mismatch"] = ["win"]
+        with self.assertRaisesRegex(ValueError, "duplicate or unknown case"):
+            self.merged(report)
+        rows["mismatch"] = []
+        with self.assertRaisesRegex(ValueError, "status is not backed by cases"):
+            self.merged(report)
+
+
+if __name__ == "__main__":
+    unittest.main()

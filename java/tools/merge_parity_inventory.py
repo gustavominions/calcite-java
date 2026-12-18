@@ -1,0 +1,160 @@
+#!/usr/bin/env python3
+"""Combine Linux and Windows replay evidence against one sealed inventory."""
+import argparse
+from collections import Counter, defaultdict
+import gzip
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+sys.dont_write_bytecode = True
+from parity_inventory import STATUSES, VERSION, load_reference, read_cases, reference_description, require
+
+
+SYSTEMS = {"linux", "windows"}
+AXES = {"original_calcite": "native", "vanilla_goldens": "vanilla"}
+NO_EVIDENCE = {"not_selected", "platform_excluded", "native_not_run"}
+FAILURES = {"mismatch", "java_error", "reference_error", "native_error"}
+FLAGS = ("explicit_stock_items_slice", "experimental_command_parse", "experimental_block_entity",
+         "experimental_world_folder", "explicit_stock_features_slice")
+ASSETS = {"registry_snapshot", "vanilla_bundle", "surface_assets", "carver_assets", "structure_assets", "feature_facts"}
+
+
+def digest(value):
+    return isinstance(value, str) and re.fullmatch(r"[a-f0-9]{64}", value) is not None
+
+
+def report_profile(report, reference):
+    require(report["schema_version"] == 1 and report["reference"] == reference, "report reference differs")
+    inputs = report["replay_inputs"]
+    system = inputs["system"]
+    require(inputs["version"] == 1 and system in SYSTEMS and report["platform"].lower().startswith(system),
+            "unsupported or inconsistent report platform")
+    assets = inputs["java_assets_sha256"]
+    require(digest(inputs["java_tree_sha256"]) and assets.keys() == ASSETS
+            and all(value is None or digest(value) for value in assets.values()), "invalid Java fingerprint")
+    require(all(type(report[name]) is bool for name in FLAGS), "invalid replay flags")
+    return system, (inputs["java_tree_sha256"], assets, tuple(report[name] for name in FLAGS),
+                    report["native_local_game_data"])
+
+
+def case_results(report, axis, expected, scopes, system):
+    rows = report["axes"][axis]
+    selected = set(report["selected_probes"])
+    selected_native = set(report["selected_native_probes"])
+    require(selected_native <= selected <= expected.keys(), "invalid selected probes")
+    require(rows["by_probe"].keys() == expected.keys() and rows["remaining_cases"].keys() <= expected.keys(),
+            "report probe set differs")
+    java = report["java_adapter"]
+    require(java["adapter"] == "calcite-java" and java["game_version"] == VERSION, "invalid Java adapter")
+    native = report["native_adapter"] or {}
+    totals = Counter()
+    for probe, sealed in expected.items():
+        ids = sealed["hashes"].keys()
+        version = sealed["probe_version"]
+        omitted = {}
+        counts = rows["by_probe"][probe]
+        require(counts.keys() <= set(STATUSES) and all(type(n) is int and n > 0 for n in counts.values()),
+                f"{probe}: invalid status counts")
+        for status, cases in rows["remaining_cases"].get(probe, {}).items():
+            require(status != "match" and status in STATUSES and len(cases) == counts.get(status),
+                    f"{probe}: status is not backed by cases")
+            for entry in cases:
+                ident = entry if isinstance(entry, str) else entry["case_id"]
+                require(ident in ids and ident not in omitted, f"{probe}: duplicate or unknown case {ident}")
+                omitted[ident] = status
+        require(sum(counts.values()) == len(ids) and len(ids) - len(omitted) == counts.get("match", 0),
+                f"{probe}: invalid case accounting")
+        totals.update(counts)
+        for ident in ids:
+            status = omitted.get(ident, "match")
+            systems = scopes[probe, ident]
+            require((status != "not_selected") == (probe in selected), f"{probe}: invalid selection status")
+            if status == "platform_excluded":
+                require(system not in systems, f"{probe}: in-platform case reported excluded")
+            if status == "match":
+                require(system in systems and java["probes"].get(probe) == version, f"{probe}: unsupported match")
+                if axis == "original_calcite":
+                    require(report["native_build_receipt_verified"] is True and digest(report["native_binary_sha256"])
+                            and probe in selected_native and native.get("adapter") == "calcite"
+                            and native.get("game_version") == VERSION and native["probes"].get(probe) == version,
+                            f"{probe}: match needs a verified native adapter")
+            if system in systems and status not in NO_EVIDENCE:
+                yield (probe, ident), status
+    require(rows["totals"] == totals, "incorrect report totals")
+
+
+def merge(reports, reference, expected, scopes):
+    profile = None
+    seen = set()
+    evidence = {axis: defaultdict(set) for axis in AXES}
+    for report in reports:
+        system, current = report_profile(report, reference)
+        require(profile is None or profile == current, "reports have different Java bytes, assets or options")
+        profile = current
+        seen.add(system)
+        for axis in AXES:
+            for key, status in case_results(report, axis, expected, scopes, system):
+                evidence[axis][key, system].add(status)
+
+    results = {}
+    for axis, cases in evidence.items():
+        per_probe = defaultdict(Counter)
+        per_system = {system: Counter() for system in sorted(SYSTEMS)}
+        for key, systems in scopes.items():
+            statuses = []
+            for system in systems:
+                claims = cases.get((key, system), set())
+                status = "match" if claims == {"match"} else "failed" if claims & (FAILURES | {"match"}) else "unverified"
+                statuses.append(status)
+                per_system[system][status] += 1
+            overall = "failed" if "failed" in statuses else "unverified" if "unverified" in statuses else "match"
+            per_probe[key[0]][overall] += 1
+        totals = sum(per_probe.values(), Counter())
+        results[axis] = {"totals": totals, "by_platform": per_system, "by_probe": dict(per_probe),
+                         "full_match": totals.get("match", 0) == len(scopes)}
+    java_tree, assets, flags, native_data = profile
+    inputs = {"java_tree_sha256": java_tree, "java_assets_sha256": assets,
+              "options": dict(zip(FLAGS, flags)), "native_local_game_data": native_data}
+    return {"reference": reference, "systems_with_reports": sorted(seen), "replay_inputs": inputs,
+            "axes": results, "server_parity_claim": False}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--upstream", type=Path, required=True)
+    parser.add_argument("--gate", choices=("observe", "native-full", "vanilla-full"), default="observe")
+    parser.add_argument("reports", type=Path, nargs="+")
+    args = parser.parse_args()
+    try:
+        manifest, expected, quarantine, sha = load_reference(args.upstream)
+        reference = reference_description(manifest, expected, quarantine, sha)
+        scopes = {}
+        for probe, sealed in expected.items():
+            cases = read_cases(args.upstream, probe)
+            for ident in sealed["hashes"]:
+                system = cases[ident][1].get("system")
+                require(system is None or system in SYSTEMS, "unsupported case platform")
+                scopes[probe, ident] = SYSTEMS if system is None else {system}
+
+        def reports():
+            for path in args.reports:
+                opentext = gzip.open if path.suffix == ".gz" else open
+                with opentext(path, "rt", encoding="utf-8") as src:
+                    yield json.load(src)
+
+        result = merge(reports(), reference, expected, scopes)
+        print(json.dumps(result, indent=2, sort_keys=True))
+        if args.gate == "observe":
+            return 0
+        return 0 if any(args.gate == f"{gate}-full" and result["axes"][axis]["full_match"]
+                        for axis, gate in AXES.items()) else 1
+    except (OSError, TypeError, ValueError, EOFError, KeyError, AttributeError, subprocess.SubprocessError) as exc:
+        print(f"parity merge error: {exc}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

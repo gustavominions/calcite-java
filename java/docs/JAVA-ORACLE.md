@@ -128,6 +128,30 @@ An unmet gate exits 1; invalid setup, corrupted reference files or rig
 protocol failure exits 2. Even full success here would establish recorded
 oracle coverage only, not full playable server, plugin or performance parity.
 
+### Cross-platform evidence
+
+To check Linux and Windows together, use `--record-replay-inputs` when
+producing each report. Replay the same compiled Java class/resource tree and
+local inputs on both systems, with a separately receipt-verified original
+adapter for each. Then run:
+
+```sh
+python3 tools/test_merge_parity_inventory.py
+python3 tools/merge_parity_inventory.py --upstream "$PINNED_UPSTREAM" \
+  --gate native-full linux-report.json windows-report.json
+```
+
+The merge counts a portable case only when both systems show a match, and
+a system-specific case only on its sealed system. It does not count an
+exclusion, an unselected probe or missing native evidence as a match. A
+failed replay on a required system cannot be hidden by a passing repeat.
+Reports must have identical Java inputs and opt-in flags; keep incompatible
+profiles, including Linux-only opt-ins, separate. Use `--gate observe` for
+per-platform progress without claiming success. This checks report consistency,
+not the authenticity of reports supplied by someone else. It checks each
+native result against that system's original adapter, not whether the two
+original binaries themselves return identical bytes across systems.
+
 ## Distribution provenance
 
 The JAR includes the original MIT copyright and a data provenance notice
