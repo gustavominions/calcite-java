@@ -1,0 +1,83 @@
+module region_tick_readiness_fixture
+
+import server.layout.{Layout, Placed, TicketAnchor}
+import server.region_ticks.{RegionTicks}
+import server.regions.{Owners}
+import std.pool.{set_workers, workers}
+import storage.chunk.{SavedTick}
+import world.pos.{ChunkPos}
+import world.ticks.{ChunkTicks, ScheduledTick}
+
+fn layout(l: mut Layout, x: i32) -> Owners {
+    let anchors: List<TicketAnchor> = [TicketAnchor {dim:1,x:x,z:-1,radius:0},TicketAnchor {dim:1,x:20,z:-1,radius:0}]
+    _ = l.update_with_tickets(List<Placed>(), anchors)
+    return Owners.of_layout(l, List<Placed>())
+}
+
+fn saved(kind: u32, x: i32, delay: i32, priority: i32) -> ChunkTicks {
+    return ChunkTicks.saved([SavedTick {kind:kind,x:x,y:64,z:-1,delay:delay,priority:priority}])
+}
+
+fn drain(label: str, queue: mut RegionTicks, time: i64, max: usize, ticking: OpenHashSet<i64>, recheck: bool) -> String {
+    var fields = List<String>()
+    for (actor,tick) in queue.collect(time,max,ticking,recheck) {
+        fields.push("{actor}:{tick.x}:{tick.trigger}:{tick.sub}")
+    }
+    let text = if fields.is_empty() { String("-") } else { fields.join(",") }
+    return "{label} {text}"
+}
+
+fn trace() -> String {
+    var regions = Layout.new()
+    let split = layout(mut regions,-1)
+    var blocks = RegionTicks.new(1,split)
+    var fluids = RegionTicks.new(1,split)
+    let left = ChunkPos{x:-1,z:-1}.pack()
+    let center = ChunkPos{x:0,z:-1}.pack()
+    blocks.add_container(split,center,saved(1,0,2,-1))
+    fluids.add_container(split,center,saved(2,0,2,0))
+    blocks.add_container(split,left,saved(1,-1,2,0))
+    fluids.add_container(split,left,saved(2,-1,4,0))
+    blocks.unpack(center,40)
+    fluids.unpack(center,40)
+
+    var rows = List<String>()
+    rows.push("split {split.of(1,-1,-1)} {split.of(1,0,-1)}")
+    var eligible = OpenHashSet<i64>()
+    eligible.insert(left)
+    rows.push(drain("stall blocks",mut blocks,42,10,eligible.copy(),false))
+    rows.push(drain("stall fluids",mut fluids,42,10,eligible.copy(),false))
+    rows.push("pending {blocks.pack(left,42)![0].delay} {fluids.pack(left,42)![0].delay}")
+
+    let shifted = layout(mut regions,0)
+    assert(split.of(1,0,-1) != shifted.of(1,0,-1))
+    rows.push("shift {shifted.of(1,-1,-1)} {shifted.of(1,0,-1)}")
+    blocks.barrier(shifted)
+    fluids.barrier(shifted)
+    blocks.unpack(left,42)
+    fluids.unpack(left,42)
+    assert(blocks.schedule(ScheduledTick{kind:1,x:0,y:64,z:-1,trigger:42,priority:-3,sub:0}))
+    assert(fluids.schedule(ScheduledTick{kind:2,x:0,y:64,z:-1,trigger:42,priority:-3,sub:0}))
+    eligible.insert(center)
+    rows.push(drain("held blocks",mut blocks,43,10,eligible.copy(),false))
+    rows.push(drain("held fluids",mut fluids,43,10,eligible.copy(),false))
+
+    fluids.wake_stalled(center)
+    rows.push(drain("wake fluids",mut fluids,43,10,eligible.copy(),false))
+    rows.push(drain("still held",mut blocks,43,10,eligible.copy(),false))
+    rows.push(drain("capped blocks",mut blocks,44,1,eligible.copy(),true))
+    rows.push(drain("rest blocks",mut blocks,45,10,eligible.copy(),false))
+    rows.push(drain("later fluids",mut fluids,46,10,eligible,false))
+    rows.push("empty {blocks.count()} {fluids.count()}")
+    return "{rows.join("\n")}\n"
+}
+
+pub fn main() {
+    let prior = unsafe { workers() }
+    set_workers(1)
+    let single = trace()
+    set_workers(4)
+    assert(trace() == single)
+    set_workers(prior)
+    print(single)
+}

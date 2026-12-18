@@ -66,6 +66,7 @@ public final class ScheduledBlockTicks {
 
     private final Map<Long, Container> containers = new HashMap<>();
     private final Map<Long, Long> next = new ChunkTickTable();
+    private final Set<Long> stalled = new HashSet<>();
 
     public void register(ChunkPos chunk) { register(chunk, List.of()); }
 
@@ -77,6 +78,7 @@ public final class ScheduledBlockTicks {
     public Optional<List<Saved>> unload(ChunkPos chunk, long time) {
         long key = chunk.pack();
         next.remove(key);
+        stalled.remove(key);
         Container gone = containers.remove(key);
         return gone == null ? Optional.empty() : Optional.of(gone.save(time));
     }
@@ -92,7 +94,7 @@ public final class ScheduledBlockTicks {
         for (Saved n : c.pending) {
             var tick = new Tick(n.kind(), n.position(), gameTime + n.delay(), n.priority(), order++);
             c.queue.add(tick);
-            if (tick.equals(c.queue.peek())) next.put(key, tick.trigger());
+            if (tick.equals(c.queue.peek())) noteNext(key, tick.trigger());
         }
         c.pending = List.of();
     }
@@ -104,7 +106,7 @@ public final class ScheduledBlockTicks {
         if (c == null) return false;
         if (c.places.add(tick.place())) {
             c.queue.add(tick);
-            if (tick.equals(c.queue.peek())) next.put(key, tick.trigger());
+            if (tick.equals(c.queue.peek())) noteNext(key, tick.trigger());
         }
         return true;
     }
@@ -152,17 +154,28 @@ public final class ScheduledBlockTicks {
         return List.copyOf(chunks);
     }
 
-    /** Chunks must be ready/ticking. Each result retains the owner for saved out-of-chunk ticks. */
+    /** Recheck this chunk on the next pass, for example when it enters block-ticking range. */
+    public void wakeStalled(ChunkPos chunk) {
+        stalled.remove(chunk.pack());
+    }
+
+    /** Check all due chunks against current readiness. Results retain the owning container. */
     public List<Owned> collect(long time, int limit, Set<ChunkPos> ticking) {
+        return collect(time, limit, ticking, true);
+    }
+
+    /** Recheck stalled chunks only when readiness changes, not just when their region changes. */
+    public List<Owned> collect(long time, int limit, Set<ChunkPos> ticking, boolean recheckStalled) {
         if (limit < 0) throw new IllegalArgumentException("negative tick limit");
         Objects.requireNonNull(ticking, "ticking");
+        if (recheckStalled) stalled.clear();
         PriorityQueue<Due> due = new PriorityQueue<>(DUE_ORDER);
         var entries = next.entrySet().iterator();
         List<Due> selected = new ArrayList<>();
         while (entries.hasNext()) {
             var entry = entries.next();
             long key = entry.getKey();
-            if (entry.getValue() > time) continue;
+            if (entry.getValue() > time || stalled.contains(key)) continue;
             Container c = containers.get(key);
             Tick n = c == null ? null : c.queue.peek();
             if (n == null) entries.remove();
@@ -170,7 +183,7 @@ public final class ScheduledBlockTicks {
             else if (ticking.contains(ChunkPos.unpack(key))) {
                 selected.add(new Due(key, n));
                 entries.remove();
-            }
+            } else stalled.add(key);
         }
         due.addAll(selected);
 
@@ -197,7 +210,12 @@ public final class ScheduledBlockTicks {
 
     private void noteByPosition(Tick n) {
         // Upstream records this by tick position, not by the owning saved chunk.
-        next.put(n.position().chunk().pack(), n.trigger());
+        noteNext(n.position().chunk().pack(), n.trigger());
+    }
+
+    private void noteNext(long key, long trigger) {
+        next.put(key, trigger);
+        stalled.remove(key);
     }
 
     public List<Tick> inArea(BlockPos min, BlockPos max) {
@@ -221,8 +239,10 @@ public final class ScheduledBlockTicks {
             });
             Tick after = c.queue.peek();
             if (Objects.equals(before, after)) return;
-            if (after == null) next.remove(key);
-            else next.put(key, after.trigger());
+            if (after == null) {
+                next.remove(key);
+                stalled.remove(key);
+            } else noteNext(key, after.trigger());
         });
     }
 
