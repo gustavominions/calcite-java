@@ -1,0 +1,16 @@
+absent-empty-patch	true	true
+implicit-one	true	true
+count-default-byte	true	true
+count-changed	false	false
+item-changed	false	false
+now-empty	false	false
+cancelled	true	false
+not-lent	false	true
+same-color	true	true
+other-color	false	false
+raw-color	false	false
+literal-top-color	false	false
+list-color	true	true
+nested-components	true	true
+signed-zero	false	false
+malformed-patch	false	false

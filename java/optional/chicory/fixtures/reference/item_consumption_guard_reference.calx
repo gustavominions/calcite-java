@@ -1,0 +1,55 @@
+/// Original item/count/components comparison as used after an item-consumed callback.
+module item_consumption_guard_reference
+
+import nbt.tag.{Tag}
+import world.menu.{same_stack}
+
+fn field(key: str, value: own Tag) -> Tag {
+    var m = JavaHashMap<String, Tag>()
+    m.insert(String(key), value)
+    return Tag.Compound(m)
+}
+
+fn stack(id: str, count: Tag?, components: Tag?) -> Tag {
+    var m = JavaHashMap<String, Tag>()
+    m.insert(String("id"), Tag.Str(String(id)))
+    if let n = count { m.insert(String("count"), n.copy()) }
+    if let c = components { m.insert(String("components"), c.copy()) }
+    return Tag.Compound(m)
+}
+
+fn apple(components: Tag?) -> Tag { return stack("minecraft:apple", none, components) }
+
+fn name(color: str) -> Tag { return field("color", Tag.Str(String(color))) }
+
+fn show(key: str, before: Tag, after: Tag?, lent: bool = true, cancelled: bool = false) {
+    let matches = same_stack(some(before.copy()), after)
+    let allowed = not lent or (not cancelled and matches)
+    println("{key}\t{matches}\t{allowed}")
+}
+
+pub fn main() {
+    let plain = apple(none)
+    let empty = apple(some(Tag.Compound(JavaHashMap<String, Tag>())))
+    let explicit = stack("minecraft:apple", some(Tag.Int(1)), none)
+    let red = name("red")
+    let hexed = name("#+FF5555")
+    let red_name = apple(some(field("minecraft:custom_name", red.copy())))
+    let hex_name = apple(some(field("minecraft:custom_name", hexed.copy())))
+    show("absent-empty-patch", plain, some(empty.copy()))
+    show("implicit-one", plain, some(explicit.copy()))
+    show("count-default-byte", plain, some(stack("minecraft:apple", some(Tag.Byte(4i8)), none)))
+    show("count-changed", plain, some(stack("minecraft:apple", some(Tag.Int(2)), none)))
+    show("item-changed", plain, some(stack("minecraft:carrot", none, none)))
+    show("now-empty", plain, none)
+    show("cancelled", plain, some(plain.copy()), cancelled: true)
+    show("not-lent", plain, none, lent: false)
+    show("same-color", red_name, some(hex_name.copy()))
+    show("other-color", red_name, some(apple(some(field("minecraft:custom_name", name("#FF5554"))))))
+    show("raw-color", apple(some(field("minecraft:custom_data", red.copy()))), some(apple(some(field("minecraft:custom_data", hexed.copy())))))
+    show("literal-top-color", apple(some(red.copy())), some(apple(some(hexed.copy()))))
+    show("list-color", apple(some(field("minecraft:lore", Tag.List([red.copy()])))), some(apple(some(field("minecraft:lore", Tag.List([hexed.copy()]))))))
+    show("nested-components", apple(some(field("fixture:nested", field("components", field("minecraft:custom_name", red.copy()))))), some(apple(some(field("fixture:nested", field("components", field("minecraft:custom_name", hexed.copy())))))))
+    show("signed-zero", apple(some(field("fixture:float", Tag.Float(-0.0f32)))), some(apple(some(field("fixture:float", Tag.Float(0.0f32))))))
+    show("malformed-patch", plain, some(apple(some(Tag.Int(1)))))
+}

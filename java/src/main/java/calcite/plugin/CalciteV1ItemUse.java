@@ -47,6 +47,23 @@ public final class CalciteV1ItemUse {
         public Consumption { Objects.requireNonNull(item); }
     }
 
+    /** The settled event decision and the original hand's stack after its owner was returned. */
+    public record ConsumptionReturn(boolean cancelled, Optional<CalciteV1ItemSnapshot> held) {
+        public ConsumptionReturn { Objects.requireNonNull(held); }
+    }
+
+    /**
+     * Final guard for prepared consumption; an empty return means no listeners or no owner loan.
+     * The caller is responsible for settling callbacks and reading the same hand before asking.
+     */
+    public static boolean allowConsumption(Consumption prepared, Optional<ConsumptionReturn> returned) {
+        Objects.requireNonNull(prepared);
+        if (returned.isEmpty()) return true;
+        var after = returned.get();
+        return !after.cancelled() && CalciteV1HeldStack.matches(prepared.item().tag(),
+                after.held().map(CalciteV1ItemSnapshot::tag).orElse(null));
+    }
+
     public sealed interface Step permits ReadInput, ReadCancelled, SetCancelled, ProbeImmutableField {}
     public record ReadInput() implements Step {}
     public record ReadCancelled() implements Step {}
@@ -63,7 +80,7 @@ public final class CalciteV1ItemUse {
         @Override public byte[] input() { return input.clone(); }
     }
 
-    /** An event decision only. Actual item use and the live held-stack recheck belong to gameplay. */
+    /** A single handler decision only. Gameplay settles handlers and prepares the held-stack recheck. */
     public record Outcome(long target, int status, boolean cancelled, List<Observation> observations) {
         public Outcome { observations = List.copyOf(observations); }
     }
