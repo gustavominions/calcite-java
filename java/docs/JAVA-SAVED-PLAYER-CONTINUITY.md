@@ -58,3 +58,23 @@ one local edit then checks the saved terrain, stock and pose after reopening.
 A tick-driver failure after the in-memory stock debit leaves both files
 unchanged. This verifies the JAR's internal lifecycle, not an official
 client session or a new `java -jar` launch option.
+
+## Verified spawn preparation seam
+
+`PreparedWorldPlay.verifiedPreparation` is a one-shot adapter for the
+existing `LoginConfigurationSession` spawn preparation callback. A public
+`Result` value on its own is not a verified admission and the adapter
+refuses it. The session's internal preparation scope supplies the opaque
+receipt after its existing verifier and supplies a separate finished receipt
+after the Configuration ACK. The owner uses the first receipt to reserve
+and prepare the same player, and the finished receipt's options for its
+join presentation. Closing before the ACK releases the reservation without
+allocating an entity or saving.
+
+The existing session writes the bootstrap and tail; this adapter returns
+typed join data and does not run or claim an active Play channel.
+`PreparedVerifiedSpawnTest` drives the internal post-verifier scope in
+memory with fixture data. It checks late client options, the 22-body
+presentation, native time/spawn/center bodies, and pre-ACK cleanup. It does
+not exercise authentication, open a listener or accept a direct profile as
+network authority.

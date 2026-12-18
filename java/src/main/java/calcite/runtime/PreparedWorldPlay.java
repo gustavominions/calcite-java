@@ -3,13 +3,18 @@ package calcite.runtime;
 import calcite.game.AuthoritativeMovement;
 import calcite.game.PlayMotionBinding;
 import calcite.game.Vec3;
+import calcite.wire.LoginConfigurationSession;
 import calcite.wire.LoginConfigurationSession.Result;
+import calcite.wire.LoginConfigurationSession.VerifiedFinish;
+import calcite.wire.LoginConfigurationSession.VerifiedPreparation;
 import calcite.wire.PlayBlockUsePackets;
+import calcite.wire.PlayContainerPackets;
 import calcite.wire.PlayJoinBootstrap;
 import calcite.wire.PlayJoinPackets;
 import calcite.wire.PlayLevelInfoPackets;
 import calcite.wire.PlayPreChunkJoin;
 import calcite.wire.PlayWorldPackets;
+import calcite.wire.ScalarItemStacks.Stack;
 import calcite.world.SavedWorldStart;
 import java.io.IOException;
 import java.time.Duration;
@@ -20,6 +25,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 import java.util.function.IntSupplier;
 import java.util.function.LongSupplier;
 
@@ -29,8 +35,8 @@ public final class PreparedWorldPlay implements AutoCloseable {
     private static final Duration WAIT = Duration.ofSeconds(5);
 
     @FunctionalInterface public interface JoinPackets {
-        /** The caller supplies presentation data from its local registry and prepared world. */
-        Presentation snapshot(SavedWorldStart.Prepared saved, PlayerPlacement.Join joined,
+        /** The caller supplies presentation data using the session's final options. */
+        Presentation snapshot(Result connection, SavedWorldStart.Prepared saved, PlayerPlacement.Join joined,
                               PlayJoinBootstrap.PlayerPosition position) throws IOException;
     }
 
@@ -44,7 +50,13 @@ public final class PreparedWorldPlay implements AutoCloseable {
         void joined(PlayJoinBootstrap.Bootstrap bootstrap, List<byte[]> beforeChunks) throws IOException;
     }
 
-    private record Entry(PlayerPlacement.Join join, AuthoritativeMovement motion, List<byte[]> beforeChunks) {}
+    @FunctionalInterface public interface VerifiedOwner {
+        /** The caller stages storage preparation from this existing verifier-bound receipt. */
+        PreparedWorldPlay prepare(VerifiedPreparation preparation) throws IOException;
+    }
+
+    private record Entry(PlayerPlacement.Join join, AuthoritativeMovement motion, PlayPreChunkJoin tail,
+                         PlayContainerPackets.ContentUpdate<Stack> stock, List<byte[]> beforeChunks) {}
     private final Result admitted;
     private final SavedWorldStart world;
     private final SavedWorldStart.PlayerSession lease;
@@ -53,6 +65,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
     private final ConfigSpawnBridge spawn;
     private final BoundedPlayTranscript play;
     private final AtomicBoolean peerUsed = new AtomicBoolean();
+    private final AtomicReference<Result> finalized = new AtomicReference<>();
     private volatile boolean stopped;
     private final AtomicReference<Thread> owner = new AtomicReference<>();
     private Entry entry;
@@ -89,7 +102,9 @@ public final class PreparedWorldPlay implements AutoCloseable {
         spawn = new ConfigSpawnBridge(new ConfigSpawnBridge.Host() {
             @Override public PlayerPlacement begin(Result source) throws IOException { return prepared.begin(source, random); }
             @Override public void recheckAdmission(Result source) throws IOException {
-                if (source != admitted) throw new IOException("local placement changed admission");
+                var acknowledged = finalized.get();
+                if (source != (acknowledged == null ? admitted : acknowledged))
+                    throw new IOException("placement changed admission");
             }
             @Override public int nextEntityId() { return entityIds.getAsInt(); }
             @Override public PlayJoinBootstrap.Bootstrap bootstrap(Result source, PlayerPlacement.Join joined) throws IOException {
@@ -116,7 +131,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
         var motion = new AuthoritativeMovement(prepared.collision(source, joined), pos, rotation);
         var teleport = motion.teleport(pos, rotation);
         var position = PlayJoinBootstrap.readPosition(PlayMotionBinding.encodeTeleport(teleport));
-        var presentation = Objects.requireNonNull(packets.snapshot(prepared, joined, position));
+        var presentation = Objects.requireNonNull(packets.snapshot(source, prepared, joined, position));
         var bootstrap = presentation.bootstrap();
         if (!position.equals(bootstrap.position()) || bootstrap.prefix().login().chunkRadius() != VIEW_RADIUS ||
                 bootstrap.prefix().login().spawn().mode() != joined.mode() ||
@@ -130,13 +145,18 @@ public final class PreparedWorldPlay implements AutoCloseable {
                 !insideSavedBorder(worldSpawn) ||
                 !matchesSavedTime(tail.time()) || !tail.others().isEmpty() || tail.self().mode() != joined.mode())
             throw new IOException("headless pre-chunk presentation differs from the prepared level");
-        var beforeChunks = new ArrayList<>(bootstrap.encode());
-        if (editable == null) beforeChunks.addAll(tail.encode(source.profile(), joined.entityId()));
-        else {
+        PlayContainerPackets.ContentUpdate<Stack> stock = null;
+        if (editable != null) {
             editable.prepareCommitted(joined, motion);
-            beforeChunks.addAll(tail.encode(source.profile(), joined.entityId(), editable.initialStock()));
+            stock = editable.initialStock();
         }
-        entry = new Entry(joined, motion, List.copyOf(beforeChunks));
+        List<byte[]> beforeChunks = List.of();
+        if (source != finalized.get()) {
+            var encoded = new ArrayList<>(bootstrap.encode());
+            encoded.addAll(tail.encode(source.profile(), joined.entityId(), stock));
+            beforeChunks = List.copyOf(encoded);
+        }
+        entry = new Entry(joined, motion, tail, stock, beforeChunks);
         return bootstrap;
     }
 
@@ -187,8 +207,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
     /** The single local peer runs off the owner lane. No login, credentials or registry exchange. */
     public void runLocal(LocalPeer peer) throws IOException {
         Objects.requireNonNull(peer);
-        if (Thread.currentThread() == owner.get()) throw new IllegalStateException("headless peer cannot wait on its owner");
-        if (stopped || !peerUsed.compareAndSet(false, true)) throw new IOException("headless peer unavailable");
+        claimPeer();
         try (var pending = spawn.prepare(admitted)) {
             peer.acknowledgePreparedSpawn();
             // The bridge's completed acknowledgement publishes the owner's complete presentation.
@@ -196,6 +215,61 @@ public final class PreparedWorldPlay implements AutoCloseable {
             peer.joined(bootstrap, entry.beforeChunks());
             play.run(admitted, peer);
         }
+    }
+
+    /** Prepare one owner for the existing wire session. The session alone writes the join bodies. */
+    public static LoginConfigurationSession.VerifiedSpawnPreparation verifiedPreparation(
+            VerifiedOwner factory, Consumer<PreparedWorldPlay> publishOwner) {
+        Objects.requireNonNull(factory); Objects.requireNonNull(publishOwner);
+        return new LoginConfigurationSession.VerifiedSpawnPreparation() {
+            private final AtomicBoolean used = new AtomicBoolean();
+            @Override protected LoginConfigurationSession.VerifiedPreparedSpawn prepareVerified(VerifiedPreparation verified)
+                    throws IOException {
+                if (!used.compareAndSet(false, true)) throw new IOException("verified preparation already used");
+                var play = Objects.requireNonNull(factory.prepare(verified));
+                if (play.admitted != verified.result()) throw new IOException("prepared owner did not use the verified admission");
+                play.claimPeer();
+                try {
+                    publishOwner.accept(play);
+                    return play.joinHandle(verified, play.spawn.prepare(play.admitted));
+                } catch (IOException | RuntimeException failure) {
+                    play.lease.close();
+                    throw failure;
+                }
+            }
+        };
+    }
+
+    private LoginConfigurationSession.VerifiedPreparedSpawn joinHandle(
+            VerifiedPreparation verified, LoginConfigurationSession.PreparedSpawn pending) {
+        return new LoginConfigurationSession.VerifiedPreparedSpawn() {
+            @Override public PlayJoinBootstrap.Bootstrap admit(VerifiedFinish finish) throws IOException {
+                if (finish.preparation() != verified || !finalized.compareAndSet(null, finish.result()))
+                    throw new IOException("wrong or repeated verified finish");
+                return pending.admit(finish.result());
+            }
+            private Entry acknowledged(VerifiedFinish finish) throws IOException {
+                if (finish.preparation() != verified || finish.result() != finalized.get() || entry == null)
+                    throw new IOException("verified join is not committed");
+                return entry;
+            }
+            @Override public Optional<PlayPreChunkJoin> preChunkTail(VerifiedFinish finish) throws IOException {
+                return Optional.of(acknowledged(finish).tail());
+            }
+            @Override public Optional<PlayContainerPackets.ContentUpdate<Stack>> preChunkStockInventory(VerifiedFinish finish)
+                    throws IOException {
+                return Optional.ofNullable(acknowledged(finish).stock());
+            }
+            @Override public void close() throws IOException {
+                try { pending.close(); }
+                finally { lease.close(); }
+            }
+        };
+    }
+
+    private void claimPeer() throws IOException {
+        if (Thread.currentThread() == owner.get()) throw new IllegalStateException("peer cannot wait on its owner");
+        if (stopped || !peerUsed.compareAndSet(false, true)) throw new IOException("prepared peer unavailable");
     }
 
     /** Drive at the caller's recorded owner time in milliseconds. */

@@ -98,7 +98,7 @@ public final class SavedWorldStartTest {
         }
     }
 
-    static void setUp(Path root)throws Exception{
+    public static void setUp(Path root)throws Exception{
         var level=new LevelData("Earlier world",0,new LevelData.Difficulty("hard",true,true),false,12345,
                 new LevelData.Spawn(OVERWORLD,SPAWN,91,2),true,List.of("vanilla"),false,List.of(),List.of(),
                 Optional.empty(),Optional.of(new LevelData.DataPacks(List.of("vanilla"),List.of())),LevelData.VANILLA_FEATURES);

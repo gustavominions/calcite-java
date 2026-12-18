@@ -135,7 +135,7 @@ public final class PreparedWorldLifecycleTest {
              var peer = Executors.newSingleThreadExecutor();
              var play = storage.submit(() -> PreparedWorldPlay.prepare(world, ADMITTED, () -> 17,
                      () -> { throw new AssertionError("cancelled placement allocated an entity"); },
-                     (saved, joined, position) -> { throw new AssertionError("cancelled placement built a bootstrap"); }))
+                     (connection, saved, joined, position) -> { throw new AssertionError("cancelled placement built a bootstrap"); }))
                      .get(10, TimeUnit.SECONDS)) {
             var channel = new Channel();
             var running = peer.submit(() -> { play.runLocal(channel); return null; });
@@ -168,11 +168,11 @@ public final class PreparedWorldLifecycleTest {
                                   : SavedWorldStart.openWithPlayerPoseContinuity(root);
              var storage = Executors.newSingleThreadExecutor();
              var peer = Executors.newSingleThreadExecutor()) {
-            PreparedWorldPlay.JoinPackets presentation = (saved, joined, position) -> {
+            PreparedWorldPlay.JoinPackets presentation = (connection, saved, joined, position) -> {
                 equal(ORIGINAL, joined.position());
                 equal(PlayJoinPackets.GameMode.SURVIVAL, joined.mode());
                 column.set(saved.packet(COLUMN).orElseThrow().encode());
-                return presentation(world, ADMITTED, saved, joined, position, registry, editable);
+                return presentation(world, connection, saved, joined, position, registry, editable);
             };
             var entities = (java.util.function.IntSupplier) () -> 605 + allocations.incrementAndGet();
             try (var play = storage.submit(() -> editable
@@ -241,7 +241,7 @@ public final class PreparedWorldLifecycleTest {
         }
     }
 
-    static PreparedWorldPlay.Presentation presentation(SavedWorldStart world, Result admitted,
+    public static PreparedWorldPlay.Presentation presentation(SavedWorldStart world, Result admitted,
             SavedWorldStart.Prepared saved, PlayerPlacement.Join joined, PlayJoinBootstrap.PlayerPosition position,
             PinnedVanillaRegistrySnapshot registry, boolean editable) throws IOException {
         var prefix = registry != null ? saved.prefix(registry, admitted, joined, 1, 2, 2, false)

@@ -295,6 +295,40 @@ public final class LoginConfigurationSession {
         @Override void close() throws IOException;
     }
 
+    /** A preparation use that has already passed this session's existing verifier. */
+    public static final class VerifiedPreparation {
+        private final Result result;
+        private VerifiedPreparation(Result result) { this.result=result; }
+        public Result result() { return result; }
+    }
+
+    /** This exact prepared session's options after the actual Finished Configuration ACK. */
+    public static final class VerifiedFinish {
+        private final VerifiedPreparation preparation;
+        private final Result result;
+        private VerifiedFinish(VerifiedPreparation preparation,Result result) {
+            this.preparation=preparation;this.result=result;
+        }
+        public VerifiedPreparation preparation() { return preparation; }
+        public Result result() { return result; }
+    }
+
+    /** Use with the existing session entry point, never by passing a locally constructed Result. */
+    public abstract static class VerifiedSpawnPreparation implements SpawnPreparation {
+        @Override public final PreparedSpawn prepare(Result result)throws IOException {
+            throw new ProtocolException("prepared owner requires a verifier-bound session");
+        }
+        protected abstract VerifiedPreparedSpawn prepareVerified(VerifiedPreparation preparation)throws IOException;
+    }
+
+    public interface VerifiedPreparedSpawn extends AutoCloseable {
+        PlayJoinBootstrap.Bootstrap admit(VerifiedFinish finish)throws IOException;
+        Optional<PlayPreChunkJoin> preChunkTail(VerifiedFinish finish)throws IOException;
+        default Optional<PlayContainerPackets.ContentUpdate<ScalarItemStacks.Stack>> preChunkStockInventory(
+                VerifiedFinish finish)throws IOException { return Optional.empty(); }
+        @Override void close()throws IOException;
+    }
+
     /** Opt into the verifier-gated Play bootstrap and, if supplied, the pre-chunk tail. Does not run active Play. */
     public Result runWithPlayBootstrap(InputStream input, OutputStream output, InetAddress peer,
                                       SpawnPreparation preparation) throws IOException {
@@ -374,13 +408,42 @@ public final class LoginConfigurationSession {
         }
     }
 
-    private static final class PreparedScope implements AutoCloseable {
+    static final class PreparedScope implements AutoCloseable {
         private final SpawnPreparation preparation;
         private PreparedSpawn spawn;
-        private PreparedScope(SpawnPreparation preparation) { this.preparation = preparation; }
-        private void prepare(Result result) throws IOException {
-            if (preparation != null) spawn = Objects.requireNonNull(preparation.prepare(result), "missing prepared spawn");
+        PreparedScope(SpawnPreparation preparation) { this.preparation = preparation; }
+        void prepare(Result result) throws IOException {
+            if (preparation instanceof VerifiedSpawnPreparation verified) {
+                var receipt=new VerifiedPreparation(result);
+                var handle=Objects.requireNonNull(verified.prepareVerified(receipt), "missing verified prepared spawn");
+                spawn=new PreparedSpawn(){
+                    private VerifiedFinish acknowledged;
+                    private boolean closed;
+                    public PlayJoinBootstrap.Bootstrap admit(Result finalOptions)throws IOException{
+                        if(closed||acknowledged!=null||!result.profile().equals(finalOptions.profile())||
+                                !result.forwardedAddress().equals(finalOptions.forwardedAddress()))
+                            throw new ProtocolException("configuration ACK belongs to a different verified preparation");
+                        acknowledged=new VerifiedFinish(receipt,finalOptions);
+                        return handle.admit(acknowledged);
+                    }
+                    private VerifiedFinish finish(Result current)throws ProtocolException{
+                        if(closed||acknowledged==null||acknowledged.result()!=current)
+                            throw new ProtocolException("join presentation requires the acknowledged options");
+                        return acknowledged;
+                    }
+                    public Optional<PlayPreChunkJoin> preChunkTail(Result result)throws IOException{
+                        return handle.preChunkTail(finish(result));
+                    }
+                    public Optional<PlayContainerPackets.ContentUpdate<ScalarItemStacks.Stack>> preChunkStockInventory(Result result)throws IOException{
+                        return handle.preChunkStockInventory(finish(result));
+                    }
+                    public void close()throws IOException{
+                        if(!closed){closed=true;handle.close();}
+                    }
+                };
+            }else if (preparation != null) spawn = Objects.requireNonNull(preparation.prepare(result), "missing prepared spawn");
         }
+        PreparedSpawn handle() { return spawn; }
         @Override public void close() throws IOException { if (spawn != null) spawn.close(); }
     }
 

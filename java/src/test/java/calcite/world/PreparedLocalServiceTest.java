@@ -103,8 +103,8 @@ public final class PreparedLocalServiceTest {
         try {
             long ticks = PreparedLocalService.run(root, PreparedLocalService.Access.EDITABLE,
                     world -> PreparedWorldPlay.prepareEditable(world, LOCAL, () -> 17, () -> 905,
-                            (saved, joined, position) -> PreparedWorldLifecycleTest.presentation(
-                                    world, LOCAL, saved, joined, position, registry, true),
+                            (connection, saved, joined, position) -> PreparedWorldLifecycleTest.presentation(
+                                    world, connection, saved, joined, position, registry, true),
                             (click, dest, shape) -> click.hit().pos().pack() == PreparedWorldEditTest.SUPPORT.pack()
                                     && dest.equals(PreparedWorldEditTest.TARGET)),
                     peer, 120, new Control());
