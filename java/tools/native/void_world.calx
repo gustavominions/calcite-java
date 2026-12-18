@@ -1,0 +1,35 @@
+/// capture the original save metadata for an explicitly initialized flat Void world.
+module void_world
+
+import json.tree.{parse}
+import rig.registries.{load_vanilla}
+import server.flat_settings.{FlatSettings}
+import server.log.{Entry}
+import std.fs.{make_dir_all}
+import storage.level.{DataPacks, LevelData}
+import storage.saved.{SavedFiles}
+import storage.world.{save_level_in}
+import storage.world_gen.{WorldGenSettings, world_gen_id}
+import world.modes.{Difficulty, GameType}
+import world.pos.{BlockPos}
+
+pub fn main() {
+    let loaded = load_vanilla()!
+    let source = parse(#"{"biome":"minecraft:the_void","features":true,"lakes":false,"layers":[{"block":"minecraft:air","height":1}],"structure_overrides":[]}"#)!
+    let flat = FlatSettings.read_in(source, loaded.registries).settings!
+    for seed in [548373029i64, -9i64] {
+        let settings = WorldGenSettings.new_world(seed, false, String("minecraft:flat")).with_flat(flat.tag())
+        let directory = "world-{seed}"
+        make_dir_all(directory.copy())!
+        var logs = List<Entry>()
+        SavedFiles.at("{directory}/data").save(world_gen_id(), settings.write(), mut logs)!
+        var level = LevelData.new_world(String("Void restart"), GameType.Survival, Difficulty.Normal, false,
+            DataPacks {enabled: [String("vanilla")], disabled: []}, 1)
+        level.spawn.pos = BlockPos { x: 8, y: -60, z: 8 }
+        level.initialized = true
+        save_level_in(directory, level.write(123456789), mut logs)
+        if not logs.is_empty() {
+            panic("the original metadata writer logged {logs.len()} entries")
+        }
+    }
+}

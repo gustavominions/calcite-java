@@ -39,6 +39,11 @@ public final class VoidChunkGeneration {
         this.seed = seed;
     }
 
+    /** Write the stock Void generator sidecar before creating level.dat, in a caller-owned world folder. */
+    public void writeNewWorldSettings(Path world) throws IOException {
+        VoidWorldSettings.writeNew(world, seed);
+    }
+
     /** Append one fresh chunk to a region whose writable handle the caller owns exclusively. */
     public void saveNew(ChunkPos pos, AnvilRegionFile region, int timestamp) throws IOException {
         requireEmptySlot(pos, region);

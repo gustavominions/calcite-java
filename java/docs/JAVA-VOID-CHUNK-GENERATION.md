@@ -48,3 +48,27 @@ For these hashes, copy `java/tools/native/void_lit.calx` to
 chunks, finishes the center, initializes the saved 3×3 through the native
 `LightService`, and saves the center with `saved_bytes`. The hashes are of
 the uncompressed NBT payload.
+
+## Reopening a bounded Void save
+
+Before creating `level.dat`, call `writeNewWorldSettings` on an exclusive
+new world folder. It writes the stock Void Overworld settings with the
+generator's seed, structures and bonus chest off, and the normal Nether and
+End settings. It publishes only a complete new file and does not replace
+existing metadata. The folder's filesystem must support hard links.
+
+Write the initialized spawn metadata with the existing `LevelDatFile`.
+Park and finish the desired Overworld cohort, targeting
+`dimensions/minecraft/overworld/region` for the finished chunks. The ordinary
+`SavedWorldStart` reads this save on restart. Its spawn preload still needs
+every column in its usual radius to be FULL and lit; it does not generate
+missing terrain or supply the ungenerated Nether and End.
+
+`VoidWorldRestartTest` pre-generates 81 FULL chunks around the platform
+and opens the world in two separate JVMs. Both go through ordinary saved spawn
+placement and decode the same chunk packet. The save files are unchanged;
+only the ordinary `session.lock` may be created. The level and generator sidecar
+also match `java/tools/native/void_world.calx` byte for byte after gzip
+decompression (the gzip streams themselves differ). For regeneration,
+compile the helper at `src/void_world.calx` with the pinned native checkout,
+then run it in a disposable directory with the same local server bundle.
