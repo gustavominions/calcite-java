@@ -28,3 +28,18 @@ A fresh independent run of the same official implementation matched 257
 byte-for-byte; in one historical player upgrade, two adjacent NBT compound
 keys appeared in a different order with identical decoded values. The
 recorded and pinned-Calcite comparisons are not normalized.
+
+### Detached 4899 spectator game rule
+
+`SavedGameRulesFileFix` plans a replacement for `data/minecraft/game_rules.dat` in the 4772 or later layout, without opening a world. For an older hardcore singleplayer save, an existing spectator rule becomes `1b`. The fix does not add an absent rule, create an absent file, or treat a list or scalar as a compound. It refuses pre-4772 layouts; it does not run the earlier file moves or update `level.dat`.
+
+To replay the 12 sealed inputs against a locally built native adapter and check the Java projection:
+
+```sh
+./java/build.sh test
+python3 java/tools/check-filefix-game-rules.py --upstream /path/to/pinned/calcite \
+  --native /path/to/native-adapter --native-receipt /path/to/native-build.json \
+  --build java/target/jdk-build
+```
+
+The native fixture worlds are disposable. The checker verifies the original adapter's full outputs against the sealed strict-math Vanilla hashes, then compares only Java's typed game-rule output and missing-file message. This is not full `filefix` probe parity.
