@@ -6,24 +6,28 @@ package calcite.world;
 import calcite.wire.NbtCodec.*;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
-/** Packs the 2730–4769 level scalars into their 4770 fields before the saved-data split. */
+/** Packs supported old level scalars into their 4770 fields before the saved-data split. */
 public final class LegacyLevelMetadataPacking {
     private LegacyLevelMetadataPacking() {}
 
     public static int version(CompoundTag levelFile) {
         if (levelFile.children().get("Data") instanceof CompoundTag data) {
             int version = ChunkSidecarNbt.version(data, -1);
-            if (version >= 2730 && version < 4770) return version;
+            if ((version >= 2230 && version < 2550) || (version >= 2730 && version < 4770)) return version;
         }
-        throw new UnsupportedOperationException("outside the 2730–4769 metadata packing slice");
+        throw new UnsupportedOperationException("outside the stock legacy metadata packing slice");
     }
 
     /** Leaves boss labels, world generation data and embedded players to their own typed fixers. */
     public static CompoundTag pack(CompoundTag levelFile) {
         int from = version(levelFile);
         var level = new HashMap<>(((CompoundTag)levelFile.children().get("Data")).children());
+        if (from < 2550) LegacyLevelUuids.stockDimensions(level, from < 2514);
+        if (from < 2514) LegacyLevelUuids.upgrade(level);
+        if (from < 2538) hoistGeneration(level);
         if (from < 3440) removeFlag(level, "minecraft:update_1_20");
         if (from < 3459 && !level.containsKey("DragonFight")) level.put("DragonFight", legacyDragonFight(level));
         if (from < 3939) removeFlag(level, "minecraft:update_1_21");
@@ -44,6 +48,19 @@ public final class LegacyLevelMetadataPacking {
         }
         level.put("DataVersion", new IntTag(4770));
         return new CompoundTag(Map.of("Data", new CompoundTag(level)));
+    }
+
+    private static void hoistGeneration(Map<String, Tag> level) {
+        var raw = level.getOrDefault("WorldGenSettings", new CompoundTag(Map.of()));
+        if (!(raw instanceof CompoundTag settings))
+            throw new UnsupportedOperationException("legacy world generation fields require a compound");
+        var packed = new HashMap<>(settings.children());
+        for (String field : List.of("RandomSeed", "generatorName", "generatorOptions", "generatorVersion",
+                "legacy_custom_options", "MapFeatures", "BonusChest")) {
+            var value = level.remove(field);
+            if (value != null) packed.put(field, value);
+        }
+        level.put("WorldGenSettings", new CompoundTag(packed));
     }
 
     private static CompoundTag legacyBorder(Map<String, Tag> level) {

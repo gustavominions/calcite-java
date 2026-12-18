@@ -3,15 +3,20 @@ package calcite.oracle;
 import calcite.wire.NbtCodec.*;
 import calcite.world.CommandSnbtPrefix;
 import calcite.world.LegacyLevelMetadataPacking;
+import calcite.world.LegacyWorldgenSettings;
 import calcite.world.SplitLevelMetadataFileFix;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /** Adds the supported boss label and stock worldgen datafixes before the metadata split. */
 final class LegacyLevelFileFixOracle {
+    private static final Set<String> LEGACY_PRESETS = Set.of("default", "default_1_1", "largebiomes", "amplified", "debug_all_block_states");
+
     private LegacyLevelFileFixOracle() {}
 
     record Result(SplitLevelMetadataFileFix.Plan plan, List<String> diagnostics) {}
@@ -29,7 +34,15 @@ final class LegacyLevelFileFixOracle {
         String settings = data.containsKey("WorldGenSettings") ? "WorldGenSettings" : "world_gen_settings";
         if (from < 4541 && data.containsKey(settings)) {
             var raw = data.get(settings);
-            if (raw instanceof CompoundTag compound) data.put(settings, NoiseWorldgenDataFixOracle.upgrade(compound, from));
+            if (from < 2550) {
+                if (!(raw instanceof CompoundTag compound)) throw outside();
+                var preset = compound.children().get("generatorName");
+                if ((preset != null && !(preset instanceof StringTag name && LEGACY_PRESETS.contains(name.value().toLowerCase(Locale.ROOT))))
+                        || compound.children().containsKey("legacy_custom_options")) throw outside();
+                // The 2550 preset is built after level preparation; its generate_features field is not renamed.
+                data.remove(settings);
+                data.put("world_gen_settings", LegacyWorldgenSettings.upgrade(compound, from));
+            } else if (raw instanceof CompoundTag compound) data.put(settings, NoiseWorldgenDataFixOracle.upgrade(compound, from));
             else diagnostics.add("ERROR Not a map: " + CommandSnbtPrefix.print(raw));
         }
         return new Result(SplitLevelMetadataFileFix.plan(new CompoundTag(Map.of("Data", new CompoundTag(data))), 0),
@@ -44,5 +57,9 @@ final class LegacyLevelFileFixOracle {
         var fields = new LinkedHashMap<>(boss.children());
         fields.put("Name", ScoreboardLabelFix.upgrade(name, from, false));
         return new CompoundTag(fields);
+    }
+
+    private static UnsupportedOperationException outside() {
+        return new UnsupportedOperationException("outside the stock pre-2550 level preset slice");
     }
 }

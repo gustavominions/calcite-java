@@ -399,7 +399,7 @@ def main():
     parser.add_argument("--datafix-map-data-slice", action="store_true", help="Opt in to detached map marker migration")
     parser.add_argument("--filefix-post-layout-slice", action="store_true", help="Opt in to the virtual Linux metadata-only filefix transcript")
     parser.add_argument("--filefix-split-level-slice", action="store_true", help="Opt in to the virtual Linux 4770–4771 level metadata split")
-    parser.add_argument("--filefix-legacy-level-slice", action="store_true", help="Opt in to virtual Linux 4189–4769 level metadata packing")
+    parser.add_argument("--filefix-legacy-level-slice", action="store_true", help="Opt in to virtual Linux stock legacy level metadata packing")
     parser.add_argument("--registry-snapshot", type=Path, help="Explicit authenticated local production 26.4.1 registry export")
     parser.add_argument("--vanilla-bundle", type=Path, help="Explicit checksum-verified 26.4.1 bundle for environment assets")
     parser.add_argument("--surface-assets", type=Path, help="Explicit checksum-verified generated 26.4.1 material export")

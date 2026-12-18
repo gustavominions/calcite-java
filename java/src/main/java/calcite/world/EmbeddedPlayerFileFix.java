@@ -33,8 +33,7 @@ final class EmbeddedPlayerFileFix {
             if (version >= 2514 || fields.containsKey("UUID")
                     || !(fields.get("UUIDMost") instanceof LongTag most) || most.value() == 0
                     || !(fields.get("UUIDLeast") instanceof LongTag least) || least.value() == 0) throw outside();
-            long hi = most.value(), lo = least.value();
-            return new Plan(new IntArrayTag(new int[]{(int)(hi >>> 32), (int)hi, (int)(lo >>> 32), (int)lo}), Optional.empty());
+            return new Plan(LegacyLevelUuids.integers(most.value(), least.value()), Optional.empty());
         }
         if (fields.get("UUID") instanceof IntArrayTag uuid) return new Plan(uuid, Optional.empty());
 

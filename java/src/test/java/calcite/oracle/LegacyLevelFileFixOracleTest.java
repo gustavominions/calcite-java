@@ -1,6 +1,7 @@
 package calcite.oracle;
 
 import calcite.wire.NbtCodec.CompoundTag;
+import calcite.wire.NbtCodec.IntArrayTag;
 import calcite.wire.NbtCodec.IntTag;
 import calcite.world.CommandSnbtPrefix;
 import calcite.world.LegacyLevelMetadataPacking;
@@ -67,14 +68,44 @@ public final class LegacyLevelFileFixOracleTest {
         equal(false, ((List<?>)afterDragonFix.get("tree")).stream().map(row -> (Map<?, ?>)row)
                 .anyMatch(row -> dragon.equals(row.get("path"))));
 
-        for (String text : List.of(LEVEL.replace("4189", "2729"), LEVEL.replace("4189", "4770"),
+        String beforeUuidAndPreset = """
+                {Data:{DataVersion:2230,LevelName:"old world",generatorName:"largeBiomes",RandomSeed:-42L,MapFeatures:1b,
+                WanderingTraderId:"01234567-89ab-cdef-0123-456789abcdef",
+                DimensionData:{"1":{DragonFight:{DragonKilled:1b,DragonUUIDMost:5L,DragonUUIDLeast:-6L,
+                ExitPortalLocation:{X:8,Y:65,Z:-9}}}},
+                CustomBossEvents:{"demo:boss":{Name:'{"text":"Boss"}',Players:[{M:1L,L:2L}]}},
+                Player:{UUIDMost:7L,UUIDLeast:8L,Health:20.0f}}}
+                """;
+        var packedOlder = LegacyLevelMetadataPacking.pack(
+                (CompoundTag)CommandSnbtPrefix.read(beforeUuidAndPreset, 0).orElseThrow().value());
+        equal(new IntArrayTag(new int[]{0x01234567, 0x89abcdef, 0x01234567, 0x89abcdef}),
+                ((CompoundTag)packedOlder.children().get("Data")).children().get("WanderingTraderId"));
+        var uuidMigrated = run("level.dat", beforeUuidAndPreset);
+        var uuidTree = ((List<?>)uuidMigrated.get("tree")).stream().map(row -> (Map<?, ?>)row)
+                .collect(Collectors.toMap(row -> row.get("path"), row -> row));
+        equal("{DataVersion:4772,data:{dragon_killed:1b,dragon_uuid:[I;0,5,-1,-6],exit_portal_location:[I;8,65,-9]}}",
+                uuidTree.get(dragon).get("snbt"));
+        equal("{DataVersion:4772,data:{\"demo:boss\":{Name:{text:\"Boss\"},Players:[[I;0,1,0,2]]}}}",
+                uuidTree.get("world/data/minecraft/custom_boss_events.dat").get("snbt"));
+        var wgs = (String)uuidTree.get("world/data/minecraft/world_gen_settings.dat").get("snbt");
+        equal(true, wgs.contains("settings:\"minecraft:large_biomes\"") && wgs.contains("generate_features:1b"));
+        equal(false, wgs.contains("generate_structures"));
+        var uuidLevel = (String)uuidMigrated.get("level");
+        equal(true, uuidLevel.contains("singleplayer_uuid:[I;0,7,0,8]"));
+        equal(false, uuidLevel.contains("generatorName") || uuidLevel.contains("RandomSeed") || uuidLevel.contains("WanderingTraderId"));
+
+        for (String text : List.of(LEVEL.replace("4189", "2229"), LEVEL.replace("4189", "2550"),
+                LEVEL.replace("4189", "2729"), LEVEL.replace("4189", "4770"),
+                beforeUuidAndPreset.replace("DragonUUIDLeast:-6L", "DragonUUIDLeast:0L"),
+                beforeUuidAndPreset.replace("\"largeBiomes\"", "\"buffet\""),
+                beforeUuidAndPreset.replace("DimensionData:{\"1\"", "DimensionData:{\"demo:custom\""),
                 "{Data:{DataVersion:4189,Player:{},Time:1L}}",
                 "{Data:{DataVersion:4189,WorldGenSettings:{dimensions:{\"demo:custom\":{generator:{type:\"demo:custom\"}}}}}}"))
             try {
                 run("level.dat", text);
                 throw new AssertionError("accepted outside the legacy metadata scope");
             } catch (UnsupportedOperationException expected) { }
-        System.out.println("Legacy level metadata: boundary, fallback, diagnostics, gamerules, clock, spawn, flags, boss labels and End fight");
+        System.out.println("Legacy level metadata: boundaries, spawn, flags, End fight, stock generation and old UUIDs");
     }
 
     private static Map<String, Object> run(String path, String content) {
