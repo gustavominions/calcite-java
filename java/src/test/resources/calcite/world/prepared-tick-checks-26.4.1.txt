@@ -1,0 +1,19 @@
+full 1 true
+register 1
+full 0 true
+register 0
+full 3 false
+prep 1
+neighbor true
+blocks 41 1:1:41
+full 2 true
+register 2
+fluids 41 -
+pending 2 2
+prep 0
+prep 1
+blocks 42 -
+fluids 42 0:7:41,1:2:42
+blocks 44 0:1:44
+fluids 44 0:2:44
+left 0 0

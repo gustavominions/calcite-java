@@ -1,0 +1,95 @@
+module prepared_tick_checks_fixture
+
+import storage.chunk.{SavedTick}
+import world.pos.{ChunkPos}
+import world.ticks.{ChunkTicks, LevelTicks, ScheduledTick}
+
+fn key(x: i32) -> i64 { return ChunkPos{x:x,z:0}.pack() }
+
+fn saved(kind: u32, x: i32, delay: i32) -> SavedTick {
+    return SavedTick{kind:kind,x:16*x,y:64,z:0,delay:delay,priority:0}
+}
+
+struct Owner {
+    blocks: LevelTicks
+    fluids: LevelTicks
+    noted: LinkedSet<i64> = LinkedSet<i64>()
+    neighbor_ready: bool = false
+    first_prep: bool = true
+}
+
+impl Owner {
+    // Source projection of Level.check_ticks. Full/sendable facts and hooks are synthetic.
+    fn check(mut self, time: i64) {
+        var keys = List<i64>()
+        for k in self.noted { keys.push(k) }
+        self.noted.clear()
+        for k in keys {
+            if self.blocks.has_container(k) { continue }
+            let x = i32.wrap(k)
+            let full = x != 3
+            println("full {x} {full}")
+            if not full { continue }
+            let blocks: List<SavedTick> = if x == 1 { [saved(1,x,0)] } else if x == 0 { [saved(1,x,2)] } else { [] }
+            let fluids: List<SavedTick> = if x == 1 { [saved(2,x,1)] } else if x == 0 { [saved(2,x,2)] } else { [] }
+            self.blocks.add_container(k,ChunkTicks.saved(blocks))
+            self.fluids.add_container(k,ChunkTicks.saved(fluids))
+            assert(self.blocks.has_container(k) and self.fluids.has_container(k))
+            println("register {x}")
+        }
+        for k in keys {
+            let x = i32.wrap(k)
+            if x != 1 and not (x == 0 and self.neighbor_ready) { continue }
+            println("prep {x}")
+            if x == 1 and self.first_prep {
+                self.first_prep = false
+                assert(self.blocks.scheduled(k).is_empty() and self.fluids.scheduled(k).is_empty())
+                assert(self.blocks.has_container(key(0)))
+                let cross = self.fluids.schedule(ScheduledTick{kind:7,x:0,y:65,z:0,trigger:41,priority:-1,sub:42})
+                println("neighbor {cross}")
+                self.noted.insert(key(2))
+            }
+            self.blocks.unpack(k,time)
+            self.fluids.unpack(k,time)
+        }
+    }
+}
+
+fn row(label: str, ticks: mut LevelTicks, time: i64, neighbor_ready: bool, recheck: bool) {
+    var eligible = OpenHashSet<i64>()
+    for k in ticks.due_fast(time,recheck) {
+        if k == key(1) or (k == key(0) and neighbor_ready) { eligible.insert(k) }
+        else { ticks.defer_stalled(k) }
+    }
+    var items = List<String>()
+    if not eligible.is_empty() {
+        for (k,t) in ticks.collect_fast_with_owner(time,10,eligible) {
+            items.push("{i32.wrap(k)}:{t.kind}:{t.trigger}")
+        }
+    }
+    let text = if items.is_empty() { String("-") } else { items.join(",") }
+    println("{label} {time} {text}")
+}
+
+pub fn main() {
+    var owner = Owner{blocks:LevelTicks.new(),fluids:LevelTicks.new()}
+    for x in [1,0,1,3] { owner.noted.insert(key(x)) }
+    owner.check(41)
+    row("blocks",mut owner.blocks,41,false,true)
+    owner.check(41)
+    row("fluids",mut owner.fluids,41,false,true)
+    println("pending {owner.blocks.pack(key(0),41)![0].delay} {owner.fluids.pack(key(0),41)![0].delay}")
+    assert(not owner.blocks.has_container(key(3)) and not owner.fluids.has_container(key(3)))
+    owner.neighbor_ready = true
+    owner.blocks.wake_stalled(key(0))
+    owner.fluids.wake_stalled(key(0))
+    owner.noted.insert(key(0))
+    owner.noted.insert(key(1))
+    owner.check(42)
+    row("blocks",mut owner.blocks,42,true,true)
+    owner.check(42)
+    row("fluids",mut owner.fluids,42,true,true)
+    row("blocks",mut owner.blocks,44,true,false)
+    row("fluids",mut owner.fluids,44,true,false)
+    println("left {owner.blocks.count()} {owner.fluids.count()}")
+}
