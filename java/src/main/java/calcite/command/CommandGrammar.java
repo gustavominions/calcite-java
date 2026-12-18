@@ -8,6 +8,8 @@ import java.io.IOException;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
@@ -21,9 +23,11 @@ final class CommandGrammar {
 
     final List<Node> nodes;
     final Set<String> entities;
-    private CommandGrammar(List<Node> nodes,Set<String> entities) {
+    final Map<String,Set<String>> registries;
+    private CommandGrammar(List<Node> nodes,Map<String,Set<String>> registries) {
         this.nodes = List.copyOf(nodes);
-        this.entities = Set.copyOf(entities);
+        this.registries = Map.copyOf(registries);
+        this.entities = registries.get("minecraft:entity_type");
     }
 
     static CommandGrammar load() {
@@ -31,12 +35,13 @@ final class CommandGrammar {
         if (resource==null) throw new IllegalStateException("missing pinned command grammar");
         try (var reader=new BufferedReader(new InputStreamReader(resource,StandardCharsets.UTF_8))) {
             var raw=new ArrayList<Raw>();
-            var entities=new HashSet<String>();
+            var registries=new HashMap<String,Set<String>>();
             for (String line;(line=reader.readLine())!=null;) {
                 if (line.startsWith("#")) continue;
                 String[] item=line.split("\t",-1);
-                if (item.length==2 && item[0].equals("entity")) {
-                    if (!entities.add("minecraft:"+item[1])) throw new IllegalStateException("duplicate entity");
+                if (item.length==3 && item[0].equals("entry")) {
+                    if (!registries.computeIfAbsent(item[1],name -> new HashSet<>()).add(item[2]))
+                        throw new IllegalStateException("duplicate grammar registry entry");
                     continue;
                 }
                 if (item.length!=9 || !item[8].equals("-") || !item[0].equals("node")
@@ -45,7 +50,7 @@ final class CommandGrammar {
                 raw.add(new Raw(Integer.parseInt(item[2]),Integer.parseInt(item[3]),
                         Integer.parseInt(item[4]),item[5],item[6],HexFormat.of().parseHex(item[7])));
             }
-            if (raw.size()!=2471 || entities.size()<160) throw new IllegalStateException("incomplete command grammar");
+            if (raw.size()!=2471 || registries.size()!=9 || registries.get("minecraft:entity_type").size()<160) throw new IllegalStateException("incomplete command grammar");
             var children=new ArrayList<ArrayList<Integer>>();
             for (int i=0;i<raw.size();i++) children.add(new ArrayList<>());
             for (int i=1;i<raw.size();i++) {
@@ -60,7 +65,10 @@ final class CommandGrammar {
                 nodes.add(new Node(n.flags&3,(n.flags>>>3)&7,(n.flags&4)!=0,n.redirect,n.name,
                         n.parser,n.properties,List.copyOf(children.get(i))));
             }
-            return new CommandGrammar(nodes,entities);
+            registries.replaceAll((key,value) -> Set.copyOf(value));
+            registries.put("minecraft:advancement",Set.of());
+            registries.put("minecraft:recipe",Set.of());
+            return new CommandGrammar(nodes,registries);
         } catch (IOException failure) {
             throw new IllegalStateException("cannot read pinned command grammar",failure);
         }

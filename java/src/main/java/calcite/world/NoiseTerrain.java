@@ -43,7 +43,7 @@ public final class NoiseTerrain {
         private final Level level;
         private final int[] states, oceanFloor, worldSurface;
         private final List<List<Integer>> marks;
-        private Chunk(Level level,int[] states,int[] oceanFloor,int[] worldSurface,List<List<Integer>> marks) {
+        Chunk(Level level,int[] states,int[] oceanFloor,int[] worldSurface,List<List<Integer>> marks) {
             this.level=level; this.states=states; this.oceanFloor=oceanFloor; this.worldSurface=worldSurface;
             this.marks=marks;
         }

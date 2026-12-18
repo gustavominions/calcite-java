@@ -16,7 +16,7 @@ import java.util.Objects;
 import java.util.UUID;
 
 /**
- * Standalone byte-array implementation of thirty-four calcite_v1 calls.
+ * Standalone byte-array implementation of thirty-five calcite_v1 calls.
  * Not an engine, and does not advertise or implement the entire core feature.
  */
 public final class CalciteV1Core implements AutoCloseable {
@@ -73,6 +73,11 @@ public final class CalciteV1Core implements AutoCloseable {
         long snapshot();
         int size();
         byte[] item(int slot);
+    }
+
+    /** Local stage only: no world clock or other world service is installed in the default core. */
+    interface EventClock extends EventState {
+        int proposeTime(long world, int ticks);
     }
 
     /** A sequence owned by the plugin host, reused across its invocations; seed as a 55-bit word. */
@@ -178,11 +183,12 @@ public final class CalciteV1Core implements AutoCloseable {
         int status = CalciteV1.checkCall(id, token, invocation);
         if (status != CalciteV1.OK) return status;
         if (id >= 68 && id <= 70 && !(eventEdits instanceof EventInventory)) return CalciteV1.UNSUPPORTED;
+        if (id == 196 && !(eventEdits instanceof EventClock)) return CalciteV1.UNSUPPORTED;
         int arity = switch (id) {
             case 0, 1, 2, 9, 29, 68, 75 -> 1;
             case 76 -> 0;
             case 8 -> 5;
-            case 3, 5, 6, 7, 12, 33, 38, 67, 135, 170, 174 -> 2;
+            case 3, 5, 6, 7, 12, 33, 38, 67, 135, 170, 174, 196 -> 2;
             case 4, 25, 26, 27, 28, 31, 36, 51, 52, 74 -> 3;
             case 66, 69, 70, 77 -> 4;
             default -> -1;
@@ -227,6 +233,7 @@ public final class CalciteV1Core implements AutoCloseable {
             case 77 -> eventEdits == null ? CalciteV1.UNSUPPORTED : eventSetField(memory, args[0], args[1], args[2], args[3]);
             case 135 -> take(memory, args[0], args[1]);
             case 170 -> worldOpenState(memory, args[0], args[1]);
+            case 196 -> ((EventClock) eventEdits).proposeTime(args[0], (int) args[1]);
             default -> throw new AssertionError(id);
         };
     }

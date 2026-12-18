@@ -6,39 +6,54 @@ import calcite.wire.ProtocolException;
 import calcite.world.ChunkPacket;
 import calcite.world.ChunkPos;
 import calcite.world.SavedWorldStart;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 
 /**
- * Explicit saved-only owner phase: one fixed realm and admitted player, already proven FULL
+ * Explicit saved-only owner phase: one fixed realm and bounded admitted peers, already proven FULL
  * columns. The level owner calls settleBetweenTicks after processing its Play tick. This class
  * does not generate, read/write Anvil, or pretend a held but missing chunk is FULL.
  */
 public final class SavedDistanceOwner {
-    private static final int ENTITY_SQUARE=2, FULL=PlayerPlacement.FULL_LEVEL, MAX_DISPATCH=100_000, MAX_ROUNDS=10_000, PLAYER_LOADS=256;
+    private static final int ENTITY_SQUARE=2, FULL=PlayerPlacement.FULL_LEVEL, MAX_DISPATCH=100_000, MAX_ROUNDS=10_000, PLAYER_LOADS=256, MAX_MEMBERS=8;
     private final Thread owner=Thread.currentThread();
     private final ChunkDistanceManager graph=new ChunkDistanceManager();
     private final Map<ChunkPos,ChunkPacket> ready;
-    private final PlayerPlacement.Join joined;
+    private final SavedWorldStart.Prepared initialCohort;
     private final boolean spectatorsGenerateChunks;
-    private final Member member=new Member();
+    private final Member first;
+    private final Map<Integer,Member> members=new LinkedHashMap<>();
     private boolean dirty=true;
 
     public SavedDistanceOwner(SavedWorldStart.Prepared terrain,PlayerPlacement.Join joined,
                               int viewRange,int simulationRange,boolean spectatorsGenerateChunks)throws ProtocolException{
         if(viewRange<1||viewRange>3||simulationRange<1||simulationRange>3)
             throw new IllegalArgumentException("distance cohort only supports fixed ranges 1..3");
-        this.joined=Objects.requireNonNull(joined);
-        ready=Objects.requireNonNull(terrain).distanceCohort(joined);
+        initialCohort=Objects.requireNonNull(terrain);
+        ready=terrain.distanceCohort(Objects.requireNonNull(joined));
         if(ready.isEmpty()||ready.size()>81)throw new IllegalArgumentException("invalid bounded distance cohort");
         this.spectatorsGenerateChunks=spectatorsGenerateChunks;
         graph.maxExecuting(PLAYER_LOADS); // pinned Calcite Level.PLAYER_LOADS; not the detached Oracle default
         graph.viewDistance(viewRange);
         graph.simulationDistance(simulationRange);
+        first=issue(joined);
     }
 
-    public Member member(){check();return member;}
+    public Member member(){check();return first;}
+    /** Attach a distinct verified placement to the *same* locked and decoded terrain, never another realm. */
+    public Member member(SavedWorldStart.Prepared prepared,PlayerPlacement.Join joined)throws ProtocolException{
+        check();initialCohort.requireSharedDistanceCohort(prepared,joined);
+        if(members.size()==MAX_MEMBERS||members.containsKey(joined.entityId())||
+                members.values().stream().anyMatch(p->p.placement.player().equals(joined.player())))
+            throw new ProtocolException("saved distance member is duplicate or above the bounded limit");
+        return issue(joined);
+    }
+    private Member issue(PlayerPlacement.Join joined){
+        var selected=new Member(joined);members.put(joined.entityId(),selected);return selected;
+    }
+    public int members(){check();return members.size();}
     /** Immutable packet handoff; the storage worker cannot mutate membership or advertise new readiness. */
     public SavedChunkViewSource.Reader reader(){check();return p->Optional.ofNullable(ready.get(p));}
     public record Levels(int loading,int simulation,Optional<ChunkDistanceManager.Holder> holder) {}
@@ -87,14 +102,17 @@ public final class SavedDistanceOwner {
         if(Thread.currentThread()!=owner)throw new IllegalStateException("saved distance must run on its world owner");
     }
 
-    /** Single admitted player; changes are queued until the owner settles them between ticks. */
+    /** One per admitted player; changes are queued until the shared owner settles between ticks. */
     public final class Member {
+        private final PlayerPlacement.Join placement;
         private ChunkPos section;
         private boolean holds,entered,ended;
-        private Member(){}
+        private Member(PlayerPlacement.Join placement){this.placement=placement;}
         void enter(AuthoritativeMovement.Snapshot who){
             check();
-            if(entered||ended||!joined.chunk().equals(chunk(who))||!joined.mode().name().equals(who.profile().mode().name()))
+            var exact=placement.position();var live=who.position();
+            if(entered||ended||members.get(placement.entityId())!=this||exact.x()!=live.x()||exact.y()!=live.y()||exact.z()!=live.z()||
+                    !placement.chunk().equals(chunk(who))||!placement.mode().name().equals(who.profile().mode().name()))
                 throw new IllegalStateException("saved distance entry does not match admitted player");
             entered=true;moved(who);
         }
@@ -105,10 +123,10 @@ public final class SavedDistanceOwner {
             if(!ready.containsKey(next))throw new IllegalStateException("player left the prepared distance cohort");
             boolean shouldHold=who.profile().mode()!=AuthoritativeMovement.Mode.SPECTATOR||spectatorsGenerateChunks;
             if(holds&&(!shouldHold||!next.equals(section))){
-                graph.removePlayer(section.pack(),joined.entityId());dirty=true;
+                graph.removePlayer(section.pack(),placement.entityId());dirty=true;
             }
             if(shouldHold&&(!holds||!next.equals(section))){
-                graph.addPlayer(next.pack(),joined.entityId());dirty=true;
+                graph.addPlayer(next.pack(),placement.entityId());dirty=true;
             }
             holds=shouldHold;section=next;
         }
@@ -122,7 +140,8 @@ public final class SavedDistanceOwner {
             check();
             if(!ended){
                 ended=true;
-                if(holds){holds=false;graph.removePlayer(section.pack(),joined.entityId());dirty=true;}
+                if(holds){holds=false;graph.removePlayer(section.pack(),placement.entityId());dirty=true;}
+                members.remove(placement.entityId(),this);
             }
         }
     }

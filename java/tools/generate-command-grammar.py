@@ -57,7 +57,17 @@ def main() -> None:
     redirects = dict(zip(redirects,redirects,strict=True))
     registry_names = table(builtin,"builtin_names")
     arg_types = builtin_entries(builtin,registry_names.index("command_argument_type"))
-    entities = builtin_entries(builtin,registry_names.index("entity_type"))
+    component_source = frozen_text(args.upstream,"src/registry/components.calx")
+    runtime_only = re.search(r"(?ms)^fn transient_names\(.*?^}", component_source)
+    if not runtime_only:
+        raise ValueError("missing pinned transient component declaration")
+    transient = set(re.findall(r'String\("([^"]+)"\)',runtime_only.group()))
+    assert len(transient)==3
+    projected = {}
+    for name in ("entity_type","item","data_component_type","attribute","mob_effect","point_of_interest_type",
+                 "particle_type","environment_attribute","custom_stat"):
+        projected[name] = [entry for entry in builtin_entries(builtin,registry_names.index(name))
+                           if name!="data_component_type" or entry not in transient]
     assert len(parents)==len(facts)==len(names)==2471
     lines = [
         "# MIT Calcite grammar projection, not a fixture or response table.",
@@ -65,6 +75,7 @@ def main() -> None:
         "# source_commit="+REVISION,
         "# command/tree.calx sha256="+hashlib.sha256(tree.encode()).hexdigest(),
         "# registry/builtin.calx sha256="+hashlib.sha256(builtin.encode()).hexdigest(),
+        "# registry/components.calx sha256="+hashlib.sha256(component_source.encode()).hexdigest(),
         "# node id parent flags redirect name parser property_bytes end",
     ]
     pos = 0
@@ -76,8 +87,9 @@ def main() -> None:
                                 parser_type,properties[pos:pos+nbytes].hex(),"-")))
         pos += nbytes
     assert pos == len(properties)
-    for name in entities:
-        lines.append("entity\t"+name)
+    for registry, names in projected.items():
+        for name in names:
+            lines.append("entry\tminecraft:"+registry+"\tminecraft:"+name)
     args.output.write_text("\n".join(lines)+"\n",encoding="utf-8")
 
 

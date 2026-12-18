@@ -97,13 +97,15 @@ public final class ClimateRouter {
 
     public ClimateRouter(String settings, long seed) { this(settings,seed,false); }
 
-    ClimateRouter(String settings,long seed,boolean terrain) {
+    ClimateRouter(String settings,long seed,boolean terrain) { this(settings,seed,terrain,null); }
+
+    ClimateRouter(String settings,long seed,boolean terrain,Boolean legacyOverride) {
         data = terrain ? TerrainTables.DATA : BuiltIn.DATA;
         var raw = data.settings.get(qualified(settings));
         if (raw == null) throw new IllegalArgumentException("no climate settings "+settings);
         var roots = list(raw);
         this.seed = seed;
-        legacy = Boolean.TRUE.equals(roots.getFirst());
+        legacy = legacyOverride!=null?legacyOverride:Boolean.TRUE.equals(roots.getFirst());
         previous = legacy ? new WorldgenRandom.Legacy(seed).forkPositional() : null;
         modern = legacy ? null : new WorldgenRandom.Xoroshiro(seed).forkPositional();
         noises = new TerrainNoise[data.noise.size()];

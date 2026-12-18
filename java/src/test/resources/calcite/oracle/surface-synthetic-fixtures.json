@@ -1,0 +1,163 @@
+[
+  {
+    "id": "authored-overworld-badlands",
+    "source": {
+      "seed": "-30011121",
+      "settings": "minecraft:overworld",
+      "level": [
+        -64,
+        384
+      ],
+      "source": {
+        "type": "minecraft:fixed",
+        "biome": "minecraft:eroded_badlands"
+      },
+      "ops": [
+        [
+          "surface",
+          13,
+          -17
+        ]
+      ]
+    },
+    "sha256": "5f7cec62860822d2cd5b6ef630af552d02118cdce0880a22adafd822a81636b8"
+  },
+  {
+    "id": "authored-basalt",
+    "source": {
+      "seed": "-467824",
+      "settings": "minecraft:nether",
+      "level": [
+        0,
+        64
+      ],
+      "source": {
+        "type": "minecraft:fixed",
+        "biome": "minecraft:basalt_deltas"
+      },
+      "ops": [
+        [
+          "surface",
+          -2,
+          4
+        ]
+      ]
+    },
+    "sha256": "1e4d1eae6a1e5e9f9abb25bcac36fa4552582973d50df6c22caff0b3a75e323a"
+  },
+  {
+    "id": "authored-sea-anchor-water-cave-air",
+    "source": {
+      "seed": "18",
+      "settings": "minecraft:caves",
+      "level": [
+        0,
+        32
+      ],
+      "source": {
+        "type": "minecraft:fixed",
+        "biome": "minecraft:desert"
+      },
+      "ops": [
+        [
+          "surface",
+          5,
+          -17
+        ]
+      ],
+      "rule": {
+        "type": "minecraft:sequence",
+        "sequence": [
+          {
+            "type": "minecraft:condition",
+            "if_true": {
+              "type": "minecraft:y_above",
+              "anchor": {
+                "relative_to_sea_level": -14
+              },
+              "surface_depth_multiplier": 0,
+              "add_stone_depth": false
+            },
+            "then_run": {
+              "type": "minecraft:block",
+              "result_state": "minecraft:cave_air"
+            }
+          },
+          {
+            "type": "minecraft:block",
+            "result_state": {
+              "id": "minecraft:water",
+              "properties": {
+                "level": "2"
+              }
+            }
+          }
+        ]
+      }
+    },
+    "sha256": "750094275b9d9d23e58f5d1b42652b5aa1ee55735511ffdd40daef3943a47d14"
+  },
+  {
+    "id": "authored-missing-noise",
+    "source": {
+      "seed": "21",
+      "settings": "minecraft:nether",
+      "level": [
+        0,
+        32
+      ],
+      "source": {
+        "type": "minecraft:fixed",
+        "biome": "minecraft:nether_wastes"
+      },
+      "ops": [
+        [
+          "surface",
+          9,
+          -2
+        ]
+      ],
+      "rule": {
+        "type": "minecraft:condition",
+        "if_true": {
+          "type": "minecraft:noise_threshold",
+          "noise": "minecraft:surface_witness_missing",
+          "min_threshold": 0,
+          "max_threshold": 1
+        },
+        "then_run": {
+          "type": "minecraft:block",
+          "result_state": "minecraft:glass"
+        }
+      }
+    },
+    "sha256": "cef8152a9d05983dddbf633a22eb67580e8c81587b6d9b9924e5b6dff179f32a"
+  },
+  {
+    "id": "authored-quart-edge",
+    "source": {
+      "seed": "71",
+      "settings": "minecraft:overworld",
+      "level": [
+        -64,
+        32
+      ],
+      "source": {
+        "type": "minecraft:checkerboard",
+        "scale": 0,
+        "biomes": [
+          "minecraft:plains",
+          "minecraft:badlands"
+        ]
+      },
+      "ops": [
+        [
+          "surface",
+          -134217728,
+          -134217728
+        ]
+      ]
+    },
+    "sha256": "8eaecf746446cbbc257a7ae02bdfd238605e6e968d8717c7f840289b600caf06"
+  }
+]

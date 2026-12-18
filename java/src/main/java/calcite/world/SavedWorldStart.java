@@ -21,6 +21,8 @@ import java.nio.channels.OverlappingFileLockException;
 import java.nio.file.*;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.time.Clock;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.*;
 import java.util.function.LongSupplier;
 import java.util.concurrent.atomic.AtomicReference;
@@ -52,6 +54,7 @@ public final class SavedWorldStart implements AutoCloseable {
 
     public record Realm(String name,String type,SavedChunkFeed.Dimension bounds,boolean ceiling,boolean flat,int seaLevel) {}
     private record Column(WorldChunk terrain,ChunkPacket packet) {}
+    private record LoadedColumns(Map<ChunkPos,Column> columns,byte[] packetDigest) {}
 
     /** Explicit startup effects: an interoperable session.lock can be created; no saved data is rewritten. */
     public static SavedWorldStart open(Path path)throws IOException {
@@ -135,7 +138,7 @@ public final class SavedWorldStart implements AutoCloseable {
             radius=PlayerPlacement.searchRadius(searchRadius,distanceToBorder(x,z));
             if(radius>MAX_SEARCH_RADIUS)throw new IOException("saved spawn search exceeds bounded preload");
         }
-        return new Prepared(profile,realm,original,load(realm,x,z,radius));
+        return new Prepared(profile,realm,original,load(realm,x,z,radius,true));
     }
 
     /** Explicit saved-realm target. This only reads and validates terrain, never signs in or moves a player. */
@@ -145,7 +148,7 @@ public final class SavedWorldStart implements AutoCloseable {
         if(Math.abs((long)feet.x())>=WORLD_EDGE||Math.abs((long)feet.z())>=WORLD_EDGE||
                 feet.y()<target.bounds().minY()||feet.y()>=target.bounds().maxY()-1||distanceToBorder(feet.x()+.5,feet.z()+.5)<=0)
             throw new IOException("landing is outside the saved realm");
-        var columns=load(target,feet.x(),feet.z(),0);
+        var columns=load(target,feet.x(),feet.z(),0,false).columns();
         var terrain=new SpawnTerrain((x,z)->columns.get(new ChunkPos(x,z)).terrain());
         if(!terrain.fits(feet.x(),feet.y(),feet.z()))throw new IOException("saved realm landing is obstructed");
         return new Landing(verified.profile(),target,feet,columns);
@@ -210,12 +213,15 @@ public final class SavedWorldStart implements AutoCloseable {
         }
     }
 
-    private Map<ChunkPos,Column> load(Realm realm,int x,int z,int radius)throws IOException {
+    private LoadedColumns load(Realm realm,int x,int z,int radius,boolean fingerprint)throws IOException {
         var folder=dimensionPath(realm.name());
         var region=directory(folder+"/region",true);
         var entityDir=directory(folder+"/entities",false);
         var feed=SavedChunkFeed.vanilla(region,realm.bounds(),(c,n)->Optional.empty());
         var chunks=new HashMap<ChunkPos,Column>();
+        MessageDigest digest=null;
+        if(fingerprint)try{digest=MessageDigest.getInstance("SHA-256");}
+        catch(NoSuchAlgorithmException unavailable){throw new AssertionError("required SHA-256 missing",unavailable);}
         long wireBytes=0;
         int area=PlayerPlacement.SPAWN_RADIUS;
         for(int cx=((x-radius)>>4)-area;cx<=((x+radius)>>4)+area;cx++)
@@ -225,17 +231,24 @@ public final class SavedWorldStart implements AutoCloseable {
                 if(!loaded.entityPositions().isEmpty())throw new IOException("block entities are not activated by the saved bootstrap");
                 requireNoSavedEntities(entityDir,p);
                 var packet=loaded.packet();
-                wireBytes+=packet.encode().length;
+                byte[] body=packet.encode();
+                wireBytes+=body.length;
                 if(wireBytes>MAX_PREPARED_WIRE_BYTES)throw new IOException("saved spawn exceeds prepared chunk packet budget");
+                if(digest!=null){
+                    int n=body.length;
+                    digest.update((byte)(n>>>24));digest.update((byte)(n>>>16));
+                    digest.update((byte)(n>>>8));digest.update((byte)n);digest.update(body);
+                }
                 chunks.put(p,new Column(loaded.world(),packet));
             }
-        return Map.copyOf(chunks);
+        return new LoadedColumns(Map.copyOf(chunks),digest==null?null:digest.digest());
     }
 
     public final class Prepared implements PlayerPlacement.LevelAccess {
         private final LoginPackets.Profile owner;
         private final Realm realm;
         private final CompoundTag data;
+        private final byte[] packetDigest;
         private final Optional<PlayerSaveFiles.Loaded> original;
         private final Map<ChunkPos,Column> chunks;
         private final SpawnTerrain terrain;
@@ -244,8 +257,9 @@ public final class SavedWorldStart implements AutoCloseable {
         private PlaySavedRealmTransfer.Anchor anchor;
         private boolean detached;
 
-        private Prepared(LoginPackets.Profile owner,Realm realm,Optional<PlayerSaveFiles.Loaded> original,Map<ChunkPos,Column> chunks){
-            this.owner=owner;this.realm=realm;this.original=original;this.chunks=chunks;
+        private Prepared(LoginPackets.Profile owner,Realm realm,Optional<PlayerSaveFiles.Loaded> original,LoadedColumns loaded){
+            this.owner=owner;this.realm=realm;this.original=original;
+            this.chunks=loaded.columns();this.packetDigest=loaded.packetDigest();
             this.data=original.map(PlayerSaveFiles.Loaded::data).orElseGet(()->new CompoundTag(Map.of()));
             terrain=new SpawnTerrain((x,z)->{
                 var c=chunks.get(new ChunkPos(x,z));
@@ -302,12 +316,23 @@ public final class SavedWorldStart implements AutoCloseable {
         }
         /** Already verified FULL and entity-safe terrain, detached before giving a view to its reader. */
         public Map<ChunkPos,ChunkPacket> distanceCohort(PlayerPlacement.Join joined)throws ProtocolException{
-            check();
-            if(placement==null||!placement.committed(joined)||!realm.name().equals(joined.dimension())||!chunks.containsKey(joined.chunk()))
-                throw new ProtocolException("saved distance requires the committed placement's cohort");
+            requireDistanceJoin(joined);
             var packets=new HashMap<ChunkPos,ChunkPacket>();
             for(var e:chunks.entrySet())packets.put(e.getKey(),e.getValue().packet());
             return Map.copyOf(packets);
+        }
+        /** Admit another committed player only under the same live lock and exact detached terrain. */
+        public void requireSharedDistanceCohort(Prepared other,PlayerPlacement.Join joined)throws ProtocolException{
+            check();Objects.requireNonNull(other).requireDistanceJoin(joined);
+            if(SavedWorldStart.this!=other.world()||!realm.equals(other.realm)||!chunks.keySet().equals(other.chunks.keySet())||
+                    !MessageDigest.isEqual(packetDigest,other.packetDigest))
+                throw new ProtocolException("saved distance cohort differs from this live world snapshot");
+        }
+        private SavedWorldStart world(){return SavedWorldStart.this;}
+        private void requireDistanceJoin(PlayerPlacement.Join joined)throws ProtocolException{
+            check();
+            if(placement==null||!placement.committed(joined)||!realm.name().equals(joined.dimension())||!chunks.containsKey(joined.chunk()))
+                throw new ProtocolException("saved distance requires the committed placement's cohort");
         }
         public Optional<ChunkPacket> packet(ChunkPos chunk){
             check();return Optional.ofNullable(chunks.get(chunk)).map(Column::packet);

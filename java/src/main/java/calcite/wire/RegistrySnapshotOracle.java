@@ -10,6 +10,8 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 import static calcite.wire.MinecraftProtocol.State.CONFIGURATION;
 import static calcite.wire.PacketRegistry.Direction.CLIENTBOUND;
@@ -21,6 +23,7 @@ public final class RegistrySnapshotOracle {
     private final List<Map<String,Object>> synced;
     private final Map<String,List<List<?>>> tags;
     private final Map<String,RegistryContents> full;
+    private final Map<String,Set<String>> entryNames;
 
     private record EntryRange(String id, int firstByte, int endByte) {}
     private record RegistryContents(String name, List<EntryRange> entries, byte[] packet) {}
@@ -57,7 +60,12 @@ public final class RegistrySnapshotOracle {
             contents.put(table.name,table);
         }
         full = Map.copyOf(contents);
+        entryNames = full.entrySet().stream().collect(Collectors.toUnmodifiableMap(Map.Entry::getKey,
+                spec -> spec.getValue().entries.stream().map(EntryRange::id).collect(Collectors.toUnmodifiableSet())));
     }
+
+    /** Names after verification of the locally supplied snapshot; null for an absent registry. */
+    public Set<String> entryNames(String registry) { return entryNames.get(registry); }
 
     public Result run(Map<String,Object> input) throws IOException {
         String op = input.get("op") instanceof String name ? name : "";

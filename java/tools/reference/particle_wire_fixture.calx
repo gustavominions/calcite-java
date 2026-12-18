@@ -1,0 +1,73 @@
+/// Original 779 particle bodies, using the pinned registry IDs and network option projection.
+module particle_wire_fixture
+
+import protocol.play.{ClientboundLevelParticles,Particle}
+import protocol.state.{State}
+import protocol.wire.{Writer,write_packet}
+import registry.builtin.{builtin_entries}
+import world.pos.{BlockPos}
+
+fn emit(name:String, option:own Writer, mode:i32, override_limiter:bool, always_show:bool, count:i32) {
+    let table=builtin_entries(10)
+    var id:i32=-1
+    for i in 0..table.len() {
+        if table[i]==name { id=i32.wrap(i); break }
+    }
+    assert(id>=0)
+    var w=Writer.new()
+    write_packet(ClientboundLevelParticles{particle:Particle{id:id,option:option.into_bytes()},
+        override_limiter:override_limiter,always_show:always_show,x:-1.25,y:64.5,z:3.125,
+        x_dist:0.25f32,y_dist:0.5f32,z_dist:-0.75f32,x_speed:0.125f32,y_speed:0.375f32,
+        z_speed:-0.625f32,count:count,randomization:mode},State.Play,mut w)
+    let digits:[rune;16]=['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f']
+    if let problem=w.problem(){panic(problem)}
+    var line=String()
+    for b in w.into_bytes(){line.push(digits[usize(b/16)]);line.push(digits[usize(b&15)])}
+    println(line)
+}
+
+fn vint(n:i32)->Writer { var w=Writer.new();w.varint(n);return w }
+fn integer(n:i32)->Writer { var w=Writer.new();w.i32(n);return w }
+fn decimal(f:f32)->Writer { var w=Writer.new();w.f32(f);return w }
+fn intfloat(n:i32,f:f32)->Writer { var w=Writer.new();w.i32(n);w.f32(f);return w }
+
+pub fn main() {
+    emit("flame",Writer.new(),0,false,false,0)
+    emit("smoke",Writer.new(),1,true,false,17)
+    emit("firefly",Writer.new(),2,true,true,250)
+    for name in ["block","block_marker","falling_dust","dust_pillar","block_crumble"] {
+        emit(name,vint(1),0,false,false,1)
+    }
+    emit("geyser",integer(4),0,false,false,2)
+    emit("geyser_plume",integer(2),0,false,false,2)
+    emit("geyser_base",intfloat(5,0.5f32),0,false,false,2)
+    emit("geyser_poof",intfloat(2,0.125f32),0,false,false,2)
+    emit("dragon_breath",decimal(0.75f32),0,false,false,3)
+    emit("dust",intfloat(0x00123456,1.25f32),0,true,false,3)
+    var dust=Writer.new()
+    dust.i32(0x000000ff)
+    dust.i32(0x00aabbcc)
+    dust.f32(2.5f32)
+    emit("dust_color_transition",dust,0,false,false,4)
+    emit("effect",intfloat(-1,1.0f32),0,false,false,4)
+    emit("instant_effect",intfloat(i32.wrap(0x80224466u32),0.75f32),0,false,false,5)
+    for name in ["entity_effect","tinted_leaves","flash"] {
+        emit(name,integer(i32.wrap(0xaa2266ffu32)),0,false,false,6)
+    }
+    var vibration=Writer.new()
+    vibration.varint(0)
+    vibration.i64(BlockPos{x:-8,y:-4,z:19}.pack())
+    vibration.varint(101)
+    emit("vibration",vibration,0,false,false,7)
+    var trail=Writer.new()
+    trail.f64(10.125)
+    trail.f64(73.75)
+    trail.f64(-11.5)
+    trail.i32(0x00998877)
+    trail.varint(47)
+    emit("trail",trail,0,false,false,8)
+    emit("shriek",vint(130),0,false,false,9)
+    emit("sculk_charge",decimal(-0.25f32),0,false,false,10)
+    emit("current_down",decimal(0.5f32),0,false,false,10)
+    emit("bubble_column_up",decimal(0.25f32),0,false,false,10)
+}

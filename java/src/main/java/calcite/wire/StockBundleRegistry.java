@@ -6,10 +6,11 @@ import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.util.Objects;
 
-/** Actual empty bundle prototypes and bundle_contents network ID for the pinned stock registry. */
+/** Actual empty bundle/container prototypes and component network IDs for the pinned stock registry. */
 final class StockBundleRegistry {
-    private static final String RESOURCE = "/calcite/wire/stock-bundles-26.4.1.tsv";
-    static final StockBundleRegistry BUILTIN = load();
+    static final StockBundleRegistry BUILTIN = load("/calcite/wire/stock-bundles-26.4.1.tsv", "minecraft:bundle_contents", 17);
+    static final StockBundleRegistry CONTAINERS = load("/calcite/wire/stock-containers-26.4.1.tsv", "minecraft:container", 45);
+    static final StockBundleRegistry DISPLAY_PROFILES = load("/calcite/wire/stock-display-profile-26.4.1.tsv", "minecraft:profile", 0);
     private final int component;
     private final String[] prototypes;
     private StockBundleRegistry(int component, String[] prototypes) {
@@ -20,17 +21,17 @@ final class StockBundleRegistry {
     boolean hasDefault(int item, String itemKey) {
         String key = prototypes[item];
         if (key == null) return false;
-        if (!key.equals(itemKey)) throw new IllegalArgumentException("bundle prototype item key differs");
+        if (!key.equals(itemKey)) throw new IllegalArgumentException("item container prototype key differs");
         return true;
     }
-    private static StockBundleRegistry load() {
-        var bytes = StockBundleRegistry.class.getResourceAsStream(RESOURCE);
-        try (var r = new BufferedReader(new InputStreamReader(Objects.requireNonNull(bytes, RESOURCE), StandardCharsets.UTF_8))) {
+    private static StockBundleRegistry load(String resource, String key, int expectedItems) {
+        var bytes = StockBundleRegistry.class.getResourceAsStream(resource);
+        try (var r = new BufferedReader(new InputStreamReader(Objects.requireNonNull(bytes, resource), StandardCharsets.UTF_8))) {
             var info = row(r.readLine(), 4);
             require(info[0].equals("R") && info[1].equals("26.4.1") && info[2].equals("1686") && info[3].equals("123"), "bundle registry dimensions");
             var c = row(r.readLine(), 3);
             int component = Integer.parseInt(c[1]);
-            require(c[0].equals("C") && c[2].equals("minecraft:bundle_contents") && component >= 0 && component < 123, "bundle component ID");
+            require(c[0].equals("C") && c[2].equals(key) && component >= 0 && component < 123, "bundle component ID");
             var items = new String[1686];
             int count = 0;
             for (String line; (line = r.readLine()) != null;) {
@@ -40,10 +41,10 @@ final class StockBundleRegistry {
                 items[id] = f[2];
                 count++;
             }
-            require(count == 17, "bundle stock prototype count");
+            require(count == expectedItems, "bundle stock prototype count");
             return new StockBundleRegistry(component, items);
         } catch (IOException | IllegalArgumentException e) {
-            throw new IllegalStateException("Pinned bundle registry did not load", e);
+            throw new IllegalStateException("Pinned template component registry did not load", e);
         }
     }
     private static String[] row(String line, int fields) {

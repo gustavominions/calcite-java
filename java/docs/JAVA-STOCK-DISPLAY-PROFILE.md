@@ -1,0 +1,11 @@
+# Stock item display profiles
+
+The existing opt-in, detached stock items v1 probe now supports the narrow name/UUID shape of the vanilla profile component (Minecraft 26.4.1 network ID 73). The authoritative registry fixture confirms that none of the 1,686 stock item prototypes has a display profile. The synthetic fixture source uses a hard-coded display word and a synthetic UUID, runs only the official local JVM codecs, and starts no game server.
+
+A display name is at most 16 printable ASCII units. A UUID is exactly 128 bits; typed document lists have four exact signed 32-bit integer limbs. At least one of name or UUID is required. Whole and partial wire profiles are preserved, including a partial profile carrying both fields. Saved NBT and the component hash represent only the name/UUID fields and therefore do not retain the wire branch.
+
+Properties carrying any data, texture/cape/elytra/model fields and other profile variants stay unsupported. The stock decoder checks a zero property count and absent skin flags before accepting a wire profile. It does not decode remote payloads, look up or verify accounts, fetch textures, or participate in login/session authentication. The creative decoder and every earlier stock projection profile still refuse profile patches. No live server route, permissions or gameplay owner was enabled.
+
+The Java test authors five independent synthetic stock profiles and compares their exact wire bytes, saved NBT and official CRC32C component hashes. It also verifies that whole/partial wire shapes are preserved and rejects property/skin fields, invalid display names and out-of-range UUID words. The official fixture generator is tools/StockDisplayProfileVectors.java; compile it against the pinned official server implementation, bundled libraries and calcite.rig.vanilla.RegistriesProbe, then pass the registry TSV and fixture TSV output paths. No external account or asset service is used.
+
+With the existing items-stock-slice observe flag, 314/1,155 items cases match both pinned Calcite and published vanilla, up 26 from the previous stock container snapshot. The remaining 841 cases report unimplemented, without any mismatches or errors. Default gates and sealed fixture inputs are unchanged.

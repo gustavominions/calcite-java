@@ -23,6 +23,8 @@ import calcite.world.RngOracle;
 import calcite.world.RegionOracle;
 import calcite.world.SpawnOracle;
 import calcite.world.TerrainOracle;
+import calcite.world.SurfaceOracle;
+import calcite.world.SurfaceAssets;
 
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
@@ -55,6 +57,7 @@ public final class Main {
         boolean commandParse = false;
         Path registryPath = null;
         Path vanillaBundle = null;
+        Path surfacePath = null;
         for (int i = 0; i < args.length; i++) {
             if (args[i].equals("--intrinsics") && !intrinsic) intrinsic = true;
             else if (args[i].equals("--items-stock-slice") && !stockItems) stockItems = true;
@@ -63,12 +66,15 @@ public final class Main {
                 registryPath = Path.of(args[++i]);
             else if (args[i].equals("--vanilla-bundle") && vanillaBundle == null && i + 1 < args.length)
                 vanillaBundle = Path.of(args[++i]);
-            else throw new IllegalArgumentException("usage: java calcite.oracle.Main [--intrinsics] [--items-stock-slice] [--registry-snapshot PATH] [--vanilla-bundle PATH] [--experimental-command-parse]");
+            else if (args[i].equals("--surface-assets") && surfacePath == null && i + 1 < args.length)
+                surfacePath = Path.of(args[++i]);
+            else throw new IllegalArgumentException("usage: java calcite.oracle.Main [--intrinsics] [--items-stock-slice] [--registry-snapshot PATH] [--vanilla-bundle PATH] [--surface-assets PATH] [--experimental-command-parse]");
         }
         RegistrySnapshotOracle registry = registryPath == null ? null : RegistrySnapshotOracle.open(registryPath);
         EnvironmentOracle environment = vanillaBundle == null ? null : EnvironmentOracle.open(vanillaBundle);
+        SurfaceAssets surface = surfacePath == null ? null : SurfaceAssets.open(surfacePath);
         run(new DataInputStream(new BufferedInputStream(System.in)),
-                new DataOutputStream(new BufferedOutputStream(System.out)), intrinsic, registry, environment, stockItems, commandParse);
+                new DataOutputStream(new BufferedOutputStream(System.out)), intrinsic, registry, environment, stockItems, commandParse, surface);
     }
 
     static void run(DataInputStream in, DataOutputStream out, boolean intrinsic) throws IOException {
@@ -76,16 +82,17 @@ public final class Main {
     }
 
     static void run(DataInputStream in, DataOutputStream out, boolean intrinsic, RegistrySnapshotOracle registry, EnvironmentOracle environment) throws IOException {
-        run(in, out, intrinsic, registry, environment, false, false);
+        run(in, out, intrinsic, registry, environment, false, false, null);
     }
 
     private static void run(DataInputStream in, DataOutputStream out, boolean intrinsic, RegistrySnapshotOracle registry,
-                            EnvironmentOracle environment, boolean stockItems, boolean commandParse) throws IOException {
+                            EnvironmentOracle environment, boolean stockItems, boolean commandParse, SurfaceAssets surface) throws IOException {
         var configured = new LinkedHashMap<>(PROBES);
         if (stockItems) configured.put("items", 1);
         if (commandParse) configured.put("command_parse", 1);
         if (registry != null) configured.put("registries",2);
         if (environment != null) configured.put("environment",1);
+        if (surface != null) configured.put("surface",1);
         boolean introduced = false;
         for (;;) {
             var f = read(in);
@@ -103,7 +110,7 @@ public final class Main {
                 }
                 case "run" -> {
                     if (!introduced) throw new IOException("hello must precede run");
-                    var result = handle(f, intrinsic, registry, environment, stockItems, commandParse);
+                    var result = handle(f, intrinsic, registry, environment, stockItems, commandParse, surface);
                     emit(out, result.header, result.blobs);
                 }
                 case "bye" -> {
@@ -116,7 +123,7 @@ public final class Main {
         }
     }
 
-    private static Frame handle(Frame f, boolean intrinsic, RegistrySnapshotOracle registry, EnvironmentOracle environment, boolean stockItems, boolean commandParse) throws IOException {
+    private static Frame handle(Frame f, boolean intrinsic, RegistrySnapshotOracle registry, EnvironmentOracle environment, boolean stockItems, boolean commandParse, SurfaceAssets surface) throws IOException {
         var h = new LinkedHashMap<String,Object>();
         h.put("type", "result");
         h.put("id", f.header.get("id"));
@@ -135,7 +142,11 @@ public final class Main {
                     if (!(input.get("input") instanceof String text) || !(input.get("level") instanceof Long level)
                             || level<0 || level>4) throw new IllegalArgumentException("expected text and level 0 through 4");
                     try {
-                        var parsed=CommandParser.parse(text,level.intValue());
+                        var parsed=CommandParser.parse(text,level.intValue(),
+                                name -> {
+                                    var names=registry==null ? null : registry.entryNames(name);
+                                    return names==null && environment!=null ? environment.entryNames(name) : names;
+                                });
                         h.put("output",parsed.output());
                         yield new Frame(h,parsed.blobs());
                     } catch (CommandParser.UnsupportedArgument unsupported) {
@@ -203,6 +214,16 @@ public final class Main {
                 }
                 case "biomes" -> {
                     var result = BiomesOracle.run(input, f.blobs);
+                    h.put("output", result.output());
+                    yield new Frame(h, result.blobs());
+                }
+                case "surface" -> {
+                    if (surface == null) {
+                        h.put("status", "unimplemented");
+                        h.put("message", "surface requires a verified local 26.4.1 material export");
+                        yield new Frame(h, List.of());
+                    }
+                    var result = SurfaceOracle.run(input, f.blobs, surface);
                     h.put("output", result.output());
                     yield new Frame(h, result.blobs());
                 }

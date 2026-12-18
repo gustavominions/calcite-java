@@ -1,0 +1,11 @@
+# Sparse stock container item projection
+
+The detached stock items v1 probe now supports the stock container component (26.4.1 network ID 78). The official 26.4.1 data registry supplies its 45 empty item prototypes. This is an item component, not the runtime that opens a chest, accepts a click, or writes block inventories.
+
+The stock wire shape is a position-preserving list of optional item templates, including gaps and trailing empty slots. Native item save NBT is sparse: only occupied slot indices and their templates are written; count one is omitted for each template. The canonical saved and hashed slots are sorted, and the later member of a duplicate saved slot wins. The wire codec preserves the explicit width independent of the save shape or the component hash.
+
+The mapped width is at most 256, and actual items across mixed bundle/container trees keep the existing 2 template levels and 64 total nodes. Additional tags, non-stock or unsupported inner components, invalid slot indices, and non-item children remain unsupported; they are not coerced or erased. Every earlier profile, including the previous bundle/profile and creative codecs, refuses explicitly authored container patches. No live owner or item authority uses this projection.
+
+StockContainerProjectionTest checks eight official local item wire bodies, saved NBT blobs and CRC32C prediction hashes. Those cases include a dense item, a sparse row, a patched child, nested containers, removing and eliding defaults, an explicit empty non-container patch and trailing wire-only gaps. It also exercises canonical duplicates and rejects out-of-bound data. tools/StockContainerVectors.java uses only the pinned official implementation and its bundled libraries, with calcite.rig.vanilla.RegistriesProbe from the original adapter on the classpath. Call it with a registry TSV path and a reference fixture TSV path. It starts no game server.
+
+With the existing opt-in items-stock-slice flag, 288/1,155 sealed items cases match both official vanilla and the pinned Calcite adapter, 14 more than the stock bundle checkpoint. The remaining 867 report unimplemented; no mismatches occurred on either axis. This does not change the default rig, any parity gates, or the sealed source fixtures.

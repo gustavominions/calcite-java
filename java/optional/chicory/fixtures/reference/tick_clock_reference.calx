@@ -1,0 +1,136 @@
+// Actual pinned HostBox tick_start and clock-effect proof. No scheduler, clock mutation or guest.
+module tick_clock_reference
+import nbt.tag.{Tag}
+import plugin.abi_v1.{Memory, SCOPE_GLOBAL, SCOPE_REGION, WorldBorderState, dispatch}
+import plugin.host.{Bindings, EventCall, HostBox, WorldChange, collect_effects, frame_event}
+import std.bytes.{hex}
+
+const GAME_TIME: i64 = 0x0102030405060708
+const WORLD: u64 = 0x0300000100000000
+const OTHER: u64 = 0x0300000200000009
+const NO_CLOCK: u64 = 0x0300000100000002
+const NO_FLAG: u64 = 0x0300000100000003
+const STALE: u64 = 0x0300000100000004
+const PLAYER: u64 = 0x0100000300000008
+
+struct Buffer { bytes: List<u8> }
+impl Memory for Buffer {
+    fn fits(self, ptr: u64, len: u64) -> bool {
+        let size = u64(self.bytes.len())
+        return len == 0 or (ptr <= size and len <= size - ptr)
+    }
+    fn read(self, ptr: u64, len: u64) -> List<u8>? {
+        if len == 0 { return some([]) }
+        if not self.fits(ptr, len) { return none }
+        return some(self.bytes[usize.wrap(ptr)..usize.wrap(ptr + len)])
+    }
+    fn write(mut self, ptr: u64, data: List<u8>) -> bool {
+        if not self.fits(ptr, u64(data.len())) { return false }
+        for i in 0..data.len() { self.bytes[usize.wrap(ptr) + i] = data[i] }
+        return true
+    }
+}
+
+fn same(actual: i32, expected: i32) {
+    if actual != expected { panic("expected {expected}, got {actual}") }
+}
+
+fn tick_frame(tick: i64) -> List<u8> {
+    // The real global producer calls server.network.player_event("tick", world.game_time).
+    var fields = JavaHashMap<String, Tag>()
+    fields.insert(String("tick"), Tag.Long(tick))
+    return frame_event(fields)!
+}
+
+fn status(ctx_ok: bool, granted: bool, normal: i32) -> i32 {
+    return if not ctx_ok { -5 } else if not granted { -7 } else { normal }
+}
+
+fn check(global: bool, granted: bool, directory: bool, readonly: bool, observer: bool, keep: bool) {
+    let frame = tick_frame(GAME_TIME)
+    var host = HostBox.new(String("clock-fixture"), if granted { 4 } else { 0 }, 1)
+    let ctx = host.begin(if global { SCOPE_GLOBAL } else { SCOPE_REGION }, false, frame)
+    var b = Bindings.empty(none)
+    b.event = some(EventCall { event: 39, cancelled: false, writable: false, mutable: not observer })
+    if directory {
+        var borders = Map<u64, WorldBorderState>()
+        for raw in [WORLD,OTHER,NO_CLOCK,NO_FLAG] { borders.insert(raw, WorldBorderState {}) }
+        b.world_borders = some(Shared(borders))
+        var clocks = Map<u64, bool>()
+        clocks.insert(WORLD, true)
+        clocks.insert(OTHER, true)
+        clocks.insert(NO_CLOCK, false)
+        b.world_clocks = some(Shared(clocks))
+    }
+    b.world_borders_read_only = readonly
+    _ = host.attach(b)
+    var h = host.wasm_host()
+    var mem: dyn Memory = Buffer { bytes: [0u8; 64] }
+    same(dispatch(mut h, mut mem, 6, ctx, [0,64]), i32.wrap(u64(frame.len())))
+    if mem.read(0,u64(frame.len()))! != frame { panic("tick_start input bytes") }
+    same(dispatch(mut h, mut mem, 75, ctx, [1]), -10)
+    same(dispatch(mut h, mut mem, 75, ctx, [2]), -1)
+    same(dispatch(mut h, mut mem, 76, ctx, []), 0)
+    _ = mem.write(32,"tick".to_bytes())
+    _ = mem.write(40,"time".to_bytes())
+    same(dispatch(mut h, mut mem, 77, ctx, [32,4,0,0]), -10)
+    same(dispatch(mut h, mut mem, 77, ctx, [40,4,0,0]), -9)
+
+    let available = directory and not readonly
+    same(dispatch(mut h, mut mem, 196, ctx, [PLAYER,0xffffffff]), status(global,granted,-2))
+    same(dispatch(mut h, mut mem, 196, ctx, [WORLD,0xffffffff]), status(global,granted,-1))
+    same(dispatch(mut h, mut mem, 196, ctx, [STALE,1]), status(global,granted,if available { -3 } else { -6 }))
+    same(dispatch(mut h, mut mem, 196, ctx, [NO_CLOCK,1]), status(global,granted,if available { -4 } else { -6 }))
+    same(dispatch(mut h, mut mem, 196, ctx, [NO_FLAG,1]), status(global,granted,if available { -4 } else { -6 }))
+    same(dispatch(mut h, mut mem, 196, ctx, [WORLD,0x100000007]), status(global,granted,if available { 0 } else { -6 }))
+    same(dispatch(mut h, mut mem, 196, ctx, [OTHER,0x7fffffff]), status(global,granted,if available { 0 } else { -6 }))
+    same(dispatch(mut h, mut mem, 196, ctx, [WORLD,0]), status(global,granted,if available { 0 } else { -6 }))
+    same(dispatch(mut h, mut mem, 6, ctx, [0,64]), i32.wrap(u64(frame.len())))
+    if mem.read(0,u64(frame.len()))! != frame { panic("clock change altered tick data") }
+
+    let got = collect_effects(host.state_addr(), keep)
+    if got.cancelled != none or not got.event_input.is_empty() { panic("tick event mutation leaked") }
+    if global and granted and available and keep {
+        if got.world_changes.len() != 3 or got.reserved != 912 { panic("world time result count or budget") }
+        for i in 0..got.world_changes.len() {
+            let (raw, change) = got.world_changes[i]
+            let WorldChange.Time(ticks) = change else panic("wrong world effect")
+            if raw != (if i == 1 { OTHER } else { WORLD }) or ticks != (if i == 0 { 7 } else if i == 1 { 0x7fffffff } else { 0 }) {
+                panic("wrong ordered clock effect")
+            }
+        }
+    } else if not got.world_changes.is_empty() or got.reserved != 0 {
+        panic("failed, unbound or denied clock proposal escaped")
+    }
+    host.end()
+}
+
+fn subscriptions() {
+    var host = HostBox.new(String("clock-fixture"), 1, 1)
+    let ctx = host.begin_load()
+    _ = host.attach(Bindings.empty(none))
+    var h = host.wasm_host()
+    var mem: dyn Memory = Buffer { bytes: [0u8; 8] }
+    same(dispatch(mut h, mut mem, 74, ctx, [39,1,0]), 0)
+    same(dispatch(mut h, mut mem, 74, ctx, [39,3,0]), 0)
+    let got = collect_effects(host.state_addr(), true)
+    let reg = got.load!
+    if reg.events.get(39)! != 10 { panic("tick_start mask") }
+    host.end()
+}
+
+pub fn main() {
+    subscriptions()
+    check(true,true,true,false,false,true)
+    check(true,true,true,false,false,false)
+    check(true,true,true,false,true,true)
+    check(true,true,true,true,false,true)
+    check(true,true,false,false,false,true)
+    check(true,false,true,false,false,true)
+    check(false,true,true,false,false,true)
+    let frame = hex(tick_frame(GAME_TIME))
+    let signed = hex(tick_frame(-2))
+    println("tick {frame}")
+    println("signed {signed}")
+    println("original global tick_start: unchanged i64 input, clock validation/ordering, observer capability, rollback")
+}

@@ -53,7 +53,7 @@ public final class TerrainOracle {
         return new Result(Map.of(),List.of(sink.toByteArray()));
     }
 
-    private static void writeChunk(NoiseTerrain.Chunk chunk,DataOutputStream out) throws IOException {
+    static void writeChunk(NoiseTerrain.Chunk chunk,DataOutputStream out) throws IOException {
         var runs=new ArrayList<int[]>();
         var level=chunk.level();
         for(int y=level.minY();y<level.topExclusive();y++) for(int z=0;z<16;z++) for(int x=0;x<16;x++) {

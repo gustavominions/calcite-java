@@ -12,10 +12,18 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.function.Function;
 
 /** Detached parse contexts and data-only rendering, with explicit refusal of unported arguments. */
 public final class CommandParser {
     private static final int MAX_INPUT=4096, MAX_DEPTH=128, STEPS=10000;
+    private static final Set<String> COLORS=Set.of("black","dark_blue","dark_green","dark_aqua","dark_red",
+            "dark_purple","gold","gray","dark_gray","blue","green","aqua","red","light_purple","yellow","white");
+    private static final Set<String> PARTICLE_OPTIONS=Set.of("block","block_marker","falling_dust","dust_pillar",
+            "block_crumble","geyser","geyser_plume","geyser_base","geyser_poof","dragon_breath","dust",
+            "dust_color_transition","effect","instant_effect","entity_effect","tinted_leaves","flash","item",
+            "vibration","trail","shriek","sculk_charge","current_down","bubble_column_up");
     public record Result(Map<String,Object> output,List<byte[]> blobs) {}
     public static final class UnsupportedArgument extends RuntimeException {
         private static final long serialVersionUID=1L;
@@ -49,14 +57,23 @@ public final class CommandParser {
     private final CommandGrammar grammar=GrammarHolder.GRAMMAR;
     private final String text;
     private final int level;
+    private final Function<String,Set<String>> snapshotNames;
     private int budget=STEPS;
 
-    private CommandParser(String text,int level) { this.text=text;this.level=level; }
+    private CommandParser(String text,int level,Function<String,Set<String>> snapshotNames) {
+        this.text=text;
+        this.level=level;
+        this.snapshotNames=snapshotNames;
+    }
 
     public static Result parse(String text,int level) throws IOException {
+        return parse(text,level,name -> null);
+    }
+
+    public static Result parse(String text,int level,Function<String,Set<String>> snapshotNames) throws IOException {
         if (level<0 || level>4) throw new IllegalArgumentException("permission level must be 0 through 4");
         if (text.length()>MAX_INPUT) throw new UnsupportedArgument("input length budget");
-        return new CommandParser(text,level).result();
+        return new CommandParser(text,level,snapshotNames).result();
     }
 
     private Result result() throws IOException {
@@ -74,9 +91,19 @@ public final class CommandParser {
         fields.put("translate",new NbtCodec.StringTag(error.key));
         if (!error.arguments.isEmpty()) {
             var arguments=error.arguments;
-            fields.put("with",new NbtCodec.ListTag(arguments.getFirst().type(),arguments));
+            fields.put("with",diagnosticList(arguments));
         }
         return new Result(output,List.of(NbtCodec.writeNetwork(new NbtCodec.CompoundTag(fields))));
+    }
+
+    // Mojang NBT writes the raw values where all types agree, or single-empty-key compounds
+    // as the heterogeneous list's wire representation.
+    private static NbtCodec.ListTag diagnosticList(List<Tag> arguments) {
+        int first=arguments.getFirst().type();
+        if (arguments.stream().allMatch(tag -> tag.type()==first)) return new NbtCodec.ListTag(first,arguments);
+        var wrapped=arguments.stream().<Tag>map(tag -> tag instanceof NbtCodec.CompoundTag ? tag :
+                new NbtCodec.CompoundTag(Map.of("",tag))).toList();
+        return new NbtCodec.ListTag(10,wrapped);
     }
 
     private CommandReader.Syntax finish(Parse found) {
@@ -153,6 +180,15 @@ public final class CommandParser {
                 int flags=node.properties()[0]&255;
                 CommandSelectors.check(r,grammar.entities,level>=2,(flags&1)!=0,(flags&2)!=0);
             }
+            case "time" -> time(r,node.properties());
+            case "template_mirror" -> enumeration(r,"argument.enum.invalid","none","left_right","front_back");
+            case "item_stack" -> CommandItemArgument.stack(r,grammar,snapshotNames);
+            case "component" -> CommandComponentArgument.require(r.snbt(false));
+            case "objective_criteria" -> CommandCriteriaArgument.parse(r,grammar,COLORS);
+            case "item_predicate" -> CommandItemArgument.predicate(r,grammar);
+            case "loot_modifier" -> CommandSlotArgument.reloadableValidation(r,"minecraft:item_modifier");
+            case "resource_selector" -> r.wildcardIdentifier();
+            case "template_rotation" -> enumeration(r,"argument.enum.invalid","none","clockwise_90","180","counterclockwise_90");
             case "nbt_compound_tag" -> r.snbt(true);
             case "nbt_tag" -> r.snbt(false);
             case "nbt_path" -> CommandNbtPath.parse(r);
@@ -220,18 +256,64 @@ public final class CommandParser {
             }
             case "gamemode" -> enumeration(r,"argument.gamemode.invalid","survival","creative","adventure","spectator");
             case "swing_animation" -> enumeration(r,"argument.swing_animation.invalid","none","whack","stab");
-            case "resource" -> {
+            case "feature" -> feature(r);
+            case "particle" -> particle(r);
+            case "team_color" -> {
+                String name=r.word();
+                if (!COLORS.contains(name)) throw r.error("argument.color.invalid",name);
+            }
+            case "scoreboard_slot" -> {
+                String name=r.word();
+                if (!Set.of("list","sidebar","below_name").contains(name) &&
+                        !(name.startsWith("sidebar.team.") && COLORS.contains(name.substring(13))))
+                    throw r.error("argument.scoreboardDisplaySlot.invalid",name);
+            }
+            case "resource","resource_or_tag" -> {
                 var p=node.properties();
                 if (p.length<2 || p[0]!=(byte)(p.length-1))
                     throw new UnsupportedArgument("resource registry metadata");
                 String registry=new String(p,1,p.length-1,StandardCharsets.UTF_8);
-                if (!registry.equals("minecraft:entity_type")) throw new UnsupportedArgument(registry);
+                var names=grammar.registries.get(registry);
+                if (names==null) names=snapshotNames.apply(registry);
+                if (names==null) throw new UnsupportedArgument(registry+" (verified registry snapshot or world assets required)");
+                boolean tag=node.parser().equals("resource_or_tag") && r.peek()=='#';
+                if (tag) r.at++;
                 String id=r.identifier();
-                if (!grammar.entities.contains(id))
+                if (!tag && !names.contains(id))
                     throw r.error("argument.resource.not_found",id,registry);
             }
             default -> throw new UnsupportedArgument(node.parser());
         }
+    }
+
+    private void feature(CommandReader r) {
+        String registry="minecraft:worldgen/feature";
+        var names=snapshotNames.apply(registry);
+        if (names==null) throw new UnsupportedArgument("feature (verified bundle required)");
+        int before=r.at;
+        while (r.more() && Character.isWhitespace(r.peek())) r.at++;
+        int start=r.at;
+        String id=null;
+        try { id=r.identifier(); }
+        catch (CommandReader.Syntax invalid) { r.at=start; }
+        if (r.at!=start) {
+            if (!names.contains(id)) throw r.error("argument.resource_or_id.no_such_element",id,registry);
+            return;
+        }
+        r.at=before;
+        Tag supplied=r.snbt(false);
+        if (supplied instanceof NbtCodec.CompoundTag) throw new UnsupportedArgument("inline feature codec");
+        throw r.error("argument.resource_or_id.failed_to_parse","Not a map: "+
+                calcite.world.CommandSnbtPrefix.print(supplied));
+    }
+
+    private void particle(CommandReader r) {
+        String id=r.identifier();
+        if (!grammar.registries.get("minecraft:particle_type").contains(id))
+            throw r.error("particle.notFound",id);
+        if (id.startsWith("minecraft:") && PARTICLE_OPTIONS.contains(id.substring(10)))
+            throw new UnsupportedArgument("particle option codec for "+id);
+        if (r.peek()=='{') r.snbt(true);
     }
 
     private static String toSpace(CommandReader r) {
@@ -244,6 +326,26 @@ public final class CommandParser {
         String value=r.word();
         for (String choice:permitted) if (choice.equals(value)) return;
         throw r.error(key,value);
+    }
+
+    private static void time(CommandReader r,byte[] props) {
+        double value=r.number("double").doubleValue();
+        int factor=switch (r.word()) {
+            case "", "t" -> 1;
+            case "s" -> 20;
+            case "d" -> 24000;
+            default -> throw r.error("argument.time.invalid_unit");
+        };
+        var metadata=ByteBuffer.wrap(props);
+        int flags=metadata.hasRemaining() ? metadata.get()&255 : 0;
+        int least=(flags&1)==0 ? Integer.MIN_VALUE : metadata.getInt();
+        int most=(flags&2)==0 ? Integer.MAX_VALUE : metadata.getInt();
+        long ticks=Math.round(value*factor);
+        if (ticks<least || ticks>most) {
+            boolean low=ticks<least;
+            throw new CommandReader.Syntax(r.at,"argument.time.tick_count_too_"+(low?"low":"high"),
+                    List.of(new NbtCodec.IntTag(low?least:most),new NbtCodec.LongTag(ticks)));
+        }
     }
 
     private static void number(CommandReader r,CommandGrammar.Node n) {

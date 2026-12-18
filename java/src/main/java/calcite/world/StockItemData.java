@@ -19,6 +19,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.UUID;
 import java.util.zip.CRC32C;
 
 /** Stock scalar item conversion and client-visible hashes. Never use a client hash as item authority. */
@@ -98,6 +99,35 @@ public final class StockItemData {
                 if (value instanceof CompoundTag || value instanceof Map<?, ?>) {
                     if (!remove) typed = UnitValue.INSTANCE;
                 } else why = (nbt ? "Not a map: " : "Not a JSON object: ") + display(value, nbt);
+            } else if (type == Component.PROFILE) {
+                var profile = parseDisplayProfile(value, nbt);
+                if (profile == null) return Read.unsupported("only stock item display name and UUID are supported");
+                typed = profile;
+            } else if (type == Component.CONTAINER) {
+                List<?> entries = value instanceof ListTag tag ? tag.elements() : value instanceof List<?> list ? list : null;
+                if (entries == null || entries.size() > ScalarItemStacks.CONTAINER_WIDTH) {
+                    return Read.unsupported("stock container template count outside bounds");
+                }
+                int width = 0;
+                var occupied = new LinkedHashMap<Integer, Stack>();
+                for (Object child : entries) {
+                    Map<?, ?> fields = child instanceof CompoundTag tag ? tag.children() : child instanceof Map<?, ?> map ? map : null;
+                    if (fields == null) return Read.unsupported("stock container slot needs a record");
+                    Integer slot = intValue(fields.get("slot"), nbt);
+                    Object rawItem = fields.get("item");
+                    Map<?, ?> itemFields = rawItem instanceof CompoundTag tag ? tag.children()
+                            : rawItem instanceof Map<?, ?> map ? map : null;
+                    if (slot == null || slot < 0 || slot >= ScalarItemStacks.CONTAINER_WIDTH || itemFields == null) {
+                        return Read.unsupported("stock container slot outside bounds or no supported template");
+                    }
+                    var decoded = fromFields(itemFields, nbt, tree, depth + 1);
+                    if (decoded.status() != Read.DecodedStatus.OK || decoded.stack() == null) {
+                        return Read.unsupported("container has a child outside the stock template subset");
+                    }
+                    occupied.put(slot, decoded.stack()); // native fromSlots keeps the later duplicate
+                    width = Math.max(width, slot + 1);
+                }
+                typed = new ContainerValue(width, occupied);
             } else if (type == Component.BUNDLE_CONTENTS) {
                 List<?> entries = value instanceof ListTag tag ? tag.elements() : value instanceof List<?> list ? list : null;
                 if (entries == null || entries.size() > ScalarItemStacks.BUNDLE_ENTRIES) {
@@ -178,6 +208,22 @@ public final class StockItemData {
                         for (Stack child : bundle.contents()) entries.add(saved(child, true));
                         yield new ListTag(entries.isEmpty() ? 0 : 10, entries);
                     }
+                    case ContainerValue container -> {
+                        var entries = new ArrayList<Tag>(container.occupied().size());
+                        for (var slot : container.occupied().entrySet()) {
+                            var record = new HashMap<String, Tag>();
+                            record.put("slot", new IntTag(slot.getKey()));
+                            record.put("item", saved(slot.getValue(), true));
+                            entries.add(new CompoundTag(record));
+                        }
+                        yield new ListTag(entries.isEmpty() ? 0 : 10, entries);
+                    }
+                    case DisplayProfile profile -> {
+                        var fields = new HashMap<String, Tag>();
+                        if (profile.name() != null) fields.put("name", new StringTag(profile.name()));
+                        if (profile.id() != null) fields.put("id", new IntArrayTag(limbs(profile.id())));
+                        yield new CompoundTag(fields);
+                    }
                 });
             }
             all.put("components", new CompoundTag(patch));
@@ -209,12 +255,12 @@ public final class StockItemData {
 
     public static byte[] toClientboundStack(Stack stack) throws ProtocolException {
         var w = new PacketWriter();
-        REGISTRY.stockBundleCodec().write(w, stack);
+        REGISTRY.stockDisplayCodec().write(w, stack);
         return w.toByteArray();
     }
 
     public static Stack fromClientboundStack(PacketReader r) throws ProtocolException {
-        return REGISTRY.stockBundleCodec().read(r);
+        return REGISTRY.stockDisplayCodec().read(r);
     }
 
     private static Stack normalize(Stack raw) throws ProtocolException {
@@ -255,8 +301,99 @@ public final class StockItemData {
                 for (Stack stack : bundle.contents()) littleInt(h, hashTemplate(stack));
                 h.update(5);
             }
+            case ContainerValue container -> {
+                h.update(4);
+                for (var slot : container.occupied().entrySet()) {
+                    var fields = new ArrayList<HashEntry>();
+                    fields.add(new HashEntry(hashString("slot"), hash(new NumberValue(slot.getKey()))));
+                    fields.add(new HashEntry(hashString("item"), hashTemplate(slot.getValue())));
+                    littleInt(h, hashMap(fields));
+                }
+                h.update(5);
+            }
+            case DisplayProfile profile -> {
+                var fields = new ArrayList<HashEntry>();
+                if (profile.name() != null) fields.add(new HashEntry(hashString("name"), hashString(profile.name())));
+                if (profile.id() != null) {
+                    var encoded = new CRC32C();
+                    encoded.update(16);
+                    for (int limb : limbs(profile.id())) littleInt(encoded, limb);
+                    encoded.update(17);
+                    fields.add(new HashEntry(hashString("id"), (int) encoded.getValue()));
+                }
+                return hashMap(fields);
+            }
         }
         return (int) h.getValue();
+    }
+
+    private static DisplayProfile parseDisplayProfile(Object value, boolean nbt) {
+        String literal = string(value);
+        if (literal != null) {
+            var profile = new DisplayProfile(literal, null, false);
+            return ScalarItemStacks.displayProfileAllowed(profile) ? profile : null;
+        }
+        Map<?, ?> map = value instanceof CompoundTag tag ? tag.children() : value instanceof Map<?, ?> m ? m : null;
+        if (map == null) return null;
+        for (Object key : map.keySet()) {
+            if (!"name".equals(key) && !"id".equals(key) && !"properties".equals(key)) return null;
+        }
+        if (map.containsKey("properties") && !emptyProperties(map.get("properties"))) return null;
+        String name = string(map.get("name"));
+        UUID id = uuid(map.get("id"), nbt);
+        if (map.containsKey("name") && name == null || map.containsKey("id") && id == null) return null;
+        var profile = new DisplayProfile(name, id, name != null && id != null);
+        return ScalarItemStacks.displayProfileAllowed(profile) ? profile : null;
+    }
+
+    private static String string(Object value) {
+        return value instanceof StringTag tag ? tag.value() : value instanceof String s ? s : null;
+    }
+
+    private static boolean emptyProperties(Object value) {
+        return switch (value) {
+            case CompoundTag tag -> tag.children().isEmpty();
+            case ListTag tag -> tag.elements().isEmpty();
+            case Map<?, ?> map -> map.isEmpty();
+            case List<?> list -> list.isEmpty();
+            case null, default -> false;
+        };
+    }
+
+    private static UUID uuid(Object item, boolean nbt) {
+        if (item == null) return null;
+        int[] ints;
+        if (item instanceof IntArrayTag tag) {
+            ints = tag.value();
+            if (ints.length != 4) return null;
+        } else {
+            List<?> list = item instanceof ListTag tag ? tag.elements() : item instanceof List<?> l ? l : null;
+            if (list == null || list.size() != 4) return null;
+            ints = new int[4];
+            for (int i = 0; i < 4; i++) {
+                Integer number = uuidLimb(list.get(i), nbt);
+                if (number == null) return null;
+                ints[i] = number;
+            }
+        }
+        return new UUID(((long) ints[0] << 32) | Integer.toUnsignedLong(ints[1]),
+                ((long) ints[2] << 32) | Integer.toUnsignedLong(ints[3]));
+    }
+
+    private static Integer uuidLimb(Object value, boolean nbt) {
+        if (!nbt) {
+            if (!(value instanceof NumberToken token)) return null;
+            try { return new BigDecimal(token.text()).intValueExact(); }
+            catch (ArithmeticException | NumberFormatException outsideInt) { return null; }
+        }
+        Double number = nbtNumber(value);
+        if (number == null || number < Integer.MIN_VALUE || number > Integer.MAX_VALUE || number != Math.rint(number)) return null;
+        return number.intValue();
+    }
+
+    private static int[] limbs(UUID id) {
+        return new int[] {(int)(id.getMostSignificantBits() >>> 32), (int)id.getMostSignificantBits(),
+                (int)(id.getLeastSignificantBits() >>> 32), (int)id.getLeastSignificantBits()};
     }
 
     private static int hashTemplate(Stack stack) {

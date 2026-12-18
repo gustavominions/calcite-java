@@ -26,7 +26,7 @@ public final class CommandParserTest {
         expect("summon minecraft:pig ^ ~1 ^0 {}",4,21,"argument.pos.mixed");
         expect("save-all flush bogus",4,15,"command.unknown.argument");
         expect("setidletimeout -1",4,15,"argument.integer.low");
-        unsupported("tellraw @s {text:\"qa\"}","component");
+        unsupported("tellraw @s {text:\"qa\",click_event:{action:\"suggest_command\",command:\"/help\"}}","component");
     }
 
     private static void expect(String text,int level,int cursor,String key) throws IOException {

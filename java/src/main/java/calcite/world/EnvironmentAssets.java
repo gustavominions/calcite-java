@@ -28,6 +28,9 @@ final class EnvironmentAssets {
     private static final String INNER_SHA = "806f583879ef42ce53b9f2bc27d4af5334168e1d1a6ce39112cfa5c9421aca5f";
     private static final String SERVER = "META-INF/versions/26.4.1/server-26.4.1.jar";
     private static final String DATA = "data/minecraft/";
+    private static final Set<String> COMMAND_REGISTRIES = Set.of("worldgen/feature","worldgen/structure",
+            "worldgen/template_pool","world_clock","timeline","damage_type","enchantment","dialog",
+            "worldgen/biome","trim_pattern","test_instance","test_environment");
 
     record Dimension(Map<?,?> attributes, List<Map<?,?>> timelines) {}
 
@@ -35,6 +38,7 @@ final class EnvironmentAssets {
     private final Map<String,Map<?,?>> timelines = new HashMap<>();
     private final Map<String,Map<?,?>> tags = new HashMap<>();
     private final Set<String> clocks = new HashSet<>();
+    private final Map<String,Set<String>> commandNames = new HashMap<>();
 
     static EnvironmentAssets load(Path path) throws IOException {
         byte[] outer;
@@ -57,6 +61,7 @@ final class EnvironmentAssets {
                 String name = entry.getName();
                 if (!(name.startsWith(DATA) && name.endsWith(".json"))) continue;
                 name = name.substring(DATA.length(),name.length()-5);
+                result.addCommandName(name);
                 if (name.startsWith("world_clock/")) result.clocks.add("minecraft:" + name.substring("world_clock/".length()));
                 else if (name.startsWith("timeline/")) result.read(result.timelines,name,"timeline/",zip);
                 else if (name.startsWith("tags/timeline/")) result.read(result.tags,name,"tags/timeline/",zip);
@@ -65,8 +70,21 @@ final class EnvironmentAssets {
         }
         if (result.dimensions.size() != 4 || result.clocks.isEmpty() || result.timelines.isEmpty() || result.tags.isEmpty())
             throw new IOException("missing verified vanilla environment data");
+        result.commandNames.replaceAll((key,names) -> Set.copyOf(names));
         return result;
     }
+
+    private void addCommandName(String entry) {
+        int at=entry.indexOf('/');
+        if (entry.startsWith("worldgen/")) at=entry.indexOf('/',at+1);
+        if (at<0) return;
+        String registry=entry.substring(0,at);
+        if (COMMAND_REGISTRIES.contains(registry))
+            commandNames.computeIfAbsent("minecraft:"+registry,key -> new HashSet<>())
+                    .add("minecraft:"+entry.substring(at+1));
+    }
+
+    Set<String> entryNames(String registry) { return commandNames.get(registry); }
 
     private void read(Map<String,Map<?,?>> out,String entry,String prefix,InputStream input) throws IOException {
         String text = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bounded(input,MAX_JSON))).toString();

@@ -7,6 +7,7 @@ public final class TerrainDensity {
     private final ClimateRouter graph;
 
     public TerrainDensity(String settings,long seed) { graph=new ClimateRouter(settings,seed,true); }
+    TerrainDensity(String settings,long seed,boolean legacyOverride) { graph=new ClimateRouter(settings,seed,true,legacyOverride); }
 
     /** The owning thread keeps one scratch context per density graph. */
     public ClimateRouter.Context context() { return graph.context(); }
@@ -29,6 +30,10 @@ public final class TerrainDensity {
     /** A preliminary surface is an X/Z field; each requested Y repeats that column's value. */
     public float[] preliminarySurfaceVolume(ClimateRouter.Context context,TerrainNoise.Volume volume) {
         return volume(context,volume,SURFACE);
+    }
+
+    float scalarClimateDepth(ClimateRouter.Context context,int x,int y,int z) {
+        return graph.terrainValue(context,4,x,y,z,false);
     }
 
     float aquiferPoint(ClimateRouter.Context context,int field,int x,int y,int z) {

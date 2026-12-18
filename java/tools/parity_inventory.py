@@ -255,6 +255,7 @@ def main():
     parser.add_argument("--items-stock-slice", action="store_true", help="Opt in to measuring the incomplete items probe")
     parser.add_argument("--registry-snapshot", type=Path, help="Explicit authenticated local production 26.4.1 registry export")
     parser.add_argument("--vanilla-bundle", type=Path, help="Explicit checksum-verified 26.4.1 bundle for environment assets")
+    parser.add_argument("--surface-assets", type=Path, help="Explicit checksum-verified generated 26.4.1 material export")
     parser.add_argument("--native-adapter", type=Path, help="Local pinned Calx release adapter; never launches a game JAR")
     parser.add_argument("--native-receipt", type=Path, help="Validate the source/compiler/binary build receipt")
     parser.add_argument("--native-probe", action="append", help="Native subset (default: selected, Java-advertised probes)")
@@ -285,6 +286,8 @@ def main():
                 java_command.append("--items-stock-slice")
             if a.vanilla_bundle is not None:
                 java_command.extend(("--vanilla-bundle", str(a.vanilla_bundle.resolve())))
+            if a.surface_assets is not None:
+                java_command.extend(("--surface-assets", str(a.surface_assets.resolve())))
             jp, j_hello = stack.enter_context(adapter(java_command, upstream, "calcite-java"))
             native, n_hello = stack.enter_context(adapter([str(native_binary)], upstream, "calcite")) if native_binary else (None, None)
             gold, original = sweep(upstream, expected, selected, jp, j_hello, native, n_hello, selected_native)
@@ -310,6 +313,7 @@ def main():
             "experimental_command_parse": a.experimental_command_parse,
             "explicit_local_registry_snapshot": a.registry_snapshot is not None,
             "explicit_local_vanilla_bundle": a.vanilla_bundle is not None,
+            "explicit_local_surface_assets": a.surface_assets is not None,
             "axes": {"vanilla_goldens": gv, "original_calcite": nv},
             "axis_semantics": {"vanilla_goldens": "ordered blobs unless pinned Vanilla case declares registry-content normalization",
                                "original_calcite": "exact ordered blob bytes; never normalized"},

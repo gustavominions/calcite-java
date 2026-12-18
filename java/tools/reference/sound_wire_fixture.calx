@@ -1,0 +1,77 @@
+/// Pinned sound projection, stock registry IDs, original seed mixer and all three wire writers.
+module sound_wire_fixture
+
+import protocol.play.{ClientboundSound,ClientboundSoundEntity,ClientboundStopSound,SoundHolder,StoppedSounds}
+import protocol.state.{State}
+import protocol.wire.{Writer,write_packet}
+import registry.builtin.{builtin_entries}
+import random.xoroshiro.{mix_stafford13}
+
+struct Sample {
+    name:String
+    x:f64=0.0
+    y:f64=0.0
+    z:f64=0.0
+    source:i32
+    volume:f32
+    pitch:f32
+    seed:i64
+    entity:i32=-1
+    inline:bool=false
+    range:f32?=none
+}
+
+fn emit(w:own Writer) {
+    let digits:[rune;16]=['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f']
+    if let problem=w.problem(){panic(problem)}
+    var line=String()
+    for b in w.into_bytes(){line.push(digits[usize(b/16)]);line.push(digits[usize(b&15)])}
+    println(line)
+}
+
+fn wire_id(path:String) -> i32 {
+    let table=builtin_entries(1)
+    for i in 0..table.len() {
+        if table[i]==path { return i32.wrap(i)+1 }
+    }
+    panic("unknown fixture sound {path}")
+}
+
+fn sound(s:Sample) {
+    let holder=if s.inline { SoundHolder{id:0,name:s.name.copy(),range:s.range} }
+        else { SoundHolder{id:wire_id(s.name.copy())} }
+    var w=Writer.new()
+    if s.entity<0 {
+        write_packet(ClientboundSound {sound:holder,source:s.source,x:i32.saturate(s.x*8.0),
+            y:i32.saturate(s.y*8.0),z:i32.saturate(s.z*8.0),volume:s.volume,pitch:s.pitch,seed:s.seed},State.Play,mut w)
+    } else {
+        write_packet(ClientboundSoundEntity {sound:holder,source:s.source,entity:s.entity,
+            volume:s.volume,pitch:s.pitch,seed:s.seed},State.Play,mut w)
+    }
+    emit(w)
+}
+
+fn stop(src:i32,name:String?) {
+    var w=Writer.new()
+    write_packet(ClientboundStopSound { stopped:StoppedSounds {source:src,sound:name.copy()} },State.Play,mut w)
+    emit(w)
+}
+
+pub fn main() {
+    // Same golden-ratio increment and random helper as Level.play_*.
+    // Explicitly seeded sounds do not increment the running seed.
+    let step=-7046029254386353131i64
+    sound(Sample{name:"block.note_block.harp",x:-1.24,y:64.99,z:-0.11,source:4,volume:0.75f32,pitch:1.25f32,seed:mix_stafford13(step)})
+    sound(Sample{name:"entity.player.levelup",entity:300,source:7,volume:1.0f32,pitch:0.5f32,seed:mix_stafford13(step.wrapping_mul(2))})
+    sound(Sample{name:"fixture:room/soft",inline:true,x:-29.031,z:-70.99,source:8,volume:1.5f32,pitch:1.0f32,seed:123456789})
+    sound(Sample{name:"fixture:bell",inline:true,range:some(24.5f32),x:300000000.25,y:0.25,z:-300000000.25,source:2,volume:2.0f32,pitch:0.125f32,seed:-1})
+    sound(Sample{name:"fixture:horn",inline:true,range:some(0.0f32),entity:16384,source:9,volume:0.0f32,pitch:1.0f32,seed:mix_stafford13(step.wrapping_mul(3))})
+    sound(Sample{name:"fixture:song",inline:true,entity:0,source:10,volume:1.0f32,pitch:0.0f32,seed:mix_stafford13(step.wrapping_mul(4))})
+    stop(-1,none)
+    stop(1,none)
+    stop(-1,some("fixture:bell"))
+    stop(7,some("minecraft:entity.player.levelup"))
+    for src in 0..11 {
+        stop(src,none)
+    }
+}

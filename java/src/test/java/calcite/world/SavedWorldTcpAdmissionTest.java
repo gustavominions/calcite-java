@@ -38,16 +38,20 @@ import static calcite.wire.PacketRegistry.Direction.SERVERBOUND;
 public final class SavedWorldTcpAdmissionTest {
     private static final UUID VERIFIED_ID=new UUID(501,1), MISSING_ID=new UUID(501,4), CLAIMED=new UUID(501,77), SERVER=new UUID(33,44);
     private static final String DEEP="fixture:deep", OVERWORLD="minecraft:overworld", END="minecraft:the_end";
-    private static final ChunkPos CENTER=new ChunkPos(-1,-1);
+    static final ChunkPos CENTER=new ChunkPos(-1,-1);
     private static final ChunkPos AFTER_CENTER=new ChunkPos(0,-1), EDGE=new ChunkPos(2,-1);
     private static final BlockPos WALL=new BlockPos(-2,64,-1), FLOOR=new BlockPos(-1,63,-1);
     private static final SavedChunkFeed.Dimension NETHER=new SavedChunkFeed.Dimension(0,16,false);
-    private static final Vec3 SAVED=new Vec3(-.5,64,-.5), ACCEPTED=new Vec3(-.5,64,-.4), CROSSED=new Vec3(.20,64,-.4);
+    static final Vec3 SAVED=new Vec3(-.5,64,-.5), ACCEPTED=new Vec3(-.5,64,-.4), CROSSED=new Vec3(.20,64,-.4);
     private static final AuthoritativeMovement.Angles SAVED_LOOK=new AuthoritativeMovement.Angles(-45,12);
     private static final int ENTITY=301, THRESHOLD=32;
 
-    private record Ready(SavedWorldStart.Prepared prepared,MovementCollisionWorld collision){}
-    private static final class Headless implements ConfigSpawnBridge.Host,BoundedPlayTranscript.Host {
+    record Ready(SavedWorldStart.Prepared prepared,MovementCollisionWorld collision){}
+    record DistanceRoute(SavedDistanceOwner owner,SavedDistanceOwner.Member member){}
+    @FunctionalInterface interface DistanceEnrolment {
+        DistanceRoute join(SavedWorldStart.Prepared prepared,PlayerPlacement.Join committed)throws IOException;
+    }
+    static final class Headless implements ConfigSpawnBridge.Host,BoundedPlayTranscript.Host {
         final SavedWorldStart world;
         final PinnedVanillaRegistrySnapshot registries;
         final LoginPackets.Profile profile;
@@ -58,12 +62,20 @@ public final class SavedWorldTcpAdmissionTest {
         private Thread owner;
         private AuthoritativeMovement player;
         private PlayerPlacement.Join join;
-        private volatile PlayPreChunkJoin tail;
+        volatile PlayPreChunkJoin tail;
         final TicketProbe tickets;
+        final DistanceEnrolment shared;
+        final int entity;
+        final Vec3 origin;
         SavedDistanceOwner distance;
 
         Headless(SavedWorldStart world,PinnedVanillaRegistrySnapshot registries,LoginPackets.Profile profile,TicketProbe tickets){
+            this(world,registries,profile,tickets,null,ENTITY,SAVED);
+        }
+        Headless(SavedWorldStart world,PinnedVanillaRegistrySnapshot registries,LoginPackets.Profile profile,
+                 TicketProbe tickets,DistanceEnrolment shared,int entity,Vec3 origin){
             this.world=world;this.registries=registries;this.profile=profile;this.tickets=tickets;
+            this.shared=shared;this.entity=entity;this.origin=origin;
         }
         private void checkOwner(){
             if(owner==null)owner=Thread.currentThread();
@@ -74,9 +86,9 @@ public final class SavedWorldTcpAdmissionTest {
             return ready.get().prepared().begin(authenticated,()->17);
         }
         public void recheckAdmission(Result authenticated){checkOwner();equal(authenticated.profile(),profile);}
-        public int nextEntityId(){checkOwner();equal(allocated.incrementAndGet(),1);return ENTITY;}
+        public int nextEntityId(){checkOwner();equal(allocated.incrementAndGet(),1);return entity;}
         public PlayJoinBootstrap.Bootstrap bootstrap(Result verified,PlayerPlacement.Join joined)throws IOException{
-            checkOwner();equal(joined.player(),profile.id());equal(joined.position(),new SavedPlayerPosition.Position(SAVED.x(),SAVED.y(),SAVED.z()));
+            checkOwner();equal(joined.player(),profile.id());equal(joined.position(),new SavedPlayerPosition.Position(origin.x(),origin.y(),origin.z()));
             join=joined;
             var p=joined.position();var r=joined.rotation();var clientAbilities=joined.abilities();
             player=new AuthoritativeMovement(ready.get().collision(),new Vec3(p.x(),p.y(),p.z()),new AuthoritativeMovement.Angles(r.yaw(),r.pitch()));
@@ -104,11 +116,13 @@ public final class SavedWorldTcpAdmissionTest {
             // Prepared.packet belongs to the coordinator. Only its detached cached packet crosses to the worker.
             var detached=ready.get().prepared().packet(join.chunk()).orElseThrow();
             var prepared=ready.get().prepared();
-            if(tickets!=null)distance=new SavedDistanceOwner(prepared,join,2,2,true);
-            var reader=tickets==null?null:distance.reader();
+            SavedDistanceOwner.Member member=null;
+            if(tickets!=null){distance=new SavedDistanceOwner(prepared,join,2,2,true);member=distance.member();}
+            if(shared!=null){var chosen=shared.join(prepared,join);distance=chosen.owner();member=chosen.member();}
+            var reader=distance==null?null:distance.reader();
             var source=new SavedChunkViewSource(pos->{
-                if(tickets==null)return pos.equals(detached.position())?Optional.of(detached):Optional.empty();
-                tickets.reads.incrementAndGet();
+                if(reader==null)return pos.equals(detached.position())?Optional.of(detached):Optional.empty();
+                if(tickets!=null)tickets.reads.incrementAndGet();
                 return pos.equals(CENTER)||pos.equals(EDGE)?reader.read(pos):Optional.empty();
             },1);
             var view=new PlayerChunkView(source,PlayerChunkView.Rate.vanilla(),PlayerChunkView.DEFAULT_BYTES_PER_TICK);
@@ -117,7 +131,7 @@ public final class SavedWorldTcpAdmissionTest {
                 checkOwner();equal(result.profile(),profile);
                 if(reply.result()!=null&&(reply.result().outcome()==AuthoritativeMovement.Outcome.BLOCKED
                         ||reply.result().acted()))movement.set(reply.result());
-            },null,null,null,null,null,distance==null?null:distance.member());
+            },null,null,null,null,null,member);
         }
         void betweenTicks(){
             checkOwner();
@@ -413,6 +427,9 @@ public final class SavedWorldTcpAdmissionTest {
             "initialize_border","set_time","set_default_spawn_position","game_event","ticking_state","ticking_step",
             "set_chunk_cache_center","post_effects","container_set_content");
     private static PlayJoinBootstrap.PlayerPosition readJoin(Client client,LoginPackets.Profile profile)throws Exception{
+        return readJoin(client,profile,ENTITY,SAVED);
+    }
+    static PlayJoinBootstrap.PlayerPosition readJoin(Client client,LoginPackets.Profile profile,int entity,Vec3 origin)throws Exception{
         PlayJoinBootstrap.PlayerPosition position=null;
         for(int i=0;i<PLAY_ORDER.size();i++){
             String name=PLAY_ORDER.get(i);var body=client.read();
@@ -420,7 +437,7 @@ public final class SavedWorldTcpAdmissionTest {
             switch(name){
                 case "login" -> {
                     var login=PlayJoinPackets.readLogin(body);
-                    equal(login.entityId(),ENTITY);equal(login.dimensions(),List.of(OVERWORLD,END,DEEP));
+                    equal(login.entityId(),entity);equal(login.dimensions(),List.of(OVERWORLD,END,DEEP));
                     equal(login.spawn().dimension(),DEEP);equal(login.spawn().dimensionType(),3);equal(login.spawn().seaLevel(),32);
                     equal(login.spawn().portalCooldown(),9);equal(login.spawn().mode(),PlayJoinPackets.GameMode.CREATIVE);
                 }
@@ -428,7 +445,7 @@ public final class SavedWorldTcpAdmissionTest {
                 case "set_held_slot" -> equal(PlayJoinPackets.readHeldSlot(body),5);
                 case "player_position" -> {
                     position=PlayJoinBootstrap.readPosition(body);
-                    equal(new Vec3(position.x(),position.y(),position.z()),SAVED);
+                    equal(new Vec3(position.x(),position.y(),position.z()),origin);
                     equal(new AuthoritativeMovement.Angles(position.yaw(),position.pitch()),SAVED_LOOK);
                 }
                 case "player_info_update" -> {
@@ -447,17 +464,17 @@ public final class SavedWorldTcpAdmissionTest {
         }
         return Objects.requireNonNull(position);
     }
-    private static void move(Client c,Vec3 pos,float yaw,float pitch)throws IOException{
+    static void move(Client c,Vec3 pos,float yaw,float pitch)throws IOException{
         c.send(PlayMovementPackets.write(new PlayMovementPackets.PositionRotation(pos.x(),pos.y(),pos.z(),yaw,pitch,1)));
         c.send(PlayMovementPackets.write(new PlayMovementPackets.TickEnd()));
     }
-    private static void ack(Client c,PlayJoinBootstrap.PlayerPosition p)throws IOException{
+    static void ack(Client c,PlayJoinBootstrap.PlayerPosition p)throws IOException{
         c.send(PlayMovementPackets.write(new PlayMovementPackets.TeleportAccepted(p.teleportId(),p.x(),p.y(),p.z(),p.yaw(),p.pitch())));
     }
-    private static SavedChunkFeed feed(Path root){
+    static SavedChunkFeed feed(Path root){
         return SavedChunkFeed.vanilla(root.resolve("dimensions/fixture/deep/region"),NETHER,(pos,nbt)->Optional.empty());
     }
-    private static void addTerrain(Path root)throws Exception{
+    static void addTerrain(Path root)throws Exception{
         var dir=root.resolve("dimensions/fixture/deep/region");
         var states=VanillaWorldRegistries.v26_4_1().blockStates();
         try(var region=AnvilRegionFile.open(dir,CENTER.regionX(),CENTER.regionZ(),false)){
@@ -472,7 +489,7 @@ public final class SavedWorldTcpAdmissionTest {
             next.writeTo(region,AnvilCompression.DEFLATE,77);
         }
     }
-    private static MovementCollisionWorld collision(Path root)throws IOException{
+    static MovementCollisionWorld collision(Path root)throws IOException{
         var columns=new HashMap<ChunkPos,WorldChunk>();
         var feed=feed(root);
         for(int x=CENTER.x()-1;x<=CENTER.x()+1;x++)for(int z=CENTER.z()-1;z<=CENTER.z()+1;z++){
@@ -502,7 +519,7 @@ public final class SavedWorldTcpAdmissionTest {
             public boolean isAir(AuthoritativeMovement.Snapshot p,calcite.game.BlockPos pos){return state(pos.x(),pos.y(),pos.z())==0;}
         });
     }
-    private static Map<Path,byte[]> bytesByRelativePath(Path root)throws IOException{
+    static Map<Path,byte[]> bytesByRelativePath(Path root)throws IOException{
         var result=new HashMap<Path,byte[]>();
         try(var files=Files.walk(root)){
             for(var p:files.filter(Files::isRegularFile).toList()){
@@ -511,16 +528,16 @@ public final class SavedWorldTcpAdmissionTest {
         }
         return result;
     }
-    private static void checkSavedBytes(Path root,Map<Path,byte[]> before)throws IOException{
+    static void checkSavedBytes(Path root,Map<Path,byte[]> before)throws IOException{
         var after=bytesByRelativePath(root);
         equal(after.keySet(),before.keySet());
         for(var f:before.entrySet())require(Arrays.equals(f.getValue(),after.get(f.getKey())),"saved bytes changed: "+f.getKey());
     }
-    private static void until(java.util.function.BooleanSupplier condition)throws Exception{
+    static void until(java.util.function.BooleanSupplier condition)throws Exception{
         long until=System.nanoTime()+TimeUnit.SECONDS.toNanos(5);
         while(!condition.getAsBoolean()&&System.nanoTime()<until)Thread.sleep(2);
         require(condition.getAsBoolean(),"timed out awaiting owner result");
     }
-    private static void require(boolean value,String why){if(!value)throw new AssertionError(why);}
-    private static void equal(Object a,Object b){require(Objects.equals(a,b),a+" != "+b);}
+    static void require(boolean value,String why){if(!value)throw new AssertionError(why);}
+    static void equal(Object a,Object b){require(Objects.equals(a,b),a+" != "+b);}
 }

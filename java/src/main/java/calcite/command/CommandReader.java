@@ -96,7 +96,11 @@ final class CommandReader {
         }
     }
 
-    void snbt(boolean compound) {
+    void wildcardIdentifier() {
+        while (more() && (identifier(peek()) || peek()=='*' || peek()=='?')) at++;
+    }
+
+    Tag snbt(boolean compound) {
         var accepted=CommandSnbtPrefix.read(text,at).orElseThrow(() ->
                 new CommandParser.UnsupportedArgument("structured SNBT diagnostics"));
         at=accepted.end();
@@ -104,7 +108,9 @@ final class CommandReader {
             if (accepted.argument()==null) throw error(accepted.translation());
             throw error(accepted.translation(),accepted.argument());
         }
-        if (compound && !accepted.compound()) throw error("argument.nbt.expected.compound");
+        if (compound && !(accepted.value() instanceof calcite.wire.NbtCodec.CompoundTag))
+            throw error("argument.nbt.expected.compound");
+        return accepted.value();
     }
 
     void coordinates(int count,boolean integers,boolean localAllowed,String incomplete) {

@@ -10,9 +10,9 @@ at `2246d8100a78d9ab7784a3907e5d95fb0e051c80` using Java, without a runtime
 Brigadier or Minecraft dependency. Dimension-independent grammar includes the
 2,471 nodes, parent/redirect indices, executable bits, minimum permission levels
 and argument wire properties. These are extracted from the original immutable
-`src/command/tree.calx` Git object, plus entity names from
-`src/registry/builtin.calx`. The generated TSV is MIT-attributed and includes
-both source digests. It contains no sealed case inputs, answers or hashes; no
+`src/command/tree.calx` Git object, plus built-in registry names from
+`src/registry/builtin.calx` and saved-component exclusions from
+`src/registry/components.calx`. The MIT-attributed TSV includes source digests. It contains no sealed case inputs, answers or hashes; no
 Mojang JAR or archive contents are bundled. Mojang's MIT
 [Brigadier API](https://github.com/Mojang/brigadier) is a primary upstream
 source for dispatcher semantics, not a linked dependency here.
@@ -23,10 +23,15 @@ arguments, coordinates, entity-type registry validation, entity selectors (inclu
 selectors, score and advancement maps, bounds, duplicate rules and player-only
 constraints), block states and tag predicates using the production Java state
 registry, retained slot-range syntax, bounded typed SNBT prefix parsing, NBT path grammar and
-structured NBT translation diagnostics. Unported argument parsers return explicit
+structured NBT translation diagnostics. Item stacks use the complete stock name
+and saved-component registries, add/remove syntax, duplicate diagnostics, and a
+bounded real subset of component value codecs. Literal and translated text,
+valid typed entity/enchantment maps and scoreboard criterion syntax are also
+recognized. Style events are not executed, and unported shapes remain explicit
+unsupported cases. Unported argument parsers return explicit
 `unimplemented` rather than guessing a parse or treating the input as invalid.
-The largest remaining reason families are item stacks and predicates, registry-valued arguments, and a few
-complex component and loot-related grammars.
+The largest remaining reason families are synchronized registry names not available in the base grammar, time, worldgen
+arguments, complex item predicate terms and component value codecs.
 
 ## Build and measure
 
@@ -41,10 +46,18 @@ python3 tools/parity_inventory.py --upstream "$UPSTREAM" \
   --report /tmp/calcite-command-parse-parity.json
 ```
 
-The experimental slice matches **68,399/74,813 sealed parser cases**
-on both axes (exact pinned original Calcite output and independently recorded
-Vanilla digests), with 6,414 explicitly unimplemented and no mismatches. A
-targeted supplemental suite also checks fresh Mojang 26.4.1 diagnostic/UTF-16
+With only `--experimental-command-parse`, the slice matches **72,417/74,813
+sealed parser cases** on both axes, with 2,396 explicitly unimplemented. Add
+`--registry-snapshot PATH` to the same command to read synchronized names from
+the authenticated local 26.4.1 packet snapshot already used by the independent
+registry probe; with both flags **73,461/74,813** match, with 1,352 unimplemented.
+Neither configuration uses a Mojang bundle, and both have zero mismatches.
+With all three explicit flags, including `--vanilla-bundle PATH`, the same
+checksum-verified bundle used by the environment reader supplies world-registry
+names. This configuration matches **74,063/74,813**, with 750 unimplemented
+and no mismatches. The parser reads archive entry names only and does not ship
+Mojang archive bytes. Inline configured-feature and complex particle codecs
+remain unimplemented. A targeted supplemental suite also checks fresh Mojang 26.4.1 diagnostic/UTF-16
 results and expected refusals; those examples are not counted in the sealed
 numbers. The general native and Vanilla full gates do not pass. The strict
 slice gate also deliberately fails when this incomplete probe is selected

@@ -71,17 +71,19 @@ detached reference checkout at `oracle/jars/server-26.4.1.jar`. The inventory
 checks the pinned SHA-256 before passing the local path to the native adapter.
 Do not use an unpacked inner JAR or distribute the game bundle with the port.
 The native adapter's local data path does not opt the Java adapter into using
-the game bundle. Pass the two optional inputs explicitly to expand Java replay:
+the game bundle. Pass the optional inputs explicitly to expand Java replay:
 
 ```sh
 python3 tools/parity_inventory.py --upstream /tmp/calcite-oracle \
   --native-adapter /tmp/calcite-native-rig --native-receipt /tmp/calcite-native-rig.json \
   --registry-snapshot "$LOCAL_REGISTRY_EXPORT" --vanilla-bundle "$LOCAL_VANILLA_BUNDLE" \
+  --surface-assets "$LOCAL_GENERATED_SURFACE_EXPORT" \
   --gate native-full --report target/parity-inventory-assets.json
 ```
 
-The [registry export](JAVA-REGISTRIES-ORACLE.md) and
-[game bundle](JAVA-ENVIRONMENT-ORACLE.md) may be supplied independently. With
+The [registry export](JAVA-REGISTRIES-ORACLE.md),
+[game bundle](JAVA-ENVIRONMENT-ORACLE.md), and
+[material graph export](JAVA-SURFACE-MATERIALS.md) may be supplied independently. With
 an input omitted, its probe is unadvertised and its cases are still in the
 denominator. The [parity status matrix](JAVA-PARITY-STATUS.md) lists outcomes
 for each option. Windows-only cases remain unverified on Linux.

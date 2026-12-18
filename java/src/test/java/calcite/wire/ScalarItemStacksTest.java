@@ -138,6 +138,8 @@ public final class ScalarItemStacksTest {
             case UnitValue ignored -> "unit";
             case ScalarItemStacks.EnchantmentValue ignored -> throw new AssertionError("not an allowed scalar");
             case ScalarItemStacks.BundleValue ignored -> throw new AssertionError("not an allowed scalar");
+            case ScalarItemStacks.ContainerValue ignored -> throw new AssertionError("not an allowed scalar");
+            case ScalarItemStacks.DisplayProfile ignored -> throw new AssertionError("not an allowed scalar");
         };
     }
     private static String hex(byte[] bytes) { return HexFormat.of().formatHex(bytes); }

@@ -84,7 +84,7 @@ Use a separate process or a metered runtime before accepting untrusted plugins.
   capability and feature bits, and five lifecycle export declarations.
   `CalciteV1` ports wire bit layouts and call-gate ordering. A passed gate
   indicates admissibility only, not a Java implementation. `CalciteV1Core`
-  additionally ports thirty-four calls (IDs 0–9, 12, 25–29, 31, 33, 36, 38, 51–52, 66–70, 74–77, 135, 170 and 174) in a standalone
+  additionally ports thirty-five calls (IDs 0–9, 12, 25–29, 31, 33, 36, 38, 51–52, 66–70, 74–77, 135, 170, 174 and 196) in a standalone
   byte-array adapter: ABI version/capability queries, invocation I/O, strict
   UTF-8 and log quotas, a reserved read-only scratch target map, and stable
   retained-result retry. This is not an
@@ -199,6 +199,14 @@ Use a separate process or a metered runtime before accepting untrusted plugins.
   negative returns discard edits. Final selection can fall back to the vanilla
   destination if the world disappears. No respawn, storage or world change
   occurs. See [original HostBox fixture](../optional/chicory/fixtures/reference/PLAYER-RESPAWN.md).
+- Detached global `tick_start` rehearsal uses the upstream signed game-time
+  field, scopes the loan to its coordinator thread, and produces only ordered
+  world-clock proposals through ABI 196. The default core does not provide
+  them. Observation cannot rewrite the tick; a separate clock proposal
+  still requires capability and a writable, clock-enabled world snapshot.
+  Failed calls discard proposals. No time is changed, no packet is sent
+  and no scheduler hook is registered. See
+  [original HostBox fixture](../optional/chicory/fixtures/reference/TICK-CLOCK.md).
 - `calcite.plugin.PluginHostTest` builds and loads real fixture JARs with a full
   JDK. `LegacyBundleTest` exercises metadata validation and path rejection
   without extraction. `CalciteV1CoreTest` checks wire golden vectors and
