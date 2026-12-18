@@ -56,6 +56,9 @@ published comparison from 324 to 345 of the 1,155 items cases. The other
 810 remain unimplemented, with no mismatches or errors. The five original
 Calx round trips are separate from that published sweep.
 
+The detached [plain book projection](JAVA-STOCK-BOOKS.md) extends the
+same replay to 440 of the 1,155 cases against each reference.
+
 The ordinary rig does not advertise or handle items by default. The harness's --items-stock-slice selects the Java oracle's identically named opt-in flag. The explicit measurement still makes the opted-in slice gate incomplete; it neither passes a full gate nor changes default gate behavior. The sealed fixtures and expected digests are unchanged.
 
 To measure the stock slice locally, from the Java directory:

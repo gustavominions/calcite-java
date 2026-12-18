@@ -1,0 +1,74 @@
+module rig.stock_book_fixture
+
+import json.tree.{Json, Member, write_object}
+import nbt.tag.{Tag}
+import rig.frame.{Outcome}
+import rig.items.{ItemProbeCache, run_items_cached}
+import rig.nbt.{load_language}
+import rig.registries.{load_vanilla}
+import registry.registries.{Registries}
+
+fn hex(bytes: List<u8>) -> String {
+    let digits: [rune; 16] = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f']
+    var out = String()
+    for b in bytes {
+        out.push(digits[usize(u32(b) >> 4)])
+        out.push(digits[usize(b & 15)])
+    }
+    return out
+}
+
+fn probe(cache: mut ItemProbeCache, registries: Registries, form: str, value: String, blobs: List<List<u8>>, to: str) -> Outcome {
+    let input: List<Member> = [Member { key: "from", value: Json.Str(String(form)) },
+        Member { key: "value", value: Json.Str(value.copy()) },
+        Member { key: "to", value: Json.Str(String(to)) }]
+    return run_items_cached(input, blobs, registries, mut cache)
+}
+
+fn sample(cache: mut ItemProbeCache, registries: Registries, name: str, form: str, value: String, blobs: List<List<u8>> = []) {
+    let Outcome.Done { output: ho, .. } = probe(mut cache, registries, form, value.copy(), blobs.copy(), "hash") else panic("hash probe")
+    let Outcome.Done { blobs: wb, .. } = probe(mut cache, registries, form, value.copy(), blobs.copy(), "wire") else panic("wire probe")
+    let Outcome.Done { blobs: nb, .. } = probe(mut cache, registries, form, value.copy(), blobs.copy(), "nbt") else panic("NBT probe")
+    if wb.len() != 1 or nb.len() != 1 { panic("missing item output") }
+    let wire = hex(wb[0])
+    let nbt = hex(nb[0])
+    var raw = List<u8>()
+    write_object(mut raw, ho)
+    let hashes = String.from_utf8(raw)!
+    println("V\t{name}\t{wire}\t{nbt}\t{hashes}")
+}
+
+pub fn main() {
+    let loaded = load_vanilla()!
+    let r = loaded.registries
+    let item_index = r.find_builtin(String("item")) else panic("missing item registry")
+    let components = r.find_builtin(String("data_component_type")) else panic("missing component registry")
+    let items = r.builtin[item_index].entries.copy()
+    let count = r.builtin[components].entries.len()
+    let writable = loaded.items.value.builtin_id("data_component_type", String("minecraft:writable_book_content")) else panic("missing writable book component")
+    let written = loaded.items.value.builtin_id("data_component_type", String("minecraft:written_book_content")) else panic("missing written book component")
+    println("R\t26.4.1\t{items.len()}\t{count}")
+    println("C\t{writable}\tminecraft:writable_book_content")
+    println("C\t{written}\tminecraft:written_book_content")
+    for i in 0..items.len() {
+        let name = items[i].to_string()
+        var fields = JavaHashMap<String, Tag>()
+        fields.insert(String("id"), Tag.Str(name.copy()))
+        let stack = Tag.Compound(fields)
+        if let Tag.Compound(pages) = loaded.items.value.component(stack.copy(), String("minecraft:writable_book_content")) ?? Tag.End {
+            if not pages.is_empty() { panic("unexpected writable book prototype") }
+            println("E\t{i}")
+        }
+        if loaded.items.value.component(stack.copy(), String("minecraft:written_book_content")) != none {
+            panic("unexpected written book prototype")
+        }
+    }
+
+    var cache = ItemProbeCache.new(r, load_language()!)!
+    sample(mut cache, r, "default-write", "json", String("\{\"id\":\"writable_book\",\"components\":\{\"writable_book_content\":\{\}\}\}"))
+    sample(mut cache, r, "remove-write", "json", String("\{\"id\":\"writable_book\",\"components\":\{\"!writable_book_content\":\{\}\}\}"))
+    sample(mut cache, r, "override-write", "json", String("\{\"id\":\"paper\",\"components\":\{\"writable_book_content\":\{\}\}\}"))
+    sample(mut cache, r, "filtered-pages", "json", String("\{\"id\":\"writable_book\",\"components\":\{\"writable_book_content\":\{\"pages\":[\"short\",\{\"raw\":\"raw\",\"filtered\":\"f\"\}]\}\}\}"))
+    sample(mut cache, r, "written", "json", String("\{\"id\":\"written_book\",\"components\":\{\"written_book_content\":\{\"title\":\{\"raw\":\"t\",\"filtered\":\"F\"\},\"author\":\"a\",\"generation\":2,\"pages\":[\"p\",\{\"raw\":\"r\",\"filtered\":\"f\"\}],\"resolved\":true\}\}\}"))
+    sample(mut cache, r, "written-empty", "json", String("\{\"id\":\"written_book\",\"components\":\{\"written_book_content\":\{\"title\":\"\",\"author\":\"\"\}\}\}"))
+}

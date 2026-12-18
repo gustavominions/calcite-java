@@ -94,7 +94,8 @@ public final class StockItemData {
             if (!(e.getKey() instanceof String key)) return Read.unsupported("component map key");
             boolean remove = key.startsWith("!");
             Component type = COMPONENTS.get(whole(remove ? key.substring(1) : key));
-            if (type == null || !detached && (type == Component.FOOD || type == Component.POTION_CONTENTS || type == Component.BEES)) return Read.unsupported("stock item component is outside the scalar subset");
+            if (type == null || !detached && (type == Component.FOOD || type == Component.POTION_CONTENTS
+                    || type == Component.BEES || type == Component.WRITABLE_BOOK || type == Component.WRITTEN_BOOK)) return Read.unsupported("stock item component is outside the scalar subset");
             if (!seen.add(type)) return Read.unsupported("ambiguous duplicate stock component");
             Object value = e.getValue();
             Value typed = null;
@@ -194,6 +195,11 @@ public final class StockItemData {
                     }
                     typed = new EnchantmentValue(index, level);
                 }
+            } else if (type == Component.WRITABLE_BOOK || type == Component.WRITTEN_BOOK) {
+                var book = StockBooks.read(value, nbt, type == Component.WRITTEN_BOOK);
+                if (book == null) return Read.unsupported("only plain stock book title and pages are projected");
+                typed = book.book();
+                why = book.error();
             } else if (type == Component.BEES) {
                 typed = readHive(value, nbt);
                 if (typed == null) return Read.unsupported("only stock bee identity and hive timers are projected");
@@ -270,6 +276,17 @@ public final class StockItemData {
                         for (String line : lore.lines()) entries.add(new StringTag(line));
                         yield new ListTag(entries.isEmpty() ? 0 : 8, entries);
                     }
+                    case WritableBook book -> book.pages().isEmpty() ? emptyCompound()
+                            : new CompoundTag(Map.of("pages", savedPages(book.pages())));
+                    case WrittenBook book -> {
+                        var fields = new HashMap<String,Tag>();
+                        fields.put("title", savedBookText(book.title()));
+                        fields.put("author", new StringTag(book.author()));
+                        if (book.generation() != 0) fields.put("generation", new IntTag(book.generation()));
+                        if (!book.pages().isEmpty()) fields.put("pages", savedPages(book.pages()));
+                        if (book.resolved()) fields.put("resolved", new ByteTag((byte)1));
+                        yield new CompoundTag(fields);
+                    }
                     case HiveOccupants hive -> {
                         var bees = new ArrayList<Tag>();
                         for (var bee : hive.bees()) {
@@ -337,14 +354,14 @@ public final class StockItemData {
 
     static byte[] toClientboundStack(Stack stack, boolean detached) throws ProtocolException {
         var w = new PacketWriter();
-        (detached ? REGISTRY.stockHiveCodec() : REGISTRY.stockLiteralCodec()).write(w, stack);
+        (detached ? REGISTRY.stockBookCodec() : REGISTRY.stockLiteralCodec()).write(w, stack);
         return w.toByteArray();
     }
 
     public static Stack fromClientboundStack(PacketReader r) throws ProtocolException { return fromClientboundStack(r, false); }
 
     static Stack fromClientboundStack(PacketReader r, boolean detached) throws ProtocolException {
-        return (detached ? REGISTRY.stockHiveCodec() : REGISTRY.stockLiteralCodec()).read(r);
+        return (detached ? REGISTRY.stockBookCodec() : REGISTRY.stockLiteralCodec()).read(r);
     }
 
     private static Stack normalize(Stack raw, boolean detached) throws ProtocolException {
@@ -407,6 +424,20 @@ public final class StockItemData {
                 for (String line : lore.lines()) littleInt(h, hashString(line));
                 h.update(5);
             }
+            case WritableBook book -> {
+                var fields = new ArrayList<HashEntry>();
+                if (!book.pages().isEmpty()) fields.add(new HashEntry(hashString("pages"), hashBookPages(book.pages())));
+                return hashMap(fields);
+            }
+            case WrittenBook book -> {
+                var fields = new ArrayList<HashEntry>();
+                fields.add(new HashEntry(hashString("title"), hashBookText(book.title())));
+                fields.add(new HashEntry(hashString("author"), hashString(book.author())));
+                if (book.generation() != 0) fields.add(new HashEntry(hashString("generation"), hash(new NumberValue(book.generation()))));
+                if (!book.pages().isEmpty()) fields.add(new HashEntry(hashString("pages"), hashBookPages(book.pages())));
+                if (book.resolved()) fields.add(new HashEntry(hashString("resolved"), hash(new FlagValue(true))));
+                return hashMap(fields);
+            }
             case HiveOccupants hive -> {
                 h.update(4);
                 var identity = new ArrayList<HashEntry>();
@@ -454,6 +485,32 @@ public final class StockItemData {
                 return hashMap(fields);
             }
         }
+        return (int) h.getValue();
+    }
+
+    private static CompoundTag savedBookText(BookText text) {
+        var fields = new HashMap<String,Tag>();
+        fields.put("raw", new StringTag(text.raw()));
+        if (text.filtered() != null) fields.put("filtered", new StringTag(text.filtered()));
+        return new CompoundTag(fields);
+    }
+
+    private static ListTag savedPages(List<BookText> pages) {
+        return new ListTag(10, pages.stream().map(p -> (Tag)savedBookText(p)).toList());
+    }
+
+    private static int hashBookText(BookText text) {
+        var fields = new ArrayList<HashEntry>();
+        fields.add(new HashEntry(hashString("raw"), hashString(text.raw())));
+        if (text.filtered() != null) fields.add(new HashEntry(hashString("filtered"), hashString(text.filtered())));
+        return hashMap(fields);
+    }
+
+    private static int hashBookPages(List<BookText> pages) {
+        var h = new CRC32C();
+        h.update(4);
+        for (var page : pages) littleInt(h, hashBookText(page));
+        h.update(5);
         return (int) h.getValue();
     }
 
@@ -714,7 +771,7 @@ public final class StockItemData {
 
     private static CompoundTag emptyCompound() { return new CompoundTag(Map.of()); }
 
-    private static Integer intValue(Object v, boolean nbt) {
+    static Integer intValue(Object v, boolean nbt) {
         if (!nbt) {
             if (!(v instanceof NumberToken token)) return null;
             return new BigDecimal(token.text()).intValue();
@@ -730,7 +787,7 @@ public final class StockItemData {
         };
     }
 
-    private static Double nbtNumber(Object value) {
+    static Double nbtNumber(Object value) {
         return switch (value) {
             case ByteTag n -> (double) n.value();
             case ShortTag n -> (double) n.value();

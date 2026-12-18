@@ -145,6 +145,8 @@ public final class ScalarItemStacksTest {
             case ScalarItemStacks.FoodValue ignored -> throw new AssertionError("not an allowed scalar");
             case ScalarItemStacks.PotionValue ignored -> throw new AssertionError("not an allowed scalar");
             case ScalarItemStacks.HiveOccupants ignored -> throw new AssertionError("not an allowed scalar");
+            case ScalarItemStacks.WritableBook ignored -> throw new AssertionError("not an allowed scalar");
+            case ScalarItemStacks.WrittenBook ignored -> throw new AssertionError("not an allowed scalar");
         };
     }
     private static String hex(byte[] bytes) { return HexFormat.of().formatHex(bytes); }
