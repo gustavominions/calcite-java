@@ -234,6 +234,72 @@ public final class ExperienceOrb {
         count = data.count() > 0 ? data.count() : 1;
     }
 
+    /** Reads the saved position and motion only; the shared body/identity loader remains separate. */
+    public boolean restoreMotionFields(CompoundTag entity) {
+        var fields = entity.children();
+        Vec3 p = vector(fields.get("Pos"));
+        var loaded = new Vec3(Math.clamp(p.x(), -30000512.0, 30000512.0),
+                Math.clamp(p.y(), -20000000.0, 20000000.0), Math.clamp(p.z(), -30000512.0, 30000512.0));
+        if (!Double.isFinite(loaded.x()) || !Double.isFinite(loaded.y()) || !Double.isFinite(loaded.z())) return false;
+        var v = vector(fields.get("Motion"));
+        position = loaded;
+        velocity = new Vec3(limitMotion(v.x()), limitMotion(v.y()), limitMotion(v.z()));
+        syncRequired = true;
+        return true;
+    }
+
+    /** Updates the two movement fields in the caller's existing entity record. */
+    public void saveMotionFields(Map<String, Tag> entity) {
+        entity.put("Pos", vectorTag(position));
+        entity.put("Motion", vectorTag(velocity));
+    }
+
+    private static double limitMotion(double value) { return Math.abs(value) > 10 ? 0 : value; }
+
+    private static ListTag vectorTag(Vec3 v) {
+        return new ListTag(6, List.of(new DoubleTag(v.x()), new DoubleTag(v.y()), new DoubleTag(v.z())));
+    }
+
+    private static Vec3 vector(Tag tag) {
+        switch (tag) {
+            case IntArrayTag array -> {
+                var values = array.value();
+                if (values.length >= 3) return new Vec3(values[0], values[1], values[2]);
+            }
+            case LongArrayTag array -> {
+                var values = array.value();
+                if (values.length >= 3) return new Vec3(values[0], values[1], values[2]);
+            }
+            case ByteArrayTag array -> {
+                var values = array.value();
+                if (values.length >= 3) return new Vec3(values[0], values[1], values[2]);
+            }
+            case ListTag list -> {
+                var values = new double[3];
+                int found = 0;
+                for (Tag child : list.elements()) {
+                    if (child instanceof CompoundTag compound && compound.children().size() == 1
+                            && compound.children().containsKey("")) child = compound.children().get("");
+                    Double value = switch (child) {
+                        case ByteTag n -> (double) n.value();
+                        case ShortTag n -> (double) n.value();
+                        case IntTag n -> (double) n.value();
+                        case LongTag n -> (double) n.value();
+                        case FloatTag n -> (double) n.value() + 0.0;
+                        case DoubleTag n -> n.value() + 0.0;
+                        default -> null;
+                    };
+                    if (value != null) {
+                        values[found++] = value;
+                        if (found == 3) return new Vec3(values[0], values[1], values[2]);
+                    }
+                }
+            }
+            case null, default -> {}
+        }
+        return new Vec3(0, 0, 0);
+    }
+
     /** The orb's own NBT plus its gravity flag. The caller supplies the rest of the entity body. */
     public void saveTickFields(Map<String, Tag> entity) {
         if (noGravity) entity.put("NoGravity", new ByteTag((byte) 1));
