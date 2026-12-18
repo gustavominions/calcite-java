@@ -70,6 +70,12 @@ public final class GeneratedFeatureHandoffTest {
         checkMushrooms(mushrooms, biome, facts, false);
         checkMushrooms(mushrooms, biome, facts, true);
         System.out.println("Generated mushroom marks: firm support stays, no support clears, unknown support withholds ticks");
+
+        var snowy = region(bases, facts, biome, surface, shape);
+        place(new PlacedBlockFeature(snowySequence(), facts, bounds), snowy, new Pos(-24, -55, 54), 1);
+        checkSnowy(snowy, biome, facts, false);
+        checkSnowy(snowy, biome, facts, true);
+        System.out.println("Generated snowy marks: native ground marks, snow tag, both property edits and pending tick guard");
     }
 
     private static FeatureRegion region(List<NoiseTerrain.Chunk> bases, FeatureFacts facts, ClimateBiomeSource.Resolver biome,
@@ -105,6 +111,16 @@ public final class GeneratedFeatureHandoffTest {
                 placement(simple("brown_mushroom", false), offset(2L)),
                 placement(simple("air", false), offset(2L, -1L)),
                 placement(simple("granite", true), offset(4L)));
+        return placement(Map.of("type", "minecraft:sequence", "features", features), List.of());
+    }
+
+    private static Map<String, Object> snowySequence() {
+        var snowyPodzol = Map.of("type", "minecraft:simple_block",
+                "to_place", Map.of("id", "minecraft:podzol", "properties", Map.of("snowy", "true")));
+        var features = List.of(placement(simple("magma_block", false), List.of()),
+                placement(simple("grass_block", false), offset(0L, 1L)), placement(simple("snow", false), offset(0L, 2L)),
+                placement(simple("magma_block", false), offset(2L)), placement(snowyPodzol, offset(2L, 1L)),
+                placement(simple("air", false), offset(2L, 2L)), placement(simple("granite", true), offset(4L)));
         return placement(Map.of("type", "minecraft:sequence", "features", features), List.of());
     }
 
@@ -264,6 +280,42 @@ public final class GeneratedFeatureHandoffTest {
         }
         require(pass.takeAfterMarks().isEmpty() && owner.edits.size() == 1,
                 "mushroom path yielded ticks twice or repeated the completed prefix");
+    }
+
+    private static void checkSnowy(FeatureRegion generated, ClimateBiomeSource.Resolver biome, FeatureFacts facts,
+                                   boolean unknown) throws Exception {
+        var center = generated.handoff(CENTER, quartNeighborhood(biome, CENTER));
+        hash("601199350e5aabedde98ae9adcea7dac76ba50af79717c3ba1ce3b708829d9aa", observe(center));
+        var grass = new calcite.game.BlockPos(-24, -54, 54);
+        var podzol = new calcite.game.BlockPos(-22, -54, 54);
+        var column = center.terrain().column();
+        if (unknown) column.setBlock(podzol.x() & 15, podzol.y(), podzol.z() & 15, 1);
+        var light = WorldLighting.initializeFreshNeighborhood(CENTER, columns(generated, biome, center), true);
+        var owner = new StockWaterPostProcessTest.ChunkWaterOwner(CENTER, column, light);
+        var pass = new GeneratedPostMarks(center, light, owner, facts);
+        light.propagateChunk(CENTER);
+        light.runLightUpdates();
+        var queues = pass.takeAfterMarks();
+        light.runLightUpdates();
+        if (queues.isEmpty()) queues = pass.takeAfterMarks();
+        var grassEdit = new StockWaterPostProcessTest.Edit(grass, 8, 276);
+        require(owner.state(grass) == 8, "marked grass did not become snowy");
+        if (unknown) {
+            require(queues.isEmpty() && owner.state(podzol) == 1 && owner.edits.equals(List.of(grassEdit)),
+                    "unknown mark did not preserve the completed prefix and pending queues");
+        } else {
+            var podzolEdit = new StockWaterPostProcessTest.Edit(podzol, 13, 276);
+            require(owner.edits.equals(List.of(grassEdit, podzolEdit)) && owner.state(podzol) == 13,
+                    "snowy property writes did not follow native mark order");
+            require(queues.orElseThrow().equals(center.ticks()), "snowy marks lost the original tick queue");
+            for (String cover : List.of("snow", "snow_block", "powder_snow")) {
+                int above = SurfaceAssets.state("minecraft:" + cover);
+                require(StockSnowyPostProcess.after(facts, 11066, above) == 11065, "mycelium snow tag missed " + cover);
+            }
+            require(StockSnowyPostProcess.after(facts, 11065, 0) == 11066, "mycelium did not clear stale snowy flag");
+        }
+        require(pass.takeAfterMarks().isEmpty() && owner.edits.size() == (unknown ? 1 : 2),
+                "snowy marks were replayed or released ticks again");
     }
 
     private static void verifyTickOwner(SavedChunkTicks.Queues pending) {

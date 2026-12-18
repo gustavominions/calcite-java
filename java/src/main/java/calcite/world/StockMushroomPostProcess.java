@@ -2,7 +2,6 @@ package calcite.world;
 
 /** The dry brown/red mushroom shape result on known static stock supports. */
 final class StockMushroomPostProcess {
-    static final int FLAGS = 276;
     private static final int RED = SurfaceAssets.state("minecraft:red_mushroom");
     private static final int BROWN = SurfaceAssets.state("minecraft:brown_mushroom");
     private static final int AIR = SurfaceAssets.state("minecraft:air");

@@ -8,6 +8,7 @@ import java.util.Optional;
 
 /** Owner-confined post-light pass for the supported stock mark slices. */
 final class GeneratedPostMarks {
+    private static final int POST_SHAPE_FLAGS = 276;
     private static final int WATER = SurfaceAssets.state("minecraft:water"), AIR = SurfaceAssets.state("minecraft:air");
     private static final int STONE = SurfaceAssets.state("minecraft:stone"), DEEPSLATE = SurfaceAssets.state("minecraft:deepslate");
     private static final int MAGMA = SurfaceAssets.state("minecraft:magma_block"), SOUL_SAND = SurfaceAssets.state("minecraft:soul_sand");
@@ -59,16 +60,23 @@ final class GeneratedPostMarks {
             var support = pos.offset(0, -1, 0);
             int below = state(column, support);
             if (owner.state(support) != below) return false;
-            int after = StockMushroomPostProcess.after(facts, before, below);
-            if (after < 0) return false;
-            if (before != after
-                    && !owner.write(pos, after, StockMushroomPostProcess.FLAGS, FlowingFluid.UPDATE_LIMIT))
-                return false;
-            return state(column, pos) == after;
+            return applyShape(column, pos, before, StockMushroomPostProcess.after(facts, before, below));
+        }
+        if (StockSnowyPostProcess.supports(facts, before)) {
+            var cover = pos.offset(0, 1, 0);
+            int above = state(column, cover);
+            if (owner.state(cover) != above) return false;
+            return applyShape(column, pos, before, StockSnowyPostProcess.after(facts, before, above));
         }
         int expected = enclosedBubble(pos);
         return expected >= 0 && before == WATER && StockWaterPostProcess.apply(owner, pos)
                 && state(column, pos) == expected;
+    }
+
+    private boolean applyShape(WorldChunk column, BlockPos pos, int before, int after) {
+        if (after < 0) return false;
+        if (before != after && !owner.write(pos, after, POST_SHAPE_FLAGS, FlowingFluid.UPDATE_LIMIT)) return false;
+        return state(column, pos) == after;
     }
 
     private int enclosedBubble(BlockPos pos) {
