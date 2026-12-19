@@ -99,6 +99,7 @@ final class LiveFireworks {
         rockets.put(uuid,rocket);dirty.add(column);return true;
     }
     void follow(int entity,AuthoritativeMovement.Snapshot player){followers.put(entity,player);}
+    void forgetPlayer(int entity){followers.remove(entity);}
     int attachedCount(int entity){return (int)rockets.values().stream().filter(r->r.attached!=null&&r.attached==entity).count();}
     void tick(Collection<ChunkPos> active,LiveExperienceOrbs.Activate activate)throws IOException {
         var ticking=Set.copyOf(active);

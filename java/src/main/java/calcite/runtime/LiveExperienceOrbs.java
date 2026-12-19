@@ -85,6 +85,7 @@ final class LiveExperienceOrbs {
         return ()->{for(var r:staged)orbs.put(r.orb.uuid(),r);if(!staged.isEmpty())dirty.add(at);};
     }
     void viewer(UUID key,ExperienceOrb.Player player){viewers.put(key,player);}
+    void forgetPlayer(int entity){viewers.values().removeIf(player->player.id()==entity);}
     @FunctionalInterface interface Activate { void at(ChunkPos pos)throws IOException; }
     void tick(Collection<ChunkPos> ticking,long gameTime,Activate activate)throws IOException {
         var active=java.util.Set.copyOf(ticking);

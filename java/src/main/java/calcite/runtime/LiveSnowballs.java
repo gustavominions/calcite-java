@@ -90,6 +90,7 @@ final class LiveSnowballs {
     void follow(UUID id,int entity,AuthoritativeMovement.Snapshot player){
         if(player.loaded()&&player.profile().body().alive())players.put(id,new Player(entity,player.box().inflate(.3,.3,.3)));
     }
+    void forgetPlayer(int entity){players.values().removeIf(player->player.entity()==entity);}
     void tick(Collection<ChunkPos> active,LiveExperienceOrbs.Activate activate)throws IOException{
         var ticking=Set.copyOf(active);
         for(var ball:List.copyOf(balls.values())){

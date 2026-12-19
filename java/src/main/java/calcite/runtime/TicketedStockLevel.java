@@ -24,6 +24,7 @@ public final class TicketedStockLevel implements AutoCloseable {
     private record Player(ChunkPos position,boolean holds) {}
     private final Map<Integer,Player> players=new HashMap<>();
     private boolean closed,dirty;
+    private java.util.function.IntConsumer playerLeft;
     private int nextHold=-1;
     /** An independent temporary player-distance ticket, released after a respawn handoff. */
     final class SpawnHold implements AutoCloseable {
@@ -145,9 +146,18 @@ public final class TicketedStockLevel implements AutoCloseable {
             players.put(entity,new Player(at,holds));dirty=true;
         }
     }
+    void onPlayerLeave(java.util.function.IntConsumer listener){
+        check();if(playerLeft!=null)throw new IllegalStateException("ticket player exit already bound");
+        playerLeft=Objects.requireNonNull(listener);
+    }
     void leave(int entity){
         check();var old=players.remove(entity);
-        if(old!=null&&old.holds()){graph.removePlayer(old.position().pack(),entity);dirty=true;}
+        if(old==null)return;
+        try{
+            if(old.holds()){graph.removePlayer(old.position().pack(),entity);dirty=true;}
+        }finally{
+            if(playerLeft!=null)playerLeft.accept(entity);
+        }
     }
     /** Call once after all sessions have reported movement for this world tick. */
     public void settleBetweenTicks(){

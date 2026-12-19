@@ -421,6 +421,13 @@ public final class LiveItemEntities {
     void followSnowballs(UUID id,int entity,calcite.game.AuthoritativeMovement.Snapshot player){
         check();snowballs.follow(id,entity,player);mobs.follow(id,entity,player);
     }
+    void forgetPlayer(int entity){
+        check();
+        fireworks.forgetPlayer(entity);
+        snowballs.forgetPlayer(entity);
+        orbs.forgetPlayer(entity);
+        mobs.forgetPlayer(entity);
+    }
     List<LiveResidentMobs.Attack> mobAttacks(){check();return mobs.attacks();}
     int attachedFireworks(int entity){check();return fireworks.attachedCount(entity);}
     List<LiveExperienceOrbs.Pickup> orbCollections(){check();return orbs.collections();}

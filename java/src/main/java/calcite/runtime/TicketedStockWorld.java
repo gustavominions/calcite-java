@@ -237,6 +237,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         items=new LiveItemEntities(new LiveItemPhysics(level,calcite.game.MovementShapeCatalog.builtin(),min,max,
                 grazingEdits,save.mobGriefing()),
                 storage,ids,java.util.UUID::randomUUID);
+        level.onPlayerLeave(items::forgetPlayer);
         itemSave=save;
     }
     private void flushItems()throws IOException {

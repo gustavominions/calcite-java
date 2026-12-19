@@ -156,6 +156,10 @@ final class LiveResidentMobs {
                 &&mode!=calcite.game.AuthoritativeMovement.Mode.SPECTATOR)
             players.put(id,new Player(entity,player.position(),player.box()));
     }
+    void forgetPlayer(int entity){
+        players.values().removeIf(player->player.entity()==entity);
+        nearbyPlayers.values().removeIf(player->player.entity()==entity);
+    }
     List<Attack> attacks(){return List.copyOf(attacks);}
     void breedingSpawn(java.util.function.Predicate<LiveItemEntities.NaturalSpawn> gate){
         breedingGate=Objects.requireNonNull(gate);

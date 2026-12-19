@@ -385,6 +385,8 @@ public final class PreparedCohortService {
                         }
                     }
                     afterTick.beforeTick(number);
+                    // Retire exits that arrived between ticks before levels use their previous positions.
+                    for(var slot:gates.snapshot())if(slot.finished)slot.closeOwner();
                     Optional<byte[]> periodicTime=Optional.empty();
                     if(worldFactory!=null){
                         var shared=ticketed.getNow(null);
