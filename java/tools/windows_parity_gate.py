@@ -11,6 +11,8 @@ import sys
 
 sys.dont_write_bytecode = True
 from parity_inventory import read_sealed_cases
+from merge_parity_inventory import SYSTEMS, merge
+from parity_inventory import reference_description
 from reference_profiles import add_reference_argument, load_reference, require
 
 PROBES = ("allow_list", "packs")
@@ -68,7 +70,7 @@ def main():
     try:
         require(os.name == "nt" and platform.system() == "Windows",
                 "run this gate with native Windows Python, Java and the native Windows adapter")
-        manifest, expected, _, _ = load_reference(args.upstream, args.reference)
+        manifest, expected, quarantine, identity = load_reference(args.upstream, args.reference)
         cases = windows_cases(args.upstream, manifest, expected)
         bundle = args.upstream / manifest["optional_game_data"]["path"]
         require(bundle.is_file(), f"place the pinned official bundle at {bundle} for the native adapter")
@@ -86,6 +88,16 @@ def main():
             command.extend(("--probe", probe))
         subprocess.run(command, check=True)
         report = json.loads(args.report.read_text(encoding="utf-8"))
+        scopes = {}
+        for probe, sealed in expected.items():
+            fixtures = read_sealed_cases(args.upstream, probe, manifest["fixture_files"])
+            for ident in sealed["hashes"]:
+                system = fixtures[ident][1].get("system")
+                require(system is None or system in SYSTEMS, f"unsupported platform: {system}")
+                scopes[probe, ident] = SYSTEMS if system is None else {system}
+        # Reject inconsistent case accounting and fingerprints before interpreting
+        # absent entries in remaining_cases as matches.
+        merge([report], reference_description(manifest, expected, quarantine, identity), expected, scopes)
         summary = summarize(report, cases)
         print(json.dumps({"windows_cases": WINDOWS_CASES, "results": summary}, indent=2))
         # Portable cases in the same report remain available for the cross-platform gate.
