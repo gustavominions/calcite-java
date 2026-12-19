@@ -40,8 +40,8 @@ final class StockStructurePlacement {
         temples=new JungleTemplePlacement(region,facts,cx,cz);
         huts=new SwampHutPlacement(region,cx,cz);
         igloos=new IglooPlacement(templates,facts,region,cx,cz);
-        shipwrecks=new ShipwreckPlacement(templates,this.templates,facts,region,cx,cz);
-        ruins=new OceanRuinPlacement(templates,this.templates,facts,region,cx,cz,seed);
+        shipwrecks=new ShipwreckPlacement(templates,facts,region,cx,cz);
+        ruins=new OceanRuinPlacement(templates,facts,region,cx,cz,seed);
         portals=new RuinedPortalPlacement(templates,facts,region,cx,cz);
         mines=new MineshaftPlacement(region,facts,cx,cz);
         fortresses=new FortressPlacement(region,facts,cx,cz);

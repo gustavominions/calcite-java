@@ -126,17 +126,21 @@ final class TemplateDecoration {
             if(current!=null)result.add(new Entry(current,b.y()));
         }
         processing.finish(processors,result,x,y,z,random);
+        var liquids=new StockTemplateFluids(w);
         for(var entry:result) {
             var b=entry.block();var pos=new Pos(b.x(),b.y(),b.z());
             if(!inside(pos,bounds)||!w.canWrite(pos))continue;
             int state=StockBlockTransforms.rotate(b.state(),turn);
             if(facts.blockEntity(state))StockTemplateBlockEntities.kind(state,b.data());
+            int previous=w.state(pos);
             if(!w.set(pos,state,flags))continue;
             if(facts.blockEntity(state)) {
                 long loot=b.data()!=null&&b.data().children().containsKey("LootTable")?random.nextLong():0;
                 w.templateEntity(pos,state,b.data(),loot);
             }
+            liquids.placed(pos,state,previous);
         }
+        liquids.refill();
         for(var entity:t.entityAnchors()) {
             int[] at=StructureStarts.transform(entity.x(),entity.z(),turn,0,0);
             var pos=new Pos(x+at[0],y+entity.y(),z+at[1]);

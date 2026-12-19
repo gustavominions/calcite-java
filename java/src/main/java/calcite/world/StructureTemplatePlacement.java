@@ -78,9 +78,9 @@ final class StructureTemplatePlacement {
                 continue;
             }
             int state=StockBlockTransforms.rotate(StockBlockTransforms.mirror(block.state(),mirror),turn);
-            blocks.add(new BlockAt(pos,waterlog(state,pos),block.data()));
+            blocks.add(new BlockAt(pos,state,block.data()));
         }
-        for(var block:blocks)placeBlock(block,random,2);
+        placeBlocks(blocks,random,2,true);
         for(var marker:markers) {
             var at=marker.getKey();String name=marker.getValue();
             if(name.startsWith("Chest")) {
@@ -126,7 +126,7 @@ final class StructureTemplatePlacement {
                 var pos=new FeatureRegion.Pos(x+at[0],y+b.y(),z+at[1]);
                 if(region.canWrite(pos))blocks.add(new BlockAt(pos,rotate(b.state(),turn),b.data()));
             }
-            for(var block:blocks)placeBlock(block,random,2);
+            placeBlocks(blocks,random,2,true);
             for(var entity:template.entityAnchors()) {
                 int[] at=StructureStarts.transform(entity.x(),entity.z(),turn,0,0);
                 if(region.canWrite(new FeatureRegion.Pos(x+at[0],y+entity.y(),z+at[1])))
@@ -171,12 +171,12 @@ final class StructureTemplatePlacement {
             }
             if(!overwrite&&kind.equals("minecraft:air")) continue;
             var pos=new FeatureRegion.Pos(bx,by,bz);
-            var placed=new BlockAt(pos,waterlog(rotate(state,turn),pos),block.data());
+            var placed=new BlockAt(pos,rotate(state,turn),block.data());
             blocks.add(placed);
             if(kind.equals("minecraft:jigsaw"))jigs.add(placed);
         }
         // End city templates explicitly ignore template entities.
-        for(var block:blocks) placeBlock(block,random,2);
+        placeBlocks(blocks,random,2,true);
         for(var marker:markers) {
             var at=marker.getKey();String name=marker.getValue();
             if(name.startsWith("Chest")) {
@@ -278,14 +278,24 @@ final class StructureTemplatePlacement {
             if(!inside(bx,by,bz)) continue;
             state=rotate(state,turn);
             var pos=new FeatureRegion.Pos(bx,by,bz);
-            blocks.add(new BlockAt(pos,water?waterlog(state,pos):state,data));
+            blocks.add(new BlockAt(pos,state,data));
         }
         // Jigsaw elements use known shape and client-update flags.
-        for(var block:blocks)placeBlock(block,random,18);
+        placeBlocks(blocks,random,18,water);
         for(var entity:template.entityAnchors()) {
             int[] at=StructureStarts.transform(entity.x(),entity.z(),turn,0,0);
             if(inside(x+at[0],y+entity.y(),z+at[1]))StockTemplateEntities.place(entity,region,x,y,z,turn);
         }
+    }
+
+    private void placeBlocks(List<BlockAt> blocks,WorldgenRandom random,int flags,boolean waterlogging) {
+        var liquids=waterlogging?new StockTemplateFluids(region):null;
+        for(var block:blocks) {
+            int previous=liquids==null?FeatureRegion.AIR:region.state(block.pos);
+            placeBlock(block,random,flags);
+            if(liquids!=null) liquids.placed(block.pos,block.state,previous);
+        }
+        if(liquids!=null) liquids.refill();
     }
 
     private void placeBlock(BlockAt block,WorldgenRandom random,int flags) {
@@ -300,16 +310,6 @@ final class StructureTemplatePlacement {
 
     private boolean inside(int x,int y,int z) {
         return (x>>4)==cx&&(z>>4)==cz&&y>=region.level().minY()+1&&y<region.level().topExclusive();
-    }
-
-    int waterlog(int state,FeatureRegion.Pos pos) {
-        int logged=FeatureFacts.property(state,"waterlogged","true");
-        if(logged<0) return state;
-        int old=region.state(pos);
-        if(facts.fluid(old)==0) return state;
-        if(!FeatureFacts.block(old).equals("minecraft:water")||!facts.fluidSource(old))
-            throw new UnsupportedOperationException("flowing template waterlogging");
-        return logged;
     }
 
     private List<Map<?,?>> processors(Tag value) {

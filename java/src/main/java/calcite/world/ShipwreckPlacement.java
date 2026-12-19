@@ -13,14 +13,13 @@ final class ShipwreckPlacement {
     private static final String[] TURNS={"NONE","CLOCKWISE_90","CLOCKWISE_180","COUNTERCLOCKWISE_90"};
     private record Marker(FeatureRegion.Pos pos,String table) {}
     private final StockStructureTemplates templates;
-    private final StructureTemplatePlacement blocks;
     private final FeatureFacts facts;
     private final FeatureRegion region;
     private final int cx,cz;
 
-    ShipwreckPlacement(StockStructureTemplates templates,StructureTemplatePlacement blocks,FeatureFacts facts,
+    ShipwreckPlacement(StockStructureTemplates templates,FeatureFacts facts,
                        FeatureRegion region,int cx,int cz) {
-        this.templates=templates; this.blocks=blocks; this.facts=facts; this.region=region; this.cx=cx; this.cz=cz;
+        this.templates=templates; this.facts=facts; this.region=region; this.cx=cx; this.cz=cz;
     }
 
     StructureStarts.Piece place(StructureStarts.Piece piece,WorldgenRandom random) {
@@ -58,6 +57,7 @@ final class ShipwreckPlacement {
         if(!template.palettes().isEmpty()) {
             int palette=WorldgenRandom.legacy(WorldgenRandom.positionSeed(x,y,z)).nextInt(template.palettes().size());
             var markers=new ArrayList<Marker>();
+            var liquids=new StockTemplateFluids(region);
             for(var block:template.palettes().get(palette)) {
                 int[] at=StructureStarts.transform(block.x(),block.z(),turn,4,15);
                 var p=new FeatureRegion.Pos(x+at[0],y+block.y(),z+at[1]);
@@ -81,13 +81,15 @@ final class ShipwreckPlacement {
                 if(kind.equals("minecraft:jigsaw")) throw new UnsupportedOperationException("shipwreck jigsaw marker");
                 if(facts.blockEntity(block.state())&&!kind.equals("minecraft:chest"))
                     throw new UnsupportedOperationException("shipwreck block entity requires handoff: "+kind);
-                int state=blocks.waterlog(StructureTemplatePlacement.rotate(block.state(),turn),p);
+                int previous=region.state(p),state=StructureTemplatePlacement.rotate(block.state(),turn);
                 if(!region.set(p,state,2)) throw new UnsupportedOperationException("shipwreck write outside region");
                 if(kind.equals("minecraft:chest")&&region.blockEntity(p,kind)) {
                     long lootSeed=block.data()==null?0:random.nextLong();
                     region.templateChest(p,block.data(),lootSeed);
                 }
+                liquids.placed(p,state,previous);
             }
+            liquids.refill();
             for(var marker:markers) {
                 var chest=marker.pos().move(0,-1,0);
                 if(region.blockEntity(chest,"minecraft:chest")) region.lootChest(chest,marker.table(),random.nextLong());

@@ -22,16 +22,15 @@ final class OceanRuinPlacement {
     private record Placed(FeatureRegion.Pos pos,int state,calcite.wire.NbtCodec.CompoundTag data,Long brushSeed) {}
     private record Marker(FeatureRegion.Pos pos,String name) {}
     private final StockStructureTemplates templates;
-    private final StructureTemplatePlacement blocks;
     private final FeatureFacts facts;
     private final FeatureRegion region;
     private final Set<String> ice;
     private final int cx,cz;
     private final long seed;
 
-    OceanRuinPlacement(StockStructureTemplates templates,StructureTemplatePlacement blocks,FeatureFacts facts,
+    OceanRuinPlacement(StockStructureTemplates templates,FeatureFacts facts,
                        FeatureRegion region,int cx,int cz,long seed) {
-        this.templates=templates; this.blocks=blocks; this.facts=facts; this.region=region; this.cx=cx; this.cz=cz; this.seed=seed;
+        this.templates=templates; this.facts=facts; this.region=region; this.cx=cx; this.cz=cz; this.seed=seed;
         ice=Set.copyOf(facts.resolve("block","#minecraft:ice"));
     }
 
@@ -92,6 +91,7 @@ final class OceanRuinPlacement {
                 out.set(index,new Placed(row.pos(),cold?SUSPICIOUS_GRAVEL:SUSPICIOUS_SAND,row.data(),loot.nextLong()));
                 replaced++;
             }
+            var liquids=new StockTemplateFluids(region);
             for(var row:out) {
                 var p=row.pos();
                 if(!inside(p)) continue;
@@ -99,12 +99,14 @@ final class OceanRuinPlacement {
                 if(kind.equals("minecraft:jigsaw")) throw new UnsupportedOperationException("ocean ruin jigsaw marker");
                 if(facts.blockEntity(row.state())&&row.brushSeed()==null)
                     throw new UnsupportedOperationException("ocean ruin block entity requires handoff: "+kind);
-                int state=blocks.waterlog(StructureTemplatePlacement.rotate(row.state(),turn),p);
+                int previous=region.state(p),state=StructureTemplatePlacement.rotate(row.state(),turn);
                 if(!region.set(p,state,2))
                     throw new UnsupportedOperationException("ocean ruin write outside region");
                 if(row.brushSeed()!=null&&region.blockEntity(p,kind))
                     region.lootBrushable(p,cold?"minecraft:archaeology/ocean_ruin_cold":"minecraft:archaeology/ocean_ruin_warm",row.brushSeed());
+                liquids.placed(p,state,previous);
             }
+            liquids.refill();
             // Data markers are filtered from the original template, independent of integrity.
             for(var marker:markers) {
                 var p=marker.pos();
