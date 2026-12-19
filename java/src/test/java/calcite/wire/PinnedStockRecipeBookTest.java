@@ -48,6 +48,7 @@ public final class PinnedStockRecipeBookTest {
         equal(true,restoredSpecial.highlighted(POT));
         equal(true,restoredSpecial.highlighted(REPAIR));
         equal(new Add(List.of(),true),restoredSpecial.snapshot());
+        bytes(samples.get("special-only-saved"),NbtCodec.writeNetwork(new CompoundTag(Map.of("recipeBook",restoredSpecial.pack()))));
 
         var mixedData = saved(samples,"mixed");
         var restoredMixed = restored(stock,mixedData,samples,"mixed");
@@ -59,6 +60,13 @@ public final class PinnedStockRecipeBookTest {
         equal(1473,mixed.getFirst().displayId());
         equal(List.of(false,true,true,true,true,true,true,true,true,false,true),
                 mixed.stream().map(Entry::highlighted).toList());
+        bytes(samples.get("mixed-saved"),NbtCodec.writeNetwork(new CompoundTag(Map.of("recipeBook",restoredMixed.pack()))));
+        restoredMixed.accept(readSeen(writeSeen(new Seen(mixed.get(4).displayId()))));
+        equal(List.of(false,false,false,false,false,false,false,false,false,false,true),
+                restoredMixed.snapshot().entries().stream().map(Entry::highlighted).toList());
+        equal(true,restoredMixed.highlighted(STONE));
+        equal(restoredMixed.snapshot(),PlayerRecipeBook.fromSaved(stock.catalog(),
+                new CompoundTag(Map.of("recipeBook",restoredMixed.pack()))).orElseThrow().snapshot());
         var duplicate = player(List.of(STICK,STICK),List.of(STICK));
         equal(1,PlayerRecipeBook.fromSaved(stock.catalog(),duplicate).orElseThrow().snapshot().entries().size());
 

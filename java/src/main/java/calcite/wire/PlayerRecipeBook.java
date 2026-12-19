@@ -6,7 +6,6 @@ import calcite.wire.PlayRecipePackets.BookTab;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -26,7 +25,7 @@ public final class PlayerRecipeBook {
 
     private final Catalog catalog;
     private final LinkedHashSet<String> known = new LinkedHashSet<>();
-    private final HashSet<String> highlighted = new HashSet<>();
+    private final LinkedHashSet<String> highlighted = new LinkedHashSet<>();
     private final PlayRecipePackets.BookTab[] tabs = new PlayRecipePackets.BookTab[4];
 
     /** Recipe ID is stable; each display ID is connection-catalog scoped. */
@@ -183,6 +182,23 @@ public final class PlayerRecipeBook {
             for (Entry entry : catalog.recipes.get(key).displays()) entries.add(entry.flags(false,highlighted.contains(key)));
         }
         return new Add(entries,true);
+    }
+
+    /** Pack the detached book resolved against this catalog, without reading or writing a player file. */
+    public CompoundTag pack() {
+        // Calx packs its compound with JavaHashMap, including when tab flags share a bucket.
+        var fields=new HashMap<String,Tag>(16);
+        fields.put("recipes",recipeKeys(known));
+        fields.put("toBeDisplayed",recipeKeys(highlighted));
+        for (int tab=0;tab<tabs.length;tab++) {
+            if (tabs[tab].open()) fields.put(TAB_KEYS.get(tab*2),new ByteTag((byte)1));
+            if (tabs[tab].filtering()) fields.put(TAB_KEYS.get(tab*2+1),new ByteTag((byte)1));
+        }
+        return new CompoundTag(fields);
+    }
+
+    private static ListTag recipeKeys(LinkedHashSet<String> keys) {
+        return new ListTag(keys.isEmpty()?0:8,keys.stream().<Tag>map(StringTag::new).toList());
     }
 
     /** Original initial recipe-book sequence: all four settings followed by a replacing book. */

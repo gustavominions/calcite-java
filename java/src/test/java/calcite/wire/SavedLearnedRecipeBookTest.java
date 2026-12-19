@@ -47,7 +47,23 @@ public final class SavedLearnedRecipeBookTest {
             var packets = book.initialPackets();
             bytes(fixture.get(state + "-settings"), packets.getFirst());
             bytes(fixture.get(state + "-add"), packets.getLast());
+            bytes(fixture.get(state + "-saved"),NbtCodec.writeNetwork(player(book.pack().children())));
         }
+
+        var book = PlayerRecipeBook.fromSaved(catalog,(CompoundTag)NbtCodec.readNetwork(fixture.get("learned-saved")))
+                .orElseThrow();
+        book.accept(readSeen(writeSeen(new Seen(Integer.MAX_VALUE))));
+        bytes(fixture.get("learned-saved"),NbtCodec.writeNetwork(player(book.pack().children())));
+        book.accept(readChange(writeChange(new ChangeSettings(Tab.SMOKER,new PlayRecipePackets.BookTab(false,true)))));
+        book.accept(readSeen(writeSeen(new Seen(entry.displayId()))));
+        book.accept(readSeen(writeSeen(new Seen(entry.displayId()))));
+        equal(true,book.knows(STICK));
+        equal(false,book.highlighted(STICK));
+        bytes(fixture.get("seen-saved"),NbtCodec.writeNetwork(player(book.pack().children())));
+        bytes(fixture.get("seen-settings"),book.initialPackets().getFirst());
+        bytes(fixture.get("seen-add"),book.initialPackets().getLast());
+        book.accept(readChange(writeChange(new ChangeSettings(Tab.SMOKER,new PlayRecipePackets.BookTab(false,false)))));
+        equal(false,book.pack().children().containsKey("isSmokerFilteringCraftable"));
 
         var empty = new ListTag(0, List.of());
         var stick = new StringTag(STICK);
@@ -60,7 +76,7 @@ public final class SavedLearnedRecipeBookTest {
         refuses(catalog, player(Map.of("recipes", new ListTag(8, List.of(new StringTag("not valid"))), "toBeDisplayed", empty)));
         var unresolved = new PlayerRecipeBook.Catalog(List.of(new PlayerRecipeBook.Recipe(STICK, false, true, List.of())));
         refuses(unresolved, player(Map.of("recipes", new ListTag(8, List.of(stick)), "toBeDisplayed", empty)));
-        System.out.println("Saved stock stick: original display 1473, group 73, highlighted and seen packets matched");
+        System.out.println("Saved stock stick: original display 1473, group 73, typed tab and seen actions matched native packets and saved tags");
     }
 
     private static CompoundTag player(Map<String, Tag> book) {
