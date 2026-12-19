@@ -53,37 +53,70 @@ class MergeInventoryTest(unittest.TestCase):
             self.assertTrue(axis["full_match"])
             self.assertEqual(axis["totals"], {"match": 3})
 
+    shard_probes = {**probes, "structures": {"probe_version": 1, "hashes": {"chunk": "digest"}}}
+    shard_scopes = {**scopes, ("structures", "chunk"): SYSTEMS}
+
+    def shard(self, selected, system="linux", structures_status="java_unimplemented"):
+        report = self.report(system)
+        report["java_adapter"]["probes"]["structures"] = 1
+        report["native_adapter"]["probes"]["structures"] = 1
+        report["selected_probes"] = report["selected_native_probes"] = [selected]
+        axis = Axis()
+        for (probe, case), systems in self.shard_scopes.items():
+            status = ("not_selected" if probe != selected else "platform_excluded" if system not in systems
+                      else "match" if probe == "demo" else structures_status)
+            axis.add(probe, case, status)
+        report["axes"] = {axis_name: axis.report(4) for axis_name in AXES}
+        return report
+
     def test_single_platform_inventory_keeps_exact_counts_and_requires_complete_disjoint_shards(self):
-        probes = {**self.probes, "world": {"probe_version": 1, "hashes": {"chunk": "digest"}}}
-        scopes = {**self.scopes, ("world", "chunk"): SYSTEMS}
-
-        def shard(selected):
-            report = self.report("linux")
-            report["java_adapter"]["probes"]["world"] = 1
-            report["native_adapter"]["probes"]["world"] = 1
-            report["selected_probes"] = report["selected_native_probes"] = [selected]
-            axis = Axis()
-            for (probe, case), systems in scopes.items():
-                status = ("not_selected" if probe != selected else "platform_excluded" if "linux" not in systems
-                          else "match" if probe == "demo" else "java_unimplemented")
-                axis.add(probe, case, status)
-            report["axes"] = {axis_name: axis.report(4) for axis_name in AXES}
-            return report
-
-        demo, world = shard("demo"), shard("world")
-        result = single_platform_inventory([demo, world], {}, probes, scopes)
-        self.assertEqual(result["selected_probes"], ["demo", "world"])
+        demo, structures = self.shard("demo"), self.shard("structures")
+        structures["cases_per_adapter_session"] = 8
+        args = ({}, self.shard_probes, self.shard_scopes)
+        result = single_platform_inventory([demo, structures], *args)
+        self.assertEqual(result["selected_probes"], ["demo", "structures"])
+        self.assertEqual(result["cases_per_adapter_session"], 8)
         self.assertFalse(result["server_parity_claim"])
         for axis in result["axes"].values():
             self.assertEqual(axis["totals"], {"match": 2, "java_unimplemented": 1, "platform_excluded": 1})
             self.assertFalse(axis["full_match"])
         with self.assertRaisesRegex(ValueError, "omit sealed probes"):
-            single_platform_inventory([demo], {}, probes, scopes)
+            single_platform_inventory([demo], *args)
         with self.assertRaisesRegex(ValueError, "disjoint"):
-            single_platform_inventory([demo, demo, world], {}, probes, scopes)
-        wrong = dict(world, native_receipt_sha256="f" * 64)
+            single_platform_inventory([demo, demo, structures], *args)
+        wrong = dict(structures, native_receipt_sha256="f" * 64)
         with self.assertRaisesRegex(ValueError, "different replay metadata"):
-            single_platform_inventory([demo, wrong], {}, probes, scopes)
+            single_platform_inventory([demo, wrong], *args)
+
+    def test_cross_platform_gate_requires_compatible_structures_batching(self):
+        args = ({}, self.shard_probes, self.shard_scopes)
+        linux_demo = self.shard("demo")
+        windows_demo = self.shard("demo", "windows")
+        linux_structures = self.shard("structures", structures_status="match")
+        windows_structures = self.shard("structures", "windows", "match")
+        linux_structures["cases_per_adapter_session"] = 8
+        with self.assertRaisesRegex(ValueError, "different structures session sizes"):
+            merge([linux_demo, linux_structures, windows_demo, windows_structures], *args)
+        # The two merged inventories must keep the batching profile, too.
+        linux = single_platform_inventory([linux_demo, linux_structures], *args)
+        windows = single_platform_inventory([windows_demo, windows_structures], *args)
+        for report in (windows, dict(windows, cases_per_adapter_session=16)):
+            with self.assertRaisesRegex(ValueError, "different structures session sizes"):
+                merge([linux, report], *args)
+        windows_structures["cases_per_adapter_session"] = 8
+        windows = single_platform_inventory([windows_structures, windows_demo], *args)
+        result = merge([linux, windows], *args)
+        self.assertTrue(all(axis["full_match"] for axis in result["axes"].values()))
+        self.assertEqual(result["replay_inputs"]["cases_per_adapter_session"], 8)
+
+    def test_batching_metadata_requires_structures_and_a_valid_integer_size(self):
+        args = ({}, self.shard_probes, self.shard_scopes)
+        invalid = [("demo", 8)] + [("structures", size) for size in (None, True, 0, 10001, "8")]
+        for probe, size in invalid:
+            report = dict(self.shard(probe), cases_per_adapter_session=size)
+            with self.subTest(probe=probe, size=size):
+                with self.assertRaisesRegex(ValueError, "invalid structures session size"):
+                    merge([report], *args)
 
     def test_a_match_does_not_hide_a_same_platform_failure(self):
         for axis in self.merged(self.report("windows"), self.report("linux"),

@@ -23,6 +23,8 @@ MANIFEST = HERE / "reference" / "26.4.1-strict-manifest.json"
 DIVERGENCES = HERE / "reference" / "pinned-upstream-divergences.json"
 JAVA_OPTION_ENV = ("JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS")
 JAVA_HELLO_KEYS = ("os.arch", "java.vm.version", "config")
+SESSION_BATCH_PROBE = "structures"
+MAX_CASES_PER_SESSION = 10000
 STATUSES = (
     "match", "mismatch", "java_unimplemented", "java_error", "reference_error",
     "comparison_unsupported", "native_unimplemented", "native_error", "native_not_run",
@@ -466,8 +468,8 @@ def main():
     parser.add_argument("--report", required=True, type=Path)
     a = parser.parse_args()
     try:
-        require(a.cases_per_session is None or 1 <= a.cases_per_session <= 10000,
-                "cases per session must be between 1 and 10000")
+        require(a.cases_per_session is None or 1 <= a.cases_per_session <= MAX_CASES_PER_SESSION,
+                f"cases per session must be between 1 and {MAX_CASES_PER_SESSION}")
         require(not a.experimental_world_folder or platform.system()=="Linux", "world_folder opt-in is verified only on Linux")
         require(not (a.filefix_post_layout_slice or a.filefix_split_level_slice or a.filefix_legacy_level_slice)
                 or platform.system()=="Linux",
@@ -483,7 +485,7 @@ def main():
         manifest, expected, quarantined, manifest_hash = load_reference(upstream)
         denominator = manifest["recorded_cases"]
         selected = set(a.probe or expected)
-        require(a.cases_per_session is None or selected == {"structures"},
+        require(a.cases_per_session is None or selected == {SESSION_BATCH_PROBE},
                 "case batches require the independently replayable structures probe by itself")
         selected_native = set(a.native_probe or selected)
         require(selected <= expected.keys(), "unknown selected probe")

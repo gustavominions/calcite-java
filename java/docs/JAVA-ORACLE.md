@@ -365,9 +365,10 @@ python3 tools/merge_parity_inventory.py --upstream "$PINNED_UPSTREAM" \
 For a single operating system, `--single-platform-inventory` joins
 disjoint probe reports without collapsing the per-case failure reasons or
 platform exclusions. Every sealed probe must be present exactly once, with
-the same recorded inputs and verified native receipt. It only reports
-observations; use the cross-platform merger above for parity gates.
-
+the same recorded inputs and verified native receipt. The isolated structures
+shard can use `--cases-per-session`; the joined inventory retains that setting
+for structures only. It only reports observations; use the cross-platform
+merger above for parity gates.
 
 The merge counts a portable case only when both systems show a match, and
 a system-specific case only on its sealed system. It does not count an
@@ -377,6 +378,8 @@ Reports must have identical Java inputs and opt-in flags; keep incompatible
 profiles, including Linux-only opt-ins, separate. Same-system shards must
 also match the selected Java launcher hash, the VM version, architecture
 and configuration observed in Hello, and the Java option environment.
+Reports selecting structures must agree on its session size, including whether
+batching was used at all. This does not restrict shards for other probes.
 Leave `JAVA_TOOL_OPTIONS`, `JDK_JAVA_OPTIONS` and `_JAVA_OPTIONS` unset or
 empty for recorded replay. These settings are fingerprinted without
 recording their contents. A launcher may itself be a wrapper: hashing it

@@ -10,7 +10,10 @@ import subprocess
 import sys
 
 sys.dont_write_bytecode = True
-from parity_inventory import STATUSES, VERSION, java_hello_profile, load_reference, read_sealed_cases, reference_description, require
+from parity_inventory import (
+    MAX_CASES_PER_SESSION, SESSION_BATCH_PROBE, STATUSES, VERSION, java_hello_profile, load_reference,
+    read_sealed_cases, reference_description, require,
+)
 
 
 SYSTEMS = {"linux", "windows"}
@@ -40,6 +43,7 @@ ADDITIONAL_FLAGS = ("explicit_noise_density_slice", "explicit_blended_density_sl
                     "explicit_split_level_filefix_slice", "explicit_legacy_level_filefix_slice",
                     "explicit_directory_packs_slice")
 ASSETS = {"registry_snapshot", "vanilla_bundle", "surface_assets", "carver_assets", "structure_assets", "feature_facts"}
+SESSION_BATCH_SIZE = "cases_per_adapter_session"
 
 
 def digest(value):
@@ -141,6 +145,7 @@ def case_results(report, axis, expected, scopes, system):
 def merge(reports, reference, expected, scopes):
     profile = None
     seen = set()
+    structures_session_sizes = set()
     native_profiles, java_runtimes = {}, {}
     evidence = {axis: defaultdict(set) for axis in AXES}
     for report in reports:
@@ -148,6 +153,13 @@ def merge(reports, reference, expected, scopes):
         require(profile is None or profile == current, "reports have different Java bytes, assets or options")
         profile = current
         seen.add(system)
+        selects_structures = SESSION_BATCH_PROBE in report["selected_probes"]
+        batch_size = report.get(SESSION_BATCH_SIZE)
+        require(SESSION_BATCH_SIZE not in report or (selects_structures and type(batch_size) is int
+                and 1 <= batch_size <= MAX_CASES_PER_SESSION), "invalid structures session size")
+        if selects_structures:
+            structures_session_sizes.add(batch_size)
+            require(len(structures_session_sizes) == 1, "reports have different structures session sizes")
         if report["native_adapter"] is not None:
             binary, receipt = report["native_binary_sha256"], report.get("native_receipt_sha256")
             require(digest(binary) and (receipt is None or digest(receipt)), "invalid native fingerprint")
@@ -184,6 +196,9 @@ def merge(reports, reference, expected, scopes):
     java_tree, assets, flags, native_data = profile
     inputs = {"java_tree_sha256": java_tree, "java_assets_sha256": assets,
               "options": flags, "native_local_game_data": native_data, "java_runtime_by_system": java_runtimes}
+    batch_size = next(iter(structures_session_sizes), None)
+    if batch_size is not None:
+        inputs[SESSION_BATCH_SIZE] = batch_size
     return {"reference": reference, "systems_with_reports": sorted(seen), "replay_inputs": inputs,
             "axes": results, "server_parity_claim": False}
 
@@ -192,7 +207,7 @@ def single_platform_inventory(reports, reference, expected, scopes):
     """Rebuild one complete observed inventory from disjoint probe reports."""
     reports = list(reports)
     variable = {"axes", "selected_probes", "selected_native_probes", "verified_upstream_differences",
-                "gates", "requested_gate"}
+                "gates", "requested_gate", SESSION_BATCH_SIZE}
     common = None
     seen = set()
     axes = {axis: {"by_probe": {}, "remaining_cases": {}} for axis in AXES}
@@ -218,6 +233,8 @@ def single_platform_inventory(reports, reference, expected, scopes):
         seen.update(selected)
     require(seen == expected.keys() and common is not None, "inventory shards omit sealed probes")
     verified = merge(reports, reference, expected, scopes)
+    if SESSION_BATCH_SIZE in verified["replay_inputs"]:
+        common[SESSION_BATCH_SIZE] = verified["replay_inputs"][SESSION_BATCH_SIZE]
     for axis, result in axes.items():
         totals = Counter()
         for counts in result["by_probe"].values():
