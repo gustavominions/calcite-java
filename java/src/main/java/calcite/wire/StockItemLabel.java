@@ -35,9 +35,13 @@ public record StockItemLabel(Tag saved) implements ScalarItemStacks.Value {
         return passive(input, 0, new int[1]) ? BlockSavedText.read(input) : null;
     }
 
+    static Tag readRaw(PacketReader r) throws IOException {
+        return NbtCodec.readNetwork(r, WIRE);
+    }
+
     static StockItemLabel read(PacketReader r) throws ProtocolException {
         try {
-            var parsed = project(NbtCodec.readNetwork(r, WIRE));
+            var parsed = project(readRaw(r));
             if (parsed != null && parsed.error() == null && parsed.tag() != null)
                 return new StockItemLabel(parsed.tag());
         } catch (IOException | IllegalArgumentException unsupported) {

@@ -86,7 +86,9 @@ public final class ScalarItemStacks {
         CUSTOM_MODEL_DATA("custom_model_data", true), TOOLTIP_STYLE("tooltip_style", true), NOTE_BLOCK_SOUND("note_block_sound", true),
         CUSTOM_DATA("custom_data", true), BUCKET_ENTITY_DATA("bucket_entity_data", true), BLOCK_STATE("block_state", true),
         POTION_DURATION_SCALE("potion_duration_scale", true), SUSPICIOUS_STEW_EFFECTS("suspicious_stew_effects", true),
-        OMINOUS_BOTTLE_AMPLIFIER("ominous_bottle_amplifier", true);
+        OMINOUS_BOTTLE_AMPLIFIER("ominous_bottle_amplifier", true),
+        USE_EFFECTS("use_effects", true), MINIMUM_ATTACK_CHARGE("minimum_attack_charge", true),
+        DAMAGE_TYPE("damage_type", true), GLIDER("glider", true), INTANGIBLE_PROJECTILE("intangible_projectile", true);
 
         private final String key;
         private final boolean extendedOnly;
@@ -99,9 +101,13 @@ public final class ScalarItemStacks {
         public StockAnimalVariant variant() { return variant; }
         public String key() { return key; }
         public boolean enchantments() { return this == ENCHANTMENTS || this == STORED_ENCHANTMENTS; }
-        private boolean structured() { return enchantments() || this == BUNDLE_CONTENTS || this == CONTAINER || this == PROFILE || this == CUSTOM_NAME || this == LORE || this == FOOD || this == POTION_CONTENTS || this == BEES || this == WRITABLE_BOOK || this == WRITTEN_BOOK || presentation() || this == MAP_ID || this == FIREWORK_EXPLOSION || this == FIREWORKS || variant != null || modelData() || inertMetadata() || brewData(); }
+        private boolean structured() { return enchantments() || this == BUNDLE_CONTENTS || this == CONTAINER || this == PROFILE || this == CUSTOM_NAME || this == LORE || this == FOOD || this == POTION_CONTENTS || this == BEES || this == WRITABLE_BOOK || this == WRITTEN_BOOK || presentation() || this == MAP_ID || this == FIREWORK_EXPLOSION || this == FIREWORKS || variant != null || modelData() || inertMetadata() || brewData() || tuning(); }
         public boolean brewData() {
             return this == POTION_DURATION_SCALE || this == SUSPICIOUS_STEW_EFFECTS || this == OMINOUS_BOTTLE_AMPLIFIER;
+        }
+        public boolean tuning() {
+            return this == USE_EFFECTS || this == MINIMUM_ATTACK_CHARGE || this == DAMAGE_TYPE
+                    || this == GLIDER || this == INTANGIBLE_PROJECTILE;
         }
         private boolean modelData() { return this == CUSTOM_MODEL_DATA || this == TOOLTIP_STYLE || this == NOTE_BLOCK_SOUND; }
         public boolean inertMetadata() { return this == CUSTOM_DATA || this == BUCKET_ENTITY_DATA || this == BLOCK_STATE; }
@@ -118,7 +124,7 @@ public final class ScalarItemStacks {
         }
     }
 
-    public sealed interface Value permits NumberValue, FlagValue, UnitValue, EnchantmentValue, StockItemEnchantments.Levels, BundleValue, ContainerValue, DisplayProfile, ItemLiteral, ItemLore, StockItemLabel, StockItemLabel.Lore, FoodValue, PotionValue, HiveOccupants, WritableBook, WrittenBook, ItemName, ItemModel, ItemRarity, BreakSound, DyeColor, DyedColor, FireworkExplosion, Fireworks, StockAnimalVariant.Choice, StockModelData, PresentationId, StockItemMetadata, StockItemMetadata.Properties, StewEffects, DurationScale {}
+    public sealed interface Value permits NumberValue, FlagValue, UnitValue, EnchantmentValue, StockItemEnchantments.Levels, BundleValue, ContainerValue, DisplayProfile, ItemLiteral, ItemLore, StockItemLabel, StockItemLabel.Lore, FoodValue, PotionValue, HiveOccupants, WritableBook, WrittenBook, ItemName, ItemModel, ItemRarity, BreakSound, DyeColor, DyedColor, FireworkExplosion, Fireworks, StockAnimalVariant.Choice, StockModelData, PresentationId, StockItemMetadata, StockItemMetadata.Properties, StewEffects, DurationScale, StockItemTuning.DamageType, StockItemTuning.Charge, StockItemTuning.UseEffects {}
     public enum FireworkShape { SMALL_BALL, LARGE_BALL, STAR, CREEPER, BURST;
         public String saved() { return name().toLowerCase(Locale.ROOT); }
         public static FireworkShape named(String name) {
@@ -551,7 +557,19 @@ public final class ScalarItemStacks {
             throws ProtocolException, UnsupportedStack {
         return switch (key) {
             case DAMAGE, REPAIR_COST, MAX_STACK_SIZE, MAX_DAMAGE, MAP_ID, OMINOUS_BOTTLE_AMPLIFIER -> new NumberValue(r.varInt());
-            case UNBREAKABLE, WAXED -> UnitValue.INSTANCE;
+            case UNBREAKABLE, WAXED, GLIDER -> UnitValue.INSTANCE;
+            case INTANGIBLE_PROJECTILE -> {
+                try {
+                    if (!(NbtCodec.readNetwork(r, EMPTY_BEE_DATA) instanceof NbtCodec.CompoundTag tag)
+                            || !tag.children().isEmpty()) throw new ProtocolException("nonempty stock intangible marker");
+                } catch (IOException outsideStock) {
+                    throw new ProtocolException("stock intangible marker requires an empty compound");
+                }
+                yield UnitValue.INSTANCE;
+            }
+            case USE_EFFECTS -> StockItemTuning.UseEffects.read(r);
+            case MINIMUM_ATTACK_CHARGE -> StockItemTuning.Charge.read(r);
+            case DAMAGE_TYPE -> StockItemTuning.DamageType.read(r);
             case GLINT_OVERRIDE -> new FlagValue(r.bool());
             case FOOD -> new FoodValue(r.varInt(), r.f32(), r.bool());
             case POTION_CONTENTS -> readPotion(r, view == View.STOCK_MODELS);
@@ -576,7 +594,7 @@ public final class ScalarItemStacks {
             case BEES -> readHive(r);
             case WRITABLE_BOOK -> StockBookCodec.readWritable(r);
             case WRITTEN_BOOK -> StockBookCodec.readWritten(r);
-            case ITEM_NAME -> readItemName(r);
+            case ITEM_NAME -> readItemName(r, view == View.STOCK_MODELS);
             case ITEM_MODEL -> new ItemModel(r.string(MODEL_UNITS));
             case RARITY -> ItemRarity.fromWire(r.varInt());
             case TOOLTIP_STYLE, NOTE_BLOCK_SOUND -> {
@@ -633,13 +651,18 @@ public final class ScalarItemStacks {
         };
     }
 
-    private static ItemName readItemName(PacketReader r) throws ProtocolException {
+    private static Value readItemName(PacketReader r, boolean styled) throws ProtocolException {
         try {
-            var tag = NbtCodec.readNetwork(r, ITEM_NAME_READ);
+            var tag = styled ? StockItemLabel.readRaw(r) : NbtCodec.readNetwork(r, ITEM_NAME_READ);
             if (tag instanceof NbtCodec.StringTag value) return new ItemName(value.value(), false);
             if (tag instanceof NbtCodec.CompoundTag c && c.children().size() == 1
                     && c.children().get("translate") instanceof NbtCodec.StringTag key)
                 return new ItemName(key.value(), true);
+            if (styled) {
+                var projection = StockItemLabel.project(tag);
+                if (projection != null && projection.error() == null && projection.tag() != null)
+                    return new StockItemLabel(projection.tag());
+            }
         } catch (IOException outsideStock) {
             throw new ProtocolException("item name outside the plain stock projection");
         }
@@ -856,7 +879,8 @@ public final class ScalarItemStacks {
                 var value = new PacketWriter(5);
                 writeValue(value, c.value(), view, budget, depth);
                 w.varInt(value.size()).raw(value.toByteArray());
-            } else writeValue(w, c.value(), view, budget, depth);
+            } else if (c.component() == Component.INTANGIBLE_PROJECTILE) w.u8(10).u8(0);
+            else writeValue(w, c.value(), view, budget, depth);
         }
         for (Change c : stack.patch()) if (c.value() == null) w.varInt(componentId(c.component()));
     }
@@ -869,6 +893,9 @@ public final class ScalarItemStacks {
             case FoodValue food -> w.varInt(food.nutrition()).f32(food.saturation()).bool(food.canAlwaysEat());
             case PotionValue potion -> writePotion(w, potion);
             case DurationScale scale -> w.f32(scale.factor());
+            case StockItemTuning.Charge charge -> w.f32(charge.value());
+            case StockItemTuning.UseEffects use -> w.bool(use.sprint()).bool(use.vibrations()).f32(use.speed());
+            case StockItemTuning.DamageType type -> w.varInt(type.id());
             case StewEffects stew -> {
                 w.varInt(stew.effects().size());
                 for (var effect : stew.effects()) w.varInt(effect.kind().id()).varInt(effect.duration());
@@ -946,7 +973,10 @@ public final class ScalarItemStacks {
             case MAX_STACK_SIZE -> v instanceof NumberValue n && n.value() >= 1 && n.value() <= 99;
             case MAX_DAMAGE -> v instanceof NumberValue n && n.value() >= 1;
             case MAP_ID -> v instanceof NumberValue;
-            case UNBREAKABLE, WAXED -> v == UnitValue.INSTANCE;
+            case UNBREAKABLE, WAXED, GLIDER, INTANGIBLE_PROJECTILE -> v == UnitValue.INSTANCE;
+            case USE_EFFECTS -> v instanceof StockItemTuning.UseEffects;
+            case MINIMUM_ATTACK_CHARGE -> v instanceof StockItemTuning.Charge;
+            case DAMAGE_TYPE -> v instanceof StockItemTuning.DamageType;
             case GLINT_OVERRIDE -> v instanceof FlagValue;
             case ENCHANTMENTS, STORED_ENCHANTMENTS -> v instanceof StockItemEnchantments.Levels levels && levels.entries().size() > 1 || v instanceof EnchantmentValue e
                     && (e.empty() || e.index() >= 0 && e.index() < StockEnchantmentRegistry.builtin().size()
@@ -968,7 +998,7 @@ public final class ScalarItemStacks {
             case BEES -> v instanceof HiveOccupants;
             case WRITABLE_BOOK -> v instanceof WritableBook b && StockBookCodec.valid(b);
             case WRITTEN_BOOK -> v instanceof WrittenBook b && StockBookCodec.valid(b);
-            case ITEM_NAME -> v instanceof ItemName n && itemNameAllowed(n);
+            case ITEM_NAME -> v instanceof StockItemLabel || v instanceof ItemName n && itemNameAllowed(n);
             case ITEM_MODEL -> v instanceof ItemModel m && stockModelId(m.id());
             case RARITY -> v instanceof ItemRarity;
             case DYE, BASE_COLOR -> v instanceof DyeColor;
@@ -1026,7 +1056,7 @@ public final class ScalarItemStacks {
     }
 
     private static boolean allowed(Component c, View view) {
-        if (c.modelData() || c.inertMetadata() || c.brewData()) return view == View.STOCK_MODELS;
+        if (c.modelData() || c.inertMetadata() || c.brewData() || c.tuning()) return view == View.STOCK_MODELS;
         if (view == View.STOCK_MODELS) view = View.STOCK_VARIANTS;
         if (c.variant() != null) return view == View.STOCK_VARIANTS;
         if (view == View.STOCK_VARIANTS) view = View.STOCK_MAP;
@@ -1150,7 +1180,14 @@ public final class ScalarItemStacks {
                     default -> Map.of();
                 };
                 if (!blockProperties.isEmpty()) defaults.put(Component.BLOCK_STATE,new StockItemMetadata.Properties(blockProperties));
+                defaults.put(Component.USE_EFFECTS, StockItemTuning.UseEffects.DEFAULT);
+                if (key.endsWith("_spear")) {
+                    defaults.put(Component.USE_EFFECTS, new StockItemTuning.UseEffects(true, false, 1F));
+                    defaults.put(Component.MINIMUM_ATTACK_CHARGE, new StockItemTuning.Charge(1F));
+                    defaults.put(Component.DAMAGE_TYPE, StockItemTuning.DamageType.parse("spear"));
+                }
                 switch (key) {
+                    case "minecraft:elytra" -> defaults.put(Component.GLIDER, UnitValue.INSTANCE);
                     case "minecraft:lingering_potion" -> defaults.put(Component.POTION_DURATION_SCALE, new DurationScale(0.25F));
                     case "minecraft:tipped_arrow" -> defaults.put(Component.POTION_DURATION_SCALE, new DurationScale(0.125F));
                     case "minecraft:suspicious_stew" -> defaults.put(Component.SUSPICIOUS_STEW_EFFECTS, StewEffects.EMPTY);
@@ -1233,7 +1270,7 @@ public final class ScalarItemStacks {
             for (var key : List.of(Component.ITEM_NAME, Component.ITEM_MODEL, Component.RARITY, Component.BREAK_SOUND,
                     Component.DYE, Component.DYED_COLOR, Component.BASE_COLOR, Component.MAP_ID))
                 readComponent(in, key, typeCount, byId, ids);
-            for (var key : Component.values()) if (key.variant() != null || key.modelData() || key.brewData()) readComponent(in, key, typeCount, byId, ids);
+            for (var key : Component.values()) if (key.variant() != null || key.modelData() || key.brewData() || key.tuning()) readComponent(in, key, typeCount, byId, ids);
             var sounds = new ArrayList<String>(soundCount);
             var soundIds = new LinkedHashMap<String,Integer>();
             for (int i = 0; i < soundCount; i++) {

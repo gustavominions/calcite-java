@@ -17,6 +17,7 @@ import calcite.wire.StockItemEnchantments;
 import calcite.wire.StockPotionContents;
 import calcite.wire.StockItemLabel;
 import calcite.wire.StockItemMetadata;
+import calcite.wire.StockItemTuning;
 import calcite.wire.ScalarItemStacks.*;
 import java.math.BigDecimal;
 import java.util.ArrayList;
@@ -118,7 +119,8 @@ public final class StockItemData {
             Object value = e.getValue();
             Value typed = null;
             String why = null;
-            if (remove || type == Component.UNBREAKABLE || type == Component.WAXED) {
+            if (remove || type == Component.UNBREAKABLE || type == Component.WAXED
+                    || type == Component.GLIDER || type == Component.INTANGIBLE_PROJECTILE) {
                 if (value instanceof CompoundTag || value instanceof Map<?, ?>) {
                     if (!remove) typed = UnitValue.INSTANCE;
                 } else why = (nbt ? "Not a map: " : "Not a JSON object: ") + display(value, nbt);
@@ -241,7 +243,14 @@ public final class StockItemData {
                 typed = ScalarItemStacks.enchantments(new StockItemEnchantments.Levels(levels));
             } else if (type == Component.ITEM_NAME) {
                 typed = readItemName(value);
-                if (typed == null) return Read.unsupported("only stock plain names and translation keys are projected");
+                if (typed == null && tree.extended) {
+                    var styled = StockItemText.styled(value, nbt);
+                    if (styled != null) {
+                        why = styled.error();
+                        if (why == null) typed = new StockItemLabel(styled.tag());
+                    }
+                }
+                if (typed == null && why == null) return Read.unsupported("item name outside the passive stock subset");
             } else if (type == Component.ITEM_MODEL) {
                 String id = string(value);
                 if (id == null || !ScalarItemStacks.stockModelId(whole(id)))
@@ -291,6 +300,31 @@ public final class StockItemData {
                     typed = type.variant().fromSaved(variant);
                     if (typed == null) why = type.variant().registry() == null ? "Unknown element name: " + variant
                             : "Failed to get element " + whole(variant) + " from registry minecraft:" + type.variant().registry();
+                }
+            } else if (type == Component.USE_EFFECTS) {
+                var fields = record(value);
+                if (fields == null || !fields.keySet().stream()
+                        .allMatch(Set.of("can_sprint", "interact_vibrations", "speed_multiplier")::contains))
+                    return Read.unsupported("item use effects outside the stock record subset");
+                Boolean sprint = booleanField(fields, "can_sprint", nbt, false);
+                Boolean vibration = booleanField(fields, "interact_vibrations", nbt, true);
+                Object rawSpeed = fields.get("speed_multiplier");
+                Float speed = fields.containsKey("speed_multiplier") ? floatValue(rawSpeed, nbt) : Float.valueOf(0.2F);
+                if (sprint == null || vibration == null) return Read.unsupported("stock use effects require flag values");
+                if (speed == null) why = numberError(rawSpeed, nbt);
+                else if (!(speed >= 0 && speed <= 1)) why = "Value " + speed + " outside of range [0.0:1.0]";
+                else typed = new StockItemTuning.UseEffects(sprint, vibration, speed);
+            } else if (type == Component.MINIMUM_ATTACK_CHARGE) {
+                Float charge = floatValue(value, nbt);
+                if (charge == null) why = numberError(value, nbt);
+                else if (!(charge >= 0 && charge <= 1)) why = "Value must be within range [0.0;1.0]: " + charge;
+                else typed = new StockItemTuning.Charge(charge);
+            } else if (type == Component.DAMAGE_TYPE) {
+                String name = string(value);
+                if (name == null) why = nbt ? "Not a string" : "Not a string: " + display(value, false);
+                else {
+                    typed = StockItemTuning.DamageType.parse(name);
+                    if (typed == null) why = "Failed to get element " + whole(name) + " from registry minecraft:damage_type";
                 }
             } else if (type == Component.MAP_ID) {
                 Integer id = intValue(value, nbt);
@@ -362,7 +396,7 @@ public final class StockItemData {
     }
 
     private static boolean oracleOnly(Component type) {
-        return type.variant() != null || type.inertMetadata() || type.brewData() || type == Component.CUSTOM_MODEL_DATA
+        return type.variant() != null || type.inertMetadata() || type.brewData() || type.tuning() || type == Component.CUSTOM_MODEL_DATA
                 || type == Component.NOTE_BLOCK_SOUND || type == Component.TOOLTIP_STYLE;
     }
 
@@ -616,6 +650,15 @@ public final class StockItemData {
                 yield new CompoundTag(fields);
             }
             case DurationScale scale -> new FloatTag(scale.factor());
+            case StockItemTuning.Charge charge -> new FloatTag(charge.value());
+            case StockItemTuning.DamageType type -> new StringTag(type.name());
+            case StockItemTuning.UseEffects use -> {
+                var fields = new HashMap<String,Tag>();
+                if (use.sprint()) fields.put("can_sprint", new ByteTag((byte)1));
+                if (!use.vibrations()) fields.put("interact_vibrations", new ByteTag((byte)0));
+                if (use.speed() != 0.2F) fields.put("speed_multiplier", new FloatTag(use.speed()));
+                yield new CompoundTag(fields);
+            }
             case StewEffects stew -> new ListTag(stew.effects().isEmpty() ? 0 : 10,
                     stew.effects().stream().map(e -> (Tag) savedStewEffect(e)).toList());
             case FoodValue food -> {
@@ -833,9 +876,15 @@ public final class StockItemData {
                 if (potion.customName() != null) fields.add(new HashEntry(hashString("custom_name"), hashString(potion.customName())));
                 return hashMap(fields);
             }
-            case DurationScale scale -> {
-                h.update(10);
-                littleInt(h, Float.floatToRawIntBits(scale.factor()));
+            case DurationScale scale -> { return hashFloat(scale.factor()); }
+            case StockItemTuning.Charge charge -> { return hashFloat(charge.value()); }
+            case StockItemTuning.DamageType type -> { return hashString(type.name()); }
+            case StockItemTuning.UseEffects use -> {
+                var fields = new ArrayList<HashEntry>();
+                if (use.sprint()) fields.add(new HashEntry(hashString("can_sprint"), hash(new FlagValue(true))));
+                if (!use.vibrations()) fields.add(new HashEntry(hashString("interact_vibrations"), hash(new FlagValue(false))));
+                if (use.speed() != 0.2F) fields.add(new HashEntry(hashString("speed_multiplier"), hashFloat(use.speed())));
+                return hashMap(fields);
             }
             case StewEffects stew -> {
                 h.update(4);
@@ -1337,6 +1386,13 @@ public final class StockItemData {
         }
         h.update(3);
         return (int) h.getValue();
+    }
+
+    private static int hashFloat(float value) {
+        var h = new CRC32C();
+        h.update(10);
+        littleInt(h, Float.floatToRawIntBits(value));
+        return (int)h.getValue();
     }
 
     private static int hashString(String s) {

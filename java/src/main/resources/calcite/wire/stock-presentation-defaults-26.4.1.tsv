@@ -44,6 +44,11 @@ C	74	minecraft:note_block_sound
 C	55	minecraft:potion_duration_scale
 C	56	minecraft:suspicious_stew_effects
 C	66	minecraft:ominous_bottle_amplifier
+C	5	minecraft:use_effects
+C	7	minecraft:minimum_attack_charge
+C	8	minecraft:damage_type
+C	34	minecraft:glider
+C	22	minecraft:intangible_projectile
 S	0	minecraft:entity.allay.ambient_with_item
 S	1	minecraft:entity.allay.ambient_without_item
 S	2	minecraft:entity.allay.death
