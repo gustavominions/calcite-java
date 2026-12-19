@@ -25,7 +25,11 @@ public final class TextTranslationOracleTest {
         var keybind = TextLiteralOracle.run(Map.of("json", "{\"keybind\":\"key.jump\"}"), List.of());
         check(keybind.output().get("plain").equals("key.jump"), "keybinds do not require the language asset");
         outside("{\"translate\":\"chat.type.text\",\"with\":[\"a\",\"b\"]}", null);
-        outside("{\"translate\":\"%s\",\"with\":[true]}", ENGLISH);
+        var arguments=TextLiteralOracle.run(Map.of("json","{\"translate\":\"%s/%s/%s/%s\",\"with\":[true,1,false,0]}"),
+                List.of(),ENGLISH);
+        check(arguments.output().get("plain").equals("true/1/false/0"),"boolean and numeric argument text stays distinct");
+        check(arguments.output().get("json").equals("{\"translate\":\"%s/%s/%s/%s\",\"with\":[true,1,false,0]}"),
+                "boolean and numeric JSON arguments stay distinct");
         outside("{\"translate\":\"%s\",\"with\":[{\"selector\":\"@s[limit=1]\"}]}", ENGLISH);
 
         Object nested = "ab";

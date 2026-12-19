@@ -12,6 +12,8 @@ import java.io.IOException;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -48,6 +50,7 @@ final class TextLiteralOracle {
         if (!blobs.isEmpty()) throw new IllegalArgumentException("text takes no blobs");
         if (input.size() != 1) throw outside();
         Tag tag;
+        Set<Tag> booleanArguments=Collections.newSetFromMap(new IdentityHashMap<>());
         if (input.get("json") instanceof String json && json.length() <= 16_384) {
             Object value;
             if(reader!=null) {
@@ -61,7 +64,7 @@ final class TextLiteralOracle {
                 try { value=JsonReader.parseComponent(json); }
                 catch(IllegalArgumentException syntax) { throw outside(); }
             }
-            tag=fromJson(value,0);
+            tag=fromJson(value,0,booleanArguments);
         } else if (input.get("snbt") instanceof String snbt && snbt.length() <= 16_384) {
             var read = CommandSnbtPrefix.read(snbt, 0).orElseThrow(TextLiteralOracle::outside);
             if (read.value() == null || !snbt.substring(read.end()).chars().allMatch(c -> " \t\r\n".indexOf(c) >= 0))
@@ -76,8 +79,8 @@ final class TextLiteralOracle {
             return new Result(Map.of("error", saved.error()), List.of());
         }
         StringBuilder plain = new StringBuilder();
-        appendPlain(saved.tag(), plain, language);
-        return new Result(Map.of("json", Json.stringifyStableComponent(toJson(saved.tag())), "plain", plain.toString()),
+        appendPlain(saved.tag(),plain,language,booleanArguments);
+        return new Result(Map.of("json", Json.stringifyStableComponent(toJson(saved.tag(),booleanArguments)), "plain", plain.toString()),
                 List.of(NbtCodec.writeNetwork(networkOrder(saved.tag()))));
     }
 
@@ -115,13 +118,13 @@ final class TextLiteralOracle {
         return String.valueOf(value);
     }
 
-    private static Tag fromJson(Object value, int depth) {
+    private static Tag fromJson(Object value,int depth,Set<Tag> booleanArguments) {
         while(value instanceof List<?> singleton&&singleton.size()==1) value=singleton.getFirst();
         if (depth > MAX_DEPTH) throw outside();
         if (value instanceof String s) return new StringTag(s);
         if (value instanceof Boolean b) return new ByteTag((byte) (b ? 1 : 0));
         if (value instanceof List<?> list)
-            return BlockSavedText.list(list.stream().map(item -> fromJson(item, depth + 1)).toList());
+            return BlockSavedText.list(list.stream().map(item -> fromJson(item,depth+1,booleanArguments)).toList());
         if (value instanceof Map<?, ?> map && KEYS.containsAll(map.keySet())) {
             var fields = new HashMap<String, Tag>();
             map.forEach((key, item) -> fields.put((String) key, switch ((String) key) {
@@ -129,19 +132,29 @@ final class TextLiteralOracle {
                 case "score" -> scoreFromJson(item);
                 case "extra" -> {
                     if(!(item instanceof List<?> extra)) throw outside();
-                    yield BlockSavedText.list(extra.stream().map(child->fromJson(child,depth+2)).toList());
+                    yield BlockSavedText.list(extra.stream().map(child->fromJson(child,depth+2,booleanArguments)).toList());
                 }
                 case "with" -> {
-                    if(!(item instanceof List<?> args)||args.stream().anyMatch(Boolean.class::isInstance))throw outside();
-                    yield BlockSavedText.list(args.stream().map(arg->arg instanceof NumberToken n?narrowNumber(n.text())
-                            :fromJson(arg,depth+2)).toList());
+                    if(!(item instanceof List<?> args))throw outside();
+                    yield BlockSavedText.list(args.stream().map(arg->translationArgument(arg,depth+2,booleanArguments)).toList());
                 }
                 case "shadow_color" -> jsonShadow(item);
-                default -> fromJson(item, depth + 1);
+                default -> fromJson(item,depth+1,booleanArguments);
             }));
             return new CompoundTag(fields);
         }
         throw outside();
+    }
+
+    private static Tag translationArgument(Object value,int depth,Set<Tag> booleanArguments) {
+        if(value instanceof Boolean flag) {
+            // Both 1 and true travel as a byte in NBT, but remain distinct JSON/plain arguments.
+            var tag=new ByteTag((byte)(flag?1:0));
+            booleanArguments.add(tag);
+            return tag;
+        }
+        if(value instanceof NumberToken number) return narrowNumber(number.text());
+        return fromJson(value,depth,booleanArguments);
     }
 
     private static Tag scoreFromJson(Object value) {
@@ -311,22 +324,23 @@ final class TextLiteralOracle {
         return new CompoundTag(fields);
     }
 
-    private static Object toJson(Tag tag) {
+    private static Object toJson(Tag tag,Set<Tag> booleanArguments) {
         if (tag instanceof StringTag text) return text.value();
         if (tag instanceof ByteTag flag) return flag.value() != 0;
         if (tag instanceof IntArrayTag id) return Arrays.stream(id.value()).boxed().toList();
-        if (tag instanceof ListTag list) return list.elements().stream().map(BlockSavedText::unwrap).map(TextLiteralOracle::toJson).toList();
+        if (tag instanceof ListTag list) return list.elements().stream().map(BlockSavedText::unwrap).map(child->toJson(child,booleanArguments)).toList();
         var sorted = new TreeMap<String, Object>();
         ((CompoundTag) tag).children().forEach((key, child) -> sorted.put(key,switch(key){
             case "shadow_color" -> ((IntTag)child).value();
             case "with" -> ((ListTag)child).elements().stream().map(BlockSavedText::unwrap)
-                    .map(argument->numeric(argument)?new NumberToken(numberText(argument)):toJson(argument)).toList();
-            default -> toJson(child);
+                    .map(argument->booleanArguments.contains(argument)?((ByteTag)argument).value()!=0
+                            :numeric(argument)?new NumberToken(numberText(argument)):toJson(argument,booleanArguments)).toList();
+            default -> toJson(child,booleanArguments);
         }));
         return sorted;
     }
 
-    private static void appendPlain(Tag tag, StringBuilder out, Map<String, String> language) {
+    private static void appendPlain(Tag tag,StringBuilder out,Map<String,String> language,Set<Tag> booleanArguments) {
         if (tag instanceof StringTag text) append(out, text.value());
         else {
             var fields = ((CompoundTag) tag).children();
@@ -337,8 +351,8 @@ final class TextLiteralOracle {
                 String fallback = fields.get("fallback") instanceof StringTag f ? f.value() : key.value();
                 String format = language.getOrDefault(key.value(), fallback);
                 List<Tag> args = fields.get("with") instanceof ListTag with ? with.elements() : List.of();
-                appendTranslation(format, args, out, language);
-            } else if (fields.containsKey("fallback")) appendPlain(fields.get("fallback"), out, language);
+                appendTranslation(format,args,out,language,booleanArguments);
+            } else if (fields.containsKey("fallback")) appendPlain(fields.get("fallback"),out,language,booleanArguments);
             else if (fields.get("sprite") instanceof StringTag sprite) {
                 String atlas = fields.get("atlas") instanceof StringTag a ? "@" + shortName(a.value()) : "";
                 append(out, "[" + shortName(sprite.value()) + atlas + "]");
@@ -348,14 +362,14 @@ final class TextLiteralOracle {
             }
             // Scores and NBT contribute no plain text before command-time resolution.
             if (fields.get("extra") instanceof ListTag extra)
-                for (Tag child : extra.elements()) appendPlain(BlockSavedText.unwrap(child), out, language);
+                for (Tag child : extra.elements()) appendPlain(BlockSavedText.unwrap(child),out,language,booleanArguments);
         }
     }
 
     private record Placeholder(int start, int end, int argument) {}
 
-    private static void appendTranslation(String format, List<Tag> args, StringBuilder out,
-                                          Map<String, String> language) {
+    private static void appendTranslation(String format,List<Tag> args,StringBuilder out,
+                                          Map<String,String> language,Set<Tag> booleanArguments) {
         // Validate the complete template before rendering: one invalid token leaves the format intact.
         var placeholders = new ArrayList<Placeholder>();
         int next = 0;
@@ -388,8 +402,9 @@ final class TextLiteralOracle {
                 if (rendered[part.argument] == null) {
                     var argument = new StringBuilder();
                     var value=BlockSavedText.unwrap(args.get(part.argument));
-                    if(numeric(value))append(argument,numberText(value));
-                    else appendPlain(value,argument,language);
+                    if(booleanArguments.contains(value)) append(argument,Boolean.toString(((ByteTag)value).value()!=0));
+                    else if(numeric(value)) append(argument,numberText(value));
+                    else appendPlain(value,argument,language,booleanArguments);
                     rendered[part.argument] = argument.toString();
                 }
                 append(out, rendered[part.argument]);
