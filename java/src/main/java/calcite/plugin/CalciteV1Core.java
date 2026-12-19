@@ -970,13 +970,15 @@ public final class CalciteV1Core implements AutoCloseable {
             id = PlayParticlePackets.Type.byKey(name).map(PlayParticlePackets.Type::ordinal).orElse(-1);
         } else if (registry == EFFECT_REGISTRY) {
             id = MobEffects.find(name).map(MobEffects.Kind::id).orElse(-1);
-        } else if (registry == ITEM_COMPONENT_REGISTRY) {
-            id = inspectableItemComponentId(ScalarItemStacks.builtin(), name);
-            if (id < 0) return CalciteV1.UNSUPPORTED;
         } else {
             var builtin = builtinRegistry((int) registry);
-            if (builtin == null) return CalciteV1.UNSUPPORTED;
-            id = StatisticRegistry.VANILLA_26_4_1.builtinId(builtin, name);
+            if (builtin != null) {
+                id = StatisticRegistry.VANILLA_26_4_1.builtinId(builtin, name);
+            } else {
+                var table = CalciteV1StockRegistries.table((int) registry);
+                if (table == null) return CalciteV1.UNSUPPORTED;
+                id = table.id(name);
+            }
         }
         if (id < 0) return NOT_FOUND;
         writeWord(memory, out, CalciteV1.Handle.make(REGISTRY_ENTRY_KIND, id, (int) registry + 1).raw());
@@ -1004,16 +1006,15 @@ public final class CalciteV1Core implements AutoCloseable {
             name = PlayParticlePackets.Type.byId(id).map(PlayParticlePackets.Type::key).orElse(null);
         } else if (registry == EFFECT_REGISTRY) {
             name = id < MobEffects.REGISTRY.size() ? "minecraft:" + MobEffects.REGISTRY.get(id).path() : null;
-        } else if (registry == ITEM_COMPONENT_REGISTRY) {
-            var items = ScalarItemStacks.builtin();
-            if (id >= items.componentCount()) return BAD_HANDLE;
-            var component = inspectableItemComponent(items, id);
-            if (component == null) return CalciteV1.UNSUPPORTED;
-            name = component.key();
         } else {
             var builtin = builtinRegistry(registry);
-            if (builtin == null) return CalciteV1.UNSUPPORTED;
-            name = StatisticRegistry.VANILLA_26_4_1.builtinName(builtin, id).orElse(null);
+            if (builtin != null) {
+                name = StatisticRegistry.VANILLA_26_4_1.builtinName(builtin, id).orElse(null);
+            } else {
+                var table = CalciteV1StockRegistries.table(registry);
+                if (table == null) return CalciteV1.UNSUPPORTED;
+                name = table.name(id);
+            }
         }
         return name == null ? BAD_HANDLE : give(memory, ptr, capacity, utf8(name));
     }
