@@ -17,7 +17,7 @@ import java.util.Optional;
  * Finite fresh-world stock feature cohort. Work is owner-confined and
  * can be advanced one terrain or decoration job at a time. No columns are published to a world.
  */
-public final class FreshStockDecoration {
+public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
     public record Column(TerrainHandoff.Unlit terrain,SavedChunkTicks.Queues ticks,
                          calcite.wire.NbtCodec.CompoundTag structures,
                          List<calcite.wire.NbtCodec.CompoundTag> blockEntities) {

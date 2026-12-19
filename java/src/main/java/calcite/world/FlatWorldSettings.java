@@ -1,0 +1,122 @@
+package calcite.world;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.function.Function;
+
+import static calcite.world.WorldChunk.Heightmap.*;
+
+/** FlatLevelGeneratorSettings and the layers used before and after decoration adjustment. */
+public final class FlatWorldSettings {
+    public record Layer(int height, String block) {
+        public Layer {
+            if (height < 0 || height > 4096) throw new IllegalArgumentException("invalid flat layer height");
+            Objects.requireNonNull(block);
+        }
+    }
+
+    /** A deferred layer is placed at the top-layer modification step if the position is air. */
+    public record Fill(int height, int state) {}
+
+    private final int[] layers;
+    private final String biome;
+    private final Object overrides;
+    private final boolean features, lakes;
+
+    public FlatWorldSettings(List<Layer> layers, String biome, Object structureOverrides,
+                             boolean features, boolean lakes) {
+        Objects.requireNonNull(layers);
+        this.biome=ClimateRouter.qualified(Objects.requireNonNull(biome));
+        var registry=VanillaWorldRegistries.v26_4_1();
+        registry.biomes().decode(new calcite.wire.NbtCodec.StringTag(this.biome));
+        this.overrides=copyHolder(structureOverrides);
+        this.features=features;
+        this.lakes=lakes;
+        int length=0;
+        for(var layer:layers) {
+            length=Math.addExact(length,layer.height());
+            if(length>4096) throw new IllegalArgumentException("flat layers exceed supported world height");
+        }
+        this.layers=new int[length];
+        int at=0;
+        for(var layer:layers) {
+            int state=registry.blockStates().decode(new calcite.wire.NbtCodec.StringTag(layer.block()));
+            Arrays.fill(this.layers,at,at+layer.height(),state);
+            at+=layer.height();
+        }
+    }
+
+    /** Read the JSON object stored under a flat generator's settings field. */
+    public static FlatWorldSettings read(Object raw) {
+        var m=SurfaceAssets.map(raw);
+        var layers=new ArrayList<Layer>();
+        for(var row:ClimateRouter.list(m.get("layers"))) {
+            var layer=SurfaceAssets.map(row);
+            layers.add(new Layer(SurfaceAssets.i(layer.get("height")),SurfaceAssets.text(layer.get("block"))));
+        }
+        String biome=m.containsKey("biome")?SurfaceAssets.text(m.get("biome")):"minecraft:plains";
+        boolean features=m.containsKey("features")&&SurfaceAssets.bool(m.get("features"));
+        boolean lakes=m.containsKey("lakes")&&SurfaceAssets.bool(m.get("lakes"));
+        return new FlatWorldSettings(layers,biome,m.get("structure_overrides"),features,lakes);
+    }
+
+    public String biome() { return biome; }
+    public boolean lakes() { return lakes; }
+    public boolean voidGen() { return Arrays.stream(layers).allMatch(s->s==0); }
+    public boolean decorates() { return features&&(!voidGen()||biome.equals("minecraft:the_void")); }
+    public int spawnHeight(NoiseTerrain.Level level) { return level.minY()+Math.min(level.height(),layers.length); }
+
+    public int[] originalLayers() { return layers.clone(); }
+
+    /** The structure registry supplies tag expansion. Missing or invalid overrides select all sets. */
+    public List<String> structureSets(List<String> registered, Function<String,List<String>> tags) {
+        var all=List.copyOf(registered);
+        if(overrides==null) return all;
+        try {
+            List<?> values=overrides instanceof List<?> list?list:List.of(overrides);
+            var selected=new java.util.HashSet<String>();
+            for(Object value:values) {
+                if(!(value instanceof String name)) return all;
+                if(name.startsWith("#")) {
+                    if(values.size()!=1) return all;
+                    var expanded=tags.apply(ClimateRouter.qualified(name.substring(1)));
+                    if(expanded==null) return all;
+                    for(String id:expanded) selected.add(ClimateRouter.qualified(id));
+                } else selected.add(ClimateRouter.qualified(name));
+            }
+            if(!all.containsAll(selected)) return all;
+            return all.stream().filter(selected::contains).toList();
+        } catch(IllegalArgumentException invalid) { return all; }
+    }
+
+    /** Before adjustment structures see every layer. After it, nonblocking layers are deferred. */
+    public int[] adjustedLayers() {
+        var properties=ChunkProperties.vanilla26_4_1();
+        int[] adjusted=layers.clone();
+        for(int i=0;i<adjusted.length;i++)
+            if(!properties.height(adjusted[i],MOTION_BLOCKING.mask())) adjusted[i]=0;
+        return adjusted;
+    }
+
+    public List<Fill> fillLayers() {
+        var properties=ChunkProperties.vanilla26_4_1();
+        var fills=new ArrayList<Fill>();
+        for(int i=0;i<layers.length;i++)
+            if(!properties.height(layers[i],MOTION_BLOCKING.mask())) fills.add(new Fill(i,layers[i]));
+        return List.copyOf(fills);
+    }
+
+    public NoiseTerrain.Chunk terrain(NoiseTerrain.Level level, boolean adjusted) {
+        var p=ChunkProperties.vanilla26_4_1();
+        return new FlatTerrain(level.minY(),level.height(),adjusted?adjustedLayers():layers,
+                s->p.height(s,MOTION_BLOCKING.mask()),s->p.height(s,OCEAN_FLOOR_WG.mask()),
+                s->p.height(s,WORLD_SURFACE_WG.mask())).filled();
+    }
+
+    private static Object copyHolder(Object value) {
+        return value instanceof List<?> list?List.copyOf(list):value;
+    }
+}

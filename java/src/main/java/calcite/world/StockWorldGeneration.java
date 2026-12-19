@@ -1,0 +1,191 @@
+package calcite.world;
+
+import calcite.runtime.TicketedStockChunks;
+import calcite.wire.NbtCodec.*;
+
+import java.io.IOException;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+
+/** Selects a pinned generator from the saved world-generation settings. */
+public final class StockWorldGeneration implements TicketedStockChunks.Generate {
+    public interface Cohort {
+        boolean advance();
+        Optional<Map<ChunkPos,FreshStockDecoration.Column>> take();
+    }
+
+    /** Optional stock assets required when the save enables noise-world structures. */
+    public record Structures(StructureAssets assets,JigsawPools pools,StockStructureTemplates templates) {
+        public Structures { Objects.requireNonNull(assets); Objects.requireNonNull(pools); Objects.requireNonNull(templates); }
+    }
+
+    private enum Kind { NOISE, FLAT, DEBUG }
+    private final CompoundTag settings;
+    private final String dimension, noise;
+    private final long seed;
+    private final NoiseTerrain.Level level;
+    private final boolean sky, structures;
+    private final Kind kind;
+    private final ClimateBiomeSource source;
+    private final FlatWorldSettings flat;
+    private final SurfaceAssets surfaces;
+    private final CarverAssets carvers;
+    private final Path facts;
+    private final Structures structureAssets;
+
+    /** Read the unwrapped data compound from world_gen_settings.dat. */
+    public static StockWorldGeneration open(CompoundTag settings,String dimension,SurfaceAssets surfaces,
+            CarverAssets carvers,Path featureFacts,Structures structures) throws IOException {
+        try { return new StockWorldGeneration(settings,dimension,surfaces,carvers,featureFacts,structures); }
+        catch(IllegalArgumentException|NullPointerException invalid) {
+            throw new IOException("unsupported stock generation settings for "+dimension,invalid);
+        }
+    }
+
+    private StockWorldGeneration(CompoundTag settings,String dimension,SurfaceAssets surfaces,
+            CarverAssets carvers,Path facts,Structures structureAssets) {
+        this.settings=Objects.requireNonNull(settings);
+        this.dimension=ClimateRouter.qualified(dimension);
+        this.surfaces=Objects.requireNonNull(surfaces); this.carvers=carvers;
+        this.facts=Objects.requireNonNull(facts); this.structureAssets=structureAssets;
+        var data=settings.children();
+        seed=longValue(data.get("seed"));
+        structures=flag(data.get("generate_structures"),true);
+        var dimensions=compound(data.get("dimensions"));
+        var stem=compound(dimensions.children().get(this.dimension));
+        String type=string(stem.children().get("type"));
+        var bounds=switch(type) {
+            case "minecraft:overworld","minecraft:overworld_caves" -> new NoiseTerrain.Level(-64,384);
+            case "minecraft:the_nether","minecraft:the_end" -> new NoiseTerrain.Level(0,256);
+            default -> throw new IllegalArgumentException("unsupported dimension type "+type);
+        };
+        level=bounds;
+        sky=!type.equals("minecraft:the_nether");
+        var generator=compound(stem.children().get("generator")).children();
+        switch(string(generator.get("type"))) {
+            case "minecraft:noise" -> {
+                kind=Kind.NOISE;
+                noise=string(generator.get("settings"));
+                surfaces.readSettings(noise);
+                source=ClimateBiomeSource.read(tree(generator.get("biome_source")));
+                flat=null;
+                Objects.requireNonNull(carvers,"noise carvers");
+                if(structures&&structureAssets==null) throw new IllegalArgumentException("stock noise structures require assets");
+            }
+            case "minecraft:flat" -> {
+                kind=Kind.FLAT; noise=null; source=null;
+                flat=FlatWorldSettings.read(tree(generator.get("settings")));
+                // Flat structure placement is not yet implemented. An explicit empty override is safe.
+                var overrides=compound(generator.get("settings")).children().get("structure_overrides");
+                if(structures && !(overrides instanceof ListTag list && list.elements().isEmpty()))
+                    throw new IllegalArgumentException("flat structures require an empty structure override");
+            }
+            case "minecraft:debug" -> { kind=Kind.DEBUG; noise=null; source=null; flat=null; }
+            default -> throw new IllegalArgumentException("unsupported generator type");
+        }
+    }
+
+    public CompoundTag settings() { return settings; }
+    public String dimension() { return dimension; }
+    public long seed() { return seed; }
+    public NoiseTerrain.Level level() { return level; }
+    public boolean sky() { return sky; }
+
+    @Override public Cohort begin(ChunkPos pos) throws IOException {
+        Objects.requireNonNull(pos);
+        return switch(kind) {
+            case NOISE -> structures
+                    ?FreshStockDecoration.withStructures(pos,noise,seed,level,source,surfaces,carvers,facts,
+                            structureAssets.assets(),structureAssets.pools(),structureAssets.templates())
+                    :FreshStockDecoration.withoutStructures(pos,noise,seed,level,source,surfaces,carvers,facts);
+            case FLAT -> FreshFlatDecoration.withoutStructures(pos,seed,level,flat,surfaces,facts);
+            case DEBUG -> new DebugCohort(pos,seed,level);
+        };
+    }
+
+    private static final class DebugCohort implements Cohort {
+        private final List<ChunkPos> positions;
+        private final long seed;
+        private final NoiseTerrain.Level level;
+        private int next;
+        private boolean closed;
+
+        DebugCohort(ChunkPos center,long seed,NoiseTerrain.Level level) {
+            positions=FeatureDependencyPlan.window(center,1); this.seed=seed; this.level=level;
+            int limit=30_000_000>>4;
+            for(var p:positions) {
+                if(p.x() < -limit || p.x() >= limit || p.z() < -limit || p.z() >= limit)
+                    throw new IllegalArgumentException("debug neighborhood outside the world");
+                // Entity generation is not yet available. Conservatively reject the area where
+                // any Java int-sized entity registry could place the negative-coordinate grid.
+                if(p.x()<0&&p.x()>=-23171&&p.z()<0&&p.z()>=-23171)
+                    throw new UnsupportedOperationException("debug entity grid requires entity generation");
+            }
+        }
+        @Override public boolean advance() {
+            if(closed||next==positions.size()) return false;
+            next++;
+            return true;
+        }
+        @Override public Optional<Map<ChunkPos,FreshStockDecoration.Column>> take() {
+            if(closed||next!=positions.size()) return Optional.empty();
+            closed=true;
+            var registry=VanillaWorldRegistries.v26_4_1().biomes();
+            int plains=registry.decode(new StringTag("minecraft:plains"));
+            var quarts=java.util.stream.IntStream.range(0,level.height()>>4)
+                    .mapToObj(i->new RuntimePalette(RuntimePalette.Kind.NOISE_BIOMES,registry.size(),plains)).toList();
+            var result=new LinkedHashMap<ChunkPos,FreshStockDecoration.Column>();
+            for(var p:positions) {
+                var neighbors=new LinkedHashMap<ChunkPos,List<RuntimePalette>>();
+                for(var n:FeatureDependencyPlan.window(p,1)) neighbors.put(n,quarts);
+                result.put(p,new FreshStockDecoration.Column(
+                        TerrainHandoff.assemble(p,DebugWorldGeneration.decorate(p,level),seed,neighbors),
+                        new SavedChunkTicks.Queues(List.of(),List.of())));
+            }
+            return Optional.of(Map.copyOf(result));
+        }
+    }
+
+    private static CompoundTag compound(Tag tag) {
+        if(tag instanceof CompoundTag c) return c;
+        throw new IllegalArgumentException("expected generation compound");
+    }
+    private static String string(Tag tag) {
+        if(tag instanceof StringTag s) return ClimateRouter.qualified(s.value());
+        throw new IllegalArgumentException("expected generation identifier");
+    }
+    private static long longValue(Tag tag) {
+        if(tag instanceof LongTag n) return n.value();
+        if(tag instanceof IntTag n) return n.value();
+        throw new IllegalArgumentException("expected generation seed");
+    }
+    private static boolean flag(Tag tag,boolean fallback) {
+        if(tag==null) return fallback;
+        if(tag instanceof ByteTag b) return b.value()!=0;
+        if(tag instanceof IntTag n) return n.value()!=0;
+        throw new IllegalArgumentException("expected generation flag");
+    }
+    private static Object tree(Tag tag) {
+        return switch(tag) {
+            case StringTag s -> s.value();
+            case ByteTag b -> b.value()!=0;
+            case ShortTag n -> (long)n.value();
+            case IntTag n -> (long)n.value();
+            case LongTag n -> n.value();
+            case FloatTag n -> (double)n.value();
+            case DoubleTag n -> n.value();
+            case ListTag l -> l.elements().stream().map(StockWorldGeneration::tree).toList();
+            case CompoundTag c -> {
+                var map=new LinkedHashMap<String,Object>();
+                c.children().forEach((k,v)->map.put(k,tree(v)));
+                yield map;
+            }
+            case null, default -> throw new IllegalArgumentException("unsupported generation value");
+        };
+    }
+}

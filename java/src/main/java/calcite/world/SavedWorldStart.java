@@ -194,6 +194,15 @@ public final class SavedWorldStart implements AutoCloseable {
         return voidFrontier;
     }
 
+    /** Select generation from the current saved settings for a later ticketed storage lease. */
+    public synchronized StockWorldGeneration stockGeneration(String dimension,SurfaceAssets surfaces,
+            CarverAssets carvers,Path featureFacts,StockWorldGeneration.Structures structures)throws IOException {
+        active();requireKnownSave();
+        if(realms.stream().noneMatch(r->r.name().equals(dimension)))throw new IOException("unknown generation dimension");
+        var settings=directory("data/minecraft",true).resolve("world_gen_settings.dat");
+        return StockWorldGeneration.open(readData(settings,true),dimension,surfaces,carvers,featureFacts,structures);
+    }
+
     /** Open an exclusive-lease storage adapter for an explicitly matched stock generator. */
     public synchronized calcite.runtime.TicketedStockChunks.Storage openStockChunkStorage(String dimension,
             CompoundTag expectedSettings,SavedChunkTicks ticks,SavedChunkFeed.BlockEntityProjection projection)throws IOException {

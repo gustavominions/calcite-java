@@ -3,7 +3,7 @@ package calcite.runtime;
 import calcite.game.ChunkDistanceManager;
 import calcite.world.ChunkPacket;
 import calcite.world.ChunkPos;
-import calcite.world.FreshStockDecoration;
+import calcite.world.StockWorldGeneration;
 import calcite.world.FreshStockLighting;
 import calcite.world.SavedChunkTicks;
 import java.io.IOException;
@@ -30,7 +30,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
                                                           AtomicBoolean permitted)throws IOException;
     }
     @FunctionalInterface public interface Generate {
-        FreshStockDecoration begin(ChunkPos position)throws IOException;
+        StockWorldGeneration.Cohort begin(ChunkPos position)throws IOException;
     }
     private static final class Work {
         final ChunkDistanceManager.Demand demand;

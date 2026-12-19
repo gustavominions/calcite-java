@@ -4,6 +4,7 @@ import calcite.wire.NbtCodec.CompoundTag;
 import calcite.world.FreshStockLighting;
 import calcite.world.SavedChunkTicks;
 import calcite.world.SavedWorldStart;
+import calcite.world.StockWorldGeneration;
 import java.io.IOException;
 import java.util.Objects;
 import java.util.concurrent.ExecutorService;
@@ -22,6 +23,13 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
                        TicketedStockChunks.Generate generation, HookFactory hooks,
                        int view, int simulation, boolean sky, int workers, int workPerTick,
                        BooleanSupplier runsNormally, LongConsumer dueFunctions) {
+        /** Bind the storage comparison, generator and skylight to the same saved settings. */
+        public Spec(StockWorldGeneration generation,SavedChunkTicks ticks,HookFactory hooks,
+                    int view,int simulation,int workers,int workPerTick,BooleanSupplier runsNormally,
+                    LongConsumer dueFunctions) {
+            this(generation.dimension(),generation.settings(),ticks,generation,hooks,view,simulation,
+                    generation.sky(),workers,workPerTick,runsNormally,dueFunctions);
+        }
         public Spec {
             Objects.requireNonNull(dimension); Objects.requireNonNull(settings); Objects.requireNonNull(ticks);
             Objects.requireNonNull(generation); Objects.requireNonNull(hooks);
