@@ -271,7 +271,7 @@ public final class DirectoryPackProbe {
                 var id=entry.getKey();
                 String element=id.namespace()+":"+id.path();
                 if(source.order()<vanilla&&stock.entryNames("minecraft:"+group.getKey()).contains(element))continue;
-                var result=OrdinaryRegistryCodec.read(group.getKey(),source.bytes());
+                var result=OrdinaryRegistryCodec.read(group.getKey(),source.bytes(),stock);
                 if(result.error()==null){decoded.put(id,result.packet());continue;}
                 if(!heading){errors.append("> Errors in registry minecraft:").append(group.getKey()).append(":\n");heading=true;}
                 errors.append(">> Errors in element ").append(element).append(":\n")

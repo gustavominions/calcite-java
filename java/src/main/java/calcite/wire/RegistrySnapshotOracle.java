@@ -77,6 +77,10 @@ public final class RegistrySnapshotOracle {
     /** Network-order keys for the verified stock pack, with no payload NBT. */
     public List<KnownRegistry> knownRegistries(){return knownRegistries;}
 
+    public boolean containsTag(String registry,String tag){
+        return tags.getOrDefault(registry,List.of()).stream().anyMatch(entry->entry.getFirst().equals(tag));
+    }
+
     public Result run(Map<String,Object> input) throws IOException {
         String op = input.get("op") instanceof String name ? name : "";
         return switch (op) {

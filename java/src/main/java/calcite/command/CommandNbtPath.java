@@ -3,8 +3,36 @@ package calcite.command;
 // Port of MIT Calcite nbt/path.calx's reader, not the runtime path evaluator.
 // Copyright (c) 2026 Aaen Studios. See META-INF/LICENSE-CALCITE.txt.
 
-final class CommandNbtPath {
+public final class CommandNbtPath {
     private CommandNbtPath() {}
+
+    public record Prefix(String path,String error,boolean pastEnd) {}
+
+    /** Decode the saved path's prefix without reading or evaluating any NBT data. */
+    public static Prefix savedPrefix(String input){
+        if(input.length()>4096)throw new UnsupportedOperationException("saved NBT path length");
+        var reader=new CommandReader(input,0);
+        try{
+            parse(reader);
+            return new Prefix(input.substring(0,reader.at),null,false);
+        }catch(CommandReader.Syntax error){
+            String argument=error.arguments.isEmpty()?"":((calcite.wire.NbtCodec.StringTag)error.arguments.getFirst()).value();
+            if(error.key.equals("command.exception"))return new Prefix(null,argument,true);
+            String message=switch(error.key){
+                case "arguments.nbtpath.node.invalid" -> "Invalid NBT path element";
+                case "parsing.expected" -> "Expected '"+argument+"'";
+                case "parsing.int.expected" -> "Expected integer";
+                case "parsing.int.invalid" -> "Invalid integer '"+argument+"'";
+                case "parsing.quote.expected.end" -> "Unclosed quoted string";
+                case "parsing.quote.escape" -> "Invalid escape sequence '\\"+argument+"' in quoted string";
+                case "argument.literal.incorrect" -> "Expected literal "+argument;
+                default -> throw new UnsupportedOperationException("saved NBT path diagnostic: "+error.key);
+            };
+            int at=error.at;
+            return new Prefix(null,message+" at position "+at+": "+(at>10?"...":"")+
+                    input.substring(Math.max(0,at-10),at)+"<--[HERE]",false);
+        }
+    }
 
     static void parse(CommandReader r) {
         boolean first=true;

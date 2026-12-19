@@ -8,6 +8,7 @@ import calcite.wire.NbtCodec.FloatTag;
 import calcite.wire.NbtCodec.IntTag;
 import calcite.wire.NbtCodec.StringTag;
 import calcite.wire.NbtCodec.Tag;
+import calcite.wire.RegistrySnapshotOracle;
 
 import java.io.IOException;
 import java.math.BigDecimal;
@@ -34,7 +35,7 @@ final class OrdinaryRegistryCodec {
 
     private OrdinaryRegistryCodec() {}
 
-    static boolean supports(String registry){return SCHEMAS.containsKey(registry);}
+    static boolean supports(String registry){return SCHEMAS.containsKey(registry)||registry.equals("enchantment");}
 
     private static Field required(String name,Value value){return new Field(name,value,true,null);}
     private static Field optional(String name,Value value){return new Field(name,value,false,null);}
@@ -42,14 +43,18 @@ final class OrdinaryRegistryCodec {
 
     record Decoded(byte[] packet,String error) {}
 
-    static Decoded read(String registry,byte[] bytes)throws IOException {
+    static Decoded read(String registry,byte[] bytes,RegistrySnapshotOracle stock)throws IOException {
         var schema=SCHEMAS.get(registry);
-        if(schema==null||bytes.length>65536)throw new UnsupportedOperationException("outside the ordinary registry codec");
+        if(!supports(registry)||bytes.length>65536)throw new UnsupportedOperationException("outside the ordinary registry codec");
         String json=new String(bytes,StandardCharsets.UTF_8);
         Object decoded;
         try{decoded=JsonReader.parseDocument(json);}
         catch(IllegalArgumentException syntax){return new Decoded(null,"com.google.gson.JsonSyntaxException");}
         if(!(decoded instanceof Map<?,?> fields))return rejected("Not a JSON object: "+show(decoded));
+        if(registry.equals("enchantment")){
+            try{return SavedEnchantmentCodec.read(fields,stock);}
+            catch(IllegalArgumentException invalid){throw new UnsupportedOperationException("saved enchantment field diagnostic",invalid);}
+        }
         var output=new HashMap<String,Tag>(16);
         var errors=new ArrayList<String>();
         for(var field:schema){
@@ -66,7 +71,7 @@ final class OrdinaryRegistryCodec {
         return new Decoded(NbtCodec.writeNetwork(new CompoundTag(output)),null);
     }
 
-    private static Decoded rejected(String message){return new Decoded(null,"java.lang.IllegalStateException: "+message);}
+    static Decoded rejected(String message){return new Decoded(null,"java.lang.IllegalStateException: "+message);}
 
     private static Tag read(Value kind,Object value){
         return switch(kind){
@@ -99,18 +104,18 @@ final class OrdinaryRegistryCodec {
         return new StringTag(id);
     }
 
-    private static String string(Object value){
+    static String string(Object value){
         if(value instanceof String text)return text;
         throw new IllegalArgumentException("Not a string: "+show(value));
     }
 
-    private static BigDecimal number(Object value){
+    static BigDecimal number(Object value){
         if(value instanceof NumberToken token)try{return new BigDecimal(token.text());}
         catch(NumberFormatException invalid){throw new UnsupportedOperationException("unrepresentable registry number");}
         throw new IllegalArgumentException("Not a number: "+show(value));
     }
 
-    private static String identifier(String value){
+    static String identifier(String value){
         int colon=value.indexOf(':');
         String namespace=colon<=0?"minecraft":value.substring(0,colon);
         String path=value.substring(colon+1);
@@ -122,7 +127,7 @@ final class OrdinaryRegistryCodec {
         return qualified;
     }
 
-    private static String show(Object value){
+    static String show(Object value){
         var output=new StringBuilder();
         appendJson(output,value);
         return output.toString();
