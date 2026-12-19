@@ -19,9 +19,16 @@ cannot overwrite the new file from its old baseline. Reopen and rebuild
 the owner/plan before another write. Locks do not protect against other
 applications or handles bypassing exclusive ownership.
 
+An external-to-external replacement with a different compression format
+is refused before any entry is written: the existing header refers to the
+same sidecar name until the new header is published. Same-format external
+writes and replacements that fit inline are still supported.
+
 An I/O failure after a successful preflight can leave a partial
-multi-region commit. The plan does not claim global crash atomicity,
-autosave, entity or gameplay scheduling, or default listener integration.
+multi-region commit. A same-format external replacement and player data
+are not journaled with the region header. The plan does not claim crash
+atomicity, autosave, entity or gameplay scheduling, or default listener
+integration.
 
 ## Verification
 

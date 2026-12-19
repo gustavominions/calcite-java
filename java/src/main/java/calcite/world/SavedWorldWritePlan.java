@@ -75,6 +75,10 @@ public final class SavedWorldWritePlan {
         var payloads = new ArrayList<byte[]>(entries.size());
         for (var entry : entries) payloads.add(compression.compress(entry.binary));
         for (int i = 0; i < entries.size(); i++) {
+            var pos = entries.get(i).position;
+            regions.get(Region.containing(pos)).checkEncodedReplacePreflight(pos, payloads.get(i).length, compression);
+        }
+        for (int i = 0; i < entries.size(); i++) {
             var entry = entries.get(i);
             regions.get(Region.containing(entry.position)).writePreflightCompressed(entry.position, payloads.get(i), compression, timestamp);
         }

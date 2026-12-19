@@ -18,6 +18,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Random;
 
 public final class SavedWorldWritePlanTest {
     private static final ChunkPos CENTER = new ChunkPos(-32,0), WEST = new ChunkPos(-33,0);
@@ -31,7 +32,8 @@ public final class SavedWorldWritePlanTest {
         try {
             Path outputs = args.length == 2 && args[0].equals("--emit") ? Path.of(args[1]) : null;
             exercise(fixture, outputs);
-            System.out.println("SavedWorldWritePlanTest: 3×3 across region boundaries, stale/read-only preflight, exact reopened state, light and untouched tags");
+            refuseExternalCodecBeforeAnyWrite(fixture.resolve("codec"));
+            System.out.println("SavedWorldWritePlanTest: 3×3 across region boundaries, stale/read-only/codec preflight, exact reopened state, light and untouched tags");
         } finally {
             try (var files = Files.walk(fixture)) {
                 for (var f : files.sorted(Comparator.reverseOrder()).toList()) Files.delete(f);
@@ -125,6 +127,33 @@ public final class SavedWorldWritePlanTest {
             Files.createDirectories(exports);
             Files.write(exports.resolve("center.nbt"),readBytes(target,CENTER));
             Files.write(exports.resolve("west.nbt"),readBytes(target,WEST));
+        }
+    }
+
+    private static void refuseExternalCodecBeforeAnyWrite(Path dir) throws Exception {
+        var inline = new byte[]{10,0,0,0};
+        var oldExternal = new byte[256 * AnvilRegionFile.SECTOR_BYTES];
+        var newExternal = new byte[oldExternal.length];
+        new Random(7).nextBytes(oldExternal);
+        new Random(8).nextBytes(newExternal);
+        require(AnvilCompression.DEFLATE.compress(newExternal).length + 5 > 255 * AnvilRegionFile.SECTOR_BYTES,
+                "fixture stays external");
+        try (var first = AnvilRegionFile.open(dir,CENTER.regionX(),CENTER.regionZ(),true);
+             var second = AnvilRegionFile.open(dir,WEST.regionX(),WEST.regionZ(),true)) {
+            first.write(CENTER,inline,AnvilCompression.STORED,1);
+            second.write(WEST,oldExternal,AnvilCompression.STORED,1);
+            var before = capture(dir);
+            var plan = new SavedWorldWritePlan(List.of(
+                    new SavedWorldWritePlan.Entry(CENTER,SavedWorldWritePlan.digest(inline),new byte[]{10,0,1,65,0}),
+                    new SavedWorldWritePlan.Entry(WEST,SavedWorldWritePlan.digest(oldExternal),newExternal)));
+            try {
+                plan.writeTo(Map.of(SavedWorldWritePlan.Region.containing(CENTER),first,
+                        SavedWorldWritePlan.Region.containing(WEST),second),AnvilCompression.DEFLATE,2);
+                throw new AssertionError("accepted an unsafe external codec change");
+            } catch (IOException expected) {
+                require(expected.getMessage().contains("cannot change compression"), "external codec preflight diagnostic");
+            }
+            unchanged(dir,before);
         }
     }
 

@@ -87,13 +87,32 @@ public final class WorldStorageTest {
                 try { r.read(new ChunkPos(0, -1)); throw new AssertionError("aliased foreign region"); }
                 catch (IllegalArgumentException expected) {}
             }
+            var nextExternal = new byte[oversize.length];
+            new Random(18).nextBytes(nextExternal);
+            check(AnvilCompression.DEFLATE.compress(nextExternal).length + 5 > 255 * 4096, "fixture stays external");
+            var regionPath = dir.resolve(external.regionFilename());
+            var sidecarPath = dir.resolve(external.externalFilename());
+            var priorRegion = Files.readAllBytes(regionPath);
+            var priorSidecar = Files.readAllBytes(sidecarPath);
+            try (var r = AnvilRegionFile.open(dir, -1, -1, true)) {
+                expectIo(() -> r.write(external, nextExternal, AnvilCompression.DEFLATE, 50));
+                check(Arrays.equals(priorRegion, Files.readAllBytes(regionPath))
+                        && Arrays.equals(priorSidecar, Files.readAllBytes(sidecarPath)), "unsafe codec change writes nothing");
+                check(r.timestamp(external) == 20 && Arrays.equals(r.read(external).orElseThrow(), oversize),
+                        "preflight refusal leaves the old slot readable and the handle usable");
+                r.write(external, nextExternal, AnvilCompression.STORED, 50);
+            }
             try (AnvilRegionFile r = AnvilRegionFile.open(dir, -1, -1, false)) {
                 check(r.timestamp(a) == 19 && r.timestamp(b) == 18, "reopen timestamp");
                 check(Arrays.equals(r.read(a).orElseThrow(), nbt), "reopen gzip");
                 check(Arrays.equals(r.read(b).orElseThrow(), nbt), "reopen LZ4");
-                check(Arrays.equals(r.read(external).orElseThrow(), oversize), "reopen sidecar");
-                r.write(external, nbt, AnvilCompression.STORED, 51);
+                check(r.timestamp(external) == 50 && Arrays.equals(r.read(external).orElseThrow(), nextExternal),
+                        "same-codec external replacement survives reopening");
+                r.write(external, nbt, AnvilCompression.DEFLATE, 51);
                 check(!Files.exists(dir.resolve(external.externalFilename())), "inline replacement removes sidecar");
+                r.write(b, nextExternal, AnvilCompression.DEFLATE, 52);
+                check(Files.exists(dir.resolve(b.externalFilename())) && Arrays.equals(r.read(b).orElseThrow(), nextExternal),
+                        "inline to external can use a different codec");
                 r.clear(external, 52);
                 check(r.read(external).isEmpty() && r.timestamp(external) == 52, "clear updates timestamp");
             }

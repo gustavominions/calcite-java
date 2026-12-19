@@ -243,6 +243,12 @@ public final class AnvilRegionFile implements AutoCloseable {
         checkedSlot(pos);
     }
 
+    synchronized void checkEncodedReplacePreflight(ChunkPos pos, int bytes, AnvilCompression compression)
+            throws IOException {
+        ensureWritable();
+        if (sectorsFor(bytes) >= 256) checkExternalCodec(pos, locations[checkedSlot(pos)], compression.id());
+    }
+
     synchronized void writePreflightCompressed(ChunkPos pos, byte[] packed, AnvilCompression compression, int timestamp)
             throws IOException {
         writeEncoded(pos, checkedSlot(pos), packed, compression, timestamp);
@@ -255,11 +261,12 @@ public final class AnvilRegionFile implements AutoCloseable {
 
     private void writeRaw(ChunkPos pos, int slot, byte[] packed, int compressionId, int timestamp) throws IOException {
         ensureWritable();
-        int needed = (packed.length + 5 + SECTOR_BYTES - 1) / SECTOR_BYTES;
+        int needed = sectorsFor(packed.length);
         boolean external = needed >= 256;
+        int old = locations[slot];
+        if (external) checkExternalCodec(pos, old, compressionId);
         int n = external ? 1 : needed;
         int start = allocate(n);
-        int old = locations[slot];
         Path externalPath = regionDirectory.resolve(pos.externalFilename());
         try {
             if (external) {
@@ -288,6 +295,20 @@ public final class AnvilRegionFile implements AutoCloseable {
             throw failure;
         }
     }
+    private static int sectorsFor(int bytes) {
+        return (bytes + 5 + SECTOR_BYTES - 1) / SECTOR_BYTES;
+    }
+
+    private void checkExternalCodec(ChunkPos pos, int location, int codec) throws IOException {
+        if (location == 0 || fixtureDiagnostics != null) return;
+        var flag = ByteBuffer.allocate(1);
+        readFully(file, flag, (long) (location >>> 8) * SECTOR_BYTES + 4);
+        int previous = flag.get(0) & 255;
+        // The old header points to the same sidecar until the new stub is published.
+        if ((previous & EXTERNAL_FLAG) != 0 && (previous & ~EXTERNAL_FLAG) != codec)
+            throw new IOException("cannot change compression of an external Anvil chunk at " + pos);
+    }
+
     public synchronized void clear(ChunkPos pos, int timestamp) throws IOException {
         ensureWritable();
         int slot = checkedSlot(pos);
