@@ -1,0 +1,73 @@
+package calcite.runtime;
+
+import calcite.game.AuthoritativeMovement;
+import calcite.game.ChunkDistanceManager;
+import calcite.world.ChunkPos;
+import calcite.world.SavedChunkTicks;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Objects;
+import java.util.concurrent.ExecutorService;
+import java.util.function.LongSupplier;
+
+/** Shared owner for player tickets and stock column work in one dimension. */
+public final class TicketedStockLevel implements AutoCloseable {
+    private final Thread owner=Thread.currentThread();
+    private final ChunkDistanceManager graph=new ChunkDistanceManager();
+    private final TicketedStockChunks chunks;
+    private record Player(ChunkPos position,boolean holds) {}
+    private final Map<Integer,Player> players=new HashMap<>();
+    private boolean closed,dirty;
+
+    public TicketedStockLevel(int view,int simulation,TicketedStockChunks.Storage storage,
+            TicketedStockChunks.Generate generation,ExecutorService workers,boolean sky,
+            SavedChunkTicks ticks,LongSupplier gameTime){
+        if(view<1||view>8||simulation<1||simulation>8)throw new IllegalArgumentException("unsupported ticket range");
+        graph.viewDistance(view);graph.simulationDistance(simulation);
+        chunks=new TicketedStockChunks(graph,storage,generation,workers,sky,ticks,gameTime);
+    }
+
+    public SavedChunkViewSource view(){check();return SavedChunkViewSource.ticketed(chunks);}
+    boolean owns(SavedChunkViewSource view){check();return view.uses(chunks);}
+
+    void enter(int entity,AuthoritativeMovement.Snapshot player){
+        check();var at=position(player);
+        boolean holds=player.profile().mode()!=AuthoritativeMovement.Mode.SPECTATOR;
+        if(entity<0||players.putIfAbsent(entity,new Player(at,holds))!=null)throw new IllegalStateException("duplicate ticket player");
+        if(holds){graph.addPlayer(at.pack(),entity);dirty=true;}
+    }
+    void moved(int entity,AuthoritativeMovement.Snapshot player){
+        check();var at=position(player);var old=players.get(entity);
+        if(old==null)throw new IllegalStateException("ticket player is absent");
+        boolean holds=player.profile().mode()!=AuthoritativeMovement.Mode.SPECTATOR;
+        if(!old.position().equals(at)||old.holds()!=holds){
+            if(old.holds())graph.removePlayer(old.position().pack(),entity);
+            if(holds)graph.addPlayer(at.pack(),entity);
+            players.put(entity,new Player(at,holds));dirty=true;
+        }
+    }
+    void leave(int entity){
+        check();var old=players.remove(entity);
+        if(old!=null&&old.holds()){graph.removePlayer(old.position().pack(),entity);dirty=true;}
+    }
+    /** Call once after all sessions have reported movement for this world tick. */
+    public void settleBetweenTicks(){
+        check();if(!dirty)return;
+        for(int round=0;round<10_000;round++){
+            boolean changed=graph.update();
+            int dispatch=0;
+            while(graph.dispatch()){changed=true;if(++dispatch>100_000)throw new IllegalStateException("ticket dispatch budget");}
+            if(graph.main())changed=true;
+            if(!changed){
+                graph.dropUnloaded();while(graph.unload()){}
+                graph.promote();chunks.reap();dirty=false;return;
+            }
+        }
+        throw new IllegalStateException("ticket graph did not settle");
+    }
+    private static ChunkPos position(AuthoritativeMovement.Snapshot player){
+        var p=Objects.requireNonNull(player).position();return ChunkPos.containing(p.x(),p.z());
+    }
+    private void check(){if(Thread.currentThread()!=owner||closed)throw new IllegalStateException("ticket level owner scope");}
+    @Override public void close(){check();closed=true;chunks.close();players.clear();}
+}

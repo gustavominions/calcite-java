@@ -70,6 +70,7 @@ public final class SavedWorldStart implements AutoCloseable {
     private volatile boolean closed;
     private volatile SaveWriteUncertain uncertainSave;
     private VoidChunkFrontier voidFrontier;
+    private boolean stockStorageOpened;
 
     /** A save reached publication, so the disk may contain only some of its changes. */
     public static final class SaveWriteUncertain extends IOException {
@@ -184,13 +185,76 @@ public final class SavedWorldStart implements AutoCloseable {
     public synchronized VoidChunkFrontier openVoidFrontier(VoidChunkGeneration generation)throws IOException{
         active();
         requireKnownSave();
-        if(lock.isShared()||editableContinuity||voidFrontier!=null)
+        if(lock.isShared()||editableContinuity||voidFrontier!=null||stockStorageOpened)
             throw new IOException("Void frontier requires its own exclusive noneditable saved-world owner");
         if(!level.spawn().dimension().equals(OVERWORLD))
             throw new IOException("Void frontier requires an Overworld spawn");
         verifyVoidFrontierSettings(Objects.requireNonNull(generation));
         voidFrontier=new VoidChunkFrontier(this,generation);
         return voidFrontier;
+    }
+
+    /** Open an exclusive-lease storage adapter for an explicitly matched stock generator. */
+    public synchronized calcite.runtime.TicketedStockChunks.Storage openStockChunkStorage(String dimension,
+            CompoundTag expectedSettings,SavedChunkTicks ticks,SavedChunkFeed.BlockEntityProjection projection)throws IOException {
+        active();requireKnownSave();
+        if(lock.isShared()||editableContinuity||voidFrontier!=null||stockStorageOpened)
+            throw new IOException("stock chunk storage requires an exclusive unshared generation owner");
+        var realm=realms.stream().filter(r->r.name().equals(dimension)).findFirst()
+                .orElseThrow(()->new IOException("unknown generation dimension"));
+        var settings=directory("data/minecraft",true).resolve("world_gen_settings.dat");
+        if(!readData(settings,true).equals(expectedSettings))throw new IOException("stock generation settings differ");
+        var folder=dimensionPath(dimension);
+        var region=directory(folder+"/region",true);
+        var entities=directory(folder+"/entities",false);
+        var poi=directory(folder+"/poi",false);
+        var feed=SavedChunkFeed.vanilla(region,realm.bounds(),projection);
+        java.util.Objects.requireNonNull(ticks);
+        stockStorageOpened=true;
+        return new calcite.runtime.TicketedStockChunks.Storage() {
+            private void check()throws IOException {
+                active();requireKnownSave();
+                if(!readData(settings,true).equals(expectedSettings))throw new IOException("stock generation settings changed");
+            }
+            private Optional<FreshStockLighting.Full> loaded(ChunkPos at)throws IOException {
+                var raw=VoidChunkFrontier.read(region,at);
+                if(raw.isEmpty())return Optional.empty();
+                var document=ChunkNbtDocument.read(raw.orElseThrow());
+                if(!document.position().equals(at))throw new IOException("stock chunk position differs from its slot");
+                return Optional.of(new FreshStockLighting.Full(feed.fromDocument(document),ticks.read(at,document.tag())));
+            }
+            public Optional<FreshStockLighting.Full> load(ChunkPos at)throws IOException {
+                synchronized(SavedWorldStart.this){check();return loaded(at);}
+            }
+            public Optional<FreshStockLighting.Full> publishIfAbsent(ChunkPos at,FreshStockLighting.Generated generated,
+                    java.util.concurrent.atomic.AtomicBoolean permitted)throws IOException {
+                synchronized(SavedWorldStart.this){
+                    check();
+                    var existing=loaded(at);
+                    if(existing.isPresent()||!permitted.get())return existing;
+                    if(VoidChunkFrontier.read(entities,at).isPresent()||VoidChunkFrontier.read(poi,at).isPresent())
+                        throw new IOException("missing terrain has an existing entity or POI sidecar");
+                    var document=generated.document();
+                    if(!document.position().equals(at))throw new IOException("generated stock chunk position differs");
+                    var full=new FreshStockLighting.Full(feed.fromDocument(document),ticks.read(at,document.tag()));
+                    byte[] bytes=document.bytes();
+                    long timestamp=Clock.systemUTC().instant().getEpochSecond();
+                    if(timestamp<0||timestamp>0xffff_ffffL)throw new IOException("invalid chunk write timestamp");
+                    if(!permitted.get())return Optional.empty();
+                    boolean writing=false;
+                    try(var file=AnvilRegionFile.open(region,at.regionX(),at.regionZ(),true)){
+                        if(!file.diagnostics().isEmpty()||file.hasChunk(at))throw new IOException("stock chunk slot is not empty");
+                        if(!permitted.get())return Optional.empty();
+                        writing=true;
+                        file.write(at,bytes,AnvilCompression.DEFLATE,(int)timestamp);
+                    }catch(IOException|RuntimeException failure){
+                        if(writing)throw fenceVoidFrontier(failure);
+                        throw failure;
+                    }
+                    return Optional.of(full);
+                }
+            }
+        };
     }
 
     record VoidFrontierPaths(Path region,Path entities,Path poi) {}

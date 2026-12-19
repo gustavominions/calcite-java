@@ -86,6 +86,7 @@ public final class PlayerChunkView {
         this.byteBudget=byteBudget;desired=rate.scaled(9f,true);
     }
     private void owner(){if(Thread.currentThread()!=owner)throw new IllegalStateException("view is coordinator-owned");}
+    boolean uses(Chunks chunks){owner();return source==chunks;}
     /** Ordinary respawn copies the connection's sender flow, not its retired viewport contents. */
     PlayerChunkView rebuildCarryingFlow(Chunks replacement,int bytes){
         owner();var next=new PlayerChunkView(replacement,rate,bytes);

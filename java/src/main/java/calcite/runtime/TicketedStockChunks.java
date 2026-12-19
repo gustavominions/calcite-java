@@ -37,6 +37,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         final AtomicBoolean permitted=new AtomicBoolean(true);
         Future<Optional<FreshStockLighting.Full>> job;
         FreshStockLighting.Full full;
+        IOException failure;
         Work(ChunkDistanceManager.Demand demand){this.demand=demand;}
     }
     private final Thread owner=Thread.currentThread();
@@ -58,13 +59,18 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
     }
 
     /** Call after the ticket graph has published its current FULL demand. */
-    public void advance(ChunkPos position)throws IOException {
+    public void advance(ChunkPos position)throws IOException { advance(position,true); }
+
+    /** Advance completions even when the caller's new-work budget is exhausted. */
+    boolean advance(ChunkPos position,boolean canStart)throws IOException {
         check();
         var demand=tickets.fullDemand(position.pack()).orElse(null);
         var current=work.get(position);
         if(current!=null&&!current.demand.equals(demand)){retire(position,current);current=null;}
-        if(demand==null)return;
+        if(demand==null)return false;
+        if(current!=null&&current.failure!=null)throw current.failure;
         if(current==null){
+            if(!canStart)return false;
             var created=new Work(demand);
             long time=gameTime.getAsLong();
             created.job=workers.submit(()->{
@@ -80,22 +86,37 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
                 return storage.publishIfAbsent(position,full,created.permitted);
             });
             work.put(position,created);
+            return true;
         }else if(current.full==null&&current.job.isDone()){
             try{
                 current.full=current.job.get().orElse(null);
                 if(current.full==null)retire(position,current);
                 else if(!current.full.packet().position().equals(position)){
-                    retire(position,current);throw new IOException("loaded chunk position differs from its ticket");
+                    current.failure=new IOException("loaded chunk position differs from its ticket");
+                    current.permitted.set(false);throw current.failure;
                 }
             }catch(InterruptedException interrupted){
                 Thread.currentThread().interrupt();throw new IOException("chunk completion interrupted",interrupted);
             }catch(ExecutionException failed){
-                retire(position,current);
-                if(failed.getCause() instanceof IOException io)throw io;
-                throw new IOException("chunk generation or storage failed",failed.getCause());
+                current.permitted.set(false);
+                current.failure=failed.getCause() instanceof IOException io?io:
+                        new IOException("chunk generation or storage failed",failed.getCause());
+                throw current.failure;
             }
         }
+        return false;
     }
+
+    /** Retire stale generations after the shared ticket graph has settled. */
+    public void reap() {
+        check();
+        for(var entry:java.util.List.copyOf(work.entrySet())) {
+            var at=entry.getKey();var current=entry.getValue();
+            if(tickets.fullDemand(at.pack()).filter(current.demand::equals).isEmpty())retire(at,current);
+        }
+    }
+
+    public int buffered(){check();return work.size();}
 
     @Override public Optional<ChunkPacket> ready(ChunkPos position){
         check();

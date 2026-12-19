@@ -111,6 +111,15 @@ public final class BoundedPlayTranscript {
         private PlayOptionsAudience.Member optionsMember;
         private PeerInput peerInput;
         private PlayItemUseIngress itemUse;
+        private TicketedStockLevel ticketLevel;
+        private int ticketEntity;
+
+        /** Bind this fixed-dimension session to its shared level before the first Play tick. */
+        public Session withTicketedPlayer(TicketedStockLevel level,int entity)throws ProtocolException{
+            if(view.layout().isPresent()||!view.uses(saved)||ticketLevel!=null||distance!=null||localEdit!=null||respawn!=null||
+                    !Objects.requireNonNull(level).owns(saved))throw new ProtocolException("ticket level does not own this view");
+            level.enter(entity,initial);ticketLevel=level;ticketEntity=entity;return this;
+        }
 
         /** Bind the admitted player's authoritative item world before Play begins. */
         public Session withItemUse(calcite.game.PlayerItemUse.World<?> world) throws ProtocolException {
@@ -267,7 +276,7 @@ public final class BoundedPlayTranscript {
 
         /** Reuse the same fixed editable owner for staged use or its single opted-in peer. */
         Session withPreparedLocalEdit(PreparedWorldEdit edit, boolean peerPlacement) throws ProtocolException {
-            if(view.layout().isPresent()||realm==null||localEdit!=null||itemUse!=null||vitals!=null||distance!=null||
+            if(view.layout().isPresent()||realm==null||localEdit!=null||ticketLevel!=null||itemUse!=null||vitals!=null||distance!=null||
                     optionsSetup!=null||inventory!=null||held!=null||digging!=null||orb!=null||respawn!=null)
                 throw new ProtocolException("prepared local editing requires a fixed headless session");
             edit.installProjection(realm,motion,saved);
@@ -312,6 +321,7 @@ public final class BoundedPlayTranscript {
             reenter(next,snapshot,arrived,false);
         }
         private void reenter(PlayRegistryResume.View next,AuthoritativeMovement.Snapshot snapshot,SavedDistanceOwner.Member arrived,boolean carryFlow){
+            if(ticketLevel!=null)throw new IllegalStateException("ticketed sessions require a level-owned transfer");
             var source=new SavedChunkViewSource(next.chunks(),next.slots());
             try {
                 if(arrived!=null)source.restrictTo(arrived::eligible);
@@ -324,7 +334,7 @@ public final class BoundedPlayTranscript {
             }
         }
         @Override public void close(){
-            try{if(itemUse!=null)itemUse.close();if(optionsMember!=null)optionsMember.close();if(orb!=null)orb.close();saved.close();}
+            try{if(ticketLevel!=null){ticketLevel.leave(ticketEntity);ticketLevel=null;}if(itemUse!=null)itemUse.close();if(optionsMember!=null)optionsMember.close();if(orb!=null)orb.close();saved.close();}
             finally{
                 try{if(distance!=null)distance.close();}
                 finally{if(anchorLive){respawn.target().drainAnchor();anchorLive=false;}}
@@ -693,6 +703,7 @@ public final class BoundedPlayTranscript {
             if(s.digging!=null)s.digging.tickGameMode(outputs::add,s.view::sent);
             if(s.localEdit!=null)s.localEdit.applyStaged(outputs::add,s.view::sent);
             var end=s.motion.endOwnerTick(true);apply(e,end,outputs);
+            if(s.ticketLevel!=null)s.ticketLevel.moved(s.ticketEntity,end.snapshot());
             if(s.inventory!=null)s.inventory.broadcast(outputs::add);
             if(s.localEdit!=null)s.localEdit.broadcastStock(outputs::add);
             if(s.vitals!=null)s.vitals.tick(end.snapshot(),outputs::add);

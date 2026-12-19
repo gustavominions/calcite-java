@@ -18,6 +18,7 @@ public final class SavedChunkViewSource implements PlayerChunkView.Chunks, AutoC
     private final Reader reader;
     private final ThreadPoolExecutor loader;
     private final int limit;
+    private final TicketedStockChunks frontier;
     private final LinkedHashMap<ChunkPos,Future<Optional<ChunkPacket>>> reading=new LinkedHashMap<>();
     private final LinkedHashMap<ChunkPos,ChunkPacket> ready=new LinkedHashMap<>();
     private final HashMap<ChunkPos,Failure> failed=new HashMap<>();
@@ -28,15 +29,22 @@ public final class SavedChunkViewSource implements PlayerChunkView.Chunks, AutoC
     public SavedChunkViewSource(SavedChunkFeed feed,int slots){this(Objects.requireNonNull(feed)::read,slots);}
     public SavedChunkViewSource(Reader reader,int slots){
         this.reader=Objects.requireNonNull(reader);
+        frontier=null;
         if(slots<1||slots>64)throw new IllegalArgumentException("invalid concurrent chunk buffer");
         limit=slots;
         loader=new ThreadPoolExecutor(1,1,0L,TimeUnit.MILLISECONDS,new ArrayBlockingQueue<>(slots),
                 Thread.ofVirtual().name("calcite-anvil-view-",0).factory(),new ThreadPoolExecutor.AbortPolicy());
     }
+    private SavedChunkViewSource(TicketedStockChunks frontier){
+        this.frontier=Objects.requireNonNull(frontier);reader=null;loader=null;limit=64;
+    }
+    /** The shared level owns this frontier and settles its ticket graph before Play views pump. */
+    public static SavedChunkViewSource ticketed(TicketedStockChunks frontier){return new SavedChunkViewSource(frontier);}
+    boolean uses(TicketedStockChunks source){owner();return !closed&&frontier==source;}
     /** A detached admission column is already readable before the view asks for its first batch. */
     void seedPrepared(ChunkPacket admitted){
         owner();
-        if(closed||!reading.isEmpty()||!ready.isEmpty()||!failed.isEmpty())
+        if(frontier!=null||closed||!reading.isEmpty()||!ready.isEmpty()||!failed.isEmpty())
             throw new IllegalStateException("prepared source seed requires an unused view");
         ready.put(admitted.position(),admitted);
     }
@@ -57,19 +65,41 @@ public final class SavedChunkViewSource implements PlayerChunkView.Chunks, AutoC
     @Override public Optional<ChunkPacket> ready(ChunkPos c){
         owner();
         if(!eligible(c))return Optional.empty();
+        if(frontier!=null)return frontier.ready(c);
         var original=ready.get(c);
         return Optional.ofNullable(original==null||projection==null?original:projection.apply(original));
     }
     public Optional<Failure> failure(ChunkPos c){owner();return Optional.ofNullable(failed.get(c));}
-    public int buffered(){owner();return reading.size()+ready.size();}
+    public int buffered(){owner();return frontier==null?reading.size()+ready.size():frontier.buffered();}
 
     /**
      * Accept at most requestBudget new reads per world tick. Publish finished reads in submission
      * order; keep at most slots worth of requested/ready-but-unsent chunks. Retire moved-out work.
      */
-    public void pump(PlayerChunkView view,int requestBudget){
+    public void pump(PlayerChunkView view,int requestBudget)throws java.io.IOException{
         owner();if(closed)throw new IllegalStateException("saved view source closed");
         if(requestBudget<0||requestBudget>limit)throw new IllegalArgumentException("invalid per-tick read budget");
+        if(frontier!=null){
+            frontier.reap();
+            var active=new ArrayList<>(view.tracked());
+            failed.keySet().removeIf(p->!active.contains(p));
+            var center=view.layout().orElseThrow().center();
+            active.sort(Comparator.comparingInt(c->c.distanceSquared(center)));
+            for(var at:active){
+                if(!eligible(at))continue;
+                try{
+                    if(frontier.advance(at,requestBudget>0))requestBudget--;
+                    if(frontier.ready(at).isPresent()){
+                        failed.remove(at);
+                        if(!view.sent(at)&&!view.pending(at))view.readyAgain(at);
+                    }
+                }catch(java.io.IOException failure){
+                    String message=Objects.toString(failure.getMessage(),"stock chunk unavailable");
+                    failed.put(at,new Failure(FailureKind.UNSENDABLE,message.substring(0,Math.min(512,message.length()))));
+                }
+            }
+            return;
+        }
         List<ChunkPos> active=view.tracked();var visible=new HashSet<>(active);
         ready.keySet().removeIf(p->!visible.contains(p)||!eligible(p)||view.sent(p));
         failed.keySet().removeIf(p->!visible.contains(p));
@@ -110,6 +140,6 @@ public final class SavedChunkViewSource implements PlayerChunkView.Chunks, AutoC
         owner();if(closed)return;closed=true;
         for(var task:reading.values())cancel(task);
         reading.clear();ready.clear();failed.clear();
-        loader.shutdownNow();  // read-only; do not wait in the tick owner for a blocked disk
+        if(loader!=null)loader.shutdownNow();  // read-only; do not wait in the tick owner for a blocked disk
     }
 }

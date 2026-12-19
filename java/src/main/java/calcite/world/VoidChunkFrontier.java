@@ -181,7 +181,7 @@ public final class VoidChunkFrontier {
         }
     }
 
-    private static Optional<byte[]> read(Path folder, ChunkPos at) throws IOException {
+    static Optional<byte[]> read(Path folder, ChunkPos at) throws IOException {
         var file = folder.resolve(at.regionFilename());
         Optional<byte[]> result = Optional.empty();
         BasicFileAttributes attrs;
