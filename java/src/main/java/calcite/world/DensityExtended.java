@@ -132,7 +132,12 @@ final class DensityExtended {
             range=modifyRange(range,ax);
             range=modifyRange(range,ay);
         }
-        return new DirectDensitySlice.Root(child.axes(),range,new UpscaleSampler(child.sampler(),ax,ay,az));
+        var root=new DirectDensitySlice.Root(child.axes(),range,new UpscaleSampler(child.sampler(),ax,ay,az));
+        // A uniform axis is sliced before interpolation, not averaged over equal coefficients.
+        if((root.axes()&1)==0) root=DensityAxisSlice.Axis.X.compile(root,0);
+        if((root.axes()&4)==0) root=DensityAxisSlice.Axis.Z.compile(root,0);
+        if((root.axes()&2)==0) root=DensityAxisSlice.Axis.Y.compile(root,0);
+        return root;
     }
 
     private record AxisPlan(Mode mode,int cell,int stride,int firstSample,int samples,int sampleStep) {
@@ -174,17 +179,25 @@ final class DensityExtended {
 
         @Override public float sample(int x,int y,int z) {
             int rx=Math.floorMod(x,ax.cell),ry=Math.floorMod(y,ay.cell),rz=Math.floorMod(z,az.cell);
+            if(ax.mode==Mode.NEAREST&&ay.mode==Mode.NEAREST&&az.mode==Mode.NEAREST)
+                return child.sample(x-rx,y-ry,z-rz);
             if(rx==0&&ry==0&&rz==0&&ax.mode.vertex&&ay.mode.vertex&&az.mode.vertex)
                 return child.sample(x,y,z);
             float[] wx=ax.mode.weights((float)rx/ax.cell),wy=ay.mode.weights((float)ry/ay.cell),
                     wz=az.mode.weights((float)rz/az.cell);
             int bx=x-rx-ax.mode.before*ax.cell,by=y-ry-ay.mode.before*ay.cell,bz=z-rz-az.mode.before*az.cell;
+            var lattice=new TerrainNoise.Volume(wx.length,wy.length,wz.length,bx,by,bz,ax.cell,ay.cell,az.cell);
+            child.beginVolume(lattice);
+            var samples=new float[lattice.size()];
+            int at=0;
+            for(int k=0;k<wz.length;k++) for(int i=0;i<wx.length;i++) for(int j=0;j<wy.length;j++)
+                samples[at++]=child.inVolume(bx+i*ax.cell,by+j*ay.cell,bz+k*az.cell);
             float[] alongY=new float[wy.length];
             for(int j=0;j<wy.length;j++) {
                 float[] alongZ=new float[wz.length];
                 for(int k=0;k<wz.length;k++) {
                     float[] alongX=new float[wx.length];
-                    for(int i=0;i<wx.length;i++) alongX[i]=child.sample(bx+i*ax.cell,by+j*ay.cell,bz+k*az.cell);
+                    for(int i=0;i<wx.length;i++) alongX[i]=samples[(k*wx.length+i)*wy.length+j];
                     alongZ[k]=dot(wx,alongX);
                 }
                 alongY[j]=dot(wz,alongZ);
