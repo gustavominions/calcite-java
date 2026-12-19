@@ -84,13 +84,10 @@ public final class SavedLightingWorld {
             LoadedChunk c = this.chunks.get(p);
             return c == null ? null : c.world();
         }, sources::get);
-        for (var c : chunks.values()) queueSavedLayers(c);
-        for (var c : chunks.keySet()) lighting.initializeChunkSections(c);
-        int loaded = lighting.runLightUpdates().drainedEntries();
-        for (var c : chunks.keySet()) {
-            lighting.setLightEnabled(c, true);
-            lighting.retainData(c, false);
-        }
+        var arrivals = chunks.values().stream()
+                .map(c -> new WorldLighting.Arrival(c.position(), true, c.block(), c.sky()))
+                .toList();
+        int loaded = lighting.initializeArrivals(arrivals, List.copyOf(chunks.keySet())).drainedEntries();
         initialization = new Initialization(loaded, lighting.runLightUpdates().drainedEntries());
     }
 
@@ -98,21 +95,6 @@ public final class SavedLightingWorld {
     public Initialization initialization() {
         requireOwner();
         return initialization;
-    }
-
-    private void queueSavedLayers(LoadedChunk c) {
-        boolean retaining = false;
-        for (int i = 0; i < c.block().size(); i++) {
-            NibbleLayer block = c.block().get(i), sky = dimension.hasSky() ? c.sky().get(i) : null;
-            if (block == null && sky == null) continue;
-            if (!retaining) {
-                lighting.retainData(c.position(), true);
-                retaining = true;
-            }
-            var s = new Section(c.position().x(), dimension.minSection() - 1 + i, c.position().z());
-            if (block != null) lighting.queueSectionData(false, s, block);
-            if (sky != null) lighting.queueSectionData(true, s, sky);
-        }
     }
 
     public Optional<ChunkPacket> snapshot(ChunkPos position) {

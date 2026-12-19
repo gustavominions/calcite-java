@@ -3,6 +3,8 @@ package calcite.world;
 import calcite.world.LightSectionTopology.Section;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -20,6 +22,21 @@ public final class WorldLighting {
 
     public record Run(int drainedEntries, BlockLightLayerStore.Publication block,
                       Optional<BlockLightLayerStore.Publication> sky) {}
+
+    /** Saved layers in bottom-minus-one order; null entries mean absent rather than empty. */
+    public record Arrival(ChunkPos position, boolean savedLit, List<NibbleLayer> block, List<NibbleLayer> sky) {
+        public Arrival {
+            Objects.requireNonNull(position, "position");
+            block = copyLayers(block);
+            sky = copyLayers(sky);
+        }
+
+        private static List<NibbleLayer> copyLayers(List<NibbleLayer> layers) {
+            var copy = new ArrayList<NibbleLayer>(layers.size());
+            for (var layer : layers) copy.add(layer == null ? null : layer.copy());
+            return Collections.unmodifiableList(copy);
+        }
+    }
 
     private final int minSection, sections;
     private final LightStates states;
@@ -113,6 +130,55 @@ public final class WorldLighting {
         for (int i = 0; i < chunk.sectionCount(); i++) {
             if (chunk.counts(i).nonEmpty() != 0)
                 updateSectionStatus(new Section(position.x(), (chunk.minY() >> 4) + i, position.z()), false);
+        }
+    }
+
+    /**
+     * Complete one admitted set of body arrivals. The owner supplies the section order after
+     * checking its neighboring holders. Queue in arrival order, tell sections in that chosen
+     * order, publish one initialize drain, then enable saved light and release retention.
+     */
+    public Run initializeArrivals(List<Arrival> arrived, List<ChunkPos> sectionOrder) {
+        var arrivals = List.copyOf(arrived);
+        var order = List.copyOf(sectionOrder);
+        var positions = new HashSet<ChunkPos>();
+        if (arrivals.isEmpty()) throw new IllegalArgumentException("empty light arrival batch");
+        for (var arrival : arrivals) {
+            var at = arrival.position();
+            if (!positions.add(at)) throw new IllegalArgumentException("duplicate light arrival");
+            var body = Objects.requireNonNull(chunks.get(at), "arrival column");
+            requireRegistry(body);
+            if (body.minY() != minSection * 16 || body.sectionCount() != sections
+                    || arrival.block().size() != sections + 2 || arrival.sky().size() != (sky == null ? 0 : sections + 2))
+                throw new IllegalArgumentException("saved light does not cover the owner column");
+            if (sky != null) Objects.requireNonNull(sources.get(at), "arrival sky sources").requireBody(body);
+        }
+        if (order.size() != positions.size() || !positions.equals(new HashSet<>(order)))
+            throw new IllegalArgumentException("section order must cover the arrivals exactly once");
+        for (var arrival : arrivals) queueArrival(arrival);
+        for (var at : order) initializeChunkSections(at);
+        var published = runLightUpdates();
+        for (var arrival : arrivals) {
+            setLightEnabled(arrival.position(), arrival.savedLit());
+            retainData(arrival.position(), false);
+        }
+        return published;
+    }
+
+    private void queueArrival(Arrival arrival) {
+        boolean retained = false;
+        var at = arrival.position();
+        for (int i = 0; i < sections + 2; i++) {
+            var blocked = arrival.block().get(i);
+            var daylight = sky == null ? null : arrival.sky().get(i);
+            if (blocked == null && daylight == null) continue;
+            if (!retained) {
+                retainData(at, true);
+                retained = true;
+            }
+            var section = new Section(at.x(), minSection - 1 + i, at.z());
+            if (blocked != null) queueSectionData(false, section, blocked);
+            if (daylight != null) queueSectionData(true, section, daylight);
         }
     }
 
