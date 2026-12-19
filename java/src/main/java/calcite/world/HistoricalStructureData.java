@@ -143,7 +143,8 @@ public final class HistoricalStructureData {
 
     public static boolean stableGear(Tag tag) {
         return tag instanceof CompoundTag record && record.children().get("id") instanceof StringTag name
-                && List.of("minecraft:zombie","minecraft:zombie_pigman","minecraft:zombified_piglin").contains(name.value());
+                && List.of("minecraft:armor_stand","minecraft:zombie","minecraft:zombie_villager",
+                        "minecraft:zombie_pigman","minecraft:zombified_piglin").contains(name.value());
     }
 
     public static boolean supportsPigEquipment(Tag tag,int from) {

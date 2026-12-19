@@ -9,6 +9,7 @@ import calcite.world.HistoricalEraPipeline;
 import calcite.world.HistoricalItemText;
 import calcite.world.HistoricalStructureData;
 
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -91,7 +92,6 @@ final class HistoricalStructureDataFixOracle {
                 && block.children().get("CustomName") instanceof StringTag;
         if (kind.indexOf(':') >= 0) return false;
         if (kind.equals("beehive") && !ordinaryBees(block,from)) return false;
-        if (kind.equals("mob_spawner") && from < 2831) return false;
         if ((kind.equals("chest") || kind.equals("trapped_chest")) && !ordinaryItems(block,from)) return false;
         if (kind.equals("sign") || kind.equals("hanging_sign")) return simpleSign(block,from);
         if (kind.equals("banner") && block.children().get("CustomName") instanceof StringTag name && from >= 1458 && from < 4290) {
@@ -190,12 +190,21 @@ final class HistoricalStructureDataFixOracle {
         if (!(raw instanceof CompoundTag entity)) return false;
         if (!HistoricalEraPipeline.readsEntity(raw,from))
             return HistoricalStructureData.stockChoice(raw);
-        if (!HistoricalTerrainDataFixOracle.supportedEntity(raw,from) && !ordinaryStableGear(entity)) return false;
+        if (!HistoricalTerrainDataFixOracle.supportedEntity(raw,from) && !ordinaryStableGear(entity)
+                && !ordinaryLegacyArrow(entity,from)) return false;
         String kind = id(entity);
-        if (kind.equals("spawner_minecart") && from < 2831) return false;
         if (kind.equals("frog") && from < 3087 && entity.children().get("Variant") instanceof IntTag n)
             return n.value() >= 0 && n.value() <= 2;
         return true;
+    }
+
+    private static boolean ordinaryLegacyArrow(CompoundTag entity,int from) {
+        if (from >= 3685 || !id(entity).equals("arrow") || !(entity.children().get("Potion") instanceof StringTag))
+            return false;
+        // Only override the old projectile exclusion for the now-ported potion field.
+        var remainder = new LinkedHashMap<>(entity.children());
+        remainder.remove("Potion");
+        return HistoricalTerrainDataFixOracle.supportedEntity(new CompoundTag(remainder),from);
     }
 
     private static boolean ordinaryStableGear(CompoundTag entity) {
