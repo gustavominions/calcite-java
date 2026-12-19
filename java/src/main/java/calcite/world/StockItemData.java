@@ -43,6 +43,9 @@ public final class StockItemData {
 
     public static Read fromSaved(CompoundTag input) { return fromSaved(input, false); }
 
+    /** The live inventory accepts the stock book and presentation projection. */
+    public static Read fromSavedPlay(CompoundTag input) { return fromSaved(input, true); }
+
     static Read fromSaved(CompoundTag input, boolean detached) {
         var root = new LinkedHashMap<String, Object>();
         root.putAll(input.children());
@@ -308,6 +311,11 @@ public final class StockItemData {
     /** Unnamed root as used by ItemStack.CODEC; this is not validateStrict or a creative grant. */
     public static CompoundTag toSaved(Stack raw) throws ProtocolException { return toSaved(raw, false); }
 
+    public static CompoundTag toSavedPlay(Stack raw) throws ProtocolException {
+        Stack stack = normalizePlay(raw);
+        return stack == null ? null : saved(stack, false);
+    }
+
     static CompoundTag toSaved(Stack raw, boolean detached) throws ProtocolException {
         Stack stack = normalize(raw, detached);
         return stack == null ? null : saved(stack, false);
@@ -408,8 +416,14 @@ public final class StockItemData {
     /** HashOps.CRC32C for scalar values and registry-bound single stock enchantments. */
     public static HashedStack hashVisible(Stack raw) throws ProtocolException { return hashVisible(raw, false); }
 
+    public static HashedStack hashVisiblePlay(Stack raw) throws ProtocolException {
+        return hashNormalized(normalizePlay(raw));
+    }
+
     static HashedStack hashVisible(Stack raw, boolean detached) throws ProtocolException {
-        Stack stack = normalize(raw, detached);
+        return hashNormalized(normalize(raw, detached));
+    }
+    private static HashedStack hashNormalized(Stack stack) {
         if (stack == null) return HashedStack.EMPTY;
         var added = new LinkedHashMap<Integer, Integer>();
         var removed = new LinkedHashSet<Integer>();
@@ -450,6 +464,17 @@ public final class StockItemData {
         var r = new PacketReader(bytes);
         var canonical = fromClientboundStack(r, detached);
         r.finish();
+        return canonical;
+    }
+
+    private static Stack normalizePlay(Stack raw) throws ProtocolException {
+        if (raw == null) return null;
+        var writer = new PacketWriter();
+        var codec = REGISTRY.stockMapCodec();
+        codec.write(writer, raw);
+        var reader = new PacketReader(writer.toByteArray());
+        Stack canonical = codec.read(reader);
+        reader.finish();
         return canonical;
     }
 

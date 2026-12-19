@@ -9,6 +9,7 @@ import calcite.wire.ScalarItemStacks.Change;
 import calcite.wire.ScalarItemStacks.Component;
 import calcite.wire.ScalarItemStacks.NumberValue;
 import calcite.wire.ScalarItemStacks.EnchantmentValue;
+import calcite.wire.ScalarItemStacks.WrittenBook;
 import calcite.wire.StockItemEnchantments;
 import calcite.wire.StockEnchantmentRegistry;
 import calcite.world.StockItemData;
@@ -87,6 +88,9 @@ public final class StockPlayerRecipes {
         return List.copyOf(recipes);
     }
     public static PlayerCrafting.Stacks<Stack> stacks(Predicate<Recipe<Stack>> enabled) {
+        return stacks(enabled, null);
+    }
+    public static PlayerCrafting.Stacks<Stack> stacks(Predicate<Recipe<Stack>> enabled, StockCraftingRecipes catalog) {
         return new PlayerCrafting.Stacks<>() {
             @Override public Stack remainder(Stack stack) {
                 return switch (StockItemData.name(stack.item())) {
@@ -97,9 +101,37 @@ public final class StockPlayerRecipes {
             }
             @Override public boolean enabled(Recipe<Stack> recipe) { return enabled.test(recipe); }
             @Override public Stack special(List<Stack> grid, int width, int height) {
-                return repair(grid);
+                Stack repaired = repair(grid);
+                if (repaired != null) return repaired;
+                Stack copied = cloneBook(grid);
+                return copied != null || catalog == null ? copied : catalog.special(grid);
+            }
+            @Override public Stack specialRemainder(Stack stack, List<Stack> grid) {
+                if (stack.item() == id("written_book") && cloneBook(grid) != null) return new Stack(stack.item(), 1, stack.patch());
+                return remainder(stack);
             }
         };
+    }
+
+    /** BookCloningRecipe copies one generation and leaves the original in the grid. */
+    private static Stack cloneBook(List<Stack> grid) {
+        Stack source = null;
+        int copies = 0;
+        for (Stack stack : grid) {
+            if (stack == null) continue;
+            if (stack.item() == id("written_book")) {
+                if (source != null) return null;
+                source = stack;
+            } else if (stack.item() == id("writable_book")) copies++;
+            else return null;
+        }
+        if (source == null || copies == 0 || !(ScalarItemStacks.builtin().effective(source, Component.WRITTEN_BOOK) instanceof WrittenBook book)
+                || book.generation() < 0 || book.generation() > 1) return null;
+        var changes = new LinkedHashMap<Component,Change>();
+        for (Change change : source.patch()) changes.put(change.component(), change);
+        changes.put(Component.WRITTEN_BOOK, new Change(Component.WRITTEN_BOOK,
+                new WrittenBook(book.title(), book.author(), book.generation() + 1, book.pages(), book.resolved())));
+        return new Stack(source.item(), copies, List.copyOf(changes.values()));
     }
 
     /** Two single damageable stacks of the same item, as in RepairItemRecipe. */

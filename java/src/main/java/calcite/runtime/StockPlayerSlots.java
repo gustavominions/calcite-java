@@ -12,9 +12,10 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.EnumMap;
 import java.util.Set;
 
-/** Bounded current-version ordinary player inventory persistence; no worn or creative mutation. */
+/** Current-version player inventory and equipment persistence. */
 public final class StockPlayerSlots {
     private static final ScalarItemStacks REGISTRY = ScalarItemStacks.builtin();
     private static final Set<String> SLOT_KEYS = Set.of("Slot", "id", "count", "components");
@@ -23,9 +24,22 @@ public final class StockPlayerSlots {
     /** Unsupported or invalid rows fail the whole restore rather than dropping unfamiliar saved items. */
     public static PlayerInventory<Stack> restore(CompoundTag player) throws ProtocolException {
         var data = player.children();
+        var worn = new EnumMap<PlayerInventory.Equipment,Stack>(PlayerInventory.Equipment.class);
         Tag equipment = data.get("equipment");
-        if (equipment != null && (!(equipment instanceof CompoundTag c) || !c.children().isEmpty())) {
-            throw new ProtocolException("stock ordinary inventory does not own equipment");
+        if (equipment != null) {
+            if (!(equipment instanceof CompoundTag slots)) throw new ProtocolException("invalid saved equipment");
+            for (var entry : slots.children().entrySet()) {
+                PlayerInventory.Equipment kind = null;
+                for (var candidate : PlayerInventory.Equipment.values())
+                    if (candidate.saveKey().equals(entry.getKey())) kind = candidate;
+                if (kind == null || !(entry.getValue() instanceof CompoundTag item))
+                    throw new ProtocolException("unsupported saved equipment slot");
+                var decoded = StockItemData.fromSavedPlay(item);
+                if (decoded.status() != StockItemData.Read.DecodedStatus.OK || decoded.stack() == null)
+                    throw new ProtocolException("unsupported saved equipment item");
+                ordinary(decoded.stack());
+                worn.put(kind, decoded.stack());
+            }
         }
         var items = new ArrayList<PlayerInventory.Slotted<Stack>>();
         if (data.containsKey("Inventory")) {
@@ -41,7 +55,7 @@ public final class StockPlayerSlots {
                 int slot = Byte.toUnsignedInt(raw.value());
                 if (slot >= seen.length || seen[slot]) throw new ProtocolException("unsupported or duplicate ordinary inventory slot");
                 seen[slot] = true;
-                var decoded = StockItemData.fromSaved(item);
+                var decoded = StockItemData.fromSavedPlay(item);
                 if (decoded.status() != StockItemData.Read.DecodedStatus.OK || decoded.stack() == null) {
                     throw new ProtocolException("unsupported item in saved ordinary inventory");
                 }
@@ -49,7 +63,7 @@ public final class StockPlayerSlots {
                 items.add(new PlayerInventory.Slotted<>(slot, decoded.stack()));
             }
         }
-        return PlayerInventory.restore(items, Map.of());
+        return PlayerInventory.restore(items, worn);
     }
 
     /** Replace ordinary inventory only; do not change pose or unrelated saved fields. */
@@ -57,14 +71,13 @@ public final class StockPlayerSlots {
         if (selected < 0 || selected >= PlayerInventory.HOTBAR_SLOTS) throw new ProtocolException("invalid selected inventory slot");
         restore(prior); // Never replace persisted out-of-scope data.
         var snapshot = inventory.snapshot(selected);
-        if (!snapshot.equipment().isEmpty()) throw new ProtocolException("stock ordinary inventory does not own equipment");
         for (int n = 0; n <= 4; n++) {
             if (inventory.menuSlot(n) != null) throw new ProtocolException("stock ordinary inventory requires a closed crafting grid");
         }
         var records = new ArrayList<Tag>(snapshot.items().size());
         for (var item : snapshot.items()) {
             ordinary(item.stack());
-            var saved = StockItemData.toSaved(item.stack());
+            var saved = StockItemData.toSavedPlay(item.stack());
             if (saved == null) throw new ProtocolException("saved ordinary stack cannot be empty");
             var fields = new HashMap<String, Tag>(16);
             fields.putAll(saved.children());
@@ -74,7 +87,14 @@ public final class StockPlayerSlots {
         var result = new LinkedHashMap<>(prior.children());
         result.put("Inventory", new ListTag(records.isEmpty() ? 0 : 10, records));
         if (!snapshot.writeEquipment()) result.remove("equipment");
-        else result.put("equipment", new CompoundTag(Map.of()));
+        else {
+            var equipment = new LinkedHashMap<String,Tag>();
+            for (var entry : snapshot.equipment().entrySet()) {
+                ordinary(entry.getValue());
+                equipment.put(entry.getKey().saveKey(), StockItemData.toSavedPlay(entry.getValue()));
+            }
+            result.put("equipment", new CompoundTag(equipment));
+        }
         return new CompoundTag(result);
     }
 

@@ -74,5 +74,6 @@ Cada frente tem um responsável e arquivos próprios. O coordenador resolve depe
 - O mecanismo de crafting aceita grades até 3×3 e calcula a receita especial de reparo, preservando maldições. A entrada online usa o inventário persistido do dono para enviar o conteúdo real ao cliente.
 - O servidor online carrega receitas comuns de formato fixo e sem formato do pacote original verificado, resolvendo os ingredientes pelos grupos do registro. Receitas especiais e formatos não reconhecidos seguem pendentes.
 - A mesa de trabalho abre um contêiner 3×3 no jogo, com cliques, transferência rápida e retorno da grade ao fechar. Quedas físicas e alguns cliques especiais ainda estão pendentes. O retorno exige espaço no inventário.
+- Foram ligados os cálculos de tingimento, transmutação e cópia de livros ao crafting, com leitura e gravação de componentes de livros e cores. O inventário agora carrega e salva equipamento, permite equipar peças comuns e envia mudanças de equipamento aos outros jogadores. O combate com armadura ainda precisa ser integrado.
 
 Nenhum novo percentual integral foi medido neste marco. Builds, testes e benchmarks permanecem adiados até a conclusão da escrita do código.

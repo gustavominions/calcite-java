@@ -95,7 +95,7 @@ public final class StockCursorReturn {
     }
 
     private static boolean clean(PlayerInventory<Stack> inventory, int selected) {
-        if (selected < 0 || selected >= PlayerInventory.HOTBAR_SLOTS || !inventory.snapshot(selected).equipment().isEmpty()) return false;
+        if (selected < 0 || selected >= PlayerInventory.HOTBAR_SLOTS) return false;
         for (int n = 0; n <= 4; n++) if (inventory.menuSlot(n) != null) return false;
         return true;
     }
@@ -108,7 +108,7 @@ public final class StockCursorReturn {
         return REGISTRY.effective(stack, Component.MAX_STACK_SIZE) instanceof NumberValue n ? n.value() : 1;
     }
     private static Tag savedComponents(Stack stack) throws ProtocolException {
-        var converted = StockItemData.toSaved(stack);
+        var converted = StockItemData.toSavedPlay(stack);
         if (converted == null) throw new ProtocolException("cannot return an empty stock item");
         return converted.children().get("components");
     }

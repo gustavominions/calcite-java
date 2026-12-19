@@ -2,7 +2,9 @@ package calcite.runtime;
 
 import calcite.wire.PackedVelocity;
 import calcite.wire.PlayEntityPackets;
+import calcite.wire.PlayEquipmentPackets;
 import calcite.wire.PlayPlayerListPacket;
+import calcite.game.PlayerInventory.Equipment;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -41,6 +43,8 @@ final class PreparedPeerTracking {
                 if(visible&&!spawned){
                     packets.add(PlayEntityPackets.write(new PlayEntityPackets.Spawn(target.entity(),target.tab().id(),playerType,
                             position(target),new PackedVelocity.Vec(0,0,0),pitch(target),yaw(target),yaw(target),0)));
+                    var equipment=equipment(target,null);
+                    if(!equipment.isEmpty())packets.add(PlayEquipmentPackets.write(target.entity(),equipment));
                 }else if(!visible&&spawned){
                     packets.add(PlayEntityPackets.write(new PlayEntityPackets.Remove(List.of(target.entity()))));
                 }else if(visible&&spawned&&changed(previous.state(),target)){
@@ -50,10 +54,24 @@ final class PreparedPeerTracking {
                             new PlayEntityPackets.Angles(angles.yaw(),angles.pitch(),angles.yaw()),target.motion().physics().onGround())));
                     packets.add(PlayEntityPackets.write(new PlayEntityPackets.Head(target.entity(),yaw(target))));
                 }
+                if(visible&&spawned){
+                    var equipment=equipment(target,previous.state());
+                    if(!equipment.isEmpty())packets.add(PlayEquipmentPackets.write(target.entity(),equipment));
+                }
                 next.put(target.entity(),new Seen(target,visible));
             }
             if(viewer.sendPeer(packets)){known.clear();known.putAll(next);}
         }
+    }
+
+    private static List<PlayEquipmentPackets.Slot> equipment(PreparedWorldPlay.PeerState now,PreparedWorldPlay.PeerState old){
+        var out=new ArrayList<PlayEquipmentPackets.Slot>();
+        for(var kind:Equipment.values()){
+            var stack=now.equipment().get(kind);
+            if(old==null?stack!=null:!java.util.Objects.equals(stack,old.equipment().get(kind)))
+                out.add(new PlayEquipmentPackets.Slot(kind,stack));
+        }
+        return out;
     }
 
     boolean paired(int viewer,int target){

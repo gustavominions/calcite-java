@@ -85,7 +85,7 @@ public record PlayPreChunkJoin(List<PlayPlayerListPacket.Entry> others, PlayPlay
                     || inventory.slots().stream().anyMatch(slot -> slot.count() != 0)) {
                 throw new ProtocolException("trusted pre-chunk stock inventory does not match an empty vanilla menu envelope");
             }
-            body.add(PlayContainerPackets.writeContent(stock, ScalarItemStacks.builtin().stockLiteralCodec()));
+            body.add(PlayContainerPackets.writeContent(stock, ScalarItemStacks.builtin().stockMapCodec()));
         }
         return List.copyOf(body);
     }

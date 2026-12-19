@@ -327,7 +327,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
         if (ticketWorld != null) {
             stockInventory = new StockPlayInventoryOwner(joined.savedData(), joined.selectedSlot(),
                     () -> motion.snapshot().loaded() && motion.snapshot().profile().body().alive(),
-                    ticketWorld.crafting().map(StockCraftingRecipes::recipes).orElseGet(StockPlayerRecipes::recipes));
+                    ticketWorld.crafting().orElse(null));
             vitals = new StockPlayVitals(joined.savedData());
             combat = new LivePlayerCombat(new Fighter(), id->combatTarget==null||combatTarget.entry.join().entityId()!=id
                     ?Optional.empty():Optional.of(combatTarget.new Fighter()));
@@ -591,7 +591,12 @@ public final class PreparedWorldPlay implements AutoCloseable {
     }
 
     record PeerState(int entity,String dimension,calcite.wire.PlayPlayerListPacket.Entry tab,
-                     AuthoritativeMovement.Snapshot motion) {}
+                     AuthoritativeMovement.Snapshot motion,java.util.Map<calcite.game.PlayerInventory.Equipment,Stack> equipment) {
+        PeerState { equipment=java.util.Map.copyOf(equipment); }
+        PeerState(int entity,String dimension,calcite.wire.PlayPlayerListPacket.Entry tab,AuthoritativeMovement.Snapshot motion){
+            this(entity,dimension,tab,motion,java.util.Map.of());
+        }
+    }
 
     @FunctionalInterface interface PeerInput {
         void receive(PeerState source,calcite.wire.PlayPeerInteraction.Request request)throws IOException;
@@ -703,7 +708,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
     /** Apply a paired, authorized empty-hand attack on the shared world owner. */
     boolean attackPlayer(PreparedWorldPlay target,calcite.wire.PlayPeerInteraction.Request request)throws IOException {
         bindOwner();
-        if(combat==null||target.combat==null||stockInventory.held()!=null||combatTarget!=null)return false;
+        if(combat==null||target.combat==null||stockInventory.held()!=null||target.stockInventory.armored()||combatTarget!=null)return false;
         combatTarget=target;
         try{return combat.interact(request);}finally{combatTarget=null;}
     }
@@ -740,7 +745,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
         bindOwner();
         if(entry==null||!play.hasActivePreparedPlay())return Optional.empty();
         return Optional.of(new PeerState(entry.join().entityId(),currentDimension(entry.join().dimension()),entry.tail().self(),
-                entry.motion().snapshot()));
+                entry.motion().snapshot(),stockInventory==null?java.util.Map.of():stockInventory.equipment()));
     }
 
     boolean seesPeer(PeerState peer){

@@ -44,6 +44,8 @@ public final class PlayerCrafting<S> {
         boolean enabled(Recipe<S> recipe);
         /** Optional recipes whose result is computed from the occupied grid cells. */
         default S special(List<S> grid, int width, int height) { return null; }
+        /** A special recipe may return its source item to the grid. */
+        default S specialRemainder(S stack, List<S> grid) { return remainder(stack); }
     }
     private final World<S> world;
     private final Stacks<S> stacks;
@@ -60,7 +62,7 @@ public final class PlayerCrafting<S> {
         this.layout = Objects.requireNonNull(layout);
     }
 
-    private record Match<S>(S result, boolean[] used) {}
+    private record Match<S>(S result, boolean[] used, boolean special) {}
 
     private Match<S> match(List<S> slots) {
         boolean occupied = false;
@@ -74,7 +76,7 @@ public final class PlayerCrafting<S> {
                 int present = 0;
                 for (int n = 1; n <= layout.cells(); n++) if (slots.get(n) != null) present++;
                 if (present == recipe.ingredients().size() && assign(recipe, slots, 0, used))
-                    return new Match<>(recipe.result(), used);
+                    return new Match<>(recipe.result(), used, false);
             } else {
                 for (int y = 0; y <= layout.height() - recipe.height(); y++) for (int x = 0; x <= layout.width() - recipe.width(); x++)
                     for (boolean mirror : new boolean[]{false, true}) {
@@ -88,7 +90,7 @@ public final class PlayerCrafting<S> {
                             if (!ingredient.matches(slots.get(slot + 1))) { ok = false; break; }
                             used[slot] = ingredient.accepts() != null;
                         }
-                        if (ok) return new Match<>(recipe.result(), used);
+                        if (ok) return new Match<>(recipe.result(), used, false);
                     }
             }
         }
@@ -100,7 +102,7 @@ public final class PlayerCrafting<S> {
             used[i] = stack != null;
         }
         S result = stacks.special(Collections.unmodifiableList(grid), layout.width(), layout.height());
-        return result == null ? null : new Match<>(result, used);
+        return result == null ? null : new Match<>(result, used, true);
     }
     private boolean assign(Recipe<S> recipe, List<S> slots, int index, boolean[] used) {
         if (index == recipe.ingredients().size()) return true;
@@ -148,9 +150,10 @@ public final class PlayerCrafting<S> {
                 cursor = size(result, count(cursor) + count(result));
             } else if (!insert(next, result, true)) break;
             boolean fits = true;
+            List<S> grid = match.special() ? new ArrayList<>(next.subList(1, 1 + layout.cells())) : List.of();
             for (int i = 0; i < layout.cells(); i++) if (match.used()[i]) {
                 int n = i + 1;
-                S before = next.get(n), remainder = stacks.remainder(before);
+                S before = next.get(n), remainder = match.special() ? stacks.specialRemainder(before, grid) : stacks.remainder(before);
                 next.set(n, size(before, count(before) - 1));
                 if (remainder != null) {
                     S left = next.get(n);
