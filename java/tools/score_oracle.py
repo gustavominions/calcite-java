@@ -149,12 +149,14 @@ def read_cases(path, probe):
 
 def score(args):
     upstream = args.upstream.resolve()
+    expected_dir = upstream / "expected" / VERSION
     if args.intrinsics:
         require(args.reference == DEFAULT_REFERENCE, "the selected reference profile is strict-math only")
         manifest, manifest_hash = load_manifest()
         commit = validate_checkout(upstream, manifest)
         expected = {}
-        for path in sorted((upstream / "expected" / VERSION / "intrinsics").glob("*.json")):
+        expected_dir = expected_dir / "intrinsics"
+        for path in sorted(expected_dir.glob("*.json")):
             doc = json.loads(path.read_text(encoding="utf-8"))
             if "hashes" in doc:
                 expected[path.stem] = doc

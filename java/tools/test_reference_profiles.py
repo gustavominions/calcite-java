@@ -1,4 +1,5 @@
 """Keep the synced source separate from the existing sealed replay evidence."""
+import io
 import json
 from pathlib import Path
 import tempfile
@@ -8,6 +9,7 @@ from unittest.mock import patch
 from parity_inventory import native_receipt_hash, reference_description
 from merge_parity_inventory import report_profile
 from reference_profiles import MANIFEST, load_manifest, sha, validate_checkout
+from score_oracle import main as score_main
 
 
 BASELINE = "2246d8100a78d9ab7784a3907e5d95fb0e051c80"
@@ -16,6 +18,18 @@ CORPUS_SHA = "271c9abae736856d71ab0364fa1034b6fd829015b2303de2fc2f392916387079"
 
 
 class ReferenceProfilesTest(unittest.TestCase):
+    def test_missing_intrinsics_hashes_are_reported_before_java_launch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            expected = root / "expected" / "26.4.1" / "intrinsics"
+            with patch("score_oracle.validate_checkout", return_value=BASELINE), \
+                    patch("score_oracle.subprocess.Popen") as launch, \
+                    patch("sys.argv", ["score_oracle.py", "--upstream", str(root), "--intrinsics"]), \
+                    patch("sys.stderr", new_callable=io.StringIO) as err:
+                self.assertEqual(score_main(), 2)
+            self.assertEqual(err.getvalue(), f"oracle error: no expected hashes found in {expected}\n")
+            launch.assert_not_called()
+
     def test_same_sealed_corpus_has_distinct_reference_identity(self):
         old, old_id = load_manifest()
         new, new_id = load_manifest("faf2c24c")
