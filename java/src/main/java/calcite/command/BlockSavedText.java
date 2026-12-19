@@ -416,21 +416,30 @@ public final class BlockSavedText {
         }
     }
 
-    public static String selectorSyntaxProblem(String pattern,
+    /** Localize parser output without looking up a world or evaluating a component. */
+    public static String passiveSyntaxProblem(String kind,String pattern,
             java.util.function.BiFunction<String,List<Tag>,String> localize) {
+        if(kind.equals("storage")) return identifierProblem(pattern);
+        String prefix=switch(kind) {
+            case "nbt" -> "Invalid NBT path";
+            case "block" -> "Invalid coordinates path";
+            case "selector","entity" -> "Invalid selector component";
+            default -> throw new IllegalArgumentException("unknown passive text syntax: "+kind);
+        };
         var reader=new CommandReader(pattern,0);
         String message;
         try {
-            parseCompiled("selector",reader);
+            parseCompiled(kind,reader);
             if(!reader.more()) return null;
             String cursor=pattern.substring(0,reader.at)+"["+pattern.substring(reader.at)+"]";
             message=localize.apply("command.trailing_data",List.of(new StringTag(cursor)));
         } catch(CommandReader.Syntax failure) {
+            if(failure.key.equals("command.exception")) throw new UnsupportedOperationException("passive text parser exception");
             message=localize.apply(failure.key,failure.arguments);
             int at=failure.at;
             if(at>=0) message+=" at position "+at+": "+(at>10?"...":"")+pattern.substring(Math.max(0,at-10),at)+"<--[HERE]";
         }
-        return "Invalid selector component: "+pattern+": "+message;
+        return prefix+": "+pattern+": "+message;
     }
     private static int integer(Tag tag) {
         return switch(tag) {

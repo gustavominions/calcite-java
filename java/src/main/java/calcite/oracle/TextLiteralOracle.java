@@ -59,7 +59,7 @@ final class TextLiteralOracle {
                     return new Result(Map.of("exception","JsonSyntaxException","error",parsed.syntaxError()),List.of());
                 value=parsed.value();
                 String error=primitiveProblem(value);
-                if(error==null&&language!=null) error=selectorProblem(value,language);
+                if(error==null&&language!=null) error=contextSyntaxProblem(value,language);
                 if(error!=null) return new Result(Map.of("error",error),List.of());
             } else {
                 try { value=JsonReader.parseComponent(json); }
@@ -115,19 +115,58 @@ final class TextLiteralOracle {
         return prefix+prefix+"Not a string: "+view+"; Second: "+listError+"; Second: "+mapError;
     }
 
-    private static String selectorProblem(Object value,Map<String,String> language) {
-        if(!(value instanceof Map<?,?> map)||!(map.get("selector") instanceof String selector)
-                ||!Set.of("type","selector","separator").containsAll(map.keySet())) return null;
+    private static String contextSyntaxProblem(Object value,Map<String,String> language) {
+        if(!(value instanceof Map<?,?> map)) return null;
+        if(map.get("selector") instanceof String selector&&Set.of("type","selector","separator").containsAll(map.keySet()))
+            return selectorProblem(map,selector,language);
+        if(map.get("nbt") instanceof String path&&Set.of("type","nbt","source","entity","block","storage").containsAll(map.keySet()))
+            return nbtProblem(map,path,language);
+        return null;
+    }
+
+    private static String selectorProblem(Map<?,?> map,String selector,Map<String,String> language) {
         boolean explicit="selector".equals(map.get("type"));
         if(!explicit&&map.containsKey("type")) return null;
-        var problem=BlockSavedText.selectorSyntaxProblem(selector,(key,args)->{
+        String problem=passiveSyntaxProblem("selector",selector,language);
+        var separator=map.get("separator");
+        if(separator instanceof Boolean||separator instanceof NumberToken) {
+            var separatorError=primitiveProblem(separator);
+            if(explicit&&problem==null) return separatorError;
+            if(explicit) problem=separatorError+"; "+problem;
+            else problem=separatorError;
+        } else if(separator!=null&&problem!=null) {
+            return null;
+        }
+        if(problem==null) return null;
+        return jsonMapProblem(map,explicit?problem:"No matching codec found");
+    }
+
+    private static String nbtProblem(Map<?,?> map,String path, Map<String,String> language) {
+        boolean explicit="nbt".equals(map.get("type"));
+        if(!explicit&&map.containsKey("type")) return null;
+        var source=map.get("source");
+        var keys=SOURCES.stream().filter(map::containsKey).toList();
+        if(keys.size()!=1||source!=null&&!source.equals(keys.getFirst())) return null;
+        String kind=keys.getFirst();
+        if(!(map.get(kind) instanceof String reference)) return null;
+        String sourceProblem=passiveSyntaxProblem(kind,reference,language);
+        String pathProblem=passiveSyntaxProblem("nbt",path,language);
+        if(sourceProblem!=null&&pathProblem!=null) return null;
+        String problem=pathProblem!=null?pathProblem:sourceProblem==null?null:source==null?"No matching codec found":sourceProblem;
+        return problem==null?null:jsonMapProblem(map,explicit?problem:"No matching codec found");
+    }
+
+    private static String passiveSyntaxProblem(String kind,String pattern,Map<String,String> language) {
+        return BlockSavedText.passiveSyntaxProblem(kind,pattern,(key,args)->{
             var out=new StringBuilder();
             appendTranslation(language.getOrDefault(key,key),args,out,language,Set.of());
             return out.toString();
         });
-        if(problem==null) return explicit&&map.containsKey("separator")?primitiveProblem(map.get("separator")):null;
-        String view=displayJsonPrimitive(value);
-        return jsonComponentError(view,"Not a json array: "+view,explicit?problem:"No matching codec found");
+    }
+
+    private static String jsonMapProblem(Map<?,?> map,String problem) {
+        String view=displayJsonPrimitive(map);
+        return jsonComponentError(view,"Not a json array: "+view,problem);
     }
 
     private static String displayJsonPrimitive(Object value) {
