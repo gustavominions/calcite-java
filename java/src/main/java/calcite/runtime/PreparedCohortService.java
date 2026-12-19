@@ -27,7 +27,12 @@ public final class PreparedCohortService {
     private PreparedCohortService() {}
 
     public record Policy(String brand,UUID sessionId,int compressionThreshold,boolean verifyAddress,
-                         TickRate rate,LongSupplier spawnRandom,int capacity,long tickBudget,Duration drainTimeout) {
+                         TickRate rate,LongSupplier spawnRandom,int capacity,long tickBudget,Duration drainTimeout,
+                         TickLoop.WatchPolicy watchdog) {
+        public Policy(String brand,UUID sessionId,int compressionThreshold,boolean verifyAddress,
+                      TickRate rate,LongSupplier spawnRandom,int capacity,long tickBudget,Duration drainTimeout){
+            this(brand,sessionId,compressionThreshold,verifyAddress,rate,spawnRandom,capacity,tickBudget,drainTimeout,null);
+        }
         public Policy {
             Objects.requireNonNull(brand);Objects.requireNonNull(sessionId);Objects.requireNonNull(rate);
             Objects.requireNonNull(spawnRandom);Objects.requireNonNull(drainTimeout);
@@ -538,7 +543,7 @@ public final class PreparedCohortService {
                                 failure instanceof IOException io?io:new IOException("ticketed world close failed",failure));}
                     }
                 }
-            })){
+            },policy.watchdog())){
                 loop.set(ticks);ticks.start();ticks.awaitStopped();
                 if(ticks.failure().isPresent())throw new IOException("cohort owner stopped unexpectedly",ticks.failure().orElseThrow());
                 if(tickFailure.get()!=null)throw tickFailure.get();

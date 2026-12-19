@@ -1,5 +1,6 @@
 package calcite.runtime;
 
+import java.time.Duration;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
@@ -17,6 +18,13 @@ import java.util.function.LongSupplier;
  */
 public final class TickLoop implements AutoCloseable {
     public record OverloadWarning(long behindMillis, long skippedTicks, long windowSeconds, long averageMillis) {}
+    /** The off-owner reporter must not wait for the tick thread. */
+    public record WatchPolicy(Duration maxLate, Consumer<TickWatchdog.Hang> report) {
+        public WatchPolicy {
+            if(maxLate.isNegative()||maxLate.isZero())throw new IllegalArgumentException("max lateness must be positive");
+            Objects.requireNonNull(report);
+        }
+    }
 
     private final TickRate rate;
     /** The owning server's phases; false from packets leaves its work done but stops the tick. */
@@ -32,6 +40,7 @@ public final class TickLoop implements AutoCloseable {
     private final boolean phased;
     private final Runnable stopOnOwner;
     private final Consumer<OverloadWarning> overload;
+    private final WatchPolicy watchPolicy;
     private final LongSupplier nanoTime;
     private final LongConsumer park;
     private final CountDownLatch stopped = new CountDownLatch(1);
@@ -50,12 +59,17 @@ public final class TickLoop implements AutoCloseable {
     /** Runs the stop action once on the owner after the last tick on orderly shutdown. */
     public TickLoop(TickRate rate, LongPredicate tick, Consumer<OverloadWarning> overload,
                     Runnable stopOnOwner) {
-        this(rate, tick, overload, System::nanoTime, LockSupport::parkNanos, false, stopOnOwner);
+        this(rate,tick,overload,stopOnOwner,null);
+    }
+
+    public TickLoop(TickRate rate,LongPredicate tick,Consumer<OverloadWarning> overload,Runnable stopOnOwner,
+                    WatchPolicy watchPolicy) {
+        this(rate,tick,overload,System::nanoTime,LockSupport::parkNanos,false,stopOnOwner,watchPolicy);
     }
 
     TickLoop(TickRate rate, LongPredicate tick, Consumer<OverloadWarning> overload,
              LongSupplier nanoTime, LongConsumer park) {
-        this(rate, tick, overload, nanoTime, park, false, () -> {});
+        this(rate, tick, overload, nanoTime, park, false, () -> {}, null);
     }
 
     public TickLoop(TickRate rate, Phases phases, Consumer<OverloadWarning> overload) {
@@ -64,20 +78,22 @@ public final class TickLoop implements AutoCloseable {
 
     public TickLoop(TickRate rate, Phases phases, Consumer<OverloadWarning> overload,
                     Runnable stopOnOwner) {
-        this(rate, afterPackets(rate, phases), overload, System::nanoTime, LockSupport::parkNanos, true, stopOnOwner);
+        this(rate, afterPackets(rate, phases), overload, System::nanoTime, LockSupport::parkNanos, true, stopOnOwner, null);
     }
 
     TickLoop(TickRate rate, Phases phases, Consumer<OverloadWarning> overload,
              LongSupplier nanoTime, LongConsumer park) {
-        this(rate, afterPackets(rate, phases), overload, nanoTime, park, true, () -> {});
+        this(rate, afterPackets(rate, phases), overload, nanoTime, park, true, () -> {}, null);
     }
 
     private TickLoop(TickRate rate, LongPredicate tick, Consumer<OverloadWarning> overload,
-                     LongSupplier nanoTime, LongConsumer park, boolean phased, Runnable stopOnOwner) {
+                     LongSupplier nanoTime, LongConsumer park, boolean phased, Runnable stopOnOwner,
+                     WatchPolicy watchPolicy) {
         this.rate = Objects.requireNonNull(rate);
         this.tick = Objects.requireNonNull(tick);
         this.phased = phased;
         this.stopOnOwner = Objects.requireNonNull(stopOnOwner);
+        this.watchPolicy = watchPolicy;
         this.overload = Objects.requireNonNull(overload);
         this.nanoTime = Objects.requireNonNull(nanoTime);
         this.park = Objects.requireNonNull(park);
@@ -110,33 +126,12 @@ public final class TickLoop implements AutoCloseable {
     public void awaitStopped() throws InterruptedException { stopped.await(); }
     private void run() {
         try {
-            var pacing = new TickPacing(nanoTime.getAsLong() + rate.nanos());
-            while (!stop) {
-                long now = nanoTime.getAsLong();
-                long left = pacing.deadline() - now;
-                if (left > 0) {
-                    park.accept(left);
-                    continue;
-                }
-                boolean sprint;
-                long generation, step;
-                synchronized (rate) {
-                    generation = rate.generation();
-                    var state = rate.sprinting() ? rate.sprintTick(now) : TickRate.Sprinting.WAITS;
-                    if (state == TickRate.Sprinting.DONE) rate.finishSprint();
-                    sprint = state == TickRate.Sprinting.NOW;
-                    step = sprint ? 0 : rate.nanos();
-                    if (!phased) rate.tick();
-                }
-                pacing.start(now, step, sprint, overload);
-                if (tick.test(now)) completed++;
-                long done = nanoTime.getAsLong();
-                if (sprint) {
-                    synchronized (rate) {
-                        if (generation == rate.generation() && rate.sprinting()) rate.endTickWork(done);
-                    }
-                }
-                pacing.done(done, step);
+            try(var watch=watchPolicy==null?null:new TickWatchdog(watchPolicy.maxLate(),Thread.currentThread(),hang->{
+                failure=new IllegalStateException("watchdog: tick passed its deadline by "+hang.lateNanos()/1_000_000+"ms");
+                requestStop();
+                watchPolicy.report().accept(hang);
+            })){
+                runTicks(watch);
             }
             stopOnOwner.run();
         } catch (Throwable err) {
@@ -145,6 +140,40 @@ public final class TickLoop implements AutoCloseable {
             stopped.countDown();
         }
     }
+
+    private void runTicks(TickWatchdog watch) {
+        var pacing = new TickPacing(nanoTime.getAsLong() + rate.nanos());
+        while (!stop) {
+            long now = nanoTime.getAsLong();
+            long left = pacing.deadline() - now;
+            if (left > 0) {
+                park.accept(left);
+                continue;
+            }
+            boolean sprint;
+            long generation, interval, step;
+            synchronized (rate) {
+                generation = rate.generation();
+                var state = rate.sprinting() ? rate.sprintTick(now) : TickRate.Sprinting.WAITS;
+                if (state == TickRate.Sprinting.DONE) rate.finishSprint();
+                sprint = state == TickRate.Sprinting.NOW;
+                interval = rate.nanos();
+                step = sprint ? 0 : interval;
+                if (!phased) rate.tick();
+            }
+            pacing.start(now, step, sprint, overload);
+            if(watch!=null)watch.next(pacing.deadline(),(float)interval/1_000_000f);
+            if (tick.test(now)) completed++;
+            long done = nanoTime.getAsLong();
+            if (sprint) {
+                synchronized (rate) {
+                    if (generation == rate.generation() && rate.sprinting()) rate.endTickWork(done);
+                }
+            }
+            pacing.done(done, step);
+        }
+    }
+
     @Override public void close() {
         requestStop();
         if (Thread.currentThread() == owner) return;

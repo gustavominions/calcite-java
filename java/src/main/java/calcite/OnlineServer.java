@@ -10,6 +10,7 @@ import calcite.runtime.LiveBlockPublications;
 import calcite.runtime.PlayerPlacement;
 import calcite.runtime.PreparedCohortService;
 import calcite.runtime.PreparedJoinPresentation;
+import calcite.runtime.TickLoop;
 import calcite.runtime.TickRate;
 import calcite.wire.LoginConfigurationSession;
 import calcite.wire.MojangSessionVerifier;
@@ -67,6 +68,7 @@ final class OnlineServer {
         WebAssembly plugins require the optional Chicory runtime and receive events, commands and persistence capabilities.
         Grant world writes explicitly for each WebAssembly plugin with --wasm-world-write ID.
         Grant authenticated player operator levels 1 through 4 with --operator UUID=LEVEL.
+        The online watchdog reads max-tick-time from server.properties (default 60000 ms; nonpositive disables it).
         """;
 
     private record Options(Path world, Path assets, String host, int port, int players, long ticks,
@@ -166,6 +168,26 @@ final class OnlineServer {
                 "name", player.name().getBytes(StandardCharsets.UTF_8), "entity", number(player.entity()));
     }
 
+    private static TickLoop.WatchPolicy watchdog() {
+        var path=Path.of("server.properties");
+        long maxLate=60_000;
+        try {
+            var properties=calcite.config.OrderedProperties.decode(Files.readAllBytes(path)).properties();
+            var raw=properties.get("max-tick-time");
+            if(raw!=null)try{maxLate=Long.parseLong(raw);}catch(NumberFormatException ignored){}
+        }catch(java.nio.file.NoSuchFileException missing){
+            // Use the stock default.
+        }catch(IOException|IllegalArgumentException invalid){
+            System.err.println("Failed to read watchdog setting from " + path + ": " + invalid.getMessage());
+        }
+        if(maxLate<=0)return null;
+        return new TickLoop.WatchPolicy(Duration.ofMillis(maxLate),hang->{
+            System.err.println("Server Watchdog: tick passed its deadline by " + hang.lateNanos()/1_000_000
+                    + "ms (expected " + hang.expectedMillis() + "ms per tick); stopping when the owner can finish.");
+            for(var frame:hang.ownerStack())System.err.println("\tat " + frame);
+        });
+    }
+
     private static void serve(Options opts, AtomicBoolean stopping) throws IOException, InterruptedException {
         if (!Files.isDirectory(opts.world)) throw new IOException("world directory does not exist: " + opts.world);
         var registry = PinnedVanillaRegistrySnapshot.load(opts.assets.resolve("registry-wire-779.bin"));
@@ -180,7 +202,7 @@ final class OnlineServer {
         var commandWorld = new java.util.concurrent.atomic.AtomicReference<StockPlayerCommands.World>();
         var liveWorld = new java.util.concurrent.atomic.AtomicReference<PreparedCohortService.TicketedWorld>();
         var policy = new PreparedCohortService.Policy("calcite-java", UUID.randomUUID(), 256, true, rate,
-                () -> RandomGenerator.getDefault().nextLong(), opts.players, Long.MAX_VALUE, Duration.ofSeconds(10));
+                () -> RandomGenerator.getDefault().nextLong(), opts.players, Long.MAX_VALUE, Duration.ofSeconds(10),watchdog());
         try (var plugins = new PluginHost(opts.world.resolve("plugin-data"), opts.plugins.keySet());
              var verifier = new MojangSessionVerifier(Duration.ofSeconds(10))) {
             plugins.bindPermissions(id->opts.operators.getOrDefault(id,0),null);
