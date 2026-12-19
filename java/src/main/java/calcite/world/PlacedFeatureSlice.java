@@ -11,7 +11,11 @@ public final class PlacedFeatureSlice {
     private static final Set<String> NAMES = Set.of(
             "minecraft:forest_rock", "minecraft:huge_brown_mushroom",
             "minecraft:huge_red_mushroom", "minecraft:mushroom_island_vegetation",
-            "minecraft:bamboo_no_podzol", "minecraft:bamboo_some_podzol");
+            "minecraft:bamboo_no_podzol", "minecraft:bamboo_some_podzol",
+            "minecraft:lake_lava", "minecraft:amethyst_geode", "minecraft:underwater_magma");
+    private static final Map<String,?> FULL_HEIGHT=Map.of("type","minecraft:height_range","height",Map.of(
+            "type","minecraft:uniform","min_inclusive",Map.of("above_bottom",0L),
+            "max_inclusive",Map.of("below_top",0L)));
     private static final Set<String> FIELDS = Set.of("seed","settings","level","source","feature","ops");
     private final SurfaceAssets surface;
     private final CarverAssets carvers;
@@ -54,11 +58,18 @@ public final class PlacedFeatureSlice {
 
     private static boolean placement(String name,List<?> steps) {
         if ("minecraft:bamboo_no_podzol".equals(name)) return steps.isEmpty();
-        String heightmap="minecraft:bamboo_some_podzol".equals(name)?"WORLD_SURFACE_WG":"MOTION_BLOCKING";
-        return steps.size()==3 && steps.getFirst() instanceof Map<?,?> count && count.size()==2
+        if (!(steps.size()==3 && steps.getFirst() instanceof Map<?,?> count && count.size()==2
                 && "minecraft:count".equals(count.get("type")) && count.get("count") instanceof Long n
-                && n>=0 && n<=16 && Map.of("type","minecraft:in_square").equals(steps.get(1))
-                && Map.of("type","minecraft:heightmap","heightmap",heightmap).equals(steps.get(2));
+                && n>=0 && n<=16 && Map.of("type","minecraft:in_square").equals(steps.get(1)))) return false;
+        return switch(name) {
+            case "minecraft:amethyst_geode", "minecraft:underwater_magma" -> FULL_HEIGHT.equals(steps.get(2));
+            case "minecraft:bamboo_some_podzol", "minecraft:lake_lava" -> heightmap("WORLD_SURFACE_WG").equals(steps.get(2));
+            default -> heightmap("MOTION_BLOCKING").equals(steps.get(2));
+        };
+    }
+
+    private static Map<String,String> heightmap(String kind) {
+        return Map.of("type","minecraft:heightmap","heightmap",kind);
     }
 
     private static boolean coordinate(Object value) {

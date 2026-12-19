@@ -15,6 +15,10 @@ public final class PlacedFeatureSliceTest {
             Map.of("type","minecraft:in_square"),
             Map.of("type","minecraft:heightmap","heightmap","MOTION_BLOCKING"));
 
+    private static final Map<String,?> RANGE=Map.of("type","minecraft:height_range","height",Map.of(
+            "type","minecraft:uniform","min_inclusive",Map.of("above_bottom",0L),
+            "max_inclusive",Map.of("below_top",0L)));
+
     public static void main(String[] args) throws Exception {
         for (String name:List.of("forest_rock","huge_brown_mushroom","huge_red_mushroom","mushroom_island_vegetation"))
             assert PlacedFeatureSlice.supports(input(name)):name;
@@ -30,6 +34,21 @@ public final class PlacedFeatureSliceTest {
                 STEPS.get(0),STEPS.get(1),Map.of("type","minecraft:heightmap","heightmap","WORLD_SURFACE_WG"))));
         assert PlacedFeatureSlice.supports(bamboo);
         assert !PlacedFeatureSlice.supports(input("lake"));
+        assert !PlacedFeatureSlice.supports(input("lake_lava"));
+        var lake=input("lake_lava");
+        lake.put("feature",Map.of("feature","minecraft:lake_lava","placement",List.of(
+                STEPS.get(0),STEPS.get(1),Map.of("type","minecraft:heightmap","heightmap","WORLD_SURFACE_WG"))));
+        assert PlacedFeatureSlice.supports(lake);
+        for (String name:List.of("amethyst_geode","underwater_magma")) {
+            var placed=input(name);
+            assert !PlacedFeatureSlice.supports(placed);
+            placed.put("feature",Map.of("feature","minecraft:"+name,"placement",List.of(STEPS.get(0),STEPS.get(1),RANGE)));
+            assert PlacedFeatureSlice.supports(placed);
+            placed.put("feature",Map.of("feature","minecraft:"+name,"placement",List.of(STEPS.get(0),STEPS.get(1),
+                    Map.of("type","minecraft:height_range","height",Map.of("type","minecraft:uniform",
+                            "min_inclusive",Map.of("absolute",0L),"max_inclusive",Map.of("below_top",0L))))));
+            assert !PlacedFeatureSlice.supports(placed);
+        }
         assert !PlacedFeatureSlice.supports(Map.of());
         var input=input("forest_rock");
         input.put("ops",List.of(List.of("decorate",0L,0L)));
@@ -59,7 +78,8 @@ public final class PlacedFeatureSliceTest {
             }
             assert selected.equals(Set.of("feature-forest_rock","feature-huge_brown_mushroom",
                     "feature-huge_red_mushroom","feature-mushroom_island_vegetation",
-                    "feature-bamboo_no_podzol","feature-bamboo_some_podzol")):selected;
+                    "feature-bamboo_no_podzol","feature-bamboo_some_podzol",
+                    "feature-amethyst_geode","feature-lake_lava","feature-underwater_magma")):selected;
         }
         System.out.println("Detached feature selection: named placements only, no decoration, mixed or shared cases");
     }

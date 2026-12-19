@@ -26,14 +26,16 @@ The tree slice handles straight, fancy, and forked trunks, plain/bush/fancy/pine
 `--features-stock-slice PATH` enables a partial `features` v10 adapter and
 points to the verified feature facts export. The same run needs the verified
 surface and carver exports. It accepts explicit named placement of forest
-rock, giant brown and red mushrooms, mushroom island vegetation, and the two
-named bamboo placements. The
+rock, giant brown and red mushrooms, mushroom island vegetation, both named
+bamboo placements, lava lakes, underwater magma, and amethyst geodes. The
 slice requires Overworld bounds, a fixed biome source and the supported
-placement chains documented by the corpus: in-square with a bounded count
-and MOTION_BLOCKING, WORLD_SURFACE_WG for the some-podzol bamboo, or no
-modifiers for the no-podzol bamboo. Inputs outside its
-scope return `unimplemented`; the adapter executes actual feature code and
-does not select by the rig case name or return a stored result.
+placement chains documented by the corpus: a bounded count followed by
+in-square and MOTION_BLOCKING for rock and mushrooms, WORLD_SURFACE_WG for
+some-podzol bamboo and lava lakes, or the uniform full-height range for
+underwater magma and geodes. No-podzol bamboo takes no modifiers. Inputs
+outside this scope return `unimplemented`; the adapter executes actual
+feature code and does not select by the rig case name or return a stored
+result.
 
 ```sh
 python3 tools/parity_inventory.py --upstream "$PINNED_UPSTREAM" \
