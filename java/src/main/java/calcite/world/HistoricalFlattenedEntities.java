@@ -52,14 +52,14 @@ public final class HistoricalFlattenedEntities {
     private static String text(Tag raw) { return raw instanceof StringTag s ? s.value() : ""; }
     private static int number(Tag raw) { Number n = ChunkSidecarNbt.number(raw); return n == null ? 0 : n.intValue(); }
     private static String qualified(String s) { return s.startsWith(":") ? "minecraft" + s : s.indexOf(':') < 0 ? "minecraft:" + s : s; }
-    private static boolean known(String id,int from) {
+    static boolean known(String id,int from) {
         List<Integer> span = Holder.TABLES.spans.get(id);
         if (span == null) return false;
         for (int i = 0; i < span.size(); i += 2)
             if (span.get(i) <= from * 10 && (i + 1 == span.size() || from * 10 < span.get(i + 1))) return true;
         return false;
     }
-    private static String textJson(String value) {
+    static String textJson(String value) {
         var out = new StringBuilder("{\"text\":\"");
         for (int i = 0; i < value.length(); i++) {
             char c = value.charAt(i);

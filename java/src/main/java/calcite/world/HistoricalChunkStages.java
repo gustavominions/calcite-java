@@ -25,8 +25,18 @@ public final class HistoricalChunkStages {
 
     /** Applies selected chunk-layout stages. Nested typed data and version stamping remain separate. */
     public static CompoundTag upgrade(CompoundTag root, int from, int to, String dimension) {
+        return upgrade(root,from,to,dimension,null);
+    }
+
+    /** The generator is the saved world's generator name, or null when unavailable. */
+    public static CompoundTag upgrade(CompoundTag root, int from, int to, String dimension, String generator) {
         if (to < from) throw new IllegalArgumentException("reversed chunk versions");
         if (to == from) return root;
+        if (from >= 1343 && from < 2832 && to >= 2832) {
+            CompoundTag before = from < 2831 ? upgrade(root,from,2831,dimension,generator) : root;
+            CompoundTag height = HistoricalChunkHeight.upgrade(before,dimension,generator);
+            return to == 2832 ? height : upgrade(height,2832,to,dimension,generator);
+        }
         if (from >= 1343 && from < 1519 && to < 2832) {
             if (to <= 1519) return HistoricalFlatteningChunk.upgrade(root,from,to);
             CompoundTag flattened = HistoricalFlatteningChunk.upgrade(root,from,1519);
@@ -39,7 +49,7 @@ public final class HistoricalChunkStages {
                     ? HistoricalLegacyChunkLevels.upgradeLayout(root,from,Math.min(to,2843)) : root;
             if (to <= 2843) return layout;
             CompoundTag post = HistoricalChunkPostLayout.upgrade(layout,Math.max(from,2843),Math.min(to,4996),dimension);
-            return to <= 4996 ? post : upgrade(post,4996,to,dimension);
+            return to <= 4996 ? post : upgrade(post,4996,to,dimension,generator);
         }
         if (from < 4996) throw new IllegalArgumentException("chunk predates the modern chunk-stage slice");
         var fields = new LinkedHashMap<>(root.children());

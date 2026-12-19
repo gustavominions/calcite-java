@@ -145,6 +145,8 @@ public final class HistoricalBlockFormatFix {
                 m.remove("SkullOwner"); m.remove("ExtraType"); m.put("profile",profile(owner));
             }
         }
+        if (kind.equals("minecraft:trial_spawner"))
+            return HistoricalTrialSpawner.upgrade(new CompoundTag(m),from,to);
         return new CompoundTag(m);
     }
     private static Tag arrow(Tag raw) {

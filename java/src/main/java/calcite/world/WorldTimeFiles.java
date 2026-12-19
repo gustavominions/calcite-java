@@ -115,7 +115,7 @@ final class WorldTimeFiles {
     }
 
     /** Publish one completed stock owner snapshot after all sources and encodings are checked. */
-    static void writeStock(StockSources source,long gameTime,WorldClockBanks clocks,long lastPlayed,
+    static void writeStock(StockSources source,long gameTime,WorldClockBanks clocks,long lastPlayed,String difficulty,
                            Runnable begins,Witness witness)throws IOException {
         source.verify();
         var levelDoc=document(source.global.level);
@@ -123,6 +123,13 @@ final class WorldTimeFiles {
         var levelFields=new LinkedHashMap<>(child(levelRoot,"Data").children());
         levelFields.put("Time",new calcite.wire.NbtCodec.LongTag(gameTime));
         levelFields.put("LastPlayed",new calcite.wire.NbtCodec.LongTag(lastPlayed));
+        if(difficulty!=null) {
+            var settings=levelFields.containsKey("difficulty_settings")
+                    ?child(new CompoundTag(levelFields),"difficulty_settings")
+                    :new CompoundTag(Map.of("hardcore",new calcite.wire.NbtCodec.ByteTag((byte)0),
+                            "locked",new calcite.wire.NbtCodec.ByteTag((byte)0)));
+            levelFields.put("difficulty_settings",replace(settings,"difficulty",new calcite.wire.NbtCodec.StringTag(difficulty)));
+        }
         var level=replace(levelRoot,"Data",new CompoundTag(levelFields));
         var staged=new ArrayList<Stage>();
         try {

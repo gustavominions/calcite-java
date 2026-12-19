@@ -85,8 +85,13 @@ public final class ChunkNbtDocument {
 
     /** Apply selected chunk-layout stages, retaining the source DataVersion. */
     public HistoricalChunkFields historicalChunkFieldsThrough(int throughVersion,String dimension) {
+        return historicalChunkFieldsThrough(throughVersion,dimension,null);
+    }
+
+    /** Supply the saved generator name for 2832 blending and below-zero retrogen. */
+    public HistoricalChunkFields historicalChunkFieldsThrough(int throughVersion,String dimension,String generator) {
         int version = ChunkSidecarNbt.version(root,-1);
-        CompoundTag data = HistoricalChunkStages.upgrade(root,version,throughVersion,dimension);
+        CompoundTag data = HistoricalChunkStages.upgrade(root,version,throughVersion,dimension,generator);
         return new HistoricalChunkFields(withTag(data),version,throughVersion);
     }
     public byte[] bytes() throws IOException { return NbtCodec.writeNamed(new Named(name, root)); }

@@ -148,6 +148,8 @@ public final class HistoricalModernData {
         if(!HistoricalEntityIds.ALL.contains(kind))return raw;
         var m=new LinkedHashMap<>(HistoricalAttributeFix.upgrade(entity,kind,from,to).children());
         if(crosses(from,to,5016)&&kind.equals("minecraft:area_effect_cloud"))m.remove("calcite:untyped_custom_particle");
+        if(kind.equals("minecraft:area_effect_cloud"))
+            field(m,"custom_particle",v->compound(v,p->{field(p,"item",x->item(x,from,to,depth+1));return p;}));
         if(m.get("equipment") instanceof CompoundTag gear) {
             var e=new LinkedHashMap<>(gear.children());
             for(String slot:SLOTS)field(e,slot,v->item(v,from,to,depth+1));
@@ -164,7 +166,11 @@ public final class HistoricalModernData {
             field(m,"Offers",v->compound(v,o->{field(o,"Recipes",r->list(r,t->compound(t,q->{
                 for(String side:List.of("buy","buyB","sell"))field(q,side,x->item(x,from,to,depth+1));return q;
             })));return o;}));
-        if(kind.equals("minecraft:falling_block"))field(m,"TileEntityData",v->block(v,from,to,depth+1));
+        if(kind.equals("minecraft:falling_block")) {
+            if(crosses(from,to,4885)&&m.get("TileEntityData") instanceof CompoundTag b
+                    &&qualified(name(b.children().get("id"))).equals("minecraft:bed"))m.remove("TileEntityData");
+            else field(m,"TileEntityData",v->block(v,from,to,depth+1));
+        }
         if(kind.equals("minecraft:spawner_minecart"))spawner(m,from,to,depth+1);
         return new CompoundTag(m);
     }
@@ -191,6 +197,24 @@ public final class HistoricalModernData {
         }
         if(CONTAINERS.contains(kind))field(m,"Items",v->list(v,x->item(x,from,to,depth+1)));
         if(kind.equals("minecraft:jukebox"))field(m,"RecordItem",v->item(v,from,to,depth+1));
+        if(kind.equals("minecraft:lectern"))field(m,"Book",v->item(v,from,to,depth+1));
+        if(kind.equals("minecraft:brushable_block")||kind.equals("minecraft:decorated_pot"))
+            field(m,"item",v->item(v,from,to,depth+1));
+        if(kind.equals("minecraft:vault")) {
+            field(m,"config",v->compound(v,x->{field(x,"key_item",s->item(s,from,to,depth+1));return x;}));
+            field(m,"shared_data",v->compound(v,x->{field(x,"display_item",s->item(s,from,to,depth+1));return x;}));
+            field(m,"server_data",v->compound(v,x->{field(x,"items_to_eject",s->list(s,e->item(e,from,to,depth+1)));return x;}));
+        }
+        field(m,"components",v->compound(v,x->{
+            for(String key:List.of("minecraft:bundle_contents","minecraft:charged_projectiles"))
+                field(x,key,s->list(s,e->item(e,from,to,depth+1)));
+            field(x,"minecraft:container",s->list(s,e->compound(e,slot->{field(slot,"item",q->item(q,from,to,depth+1));return slot;})));
+            field(x,"minecraft:use_remainder",s->item(s,from,to,depth+1));
+            field(x,"minecraft:entity_data",s->entity(s,from,to,depth+1));
+            field(x,"minecraft:block_entity_data",s->block(s,from,to,depth+1));
+            field(x,"minecraft:bees",s->list(s,e->compound(e,bee->{field(bee,"entity_data",q->entity(q,from,to,depth+1));return bee;})));
+            return x;
+        }));
         if(kind.equals("minecraft:beehive"))field(m,"bees",v->list(v,x->compound(x,b->{field(b,"entity_data",y->entity(y,from,to,depth+1));return b;})));
         if(kind.equals("minecraft:mob_spawner"))spawner(m,from,to,depth+1);
         return new CompoundTag(m);

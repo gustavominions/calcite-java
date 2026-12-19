@@ -29,20 +29,6 @@ public final class HistoricalComponentItems {
             "minecraft:chiseled_bookshelf","minecraft:crafter");
     private static final List<String> COLORS = List.of("white","orange","magenta","light_blue","yellow","lime","pink",
             "gray","light_gray","cyan","purple","blue","brown","green","red","black");
-    private static final Set<String> SIMPLE_ENTITIES = Set.of("minecraft:armor_stand","minecraft:painting","minecraft:item_frame",
-            "minecraft:glow_item_frame","minecraft:bee","minecraft:pig","minecraft:cow","minecraft:sheep",
-            "minecraft:chicken","minecraft:zombie","minecraft:skeleton","minecraft:creeper");
-    private static final Set<String> SIMPLE_ENTITY_FIELDS = Set.of("id","Pos","Motion","Rotation","OnGround",
-            "FallDistance","fall_distance","Fire","Air","Invulnerable","Silent","NoGravity","Glowing","Tags","Health",
-            "AbsorptionAmount","HurtTime","DeathTime","HurtByTimestamp","NoAI","LeftHanded","PersistenceRequired",
-            "CanPickUpLoot","Attributes","attributes","ArmorItems","HandItems","ArmorDropChances","HandDropChances",
-            "body_armor_item","body_armor_drop_chance","saddle","equipment","drop_chances","Invisible","Small",
-            "ShowArms","NoBasePlate","Marker","DisabledSlots","Pose","UUID","CustomNameVisible","Item","ItemRotation",
-            "ItemDropChance","Facing","TileX","TileY","TileZ","block_pos","Passengers","Leash","leash","CustomName","Age","InLove",
-            "LoveCause","IsBaby","Powered","ExplosionRadius","Fuse","ignited","CanBreakDoors","ConversionTime",
-            "AngerTime","HasNectar","HasStung","HivePos","FlowerPos","hive_pos","flower_pos","TicksSincePollination",
-            "CannotEnterHiveTicks","CropsGrownSincePollination","locator_bar_icon","Fixed","ItemInvisible","Saddle",
-            "SaddleItem","SleepingX","SleepingY","SleepingZ","sleeping_pos","variant","facing");
     private static final Set<String> BOOLEAN_PROPERTIES = Set.of("attached","bottom","conditional","disarmed",
             "drag","enabled","extended","eye","falling","hanging","has_bottle_0","has_bottle_1","has_bottle_2",
             "has_record","has_book","inverted","in_wall","lit","locked","occupied","open","persistent","powered",
@@ -318,31 +304,6 @@ public final class HistoricalComponentItems {
         }
         return "";
     }
-    private static void prepareEntityItems(Map<String,Tag> e,int from,int target,int depth) {
-        if (depth > 64) throw new IllegalArgumentException("historical entity tree exceeds depth budget");
-        String id = qualified(string(e.get("id")));
-        if (!SIMPLE_ENTITIES.contains(id))
-            throw new UnsupportedOperationException("unsupported nested legacy item entity " + id);
-        if (crosses(from,target,3090) && id.equals("minecraft:painting")) {
-            move(e,"Motive",e,"variant"); move(e,"Facing",e,"facing");
-        }
-        for (String key : List.of("HandItems","ArmorItems"))
-            if (e.containsKey(key)) e.put(key,stackList(e.get(key),from,target,depth));
-        for (String key : List.of("Item","body_armor_item","SaddleItem","ArmorItem","DecorItem","Trident","saddle"))
-            if (e.containsKey(key)) e.put(key,mapStack(e.get(key),from,target,depth));
-        if (e.get("Passengers") instanceof ListTag passengers)
-            e.put("Passengers",listEntities(passengers,from,target,depth,true));
-    }
-    private static Tag listEntities(ListTag list,int from,int to,int depth,boolean prepare) {
-        var out = new ArrayList<Tag>();
-        for (Tag value : ChunkSidecarNbt.elements(list)) {
-            if (prepare && value instanceof CompoundTag entity) {
-                var fields = new LinkedHashMap<>(entity.children());
-                prepareEntityItems(fields,from,to,depth + 1); out.add(new CompoundTag(fields));
-            } else out.add(prepare ? value : entityMiddle(value,from,to,depth + 1));
-        }
-        return ChunkSidecarNbt.mixedList(out);
-    }
     private static Tag prepareEntity(Tag raw,String item,int from,int target,int depth) {
         if (!(raw instanceof CompoundTag entity)) return raw;
         var fields = new LinkedHashMap<>(entity.children());
@@ -350,39 +311,14 @@ public final class HistoricalComponentItems {
             String inferred = itemEntityId(item);
             if (!inferred.isEmpty()) fields.put("id",new StringTag(inferred));
         }
-        String id = qualified(string(fields.get("id")));
-        if (!SIMPLE_ENTITIES.contains(id))
-            throw new UnsupportedOperationException("unsupported legacy item entity " + id);
-        Tag fixed = HistoricalEraPipeline.entity(new CompoundTag(fields),from,target);
-        var out = new LinkedHashMap<>(((CompoundTag)fixed).children());
-        prepareEntityItems(out,from,target,depth + 1);
-        return new CompoundTag(out);
+        return HistoricalLegacyTrees.entity(new CompoundTag(fields),from,target,depth);
     }
     private static Tag prepareBlock(Tag raw,String item,int from,int target,int depth) {
         if (!(raw instanceof CompoundTag block)) return raw;
         var fields = new LinkedHashMap<>(block.children());
         String inferred = itemBlockId(item);
         if (!inferred.isEmpty()) fields.put("id",new StringTag(inferred));
-        String id = qualified(string(fields.get("id")));
-        if (!CONTAINERS.contains(id) && !Set.of("minecraft:banner","minecraft:skull","minecraft:beehive").contains(id))
-            throw new UnsupportedOperationException("unsupported legacy item block entity " + id);
-        CompoundTag fixed = HistoricalEraPipeline.block(new CompoundTag(fields),id,from,target);
-        fields = new LinkedHashMap<>(fixed.children());
-        if (CONTAINERS.contains(id) && fields.containsKey("Items"))
-            fields.put("Items",stackList(fields.get("Items"),from,target,depth));
-        String beesKey = fields.containsKey("bees") ? "bees" : "Bees";
-        if (id.equals("minecraft:beehive") && fields.get(beesKey) instanceof ListTag bees) {
-            var out = new ArrayList<Tag>();
-            for (Tag value : ChunkSidecarNbt.elements(bees)) {
-                if (!(value instanceof CompoundTag bee)) { out.add(value); continue; }
-                var b = new LinkedHashMap<>(bee.children());
-                if (b.containsKey("entity_data")) b.put("entity_data",prepareEntity(b.get("entity_data"),"minecraft:bee",from,target,depth + 1));
-                if (b.containsKey("EntityData")) b.put("EntityData",prepareEntity(b.get("EntityData"),"minecraft:bee",from,target,depth + 1));
-                out.add(new CompoundTag(b));
-            }
-            fields.put(beesKey,ChunkSidecarNbt.mixedList(out));
-        }
-        return new CompoundTag(fields);
+        return HistoricalLegacyTrees.block(new CompoundTag(fields),from,target,depth);
     }
     private static void food(Map<String,Tag> c) {
         Tag food = c.get("minecraft:food");
@@ -424,7 +360,7 @@ public final class HistoricalComponentItems {
             return parsed instanceof Map<?,?> m && m.get("translate") instanceof String key ? key : "";
         } catch (IllegalArgumentException invalid) { return ""; }
     }
-    private static void middle(Map<String,Tag> c,String kind,int from,int to) {
+    static void middle(Map<String,Tag> c,String kind,int from,int to) {
         if (crosses(from,to,3825) && (kind.equals("minecraft:white_banner") || kind.equals("minecraft:filled_map"))) {
             String key = translation(c.get("minecraft:custom_name"));
             boolean banner = kind.equals("minecraft:white_banner");
@@ -464,102 +400,13 @@ public final class HistoricalComponentItems {
         c.clear(); c.putAll(texts);
     }
 
-    private static void inline(Map<String,Tag> m,String x,String y,String z,String key) {
-        Number a = ChunkSidecarNbt.number(m.get(x)), b = ChunkSidecarNbt.number(m.get(y)), c = ChunkSidecarNbt.number(m.get(z));
-        if (a == null || b == null || c == null) return;
-        m.remove(x); m.remove(y); m.remove(z);
-        m.put(key,new IntArrayTag(new int[]{a.intValue(),b.intValue(),c.intValue()}));
-    }
     private static Tag entityMiddle(Tag raw,int from,int to,int depth) {
         if (depth > 64) throw new IllegalArgumentException("historical entity tree exceeds depth budget");
-        if (!(raw instanceof CompoundTag entity)) throw new UnsupportedOperationException("untyped entity component");
-        String id = qualified(string(entity.children().get("id")));
-        if (!SIMPLE_ENTITIES.contains(id)) throw new UnsupportedOperationException("unsupported entity component " + id);
-        if (from == to) return raw;
-        for (String key : entity.children().keySet())
-            if (!SIMPLE_ENTITY_FIELDS.contains(key))
-                throw new UnsupportedOperationException("entity component " + id + " requires field stage " + key);
-        var m = new LinkedHashMap<>(entity.children());
-        if (m.containsKey("CustomName")) m.put("CustomName",HistoricalItemText.text(m.get("CustomName"),from,to));
-        for (String key : List.of("HandItems","ArmorItems"))
-            if (m.containsKey(key)) m.put(key,stackList(m.get(key),from,to,depth));
-        for (String key : List.of("Item","body_armor_item","SaddleItem","saddle"))
-            if (m.containsKey(key)) m.put(key,mapStack(m.get(key),from,to,depth));
-        if (m.get("equipment") instanceof CompoundTag gear) {
-            var slots = new LinkedHashMap<>(gear.children());
-            for (String key : List.of("mainhand","offhand","feet","legs","chest","head","body","saddle"))
-                if (slots.containsKey(key)) slots.put(key,mapStack(slots.get(key),from,to,depth));
-            m.put("equipment",new CompoundTag(slots));
-        }
-        if (m.get("Passengers") instanceof ListTag passengers)
-            m.put("Passengers",listEntities(passengers,from,to,depth,false));
-        CompoundTag attrs = HistoricalAttributeFix.upgrade(new CompoundTag(m),id,from,to);
-        CompoundTag equipped = HistoricalEquipmentFix.entity(attrs,id,from,to,java.util.function.UnaryOperator.identity());
-        m = new LinkedHashMap<>(equipped.children());
-        if (crosses(from,to,4303) && m.containsKey("FallDistance")) {
-            Number distance = ChunkSidecarNbt.number(m.remove("FallDistance"));
-            m.put("fall_distance",new DoubleTag(distance == null ? 0 : distance.floatValue()));
-        }
-        if (crosses(from,to,4314)) {
-            inline(m,"SleepingX","SleepingY","SleepingZ","sleeping_pos");
-            if (Set.of("minecraft:item_frame","minecraft:glow_item_frame","minecraft:painting").contains(id))
-                inline(m,"TileX","TileY","TileZ","block_pos");
-        }
-        if (crosses(from,to,4424) && m.get("locator_bar_icon") instanceof CompoundTag icon) {
-            var v = new LinkedHashMap<>(icon.children()); v.put("style",new StringTag("minecraft:default"));
-            m.put("locator_bar_icon",new CompoundTag(v));
-        }
-        return new CompoundTag(m);
+        return HistoricalTypedTrees.entity(raw,from,to,depth);
     }
     private static Tag blockMiddle(Tag raw,int from,int to,int depth) {
         if (depth > 64) throw new IllegalArgumentException("historical block entity tree exceeds depth budget");
-        if (!(raw instanceof CompoundTag block)) throw new UnsupportedOperationException("untyped block entity component");
-        String id = qualified(string(block.children().get("id")));
-        if (!CONTAINERS.contains(id) && !Set.of("minecraft:banner","minecraft:skull","minecraft:beehive").contains(id))
-            throw new UnsupportedOperationException("unsupported block entity component " + id);
-        if (from == to) return raw;
-        CompoundTag fixed = from < 3825 ? HistoricalBlockFormatFix.block(block,id,Math.max(from,3814),Math.min(to,3825)) : block;
-        var m = new LinkedHashMap<>(fixed.children());
-        if (m.containsKey("CustomName") && Set.of("minecraft:banner","minecraft:brewing_stand","minecraft:chest",
-                "minecraft:trapped_chest","minecraft:dispenser","minecraft:dropper","minecraft:furnace",
-                "minecraft:hopper","minecraft:shulker_box","minecraft:barrel","minecraft:smoker",
-                "minecraft:blast_furnace","minecraft:campfire","minecraft:crafter").contains(id))
-            m.put("CustomName",HistoricalItemText.text(m.get("CustomName"),from,to));
-        if (CONTAINERS.contains(id) && m.containsKey("Items"))
-            m.put("Items",stackList(m.get("Items"),from,to,depth));
-        if (id.equals("minecraft:beehive") && m.get("bees") instanceof ListTag bees) {
-            var out = new ArrayList<Tag>();
-            for (Tag rawBee : ChunkSidecarNbt.elements(bees)) {
-                if (!(rawBee instanceof CompoundTag bee)) { out.add(rawBee); continue; }
-                var b = new LinkedHashMap<>(bee.children());
-                if (b.containsKey("entity_data")) b.put("entity_data",entityMiddle(b.get("entity_data"),from,to,depth + 1));
-                out.add(new CompoundTag(b));
-            }
-            m.put("bees",ChunkSidecarNbt.mixedList(out));
-        }
-        if (crosses(from,to,4068) && m.containsKey("Lock")) {
-            var lock = new LinkedHashMap<String,Tag>(); lock.put("minecraft:lock",m.remove("Lock"));
-            lock(lock);
-            if (lock.containsKey("minecraft:lock")) m.put("lock",lock.get("minecraft:lock"));
-        }
-        if (crosses(from,to,4176) && m.get("lock") instanceof CompoundTag l) {
-            if (l.children().size() == 1 && l.children().get("components") instanceof CompoundTag comps
-                    && comps.children().size() == 1
-                    && new StringTag("\"\"").equals(comps.children().get("minecraft:custom_name"))) m.remove("lock");
-        }
-        if (crosses(from,to,4181) && Set.of("minecraft:furnace","minecraft:smoker","minecraft:blast_furnace").contains(id)) {
-            Tag cook = m.remove("CookTime"), total = m.remove("CookTimeTotal"), burn = m.remove("BurnTime");
-            if (cook != null) m.put("cooking_time_spent",cook);
-            if (total != null) m.put("cooking_total_time",total);
-            if (burn != null) m.put("lit_time_remaining",burn);
-            if (m.containsKey("lit_time_remaining")) m.put("lit_total_time",m.get("lit_time_remaining"));
-        }
-        for (String key : m.keySet())
-            if (!Set.of("id","x","y","z","keepPacked","cooking_time_spent","cooking_total_time",
-                    "lit_time_remaining","lit_total_time","CookTime","CookTimeTotal","BurnTime","profile",
-                    "Items","bees","lock","Lock","CustomName").contains(key))
-                throw new UnsupportedOperationException("block entity component " + id + " requires field stage " + key);
-        return new CompoundTag(m);
+        return HistoricalTypedTrees.block(raw,from,to,depth);
     }
 
     private static void itemVariant(Map<String,Tag> c,String kind,int from,int to) {
@@ -601,26 +448,34 @@ public final class HistoricalComponentItems {
         c.put("minecraft:bucket_entity_data",new CompoundTag(rest));
     }
 
-    private static CompoundTag selected(CompoundTag input,int from,int to,int depth) {
+    private static CompoundTag legacyChildren(CompoundTag result,int from,int boundary,int depth) {
+        if (!(result.children().get("tag") instanceof CompoundTag tag)) return result;
+        var t = new LinkedHashMap<>(tag.children());
+        String kind = qualified(string(result.children().get("id")));
+        for (String key : List.of("Items","ChargedProjectiles"))
+            if (t.containsKey(key)) t.put(key,stackList(t.get(key),from,boundary,depth));
+        if (t.containsKey("EntityTag")) t.put("EntityTag",prepareEntity(t.get("EntityTag"),kind,from,boundary,depth + 1));
+        if (t.containsKey("BlockEntityTag")) t.put("BlockEntityTag",prepareBlock(t.get("BlockEntityTag"),kind,from,boundary,depth + 1));
+        var fields = new LinkedHashMap<>(result.children());
+        fields.put("tag",new CompoundTag(t));
+        return new CompoundTag(fields);
+    }
+
+    static CompoundTag selected(CompoundTag input,int from,int to,int depth) {
         if (depth > 64) throw new IllegalArgumentException("historical item tree exceeds depth budget");
         if (to == from) return input;
         CompoundTag result = input;
+        if (from < 1519) {
+            int end = Math.min(to,1519);
+            result = HistoricalLegacyItemFormat.upgrade(result,from,end);
+            result = legacyChildren(result,from,end,depth);
+            if (to <= 1519) return result;
+            from = 1519;
+        }
         if (from < 3819) {
             // Bring the selected legacy fields to the componentization boundary first.
             if (from < 3814) result = HistoricalEraPipeline.item(result,from,Math.min(to,3814));
-            // V99 reads both lists and the typed entity tags before the containing stack is
-            // componentized, regardless of the item's ID.
-            if (result.children().get("tag") instanceof CompoundTag tag) {
-                var t = new LinkedHashMap<>(tag.children());
-                String kind = qualified(string(result.children().get("id")));
-                int boundary = Math.min(to,3819);
-                for (String key : List.of("Items","ChargedProjectiles"))
-                    if (t.containsKey(key)) t.put(key,stackList(t.get(key),from,boundary,depth));
-                if (t.containsKey("EntityTag")) t.put("EntityTag",prepareEntity(t.get("EntityTag"),kind,from,boundary,depth + 1));
-                if (t.containsKey("BlockEntityTag")) t.put("BlockEntityTag",prepareBlock(t.get("BlockEntityTag"),kind,from,boundary,depth + 1));
-                var fields = new LinkedHashMap<>(result.children());
-                fields.put("tag",new CompoundTag(t)); result = new CompoundTag(fields);
-            }
+            result = legacyChildren(result,from,Math.min(to,3819),depth);
             if (to < 3819) return result;
             result = componentize(result);
             from = 3819;
@@ -681,7 +536,7 @@ public final class HistoricalComponentItems {
      * throw before any result is returned. Other historical fixes remain the caller's responsibility.
      */
     public static CompoundTag selectedStages(CompoundTag input,int from,int to) {
-        if (from < 1519 || to < from || to > MinecraftProtocol.DATA_VERSION)
+        if (from < 1343 || to < from || to > MinecraftProtocol.DATA_VERSION)
             throw new IllegalArgumentException("outside the selected item stages");
         return selected(input,from,to,0);
     }

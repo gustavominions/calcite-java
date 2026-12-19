@@ -29,6 +29,14 @@ public final class HistoricalEraPipeline {
 
     /** Includes typed passengers and spawner entities. */
     public static Tag entity(Tag input,int from,int to) {
+        if (to > 3825) {
+            if (to < from || from < 1343) throw new IllegalArgumentException("outside the selected entity stages");
+            Tag result = from < 3825 ? entity(input,from,3825) : input;
+            int start = Math.max(from,3825);
+            if (start < 4769) result = HistoricalEntityFormatStages.entity(result,start,Math.min(to,4769));
+            if (to > 4769) result = HistoricalModernData.entity(result,Math.max(start,4769),to);
+            return result;
+        }
         if (from < 1519) {
             if (to > 3825) throw new IllegalArgumentException("outside the selected historical era pipeline");
             Tag flattened = HistoricalFlattenedEntities.upgrade(input,from,Math.min(to,1519));
@@ -48,6 +56,76 @@ public final class HistoricalEraPipeline {
         return result;
     }
 
+    /** Upgrade an entity and its typed item stacks, retaining the enclosing version. */
+    public static Tag entityWithItems(Tag input,int from,int to) {
+        if (from < 1343 || to < from) throw new IllegalArgumentException("outside typed entity stages");
+        Tag result = from < 3819 ? HistoricalLegacyTrees.entity(input,from,Math.min(to,3819),0) : input;
+        if (to <= 3819) return result;
+        if (from < 4769) result = HistoricalTypedTrees.entity(result,Math.max(from,3819),Math.min(to,4769));
+        return to > 4769 ? HistoricalModernData.entity(result,Math.max(from,4769),to) : result;
+    }
+
+    /** Upgrade a block entity and its typed item and entity fields. */
+    public static Tag blockWithItems(Tag input,int from,int to) {
+        if (from < 1343 || to < from) throw new IllegalArgumentException("outside typed block entity stages");
+        Tag result = from < 3819 ? HistoricalLegacyTrees.block(input,from,Math.min(to,3819),0) : input;
+        if (to <= 3819) return result;
+        if (from < 4769) result = HistoricalTypedTrees.block(result,Math.max(from,3819),Math.min(to,4769));
+        return to > 4769 ? HistoricalModernData.block(result,Math.max(from,4769),to) : result;
+    }
+
+    /** Partial entity sidecar migration with items, retaining the source DataVersion. */
+    public static Stage entityChunkWithItems(CompoundTag root,int from,int to) {
+        if (from < 1343 || to < from) throw new IllegalArgumentException("outside typed entity stages");
+        var fields = new LinkedHashMap<>(root.children());
+        fields.putAll(entitySidecar(fields,from,to));
+        return new Stage(new CompoundTag(fields),from,to);
+    }
+
+    private static java.util.Map<String,Tag> entitySidecar(java.util.Map<String,Tag> fields,int from,int to) {
+        var out = new LinkedHashMap<String,Tag>();
+        if (fields.get("Entities") instanceof ListTag entities) {
+            var values = ChunkSidecarNbt.elements(entities);
+            if (values.stream().allMatch(v -> readsEntity(v,from)))
+                out.put("Entities",ChunkSidecarNbt.mixedList(values.stream().map(v -> entityWithItems(v,from,to)).toList()));
+        }
+        return out;
+    }
+
+    private static boolean readsEntity(Tag raw,int from) {
+        if (from >= 3819) return HistoricalTypedTrees.readsEntity(raw);
+        if (!(raw instanceof CompoundTag c) || c.children().containsKey("calcite:unread")
+                || !(c.children().get("id") instanceof StringTag name)) return false;
+        String id = name.value();
+        if (id.startsWith(":")) id = "minecraft" + id;
+        else if (id.indexOf(':') < 0) id = "minecraft:" + id;
+        return HistoricalFlattenedEntities.known(id,from);
+    }
+
+    /** Apply selected chunk layout and typed trees while retaining the source DataVersion. */
+    public static Stage chunkWithItems(CompoundTag root,int from,int to,String dimension,String generator) {
+        if (from < 1343 || to < from) throw new IllegalArgumentException("outside typed chunk stages");
+        CompoundTag layout = HistoricalChunkStages.upgrade(root,from,to,dimension,generator);
+        var fields = new LinkedHashMap<>(layout.children());
+        if (fields.get("Level") instanceof CompoundTag level) {
+            var body = new LinkedHashMap<>(level.children());
+            typedChunkFields(body,"Entities","TileEntities",from,to);
+            fields.put("Level",new CompoundTag(body));
+        } else typedChunkFields(fields,"entities","block_entities",from,to);
+        return new Stage(new CompoundTag(fields),from,to);
+    }
+
+    private static void typedChunkFields(LinkedHashMap<String,Tag> fields,String entityKey,String blockKey,int from,int to) {
+        if (fields.get(entityKey) instanceof ListTag list) {
+            var values = ChunkSidecarNbt.elements(list);
+            if (values.stream().allMatch(v -> readsEntity(v,from)))
+                fields.put(entityKey,ChunkSidecarNbt.mixedList(values.stream().map(v -> entityWithItems(v,from,to)).toList()));
+        }
+        if (fields.get(blockKey) instanceof ListTag list)
+            fields.put(blockKey,ChunkSidecarNbt.mixedList(ChunkSidecarNbt.elements(list).stream()
+                    .map(v -> blockWithItems(v,from,to)).toList()));
+    }
+
     /** Applies the selected block fields and spawner entity stages. */
     public static CompoundTag block(CompoundTag input,String blockId,int from,int to) {
         range(from,to);
@@ -60,7 +138,7 @@ public final class HistoricalEraPipeline {
         if (from < MOUNTS_END && to > EFFECTS_END)
             result = HistoricalMountFix.block(result,blockId,Math.max(from,EFFECTS_END),Math.min(to,MOUNTS_END));
         if (to > MOUNTS_END) result = HistoricalBlockFormatFix.block(result,blockId,Math.max(from,MOUNTS_END),to);
-        return result;
+        return HistoricalSignFix.upgrade(result,blockId,from,to);
     }
 
     /** Applies only the player's own fields. */
@@ -76,9 +154,9 @@ public final class HistoricalEraPipeline {
 
     /** Applies selected item fields, including componentization and the modern item stages. */
     public static CompoundTag item(CompoundTag input,int from,int to) {
-        if (to > MOUNTS_END) return HistoricalComponentItems.selectedStages(input,from,to);
+        if (from < 1519 || to > MOUNTS_END) return HistoricalComponentItems.selectedStages(input,from,to);
         range(from,to);
-        CompoundTag result = input;
+        CompoundTag result = HistoricalLegacyItemFormat.upgrade(input,from,to);
         if (from < BOUNDARY && result.children().get("tag") instanceof CompoundTag tag) {
             String id = result.children().get("id") instanceof StringTag name ? name.value() : "";
             var fields = new LinkedHashMap<>(result.children());
@@ -122,7 +200,7 @@ public final class HistoricalEraPipeline {
 
     /** Partial entity-sidecar stage, retaining the source version stamp. */
     static Stage entityChunkFields(CompoundTag root,int from,int to) {
-        if (from < 1343 || to < from || to > 3825) throw new IllegalArgumentException("outside the selected entity stages");
+        if (from < 1343 || to < from || to > 4769) throw new IllegalArgumentException("outside the selected entity stages");
         var fields = new LinkedHashMap<>(root.children());
         entities(fields,"Entities",from,to);
         return new Stage(new CompoundTag(fields),from,to);

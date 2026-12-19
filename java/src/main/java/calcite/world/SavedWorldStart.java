@@ -448,6 +448,9 @@ public final class SavedWorldStart implements AutoCloseable {
         }
         public StockClockStart start(){return start;}
         public void flush(long gameTime,WorldClockBanks clocks,long lastPlayed)throws IOException {
+            flush(gameTime,clocks,lastPlayed,null);
+        }
+        public void flush(long gameTime,WorldClockBanks clocks,long lastPlayed,PlayJoinPackets.Difficulty difficulty)throws IOException {
             synchronized(SavedWorldStart.this){
                 active();requireKnownSave();
                 if(used)throw new IOException("stock clock save already used");
@@ -456,7 +459,9 @@ public final class SavedWorldStart implements AutoCloseable {
                 used=true;
                 var publication=new SavePublication();
                 try{
-                    WorldTimeFiles.writeStock(sources,gameTime,clocks,lastPlayed,
+                    String changed=difficulty==null||difficulty.name().equalsIgnoreCase(start.metadata().difficulty().name())
+                            ?null:difficulty.name().toLowerCase(Locale.ROOT);
+                    WorldTimeFiles.writeStock(sources,gameTime,clocks,lastPlayed,changed,
                             ()->publication.part=SaveWriteUncertain.Part.WORLD_TIME,ignored->{});
                 }catch(IOException|RuntimeException failure){
                     if(publication.part==null)throw failure;
