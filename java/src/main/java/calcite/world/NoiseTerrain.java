@@ -27,6 +27,14 @@ public final class NoiseTerrain {
             for (var s:values()) if (name.equals(s.id)||name.equals("minecraft:"+s.id)) return s;
             throw new IllegalArgumentException("base terrain requires a pinned noise setting");
         }
+
+        String solid() {
+            return switch (this) {
+                case NETHER -> "netherrack";
+                case END -> "end_stone";
+                default -> "stone";
+            };
+        }
     }
 
     /** Caller-owned dimension limits. */
@@ -80,13 +88,14 @@ public final class NoiseTerrain {
     private final Setting settings;
     private final TerrainDensity density;
     private final long seed;
-    private final int fluid;
+    private final int fluid, solid;
 
     public NoiseTerrain(String noiseSettings,long seed) {
         settings=Setting.from(noiseSettings);
         this.seed=seed;
         density=new TerrainDensity(settings.id,seed);
         fluid=stateId(settings.fluid);
+        solid=stateId(settings.solid());
     }
 
     @FunctionalInterface interface DensityAdjustment { float sample(int x,int y,int z); }
@@ -125,7 +134,7 @@ public final class NoiseTerrain {
                     int id=aquatic==null?material(y,d):aquatic.substance(bx+x,y,bz+z,d);
                     blocks[((y-level.minY)<<8)|c]=id;
                     if(id!=AIR) surface[c]=Math.max(surface[c],y+1);
-                    if(id==STONE) floor[c]=Math.max(floor[c],y+1);
+                    if(id==solid) floor[c]=Math.max(floor[c],y+1);
                     if(aquatic!=null&&aquatic.marksFluid())
                         marks.get((y-level.minY)>>4).add(x|((y&15)<<4)|(z<<8));
                 }
@@ -146,7 +155,7 @@ public final class NoiseTerrain {
                 int id=aquatic==null?material(y,samples[y-low]):aquatic.substance(blockX,y,blockZ,samples[y-low]);
                 blocks[y-low]=id;
                 if(id!=AIR) surface=y+1;
-                if(id==STONE) floor=y+1;
+                if(id==solid) floor=y+1;
             }
         }
         return new Column(low,blocks,floor,surface);
@@ -168,7 +177,7 @@ public final class NoiseTerrain {
     }
 
     private int material(int y,float d) {
-        if (d>0f) return STONE;
+        if (d>0f) return solid;
         if (y<Math.min(-54,settings.sea)) return LAVA;
         return y<settings.sea?fluid:AIR;
     }

@@ -1,5 +1,8 @@
 # Base noise terrain without local aquifers
 
+The current material selection uses netherrack for Nether density and end stone
+for End density. The historical comparison below predates this correction.
+
 This is the earlier four-setting checkpoint. See the [current seven-setting terrain probe](JAVA-NOISE-TERRAIN.md) for aquifers and the complete replay.
 
 `NoiseTerrain` fills detached fresh chunks and base columns for the four
