@@ -3,15 +3,15 @@ package calcite.oracle;
 // Selected historical player rules from pinned MIT Calcite storage/players.calx, datafix/fixes.calx,
 // datafix/older.calx and datafix/util.calx. Copyright (c) 2026 Aaen Studios. See META-INF/LICENSE-CALCITE.txt.
 
-import calcite.data.JsonReader;
 import calcite.wire.MinecraftProtocol;
 import calcite.wire.NbtCodec.*;
+import calcite.world.HistoricalEntityUuids;
+import calcite.world.HistoricalEquipmentFix;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.UUID;
 
 /** Bound to detached save migration, not an engine login or schema rewrite service. */
 final class WorldFolderPlayers {
@@ -25,7 +25,7 @@ final class WorldFolderPlayers {
     private static final Set<String> UNPORTABLE_PLAYER=Set.of("Attributes","attributes","ActiveEffects","CustomPotionEffects","Effects",
             "recipeBook","SleepingX","SleepingY","SleepingZ","enteredNetherPosition","SpawnAngle");
     private static final Set<String> UNPORTABLE_ENTITY=Set.of("Attributes","attributes","AttributesModifiers",
-            "Riding","ActiveEffects","CustomPotionEffects","Effects","Armor","Trident","Saddle","BoundingBox");
+            "Riding","ActiveEffects","CustomPotionEffects","Effects","Armor","Trident","BoundingBox");
 
     private final int version;
     private final List<String> warnings=new ArrayList<>();
@@ -52,23 +52,13 @@ final class WorldFolderPlayers {
         if(version<108) WorldFolderLegacyItems.readEntityUuidFields(fields);
         for(String key:UNPORTABLE_PLAYER) if(fields.containsKey(key)) throw unported("player field "+key);
         if(version<2514) {
-            if(fields.get("RootVehicle") instanceof CompoundTag vehicle) {
-                var root=fresh(vehicle.children());
-                uuid(root,"Attach","Attach");
-                fields.put("RootVehicle",new CompoundTag(root));
-            }
-            uuid(fields,"UUID","UUID");
+            fields=fresh(HistoricalEntityUuids.player(new CompoundTag(fields),version,MinecraftProtocol.DATA_VERSION).children());
         }
         if(version<2537 && fields.get("Dimension") instanceof IntTag d) {
             fields.put("Dimension",new StringTag(d.value()==-1?"minecraft:the_nether":d.value()==1?"minecraft:the_end":"minecraft:overworld"));
         }
         if(version<4303 && fields.containsKey("FallDistance")) fields.put("fall_distance",new DoubleTag(flt(fields.remove("FallDistance"))));
-        if(version<4312) {
-            if(fields.containsKey("equipment")) throw unported("pre-existing legacy player equipment");
-            // EquipmentFormatFix guarantees a map when writing the old player schema.
-            rejectLegacyEquipmentSlots(fields);
-            fields.put("equipment",new CompoundTag(Map.of()));
-        }
+        if(version<4312 && fields.containsKey("SelectedItem")) throw unported("legacy player selected item");
         if(version<4314) fields=respawnFields(fields);
         if(version<4424 && fields.containsKey("locator_bar_icon"))
             fields=with(fields,"locator_bar_icon",icon(fields.get("locator_bar_icon")));
@@ -92,6 +82,8 @@ final class WorldFolderPlayers {
             fields.put("ender_pearls",mapped(fields.get("ender_pearls"),v -> entity(v,0)));
         for(String slotList:List.of("Inventory","EnderItems"))
             if(fields.containsKey(slotList)) fields.put(slotList,mapped(fields.get(slotList),v -> item(v,0)));
+        if(version<4312)
+            fields=fresh(HistoricalEquipmentFix.player(new CompoundTag(fields),version,MinecraftProtocol.DATA_VERSION).children());
         if(version<4888 || fields.keySet().stream().anyMatch(TYPED::contains)) fields=copy(fields);
         return new CompoundTag(fields);
     }
@@ -123,17 +115,17 @@ final class WorldFolderPlayers {
                 m.put("variant",new StringTag("minecraft:"+names.get(n)));
             }
         }
-        if(version<2514) uuid(m,"UUID","UUID");
+        if(version<2516)
+            m=fresh(HistoricalEntityUuids.entity(new CompoundTag(m),id,version,MinecraftProtocol.DATA_VERSION).children());
         if(version<4290 && m.get("CustomName") instanceof StringTag custom) {
             if(custom.value().isEmpty()) m.remove("CustomName");
             else m.put("CustomName",text(custom,version<1458));
         }
-        if(version<4312) {
-            var equip=new HashMap<String,Tag>();
-            equipFrom(equip,"mainhand",m.get("HandItems"),0,depth);
-            equipFrom(equip,"offhand",m.get("HandItems"),1,depth);
-            for(int i=0;i<4;i++) equipFrom(equip,SLOTS.get(i+2),m.get("ArmorItems"),i,depth);
-            if(!equip.isEmpty()) m.put("equipment",new CompoundTag(typedRecord(equip,SLOTS)));
+        if(version<4301) {
+            m=fresh(HistoricalEquipmentFix.entity(new CompoundTag(m),id,version,MinecraftProtocol.DATA_VERSION,
+                    value -> item(value,depth+1)).children());
+            if(m.get("equipment") instanceof CompoundTag gear)
+                m.put("equipment",new CompoundTag(typedRecord(gear.children(),SLOTS)));
         } else if(m.get("equipment") instanceof CompoundTag gear) {
             var equip=fresh(gear.children());
             for(String slot:SLOTS) if(equip.containsKey(slot)) equip.put(slot,item(equip.get(slot),depth+1));
@@ -217,29 +209,12 @@ final class WorldFolderPlayers {
         return with(map,name,new IntArrayTag(new int[]{a.value(),b.value(),c.value()}));
     }
 
-    private static void uuid(HashMap<String,Tag> fields,String prefix,String to) {
-        if(fields.get(prefix+"Most") instanceof LongTag a && fields.get(prefix+"Least") instanceof LongTag b
-                && a.value()!=0 && b.value()!=0) {
-            fields.remove(prefix+"Most");fields.remove(prefix+"Least");
-            fields.put(to,uuid(new UUID(a.value(),b.value())));
-        }
-    }
-    private static IntArrayTag uuid(UUID id) {
-        long a=id.getMostSignificantBits(), b=id.getLeastSignificantBits();
-        return new IntArrayTag(new int[]{(int)(a>>>32),(int)a,(int)(b>>>32),(int)b});
-    }
     private static Tag icon(Tag raw) {
         return raw instanceof CompoundTag icon?new CompoundTag(with(fresh(icon.children()),"style",new StringTag("minecraft:default"))):raw;
     }
     private static Tag text(StringTag raw,boolean legacy) {
         if(legacy) return new CompoundTag(Map.of("text",raw));
-        Object json;
-        try { json=JsonReader.parseDocument(raw.value()); }
-        catch(IllegalArgumentException notJson) { return raw; }
-        if(json instanceof String content) return new StringTag(content);
-        if(json instanceof Map<?,?> map && map.size()==1 && map.get("text") instanceof String str)
-            return new CompoundTag(Map.of("text",new StringTag(str)));
-        throw new UnsupportedOperationException("historical formatted text outside literal subset");
+        return ScoreboardLabelFix.upgrade(raw,1458,false);
     }
     private static float flt(Tag raw) {
         return switch(raw) {
@@ -277,17 +252,6 @@ final class WorldFolderPlayers {
         if(!(raw instanceof ListTag list)) return raw;
         if(list.elements().size()>4096) throw new UnsupportedOperationException("historical player list bound");
         return new ListTag(list.elementType(),list.elements().stream().map(transform).toList());
-    }
-    private void equipFrom(Map<String,Tag> out,String key,Tag source,int index,int depth) {
-        if(source instanceof ListTag l && index<l.elements().size()
-                && l.elements().get(index) instanceof CompoundTag stack && stack.children().get("id") instanceof StringTag)
-            out.put(key,item(stack,depth+1));
-    }
-    private void rejectLegacyEquipmentSlots(Map<String,Tag> fields) {
-        if(fields.containsKey("SelectedItem") || fields.get("Inventory") instanceof ListTag items &&
-                items.elements().stream().anyMatch(v -> v instanceof CompoundTag k && k.children().get("Slot") instanceof ByteTag b
-                        && (b.value()==-106 || b.value()>=100)))
-            throw unported("legacy player equipped slots");
     }
     private UnsupportedOperationException unported(String detail) {
         return new UnsupportedOperationException(detail+" from version "+version);
