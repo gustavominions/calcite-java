@@ -35,11 +35,14 @@ public final class PlacedFeatureSlice {
             "minecraft:multiface_growth","minecraft:block_column","minecraft:freeze_top_layer",
             "minecraft:delta_feature","minecraft:netherrack_replace_blobs","minecraft:stepped_column_cluster",
             "minecraft:random_neighbor_spread","minecraft:huge_fungus",
-            "minecraft:end_island","minecraft:chorus_plant","minecraft:end_gateway","minecraft:end_podium",
+            "minecraft:end_island","minecraft:chorus_plant","minecraft:end_gateway","minecraft:end_podium","minecraft:end_spike",
             "minecraft:end_platform","minecraft:void_start_platform","minecraft:monster_room",
             "minecraft:speleothem","minecraft:speleothem_cluster","minecraft:large_speleothem",
             "minecraft:sculk_patch","minecraft:crevasse","minecraft:single_block_pillar",
-            "minecraft:projected_random_patchy_square","minecraft:fallen_tree","minecraft:tree","minecraft:simple_block");
+            "minecraft:projected_random_patchy_square","minecraft:fallen_tree","minecraft:tree","minecraft:simple_block",
+            "minecraft:bonus_chest","minecraft:disk","minecraft:vegetation_patch","minecraft:waterlogged_vegetation_patch",
+            "minecraft:root_system","minecraft:random_selector","minecraft:random_boolean_selector",
+            "minecraft:simple_random_selector","minecraft:weighted_random_selector","minecraft:sequence","minecraft:overlay");
     private final SurfaceAssets surface;
     private final CarverAssets carvers;
     private final FeatureFacts facts;
@@ -122,6 +125,9 @@ public final class PlacedFeatureSlice {
 
     private static boolean stockDirectSteps(List<?> steps) {
         if(steps.isEmpty())return true;
+        if(steps.size()==1&&steps.getFirst() instanceof Map<?,?> layered&&layered.size()==2
+                &&"minecraft:count_on_every_layer".equals(layered.get("type")))
+            return layered.get("count") instanceof Long n&&n>=0&&n<=16;
         if(!(steps.size()==3&&steps.getFirst() instanceof Map<?,?> count&&count.size()==2
                 &&"minecraft:count".equals(count.get("type"))&&count.get("count") instanceof Long n&&n>=0&&n<=16
                 &&Map.of("type","minecraft:in_square").equals(steps.get(1))))return false;
