@@ -53,7 +53,7 @@ public final class HistoricalVillageEraFix {
         if (!(input instanceof CompoundTag entity) || !(entity.children().get("id") instanceof StringTag rawId))
             return input;
         String kind = id(rawId.value());
-        if (!HistoricalEntityIds.ALL.contains(kind) && !(Set.of("minecraft:potion","minecraft:illager_beast",
+        if (!HistoricalEntityIds.ALL.contains(kind) && !(Set.of("minecraft:boat","minecraft:potion","minecraft:illager_beast",
                 "minecraft:zombie_pigman").contains(kind) && HistoricalFlattenedEntities.known(kind,from))) return input;
         var fields = new LinkedHashMap<>(entity.children());
 

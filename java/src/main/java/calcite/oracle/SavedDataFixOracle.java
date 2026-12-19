@@ -4,6 +4,7 @@ import calcite.wire.MinecraftProtocol;
 import calcite.wire.NbtCodec.CompoundTag;
 import calcite.wire.NbtCodec.IntTag;
 import calcite.world.CommandSnbtPrefix;
+import calcite.world.HistoricalPlayerMigration;
 import calcite.world.LegacyLevelMetadataPacking;
 import calcite.world.LegacyBuffetOptions;
 import calcite.world.LegacyFlatOptions;
@@ -55,7 +56,13 @@ final class SavedDataFixOracle {
             var fields = new java.util.LinkedHashMap<>(decoded.root().children());
             fields.put("DataVersion",new IntTag(version));
             var state = new CompoundTag(fields);
-            var upgraded = WorldFolderPlayers.upgrade(state);
+            WorldFolderPlayers.Upgrade upgraded;
+            try { upgraded = WorldFolderPlayers.upgrade(state); }
+            catch (UnsupportedOperationException outsideFileLayout) {
+                var fixed = HistoricalPlayerMigration.upgrade(decoded.root(),version,MinecraftProtocol.DATA_VERSION);
+                if (fixed.equals(decoded.root())) throw outsideFileLayout;
+                return Map.of("snbt",CommandSnbtPrefix.print(fixed));
+            }
             if (upgraded.thrown() != null) return Map.of("loads",false);
             if (upgraded.data() == null || state.equals(upgraded.data()))
                 throw new UnsupportedOperationException("no logical player migration");

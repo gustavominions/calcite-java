@@ -341,8 +341,8 @@ final class HistoricalEarlyData {
         if (name.equals("minecraft:shulker_box") && crosses(from,to,8130)
                 && out.get("tag") instanceof CompoundTag t && t.children().get("BlockEntityTag") instanceof CompoundTag box) {
             var data = new LinkedHashMap<>(box.children());
-            if (from >= 704) data.put("id",new StringTag("minecraft:shulker_box"));
-            if (new StringTag("minecraft:shulker_box").equals(data.get("id")) && data.containsKey("Color")) {
+            if (!data.containsKey(UNREAD_ITEM_BLOCK) && new StringTag("minecraft:shulker_box").equals(data.get("id"))
+                    && HistoricalFlattenedEntities.knownBlock("minecraft:shulker_box",from) && data.containsKey("Color")) {
                 String[] colors = {"white","orange","magenta","light_blue","yellow","lime","pink","gray","silver",
                         "cyan","purple","blue","brown","green","red","black"};
                 int color = integer(data.remove("Color")) % colors.length;
@@ -396,6 +396,26 @@ final class HistoricalEarlyData {
             }
         }
         return update(tag,fields);
+    }
+
+    /** Reapply the item read hook when the player's schema writes and reads the item list again. */
+    static Tag rereadPlayerItem(Tag raw,int schema,int depth) {
+        if (depth > 64) throw new IllegalArgumentException("historical item tree exceeds depth budget");
+        if (raw instanceof ListTag list) return mapList(list,v -> rereadPlayerItem(v,schema,depth + 1));
+        if (!(raw instanceof CompoundTag record) || record.children().containsKey("calcite:unread")) return raw;
+        var fields = new LinkedHashMap<>(record.children());
+        if (fields.containsKey("Count") && fields.get("id") instanceof StringTag id && fields.get("tag") instanceof CompoundTag tag) {
+            var body = new LinkedHashMap<>(tag.children());
+            if (body.get("BlockEntityTag") instanceof CompoundTag block && !block.children().containsKey("id")) {
+                var read = new LinkedHashMap<>(block.children());
+                read.remove(UNREAD_ITEM_BLOCK);
+                body.put("BlockEntityTag",new CompoundTag(read));
+            }
+            fields.put("tag",readItemTag(new CompoundTag(body),qualify(id.value()),schema));
+        }
+        fields.replaceAll((key,v) -> key.startsWith("calcite:") || key.equals("Equipment") || key.equals("Riding")
+                || key.equals("Passengers") ? v : rereadPlayerItem(v,schema,depth + 1));
+        return update(record,fields);
     }
 
     private static boolean bannerPickMarker(Tag raw) {
