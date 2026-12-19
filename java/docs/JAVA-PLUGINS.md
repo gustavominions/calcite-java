@@ -311,3 +311,28 @@ saved records, transactional world/player edits, cross-region plugin messages,
 mod handshake, provider hooks, hot reload, plugin registry, directory/signing,
 or full server event wiring. No legacy binary or vanilla compatibility is
 claimed for the Java SPI.
+
+### Stock Overworld density loan
+
+The standalone `calcite_v1` dispatcher can read three stock Overworld
+density entries (continents, erosion and ridges) in an explicit owner-supplied
+worldgen loan. The owner supplies the registry indices and the dimension seed.
+The call reads the raw float point of the existing seeded graph and widens it
+to the ABI's little-endian f64. It does not run or modify the stage's RNG.
+No loan is installed by the server. Other registered functions return
+unsupported; absent generation, missing sampler, bad handles and bad output
+ranges leave the destination unchanged.
+
+The 45 point values in `worldgen-density-1197.tsv` were produced by the
+native `DensitySource.at` from `faf2c24c2dcfba01d0c4c6195a942c7e0902e8f1`
+with the pinned Calx compiler and official 26.4.1 bundle. To reproduce,
+copy `tools/reference/worldgen_density_1197.calx` to `src/` of a disposable
+checkout of that revision, then run:
+
+```sh
+calx build --release src/worldgen_density_1197.calx -o /tmp/worldgen-density-1197
+/tmp/worldgen-density-1197 /path/to/server-26.4.1.jar
+```
+
+This is a detached ABI slice, not native/Wasm loading, a live generation
+callback, custom data-pack evaluation or general named density support.

@@ -118,6 +118,25 @@ public final class ClimateRouter {
 
     public Context context() { return new Context(this,functions.length); }
 
+    /** Named stock Overworld nodes, as raw single points before climate quantization. */
+    public static final class OverworldDensityPoints {
+        private final ClimateRouter graph;
+
+        public OverworldDensityPoints(long seed) {
+            graph = new ClimateRouter("minecraft:overworld", seed);
+        }
+
+        public float at(String name, int x, int y, int z) {
+            int field = switch (name) {
+                case "minecraft:overworld/continents" -> 2;
+                case "minecraft:overworld/erosion" -> 3;
+                case "minecraft:overworld/ridges" -> 5;
+                default -> throw new UnsupportedOperationException("density point is outside the stock loan");
+            };
+            return graph.terrainValue(graph.context(), field, x, y, z, false);
+        }
+    }
+
     public Target atQuart(Context context, int quartX, int quartY, int quartZ) {
         return atBlock(context,quartX<<2,quartY<<2,quartZ<<2);
     }

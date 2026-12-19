@@ -50,6 +50,7 @@ public final class CalciteV1Core implements AutoCloseable {
     private final EventState eventEdits;
     private final SessionRecords sessionRecords;
     private final TaskRecords taskRecords;
+    private final CalciteV1DensityStage densityStage;
     private final CalciteV1EventRegistration.Stage registration;
     private final ScratchSequence scratchSequence;
     private final Map<Long, byte[]> scratch;
@@ -174,6 +175,12 @@ public final class CalciteV1Core implements AutoCloseable {
                 null, null, false, null, null, null, Objects.requireNonNull(taskRecords));
     }
 
+    static CalciteV1Core densityLoan(CalciteV1.Invocation invocation, String pluginId, byte[] input,
+                                    CalciteV1DensityStage stage) {
+        return new CalciteV1Core(invocation, pluginId, input, new byte[0], null, null, null,
+                null, null, false, null, null, null, null, Objects.requireNonNull(stage));
+    }
+
     private CalciteV1Core(CalciteV1.Invocation invocation, String pluginId, byte[] input, byte[] targets,
                   CalciteV1ChunkView chunkView, ScratchSequence scratchSequence, CalciteV1WorldView worldView,
                   CalciteV1PlayerView playerView, CalciteV1AdmissionView admission, boolean joinQuitEvent,
@@ -187,6 +194,15 @@ public final class CalciteV1Core implements AutoCloseable {
                   CalciteV1PlayerView playerView, CalciteV1AdmissionView admission, boolean joinQuitEvent,
                   EventState eventEdits, CalciteV1EventRegistration.Stage registration, SessionRecords sessionRecords,
                   TaskRecords taskRecords) {
+        this(invocation, pluginId, input, targets, chunkView, scratchSequence, worldView,
+                playerView, admission, joinQuitEvent, eventEdits, registration, sessionRecords, taskRecords, null);
+    }
+
+    private CalciteV1Core(CalciteV1.Invocation invocation, String pluginId, byte[] input, byte[] targets,
+                  CalciteV1ChunkView chunkView, ScratchSequence scratchSequence, CalciteV1WorldView worldView,
+                  CalciteV1PlayerView playerView, CalciteV1AdmissionView admission, boolean joinQuitEvent,
+                  EventState eventEdits, CalciteV1EventRegistration.Stage registration, SessionRecords sessionRecords,
+                  TaskRecords taskRecords, CalciteV1DensityStage densityStage) {
         this.invocation = Objects.requireNonNull(invocation, "invocation");
         if (invocation.token().raw() == 0) throw new IllegalArgumentException("invocation token is null");
         this.pluginId = utf8(pluginId);
@@ -200,6 +216,7 @@ public final class CalciteV1Core implements AutoCloseable {
         this.eventEdits = eventEdits;
         this.sessionRecords = sessionRecords;
         this.taskRecords = taskRecords;
+        this.densityStage = densityStage;
         this.registration = registration;
         this.scratchSequence = chunkView == null ? null : Objects.requireNonNull(scratchSequence, "scratch sequence");
         scratch = chunkView == null ? null : new HashMap<>();
@@ -236,7 +253,7 @@ public final class CalciteV1Core implements AutoCloseable {
         int arity = switch (id) {
             case 0, 1, 2, 9, 29, 68, 75, 91 -> 1;
             case 76 -> 0;
-            case 8, 87 -> 5;
+            case 8, 87, 109 -> 5;
             case 85, 86 -> 7;
             case 90 -> 8;
             case 3, 5, 6, 7, 12, 33, 38, 67, 135, 170, 174, 196 -> 2;
@@ -289,11 +306,32 @@ public final class CalciteV1Core implements AutoCloseable {
                 yield !task.isKind(TASK_KIND) ? BAD_HANDLE
                         : taskRecords == null ? CalciteV1.UNSUPPORTED : taskRecords.cancel(task);
             }
+            case 109 -> densityPoint(memory, args[0], (int) args[1], (int) args[2], (int) args[3], args[4]);
             case 135 -> take(memory, args[0], args[1]);
             case 170 -> worldOpenState(memory, args[0], args[1]);
             case 196 -> ((EventClock) eventEdits).proposeTime(args[0], (int) args[1]);
             default -> throw new AssertionError(id);
         };
+    }
+
+    private int densityPoint(byte[] memory, long raw, int x, int y, int z, long out) {
+        var handle = new CalciteV1.Handle(raw);
+        if (!handle.isKind(CalciteV1DensityStage.REGISTRY_ENTRY)) return BAD_HANDLE;
+        if (!fits(memory, out, Double.BYTES)) return BAD_ARGUMENT;
+        if (densityStage == null) return CalciteV1.WRONG_PHASE;
+        String name = densityStage.name(handle);
+        if (name == null) return BAD_HANDLE;
+        if (!densityStage.hasSampler()) return CalciteV1.WRONG_PHASE;
+        final double value;
+        try {
+            value = densityStage.at(name, x, y, z);
+        } catch (UnsupportedOperationException outsideSlice) {
+            return CalciteV1.UNSUPPORTED;
+        } catch (IllegalArgumentException invalidSample) {
+            return BAD_ARGUMENT;
+        }
+        ByteBuffer.wrap(memory, (int) out, Double.BYTES).order(ByteOrder.LITTLE_ENDIAN).putDouble(value);
+        return CalciteV1.OK;
     }
 
     private int scheduleTask(byte[] memory, long[] args) {

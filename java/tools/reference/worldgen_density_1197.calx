@@ -1,0 +1,27 @@
+module worldgen_density_1197
+
+import std.env.{args}
+import pack.data.{Data, Place}
+import pack.vanilla.{vanilla_jar}
+import worldgen.density.{DensitySource, Functions}
+
+pub fn main() {
+    let argv = args()
+    assert(argv.len() == 1, "supply the pinned local 26.4.1 server bundle")
+    let zip = vanilla_jar(argv[0].copy())!
+    var files = List<(String, Place)>()
+    for i in 0..zip.len() { files.push((zip.name(i), Place.Archive(0, i))) }
+    let data = Shared(Data.new([zip], files))
+    let points: List<(i32, i32, i32)> = [(-29,73,41),(0,-64,0),(219,0,-41),(-2345,512,4000),(10,255,-10)]
+    let seeds: List<u64> = [0u64, 123456789u64, 0xffff_ffff_ffff_fffeu64]
+    let names: List<str> = ["minecraft:overworld/continents","minecraft:overworld/erosion","minecraft:overworld/ridges"]
+    for seed in seeds {
+        let source = DensitySource { functions: Shared(Functions.new(false, i64.wrap(seed))), data: data.copy() }
+        for name in names {
+            for (x,y,z) in points {
+                let value = source.at(String(name), x,y,z)!
+                println("{seed}\t{name}\t{x}\t{y}\t{z}\t{value.to_bits()}")
+            }
+        }
+    }
+}
