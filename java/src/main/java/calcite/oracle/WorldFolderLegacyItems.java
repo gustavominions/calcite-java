@@ -178,6 +178,10 @@ final class WorldFolderLegacyItems {
                 } else stack.tag=with(stack.tag,"EntityTag",new CompoundTag(Map.of("id",new StringTag(M+found))));
             }
             if(stack.take("EntityTag") instanceof CompoundTag entity && entity.children().get("id") instanceof StringTag e) {
+                if (version<111 && target>=111 && (e.value().equals("Painting") || e.value().equals("ItemFrame"))) {
+                    try { entity=(CompoundTag)HistoricalEraPipeline.entity(entity,version,111); }
+                    catch (ArrayIndexOutOfBoundsException invalid) { throw new OriginalFailure(invalid.toString()); }
+                }
                 var body=fresh(entity.children());
                 String name=whole(e.value().toLowerCase(java.util.Locale.ROOT));
                 if(!name.startsWith(M) || !CLASSIC_EGGS.containsValue(name.substring(10))

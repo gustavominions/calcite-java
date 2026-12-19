@@ -80,7 +80,7 @@ final class VirtualWorldLayoutOracle {
         if (!(original.nodes.get(LEVEL) instanceof CompoundTag root)
                 || !(root.children().get("Data") instanceof CompoundTag level)) throw outside();
         int version=WorldFolderOracle.rawInt(level.children().get("DataVersion"),-1);
-        if (version<1343 || version>MinecraftProtocol.DATA_VERSION) throw outside();
+        if (version<99 || version>MinecraftProtocol.DATA_VERSION) throw outside();
         if (version>=4899) return success(original,PostLayoutWorldFileFix.stampVersion(level,0),List.of());
 
         var draft=new Tree(original);
