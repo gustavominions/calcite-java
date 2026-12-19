@@ -42,7 +42,11 @@ public final class DensityExtendedSlice {
             normalized=framed;
         }
         var reader = new DensitySliceReader(normalized,true,true,assets,minY,height,sea);
-        var result = DirectDensitySlice.runRoots(normalized,blobs,"extended density",reader::extendedRoot);
-        return new Result(result.output(), result.blobs());
+        try {
+            var result=DirectDensitySlice.runRoots(normalized,blobs,"extended density",reader::extendedRoot);
+            return new Result(result.output(),result.blobs());
+        } catch(DensityCompileRejection rejected) {
+            return new Result(rejected.output(),List.of());
+        }
     }
 }

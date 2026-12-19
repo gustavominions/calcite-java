@@ -115,7 +115,10 @@ final class DensitySpline {
             lo=Math.min(lo,Math.min(r1.lo,r2.lo)+.25f*Math.min(minA,minB));
             hi=Math.max(hi,Math.max(r1.hi,r2.hi)+.25f*Math.max(maxA,maxB));
         }
-        return Float.isNaN(lo)||Float.isNaN(hi)||hi<lo?null:new Bounds(lo,hi);
+        if(Float.isNaN(lo)||Float.isNaN(hi))
+            throw new DensityCompileRejection("IllegalArgumentException",
+                    "Bounds cannot include NaN ["+lo+"; "+hi+"]: use Interval.NaI explicitly");
+        return hi<lo?null:new Bounds(lo,hi);
     }
 
     private static float extendRange(float at,Point p,float value) {

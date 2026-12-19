@@ -281,9 +281,34 @@ final class DensitySliceReader {
     }
 
     private TerrainNoise namedNoise(Map<?,?> node) {
+        if(node.get("noise") instanceof Map<?,?> inline) {
+            validateInlineNoise(inline);
+            // The seeded runtime assigns a stream by registry key, which inline holders do not have.
+            throw new DensityCompileRejection("NoSuchElementException","No value present");
+        }
         if (!(node.get("noise") instanceof String key))
-            throw new UnsupportedOperationException("only named stock normal noise is supported");
+            throw new IllegalArgumentException("expected a named or inline normal noise");
         return noises.computeIfAbsent(key, id -> ClimateRouter.stockNoise(id, seed, legacy));
+    }
+
+    private static void validateInlineNoise(Map<?,?> inline) {
+        double amplitude=inline.containsKey("base_amplitude")?noiseNumber(inline.get("base_amplitude")):1;
+        int octave=DirectDensitySlice.integer(inline.get("base_octave"));
+        int count=inline.containsKey("octave_count")?DirectDensitySlice.integer(inline.get("octave_count")):1;
+        TerrainNoise.Normalization normalization=inline.containsKey("normalize")?switch(inline.get("normalize")) {
+            case Boolean enabled -> enabled?TerrainNoise.Normalization.ENABLED:TerrainNoise.Normalization.DISABLED;
+            case String text when text.equals("legacy") -> TerrainNoise.Normalization.LEGACY;
+            case null, default -> throw new IllegalArgumentException("invalid inline noise normalization");
+        }:TerrainNoise.Normalization.ENABLED;
+        var modifiers=inline.containsKey("amplitude_modifiers")
+                ?ClimateRouter.list(inline.get("amplitude_modifiers")).stream().map(DensitySliceReader::noiseNumber).toList()
+                :List.<Double>of();
+        new TerrainNoise.NormalParameters(amplitude,octave,count,normalization,modifiers);
+    }
+
+    private static double noiseNumber(Object raw) {
+        if(!(raw instanceof Number n)) throw new IllegalArgumentException("expected a numeric noise parameter");
+        return n.doubleValue();
     }
 
     private DensityNoise.Offset shift(Map<?,?> node, String field, int depth, boolean dynamic) {
