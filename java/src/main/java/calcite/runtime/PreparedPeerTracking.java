@@ -11,7 +11,7 @@ import calcite.game.PlayerInventory.Equipment;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -21,6 +21,25 @@ final class PreparedPeerTracking {
     private record Seen(PreparedWorldPlay.PeerState state,boolean spawned) {}
     private final Map<Integer,Map<Integer,Seen>> viewers=new HashMap<>();
     private final int playerType=StatisticRegistry.VANILLA_26_4_1.entityTypeId("minecraft:player");
+
+    private final LinkedHashSet<PreparedWorldPlay> joined=new LinkedHashSet<>();
+    private int latencyTicks;
+
+    void tickPlayerList(List<PreparedWorldPlay> owners)throws IOException {
+        joined.retainAll(owners);
+        for(var owner:owners)if(!joined.contains(owner)&&owner.listedLatency().isPresent())joined.add(owner);
+        if(++latencyTicks<=600)return;
+        latencyTicks=0;
+        var entries=new ArrayList<PlayPlayerListPacket.Entry>();
+        for(var owner:joined){
+            var latency=owner.listedLatency();
+            if(latency.isPresent())entries.add(owner.tabEntry(latency.getAsInt()));
+        }
+        if(entries.isEmpty())return;
+        var update=List.of(PlayPlayerListPacket.writeUpdate(
+                new PlayPlayerListPacket.Update(PlayPlayerListPacket.LATENCY,entries)));
+        for(var owner:owners)owner.sendPeer(update);
+    }
 
     void update(List<PreparedWorldPlay> owners)throws IOException {
         var active=new LinkedHashMap<Integer,PreparedWorldPlay.PeerState>();

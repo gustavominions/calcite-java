@@ -447,6 +447,15 @@ public final class BoundedPlayTranscript {
 
     boolean hasActivePreparedPlay(){return activePreparedPlay()!=null;}
 
+    // A placed player stays on the tab list while changing dimension or returning to Configuration.
+    java.util.OptionalInt listedLatency(){
+        if(Thread.currentThread()!=owner.get())throw new IllegalStateException("player list is owner only");
+        var e=lease.get();
+        return e==null||e.session==null||e.liveness==null||e.finished||e.eof||e.closing
+                ?java.util.OptionalInt.empty():java.util.OptionalInt.of(e.liveness.latencyMillis());
+    }
+
+
     void emitPreparedWorldAge(byte[] body)throws IOException{
         var e=activePreparedPlay();
         if(e!=null)e.emit(List.of(body));

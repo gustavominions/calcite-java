@@ -36,6 +36,9 @@ public final class PlayPlayerListPacket {
             Objects.requireNonNull(id); Objects.requireNonNull(name); properties=List.copyOf(properties); Objects.requireNonNull(chat);
             Objects.requireNonNull(mode); Objects.requireNonNull(display);
         }
+        public Entry withLatency(int value) {
+            return latency==value?this:new Entry(id,name,properties,chat,mode,listed,value,display,order,hat);
+        }
     }
     public record Update(int actions,List<Entry> entries) {
         public Update {

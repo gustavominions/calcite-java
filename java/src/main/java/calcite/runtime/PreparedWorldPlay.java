@@ -697,6 +697,11 @@ public final class PreparedWorldPlay implements AutoCloseable {
 
     boolean hasActiveLocalPlay() { return play.hasActivePreparedPlay(); }
 
+    java.util.OptionalInt listedLatency(){return entry==null?java.util.OptionalInt.empty():play.listedLatency();}
+
+    calcite.wire.PlayPlayerListPacket.Entry tabEntry(int latency){return entry.tail().self().withLatency(latency);}
+
+
     void emitLocalWorldAge(byte[] body) throws IOException { play.emitPreparedWorldAge(body); }
 
     boolean belongsTo(SavedWorldStart save) { return world == save; }
@@ -1134,7 +1139,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
     Optional<PeerState> peerState(){
         bindOwner();
         if(entry==null||!play.hasActivePreparedPlay())return Optional.empty();
-        return Optional.of(new PeerState(entry.join().entityId(),currentDimension(entry.join().dimension()),entry.tail().self(),
+        return Optional.of(new PeerState(entry.join().entityId(),currentDimension(entry.join().dimension()),tabEntry(play.listedLatency().orElse(entry.tail().self().latency())),
                 entry.motion().snapshot(),stockInventory==null?java.util.Map.of():stockInventory.equipment(),
                 vitals==null?LiveConsumableEffects.Presentation.EMPTY:vitals.presentation(entry.motion().snapshot()),
                 vitals==null?0:vitals.status().experience().level(),vitals==null?-1:vitals.status().food(),

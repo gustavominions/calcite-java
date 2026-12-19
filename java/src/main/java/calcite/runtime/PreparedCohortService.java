@@ -455,6 +455,7 @@ public final class PreparedCohortService {
                             selected.landing=storage.submit(()->owner.prepareTicketedLanding(request));
                         }
                     }
+                    tracking.tickPlayerList(live);
                     if(!afterTick.continuePlaying(number,List.copyOf(players)))current.requestStop();
                     else if(number>=policy.tickBudget())throw new IOException("cohort tick budget exhausted");
                     return true;
