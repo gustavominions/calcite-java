@@ -15,8 +15,8 @@ public final class FreshStockLighting {
         public Full {Objects.requireNonNull(packet);Objects.requireNonNull(ticks);}
         public Full(ChunkPacket packet,SavedChunkTicks.Queues ticks){this(packet,ticks,null);}
     }
-    public record Generated(Full full,ChunkNbtDocument document,List<CompoundTag> entities) {
-        public Generated {Objects.requireNonNull(full);Objects.requireNonNull(document);entities=List.copyOf(entities);}
+    public record Generated(Full full,ChunkNbtDocument document,List<CompoundTag> entities,List<PoiChunkData.Record> pois) {
+        public Generated {Objects.requireNonNull(full);Objects.requireNonNull(document);entities=List.copyOf(entities);pois=List.copyOf(pois);}
     }
 
     public static Generated finish(ChunkPos center,Map<ChunkPos,FreshStockDecoration.Column> decorated,boolean sky,
@@ -45,7 +45,7 @@ public final class FreshStockLighting {
         }
         var packet=ChunkPacket.fromWorld(center,columns.get(center),light.lightData(center),projected);
         var document=save(column,light,Objects.requireNonNull(tickCodec),gameTime);
-        return new Generated(new Full(packet,column.ticks()),document,column.entities());
+        return new Generated(new Full(packet,column.ticks()),document,column.entities(),column.pois());
     }
 
     /** Project saved block entity data into the chunk packet's public update tag. */

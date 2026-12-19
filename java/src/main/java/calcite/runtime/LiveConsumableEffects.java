@@ -3,6 +3,7 @@ package calcite.runtime;
 import calcite.game.MobEffects;
 import calcite.game.PlayerEffects;
 import calcite.game.ConsumeEffects;
+import calcite.game.PlayerInventory.Equipment;
 import calcite.wire.NbtCodec;
 import calcite.wire.PlayAttributePackets;
 import calcite.wire.PlayEntityMetadata;
@@ -22,8 +23,8 @@ import java.util.function.Consumer;
 final class LiveConsumableEffects implements PlayerEffects.State {
     private final StockPlayVitals vitals;
     private PlayerEffects<Stack> effects;
-    private final LinkedHashMap<String, Double> absorptionModifiers = new LinkedHashMap<>();
-    private boolean absorptionChanged, absorptionPending;
+    private final LiveEffectAttributes attributes = new LiveEffectAttributes();
+    private List<PlayAttributePackets.Attribute> sentAttributes = List.of();
     private int ticks;
     private long revision;
     private final LinkedHashMap<Integer, Long> effectRevisions = new LinkedHashMap<>();
@@ -46,20 +47,15 @@ final class LiveConsumableEffects implements PlayerEffects.State {
         var decoded = effects.write(new NbtCodec.CompoundTag(java.util.Map.of())).children().get("active_effects");
         if (raw != null && !(raw instanceof NbtCodec.ListTag list && list.elements().isEmpty())
                 && !raw.equals(decoded)) throw new ProtocolException("unsupported saved effect chain");
-        for (var effect : effects.effects()) {
+        for (var effect : effects.effects())
             if (!supported(effect.kind())) throw new ProtocolException("unsupported saved effect " + effect.kind());
-            if (effect.kind() == MobEffects.Kind.ABSORPTION) {
-                var m = effect.kind().modifier().orElseThrow();
-                absorptionModifiers.put("minecraft:" + m.path(), m.amount() * (effect.now().amplifier() + 1));
-                absorptionChanged = true;
-            }
-        }
+        attributes.restore(effects.effects());
     }
 
     static boolean supported(MobEffects.Kind kind) {
         return switch (kind) {
             case REGENERATION, ABSORPTION, HUNGER, POISON, INSTANT_HEALTH, SATURATION,
-                    RESISTANCE, FIRE_RESISTANCE, NAUSEA -> true;
+                    RESISTANCE, FIRE_RESISTANCE, WATER_BREATHING, NAUSEA, HASTE, MINING_FATIGUE, CONDUIT_POWER -> true;
             default -> false;
         };
     }
@@ -102,7 +98,7 @@ final class LiveConsumableEffects implements PlayerEffects.State {
         }
     }
 
-    void flush(int entity, Consumer<byte[]> send) throws java.io.IOException {
+    void flush(int entity, Consumer<byte[]> send, java.util.Map<Equipment,Stack> equipment) throws java.io.IOException {
         for (var event : effects.drainEvents()) {
             switch (event) {
                 case PlayerEffects.Added<Stack> added -> {
@@ -122,13 +118,13 @@ final class LiveConsumableEffects implements PlayerEffects.State {
                 default -> { }
             }
         }
-        if (absorptionChanged) {
-            var modifiers = new ArrayList<PlayAttributePackets.Modifier>();
-            absorptionModifiers.forEach((id, amount) -> modifiers.add(new PlayAttributePackets.Modifier(
-                    id, amount, PlayAttributePackets.Operation.ADD_VALUE)));
-            send.accept(PlayAttributePackets.write(new PlayAttributePackets.Update(entity,
-                    List.of(new PlayAttributePackets.Attribute(22, 0, modifiers)))));
-            absorptionChanged = false;
+        var currentAttributes=packetAttributes(equipment);
+        if (!currentAttributes.equals(sentAttributes)) {
+            var updates=new ArrayList<PlayAttributePackets.Attribute>(currentAttributes);
+            for(var prior:sentAttributes)if(currentAttributes.stream().noneMatch(a->a.networkId()==prior.networkId()))
+                updates.add(LiveEffectAttributes.packet(prior.networkId(),equipment,attributes));
+            if(!updates.isEmpty())send.accept(PlayAttributePackets.write(new PlayAttributePackets.Update(entity,updates)));
+            sentAttributes=currentAttributes;
         }
         var view = effects.updateDirty(false, false);
         if (view != null) {
@@ -149,19 +145,17 @@ final class LiveConsumableEffects implements PlayerEffects.State {
         return List.copyOf(fields);
     }
 
-    Presentation presentation(float health) {
+    private List<PlayAttributePackets.Attribute> packetAttributes(java.util.Map<Equipment,Stack> equipment) {
+        return attributes.activeIds().stream().sorted().map(id->LiveEffectAttributes.packet(id,equipment,attributes)).toList();
+    }
+    Presentation presentation(float health, java.util.Map<Equipment,Stack> equipment) {
         var active = new LinkedHashMap<Integer, Effect>();
         for (var effect : effects.effects()) active.put(effect.kind().id(),
                 new Effect(effect, effectRevisions.getOrDefault(effect.kind().id(), 0L)));
         var metadata = new ArrayList<PlayEntityMetadata.Field>();
         metadata.add(new PlayEntityMetadata.Field(9, new PlayEntityMetadata.Decimal(health)));
         metadata.addAll(effectMetadata(effects.updateInvisibility(false)));
-        var modifiers = new ArrayList<PlayAttributePackets.Modifier>();
-        absorptionModifiers.forEach((id, amount) -> modifiers.add(new PlayAttributePackets.Modifier(
-                id, amount, PlayAttributePackets.Operation.ADD_VALUE)));
-        var attributes = modifiers.isEmpty() ? List.<PlayAttributePackets.Attribute>of()
-                : List.of(new PlayAttributePackets.Attribute(22, 0, modifiers));
-        return new Presentation(health, active, metadata, attributes);
+        return new Presentation(health, active, metadata, packetAttributes(equipment));
     }
 
     static byte[] update(int entity, PlayerEffects.Snapshot effect) throws ProtocolException {
@@ -184,24 +178,13 @@ final class LiveConsumableEffects implements PlayerEffects.State {
     public boolean canBeAffected(MobEffects.Kind kind) { return supported(kind); }
     public double attribute(int id) {
         if (id == 23) return 20;
-        if (id == 22) return absorptionModifiers.values().stream().mapToDouble(Double::doubleValue).sum();
-        return 0;
+        return attributes.apply(id,0);
     }
-    public boolean hasAttributeUpdate(int id) { return id == 22 && absorptionChanged; }
-    public boolean takeAttributeUpdate(int id) {
-        if (id != 22 || !absorptionPending) return false;
-        absorptionPending = false;
-        return true;
-    }
-    public void removeModifier(int id, String name) {
-        if (id != 22) throw new IllegalArgumentException("unsupported effect attribute");
-        if (absorptionModifiers.remove(name) != null) absorptionChanged = absorptionPending = true;
-    }
-    public void addPermanentModifier(int id, String name, double amount, int operation) {
-        if (id != 22 || operation != 0) throw new IllegalArgumentException("unsupported effect modifier");
-        absorptionModifiers.put(name, amount);
-        absorptionChanged = absorptionPending = true;
-    }
+    double attackSpeed(double base) { return attributes.apply(5,base); }
+    public boolean hasAttributeUpdate(int id) { return attributes.active(id); }
+    public boolean takeAttributeUpdate(int id) { return attributes.takePending(id); }
+    public void removeModifier(int id, String name) { attributes.remove(id,name); }
+    public void addPermanentModifier(int id, String name, double amount, int operation) { attributes.add(id,name,amount,operation); }
     public float health() { return vitals.status().health(); }
     public void setHealth(float health) { vitals.status().setHealth(health, 20); }
     public float absorption() { return vitals.status().absorption(); }

@@ -90,11 +90,13 @@ public final class LiveItemEntities {
     private final Map<ChunkPos,Column> columns = new LinkedHashMap<>();
     private final Map<UUID,Item> items = new LinkedHashMap<>();
     private final Set<ChunkPos> dirty = new HashSet<>();
+    private final LiveExperienceOrbs orbs;
     private boolean failed, pendingTransfers;
 
     public LiveItemEntities(World world, ItemEntityAnvil storage, IntSupplier ids, Supplier<UUID> uuids) {
         this.world=Objects.requireNonNull(world); this.storage=Objects.requireNonNull(storage);
         this.ids=Objects.requireNonNull(ids); this.uuids=Objects.requireNonNull(uuids);
+        this.orbs=new LiveExperienceOrbs(world,ids,uuids,dirty);
     }
     private void check() {
         if (Thread.currentThread()!=owner || failed) throw new IllegalStateException("item entity owner is unavailable");
@@ -109,6 +111,7 @@ public final class LiveItemEntities {
         var loaded=new ArrayList<Item>();
         var seen=new HashSet<UUID>();
         for (var row : snapshot.entities()) {
+            if(orbs.load(row,pos))continue;
             var parsed=parse(row, pos);
             if (parsed.isEmpty()) { column.untouched.add(row); continue; }
             var item=parsed.orElseThrow();
@@ -210,6 +213,21 @@ public final class LiveItemEntities {
         check();
         return items.values().stream().filter(i->!i.data.removed()).map(this::view).toList();
     }
+    List<LiveExperienceOrbs.View> orbViews(){check();return orbs.views();}
+    List<LiveExperienceOrbs.Pickup> orbCollections(){check();return orbs.collections();}
+    void orbViewer(UUID key,calcite.game.ExperienceOrb.Player player){check();orbs.viewer(key,player);}
+    Runnable prepareExperience(Vec3 position,int amount)throws IOException {
+        check();var pos=columnOf(position);
+        if(!world.available(pos))throw new IOException("experience column unavailable");
+        activate(pos);
+        var commit=orbs.prepareAward(position,amount);
+        return ()->{check();commit.run();if(amount>0)pendingTransfers=true;};
+    }
+    Optional<LiveExperienceOrbs.View> pickupOrb(Aabb contact,int collector){
+        check();var result=orbs.pickup(contact,collector);
+        if(result.isPresent())pendingTransfers=true;
+        return result;
+    }
     private View view(Item i) {
         try {
             var decoded=StockItemData.fromSavedPlay(i.data.stack());
@@ -219,7 +237,7 @@ public final class LiveItemEntities {
         } catch (RuntimeException bad) { throw bad; }
     }
     /** Tick only entity-ticking columns. Newly loaded columns join the next pass. */
-    public void tick(Collection<ChunkPos> ticking) throws IOException {
+    public void tick(Collection<ChunkPos> ticking,long gameTime) throws IOException {
         check();
         var active=Set.copyOf(ticking);
         for (var pos : active) if (world.available(pos)) activate(pos);
@@ -252,6 +270,7 @@ public final class LiveItemEntities {
         for (var i : List.copyOf(items.values())) if (i.data.removed()) {
             dirty.add(i.column()); items.remove(i.uuid);
         }
+        orbs.tick(ticking,gameTime,this::activate);
     }
     private void merge(Item item) {
         for (var other : List.copyOf(items.values())) {
@@ -306,6 +325,7 @@ public final class LiveItemEntities {
             before.put(pos,col.saved);
             var rows=new ArrayList<>(col.untouched);
             for (var item : items.values()) if (!item.data.removed() && item.column().equals(pos)) rows.add(item.save());
+            rows.addAll(orbs.save(pos));
             after.put(pos,List.copyOf(rows));
         }
         try {
@@ -323,7 +343,9 @@ public final class LiveItemEntities {
     public void unload(ChunkPos pos) {
         check();
         if (dirty.contains(pos)) throw new IllegalStateException("item column still has unsaved changes");
-        if (columns.remove(pos)!=null) items.values().removeIf(i->i.column().equals(pos));
+        if (columns.remove(pos)!=null) {
+            items.values().removeIf(i->i.column().equals(pos));orbs.unload(pos);
+        }
     }
     private Optional<Item> parse(CompoundTag root, ChunkPos expected) throws IOException {
         var f=root.children();
@@ -360,17 +382,17 @@ public final class LiveItemEntities {
     private static ListTag vector(Vec3 v) {
         return new ListTag(6,List.of(new DoubleTag(v.x()),new DoubleTag(v.y()),new DoubleTag(v.z())));
     }
-    private static Vec3 vector(Tag tag) {
+    static Vec3 vector(Tag tag) {
         if (!(tag instanceof ListTag l) || l.elementType()!=6 || l.elements().size()!=3) return null;
         var v=new Vec3(((DoubleTag)l.elements().get(0)).value(),((DoubleTag)l.elements().get(1)).value(),
                 ((DoubleTag)l.elements().get(2)).value());
         return finite(v)?v:null;
     }
-    private static IntArrayTag uuidTag(UUID id) {
+    static IntArrayTag uuidTag(UUID id) {
         long a=id.getMostSignificantBits(), b=id.getLeastSignificantBits();
         return new IntArrayTag(new int[]{(int)(a>>32),(int)a,(int)(b>>32),(int)b});
     }
-    private static UUID uuid(Tag tag) {
+    static UUID uuid(Tag tag) {
         if (!(tag instanceof IntArrayTag a) || a.value().length!=4) return null;
         int[] n=a.value();
         return new UUID((long)n[0]<<32|Integer.toUnsignedLong(n[1]),(long)n[2]<<32|Integer.toUnsignedLong(n[3]));

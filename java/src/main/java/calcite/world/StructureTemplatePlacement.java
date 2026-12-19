@@ -21,18 +21,25 @@ final class StructureTemplatePlacement {
     private final FeatureRegion region;
     private final int cx,cz;
 
-    private record BlockAt(FeatureRegion.Pos pos,int state) {}
-    private record Process(String kind,Object data) {}
+    private record BlockAt(FeatureRegion.Pos pos,int state,CompoundTag data) {
+        BlockAt(FeatureRegion.Pos pos,int state){this(pos,state,null);}
+    }
 
     StructureTemplatePlacement(StockStructureTemplates templates,FeatureFacts facts,FeatureRegion region,int cx,int cz) {
         this.templates=templates; this.facts=facts; this.region=region; this.cx=cx; this.cz=cz;
     }
 
-    void place(StructureStarts.Piece piece) {
+    void place(StructureStarts.Piece piece,WorldgenRandom random) {
         if(piece.id().equals("minecraft:ecp")) {
-            endCity(piece.extra());
+            endCity(piece.extra(),random);
             return;
         }
+        if(piece.id().equals("minecraft:wmp")) {
+            mansion(piece.extra(),random);
+            return;
+        }
+        if(piece.id().equals("minecraft:nefos"))
+            throw new IllegalArgumentException("Nether fossil placement requires the world seed");
         if(!piece.id().equals("minecraft:jigsaw"))
             throw new UnsupportedOperationException("structure piece placement is not supported: "+piece.id());
         var data=piece.extra();
@@ -42,10 +49,102 @@ final class StructureTemplatePlacement {
         for(int i=0;i<TURNS.length;i++) if(TURNS[i].equals(name)) turn=i;
         if(turn<0) throw new IllegalArgumentException("unknown jigsaw rotation "+name);
         boolean ignore=data.get("liquid_settings") instanceof StringTag s&&s.value().equals("ignore_waterlogging");
-        element(compound(data.get("pool_element")),x,y,z,turn,ignore);
+        element(compound(data.get("pool_element")),x,y,z,turn,ignore,random);
     }
 
-    private void endCity(Map<String,Tag> data) {
+    private void mansion(Map<String,Tag> data,WorldgenRandom random) {
+        int x=integer(data.get("TPX")),y=integer(data.get("TPY")),z=integer(data.get("TPZ"));
+        int turn=turn(string(data.get("Rot")));
+        int mirror=switch(string(data.get("Mi"))) {
+            case "NONE"->0;case "LEFT_RIGHT"->1;case "FRONT_BACK"->2;
+            default->throw new IllegalArgumentException("invalid mansion mirror");
+        };
+        var template=templates.template("minecraft:woodland_mansion/"+string(data.get("Template")));
+        if(template.palettes().isEmpty())return;
+        int palette=WorldgenRandom.legacy(WorldgenRandom.positionSeed(x,y,z)).nextInt(template.palettes().size());
+        var blocks=new ArrayList<BlockAt>();
+        var markers=new ArrayList<Map.Entry<FeatureRegion.Pos,String>>();
+        for(var block:template.palettes().get(palette)) {
+            int mx=mirror==2?-block.x():block.x(),mz=mirror==1?-block.z():block.z();
+            int[] at=StructureStarts.transform(mx,mz,turn,0,0);
+            int bx=x+at[0],by=y+block.y(),bz=z+at[1];
+            if(!inside(bx,by,bz))continue;
+            var pos=new FeatureRegion.Pos(bx,by,bz);
+            if(FeatureFacts.block(block.state()).equals("minecraft:structure_block")) {
+                if(block.data()!=null&&block.data().children().get("mode") instanceof StringTag mode
+                        &&mode.value().equals("DATA")&&block.data().children().get("metadata") instanceof StringTag marker)
+                    markers.add(Map.entry(pos,marker.value()));
+                continue;
+            }
+            int state=StockBlockTransforms.rotate(StockBlockTransforms.mirror(block.state(),mirror),turn);
+            blocks.add(new BlockAt(pos,waterlog(state,pos),block.data()));
+        }
+        for(var block:blocks)placeBlock(block,random,2);
+        for(var marker:markers) {
+            var at=marker.getKey();String name=marker.getValue();
+            if(name.startsWith("Chest")) {
+                if(FeatureFacts.block(region.state(at)).equals("minecraft:chest"))continue;
+                int state=SurfaceAssets.state("minecraft:chest");
+                String facing=switch(name) {
+                    case "ChestWest"->"west";case "ChestEast"->"east";case "ChestSouth"->"south";
+                    case "ChestNorth"->"north";default->null;
+                };
+                if(facing!=null)state=StockBlockTransforms.rotate(FeatureFacts.property(state,"facing",facing),turn);
+                region.set(at,state,2);
+                if(region.blockEntity(at,"minecraft:chest"))region.lootChest(at,"minecraft:chests/woodland_mansion",random.nextLong());
+            } else {
+                String mob=switch(name) {
+                    case "Mage"->"minecraft:evoker";case "Warrior"->"minecraft:vindicator";
+                    case "Group of Allays"->"minecraft:allay";default->null;
+                };
+                if(mob==null)continue;
+                int count=mob.equals("minecraft:allay")?random.nextInt(3)+1:1;
+                for(int i=0;i<count;i++)StockStructureMobs.spawn(region,at,mob,true);
+                region.set(at,SurfaceAssets.state("minecraft:air"),2);
+            }
+        }
+    }
+
+    private static int turn(String rotation) {
+        for(int i=0;i<TURNS.length;i++)if(TURNS[i].equals(rotation))return i;
+        throw new IllegalArgumentException("invalid structure rotation "+rotation);
+    }
+
+    void netherFossil(StructureStarts.Piece piece,WorldgenRandom random,long seed) {
+        var data=piece.extra();
+        int x=integer(data.get("TPX")),y=integer(data.get("TPY")),z=integer(data.get("TPZ"));
+        int turn=turn(string(data.get("Rot")));
+        var template=templates.template(string(data.get("Template")));
+        if(!template.palettes().isEmpty()) {
+            int palette=WorldgenRandom.legacy(WorldgenRandom.positionSeed(x,y,z)).nextInt(template.palettes().size());
+            var blocks=new ArrayList<BlockAt>();
+            for(var b:template.palettes().get(palette)) {
+                String kind=FeatureFacts.block(b.state());
+                if(kind.equals("minecraft:air")||kind.equals("minecraft:structure_block"))continue;
+                int[] at=StructureStarts.transform(b.x(),b.z(),turn,0,0);
+                var pos=new FeatureRegion.Pos(x+at[0],y+b.y(),z+at[1]);
+                if(region.canWrite(pos))blocks.add(new BlockAt(pos,rotate(b.state(),turn),b.data()));
+            }
+            for(var block:blocks)placeBlock(block,random,2);
+            for(var entity:template.entityAnchors()) {
+                int[] at=StructureStarts.transform(entity.x(),entity.z(),turn,0,0);
+                if(region.canWrite(new FeatureRegion.Pos(x+at[0],y+entity.y(),z+at[1])))
+                    StockTemplateEntities.place(entity,region,x,y,z,turn);
+            }
+        }
+        var box=piece.box();
+        int mx=box.minX()+(box.maxX()-box.minX()+1)/2,my=box.minY()+(box.maxY()-box.minY()+1)/2,
+                mz=box.minZ()+(box.maxZ()-box.minZ()+1)/2;
+        long positional=WorldgenRandom.legacy(seed).nextLong();
+        var ghast=WorldgenRandom.legacy(positional^WorldgenRandom.positionSeed(mx,my,mz));
+        if(ghast.nextFloat()>=.5f)return;
+        int gx=box.minX()+ghast.nextInt(box.maxX()-box.minX()+1),gz=box.minZ()+ghast.nextInt(box.maxZ()-box.minZ()+1);
+        var pos=new FeatureRegion.Pos(gx,box.minY(),gz);
+        if(region.canWrite(pos)&&ChunkProperties.vanilla26_4_1().air(region.state(pos)))
+            region.set(pos,rotate(SurfaceAssets.state("minecraft:dried_ghast"),ghast.nextInt(4)),2);
+    }
+
+    private void endCity(Map<String,Tag> data,WorldgenRandom random) {
         int x=integer(data.get("TPX")),y=integer(data.get("TPY")),z=integer(data.get("TPZ"));
         String rotation=string(data.get("Rot"));
         int turn=-1;
@@ -56,34 +155,64 @@ final class StructureTemplatePlacement {
         if(template.palettes().isEmpty()) return;
         int palette=WorldgenRandom.legacy(WorldgenRandom.positionSeed(x,y,z)).nextInt(template.palettes().size());
         var blocks=new ArrayList<BlockAt>();
+        var markers=new ArrayList<Map.Entry<FeatureRegion.Pos,String>>();
+        var jigs=new ArrayList<BlockAt>();
         for(var block:template.palettes().get(palette)) {
             int[] xz=StructureStarts.transform(block.x(),block.z(),turn,0,0);
             int bx=x+xz[0],by=y+block.y(),bz=z+xz[1],state=block.state();
             if(!inside(bx,by,bz)) continue;
             String kind=FeatureFacts.block(state);
             if(kind.equals("minecraft:structure_block")) {
-                if(block.data()!=null&&block.data().children().get("mode") instanceof StringTag mode&&mode.value().equals("DATA"))
-                    throw new UnsupportedOperationException("End city data marker requires entity or loot handoff");
+                if(block.data()!=null&&block.data().children().get("mode") instanceof StringTag mode&&mode.value().equals("DATA")
+                        &&block.data().children().get("metadata") instanceof StringTag marker)
+                    markers.add(Map.entry(new FeatureRegion.Pos(bx,by,bz),marker.value()));
                 continue;
             }
             if(!overwrite&&kind.equals("minecraft:air")) continue;
-            if(kind.equals("minecraft:jigsaw")||facts.blockEntity(state))
-                throw new UnsupportedOperationException("End city block requires additional placement at "+bx+","+by+","+bz);
             var pos=new FeatureRegion.Pos(bx,by,bz);
-            blocks.add(new BlockAt(pos,waterlog(rotate(state,turn),pos)));
+            var placed=new BlockAt(pos,waterlog(rotate(state,turn),pos),block.data());
+            blocks.add(placed);
+            if(kind.equals("minecraft:jigsaw"))jigs.add(placed);
         }
         // End city templates explicitly ignore template entities.
-        for(var block:blocks) if(!region.set(block.pos,block.state,2))
-            throw new UnsupportedOperationException("End city write outside the feature region");
+        for(var block:blocks) placeBlock(block,random,2);
+        for(var marker:markers) {
+            var at=marker.getKey();String name=marker.getValue();
+            if(name.startsWith("Chest")) {
+                var chest=at.move(0,-1,0);
+                if(inside(chest.x(),chest.y(),chest.z())&&region.blockEntity(chest,"minecraft:chest"))
+                    region.lootChest(chest,"minecraft:chests/end_city_treasure",random.nextLong());
+            } else if(name.startsWith("Sentry"))StockStructureMobs.spawn(region,at,"minecraft:shulker",false);
+            else if(name.startsWith("Elytra")) {
+                int[] directions={3,4,2,5},dx={0,-1,0,1},dz={1,0,-1,0};
+                int facing=directions[turn];
+                var tags=new java.util.LinkedHashMap<String,Tag>();
+                tags.put("id",new StringTag("minecraft:item_frame"));
+                tags.put("Facing",new ByteTag((byte)facing));
+                tags.put("Item",new CompoundTag(Map.of("id",new StringTag("minecraft:elytra"),
+                        "count",new calcite.wire.NbtCodec.IntTag(1))));
+                tags.put("ItemRotation",new ByteTag((byte)0));
+                tags.put("ItemDropChance",new calcite.wire.NbtCodec.FloatTag(1));
+                tags.put("Invisible",new ByteTag((byte)0));tags.put("Fixed",new ByteTag((byte)0));
+                tags.put("block_pos",new calcite.wire.NbtCodec.IntArrayTag(new int[]{at.x(),at.y(),at.z()}));
+                var entity=new StockStructureTemplates.EntityAnchor(0,0,0,.5-.46875*dx[turn],.5,
+                        .5-.46875*dz[turn],new CompoundTag(tags));
+                StockTemplateEntities.place(entity,region,at.x(),at.y(),at.z(),0);
+            }
+        }
+        for(var jig:jigs)if(jig.data!=null&&jig.data.children().get("final_state") instanceof StringTag text) {
+            var state=BlockStateSyntax.parse(VanillaWorldRegistries.v26_4_1(),text.value(),false);
+            region.set(jig.pos,state.state(),3);
+        }
     }
 
-    private void element(CompoundTag element,int x,int y,int z,int turn,boolean ignoreWater) {
+    private void element(CompoundTag element,int x,int y,int z,int turn,boolean ignoreWater,WorldgenRandom random) {
         var fields=element.children();
         String kind=string(fields.get("element_type"));
         switch(kind) {
             case "minecraft:empty_pool_element" -> { return; }
             case "minecraft:list_pool_element" -> {
-                for(Tag child:list(fields.get("elements"))) element(compound(child),x,y,z,turn,ignoreWater);
+                for(Tag child:list(fields.get("elements"))) element(compound(child),x,y,z,turn,ignoreWater,random);
                 return;
             }
             case "minecraft:single_pool_element", "minecraft:legacy_single_pool_element" -> { }
@@ -94,6 +223,7 @@ final class StructureTemplatePlacement {
         boolean water=fields.get("override_liquid_settings") instanceof StringTag liquid
                 ? liquid.value().equals("apply_waterlogging") : !ignoreWater;
         var processors=processors(fields.get("processors"));
+        var processing=new StockStructureProcessors(facts,region);
         var template=templates.template(string(fields.get("location")));
         if(template.palettes().isEmpty()) return;
         int palette=WorldgenRandom.legacy(WorldgenRandom.positionSeed(x,y,z)).nextInt(template.palettes().size());
@@ -104,6 +234,7 @@ final class StructureTemplatePlacement {
             // processBlock receives only entries in the initial placement bounds.
             if(!inside(bx,by,bz)) continue;
             if(!legacy&&FeatureFacts.block(state).equals("minecraft:structure_block")) continue;
+            CompoundTag data=block.data();
             if(FeatureFacts.block(state).equals("minecraft:jigsaw")) {
                 if(block.data()==null) throw new UnsupportedOperationException("jigsaw without final state");
                 var finalState=block.data().children().get("final_state");
@@ -111,39 +242,38 @@ final class StructureTemplatePlacement {
                 var parsed=BlockStateSyntax.parse(VanillaWorldRegistries.v26_4_1(),text,false);
                 if(parsed.cursor()!=text.length()) throw new IllegalArgumentException("invalid jigsaw final state");
                 state=parsed.state();
+                data=null;
                 if(FeatureFacts.block(state).equals("minecraft:structure_void")) continue;
             }
-            boolean keep=true;
+            var placed=new StockStructureProcessors.Block(bx,by,bz,state,data);
             for(var p:processors) {
-                switch(p.kind) {
-                    case "minecraft:block_ignore" -> {
-                        if(((java.util.Set<?>)p.data).contains(FeatureFacts.block(state))) keep=false;
-                    }
-                    case "minecraft:block_rot" -> {
-                        float integrity=((Number)p.data).floatValue();
-                        var random=WorldgenRandom.legacy(WorldgenRandom.positionSeed(bx,by,bz));
-                        if(random.nextFloat()>integrity) keep=false;
-                    }
-                    case "minecraft:nop" -> { }
-                    default -> throw new UnsupportedOperationException("unsupported structure processor "+p.kind);
-                }
-                if(!keep) break;
+                placed=processing.apply(p,placed,block.y(),x,y,z);
+                if(placed==null)break;
             }
-            if(!keep) continue;
+            if(placed==null)continue;
+            bx=placed.x(); by=placed.y(); bz=placed.z(); state=placed.state(); data=placed.data();
             if(!rigid) by=region.height(WorldChunk.Heightmap.WORLD_SURFACE_WG,bx,bz)-1+block.y();
             if(legacy&&(FeatureFacts.block(state).equals("minecraft:air")||FeatureFacts.block(state).equals("minecraft:structure_block"))) continue;
             if(!inside(bx,by,bz)) continue;
-            if(facts.blockEntity(state)) throw new UnsupportedOperationException("template block entity requires handoff at "+bx+","+by+","+bz);
             state=rotate(state,turn);
             var pos=new FeatureRegion.Pos(bx,by,bz);
-            blocks.add(new BlockAt(pos,water?waterlog(state,pos):state));
+            blocks.add(new BlockAt(pos,water?waterlog(state,pos):state,data));
         }
         // Jigsaw elements use known shape and client-update flags.
-        for(var block:blocks) if(!region.set(block.pos,block.state,18))
-            throw new UnsupportedOperationException("structure write outside the feature region");
+        for(var block:blocks)placeBlock(block,random,18);
         for(var entity:template.entityAnchors()) {
             int[] at=StructureStarts.transform(entity.x(),entity.z(),turn,0,0);
             if(inside(x+at[0],y+entity.y(),z+at[1]))StockTemplateEntities.place(entity,region,x,y,z,turn);
+        }
+    }
+
+    private void placeBlock(BlockAt block,WorldgenRandom random,int flags) {
+        if(facts.blockEntity(block.state))StockTemplateBlockEntities.kind(block.state,block.data);
+        if(!region.set(block.pos,block.state,flags))
+            throw new UnsupportedOperationException("structure write outside the feature region");
+        if(facts.blockEntity(block.state)) {
+            long seed=block.data!=null&&block.data.children().containsKey("LootTable")?random.nextLong():0;
+            region.templateEntity(block.pos,block.state,block.data,seed);
         }
     }
 
@@ -161,86 +291,19 @@ final class StructureTemplatePlacement {
         return logged;
     }
 
-    private List<Process> processors(Tag value) {
+    private List<Map<?,?>> processors(Tag value) {
         if(value instanceof StringTag s&&s.value().equals("minecraft:empty")) return List.of();
         Object raw=value instanceof StringTag s?templates.processors(s.value()):Map.of("processors",list(value instanceof CompoundTag c
                 ? c.children().get("processors") : value));
         var map=SurfaceAssets.map(raw);
-        var result=new ArrayList<Process>();
+        var result=new ArrayList<Map<?,?>>();
         for(var entry:ClimateRouter.list(map.get("processors"))) {
-            var p=SurfaceAssets.map(entry);
-            String kind=ClimateRouter.qualified(SurfaceAssets.text(p.get("processor_type")));
-            switch(kind) {
-                case "minecraft:nop" -> result.add(new Process(kind,null));
-                case "minecraft:block_ignore" -> {
-                    var names=new java.util.HashSet<String>();
-                    for(var block:ClimateRouter.list(p.get("blocks"))) {
-                        if(block instanceof String s) names.add(ClimateRouter.qualified(s));
-                        else throw new UnsupportedOperationException("non-block ignore selector");
-                    }
-                    result.add(new Process(kind,java.util.Set.copyOf(names)));
-                }
-                case "minecraft:block_rot" -> {
-                    if(p.containsKey("rottable_blocks")) throw new UnsupportedOperationException("selective block rot");
-                    result.add(new Process(kind,SurfaceAssets.number(p.get("integrity"))));
-                }
-                default -> throw new UnsupportedOperationException("unsupported structure processor "+kind);
-            }
+            result.add(SurfaceAssets.map(entry));
         }
         return List.copyOf(result);
     }
 
     static int rotate(int state,int turn) {
-        if(turn==0) return state;
-        var registry=VanillaWorldRegistries.v26_4_1();
-        var block=registry.blockAt(state);
-        var indices=block.indices(state-block.first());
-        var values=new HashMap<String,String>();
-        for(int i=0;i<indices.length;i++) values.put(block.props()[i].name(),block.props()[i].options()[indices[i]]);
-        int result=state;
-        for(var entry:values.entrySet()) {
-            String key=entry.getKey(),old=entry.getValue(),target=key,next=old;
-            switch(key) {
-                case "facing", "horizontal_facing", "direction" -> next=direction(old,turn);
-                case "axis", "horizontal_axis" -> { if((turn&1)!=0) next=old.equals("x")?"z":old.equals("z")?"x":old; }
-                case "rotation" -> {
-                    try { next=Integer.toString((Integer.parseInt(old)+4*turn)&15); }
-                    catch(NumberFormatException bad) { throw new UnsupportedOperationException("unsupported rotation property"); }
-                }
-                case "orientation" -> {
-                    var parts=old.split("_");
-                    if(parts.length!=2) throw new UnsupportedOperationException("unsupported orientation property");
-                    next=direction(parts[0],turn)+"_"+direction(parts[1],turn);
-                }
-                case "shape" -> {
-                    if(block.name().endsWith("rail")) next=rail(old,turn);
-                    else if(!block.name().endsWith("_stairs")) throw new UnsupportedOperationException("unsupported shape rotation: "+block.name());
-                }
-                case "north", "east", "south", "west" -> target=direction(key,turn);
-                default -> { }
-            }
-            if(!target.equals(key)||!next.equals(old)) {
-                result=FeatureFacts.property(result,target,next);
-                if(result<0) throw new UnsupportedOperationException("invalid rotated property on "+block.name());
-            }
-        }
-        return result;
-    }
-
-    private static String direction(String value,int turn) {
-        for(int i=0;i<4;i++) if(DIR[i].equals(value)) return DIR[(i+turn)&3];
-        return value;
-    }
-
-    private static String rail(String shape,int turn) {
-        if(shape.startsWith("ascending_")) return "ascending_"+direction(shape.substring(10),turn);
-        String[] ends=shape.split("_");
-        if(ends.length!=2) throw new UnsupportedOperationException("unsupported rail shape "+shape);
-        String a=direction(ends[0],turn),b=direction(ends[1],turn);
-        for(String candidate:List.of("north_south","east_west","south_east","south_west","north_west","north_east")) {
-            var pair=candidate.split("_");
-            if(pair[0].equals(a)&&pair[1].equals(b)||pair[0].equals(b)&&pair[1].equals(a)) return candidate;
-        }
-        throw new UnsupportedOperationException("unsupported rail shape "+shape);
+        return StockBlockTransforms.rotate(state,turn);
     }
 }

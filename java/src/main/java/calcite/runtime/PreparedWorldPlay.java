@@ -103,6 +103,8 @@ public final class PreparedWorldPlay implements AutoCloseable {
     private TicketedStockLevel ticketLevel;
     private StockPlayInventoryOwner stockInventory;
     private LiveItemTracker itemTracker;
+    private LiveOrbTracker orbTracker;
+    private int experiencePickupDelay;
     private TicketedStockLevel.SpawnHold deathHold;
     private boolean deathSettled,respawnRequested;
     private String deathDimension;
@@ -343,7 +345,10 @@ public final class PreparedWorldPlay implements AutoCloseable {
                     ticketWorld.crafting().orElse(null));
             stockInventory.withItemTransfers(this::itemTransfers);
             itemTracker=new LiveItemTracker(StatisticRegistry.VANILLA_26_4_1.entityTypeId("minecraft:item"),64);
-            vitals = new StockPlayVitals(joined.savedData());
+            orbTracker=new LiveOrbTracker(StatisticRegistry.VANILLA_26_4_1.entityTypeId("minecraft:experience_orb"));
+            vitals = new StockPlayVitals(joined.savedData(),new LivePlayerEnvironment.Rules(
+                    prepared.environmentalDamage("drowning_damage"),prepared.environmentalDamage("fire_damage"),
+                    prepared.environmentalDamage("fall_damage")));
             playDifficulty = prepared.playDifficulty().ordinal();
             naturalRegeneration = prepared.naturalHealthRegeneration();
             combat = new LivePlayerCombat(new Fighter(), id->combatTarget==null||combatTarget.entry.join().entityId()!=id
@@ -579,6 +584,12 @@ public final class PreparedWorldPlay implements AutoCloseable {
         if(combat!=null&&play.hasActivePreparedPlay()){
             combat.tick();
             vitals.tick(playDifficulty,naturalRegeneration).ifPresent(packet->play.emitPreparedPeer(List.of(packet)));
+            if(ticketLevel!=null&&entry!=null&&stockInventory!=null){
+                var packets=vitals.environmentTick(entry.join().entityId(),entry.motion().snapshot(),ticketLevel,stockInventory);
+                if(!packets.isEmpty())play.emitPreparedPeer(packets);
+                if(vitals.health()<=0&&!deathSettled)try{settleDeath(true);}
+                catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
+            }
         }
         play.tick(now);
         if(deathSettled&&play.hasActivePreparedPlay()){
@@ -593,12 +604,31 @@ public final class PreparedWorldPlay implements AutoCloseable {
                 var items=ticketWorld.liveItems(dimension).orElse(null);
                 if(items!=null&&play.hasActivePreparedPlay()){
                     var motion=entry.motion().snapshot();
+                    if(experiencePickupDelay>0)experiencePickupDelay--;
                     if(motion.loaded()&&!motion.awaitingTeleport()&&motion.profile().body().alive()&&vitals.health()>0){
                         items.pickup(peerId(),motion.box().inflate(1,.5,1),stockInventory.inventory(),stockInventory.selected());
+                        var body=motion.profile().body();
+                        items.orbViewer(peerId(),new calcite.game.ExperienceOrb.Player(entry.join().entityId(),
+                                entry.join().entityId(),motion.position(),(float)body.pose().eyeHeight(body.scale()),false,false));
+                        if(experiencePickupDelay==0){
+                            var picked=items.pickupOrb(motion.box().inflate(1,0.5,1),entry.join().entityId());
+                            if(picked.isPresent()){
+                                var orb=picked.orElseThrow();experiencePickupDelay=2;
+                                int left=stockInventory.repairExperience(orb.value());
+                                var packets=new ArrayList<byte[]>();
+                                if(left!=orb.value())packets.add(stockInventory.contentPacket());
+                                if(left>0)packets.add(vitals.giveExperience(left));
+                                if(!packets.isEmpty())play.emitPreparedPeer(packets);
+                            }
+                        }
                     }
                     ticketWorld.flushItemTransfers(dimension);
                     if(itemTracker!=null){
                         var packets=itemTracker.refresh(items.views(),motion.position(),play::preparedViewContains);
+                        if(!packets.isEmpty())play.emitPreparedPeer(packets);
+                    }
+                    if(orbTracker!=null){
+                        var packets=orbTracker.refresh(items.orbViews(),items.orbCollections(),motion.position(),play::preparedViewContains);
                         if(!packets.isEmpty())play.emitPreparedPeer(packets);
                     }
                 }else ticketWorld.flushItemTransfers(dimension);
@@ -678,7 +708,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
 
     /** Restrict lethal hits to deaths whose stock, XP and destination can be represented. */
     private boolean canHandleDeath(){
-        if(ticketWorld==null||entry==null||prepared.hardcore()||!vitals.canResetExperience(prepared.keepInventory()))return false;
+        if(ticketWorld==null||entry==null||prepared.hardcore())return false;
         var data=entry.join().savedData();
         if(data!=null&&data.children().containsKey("respawn"))return false;
         var spawn=world.worldSpawn().pos();
@@ -693,6 +723,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
         var plan=stockInventory.prepareDeath(prepared.keepInventory());
         var drops=items.preparePlayerDeathDrops(motion.position(),plan.drops(),java.util.concurrent.ThreadLocalRandom.current())
                 .orElseThrow(()->new IOException("death items cannot be reserved"));
+        var experience=items.prepareExperience(motion.position(),vitals.deathExperience(prepared.keepInventory()));
         TicketedStockLevel.SpawnHold hold=null;
         if(prepareSpawn){
             var spawn=world.worldSpawn().pos();
@@ -700,9 +731,10 @@ public final class PreparedWorldPlay implements AutoCloseable {
         }
         try{
             drops.commit();
+            experience.run();
             plan.commit(packet->play.emitPreparedPeer(List.of(packet)));
             deathDimension=dimension;deathPosition=motion.position();
-            vitals.died(dimension,deathPosition);
+            vitals.died(dimension,deathPosition,prepared.keepInventory());
             if(motion.profile().body().alive())entry.motion().die();
             deathSettled=true;deathHold=hold;hold=null;
             ticketWorld.flushItemTransfers(dimension);
@@ -761,6 +793,8 @@ public final class PreparedWorldPlay implements AutoCloseable {
         if(changeLevel&&blocks!=null)play.replaceTicketedBlocks(blocks,digging);
         releaseDeathHold();deathSettled=false;respawnRequested=false;
         if(itemTracker!=null)itemTracker.reset();
+        if(orbTracker!=null)orbTracker.reset();
+        experiencePickupDelay=0;
     }
 
     private LiveItemTransfers itemTransfers(){
@@ -843,7 +877,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
         var view=new PlayDimensionTransition.View(ticketBootstrap.commands(),tracked,level,entry.tail().inventory(),List.of(),List.of());
         var transfer=new PlaySavedRealmTransfer(ticketRegistries,landing,actor,view,request.facing(),VIEW_RADIUS,source);
         boolean moved=play.transferTicketedRealm(transfer,target,ticketCollision(request.dimension(),target));
-        if(moved){ticketLevel=target;if(itemTracker!=null)itemTracker.reset();
+        if(moved){ticketLevel=target;if(itemTracker!=null)itemTracker.reset();if(orbTracker!=null)orbTracker.reset();
             if(targetBlocks!=null)play.replaceTicketedBlocks(targetBlocks,targetDig);}
         return moved;
     }
@@ -889,7 +923,8 @@ public final class PreparedWorldPlay implements AutoCloseable {
             var conditions=new calcite.game.PlayerAttack.Conditions(true,m.physics().onGround(),0,false,false,false,
                     m.profile().posture().riding(),false,StockEquipmentSlots.sword(stockInventory.held()),v.x()*v.x()+v.z()*v.z(),0.1);
             var equipment=stockInventory.equipment();
-            double speed=Math.clamp(StockEquipmentSlots.attribute(equipment,"minecraft:attack_speed",4),0.01,1024);
+            double speed=Math.clamp(vitals.effects().attackSpeed(
+                    StockEquipmentSlots.attribute(equipment,"minecraft:attack_speed",4)),0.01,1024);
             float damage=(float)Math.clamp(StockEquipmentSlots.attribute(equipment,"minecraft:attack_damage",1),0,2048);
             return new LivePlayerCombat.Attributes(speed,damage,0,0,new calcite.game.PlayerAttack.Range(0,3,0),conditions,
                     m.profile().body().pose().eyeHeight(m.profile().body().scale()));
@@ -963,7 +998,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
         if(entry==null||!play.hasActivePreparedPlay())return Optional.empty();
         return Optional.of(new PeerState(entry.join().entityId(),currentDimension(entry.join().dimension()),entry.tail().self(),
                 entry.motion().snapshot(),stockInventory==null?java.util.Map.of():stockInventory.equipment(),
-                vitals==null?LiveConsumableEffects.Presentation.EMPTY:vitals.presentation()));
+                vitals==null?LiveConsumableEffects.Presentation.EMPTY:vitals.presentation(entry.motion().snapshot())));
     }
 
     boolean seesPeer(PeerState peer){

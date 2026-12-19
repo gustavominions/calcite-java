@@ -48,7 +48,7 @@ final class PreparedPeerTracking {
                             position(target),new PackedVelocity.Vec(0,0,0),pitch(target),yaw(target),yaw(target),0)));
                     var equipment=equipment(target,null);
                     if(!equipment.isEmpty())packets.add(PlayEquipmentPackets.write(target.entity(),equipment));
-                    presentation(packets,target.entity(),target.presentation(),null);
+                    presentation(packets,target.entity(),target.presentation(),null,target.equipment());
                 }else if(!visible&&spawned){
                     packets.add(PlayEntityPackets.write(new PlayEntityPackets.Remove(List.of(target.entity()))));
                 }else if(visible&&spawned&&changed(previous.state(),target)){
@@ -61,7 +61,7 @@ final class PreparedPeerTracking {
                 if(visible&&spawned){
                     var equipment=equipment(target,previous.state());
                     if(!equipment.isEmpty())packets.add(PlayEquipmentPackets.write(target.entity(),equipment));
-                    presentation(packets,target.entity(),target.presentation(),previous.state().presentation());
+                    presentation(packets,target.entity(),target.presentation(),previous.state().presentation(),target.equipment());
                 }
                 next.put(target.entity(),new Seen(target,visible));
             }
@@ -71,7 +71,8 @@ final class PreparedPeerTracking {
 
     /** Pair current effects at spawn and send changes while the entity remains paired. */
     private static void presentation(List<byte[]> packets,int entity,LiveConsumableEffects.Presentation now,
-                                     LiveConsumableEffects.Presentation old)throws IOException {
+                                     LiveConsumableEffects.Presentation old,
+                                     Map<Equipment,calcite.wire.ScalarItemStacks.Stack> nowEquipment)throws IOException {
         if(old!=null)for(int id:old.effects().keySet())if(!now.effects().containsKey(id))
             packets.add(PlayMobEffectPackets.write(new PlayMobEffectPackets.Remove(entity,id)));
         for(var entry:now.effects().entrySet()){
@@ -80,9 +81,10 @@ final class PreparedPeerTracking {
                 packets.add(LiveConsumableEffects.update(entity,entry.getValue().state()));
         }
         if(old==null||!now.attributes().equals(old.attributes())){
-            var attributes=now.attributes();
-            if(attributes.isEmpty()&&old!=null&&!old.attributes().isEmpty())
-                attributes=List.of(new PlayAttributePackets.Attribute(22,0,List.of()));
+            var attributes=new ArrayList<>(now.attributes());
+            if(old!=null)for(var prior:old.attributes())if(now.attributes().stream()
+                    .noneMatch(a->a.networkId()==prior.networkId()))
+                attributes.add(LiveEffectAttributes.packet(prior.networkId(),nowEquipment, new LiveEffectAttributes()));
             if(!attributes.isEmpty())packets.add(PlayAttributePackets.write(new PlayAttributePackets.Update(entity,attributes)));
         }
         if(!now.metadata().isEmpty()&&(old==null||!now.metadata().equals(old.metadata())))

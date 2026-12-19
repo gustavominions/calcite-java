@@ -56,6 +56,38 @@ public final class StockCommandTree {
         return new CommandTreePacket.Tree(nodes,0);
     }
 
+    /** Ordinary tree plus the administrative queries implemented by the live owner. */
+    public static CommandTreePacket.Tree player(int permissionLevel) {
+        if(permissionLevel<0||permissionLevel>4)throw new IllegalArgumentException("invalid permission level");
+        var base=ordinary(Math.min(permissionLevel,1));
+        if(permissionLevel<2)return base;
+        var nodes=new ArrayList<>(base.nodes());
+        var root=nodes.get(base.root());
+        var children=new ArrayList<>(root.children());
+        for(String name:List.of("seed","difficulty","time")) {
+            int original=Pinned.GRAMMAR.nodes.getFirst().children().stream()
+                    .filter(id->Pinned.GRAMMAR.nodes.get(id).name().equals(name)).findFirst().orElseThrow();
+            var spec=Pinned.GRAMMAR.nodes.get(original);
+            int index=nodes.size();children.add(index);
+            nodes.add(new CommandTreePacket.Node(new CommandTreePacket.Literal(name),spec.executable(),
+                    spec.level()>0,List.of(),OptionalInt.empty()));
+            if(name.equals("time")) {
+                int query=nodes.size(),time=query+1,game=query+2;
+                nodes.set(index,new CommandTreePacket.Node(new CommandTreePacket.Literal(name),false,true,
+                        List.of(query),OptionalInt.empty()));
+                nodes.add(new CommandTreePacket.Node(new CommandTreePacket.Literal("query"),false,true,
+                        List.of(time,game),OptionalInt.empty()));
+                nodes.add(new CommandTreePacket.Node(new CommandTreePacket.Literal("time"),true,true,
+                        List.of(),OptionalInt.empty()));
+                nodes.add(new CommandTreePacket.Node(new CommandTreePacket.Literal("gametime"),true,true,
+                        List.of(),OptionalInt.empty()));
+            }
+        }
+        nodes.set(base.root(),new CommandTreePacket.Node(root.kind(),root.executable(),root.restricted(),
+                children,root.redirect()));
+        return new CommandTreePacket.Tree(nodes,base.root());
+    }
+
     /** Bare help lines for the native ordinary tree. No command input, routing or execution. */
     public static List<String> ordinaryHelp(int permissionLevel) {
         requireOrdinaryPermission(permissionLevel);

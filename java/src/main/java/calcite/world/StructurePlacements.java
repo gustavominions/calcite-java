@@ -32,6 +32,10 @@ public final class StructurePlacements {
     }
 
     StructurePlacements(StructureAssets assets,String setting,long seed,ClimateBiomeSource source,ChunkPos origin) {
+        this(assets,setting,seed,source,origin,null);
+    }
+    StructurePlacements(StructureAssets assets,String setting,long seed,ClimateBiomeSource source,ChunkPos origin,
+                        Set<String> selected) {
         this.seed=seed; this.source=source; this.origin=origin;
         climate=new ClimateRouter(setting,seed);
         biomes=source.resolver(climate);
@@ -39,7 +43,8 @@ public final class StructurePlacements {
         var allowed=new ArrayList<Entry>();
         for(var candidate:assets.sets()) {
             byName.put(candidate.name,candidate);
-            if(candidate.members.stream().anyMatch(m->m.biomes.stream().anyMatch(possibilities::contains))) allowed.add(candidate);
+            if((selected==null||selected.contains(candidate.name))&&
+                    candidate.members.stream().anyMatch(m->m.biomes.stream().anyMatch(possibilities::contains))) allowed.add(candidate);
         }
         eligible=List.copyOf(allowed);
     }

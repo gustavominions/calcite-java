@@ -1,6 +1,6 @@
 package calcite;
 
-import calcite.command.StockCommandTree;
+import calcite.runtime.StockPlayerCommands;
 import calcite.game.PlayerEffects;
 import calcite.plugin.PluginEvent;
 import calcite.plugin.PluginHost;
@@ -18,7 +18,6 @@ import calcite.wire.PinnedStockRecipeProperties;
 import calcite.wire.PinnedStockRecipeUpdate;
 import calcite.wire.PinnedStockStonecutter;
 import calcite.wire.PinnedVanillaRegistrySnapshot;
-import calcite.wire.PlayChatPresentation;
 import calcite.wire.PlayLevelInfoPackets;
 import calcite.wire.PlayRecipePackets;
 import calcite.wire.PlayerEffectPresentation;
@@ -58,6 +57,7 @@ final class OnlineServer {
         java -jar calcite-java.jar --play --world DIR --assets DIR [--host HOST] [--port PORT]
           [--players COUNT] [--ticks COUNT] [--trusted-plugin ID=JAR]... [--wasm-plugin ID=FILE]...
           [--wasm-world-write ID]...
+          [--operator UUID=LEVEL]...
         Assets directory must contain registry-wire-779.bin, surface.json.gz, carvers.json.gz,
         features.gz, structures.json.gz, server-26.4.1.jar, recipe-properties.tsv,
         stonecutter.tsv and recipe-book.tsv. The world must already exist.
@@ -65,10 +65,12 @@ final class OnlineServer {
         Plugins are trusted local Java code. Defaults are 127.0.0.1:25565 and 20 players.
         WebAssembly plugins require the optional Chicory runtime and receive events, commands and persistence capabilities.
         Grant world writes explicitly for each WebAssembly plugin with --wasm-world-write ID.
+        Grant authenticated player operator levels 1 through 4 with --operator UUID=LEVEL.
         """;
 
     private record Options(Path world, Path assets, String host, int port, int players, long ticks,
-                           Map<String, Path> plugins,Map<String,Path> wasm, Set<String> wasmWorldWrite) {}
+                           Map<String, Path> plugins,Map<String,Path> wasm, Set<String> wasmWorldWrite,
+                           Map<UUID,Integer> operators) {}
 
     private static Options options(String[] args) {
         Path world = null, assets = null;
@@ -78,10 +80,11 @@ final class OnlineServer {
         var plugins = new LinkedHashMap<String, Path>();
         var wasm = new LinkedHashMap<String,Path>();
         var wasmWorldWrite = new HashSet<String>();
+        var operators = new LinkedHashMap<UUID,Integer>();
         var seen = new HashSet<String>();
         for (int i = 0; i < args.length; i++) {
             String key = args[i];
-            if (!key.equals("--trusted-plugin")&&!key.equals("--wasm-plugin")&&!key.equals("--wasm-world-write")
+            if (!key.equals("--trusted-plugin")&&!key.equals("--wasm-plugin")&&!key.equals("--wasm-world-write")&&!key.equals("--operator")
                     && !seen.add(key)) throw new IllegalArgumentException("duplicate " + key);
             if (++i >= args.length || args[i].isBlank() || args[i].startsWith("--"))
                 throw new IllegalArgumentException("missing value for " + key);
@@ -93,6 +96,15 @@ final class OnlineServer {
                 case "--port" -> port = Integer.parseInt(value);
                 case "--players" -> players = Integer.parseInt(value);
                 case "--ticks" -> ticks = Long.parseLong(value);
+                case "--operator" -> {
+                    int at=value.indexOf('=');
+                    if(at<=0||at==value.length()-1)throw new IllegalArgumentException("expected UUID=LEVEL");
+                    String raw=value.substring(0,at);
+                    UUID id=UUID.fromString(raw);
+                    int level=Integer.parseInt(value.substring(at+1));
+                    if(!id.toString().equalsIgnoreCase(raw)||level<1||level>4||operators.putIfAbsent(id,level)!=null)
+                        throw new IllegalArgumentException("invalid or duplicate operator");
+                }
                 case "--wasm-world-write" -> {
                     if (!wasmWorldWrite.add(value)) throw new IllegalArgumentException("duplicate world-write grant");
                 }
@@ -112,7 +124,8 @@ final class OnlineServer {
         if (!wasm.keySet().containsAll(wasmWorldWrite))
             throw new IllegalArgumentException("world-write grant requires a matching WebAssembly plugin");
         return new Options(world, assets, host, port, players, ticks,
-                java.util.Collections.unmodifiableMap(plugins),java.util.Collections.unmodifiableMap(wasm),Set.copyOf(wasmWorldWrite));
+                java.util.Collections.unmodifiableMap(plugins),java.util.Collections.unmodifiableMap(wasm),Set.copyOf(wasmWorldWrite),
+                Map.copyOf(operators));
     }
 
     static int run(String[] args) {
@@ -162,10 +175,14 @@ final class OnlineServer {
         var factory = new OnlineWorldFactory(opts.assets, registry, (dimension, edit) -> publications.sink(dimension).accept(edit));
         var rate = new TickRate();
         var count = new AtomicInteger();
+        var commandFeedback = new AtomicBoolean(true);
+        var commandWorld = new java.util.concurrent.atomic.AtomicReference<StockPlayerCommands.World>();
+        var liveWorld = new java.util.concurrent.atomic.AtomicReference<PreparedCohortService.TicketedWorld>();
         var policy = new PreparedCohortService.Policy("calcite-java", UUID.randomUUID(), 256, true, rate,
                 () -> RandomGenerator.getDefault().nextLong(), opts.players, Long.MAX_VALUE, Duration.ofSeconds(10));
         try (var plugins = new PluginHost(opts.world.resolve("plugin-data"), opts.plugins.keySet());
              var verifier = new MojangSessionVerifier(Duration.ofSeconds(10))) {
+            plugins.bindPermissions(id->opts.operators.getOrDefault(id,0),null);
             for (var entry : opts.plugins.entrySet())
                 if (!plugins.inspect(entry.getValue()).id().equals(entry.getKey())) throw new IOException("plugin ID mismatch");
             var loaded = plugins.loadTrusted(List.copyOf(opts.plugins.values()));
@@ -175,6 +192,10 @@ final class OnlineServer {
                     () -> new WireServer.Status(opts.players, count.get(), "Calcite Java"))) {
                 var previous = new HashMap<UUID, PreparedCohortService.Player>();
                 var observer = new PreparedCohortService.AfterTick() {
+                    public void worldOpened(PreparedCohortService.TicketedWorld world) {
+                        liveWorld.set(world);
+                    }
+                    public int operatorLevel(UUID id) { return opts.operators.getOrDefault(id,0); }
                     public void beforeTick(long tick) {
                         plugins.dispatch(event("tick_start", Map.of("tick", number(tick))));
                         plugins.advanceTick(tick);
@@ -196,14 +217,13 @@ final class OnlineServer {
                         plugins.dispatch(event("player_interaction", Map.of("source", playerFields(interaction.source()).get("uuid"),
                                 "target", playerFields(interaction.target()).get("uuid"))));
                     }
-                    public Optional<List<byte[]>> command(PreparedCohortService.Player player, String command) throws IOException {
-                        Optional<List<String>> lines = command.equals("help") ? Optional.of(StockCommandTree.ordinaryHelp(0))
-                                : command.startsWith("help ") ? StockCommandTree.ordinaryHelp(0, command.substring(5)) : Optional.empty();
-                        if (lines.isEmpty()) return Optional.empty();
-                        var packets = new ArrayList<byte[]>();
-                        for (var line : lines.orElseThrow())
-                            packets.add(new PlayChatPresentation.SystemMessage(new calcite.wire.NbtCodec.StringTag(line), false).encode());
-                        return Optional.of(List.copyOf(packets));
+                    public Optional<List<byte[]>> command(PreparedCohortService.Player player,String command,
+                                                          List<PreparedCohortService.Player> players) throws IOException {
+                        var world=java.util.Objects.requireNonNull(liveWorld.get(),"world not opened");
+                        long gameTime=world.time(registry,player.dimension(),null).gameTime();
+                        return StockPlayerCommands.execute(command,players,opts.players,commandFeedback.get(),
+                                operatorLevel(player.id()),java.util.Objects.requireNonNull(commandWorld.get()),gameTime,
+                                player.dimension(),world.commandClock(player.dimension()));
                     }
                 };
                 PreparedCohortService.AfterTick callbacks=observer;
@@ -215,18 +235,23 @@ final class OnlineServer {
                                     |(opts.wasmWorldWrite.contains(e.getKey())?1L<<2:0L),1L)).toList();
                     callbacks=providers.getFirst().get().wrap(modules,opts.world.resolve("wasm-plugin-data"),observer);
                 }
-                PreparedJoinPresentation.OwnerSource presentation = (ack, placed) -> view(opts.players, count.get(), rate, update, catalog, placed);
+                PreparedJoinPresentation.OwnerSource presentation = (ack, placed) -> view(opts.players, count.get(), rate, update,
+                        catalog, placed,opts.operators.getOrDefault(ack.profile().id(),0));
                 plugins.dispatch(event("server_started", Map.of()));
                 System.out.println("Online server listening on " + listener.boundAddress());
                 var result = PreparedCohortService.runWithTicketedWorld(listener, opts.world, registry, verifier, policy,
-                        presentation, callbacks, factory, publications);
+                        presentation, callbacks, save->{
+                            commandFeedback.set(save.commandFeedback());
+                            commandWorld.set(new StockPlayerCommands.World(save.commandSeed(),save.metadata().difficulty().name()));
+                            return factory.open(save);
+                        }, publications);
                 System.out.println("Stopped after " + result.ticks() + " ticks.");
             }
         }
     }
 
     private static PreparedJoinPresentation.OwnerView view(int capacity, int count, TickRate rate,
-            PinnedStockRecipeUpdate update, PinnedStockRecipeBook catalog, PlayerPlacement.Join placed) throws IOException {
+            PinnedStockRecipeUpdate update, PinnedStockRecipeBook catalog, PlayerPlacement.Join placed,int permission) throws IOException {
         CompoundTag data = placed.savedData() == null ? new CompoundTag(Map.of()) : placed.savedData();
         var slots = new ArrayList<PlayLevelInfoPackets.Stack>();
         // The ticketed inventory owner supplies the actual stack codec and contents during Play preparation.
@@ -238,7 +263,7 @@ final class OnlineServer {
         var restored = book.orElseGet(() -> PlayerRecipeBook.fromDecoded(catalog.catalog(), List.of(), List.of(), settings));
         var recipes = new PreparedJoinPresentation.Recipes(update.update(), restored.settings(), restored.snapshot());
         var effects = PlayerEffectPresentation.capture(PlayerEffects.read(data), List.of(), false, false);
-        return new PreparedJoinPresentation.OwnerView(new WireServer.Status(capacity, count, "Calcite Java"), 0, 2, 0,
+        return new PreparedJoinPresentation.OwnerView(new WireServer.Status(capacity, count, "Calcite Java"), permission, 2, 0,
                 rate.snapshot(), recipes, effects, new PreparedOverworldEnvironment.Levels(0, 0, 0, 0),
                 new PlayLevelInfoPackets.Content(0, 0, slots, PlayLevelInfoPackets.Stack.empty()));
     }

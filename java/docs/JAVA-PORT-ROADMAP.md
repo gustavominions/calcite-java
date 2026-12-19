@@ -90,3 +90,12 @@ Nenhum novo percentual integral foi medido neste marco. Builds, testes e benchma
 - O ABI de plugins ganhou operações de leitura e escrita de blocos com limites por callback. O restante do ABI e os cenários completos ainda precisam ser ligados.
 
 Este marco registra código escrito. O inventário e a sessão completa ainda não foram medidos no HEAD.
+
+## Marco de código seguinte
+
+- Geração flat encaminha estruturas; templates passaram a usar processadores de regras, gravidade, desgaste, proteção e substituição de blocos. Mansões, portais arruinados, cidades do End e fósseis do Nether ganharam caminhos de colocação e marcadores.
+- Pontos de interesse gerados são publicados no Anvil. Edições de blocos reconciliam seus registros no save, preservando tickets de pontos não alterados.
+- Experiência física, coleta e Mending foram ligados à morte e ao inventário. Poções nomeadas e receitas especiais de fogos passaram a usar componentes persistidos.
+- Consultas de comandos, incluindo lista e relógio, usam o estado do servidor. Operadores podem ser configurados explicitamente.
+- Ainda faltam fluxos de simulação, componentes de itens, comandos, migrações e integração. Alguns caminhos de geração usam aleatoriedade simplificada e precisam de comparação posterior.
+- O percentual integral permanece sem nova medição. Builds, testes e benchmarks seguem adiados até o fim da escrita.

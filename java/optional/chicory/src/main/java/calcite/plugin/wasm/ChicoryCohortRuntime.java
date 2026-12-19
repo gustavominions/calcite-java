@@ -79,10 +79,10 @@ public final class ChicoryCohortRuntime implements PreparedCohortService.AfterTi
         });
         var permissions = new CalciteV1PermissionService(handle -> {
             UUID id = identities.get(handle);
-            return id == null ? null : new CalciteV1PermissionService.Subject(id, 0);
+            return id == null ? null : new CalciteV1PermissionService.Subject(id, next.operatorLevel(id));
         }, null);
         var commands = new CalciteV1Commands(permissions);
-        stockRoots = CalciteV1Commands.roots(StockCommandTree.ordinary(0));
+        stockRoots = CalciteV1Commands.roots(StockCommandTree.player(4));
         if (worldLevels != null || openedWorld != null) {
             for (String name : List.of("minecraft:overworld", "minecraft:the_nether", "minecraft:the_end")) {
                 var level = level(name);
@@ -199,10 +199,15 @@ public final class ChicoryCohortRuntime implements PreparedCohortService.AfterTi
     }
 
     @Override public boolean allowPlayer(UUID id) { return next.allowPlayer(id); }
+    @Override public int operatorLevel(UUID id) { return next.operatorLevel(id); }
     @Override public List<PreparedCohortService.Transfer> transfers(long tick,
             List<PreparedCohortService.Player> players) throws IOException { return next.transfers(tick, players); }
     @Override public void transferred(PreparedCohortService.TransferResult result) throws IOException { next.transferred(result); }
     @Override public Optional<List<byte[]>> command(PreparedCohortService.Player player, String command) throws IOException {
+        return command(player,command,List.of());
+    }
+    @Override public Optional<List<byte[]>> command(PreparedCohortService.Player player, String command,
+            List<PreparedCohortService.Player> players) throws IOException {
         if (host != null && online.containsKey(player.id())) {
             var live = online.get(player.id());
             long h = handle(live.id());
@@ -228,7 +233,7 @@ public final class ChicoryCohortRuntime implements PreparedCohortService.AfterTi
                 return Optional.of(List.copyOf(packets));
             }
         }
-        return next.command(player, command);
+        return next.command(player, command, players);
     }
 
     /** Merge commands into a stock tree before sending it to this live player. */

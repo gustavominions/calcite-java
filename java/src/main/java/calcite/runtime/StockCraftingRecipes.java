@@ -12,6 +12,9 @@ import calcite.wire.ScalarItemStacks.Change;
 import calcite.wire.ScalarItemStacks.Component;
 import calcite.wire.ScalarItemStacks.DyeColor;
 import calcite.wire.ScalarItemStacks.DyedColor;
+import calcite.wire.ScalarItemStacks.FireworkShape;
+import calcite.wire.ScalarItemStacks.FireworkExplosion;
+import calcite.wire.ScalarItemStacks.Fireworks;
 import calcite.world.StockItemData;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -90,6 +93,29 @@ public final class StockCraftingRecipes {
                 Object parsed = JsonReader.parseTree(document);
                 if (!(parsed instanceof Map<?,?> fields)) throw new Unsupported();
                 String kind = string(fields.get("type"));
+                if (kind.equals("minecraft:crafting_special_firework_rocket")) {
+                    dynamic.add(new Rocket(ingredient(fields.get("shell"), tags), ingredient(fields.get("fuel"), tags),
+                            ingredient(fields.get("star"), tags), result(fields.get("result"))));
+                    continue;
+                }
+                if (kind.equals("minecraft:crafting_special_firework_star")) {
+                    if (!(fields.get("shapes") instanceof Map<?,?> shapeFields)) throw new Unsupported();
+                    var shapes = new LinkedHashMap<FireworkShape,Ingredient<Stack>>();
+                    for (var entry : shapeFields.entrySet()) shapes.put(FireworkShape.named(string(entry.getKey())), ingredient(entry.getValue(), tags));
+                    dynamic.add(new Star(shapes, ingredient(fields.get("trail"), tags), ingredient(fields.get("twinkle"), tags),
+                            ingredient(fields.get("fuel"), tags), ingredient(fields.get("dye"), tags), result(fields.get("result"))));
+                    continue;
+                }
+                if (kind.equals("minecraft:crafting_special_firework_star_fade")) {
+                    dynamic.add(new StarFade(ingredient(fields.get("target"), tags), ingredient(fields.get("dye"), tags),
+                            result(fields.get("result"))));
+                    continue;
+                }
+                if (kind.equals("minecraft:crafting_imbue")) {
+                    dynamic.add(new Imbue(ingredient(fields.get("source"), tags),ingredient(fields.get("material"), tags),
+                            result(fields.get("result"))));
+                    continue;
+                }
                 if (kind.equals("minecraft:crafting_dye")) {
                     dynamic.add(new Dye(ingredient(fields.get("target"), tags), ingredient(fields.get("dye"), tags),
                             result(fields.get("result"))));
@@ -166,6 +192,97 @@ public final class StockCraftingRecipes {
     }
 
     private interface Dynamic { Stack make(List<Stack> grid); }
+
+    private static final int[] FIREWORK_COLORS = {15790320,15435844,12801229,6719955,14602026,4312372,14188952,4408131,
+            11250603,2651799,8073150,2437522,5320730,3887386,11743532,1973019};
+    private static Integer fireworkColor(Stack stack) {
+        return ScalarItemStacks.builtin().effective(stack, Component.DYE) instanceof DyeColor dye ? FIREWORK_COLORS[dye.ordinal()] : null;
+    }
+    private static Stack componentResult(Stack result, List<Change> original, Component component, ScalarItemStacks.Value value) {
+        var patch = new LinkedHashMap<Component,Change>();
+        for (var c : original) patch.put(c.component(), c);
+        for (var c : result.patch()) patch.put(c.component(), c);
+        patch.put(component, new Change(component, value));
+        return new Stack(result.item(), result.count(), List.copyOf(patch.values()));
+    }
+    private record Rocket(Ingredient<Stack> shell, Ingredient<Stack> fuel, Ingredient<Stack> star, Stack result) implements Dynamic {
+        public Stack make(List<Stack> grid) {
+            boolean foundShell = false;
+            int fuelCount = 0;
+            var explosions = new ArrayList<FireworkExplosion>();
+            for (Stack stack : grid) {
+                if (stack == null) continue;
+                if (shell.matches(stack)) { if (foundShell) return null; foundShell = true; }
+                else if (fuel.matches(stack)) { if (++fuelCount > 3) return null; }
+                else if (star.matches(stack)) {
+                    if (ScalarItemStacks.builtin().effective(stack, Component.FIREWORK_EXPLOSION) instanceof FireworkExplosion e) explosions.add(e);
+                } else return null;
+            }
+            return foundShell && fuelCount > 0 ? componentResult(result, List.of(), Component.FIREWORKS, new Fireworks(fuelCount, explosions)) : null;
+        }
+    }
+    private record Star(Map<FireworkShape,Ingredient<Stack>> shapes, Ingredient<Stack> trail, Ingredient<Stack> twinkle,
+                        Ingredient<Stack> fuel, Ingredient<Stack> dye, Stack result) implements Dynamic {
+        public Stack make(List<Stack> grid) {
+            boolean hasFuel = false, hasTrail = false, hasTwinkle = false;
+            FireworkShape shape = null;
+            var colors = new ArrayList<Integer>();
+            for (Stack stack : grid) {
+                if (stack == null) continue;
+                if (twinkle.matches(stack)) { if (hasTwinkle) return null; hasTwinkle = true; }
+                else if (trail.matches(stack)) { if (hasTrail) return null; hasTrail = true; }
+                else if (fuel.matches(stack)) { if (hasFuel) return null; hasFuel = true; }
+                else if (dye.matches(stack) && fireworkColor(stack) != null) colors.add(fireworkColor(stack));
+                else {
+                    FireworkShape found = null;
+                    for (var entry : shapes.entrySet()) if (entry.getValue().matches(stack)) { found = entry.getKey(); break; }
+                    if (found == null || shape != null) return null;
+                    shape = found;
+                }
+            }
+            if (!hasFuel || colors.isEmpty()) return null;
+            return componentResult(result, List.of(), Component.FIREWORK_EXPLOSION,
+                    new FireworkExplosion(shape == null ? FireworkShape.SMALL_BALL : shape, colors, List.of(), hasTrail, hasTwinkle));
+        }
+    }
+    private record StarFade(Ingredient<Stack> target, Ingredient<Stack> dye, Stack result) implements Dynamic {
+        public Stack make(List<Stack> grid) {
+            Stack base = null;
+            var colors = new ArrayList<Integer>();
+            for (Stack stack : grid) {
+                if (stack == null) continue;
+                if (dye.matches(stack)) {
+                    Integer color = fireworkColor(stack);
+                    if (color == null) return null;
+                    colors.add(color);
+                } else if (target.matches(stack) && base == null) base = stack;
+                else return null;
+            }
+            if (base == null || colors.isEmpty()) return null;
+            var changes = new LinkedHashMap<Component,Change>();
+            for (var c : base.patch()) changes.put(c.component(), c);
+            for (var c : result.patch()) changes.put(c.component(), c);
+            Stack merged = new Stack(result.item(), result.count(), List.copyOf(changes.values()));
+            var existing = ScalarItemStacks.builtin().effective(merged, Component.FIREWORK_EXPLOSION);
+            FireworkExplosion e = existing instanceof FireworkExplosion explosion ? explosion
+                    : new FireworkExplosion(FireworkShape.SMALL_BALL, List.of(), List.of(), false, false);
+            return componentResult(merged, List.of(), Component.FIREWORK_EXPLOSION,
+                    new FireworkExplosion(e.shape(), e.colors(), colors, e.trail(), e.twinkle()));
+        }
+    }
+
+    /** ImbueRecipe uses a 3x3 grid, copying the center's potion contents to its result. */
+    private record Imbue(Ingredient<Stack> source,Ingredient<Stack> material,Stack result) implements Dynamic {
+        public Stack make(List<Stack> grid) {
+            if(grid.size()!=9||grid.get(4)==null||!source.matches(grid.get(4)))return null;
+            for(int i=0;i<9;i++)if(i!=4&&(grid.get(i)==null||!material.matches(grid.get(i))))return null;
+            var potion=ScalarItemStacks.builtin().effective(grid.get(4),Component.POTION_CONTENTS);
+            var patch=new LinkedHashMap<Component,Change>();
+            for(var change:result.patch())patch.put(change.component(),change);
+            patch.put(Component.POTION_CONTENTS,new Change(Component.POTION_CONTENTS,potion));
+            return new Stack(result.item(),result.count(),List.copyOf(patch.values()));
+        }
+    }
 
     /** TransmuteRecipe preserves the input patch and counts material slots, not stack quantities. */
     private record Transmute(Ingredient<Stack> input, Ingredient<Stack> material, Integer item, int count,
@@ -252,15 +369,18 @@ public final class StockCraftingRecipes {
     private static Stack result(Object value) throws Unsupported {
         if (value instanceof String name) return new Stack(StockItemData.id(name), 1, List.of());
         if (!(value instanceof Map<?,?> fields) || !fields.keySet().stream().allMatch(Set.of("id", "item", "count", "components")::contains)
-                || fields.containsKey("components") && (!(fields.get("components") instanceof Map<?,?> c) || !c.isEmpty()))
+                || fields.containsKey("components") && !(fields.get("components") instanceof Map<?,?>))
             throw new Unsupported();
         String name = string(fields.containsKey("id") ? fields.get("id") : fields.get("item"));
-        int count = 1;
-        if (fields.containsKey("count")) {
-            count = integer(fields.get("count"));
-        }
-        if (count < 1 || count > 99) throw new Unsupported();
-        return new Stack(StockItemData.id(name), count, List.of());
+        var input=new LinkedHashMap<String,Object>();
+        input.put("id",name);
+        if(fields.containsKey("count"))input.put("count",fields.get("count"));
+        if(fields.containsKey("components"))input.put("components",fields.get("components"));
+        var decoded=StockItemData.fromDataPack(input);
+        if(decoded.status()!=StockItemData.Read.DecodedStatus.OK||decoded.stack()==null)throw new Unsupported();
+        try{StockItemData.toSavedPlay(decoded.stack());}
+        catch(ProtocolException invalid){throw new Unsupported();}
+        return decoded.stack();
     }
     private static String string(Object value) throws Unsupported {
         if (value instanceof String s) return s;

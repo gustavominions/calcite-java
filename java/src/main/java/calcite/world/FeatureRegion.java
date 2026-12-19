@@ -266,7 +266,7 @@ final class FeatureRegion {
     private void setBlockEntity(Pos p,String kind,HashMap<String,Tag> fields) {
         var c=resolve(p.x,p.z);
         if(c==null||!c.blockEntities.containsKey(p)) return;
-        fields.put("components",new CompoundTag(Map.of()));
+        fields.putIfAbsent("components",new CompoundTag(Map.of()));
         fields.put("id",new StringTag(kind));
         fields.put("x",new IntTag(p.x)); fields.put("y",new IntTag(p.y)); fields.put("z",new IntTag(p.z));
         c.blockEntities.put(p,new BlockEntity(new CompoundTag(fields),true));
@@ -315,6 +315,17 @@ final class FeatureRegion {
         }
         setBlockEntity(p,"minecraft:chest",fields);
     }
+    /** Install a template's saved block entity after its rotated state has been placed. */
+    void templateEntity(Pos p,int state,CompoundTag data,long seed) {
+        String kind=StockTemplateBlockEntities.kind(state,data);
+        var fields=new HashMap<String,Tag>(data==null?Map.of():data.children());
+        if(fields.containsKey("LootTable")) {
+            fields.remove("Items");
+            if(seed!=0)fields.put("LootTableSeed",new LongTag(seed));
+            else fields.remove("LootTableSeed");
+        }
+        setBlockEntity(p,kind,fields);
+    }
 
     void lootBrushable(Pos p,String table,long seed) {
         var fields=new HashMap<String,Tag>();
@@ -349,6 +360,25 @@ final class FeatureRegion {
             result.add(entity);
         }
         return List.copyOf(result);
+    }
+    private static final String[] POI_NAMES={"armorer","butcher","cartographer","cleric","farmer","fisherman",
+            "fletcher","leatherworker","librarian","mason","shepherd","toolsmith","weaponsmith","home",
+            "meeting","beehive","bee_nest","nether_portal","lodestone","lightning_rod","test_instance"};
+    /** Derive the fresh POI sidecar from final block states, including neighboring feature writes. */
+    static List<PoiChunkData.Record> poiRecords(ChunkPos pos,Chunk chunk,FeatureFacts facts) {
+        var records=new ArrayList<PoiChunkData.Record>();
+        for(int y=chunk.level.minY();y<chunk.level.topExclusive();y++) {
+            int base=(y-chunk.level.minY())<<8;
+            if(chunk.nonAir[(y-chunk.level.minY())>>4]==0)continue;
+            for(int z=0;z<16;z++)for(int x=0;x<16;x++){
+                int type=facts.poi(chunk.blocks[base|(z<<4)|x]);
+                if(type<0)continue;
+                if(type>=POI_NAMES.length)throw new IllegalStateException("unknown stock POI type "+type);
+                int tickets=type<14?1:type==14?32:0;
+                records.add(new PoiChunkData.Record((pos.x()<<4)+x,y,(pos.z()<<4)+z,"minecraft:"+POI_NAMES[type],tickets));
+            }
+        }
+        return List.copyOf(records);
     }
 
     void spawner(Pos p,String mob) {

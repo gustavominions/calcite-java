@@ -23,9 +23,14 @@ public final class HistoricalChunkStages {
             "minecraft:features", "minecraft:initialize_light", "minecraft:light", "minecraft:spawn", "minecraft:full");
     private HistoricalChunkStages() {}
 
-    /** Applies chunk rules from 5006 onward to the requested target version. */
+    /** Applies selected chunk-layout stages. Nested typed data and version stamping remain separate. */
     public static CompoundTag upgrade(CompoundTag root, int from, int to, String dimension) {
-        if (from >= 1624 && from < 2832 && to < 2832)
+        if (from >= 1343 && from < 1519 && to < 2832) {
+            if (to <= 1519) return HistoricalFlatteningChunk.upgrade(root,from,to);
+            CompoundTag flattened = HistoricalFlatteningChunk.upgrade(root,from,1519);
+            return HistoricalLegacyChunkLevels.upgrade(flattened,1519,to);
+        }
+        if (from >= 1519 && from < 2832 && to < 2832)
             return HistoricalLegacyChunkLevels.upgrade(root,from,to);
         if (from >= 2832 && from < 2843 && to <= 2843)
             return HistoricalLegacyChunkLevels.upgradeLayout(root,from,to);

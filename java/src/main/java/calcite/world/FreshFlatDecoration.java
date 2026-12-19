@@ -1,6 +1,8 @@
 package calcite.world;
 
 import calcite.wire.NbtCodec.StringTag;
+import calcite.wire.NbtCodec.CompoundTag;
+import calcite.wire.NbtCodec.Tag;
 
 import java.io.IOException;
 import java.nio.file.Path;
@@ -22,6 +24,9 @@ public final class FreshFlatDecoration implements StockWorldGeneration.Cohort {
     private final SurfaceAssets surfaces;
     private final FeatureFacts facts;
     private final FlatStockDecorator decorator;
+    private final StructureAssets assets;
+    private final StructureStarts starts;
+    private final StockStructureTemplates templates;
     private final List<ChunkPos> passes,terrainPlan;
     private final List<RuntimePalette> biomeSections;
     private final Map<ChunkPos,FeatureRegion.Chunk> chunks=new HashMap<>();
@@ -30,11 +35,17 @@ public final class FreshFlatDecoration implements StockWorldGeneration.Cohort {
 
     public static FreshFlatDecoration withoutStructures(ChunkPos center,long seed,NoiseTerrain.Level level,
             FlatWorldSettings settings,SurfaceAssets surfaces,Path featureFacts) throws IOException {
-        return new FreshFlatDecoration(center,seed,level,settings,surfaces,FeatureFacts.open(featureFacts));
+        return new FreshFlatDecoration(center,seed,level,settings,surfaces,FeatureFacts.open(featureFacts),null);
+    }
+    public static FreshFlatDecoration withStructures(ChunkPos center,long seed,NoiseTerrain.Level level,
+            FlatWorldSettings settings,SurfaceAssets surfaces,Path featureFacts,StockWorldGeneration.Structures structures)
+            throws IOException {
+        return new FreshFlatDecoration(center,seed,level,settings,surfaces,FeatureFacts.open(featureFacts),
+                Objects.requireNonNull(structures));
     }
 
     private FreshFlatDecoration(ChunkPos center,long seed,NoiseTerrain.Level level,FlatWorldSettings settings,
-                                SurfaceAssets surfaces,FeatureFacts facts) {
+                                SurfaceAssets surfaces,FeatureFacts facts,StockWorldGeneration.Structures structures) {
         this.center=Objects.requireNonNull(center); this.seed=seed; this.level=Objects.requireNonNull(level);
         this.settings=Objects.requireNonNull(settings); this.surfaces=Objects.requireNonNull(surfaces); this.facts=facts;
         passes=FeatureDependencyPlan.passes(center,1);
@@ -52,6 +63,17 @@ public final class FreshFlatDecoration implements StockWorldGeneration.Cohort {
         biomeSections=java.util.stream.IntStream.range(0,level.height()>>4)
                 .mapToObj(i->new RuntimePalette(RuntimePalette.Kind.NOISE_BIOMES,registry.size(),id)).toList();
         decorator=new FlatStockDecorator(settings,facts,level);
+        assets=structures==null?null:structures.assets();
+        templates=structures==null?null:structures.templates();
+        if(structures==null)starts=null;
+        else {
+            if(!structures.pools().completeStock())throw new IllegalArgumentException("flat structures require stock jigsaw pools");
+            var source=ClimateBiomeSource.read(Map.of("type","minecraft:fixed","biome",settings.biome()));
+            var registered=assets.sets().stream().map(StructurePlacements.Entry::name).toList();
+            var selected=java.util.Set.copyOf(settings.structureSets(registered,assets::setTag));
+            var placement=new StructurePlacements(assets,"minecraft:overworld",seed,source,new ChunkPos(0,0),selected);
+            starts=new StructureStarts(surfaces,assets,placement,seed,level,settings,source,structures.pools());
+        }
     }
 
     /** Run one decoration pass. A failed pass closes the cohort. */
@@ -66,8 +88,8 @@ public final class FreshFlatDecoration implements StockWorldGeneration.Cohort {
             var local=FeatureDependencyPlan.window(pos,1).stream().map(chunks::get).toList();
             var region=FeatureRegion.withRetainedBiomes(pos.x(),pos.z(),facts,local,seed,
                     (x,y,z)->settings.biome(),surfaces,-63,384);
-            decorator.decorate(region,pos.x(),pos.z(),seed,settings.biome(),step->{});
-            if(!region.poiChanges().isEmpty()) throw new UnsupportedOperationException("flat feature cohort contains POI edits");
+            var placement=starts==null?null:new StockStructurePlacement(assets,starts,templates,facts,region,pos,seed);
+            decorator.decorate(region,pos.x(),pos.z(),seed,settings.biome(),step->{if(placement!=null)placement.step(step);});
             next++;
             return true;
         } catch(RuntimeException error) {
@@ -83,8 +105,27 @@ public final class FreshFlatDecoration implements StockWorldGeneration.Cohort {
             for(var pos:FeatureDependencyPlan.window(center,1)) {
                 var neighbors=new LinkedHashMap<ChunkPos,List<RuntimePalette>>();
                 for(var p:FeatureDependencyPlan.window(pos,1)) neighbors.put(p,biomeSections);
-                var body=FeatureRegion.handoff(pos,chunks.get(pos),seed,neighbors);
-                result.put(pos,new FreshStockDecoration.Column(body.terrain(),body.ticks()));
+                var chunk=chunks.get(pos);
+                var body=FeatureRegion.handoffPrepared(pos,chunk,seed,neighbors);
+                if(starts==null) {
+                    var empty=new CompoundTag(Map.of());
+                    var saved=new CompoundTag(Map.of("starts",empty,"References",empty));
+                    result.put(pos,new FreshStockDecoration.Column(body.terrain(),body.ticks(),saved,
+                            FeatureRegion.blockEntityTags(chunk),FeatureRegion.entityTags(pos,chunk)));
+                }
+                else {
+                    var held=new LinkedHashMap<String,Tag>();
+                    for(var start:starts.startsAt(pos.x(),pos.z())){
+                        var fields=new LinkedHashMap<String,Tag>(start.tag().children());
+                        fields.put("id",new StringTag(start.id()));
+                        held.put(start.id(),new CompoundTag(fields));
+                    }
+                    var saved=new CompoundTag(Map.of("starts",new CompoundTag(held),
+                            "References",new StructureReferences(assets,starts,pos.x(),pos.z()).saved()));
+                    result.put(pos,new FreshStockDecoration.Column(body.terrain(),body.ticks(),saved,
+                            FeatureRegion.blockEntityTags(chunk),FeatureRegion.entityTags(pos,chunk)));
+                }
+                result.put(pos,result.get(pos).withPois(FeatureRegion.poiRecords(pos,chunk,facts)));
             }
             closed=true; chunks.clear();
             return Optional.of(Map.copyOf(result));

@@ -50,14 +50,15 @@ public final class ScalarItemStacks {
         BUNDLE_CONTENTS("bundle_contents", true), CONTAINER("container", true), PROFILE("profile", true),
         CUSTOM_NAME("custom_name", true), LORE("lore", true), FOOD("food", true), POTION_CONTENTS("potion_contents", true), BEES("bees", true), WRITABLE_BOOK("writable_book_content", true), WRITTEN_BOOK("written_book_content", true),
         ITEM_NAME("item_name", true), ITEM_MODEL("item_model", true), RARITY("rarity", true), BREAK_SOUND("break_sound", true),
-        DYE("dye", true), DYED_COLOR("dyed_color", true), BASE_COLOR("base_color", true), MAP_ID("map_id", true);
+        DYE("dye", true), DYED_COLOR("dyed_color", true), BASE_COLOR("base_color", true), MAP_ID("map_id", true),
+        FIREWORK_EXPLOSION("firework_explosion", true), FIREWORKS("fireworks", true);
 
         private final String key;
         private final boolean extendedOnly;
         Component(String key, boolean extendedOnly) { this.key = "minecraft:" + key; this.extendedOnly = extendedOnly; }
         public String key() { return key; }
         public boolean enchantments() { return this == ENCHANTMENTS || this == STORED_ENCHANTMENTS; }
-        private boolean structured() { return enchantments() || this == BUNDLE_CONTENTS || this == CONTAINER || this == PROFILE || this == CUSTOM_NAME || this == LORE || this == FOOD || this == POTION_CONTENTS || this == BEES || this == WRITABLE_BOOK || this == WRITTEN_BOOK || presentation() || this == MAP_ID; }
+        private boolean structured() { return enchantments() || this == BUNDLE_CONTENTS || this == CONTAINER || this == PROFILE || this == CUSTOM_NAME || this == LORE || this == FOOD || this == POTION_CONTENTS || this == BEES || this == WRITABLE_BOOK || this == WRITTEN_BOOK || presentation() || this == MAP_ID || this == FIREWORK_EXPLOSION || this == FIREWORKS; }
         private boolean presentation() { return this == ITEM_NAME || this == ITEM_MODEL || this == RARITY || this == BREAK_SOUND
                     || this == DYE || this == DYED_COLOR || this == BASE_COLOR; }
     }
@@ -71,7 +72,28 @@ public final class ScalarItemStacks {
         }
     }
 
-    public sealed interface Value permits NumberValue, FlagValue, UnitValue, EnchantmentValue, StockItemEnchantments.Levels, BundleValue, ContainerValue, DisplayProfile, ItemLiteral, ItemLore, FoodValue, PotionValue, HiveOccupants, WritableBook, WrittenBook, ItemName, ItemModel, ItemRarity, BreakSound, DyeColor, DyedColor {}
+    public sealed interface Value permits NumberValue, FlagValue, UnitValue, EnchantmentValue, StockItemEnchantments.Levels, BundleValue, ContainerValue, DisplayProfile, ItemLiteral, ItemLore, FoodValue, PotionValue, HiveOccupants, WritableBook, WrittenBook, ItemName, ItemModel, ItemRarity, BreakSound, DyeColor, DyedColor, FireworkExplosion, Fireworks {}
+    public enum FireworkShape { SMALL_BALL, LARGE_BALL, STAR, CREEPER, BURST;
+        public String saved() { return name().toLowerCase(Locale.ROOT); }
+        public static FireworkShape named(String name) {
+            for (var shape : values()) if (shape.saved().equals(name)) return shape;
+            throw new IllegalArgumentException("unknown firework shape");
+        }
+    }
+    public record FireworkExplosion(FireworkShape shape, List<Integer> colors, List<Integer> fadeColors,
+                                    boolean trail, boolean twinkle) implements Value {
+        public FireworkExplosion {
+            Objects.requireNonNull(shape);
+            colors = List.copyOf(colors); fadeColors = List.copyOf(fadeColors);
+            if (colors.size() > 256 || fadeColors.size() > 256) throw new IllegalArgumentException("too many firework colors");
+        }
+    }
+    public record Fireworks(int flight, List<FireworkExplosion> explosions) implements Value {
+        public Fireworks {
+            explosions = List.copyOf(explosions);
+            if (flight < 0 || flight > 255 || explosions.size() > 256) throw new IllegalArgumentException("fireworks outside bounds");
+        }
+    }
     /** Compact representation for empty or single-entry stock enchantment maps. */
     public record EnchantmentValue(int index, int level) implements Value {
         public static final EnchantmentValue EMPTY = new EnchantmentValue(-1, 0);
@@ -135,9 +157,12 @@ public final class ScalarItemStacks {
                 throw new IllegalArgumentException("effect amplifier outside stock potion bounds");
         }
     }
-    public record PotionValue(List<PotionEffect> effects) implements Value {
+    public record PotionValue(String potion,List<PotionEffect> effects) implements Value {
         public static final PotionValue EMPTY = new PotionValue(List.of());
+        public PotionValue(List<PotionEffect> effects) { this(null,effects); }
         public PotionValue {
+            if(potion!=null&&StockPotionContents.index(potion)<0)
+                throw new IllegalArgumentException("unknown stock potion");
             effects = List.copyOf(effects);
             if (effects.size() > POTION_EFFECTS) throw new IllegalArgumentException("too many stock potion effects");
         }
@@ -404,7 +429,7 @@ public final class ScalarItemStacks {
                     case DAMAGE, REPAIR_COST, MAX_STACK_SIZE, MAX_DAMAGE -> 5;
                     case UNBREAKABLE, WAXED -> 0;
                     case GLINT_OVERRIDE -> 1;
-                    case ENCHANTMENTS, STORED_ENCHANTMENTS, BUNDLE_CONTENTS, CONTAINER, PROFILE, CUSTOM_NAME, LORE, FOOD, POTION_CONTENTS, BEES, WRITABLE_BOOK, WRITTEN_BOOK, ITEM_NAME, ITEM_MODEL, RARITY, BREAK_SOUND, DYE, DYED_COLOR, BASE_COLOR, MAP_ID ->
+                    case ENCHANTMENTS, STORED_ENCHANTMENTS, BUNDLE_CONTENTS, CONTAINER, PROFILE, CUSTOM_NAME, LORE, FOOD, POTION_CONTENTS, BEES, WRITABLE_BOOK, WRITTEN_BOOK, ITEM_NAME, ITEM_MODEL, RARITY, BREAK_SOUND, DYE, DYED_COLOR, BASE_COLOR, MAP_ID, FIREWORK_EXPLOSION, FIREWORKS ->
                             throw new ProtocolException("structured projection not allowed in creative frames");
                 };
                 var field = new PacketReader(r.bytes(r.count(maximum)));
@@ -426,6 +451,13 @@ public final class ScalarItemStacks {
             case GLINT_OVERRIDE -> new FlagValue(r.bool());
             case FOOD -> new FoodValue(r.varInt(), r.f32(), r.bool());
             case POTION_CONTENTS -> readPotion(r);
+            case FIREWORK_EXPLOSION -> readExplosion(r);
+            case FIREWORKS -> {
+                int flight = r.u8(), count = r.count(256);
+                var explosions = new ArrayList<FireworkExplosion>(count);
+                for (int i = 0; i < count; i++) explosions.add(readExplosion(r));
+                yield new Fireworks(flight, explosions);
+            }
             case BEES -> readHive(r);
             case WRITABLE_BOOK -> StockBookCodec.readWritable(r);
             case WRITTEN_BOOK -> StockBookCodec.readWritten(r);
@@ -504,8 +536,34 @@ public final class ScalarItemStacks {
         }
     }
 
+    private static FireworkExplosion readExplosion(PacketReader r) throws ProtocolException {
+        int shape = r.varInt();
+        if (shape < 0 || shape >= FireworkShape.values().length) throw new ProtocolException("unknown firework shape");
+        var colors = readFireworkColors(r);
+        var fade = readFireworkColors(r);
+        return new FireworkExplosion(FireworkShape.values()[shape], colors, fade, r.bool(), r.bool());
+    }
+    private static List<Integer> readFireworkColors(PacketReader r) throws ProtocolException {
+        int count = r.count(256);
+        var colors = new ArrayList<Integer>(count);
+        for (int i = 0; i < count; i++) colors.add(r.i32());
+        return colors;
+    }
+    private static void writeExplosion(PacketWriter w, FireworkExplosion explosion) {
+        w.varInt(explosion.shape().ordinal()).varInt(explosion.colors().size());
+        for (int color : explosion.colors()) w.i32(color);
+        w.varInt(explosion.fadeColors().size());
+        for (int color : explosion.fadeColors()) w.i32(color);
+        w.bool(explosion.trail()).bool(explosion.twinkle());
+    }
+
     private static PotionValue readPotion(PacketReader r) throws ProtocolException {
-        if (r.bool() || r.bool()) throw new ProtocolException("base potions and custom colors are outside the stock effect projection");
+        String potion=null;
+        if(r.bool()){
+            potion=StockPotionContents.name(r.varInt());
+            if(potion==null)throw new ProtocolException("unknown stock potion");
+        }
+        if (r.bool()) throw new ProtocolException("custom potion colors are outside the stock effect projection");
         var effects = new ArrayList<PotionEffect>();
         int count = r.count(POTION_EFFECTS);
         for (int n = 0; n < count; n++) {
@@ -520,7 +578,7 @@ public final class ScalarItemStacks {
             effects.add(new PotionEffect(MobEffects.REGISTRY.get(type), current));
         }
         if (r.bool()) throw new ProtocolException("custom potion names are outside the stock effect projection");
-        return new PotionValue(effects);
+        return new PotionValue(potion,effects);
     }
 
     private static Details readPotionDetails(PacketReader r) throws ProtocolException {
@@ -529,7 +587,9 @@ public final class ScalarItemStacks {
     }
 
     private static void writePotion(PacketWriter w, PotionValue potion) {
-        w.bool(false).bool(false).varInt(potion.effects().size());
+        w.bool(potion.potion()!=null);
+        if(potion.potion()!=null)w.varInt(StockPotionContents.index(potion.potion()));
+        w.bool(false).varInt(potion.effects().size());
         for (var effect : potion.effects()) {
             var d = effect.current();
             w.varInt(effect.kind().id()).varInt(d.amplifier()).varInt(d.duration())
@@ -657,6 +717,11 @@ public final class ScalarItemStacks {
             case FlagValue flag -> w.bool(flag.value());
             case FoodValue food -> w.varInt(food.nutrition()).f32(food.saturation()).bool(food.canAlwaysEat());
             case PotionValue potion -> writePotion(w, potion);
+            case FireworkExplosion explosion -> writeExplosion(w, explosion);
+            case Fireworks fireworks -> {
+                w.u8(fireworks.flight()).varInt(fireworks.explosions().size());
+                for (var explosion : fireworks.explosions()) writeExplosion(w, explosion);
+            }
             case HiveOccupants hive -> writeHive(w, hive);
             case WritableBook book -> StockBookCodec.writeWritable(w, book);
             case WrittenBook book -> StockBookCodec.writeWritten(w, book);
@@ -728,6 +793,8 @@ public final class ScalarItemStacks {
             case LORE -> v instanceof ItemLore p && p.lines().size() <= ITEM_LORE_LINES && p.lines().stream().allMatch(ScalarItemStacks::itemLiteralAllowed);
             case FOOD -> v instanceof FoodValue p && p.nutrition() >= 0 && Float.isFinite(p.saturation());
             case POTION_CONTENTS -> v instanceof PotionValue;
+            case FIREWORK_EXPLOSION -> v instanceof FireworkExplosion;
+            case FIREWORKS -> v instanceof Fireworks;
             case BEES -> v instanceof HiveOccupants;
             case WRITABLE_BOOK -> v instanceof WritableBook b && StockBookCodec.valid(b);
             case WRITTEN_BOOK -> v instanceof WrittenBook b && StockBookCodec.valid(b);
@@ -775,7 +842,7 @@ public final class ScalarItemStacks {
     }
 
     private static boolean allowed(Component c, View view) {
-        if (c == Component.MAP_ID) return view == View.STOCK_MAP;
+        if (c == Component.MAP_ID || c == Component.FIREWORK_EXPLOSION || c == Component.FIREWORKS) return view == View.STOCK_MAP;
         if (view == View.STOCK_MAP) view = View.STOCK_PRESENTATION;
         if (c.presentation()) return view == View.STOCK_PRESENTATION;
         if (view == View.STOCK_PRESENTATION) view = View.STOCK_BOOK;
@@ -815,6 +882,11 @@ public final class ScalarItemStacks {
             java.util.Arrays.fill(hasStackDefault, true);
             var waxed = new boolean[count];
             readExtendedDefaults(typeCount, byId, ids, hasStackDefault, waxed);
+            for (var entry : Map.of(Component.FIREWORK_EXPLOSION, 71, Component.FIREWORKS, 72).entrySet()) {
+                require(byId[entry.getValue()] == null, "unique stock firework component ID");
+                byId[entry.getValue()] = entry.getKey();
+                ids.put(entry.getKey(), entry.getValue());
+            }
             var enchantments = StockEnchantmentRegistry.builtin();
             for (var type : List.of(Component.ENCHANTMENTS, Component.STORED_ENCHANTMENTS)) {
                 int id = enchantments.typeId(type == Component.STORED_ENCHANTMENTS);
@@ -1084,7 +1156,7 @@ public final class ScalarItemStacks {
                 require(s.equals("true") || s.equals("false"), "boolean item default");
                 yield new FlagValue(Boolean.parseBoolean(s));
             }
-            case ENCHANTMENTS, STORED_ENCHANTMENTS, BUNDLE_CONTENTS, CONTAINER, PROFILE, CUSTOM_NAME, LORE, FOOD, POTION_CONTENTS, BEES, WRITABLE_BOOK, WRITTEN_BOOK, ITEM_NAME, ITEM_MODEL, RARITY, BREAK_SOUND, DYE, DYED_COLOR, BASE_COLOR, MAP_ID -> throw new IllegalArgumentException("not a scalar default column");
+            case ENCHANTMENTS, STORED_ENCHANTMENTS, BUNDLE_CONTENTS, CONTAINER, PROFILE, CUSTOM_NAME, LORE, FOOD, POTION_CONTENTS, BEES, WRITABLE_BOOK, WRITTEN_BOOK, ITEM_NAME, ITEM_MODEL, RARITY, BREAK_SOUND, DYE, DYED_COLOR, BASE_COLOR, MAP_ID, FIREWORK_EXPLOSION, FIREWORKS -> throw new IllegalArgumentException("not a scalar default column");
         };
     }
 

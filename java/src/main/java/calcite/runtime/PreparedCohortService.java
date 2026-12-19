@@ -57,6 +57,8 @@ public final class PreparedCohortService {
         default void beforeTick(long tick)throws IOException {}
         default void stopped()throws IOException {}
         default boolean allowPlayer(UUID id){return true;}
+        /** Trusted host operator level for an authenticated UUID. */
+        default int operatorLevel(UUID id){return 0;}
         /** Runs on the world owner for a paired, in-range player interaction. */
         default void interacted(Interaction interaction)throws IOException {}
         /** Let cancellable plugin adapters settle the interaction before gameplay changes. */
@@ -65,6 +67,10 @@ public final class PreparedCohortService {
         default void transferred(TransferResult result)throws IOException {}
         /** Execute an unsigned command for this verified player on the world owner. */
         default Optional<List<byte[]>> command(Player player,String command)throws IOException { return Optional.empty(); }
+        /** The live, admitted players at the moment the command is dispatched. */
+        default Optional<List<byte[]>> command(Player player,String command,List<Player> players)throws IOException {
+            return command(player,command);
+        }
         /** Project the commands visible to a newly admitted player. Runs on the world owner. */
         default calcite.wire.CommandTreePacket.Tree commandTree(Player player,calcite.wire.CommandTreePacket.Tree stock) {
             return stock;
@@ -81,6 +87,9 @@ public final class PreparedCohortService {
         }
         default calcite.wire.PlayLevelInfoPackets.Time time(PinnedVanillaRegistrySnapshot registry,String dimension,
                 calcite.wire.PlayLevelInfoPackets.Time fallback)throws IOException { return fallback; }
+        default Optional<calcite.world.SavedWorldClocks.Clock> commandClock(String dimension)throws IOException {
+            return Optional.empty();
+        }
         default Optional<LiveSimulationHooks> liveHooks(String dimension)throws IOException { return Optional.empty(); }
         /** Bind the cohort-wide entity ID allocator on the world owner before ticking. */
         default void bindEntityIds(java.util.function.IntSupplier ids)throws IOException {}
@@ -239,7 +248,11 @@ public final class PreparedCohortService {
                                 });
                                 owner.withCohortCommand(command->{
                                     var source=owner.peerState().orElse(null);
-                                    return source==null?Optional.empty():afterTick.command(player(source),command);
+                                    if(source==null)return Optional.empty();
+                                    var present=new ArrayList<Player>();
+                                    for(var candidate:gates.snapshot())if(candidate.owner!=null&&!candidate.closed&&!candidate.finished)
+                                        candidate.owner.peerState().ifPresent(state->present.add(player(state)));
+                                    return afterTick.command(player(source),command,List.copyOf(present));
                                 });
                                 owner.withCohortCommandTree(afterTick::commandTree);
                                 return owner;

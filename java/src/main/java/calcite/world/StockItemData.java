@@ -11,6 +11,7 @@ import calcite.wire.ProtocolException;
 import calcite.wire.ScalarItemStacks;
 import calcite.wire.StockEnchantmentRegistry;
 import calcite.wire.StockItemEnchantments;
+import calcite.wire.StockPotionContents;
 import calcite.wire.ScalarItemStacks.*;
 import java.math.BigDecimal;
 import java.util.ArrayList;
@@ -53,7 +54,8 @@ public final class StockItemData {
     }
 
     // Detached data pack format: original JsonOps reads only present, typed component entries.
-    static Read fromDataPack(Map<?, ?> input) { return fromFields(input, false, true, new StockTree(), 0); }
+    /** Read a pinned data-pack stack with the same bounded component projection as saved stock. */
+    public static Read fromDataPack(Map<?, ?> input) { return fromFields(input, false, true, new StockTree(), 0); }
 
     private static final class StockTree {
         private int nodes;
@@ -239,6 +241,9 @@ public final class StockItemData {
             } else if (type == Component.BEES) {
                 typed = readHive(value, nbt);
                 if (typed == null) return Read.unsupported("only stock bee identity and hive timers are projected");
+            } else if (type == Component.FIREWORK_EXPLOSION || type == Component.FIREWORKS) {
+                typed = type == Component.FIREWORK_EXPLOSION ? parseExplosion(value, nbt) : parseFireworks(value, nbt);
+                if (typed == null) return Read.unsupported("unsupported stock firework component");
             } else if (type == Component.POTION_CONTENTS) {
                 typed = parsePotion(value, nbt);
                 if (typed == null) return Read.unsupported("only bounded stock custom potion effects are projected");
@@ -271,7 +276,7 @@ public final class StockItemData {
 
     private static boolean detachedOnly(Component type) {
         return switch (type) {
-            case FOOD, POTION_CONTENTS, BEES, WRITABLE_BOOK, WRITTEN_BOOK, ITEM_NAME, ITEM_MODEL, RARITY, BREAK_SOUND, DYE, DYED_COLOR, BASE_COLOR, MAP_ID -> true;
+            case FOOD, POTION_CONTENTS, BEES, WRITABLE_BOOK, WRITTEN_BOOK, ITEM_NAME, ITEM_MODEL, RARITY, BREAK_SOUND, DYE, DYED_COLOR, BASE_COLOR, MAP_ID, FIREWORK_EXPLOSION, FIREWORKS -> true;
             default -> false;
         };
     }
@@ -385,13 +390,24 @@ public final class StockItemData {
                         }
                         yield new ListTag(bees.isEmpty() ? 0 : 10, bees);
                     }
+                    case FireworkExplosion explosion -> saveExplosion(explosion);
+                    case Fireworks fireworks -> {
+                        var fields = new LinkedHashMap<String,Tag>();
+                        if (fireworks.flight() != 0) fields.put("flight_duration", new ByteTag((byte)fireworks.flight()));
+                        if (!fireworks.explosions().isEmpty()) fields.put("explosions", new ListTag(10,
+                                fireworks.explosions().stream().map(e -> (Tag)saveExplosion(e)).toList()));
+                        yield new CompoundTag(fields);
+                    }
                     case PotionValue potion -> {
-                        if (potion.effects().isEmpty()) yield emptyCompound();
+                        if (potion.effects().isEmpty()&&potion.potion()==null) yield emptyCompound();
+                        var fields=new LinkedHashMap<String,Tag>();
+                        if(potion.potion()!=null)fields.put("potion",new StringTag(potion.potion()));
                         var effects = new ArrayList<Tag>();
                         for (var effect : potion.effects()) {
                             effects.add(new MobEffects.Active(effect.kind(), effect.current(), List.of()).saved());
                         }
-                        yield new CompoundTag(Map.of("custom_effects", new ListTag(10, effects)));
+                        if(!effects.isEmpty())fields.put("custom_effects",new ListTag(10,effects));
+                        yield new CompoundTag(fields);
                     }
                     case FoodValue food -> {
                         var fields = new HashMap<String,Tag>();
@@ -568,14 +584,30 @@ public final class StockItemData {
                 }
                 h.update(5);
             }
+            case FireworkExplosion explosion -> { return hashExplosion(explosion); }
+            case Fireworks fireworks -> {
+                var fields = new ArrayList<HashEntry>();
+                if (fireworks.flight() != 0) {
+                    var flight = new CRC32C(); flight.update(6); flight.update(fireworks.flight());
+                    fields.add(new HashEntry(hashString("flight_duration"), (int)flight.getValue()));
+                }
+                if (!fireworks.explosions().isEmpty()) {
+                    var list = new CRC32C(); list.update(4);
+                    for (var e : fireworks.explosions()) littleInt(list, hashExplosion(e));
+                    list.update(5);
+                    fields.add(new HashEntry(hashString("explosions"), (int)list.getValue()));
+                }
+                return hashMap(fields);
+            }
             case PotionValue potion -> {
-                if (potion.effects().isEmpty()) return hash(UnitValue.INSTANCE);
+                if (potion.effects().isEmpty()&&potion.potion()==null) return hash(UnitValue.INSTANCE);
                 var effects = new CRC32C();
                 effects.update(4);
                 for (var effect : potion.effects()) littleInt(effects, hashPotionEffect(effect));
                 effects.update(5);
                 var fields = new ArrayList<HashEntry>();
-                fields.add(new HashEntry(hashString("custom_effects"), (int) effects.getValue()));
+                if(potion.potion()!=null)fields.add(new HashEntry(hashString("potion"),hashString(potion.potion())));
+                if(!potion.effects().isEmpty())fields.add(new HashEntry(hashString("custom_effects"), (int) effects.getValue()));
                 return hashMap(fields);
             }
             case FoodValue food -> {
@@ -665,10 +697,94 @@ public final class StockItemData {
         return new HiveOccupants(bees);
     }
 
-    private static PotionValue parsePotion(Object value, boolean nbt) {
+    private static FireworkExplosion parseExplosion(Object value, boolean nbt) {
         var fields = record(value);
-        if (fields == null || fields.size() > 1) return null;
+        if (fields == null || !fields.keySet().stream().allMatch(Set.of("shape", "colors", "fade_colors", "has_trail", "has_twinkle")::contains)) return null;
+        String shape = string(fields.get("shape"));
+        var colors = fireworkColors(fields.get("colors"), nbt);
+        var fade = fireworkColors(fields.get("fade_colors"), nbt);
+        Boolean trail = fireworkFlag(fields.get("has_trail"), nbt), twinkle = fireworkFlag(fields.get("has_twinkle"), nbt);
+        if (shape == null || colors == null || fade == null || trail == null || twinkle == null) return null;
+        try { return new FireworkExplosion(FireworkShape.named(shape), colors, fade, trail, twinkle); }
+        catch (IllegalArgumentException invalid) { return null; }
+    }
+    private static Fireworks parseFireworks(Object value, boolean nbt) {
+        var fields = record(value);
+        if (fields == null || !fields.keySet().stream().allMatch(Set.of("flight_duration", "explosions")::contains)) return null;
+        Integer flight = fields.containsKey("flight_duration") ? intValue(fields.get("flight_duration"), nbt) : 0;
+        if (flight == null) return null;
+        if (nbt && flight < 0 && fields.get("flight_duration") instanceof ByteTag) flight &= 255;
+        if (flight < 0 || flight > 255) return null;
+        Object raw = fields.get("explosions");
+        List<?> entries = raw == null ? List.of() : raw instanceof ListTag t ? t.elements() : raw instanceof List<?> l ? l : null;
+        if (entries == null || entries.size() > 256) return null;
+        var explosions = new ArrayList<FireworkExplosion>();
+        for (Object entry : entries) {
+            var explosion = parseExplosion(entry, nbt);
+            if (explosion == null) return null;
+            explosions.add(explosion);
+        }
+        return new Fireworks(flight, explosions);
+    }
+    private static List<Integer> fireworkColors(Object raw, boolean nbt) {
+        if (raw == null) return List.of();
+        if (raw instanceof IntArrayTag a) return a.value().length > 256 ? null : java.util.Arrays.stream(a.value()).boxed().toList();
+        List<?> entries = raw instanceof ListTag t ? t.elements() : raw instanceof List<?> l ? l : null;
+        if (entries == null || entries.size() > 256) return null;
+        var colors = new ArrayList<Integer>();
+        for (Object entry : entries) {
+            Integer color = intValue(entry, nbt);
+            if (color == null) return null;
+            colors.add(color);
+        }
+        return colors;
+    }
+    private static Boolean fireworkFlag(Object raw, boolean nbt) {
+        if (raw == null) return false;
+        if (!nbt) return raw instanceof Boolean b ? b : null;
+        Integer value = intValue(raw, true);
+        return value == null ? null : value != 0;
+    }
+    private static CompoundTag saveExplosion(FireworkExplosion e) {
+        var fields = new LinkedHashMap<String,Tag>();
+        fields.put("shape", new StringTag(e.shape().saved()));
+        if (!e.colors().isEmpty()) fields.put("colors", new IntArrayTag(e.colors().stream().mapToInt(Integer::intValue).toArray()));
+        if (!e.fadeColors().isEmpty()) fields.put("fade_colors", new IntArrayTag(e.fadeColors().stream().mapToInt(Integer::intValue).toArray()));
+        if (e.trail()) fields.put("has_trail", new ByteTag((byte)1));
+        if (e.twinkle()) fields.put("has_twinkle", new ByteTag((byte)1));
+        return new CompoundTag(fields);
+    }
+    private static int hashExplosion(FireworkExplosion e) {
+        var fields = new ArrayList<HashEntry>();
+        fields.add(new HashEntry(hashString("shape"), hashString(e.shape().saved())));
+        for (var entry : Map.of("colors", e.colors(), "fade_colors", e.fadeColors()).entrySet()) {
+            if (entry.getValue().isEmpty()) continue;
+            var list = new CRC32C(); list.update(4);
+            for (int color : entry.getValue()) littleInt(list, hash(new NumberValue(color)));
+            list.update(5);
+            fields.add(new HashEntry(hashString(entry.getKey()), (int)list.getValue()));
+        }
+        if (e.trail()) fields.add(new HashEntry(hashString("has_trail"), hash(new FlagValue(true))));
+        if (e.twinkle()) fields.add(new HashEntry(hashString("has_twinkle"), hash(new FlagValue(true))));
+        return hashMap(fields);
+    }
+
+    private static PotionValue parsePotion(Object value, boolean nbt) {
+        String alone=string(value);
+        if(alone!=null){
+            String name=whole(alone);
+            return StockPotionContents.index(name)<0?null:new PotionValue(name,List.of());
+        }
+        var fields = record(value);
+        if (fields == null || !fields.keySet().stream().allMatch(Set.of("potion","custom_effects")::contains)) return null;
         if (fields.isEmpty()) return PotionValue.EMPTY;
+        String potion=null;
+        if(fields.containsKey("potion")){
+            String raw=string(fields.get("potion"));
+            if(raw==null||StockPotionContents.index(whole(raw))<0)return null;
+            potion=whole(raw);
+        }
+        if(!fields.containsKey("custom_effects"))return new PotionValue(potion,List.of());
         var raw = fields.get("custom_effects");
         List<?> entries = raw instanceof ListTag tag ? tag.elements() : raw instanceof List<?> list ? list : null;
         if (entries == null || entries.size() > ScalarItemStacks.POTION_EFFECTS) return null;
@@ -690,7 +806,7 @@ public final class StockItemData {
             }
             effects.add(new PotionEffect(kind, first));
         }
-        return new PotionValue(effects);
+        return new PotionValue(potion,effects);
     }
 
     private static Map<?,?> record(Object value) {

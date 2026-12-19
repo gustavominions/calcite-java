@@ -85,6 +85,35 @@ public final class StockPlayInventoryOwner {
     public int selected() { check(); return selected; }
     public PlayerInventory<Stack> inventory() { check(); return inventory; }
     public Stack held() { check(); return inventory.selected(selected); }
+    /** Apply mending to equipped damaged stacks, returning the XP left to award. */
+    int repairExperience(int amount) {
+        check();
+        int remaining=amount;
+        var slots=List.of(PlayerInventory.Equipment.MAINHAND,PlayerInventory.Equipment.OFFHAND,
+                PlayerInventory.Equipment.FEET,PlayerInventory.Equipment.LEGS,
+                PlayerInventory.Equipment.CHEST,PlayerInventory.Equipment.HEAD);
+        while(remaining>0){
+            var picks=new ArrayList<PlayerInventory.Equipment>();
+            for(var slot:slots){
+                Stack s=slot==PlayerInventory.Equipment.MAINHAND?held():inventory.worn(slot);
+                if(s!=null&&StockEnchantments.level(s,"minecraft:mending")>0&&
+                        items.effective(s,Component.DAMAGE) instanceof NumberValue n&&n.value()>0)picks.add(slot);
+            }
+            if(picks.isEmpty())break;
+            var slot=picks.get(java.util.concurrent.ThreadLocalRandom.current().nextInt(picks.size()));
+            Stack s=slot==PlayerInventory.Equipment.MAINHAND?held():inventory.worn(slot);
+            int damage=((NumberValue)items.effective(s,Component.DAMAGE)).value();
+            int repaired=(int)Math.min(damage,2L*remaining);
+            var patch=new java.util.LinkedHashMap<Component,ScalarItemStacks.Change>();
+            for(var change:s.patch())patch.put(change.component(),change);
+            patch.put(Component.DAMAGE,new ScalarItemStacks.Change(Component.DAMAGE,new NumberValue(damage-repaired)));
+            var next=new Stack(s.item(),s.count(),List.copyOf(patch.values()));
+            if(slot==PlayerInventory.Equipment.MAINHAND)inventory.setMenuSlot(36+selected,next);
+            else inventory.setWorn(slot,next);
+            remaining-=(int)((long)repaired*remaining/(2L*remaining));
+        }
+        return remaining;
+    }
     Map<PlayerInventory.Equipment,Stack> equipment() {
         check();
         var out = new java.util.EnumMap<PlayerInventory.Equipment,Stack>(PlayerInventory.Equipment.class);

@@ -8,6 +8,7 @@ import calcite.wire.ScalarItemStacks.EnchantmentValue;
 import calcite.wire.ScalarItemStacks.Stack;
 import calcite.wire.StockEnchantmentRegistry;
 import calcite.wire.StockItemEnchantments;
+import calcite.wire.PlayAttributePackets;
 import calcite.world.StockItemData;
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
@@ -68,6 +69,15 @@ final class StockEquipmentSlots {
 
     /** Apply the stock modifiers for the actual occupied slots in attribute operation order. */
     static double attribute(Map<Equipment,Stack> equipment, String type, double base) {
+        var modifiers = modifiers(equipment, type);
+        double added = base;
+        for (var m : modifiers) if (m.operation().equals("add_value")) added += m.amount();
+        double value = added;
+        for (var m : modifiers) if (m.operation().equals("add_multiplied_base")) value += added * m.amount();
+        for (var m : modifiers) if (m.operation().equals("add_multiplied_total")) value *= 1 + m.amount();
+        return value;
+    }
+    private static List<Modifier> modifiers(Map<Equipment,Stack> equipment, String type) {
         var modifiers = new LinkedHashMap<String,Modifier>();
         for (var slot : Equipment.values()) {
             Stack stack = equipment.get(slot);
@@ -75,12 +85,16 @@ final class StockEquipmentSlots {
             for (var modifier : FACTS.modifiers().getOrDefault(stack.item(), List.of()))
                 if (modifier.type().equals(type) && matches(modifier.slot(), slot)) modifiers.putIfAbsent(modifier.id(), modifier);
         }
-        double added = base;
-        for (var m : modifiers.values()) if (m.operation().equals("add_value")) added += m.amount();
-        double value = added;
-        for (var m : modifiers.values()) if (m.operation().equals("add_multiplied_base")) value += added * m.amount();
-        for (var m : modifiers.values()) if (m.operation().equals("add_multiplied_total")) value *= 1 + m.amount();
-        return value;
+        return List.copyOf(modifiers.values());
+    }
+    static List<PlayAttributePackets.Modifier> packetModifiers(Map<Equipment,Stack> equipment, String type) {
+        return modifiers(equipment,type).stream().map(m -> new PlayAttributePackets.Modifier(m.id(),m.amount(),
+                switch(m.operation()) {
+                    case "add_value" -> PlayAttributePackets.Operation.ADD_VALUE;
+                    case "add_multiplied_base" -> PlayAttributePackets.Operation.ADD_MULTIPLIED_BASE;
+                    case "add_multiplied_total" -> PlayAttributePackets.Operation.ADD_MULTIPLIED_TOTAL;
+                    default -> throw new IllegalStateException("unknown stock attribute operation");
+                })).toList();
     }
     private static boolean matches(String name, Equipment slot) {
         return name.equals("any") || name.equals(slot.saveKey())

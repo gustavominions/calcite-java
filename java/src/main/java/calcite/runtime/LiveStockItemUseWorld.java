@@ -24,7 +24,7 @@ final class LiveStockItemUseWorld extends StockItemUseWorld {
     LiveStockItemUseWorld(StockPlayInventoryOwner inventory, StockPlayVitals vitals, int entity, Consumer<byte[]> soundOutput) {
         super(inventory.inventory(), inventory::selected);
         this.inventory = inventory; this.vitals = vitals; this.entity = entity; this.soundOutput = soundOutput;
-        vitals.bindEffects(entity, soundOutput);
+        vitals.bindEffects(entity, soundOutput, inventory::equipment);
     }
     @Override public PlayerItemUse.Consumable consumable(Stack stack) {
         var use = super.consumable(stack);
@@ -36,7 +36,8 @@ final class LiveStockItemUseWorld extends StockItemUseWorld {
         if(potion){
             var contents=ScalarItemStacks.builtin().effective(stack,ScalarItemStacks.Component.POTION_CONTENTS);
             if(!(contents instanceof ScalarItemStacks.PotionValue value)
-                    ||value.effects().stream().anyMatch(e->!LiveConsumableEffects.supported(e.kind())))return null;
+                    ||calcite.wire.StockPotionContents.effects(value).stream()
+                    .anyMatch(e->!LiveConsumableEffects.supported(e.kind())))return null;
         }
         return use;
     }
@@ -44,7 +45,7 @@ final class LiveStockItemUseWorld extends StockItemUseWorld {
         if(!itemId(stack).equals("minecraft:potion"))return;
         var contents=ScalarItemStacks.builtin().effective(stack,ScalarItemStacks.Component.POTION_CONTENTS);
         if(!(contents instanceof ScalarItemStacks.PotionValue potion))throw new IllegalStateException("missing potion contents");
-        for(var entry:potion.effects()){
+        for(var entry:calcite.wire.StockPotionContents.effects(potion)){
             var effect=new MobEffects.Active(entry.kind(),entry.current(),java.util.List.of());
             if(entry.kind().instantaneous())instantEffect(effect,stack);
             else effects().add(effect,stack,effectState());

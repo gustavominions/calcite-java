@@ -72,7 +72,7 @@ public final class NoiseTerrain {
     public static final class Column {
         private final int minY, floor, surface;
         private final int[] states;
-        private Column(int minY,int[] states,int floor,int surface) {
+        Column(int minY,int[] states,int floor,int surface) {
             this.minY=minY; this.states=states; this.floor=floor; this.surface=surface;
         }
 

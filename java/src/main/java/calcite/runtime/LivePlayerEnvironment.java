@@ -1,0 +1,184 @@
+package calcite.runtime;
+
+import calcite.game.AuthoritativeMovement;
+import calcite.game.BlockPos;
+import calcite.wire.NbtCodec.*;
+import calcite.wire.PlayCombatPackets;
+import calcite.wire.PlayEntityMetadata;
+import calcite.world.VanillaWorldRegistries;
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.OptionalInt;
+import java.util.concurrent.ConcurrentHashMap;
+
+/** Environmental state of an ordinary ticketed player, sampled on the world owner. */
+final class LivePlayerEnvironment {
+    record Rules(boolean drowning, boolean fire, boolean fall) {}
+    private record Cell(boolean water, boolean lava, boolean bubble, boolean flame, boolean soul, double height) {}
+    private static final Map<Integer,Cell> CELLS = new ConcurrentHashMap<>();
+    private int fire, sentAir=300;
+    private boolean sentBurning;
+    private double fall;
+    private Double previousY;
+    private TicketedStockLevel previousLevel;
+
+    LivePlayerEnvironment(CompoundTag saved) {
+        if(saved==null)return;
+        var fields=saved.children();
+        fire=(int)number(fields.get("Fire"),-20);
+        fall=number(fields.get("fall_distance"),number(fields.get("FallDistance"),0));
+        if(!Double.isFinite(fall)||fall<0||fall>1024||fire>32767||fire<Short.MIN_VALUE)
+            throw new IllegalArgumentException("unsupported saved environmental state");
+    }
+    private static double number(Tag tag,double fallback) {
+        return switch(tag) {
+            case ByteTag n -> n.value(); case ShortTag n -> n.value(); case IntTag n -> n.value();
+            case FloatTag n -> n.value(); case DoubleTag n -> n.value(); default -> fallback;
+        };
+    }
+    private static Cell cell(int state) {
+        return CELLS.computeIfAbsent(state,id->{
+            String text=VanillaWorldRegistries.v26_4_1().commandText(id);
+            boolean water=text.startsWith("minecraft:water[")||text.contains("waterlogged=true")
+                    ||text.startsWith("minecraft:bubble_column[")||text.startsWith("minecraft:seagrass")
+                    ||text.startsWith("minecraft:tall_seagrass")||text.startsWith("minecraft:kelp");
+            boolean lava=text.startsWith("minecraft:lava[");
+            boolean bubble=text.startsWith("minecraft:bubble_column");
+            boolean soul=text.startsWith("minecraft:soul_fire");
+            boolean flame=soul||text.startsWith("minecraft:fire[")||text.equals("minecraft:fire");
+            int level=0, at=text.indexOf("level=");
+            if((water||lava)&&at>=0) {
+                int end=at+6;while(end<text.length()&&Character.isDigit(text.charAt(end)))end++;
+                try{level=Integer.parseInt(text.substring(at+6,end));}catch(NumberFormatException ignored){}
+            }
+            double height=(water||lava)?(level==0||level>=8?8:8-level)/9.0:0;
+            return new Cell(water,lava,bubble,flame,soul,height);
+        });
+    }
+    private static Cell at(TicketedStockLevel level,int x,int y,int z) {
+        OptionalInt state=level.block(new BlockPos(x,y,z));
+        return state.isEmpty()?new Cell(false,false,false,false,false,0):cell(state.getAsInt());
+    }
+    private static int floor(double n){return (int)Math.floor(n);}
+    private static boolean sameFluid(Cell a,Cell b,boolean water){return water?a.water()&&b.water():a.lava()&&b.lava();}
+    private static double top(TicketedStockLevel level,int x,int y,int z,Cell c,boolean water) {
+        return y+(sameFluid(c,at(level,x,y+1,z),water)?1:c.height());
+    }
+    private byte flags(AuthoritativeMovement.Snapshot motion) {
+        var pose=motion.profile().body().pose();
+        return (byte)((fire>0?1:0)|(pose==calcite.game.PlayerPose.CROUCHING?2:0)
+                |(pose==calcite.game.PlayerPose.SWIMMING?16:0));
+    }
+    List<PlayEntityMetadata.Field> metadata(int air,AuthoritativeMovement.Snapshot motion) {
+        return List.of(new PlayEntityMetadata.Field(0,new PlayEntityMetadata.Tiny(flags(motion))),
+                new PlayEntityMetadata.Field(1,new PlayEntityMetadata.IntegerField(1,air)));
+    }
+    void reset() { fire=-20;fall=0;previousY=null;previousLevel=null;sentAir=300;sentBurning=false; }
+    CompoundTag write(CompoundTag prior) {
+        var fields=new LinkedHashMap<>(prior.children());
+        fields.put("Fire",new ShortTag((short)fire));fields.put("fall_distance",new DoubleTag(fall));
+        return new CompoundTag(fields);
+    }
+
+    List<byte[]> tick(int entity,AuthoritativeMovement.Snapshot motion,TicketedStockLevel level,Rules rules,
+                      StockPlayVitals vitals,StockPlayInventoryOwner inventory)throws IOException {
+        if(!motion.loaded()||motion.awaitingTeleport()||!motion.profile().body().alive()){
+            previousY=null;previousLevel=null;fall=0;return List.of();
+        }
+        var box=motion.box().deflate(1e-5);
+        boolean water=false,lava=false,flame=false,soul=false;
+        for(int x=floor(box.minX());x<Math.ceil(box.maxX());x++)
+            for(int y=floor(box.minY());y<Math.ceil(box.maxY());y++)
+                for(int z=floor(box.minZ());z<Math.ceil(box.maxZ());z++) {
+                    var c=at(level,x,y,z);
+                    if(c.water()&&top(level,x,y,z,c,true)>box.minY())water=true;
+                    if(c.lava()&&top(level,x,y,z,c,false)>box.minY())lava=true;
+                    if(c.flame()){flame=true;soul|=c.soul();}
+                }
+        var packets=new ArrayList<byte[]>();
+        boolean full=false, hurt=false;
+        boolean protectedFire=vitals.effects().chain().has(calcite.game.MobEffects.Kind.FIRE_RESISTANCE);
+        if(fire>0) {
+            if(fire%20==0&&!lava&&rules.fire()&&!protectedFire) {
+                var hit=vitals.environmentHit(1,inventory,false,true);hurt|=hit.accepted();full|=hit.full();
+            }
+            fire--;
+        } else if(fire<0)fire++;
+        if(water)fire=Math.min(fire,0);
+        if(lava||flame) {
+            fire=Math.max(fire,lava?300:160);
+            if(rules.fire()&&!protectedFire) {
+                var hit=vitals.environmentHit(lava?4:soul?2:1,inventory,true,true);
+                hurt|=hit.accepted();full|=hit.full();
+            }
+        }
+        var feet=motion.position();
+        int ex=floor(feet.x()),ez=floor(feet.z());
+        double eye=feet.y()+motion.profile().body().pose().eyeHeight(motion.profile().body().scale());
+        int ey=floor(eye);var eyeCell=at(level,ex,ey,ez);
+        boolean underwater=eyeCell.water()&&!eyeCell.bubble()&&eye<=top(level,ex,ey,ez,eyeCell,true);
+        var effects=vitals.effects().chain();
+        boolean breathes=effects.has(calcite.game.MobEffects.Kind.CONDUIT_POWER)
+                ||effects.has(calcite.game.MobEffects.Kind.WATER_BREATHING);
+        var status=vitals.status();
+        if(underwater&&!breathes) {
+            int air=status.air()-1;
+            if(air<=-20) {
+                air=0;
+                packets.add(calcite.wire.PlayJoinBootstrap.writeEntityEvent(
+                        new calcite.wire.PlayJoinBootstrap.EntityEvent(entity,(byte)67)));
+                if(rules.drowning()) {
+                    var hit=vitals.environmentHit(2,inventory,false,true);
+                    hurt|=hit.accepted();full|=hit.full();
+                }
+            }
+            status.setAir(air);
+        } else if(status.air()<300)status.setAir(Math.min(300,status.air()+4));
+
+        double y=feet.y();
+        if(previousLevel==null||previousY==null) { /* Retain a saved fall until movement resumes. */ }
+        else if(previousLevel!=level||Math.abs(y-previousY)>8)fall=0;
+        else {
+            fall+=Math.max(0,previousY-y);
+            if(water)fall=0;
+            else if(lava)fall*=.5;
+            if(motion.physics().onGround()) {
+                double distance=fall, multiplier=1;
+                int bx=floor(feet.x()),by=floor(y-.2),bz=floor(feet.z());
+                var below=level.block(new BlockPos(bx,by,bz));
+                if(below.isPresent()){
+                    String name=VanillaWorldRegistries.v26_4_1().commandText(below.getAsInt());
+                    if(name.startsWith("minecraft:hay_block")||name.startsWith("minecraft:honey_block"))multiplier=.2;
+                    else if(name.contains("_bed[")||name.contains("_shelf["))distance*=.5;
+                    else if(name.startsWith("minecraft:slime_block"))multiplier=0;
+                    else if(name.startsWith("minecraft:powder_snow"))multiplier=0;
+                    else if(name.startsWith("minecraft:pointed_dripstone[")
+                            &&name.contains("vertical_direction=up")&&name.contains("thickness=tip,")) {
+                        distance+=2.5;multiplier=2;
+                    }
+                }
+                int damage=(int)Math.floor((distance+1e-6-3)*multiplier);
+                if(rules.fall()&&damage>0) {
+                    var hit=vitals.environmentHit(damage,inventory,false,false);
+                    hurt|=hit.accepted();full|=hit.full();
+                }
+                fall=0;
+            }
+        }
+        previousY=y;previousLevel=level;
+        if(full)packets.add(new PlayCombatPackets.HurtAnimation(entity,0).encode());
+        if(hurt)packets.add(vitals.healthPacket());
+        boolean burning=fire>0;
+        if(status.air()!=sentAir||burning!=sentBurning) {
+            var fields=new ArrayList<PlayEntityMetadata.Field>();
+            if(burning!=sentBurning)fields.add(new PlayEntityMetadata.Field(0,new PlayEntityMetadata.Tiny(flags(motion))));
+            if(status.air()!=sentAir)fields.add(new PlayEntityMetadata.Field(1,new PlayEntityMetadata.IntegerField(1,status.air())));
+            packets.add(PlayEntityMetadata.write(new PlayEntityMetadata.Update(entity,fields)));
+            sentAir=status.air();sentBurning=burning;
+        }
+        return packets;
+    }
+}

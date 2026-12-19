@@ -38,7 +38,7 @@ public final class HistoricalComponentItems {
             "CanPickUpLoot","Attributes","attributes","ArmorItems","HandItems","ArmorDropChances","HandDropChances",
             "body_armor_item","body_armor_drop_chance","saddle","equipment","drop_chances","Invisible","Small",
             "ShowArms","NoBasePlate","Marker","DisabledSlots","Pose","UUID","CustomNameVisible","Item","ItemRotation",
-            "ItemDropChance","Facing","TileX","TileY","TileZ","block_pos","Passengers","Leash","leash","Age","InLove",
+            "ItemDropChance","Facing","TileX","TileY","TileZ","block_pos","Passengers","Leash","leash","CustomName","Age","InLove",
             "LoveCause","IsBaby","Powered","ExplosionRadius","Fuse","ignited","CanBreakDoors","ConversionTime",
             "AngerTime","HasNectar","HasStung","HivePos","FlowerPos","hive_pos","flower_pos","TicksSincePollination",
             "CannotEnterHiveTicks","CropsGrownSincePollination","locator_bar_icon","Fixed","ItemInvisible","Saddle",
@@ -210,9 +210,6 @@ public final class HistoricalComponentItems {
         var root = new LinkedHashMap<>(input.children());
         Tag raw = root.remove("tag");
         var t = raw instanceof CompoundTag c ? new LinkedHashMap<>(c.children()) : new LinkedHashMap<String,Tag>();
-        // These require their own typed converters. Preserve the original on failure.
-        for (String key : List.of("CanDestroy","CanPlaceOn","Fireworks","Explosion","Decorations"))
-            if (t.containsKey(key)) throw new UnsupportedOperationException("item componentization requires " + key);
         int hide = integer(t.remove("HideFlags"),0);
         var c = new LinkedHashMap<String,Tag>();
         Tag damage = t.remove("Damage"), repair = t.remove("RepairCost");
@@ -231,6 +228,8 @@ public final class HistoricalComponentItems {
         if (kind.equals("minecraft:enchanted_book"))
             enchantments(t,c,"StoredEnchantments","minecraft:stored_enchantments",(hide & 32) != 0);
         display(t,c,kind,hide);
+        HistoricalItemPredicates.componentize(t,c,"CanDestroy","minecraft:can_break",(hide & 8) != 0);
+        HistoricalItemPredicates.componentize(t,c,"CanPlaceOn","minecraft:can_place_on",(hide & 16) != 0);
         if (t.containsKey("AttributeModifiers")) {
             Tag mods = t.remove("AttributeModifiers");
             c.putAll(HistoricalItemAttributes.legacy(mods,3818,(hide & 2) != 0,3819));
@@ -252,7 +251,10 @@ public final class HistoricalComponentItems {
             Tag items = t.remove("Items");
             if (items != null && (!(items instanceof ListTag l) || !l.elements().isEmpty())) c.put("minecraft:bundle_contents",items);
         }
-        if (kind.equals("minecraft:filled_map")) move(t,"map",c,"minecraft:map_id");
+        if (kind.equals("minecraft:filled_map")) {
+            move(t,"map",c,"minecraft:map_id"); HistoricalItemMaps.componentize(t,c);
+        }
+        HistoricalItemFireworks.componentize(t,c,kind);
         if (POTIONS.contains(kind)) potion(t,c);
         if (kind.equals("minecraft:writable_book") || kind.equals("minecraft:written_book")) book(t,c,kind.equals("minecraft:written_book"));
         if (kind.equals("minecraft:suspicious_stew")) move(t,"effects",c,"minecraft:suspicious_stew_effects");
@@ -458,6 +460,8 @@ public final class HistoricalComponentItems {
         c.clear(); c.putAll(attributes);
         var tooltips = new LinkedHashMap<>(HistoricalItemTooltips.upgrade(c,from,to));
         c.clear(); c.putAll(tooltips);
+        var texts = new LinkedHashMap<>(HistoricalItemText.components(c,from,to));
+        c.clear(); c.putAll(texts);
     }
 
     private static void inline(Map<String,Tag> m,String x,String y,String z,String key) {
@@ -476,6 +480,7 @@ public final class HistoricalComponentItems {
             if (!SIMPLE_ENTITY_FIELDS.contains(key))
                 throw new UnsupportedOperationException("entity component " + id + " requires field stage " + key);
         var m = new LinkedHashMap<>(entity.children());
+        if (m.containsKey("CustomName")) m.put("CustomName",HistoricalItemText.text(m.get("CustomName"),from,to));
         for (String key : List.of("HandItems","ArmorItems"))
             if (m.containsKey(key)) m.put(key,stackList(m.get(key),from,to,depth));
         for (String key : List.of("Item","body_armor_item","SaddleItem","saddle"))
@@ -515,6 +520,11 @@ public final class HistoricalComponentItems {
         if (from == to) return raw;
         CompoundTag fixed = from < 3825 ? HistoricalBlockFormatFix.block(block,id,Math.max(from,3814),Math.min(to,3825)) : block;
         var m = new LinkedHashMap<>(fixed.children());
+        if (m.containsKey("CustomName") && Set.of("minecraft:banner","minecraft:brewing_stand","minecraft:chest",
+                "minecraft:trapped_chest","minecraft:dispenser","minecraft:dropper","minecraft:furnace",
+                "minecraft:hopper","minecraft:shulker_box","minecraft:barrel","minecraft:smoker",
+                "minecraft:blast_furnace","minecraft:campfire","minecraft:crafter").contains(id))
+            m.put("CustomName",HistoricalItemText.text(m.get("CustomName"),from,to));
         if (CONTAINERS.contains(id) && m.containsKey("Items"))
             m.put("Items",stackList(m.get("Items"),from,to,depth));
         if (id.equals("minecraft:beehive") && m.get("bees") instanceof ListTag bees) {
@@ -547,7 +557,7 @@ public final class HistoricalComponentItems {
         for (String key : m.keySet())
             if (!Set.of("id","x","y","z","keepPacked","cooking_time_spent","cooking_total_time",
                     "lit_time_remaining","lit_total_time","CookTime","CookTimeTotal","BurnTime","profile",
-                    "Items","bees","lock","Lock").contains(key))
+                    "Items","bees","lock","Lock","CustomName").contains(key))
                 throw new UnsupportedOperationException("block entity component " + id + " requires field stage " + key);
         return new CompoundTag(m);
     }

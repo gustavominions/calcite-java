@@ -21,8 +21,13 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
     public record Column(TerrainHandoff.Unlit terrain,SavedChunkTicks.Queues ticks,
                          calcite.wire.NbtCodec.CompoundTag structures,
                          List<calcite.wire.NbtCodec.CompoundTag> blockEntities,
-                         List<calcite.wire.NbtCodec.CompoundTag> entities) {
-        public Column { blockEntities=List.copyOf(blockEntities); entities=List.copyOf(entities); }
+                         List<calcite.wire.NbtCodec.CompoundTag> entities,
+                         List<PoiChunkData.Record> pois) {
+        public Column { blockEntities=List.copyOf(blockEntities); entities=List.copyOf(entities);pois=List.copyOf(pois); }
+        public Column(TerrainHandoff.Unlit terrain,SavedChunkTicks.Queues ticks,calcite.wire.NbtCodec.CompoundTag structures,
+                      List<calcite.wire.NbtCodec.CompoundTag> blockEntities,List<calcite.wire.NbtCodec.CompoundTag> entities) {
+            this(terrain,ticks,structures,blockEntities,entities,List.of());
+        }
         public Column(TerrainHandoff.Unlit terrain,SavedChunkTicks.Queues ticks,calcite.wire.NbtCodec.CompoundTag structures,
                       List<calcite.wire.NbtCodec.CompoundTag> blockEntities) {
             this(terrain,ticks,structures,blockEntities,List.of());
@@ -35,7 +40,10 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
                     "References",new calcite.wire.NbtCodec.CompoundTag(Map.of()))));
         }
         Column withEntities(List<calcite.wire.NbtCodec.CompoundTag> entities) {
-            return new Column(terrain,ticks,structures,blockEntities,entities);
+            return new Column(terrain,ticks,structures,blockEntities,entities,pois);
+        }
+        Column withPois(List<PoiChunkData.Record> pois) {
+            return new Column(terrain,ticks,structures,blockEntities,entities,pois);
         }
     }
 
@@ -131,8 +139,6 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
                 var placement=templates==null?null:structureCheck.placement(pos,templates,facts,region);
                 decorator.decorateRetained(region,pos.x(),pos.z(),seed,neighbors.stream().map(this::quart).toList(),
                         step->{ if(placement!=null) placement.step(step); });
-                if(!region.poiChanges().isEmpty())
-                    throw new UnsupportedOperationException("fresh feature cohort cannot retain POI edits");
                 decorationNext++;
                 return true;
             }
@@ -159,7 +165,8 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
                 var body=FeatureRegion.handoffPrepared(pos,chunk,seed,neighbors);
                 var column=templates==null?new Column(body.terrain(),body.ticks())
                         :new Column(body.terrain(),body.ticks(),structureCheck.savedStructures(pos),FeatureRegion.blockEntityTags(chunk));
-                result.put(pos,column.withEntities(FeatureRegion.entityTags(pos,chunk)));
+                result.put(pos,column.withEntities(FeatureRegion.entityTags(pos,chunk))
+                        .withPois(FeatureRegion.poiRecords(pos,chunk,facts)));
             }
             taken=true;
             chunks.clear();

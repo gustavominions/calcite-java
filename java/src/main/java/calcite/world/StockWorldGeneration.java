@@ -80,10 +80,7 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
             case "minecraft:flat" -> {
                 kind=Kind.FLAT; noise=null; source=null;
                 flat=FlatWorldSettings.read(tree(generator.get("settings")));
-                // Flat structure placement is not yet implemented. An explicit empty override is safe.
-                var overrides=compound(generator.get("settings")).children().get("structure_overrides");
-                if(structures && !(overrides instanceof ListTag list && list.elements().isEmpty()))
-                    throw new IllegalArgumentException("flat structures require an empty structure override");
+                if(structures&&structureAssets==null)throw new IllegalArgumentException("stock flat structures require assets");
             }
             case "minecraft:debug" -> { kind=Kind.DEBUG; noise=null; source=null; flat=null; }
             default -> throw new IllegalArgumentException("unsupported generator type");
@@ -103,7 +100,8 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
                     ?FreshStockDecoration.withStructures(pos,noise,seed,level,source,surfaces,carvers,facts,
                             structureAssets.assets(),structureAssets.pools(),structureAssets.templates())
                     :FreshStockDecoration.withoutStructures(pos,noise,seed,level,source,surfaces,carvers,facts);
-            case FLAT -> FreshFlatDecoration.withoutStructures(pos,seed,level,flat,surfaces,facts);
+            case FLAT -> structures?FreshFlatDecoration.withStructures(pos,seed,level,flat,surfaces,facts,structureAssets)
+                    :FreshFlatDecoration.withoutStructures(pos,seed,level,flat,surfaces,facts);
             case DEBUG -> new DebugCohort(pos,seed,level);
         };
     }

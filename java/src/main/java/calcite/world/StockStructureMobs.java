@@ -13,13 +13,21 @@ final class StockStructureMobs {
     private StockStructureMobs() {}
 
     static boolean supports(String id) {
-        return id.equals("minecraft:villager")||id.equals("minecraft:iron_golem");
+        return switch(id) {
+            case "minecraft:villager","minecraft:iron_golem","minecraft:shulker","minecraft:evoker",
+                 "minecraft:vindicator","minecraft:allay" -> true;
+            default -> false;
+        };
     }
 
     /** Complete a placed template mob and return its decoration-seeded UUID. */
     static UUID finish(String id,Map<String,Tag> tags,FeatureRegion region,double x,double y,double z) {
         if(!supports(id)) throw new UnsupportedOperationException("structure mob: "+id);
-        int type=id.equals("minecraft:villager")?145:73;
+        int type=switch(id) {
+            case "minecraft:villager"->145;case "minecraft:iron_golem"->73;case "minecraft:shulker"->117;
+            case "minecraft:evoker"->47;case "minecraft:vindicator"->146;case "minecraft:allay"->2;
+            default->throw new UnsupportedOperationException("structure mob: "+id);
+        };
         var at=new FeatureRegion.Pos((int)Math.floor(x),(int)Math.floor(y),(int)Math.floor(z));
         long packed=((long)at.x()&0x3ffffffL)<<38|((long)at.z()&0x3ffffffL)<<12|((long)at.y()&0xfffL);
         int ordinal=region.nextStructureMobOrdinal(packed,type);
@@ -68,12 +76,30 @@ final class StockStructureMobs {
             tags.putIfAbsent("LastRestock",new LongTag(0));
             tags.putIfAbsent("LastGossipDecay",new LongTag(0));
             tags.putIfAbsent("RestocksToday",new IntTag(0));
-        } else {
+        } else if(id.equals("minecraft:iron_golem")) {
             tags.putIfAbsent("Health",new FloatTag(100));
             tags.putIfAbsent("PlayerCreated",flag(false));
             tags.putIfAbsent("anger_end_time",new LongTag(-1));
+        } else {
+            double health=20;
+            for(var base:StockStructureMobAttributes.forType(id))
+                if(base.id().equals("minecraft:max_health"))health=base.value();
+            tags.putIfAbsent("Health",new FloatTag((float)health));
         }
         return new UUID(most,least);
+    }
+
+    static void spawn(FeatureRegion region,FeatureRegion.Pos at,String id,boolean persistent) {
+        double x=at.x()+.5,y=at.y(),z=at.z()+.5;
+        var tags=new LinkedHashMap<String,Tag>();
+        tags.put("id",new StringTag(id));
+        tags.put("Pos",new ListTag(6,List.of(new DoubleTag(x),new DoubleTag(y),new DoubleTag(z))));
+        tags.put("Rotation",new ListTag(5,List.of(new FloatTag(0),new FloatTag(0))));
+        tags.put("PersistenceRequired",flag(persistent));
+        UUID uuid=finish(id,tags,region,x,y,z);
+        long hi=uuid.getMostSignificantBits(),lo=uuid.getLeastSignificantBits();
+        tags.put("UUID",new IntArrayTag(new int[]{(int)(hi>>>32),(int)hi,(int)(lo>>>32),(int)lo}));
+        region.addEntity(at,new CompoundTag(tags));
     }
 
     private static ByteTag flag(boolean value) {return new ByteTag((byte)(value?1:0));}

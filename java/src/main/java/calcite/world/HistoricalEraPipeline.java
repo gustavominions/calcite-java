@@ -29,6 +29,12 @@ public final class HistoricalEraPipeline {
 
     /** Includes typed passengers and spawner entities. */
     public static Tag entity(Tag input,int from,int to) {
+        if (from < 1519) {
+            if (to > 3825) throw new IllegalArgumentException("outside the selected historical era pipeline");
+            Tag flattened = HistoricalFlattenedEntities.upgrade(input,from,Math.min(to,1519));
+            if (to <= 1519) return flattened;
+            input = flattened; from = 1519;
+        }
         range(from,to);
         Tag result = input;
         if (from < BOUNDARY) result = HistoricalVillageEraFix.entity(result,from,Math.min(to,BOUNDARY));
@@ -116,7 +122,7 @@ public final class HistoricalEraPipeline {
 
     /** Partial entity-sidecar stage, retaining the source version stamp. */
     static Stage entityChunkFields(CompoundTag root,int from,int to) {
-        range(from,to);
+        if (from < 1343 || to < from || to > 3825) throw new IllegalArgumentException("outside the selected entity stages");
         var fields = new LinkedHashMap<>(root.children());
         entities(fields,"Entities",from,to);
         return new Stage(new CompoundTag(fields),from,to);

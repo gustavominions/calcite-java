@@ -30,7 +30,7 @@ public final class StockStructureTemplates {
 
     record Block(int x,int y,int z,int state,CompoundTag data) {}
     record EntityAnchor(int x,int y,int z,double px,double py,double pz,CompoundTag data) {}
-    record Template(List<List<Block>> palettes,List<EntityAnchor> entityAnchors) {
+    record Template(int sizeX,int sizeY,int sizeZ,List<List<Block>> palettes,List<EntityAnchor> entityAnchors) {
         boolean entities() { return !entityAnchors.isEmpty(); }
     }
     private final Map<String,byte[]> raw;
@@ -93,6 +93,8 @@ public final class StockStructureTemplates {
             try(var in=new GZIPInputStream(new ByteArrayInputStream(bytes))) { nbt=bounded(in,ENTRY_LIMIT); }
             Tag root=NbtCodec.readNamed(nbt,new Limits(32,262144,ENTRY_LIMIT,32768)).tag();
             var fields=compound(root).children();
+            var size=list(fields.get("size"));
+            if(size.size()!=3)throw new IllegalArgumentException("invalid template size");
             var blocks=list(fields.get("blocks"));
             var palettes=fields.containsKey("palettes")?list(fields.get("palettes")):List.of(fields.get("palette"));
             var result=new ArrayList<List<Block>>();
@@ -118,7 +120,8 @@ public final class StockStructureTemplates {
                 anchors.add(new EntityAnchor(integer(at.get(0)),integer(at.get(1)),integer(at.get(2)),
                         coordinate(point.get(0)),coordinate(point.get(1)),coordinate(point.get(2)),data));
             }
-            return new Template(List.copyOf(result),List.copyOf(anchors));
+            return new Template(integer(size.get(0)),integer(size.get(1)),integer(size.get(2)),
+                    List.copyOf(result),List.copyOf(anchors));
         } catch(IOException error) { throw new IllegalArgumentException("invalid verified template "+id,error); }
     }
 

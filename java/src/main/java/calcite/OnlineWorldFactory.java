@@ -53,7 +53,7 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
         crafting = StockCraftingRecipes.load(bundle, wireRegistry);
         blockLoot = calcite.runtime.StockBlockLoot.load(bundle, wireRegistry);
         miningTools = calcite.runtime.StockMiningTools.load(wireRegistry);
-        structures = new StockWorldGeneration.Structures(StructureAssets.open(assets.resolve("structures.json.gz")),
+        structures = new StockWorldGeneration.Structures(StructureAssets.open(assets.resolve("structures.json.gz"),bundle),
                 JigsawPools.openStock(bundle), StockStructureTemplates.open(bundle));
         // Use default block-state IDs as stable block-kind IDs within this owner.
         var blocks = new SavedChunkTicks.Names() {
@@ -119,6 +119,16 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
             public TicketedStockLevel level(String dimension) { return world.level(dimension); }
             public PlayLevelInfoPackets.Time time(PinnedVanillaRegistrySnapshot registry, String dimension,
                     PlayLevelInfoPackets.Time fallback) throws IOException { return world.time(registry, dimension, fallback); }
+            public java.util.Optional<calcite.world.SavedWorldClocks.Clock> commandClock(String dimension) {
+                var realm=save.realms().stream().filter(r->r.name().equals(dimension)).findFirst().orElseThrow();
+                String name=switch(realm.type()) {
+                    case "minecraft:overworld","minecraft:overworld_caves" -> "minecraft:overworld";
+                    case "minecraft:the_end" -> "minecraft:the_end";
+                    default -> null;
+                };
+                if(name==null)return java.util.Optional.empty();
+                return world.clocks().effective(dimension).clocks().stream().filter(c->c.name().equals(name)).findFirst();
+            }
             public java.util.Optional<LiveSimulationHooks> liveHooks(String dimension) { return world.liveHooks(dimension); }
             public void bindEntityIds(java.util.function.IntSupplier ids)throws IOException { world.bindItems(save,ids); }
             public java.util.Optional<calcite.runtime.LiveItemEntities> liveItems(String dimension) { return world.liveItems(dimension); }

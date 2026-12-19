@@ -109,6 +109,13 @@ public final class ExperienceOrb {
     private double gravity() { return noGravity ? 0 : GRAVITY; }
 
     public void setVelocity(Vec3 v) { velocity = Objects.requireNonNull(v); }
+    /** Restore the saved ground flag before the first live tick. */
+    public void restoreGround(boolean ground) { onGround=ground; }
+    /** A player collected one member of this merged orb. */
+    public void consumeOne() {
+        if(removed||count<=0)throw new IllegalStateException("orb already removed");
+        if(--count==0)removed=true;
+    }
 
     public Aabb box() {
         return new Aabb(position.x() - .25, position.y(), position.z() - .25,

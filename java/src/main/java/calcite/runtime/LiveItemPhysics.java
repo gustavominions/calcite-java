@@ -11,7 +11,7 @@ import java.util.ArrayList;
 import java.util.Objects;
 
 /** Loose-item collision and fluid observations from the ticketed dimension. */
-public final class LiveItemPhysics implements LiveItemEntities.World {
+public final class LiveItemPhysics implements LiveItemEntities.World, calcite.game.ExperienceOrb.World {
     private final TicketedStockLevel level;
     private final MovementShapeCatalog shapes;
     private final int minY,maxY;
@@ -23,6 +23,25 @@ public final class LiveItemPhysics implements LiveItemEntities.World {
     }
     @Override public boolean available(ChunkPos column){return level.full(column).isPresent();}
     @Override public int minY(){return minY;}
+    @Override public int minimumY(){return minY;}
+    @Override public java.util.List<calcite.game.BodyKinematics.Contact> blocks(Aabb area){
+        var out=new ArrayList<calcite.game.BodyKinematics.Contact>();
+        for(int y=floor(area.minY())-1;y<=floor(area.maxY());y++)for(int z=floor(area.minZ());z<=floor(area.maxZ());z++)
+            for(int x=floor(area.minX());x<=floor(area.maxX());x++){
+                if(y<minY||y>=maxY)continue;
+                var pos=new BlockPos(x,y,z);var state=level.block(pos);
+                var shape=state.isPresent()?shapes.byState(state.getAsInt()).move(x,y,z):
+                        ShapeCollision.Shape.of(new Aabb(x,y,z,x+1,y+1,z+1));
+                if(shape.boxes().stream().anyMatch(b->ShapeCollision.meets(b,area)))
+                    out.add(new calcite.game.BodyKinematics.Contact(pos,shape));
+            }
+        return java.util.List.copyOf(out);
+    }
+    @Override public boolean underwaterEyes(calcite.game.ExperienceOrb orb){
+        var p=orb.position();return fluid(new Vec3(p.x(),p.y()+calcite.game.ExperienceOrb.EYES-.125,p.z()))==LiveItemEntities.Fluid.WATER;
+    }
+    @Override public boolean inLavaBlock(calcite.game.ExperienceOrb orb){return fluid(orb.position())==LiveItemEntities.Fluid.LAVA;}
+    @Override public float supportFriction(calcite.game.ExperienceOrb orb,BlockPos support){return (float)groundFriction(orb.position());}
     private static Aabb box(Vec3 p){return new Aabb(p.x()-.125,p.y(),p.z()-.125,p.x()+.125,p.y()+.25,p.z()+.125);}
     private static int floor(double n){return (int)Math.floor(n);}
     @Override public LiveItemEntities.Move move(Vec3 position,Vec3 velocity){

@@ -68,6 +68,9 @@ public final class FlatTerrain {
         return new NoiseTerrain.Chunk(new NoiseTerrain.Level(minY, height), states, floor, surface,
                 Collections.nCopies(height >> 4, List.of()));
     }
+    NoiseTerrain.Column column() {
+        return new NoiseTerrain.Column(minY,terrain.clone(),oceanFloorY,surfaceY);
+    }
 
     public int worldSurface() { return surfaceY; }
     public int oceanFloor() { return oceanFloorY; }

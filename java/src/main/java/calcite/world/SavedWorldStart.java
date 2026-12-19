@@ -78,13 +78,14 @@ public final class SavedWorldStart implements AutoCloseable {
     /** A save reached publication, so the disk may contain only some of its changes. */
     public static final class SaveWriteUncertain extends IOException {
         private static final long serialVersionUID=1L;
-        public enum Part { TERRAIN, ENTITIES, PLAYER, WORLD_TIME }
+        public enum Part { TERRAIN, ENTITIES, POI, PLAYER, WORLD_TIME }
         private final Part part;
 
         private SaveWriteUncertain(Part part,Throwable cause){
             super(switch(part){
                 case TERRAIN -> "terrain write may be partial; inspect the save before reopening";
                 case ENTITIES -> "entity write may be partial; inspect the save before reopening";
+                case POI -> "POI write may be partial; inspect the save before reopening";
                 case PLAYER -> "player write may be partial and terrain may already be saved; inspect the save before reopening";
                 case WORLD_TIME -> "world time write may be partial; inspect level.dat and world clocks before reopening";
             },cause);
@@ -183,6 +184,12 @@ public final class SavedWorldStart implements AutoCloseable {
     }
 
     public LevelData metadata(){return level;}
+    /** Seed from the same saved generation settings used to open the stock worlds. */
+    public long commandSeed()throws IOException {
+        active();
+        return longValue(readData(directory("data/minecraft",true).resolve("world_gen_settings.dat"),true)
+                .children().get("seed"),true);
+    }
 
     /** Opt in to one owner-bound frontier on a locked, stock Void save; no listener or generation yet. */
     public synchronized VoidChunkFrontier openVoidFrontier(VoidChunkGeneration generation)throws IOException{
@@ -283,6 +290,12 @@ public final class SavedWorldStart implements AutoCloseable {
                                 throw new IOException("generated entity slot is not empty");
                             // Once the sidecar has been written, finish publishing terrain even if the ticket retires.
                         }
+                        if(!generated.pois().isEmpty()){
+                            var sidecar=new GeneratedPoiAnvil(poi);
+                            if(!sidecar.initializeIfAbsent(at,realm.bounds().minY()>>4,realm.bounds().sections(),
+                                    generated.pois(),(int)timestamp,()->publication.part=SaveWriteUncertain.Part.POI))
+                                throw new IOException("generated POI slot is not empty");
+                        }
                         publication.part=SaveWriteUncertain.Part.TERRAIN;
                         file.write(at,bytes,AnvilCompression.DEFLATE,(int)timestamp);
                     }catch(IOException|RuntimeException failure){
@@ -317,7 +330,10 @@ public final class SavedWorldStart implements AutoCloseable {
                     var path=region.resolve("r."+at.regionX()+"."+at.regionZ()+".mca");
                     if(!Files.readAttributes(path,BasicFileAttributes.class,NOFOLLOW_LINKS).isRegularFile())
                         throw new IOException("stock save region is not a regular file");
+                    var poiUpdate=StockPoiUpdates.prepare(poi,expected,updated,realm.bounds().minY()>>4,
+                            realm.bounds().sections());
                     boolean writing=false;
+                    boolean writingPoi=false;
                     try(var file=AnvilRegionFile.open(region,at.regionX(),at.regionZ(),true)){
                         if(!file.diagnostics().isEmpty())throw new IOException("unsafe stock save region");
                         file.checkReplacePreflight(at);
@@ -329,7 +345,16 @@ public final class SavedWorldStart implements AutoCloseable {
                         if(!permitted.get())return;
                         writing=true;
                         file.writePreflightCompressed(at,compressed,AnvilCompression.DEFLATE,(int)timestamp);
+                        if(poiUpdate.isPresent()){
+                            writingPoi=true;
+                            poiUpdate.orElseThrow().write((int)timestamp);
+                        }
                     }catch(IOException|RuntimeException failure){
+                        if(writingPoi){
+                            var fenced=new SaveWriteUncertain(SaveWriteUncertain.Part.POI,failure);
+                            uncertainSave=fenced;
+                            throw fenced;
+                        }
                         if(writing)throw fenceVoidFrontier(failure);
                         throw failure;
                     }
@@ -1180,6 +1205,13 @@ public final class SavedWorldStart implements AutoCloseable {
         public boolean naturalHealthRegeneration() throws IOException {
             active();
             return flag(rule(rules,"natural_health_regeneration"),true);
+        }
+        /** Saved environmental damage rules used by the ticketed player owner. */
+        public boolean environmentalDamage(String ruleName) throws IOException {
+            active();
+            if(!Set.of("drowning_damage","fire_damage","fall_damage").contains(ruleName))
+                throw new IllegalArgumentException("unknown environmental damage rule");
+            return flag(rule(rules,ruleName),true);
         }
         public PlayJoinPackets.Difficulty playDifficulty() { active(); return difficulty; }
         private final LoginPackets.Profile owner;

@@ -72,6 +72,23 @@ public final class ChunkNbtDocument {
         var stage = HistoricalEraPipeline.chunkFields(root,version,throughVersion);
         return new HistoricalFields(withTag(stage.data()),stage.sourceVersion(),stage.throughVersion());
     }
+
+    /** A detached chunk-layout stage. Nested entity and item migrations remain separate. */
+    public record HistoricalChunkFields(ChunkNbtDocument document,int sourceVersion,int throughVersion) {}
+
+    /** Apply the selected 1343–1519 chunk-layout stages while retaining DataVersion. */
+    public HistoricalChunkFields historicalFlatteningFieldsThrough(int throughVersion) {
+        int version = ChunkSidecarNbt.version(root,-1);
+        CompoundTag data = HistoricalFlatteningChunk.upgrade(root,version,throughVersion);
+        return new HistoricalChunkFields(withTag(data),version,throughVersion);
+    }
+
+    /** Apply selected chunk-layout stages, retaining the source DataVersion. */
+    public HistoricalChunkFields historicalChunkFieldsThrough(int throughVersion,String dimension) {
+        int version = ChunkSidecarNbt.version(root,-1);
+        CompoundTag data = HistoricalChunkStages.upgrade(root,version,throughVersion,dimension);
+        return new HistoricalChunkFields(withTag(data),version,throughVersion);
+    }
     public byte[] bytes() throws IOException { return NbtCodec.writeNamed(new Named(name, root)); }
     public Optional<String> status() {
         return root.children().get("status") instanceof StringTag tag ? Optional.of(tag.value()) : Optional.empty();

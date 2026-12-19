@@ -38,8 +38,8 @@ final class PreparedOrdinaryHelp {
     static PreparedOrdinaryHelp bind(Result admitted, int entity, PlayJoinBootstrap.EntityEvent permissions,
                                     CommandTreePacket.Tree advertised, boolean feedback) throws IOException {
         int permission = permissions.event() - 24;
-        if (permissions.entityId() != entity || permission < 0 || permission > 1 ||
-                !Arrays.equals(CommandTreePacket.write(advertised), CommandTreePacket.write(StockCommandTree.ordinary(permission))))
+        if (permissions.entityId() != entity || permission < 0 || permission > 4 ||
+                !Arrays.equals(CommandTreePacket.write(advertised), CommandTreePacket.write(StockCommandTree.player(permission))))
             throw new ProtocolException("ordinary help requires the same advertised stock tree and permission");
         return new PreparedOrdinaryHelp(admitted, permission, feedback);
     }
@@ -56,9 +56,9 @@ final class PreparedOrdinaryHelp {
 
         List<String> lines;
         try {
-            if (command.equals("help")) lines = StockCommandTree.ordinaryHelp(permission);
+            if (command.equals("help")) lines = StockCommandTree.ordinaryHelp(Math.min(permission,1));
             else if (command.startsWith("help ") && command.length() > 5)
-                lines = StockCommandTree.ordinaryHelp(permission, command.substring(5)).orElse(null);
+                lines = StockCommandTree.ordinaryHelp(Math.min(permission,1), command.substring(5)).orElse(null);
             else throw new ProtocolException("only ordinary help is supported on the prepared route");
         } catch (CommandParser.UnsupportedArgument unsupported) {
             throw new ProtocolException("unported ordinary help lookup argument", unsupported);

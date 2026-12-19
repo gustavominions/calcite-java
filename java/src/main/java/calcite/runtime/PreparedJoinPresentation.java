@@ -94,7 +94,7 @@ public final class PreparedJoinPresentation implements PreparedWorldPlay.JoinPac
         var prefix=saved.prefix(registries,acknowledged,placed,owner.advertised().maxPlayers(),
                 PreparedWorldPlay.VIEW_RADIUS,owner.simulationDistance(),false);
         var display=PreparedJoinDisplay.freshSolo(owner.advertised(),acknowledged,placed,owner.latencyMillis());
-        var commands=StockCommandTree.ordinary(owner.permissionLevel());
+        var commands=StockCommandTree.player(owner.permissionLevel());
         var permission=new PlayJoinBootstrap.EntityEvent(placed.entityId(),(byte)(24+owner.permissionLevel()));
         var recipes=owner.recipes();
         var bootstrap=new PlayJoinBootstrap.Bootstrap(prefix,recipes.update(),permission,commands,

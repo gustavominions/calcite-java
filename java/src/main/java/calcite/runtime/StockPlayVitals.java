@@ -12,7 +12,7 @@ import java.util.Set;
 
 /** Ordinary survival vitals owned by a ticketed player. Death is held until a drop and respawn owner is available. */
 public final class StockPlayVitals {
-    private static final Set<String> FIELDS=Set.of("Health","AbsorptionAmount","HurtTime","foodExhaustionLevel",
+    private static final Set<String> FIELDS=Set.of("Health","AbsorptionAmount","HurtTime","Air","Fire","fall_distance","foodExhaustionLevel",
             "foodLevel","foodSaturationLevel","foodTickTimer","XpP","XpLevel","XpTotal","XpSeed","Score","LastDeathLocation");
     private final Thread owner=Thread.currentThread();
     private PlayerStatus status;
@@ -20,20 +20,29 @@ public final class StockPlayVitals {
     private int ticks;
     private CompoundTag lastDeath;
     private final LiveConsumableEffects effects;
+    private final LivePlayerEnvironment environment;
+    private final LivePlayerEnvironment.Rules environmentRules;
     private int effectEntity;
     private java.util.function.Consumer<byte[]> effectOutput;
-    void died(String dimension,calcite.game.Vec3 p){
+    private java.util.function.Supplier<Map<calcite.game.PlayerInventory.Equipment,calcite.wire.ScalarItemStacks.Stack>> effectEquipment=Map::of;
+    void died(String dimension,calcite.game.Vec3 p,boolean keepExperience){
         check();lastDeath=new CompoundTag(Map.of("dimension",new StringTag(dimension),"pos",new IntArrayTag(new int[]{
                 (int)Math.floor(p.x()),(int)Math.floor(p.y()),(int)Math.floor(p.z())})));
+        // A disconnect before respawn must not save XP that has already been dropped.
+        if(!keepExperience)status.setExperience(0,0,0,status.xpSeed());
     }
 
     public StockPlayVitals(CompoundTag saved)throws ProtocolException {
+        this(saved,new LivePlayerEnvironment.Rules(true,true,true));
+    }
+    StockPlayVitals(CompoundTag saved,LivePlayerEnvironment.Rules rules)throws ProtocolException {
         status=PlayerStatus.read(saved,20);
         if(!Float.isFinite(status.health())||status.health()<0||status.health()>20||
                 !Float.isFinite(status.absorption())||status.absorption()<0)
             throw new ProtocolException("unsupported saved survival health");
         hurt=PlayerHurt.read(saved,status);
         effects=new LiveConsumableEffects(this,saved);
+        environment=new LivePlayerEnvironment(saved);environmentRules=java.util.Objects.requireNonNull(rules);
     }
     public java.util.Optional<byte[]> tick(int difficulty,boolean regenerates){
         check();if(status.health()<=0)return java.util.Optional.empty();hurt.tick();
@@ -46,14 +55,31 @@ public final class StockPlayVitals {
     }
     PlayerStatus status(){check();return status;}
     LiveConsumableEffects effects(){check();return effects;}
-    LiveConsumableEffects.Presentation presentation(){check();return effects.presentation(status.health());}
-    void bindEffects(int entity,java.util.function.Consumer<byte[]> output){
+    LiveConsumableEffects.Presentation presentation(calcite.game.AuthoritativeMovement.Snapshot motion){
+        check();var base=effects.presentation(status.health(),effectEquipment.get());
+        var fields=new java.util.ArrayList<>(environment.metadata(status.air(),motion));fields.addAll(base.metadata());
+        return new LiveConsumableEffects.Presentation(base.health(),base.effects(),fields,base.attributes());
+    }
+    java.util.List<byte[]> environmentTick(int entity,calcite.game.AuthoritativeMovement.Snapshot motion,
+            TicketedStockLevel level,StockPlayInventoryOwner inventory){
+        check();try{return environment.tick(entity,motion,level,environmentRules,this,inventory);}
+        catch(java.io.IOException failure){throw new java.io.UncheckedIOException(failure);}
+    }
+    PlayerHurt.Result environmentHit(float amount,StockPlayInventoryOwner inventory,boolean armor,boolean fire){
+        check();
+        if(!Float.isFinite(amount)||amount<=0||fire&&effects.chain().has(calcite.game.MobEffects.Kind.FIRE_RESISTANCE)
+                ||armor&&!inventory.plainArmor())return new PlayerHurt.Result(CombatRules.Hit.IGNORE,0,0,false);
+        return hurt.apply(amount,false,Float.MAX_VALUE,0,value->resisted(armor?inventory.armorDamage(value,true):value));
+    }
+    void bindEffects(int entity,java.util.function.Consumer<byte[]> output,
+            java.util.function.Supplier<Map<calcite.game.PlayerInventory.Equipment,calcite.wire.ScalarItemStacks.Stack>> equipment){
         check();if(effectOutput!=null)throw new IllegalStateException("effects already bound");
         effectEntity=entity;effectOutput=java.util.Objects.requireNonNull(output);
+        effectEquipment=java.util.Objects.requireNonNull(equipment);
     }
     void flushEffects(){
         check();if(effectOutput==null)return;
-        try{effects.flush(effectEntity,effectOutput);}
+        try{effects.flush(effectEntity,effectOutput,effectEquipment.get());}
         catch(java.io.IOException failure){throw new java.io.UncheckedIOException(failure);}
     }
     /** Poison is magical damage, ignores armor and cannot lower health below one. */
@@ -76,11 +102,14 @@ public final class StockPlayVitals {
             return new PlayerHurt.Result(CombatRules.Hit.IGNORE,0,0,false);
         return hurt.apply(damage,false,Float.MAX_VALUE,0.1F,amount->resisted(inventory.armorDamage(amount,true)));
     }
-    boolean canResetExperience(boolean keep){
-        check();var xp=status.experience();return keep||(xp.level()==0&&xp.total()==0&&xp.progress()==0);
+    int deathExperience(boolean keep){
+        check();return keep?0:(int)Math.min(100,Math.max(0,7L*status.experience().level()));
+    }
+    byte[] giveExperience(int amount){
+        check();status.giveExperiencePoints(amount);return experiencePacket();
     }
     void revive(boolean keep){
-        check();var prior=status;effects.clear();status=new PlayerStatus(20);
+        check();var prior=status;effects.clear();environment.reset();status=new PlayerStatus(20);
         status.setScore(prior.score());
         if(keep){var xp=prior.experience();status.setExperience(xp.progress(),xp.level(),xp.total(),prior.xpSeed());}
         hurt=PlayerHurt.read(null,status);ticks=0;
@@ -89,8 +118,8 @@ public final class StockPlayVitals {
     public byte[] healthPacket(){check();return PlayRespawnPackets.writeHealth(new PlayRespawnPackets.Health(
             status.health(),status.food(),status.saturation()));}
     /** Detach only the fields owned here. Other player state stays with the save owner. */
-    public CompoundTag snapshot(){check();return effects.write(hurt.write(status.write(
-            new CompoundTag(lastDeath==null?Map.of():Map.of("LastDeathLocation",lastDeath)))));}
+    public CompoundTag snapshot(){check();return environment.write(effects.write(hurt.write(status.write(
+            new CompoundTag(lastDeath==null?Map.of():Map.of("LastDeathLocation",lastDeath))))));}
     public static CompoundTag merge(CompoundTag prior,CompoundTag snapshot){
         var fields=new LinkedHashMap<>(prior.children());
         fields.remove("active_effects");

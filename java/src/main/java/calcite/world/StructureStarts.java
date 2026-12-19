@@ -59,6 +59,7 @@ final class StructureStarts {
     private final int sea,noiseBottom;
     private final CarverProviders.Bounds gen;
     private final NoiseTerrain terrain;
+    private final NoiseTerrain.Column flatColumn;
     private final Set<String> possibleBiomes;
     private final ClimateBiomeSource.Resolver biomes;
     private final Map<ChunkPos,List<Start>> starts=new HashMap<>();
@@ -78,7 +79,21 @@ final class StructureStarts {
         noiseBottom=dimension.minY();
         gen=new CarverProviders.Bounds(Math.max(dimension.minY(),level.minY()),Math.min(dimension.height(),level.height()),sea);
         terrain=new NoiseTerrain(settings,seed);
+        flatColumn=null;
         biomes=source.resolver(new ClimateRouter(settings,seed));
+    }
+
+    /** Flat generation uses its own constant base column and fixed biome for structure decisions. */
+    StructureStarts(SurfaceAssets surfaces,StructureAssets assets,StructurePlacements placement,long seed,
+                    NoiseTerrain.Level level,FlatWorldSettings flat,ClimateBiomeSource source,JigsawPools pools) {
+        this.assets=assets;this.surfaces=surfaces;this.placement=placement;this.seed=seed;this.level=level;
+        jigsawPools=pools;possibleBiomes=Set.copyOf(source.possibleBiomes());
+        sea=-63;noiseBottom=level.minY();gen=new CarverProviders.Bounds(level.minY(),level.height(),sea);
+        terrain=null;flatColumn=flat.terrain(level,true).column();
+        biomes=source.resolver(new ClimateRouter("minecraft:overworld",seed));
+    }
+    private NoiseTerrain.Column column(int x,int z) {
+        return flatColumn==null?terrain.column(x,z,level):flatColumn;
     }
 
     byte[] serialized(int cx,int cz) throws IOException {
@@ -321,8 +336,8 @@ final class StructureStarts {
             case "partly_buried" -> height-span+rng.nextIntBetween(2,8);
             default -> height;
         };
-        var surrounding=new NoiseTerrain.Column[] {terrain.column(box.minX,box.minZ,level),terrain.column(box.maxX,box.minZ,level),
-                terrain.column(box.minX,box.maxZ,level),terrain.column(box.maxX,box.maxZ,level)};
+        var surrounding=new NoiseTerrain.Column[] {column(box.minX,box.minZ),column(box.maxX,box.minZ),
+                column(box.minX,box.maxZ),column(box.maxX,box.maxZ)};
         int kind=oceanFloor?WorldChunk.Heightmap.OCEAN_FLOOR.mask():WorldChunk.Heightmap.WORLD_SURFACE.mask();
         while(y>min) {
             int count=0;
@@ -350,7 +365,7 @@ final class StructureStarts {
     private List<Piece> fossil(int x,int z,Set<String> allowed,WorldgenRandom random,CarverProviders.Height height) {
         x+=random.nextInt(16); z+=random.nextInt(16);
         int y=height.draw(random,gen);
-        var column=terrain.column(x,z,level);
+        var column=column(x,z);
         while(y>sea) {
             int current=state(column,y--), below=state(column,y);
             // The base-noise column here has only solid initial terrain, air, and preset/aquifer fluids.
@@ -453,7 +468,7 @@ final class StructureStarts {
     int seaLevel() { return sea; }
 
     int first(int x,int z,boolean oceanFloor) {
-        var column=terrain.column(x,z,level);
+        var column=column(x,z);
         return (column.height()==0?level.minY():oceanFloor?column.oceanFloor():column.worldSurface())-1;
     }
 

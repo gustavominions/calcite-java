@@ -14,10 +14,11 @@ final class HistoricalLegacyChunkLevels {
     private HistoricalLegacyChunkLevels() {}
 
     static CompoundTag upgrade(CompoundTag root,int from,int to) {
-        if (from < 1624 || to >= 2832)
+        if (from < 1519 || to < from || to >= 2832)
             throw new IllegalArgumentException("outside the legacy chunk Level slice");
         if (!(root.children().get("Level") instanceof CompoundTag level)) return root;
         var fields = new LinkedHashMap<>(level.children());
+        if (crosses(from,to,1624)) HistoricalTrappedChests.upgrade(fields);
         if (crosses(from,to,1905) && new StringTag("postprocessed").equals(fields.get("Status")))
             fields.put("Status",new StringTag("fullchunk"));
         if (crosses(from,to,1911)) {
