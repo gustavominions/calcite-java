@@ -11,11 +11,10 @@ import java.util.Set;
 /** Straight and branching fancy trunks, blob/bush/fancy canopies, and optional bee-nest slice of detached tree placement. */
 final class TreeDecoration {
     private static final int FLAGS=19;
-    private static final String[] FACE={"down","up","north","south","west","east"};
     private static final ChunkProperties PROPERTIES=ChunkProperties.vanilla26_4_1();
     private final FeatureProviders.Provider trunk,soil,leaf;
     private final FeaturePredicates predicates;
-    private final Set<String> replaces,logs,keepsLeaves,snow;
+    private final Set<String> replaces,logs,keepsLeaves;
     private final Set<String> trunkThrough;
     private final int base,randA,randB,height,limit,upperLimit,lower,upper,middle,clipped;
     private final boolean bush,fancyCanopy,fancyTrunk,forking,acacia,spruce,pine,ignoreVines,three;
@@ -75,7 +74,6 @@ final class TreeDecoration {
                 ?Set.copyOf(facts.resolve("block",tr.get("can_grow_through"))):Set.of();
         logs=Set.copyOf(facts.resolve("block","#minecraft:logs"));
         keepsLeaves=Set.copyOf(facts.resolve("block","#minecraft:prevents_nearby_leaf_decay"));
-        snow=Set.copyOf(facts.resolve("block","#minecraft:snow"));
         var parsed=new ArrayList<Map<?,?>>();
         for(var item:ClimateRouter.list(raw.get("decorators"))) {
             var dec=SurfaceAssets.map(item);
@@ -647,6 +645,7 @@ final class TreeDecoration {
     private int update(FeatureRegion world,Pos p,int state,int direction,int neighbor) {
         var facts=world.facts();
         String shape=facts.shape(state);
+        if(PlantNeighborTopology.handles(shape))return PlantNeighborTopology.update(shape,predicates,world,p,state,direction,neighbor);
         return switch(shape) {
             case "BlockBehaviour" -> state;
             case "BeehiveBlock" -> {
@@ -660,88 +659,9 @@ final class TreeDecoration {
                     world.schedule(false,FeatureFacts.blockId(state),p,0);
                 yield state;
             }
-            case "SnowyBlock" -> direction==1
-                    ?FeatureFacts.property(state,"snowy",snow.contains(FeatureFacts.block(neighbor))?"true":"false"):state;
-            case "VegetationBlock","SnowLayerBlock","CarpetBlock" -> predicates.survives(world,p,state)?state:FeatureRegion.AIR;
-            case "VineBlock" -> direction==0?state:FeatureWallAttachments.vine(world,p,state);
-            case "MossyCarpetBlock" -> {
-                if(!predicates.survives(world,p,state)) yield FeatureRegion.AIR;
-                int updated=MossCarpetPlacement.update(world,p,state,false);
-                yield MossCarpetPlacement.hasFaces(updated)?updated:FeatureRegion.AIR;
-            }
-            case "MultifaceBlock" -> {
-                tickWater(world,p,state);
-                yield FeatureWallAttachments.multiface(facts,state,direction,neighbor);
-            }
-            case "DoublePlantBlock","PitcherCropBlock","SmallDripleafBlock" -> {
-                if(facts.shape(state).equals("SmallDripleafBlock")) tickWater(world,p,state);
-                boolean paired=!facts.shape(state).equals("PitcherCropBlock")||value(state,"age","3")||value(state,"age","4");
-                boolean lower=!value(state,"half","upper");
-                if(paired&&direction<2&&lower==(direction==1)
-                        &&(!sameBlock(state,neighbor)||value(neighbor,"half","upper")!=lower))
-                    yield FeatureRegion.AIR;
-                yield predicates.survives(world,p,state)?state:FeatureRegion.AIR;
-            }
-            case "ShelfMushroomBlock" -> value(state,"facing",FACE[direction^1])&&!predicates.survives(world,p,state)?FeatureRegion.AIR:state;
-            case "HugeMushroomBlock" -> sameBlock(state,neighbor)?FeatureFacts.property(state,FACE[direction],"false"):state;
-            case "CocoaBlock" -> value(state,"facing",FACE[direction])&&!predicates.survives(world,p,state)?FeatureRegion.AIR:state;
             case "BaseTorchBlock" -> direction==0&&!predicates.survives(world,p,state)?FeatureRegion.AIR:state;
-            case "MangrovePropaguleBlock" -> {
-                tickWater(world,p,state);
-                yield predicates.survives(world,p,state)?state:FeatureRegion.AIR;
-            }
-            case "SeagrassBlock" -> {
-                if(!predicates.survives(world,p,state)) yield FeatureRegion.AIR;
-                world.schedule(true,1,p,0);
-                yield state;
-            }
-            case "CactusBlock","FrogspawnBlock","SeaPickleBlock","BubbleColumnBlock","ChorusFlowerBlock","ChorusPlantBlock",
-                    "GrowingPlantHeadBlock","GrowingPlantBodyBlock","AttachedStemBlock","FarmlandBlock","CreakingHeartBlock" ->
-                    PlantNeighborTopology.update(shape,predicates,world,p,state,direction,neighbor);
-            case "HangingRootsBlock","SporeBlossomBlock" -> {
-                if(direction==1&&!predicates.survives(world,p,state)) yield FeatureRegion.AIR;
-                if(facts.shape(state).equals("HangingRootsBlock")) tickWater(world,p,state);
-                yield state;
-            }
-            case "BigDripleafBlock" -> {
-                if(direction==0&&!predicates.survives(world,p,state)) yield FeatureRegion.AIR;
-                tickWater(world,p,state);
-                yield direction==1&&sameBlock(state,neighbor)
-                        ?FeatureFacts.copyProperties(SurfaceAssets.state("minecraft:big_dripleaf_stem"),state):state;
-            }
-            case "BigDripleafStemBlock" -> {
-                if(direction<2&&!predicates.survives(world,p,state))
-                    world.schedule(false,FeatureFacts.blockId(state),p,0);
-                tickWater(world,p,state);
-                yield state;
-            }
-            case "BambooSaplingBlock" -> {
-                if(!predicates.survives(world,p,state)) yield FeatureRegion.AIR;
-                yield direction==1&&FeatureFacts.block(neighbor).equals("minecraft:bamboo")
-                        ?SurfaceAssets.state("minecraft:bamboo"):state;
-            }
-            case "AmethystClusterBlock","AbstractCrystalClusterBlock","BaseCoralWallFanBlock" -> {
-                tickWater(world,p,state);
-                yield value(state,"facing",FACE[direction^1])&&!predicates.survives(world,p,state)?FeatureRegion.AIR:state;
-            }
-            case "BaseCoralPlantTypeBlock" -> {
-                tickWater(world,p,state);
-                yield direction==0&&!predicates.survives(world,p,state)?FeatureRegion.AIR:state;
-            }
-            case "HangingMossBlock" -> {
-                if(!predicates.survives(world,p,state)) world.schedule(false,FeatureFacts.blockId(state),p,0);
-                yield FeatureFacts.property(state,"tip",Boolean.toString(!sameBlock(state,world.state(p.move(0,-1,0)))));
-            }
             case "FallingBlock","BrushableBlock" -> {
                 world.schedule(false,FeatureFacts.blockId(state),p,0);
-                yield state;
-            }
-            case "PathBlock","SugarCaneBlock","BambooStalkBlock" -> {
-                if((!shape.equals("PathBlock")||direction==1)&&!predicates.survives(world,p,state))
-                    world.schedule(false,FeatureFacts.blockId(state),p,0);
-                if(shape.equals("BambooStalkBlock")&&direction==1&&sameBlock(state,neighbor)
-                        &&value(state,"age","0")&&value(neighbor,"age","1"))
-                    yield FeatureFacts.property(state,"age","1");
                 yield state;
             }
             case "MangroveRootsBlock","SlabBlock","ChainBlock","TrapDoorBlock","BaseRailBlock","EnderChestBlock",

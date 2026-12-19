@@ -73,7 +73,7 @@ final class StockTemplateJoins {
     }
 
     private static boolean handled(String shape) {
-        return switch(shape) {
+        return PlantNeighborTopology.handles(shape)||switch(shape) {
             case "StairBlock","IronBarsBlock","FenceBlock","FenceGateBlock","ChestBlock","WallBlock","DoorBlock","AbstractBedBlock",
                     "BaseTorchBlock","WallTorchBlock","RedstoneWallTorchBlock","TripWireHookBlock","PistonHeadBlock",
                     "WallBannerBlock","LadderBlock","StandingSignBlock","CeilingHangingSignBlock","WallSignBlock",
@@ -87,7 +87,7 @@ final class StockTemplateJoins {
 
     private int update(Pos pos,int state,int direction,int neighbor) {
         String shape=facts.shape(state);
-        if(!handled(shape)) return state;
+        if(PlantNeighborTopology.handles(shape))return PlantNeighborTopology.update(shape,predicates,world,pos,state,direction,neighbor);
         return switch(shape) {
             case "StairBlock" -> {
                 tickWater(pos,state);

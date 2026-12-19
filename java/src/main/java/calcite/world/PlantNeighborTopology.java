@@ -19,9 +19,110 @@ final class PlantNeighborTopology {
 
     private PlantNeighborTopology() {}
 
+    static boolean handles(String shape) {
+        return switch(shape) {
+            case "SnowyBlock","VegetationBlock","SnowLayerBlock","CarpetBlock","VineBlock","MossyCarpetBlock","MultifaceBlock",
+                    "DoublePlantBlock","PitcherCropBlock","SmallDripleafBlock","ShelfMushroomBlock","HugeMushroomBlock","CocoaBlock",
+                    "MangrovePropaguleBlock","SeagrassBlock","HangingRootsBlock","SporeBlossomBlock","BigDripleafBlock",
+                    "BigDripleafStemBlock","BambooSaplingBlock","AmethystClusterBlock","AbstractCrystalClusterBlock","HangingMossBlock",
+                    "PathBlock","SugarCaneBlock","BambooStalkBlock","CactusBlock","FrogspawnBlock","SeaPickleBlock","BubbleColumnBlock",
+                    "ChorusFlowerBlock","ChorusPlantBlock","GrowingPlantHeadBlock","GrowingPlantBodyBlock","AttachedStemBlock",
+                    "FarmlandBlock","CreakingHeartBlock","BaseCoralPlantTypeBlock","BaseCoralWallFanBlock","CoralBlock","CoralPlantBlock",
+                    "CoralFanBlock","CoralWallFanBlock" -> true;
+            default -> false;
+        };
+    }
+
     static int update(String shape,FeaturePredicates predicates,FeatureRegion world,Pos pos,int state,int direction,int neighbor) {
         var facts=world.facts();
         return switch(shape) {
+            case "SnowyBlock" -> direction==UP?FeatureFacts.property(state,"snowy",
+                    Boolean.toString(predicates.member(neighbor,"minecraft:snow"))):state;
+            case "VegetationBlock","SnowLayerBlock","CarpetBlock" -> predicates.survives(world,pos,state)?state:FeatureRegion.AIR;
+            case "VineBlock" -> direction==DOWN?state:FeatureWallAttachments.vine(world,pos,state);
+            case "MossyCarpetBlock" -> {
+                if(!predicates.survives(world,pos,state))yield FeatureRegion.AIR;
+                int changed=MossCarpetPlacement.update(world,pos,state,false);
+                yield MossCarpetPlacement.hasFaces(changed)?changed:FeatureRegion.AIR;
+            }
+            case "MultifaceBlock" -> {
+                tickWater(world,pos,state);
+                yield FeatureWallAttachments.multiface(facts,state,direction,neighbor);
+            }
+            case "DoublePlantBlock","PitcherCropBlock","SmallDripleafBlock" -> {
+                if(shape.equals("SmallDripleafBlock"))tickWater(world,pos,state);
+                boolean paired=!shape.equals("PitcherCropBlock")||value(state,"age","3")||value(state,"age","4");
+                boolean lower=!value(state,"half","upper");
+                if(paired&&direction<2&&lower==(direction==UP)
+                        &&(!same(state,neighbor)||value(neighbor,"half","upper")!=lower))yield FeatureRegion.AIR;
+                yield predicates.survives(world,pos,state)?state:FeatureRegion.AIR;
+            }
+            case "ShelfMushroomBlock" -> blockedFacing(predicates,world,pos,state,direction^1)?FeatureRegion.AIR:state;
+            case "HugeMushroomBlock" -> same(state,neighbor)
+                    ?FeatureFacts.property(state,FeaturePredicates.direction(direction),"false"):state;
+            case "CocoaBlock" -> blockedFacing(predicates,world,pos,state,direction)?FeatureRegion.AIR:state;
+            case "MangrovePropaguleBlock" -> {
+                tickWater(world,pos,state);
+                yield predicates.survives(world,pos,state)?state:FeatureRegion.AIR;
+            }
+            case "SeagrassBlock" -> {
+                if(!predicates.survives(world,pos,state))yield FeatureRegion.AIR;
+                waterTick(world,pos);
+                yield state;
+            }
+            case "HangingRootsBlock","SporeBlossomBlock" -> {
+                if(direction==UP&&!predicates.survives(world,pos,state))yield FeatureRegion.AIR;
+                if(shape.equals("HangingRootsBlock"))tickWater(world,pos,state);
+                yield state;
+            }
+            case "BigDripleafBlock" -> {
+                if(direction==DOWN&&!predicates.survives(world,pos,state))yield FeatureRegion.AIR;
+                tickWater(world,pos,state);
+                yield direction==UP&&same(state,neighbor)
+                        ?FeatureFacts.copyProperties(SurfaceAssets.state("minecraft:big_dripleaf_stem"),state):state;
+            }
+            case "BigDripleafStemBlock" -> {
+                if(direction<2&&!predicates.survives(world,pos,state))blockTick(world,pos,state);
+                tickWater(world,pos,state);
+                yield state;
+            }
+            case "BambooSaplingBlock" -> {
+                if(!predicates.survives(world,pos,state))yield FeatureRegion.AIR;
+                yield direction==UP&&FeatureFacts.block(neighbor).equals("minecraft:bamboo")?SurfaceAssets.state("minecraft:bamboo"):state;
+            }
+            case "AmethystClusterBlock","AbstractCrystalClusterBlock","BaseCoralWallFanBlock" -> {
+                tickWater(world,pos,state);
+                yield blockedFacing(predicates,world,pos,state,direction^1)?FeatureRegion.AIR:state;
+            }
+            case "BaseCoralPlantTypeBlock" -> {
+                tickWater(world,pos,state);
+                yield direction==DOWN&&!predicates.survives(world,pos,state)?FeatureRegion.AIR:state;
+            }
+            case "CoralBlock" -> {
+                coralDryTick(world,pos,state,false);
+                yield state;
+            }
+            case "CoralPlantBlock","CoralFanBlock","CoralWallFanBlock" -> {
+                boolean wall=shape.equals("CoralWallFanBlock");
+                boolean lostSupport=wall?blockedFacing(predicates,world,pos,state,direction^1)
+                        :direction==DOWN&&!predicates.survives(world,pos,state);
+                if(lostSupport)yield FeatureRegion.AIR;
+                // ProtoChunk drops the delay, but the world random still advances on a dry update.
+                if(wall)tickWater(world,pos,state);
+                coralDryTick(world,pos,state,true);
+                if(!wall)tickWater(world,pos,state);
+                yield state;
+            }
+            case "HangingMossBlock" -> {
+                if(!predicates.survives(world,pos,state))blockTick(world,pos,state);
+                yield FeatureFacts.property(state,"tip",Boolean.toString(!same(state,world.state(pos.move(0,-1,0)))));
+            }
+            case "PathBlock","SugarCaneBlock","BambooStalkBlock" -> {
+                if((!shape.equals("PathBlock")||direction==UP)&&!predicates.survives(world,pos,state))blockTick(world,pos,state);
+                if(shape.equals("BambooStalkBlock")&&direction==UP&&same(state,neighbor)
+                        &&value(state,"age","0")&&value(neighbor,"age","1"))yield FeatureFacts.property(state,"age","1");
+                yield state;
+            }
             case "CactusBlock" -> {
                 if(!predicates.survives(world,pos,state))blockTick(world,pos,state);
                 yield state;
@@ -117,6 +218,21 @@ final class PlantNeighborTopology {
     }
 
     private static void waterTick(FeatureRegion world,Pos pos) { world.schedule(true,WATER,pos,0); }
+    private static void tickWater(FeatureRegion world,Pos pos,int state) {
+        if(value(state,"waterlogged","true"))waterTick(world,pos);
+    }
+
+    private static boolean blockedFacing(FeaturePredicates predicates,FeatureRegion world,Pos pos,int state,int facing) {
+        return value(state,"facing",FeaturePredicates.direction(facing))&&!predicates.survives(world,pos,state);
+    }
+
+    private static void coralDryTick(FeatureRegion world,Pos pos,int state,boolean waterloggable) {
+        if(waterloggable&&value(state,"waterlogged","true"))return;
+        for(var step:NetherDecoration.SIDES)
+            if(world.facts().fluid(world.state(NetherDecoration.moved(pos,step)))==WATER)return;
+        world.regionRandom().nextInt(40);
+        blockTick(world,pos,state);
+    }
     private static void blockTick(FeatureRegion world,Pos pos,int state) { world.schedule(false,FeatureFacts.blockId(state),pos,0); }
     private static boolean same(int left,int right) { return FeatureFacts.blockId(left)==FeatureFacts.blockId(right); }
     private static boolean value(int state,String key,String value) { return FeatureFacts.property(state,key,value)==state; }

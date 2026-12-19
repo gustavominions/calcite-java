@@ -117,6 +117,7 @@ public final class PlacedFeatureSliceTest {
             onlyChosenTemplateLoadsAssets(facts);
             plantEdgesRetainNativeStatesAndTicks(facts);
             plantBodiesUseOneRegionRandom(facts);
+            templateJoinsRunSharedPlantTopology(facts);
         }
         System.out.println("Detached feature selection: bounded direct placement and separate decoration shapes");
     }
@@ -308,6 +309,53 @@ public final class PlacedFeatureSliceTest {
                     ==FeatureFacts.property(kelp,"age",Integer.toString(reference.nextInt(25)));
             assert world.regionRandom().nextLong()==reference.nextLong();
         }
+    }
+
+    private static void templateJoinsRunSharedPlantTopology(FeatureFacts facts) {
+        var level=new NoiseTerrain.Level(0,16);
+        var terrain=new NoiseTerrain.Chunk(level,new int[4096],new int[256],new int[256],List.of(List.of()));
+        var chunks=java.util.stream.IntStream.range(0,9).mapToObj(i->new FeatureRegion.Chunk(terrain)).toList();
+        long seed=713L;
+        var world=new FeatureRegion(0,0,facts,chunks,seed,null,null,0,16);
+        var joins=new StockTemplateJoins(world,3);
+        int stone=SurfaceAssets.state("minecraft:stone"),water=SurfaceAssets.state("minecraft:water");
+        var cactusPos=new FeatureRegion.Pos(3,4,3);
+        int cactus=SurfaceAssets.state("minecraft:cactus");
+        world.set(cactusPos,cactus,19);
+        world.set(cactusPos.move(0,-1,0),SurfaceAssets.state("minecraft:sand"),19);
+        var wall=cactusPos.move(-1,0,0);
+        world.set(wall,stone,19);
+        joins.placed(wall);
+
+        var kelpPos=new FeatureRegion.Pos(11,7,11);
+        int kelpBody=SurfaceAssets.state("minecraft:kelp_plant"),kelp=SurfaceAssets.state("minecraft:kelp");
+        world.set(kelpPos,kelpBody,19);
+        joins.placed(kelpPos);
+        for(int d=0;d<6;d++) {
+            var beside=NetherDecoration.moved(kelpPos,NetherDecoration.SIDES[d]);
+            world.set(beside,d==0?stone:water,19);
+            joins.placed(beside);
+        }
+        joins.finish();
+        var expected=new WorldgenRandom.Xoroshiro(seed).forkPositional().fromHashOf("minecraft:worldgen_region_random")
+                .forkPositional().at(0,0,0);
+        assert world.state(kelpPos)==FeatureFacts.property(kelp,"age",Integer.toString(expected.nextInt(25)));
+        assert world.state(cactusPos)==cactus;
+        assert chunks.get(4).blocksScheduled.values().stream().anyMatch(t->t.pos().equals(cactusPos)&&t.kind()==FeatureFacts.blockId(cactus));
+
+        var coralPos=new FeatureRegion.Pos(6,4,6);
+        int coral=SurfaceAssets.state("minecraft:brain_coral_block");
+        var wet=coralPos.move(0,1,0);
+        world.set(coralPos,coral,19);
+        world.set(wet,water,19);
+        var predicates=new FeaturePredicates(facts,new CarverProviders.Bounds(0,16,0));
+        assert updatePlant(predicates,world,coralPos,coral,1,water)==coral;
+        assert chunks.get(4).blocksScheduled.values().stream().noneMatch(t->t.pos().equals(coralPos));
+        world.set(wet,FeatureRegion.AIR,19);
+        assert updatePlant(predicates,world,coralPos,coral,1,FeatureRegion.AIR)==coral;
+        assert chunks.get(4).blocksScheduled.values().stream().anyMatch(t->t.pos().equals(coralPos)&&t.kind()==FeatureFacts.blockId(coral));
+        expected.nextInt(40);
+        assert world.regionRandom().nextLong()==expected.nextLong();
     }
 
     private static Map<String,Object> input(String name) {
