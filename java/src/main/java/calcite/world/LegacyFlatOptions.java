@@ -13,6 +13,10 @@ public final class LegacyFlatOptions {
     private static final String DEFAULT = "minecraft:bedrock,2*minecraft:dirt,minecraft:grass_block;1;village";
     private LegacyFlatOptions() {}
 
+    public static final class MalformedOptions extends IllegalArgumentException {
+        private MalformedOptions() { super("java.lang.IndexOutOfBoundsException: Index 1 out of bounds for length 1"); }
+    }
+
     private static Integer integer(String text) {
         try { return Integer.valueOf(text); }
         catch (NumberFormatException ignored) { return null; }
@@ -38,7 +42,7 @@ public final class LegacyFlatOptions {
             String[] block = amount[amount.length - 1].split(":", 3);
             int nameIndex = block[0].equals("minecraft") ? 1 : 0;
             if (nameIndex >= block.length)
-                throw new IllegalArgumentException("java.lang.IndexOutOfBoundsException: Index 1 out of bounds for length 1");
+                throw new MalformedOptions();
             int id;
             if (version == 3) id = HistoricalLegacyItemFormat.legacyBlockIndex("minecraft:" + block[nameIndex]) >> 4;
             else {

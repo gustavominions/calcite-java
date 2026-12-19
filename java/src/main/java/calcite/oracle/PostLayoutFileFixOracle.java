@@ -2,6 +2,8 @@ package calcite.oracle;
 
 import calcite.wire.NbtCodec.CompoundTag;
 import calcite.wire.NbtCodec.IntTag;
+import calcite.world.LegacyBuffetOptions;
+import calcite.world.LegacyFlatOptions;
 import calcite.world.CommandSnbtPrefix;
 import calcite.world.LegacyWorldSavedDataPaths;
 import calcite.world.PostLayoutWorldFileFix;
@@ -100,11 +102,20 @@ final class PostLayoutFileFixOracle {
     private static Map<String, Object> legacy(Map<String, Object> input, List<byte[]> blobs) {
         var fixture = readLegacy(input, blobs);
         boolean backup = !fixture.files.containsKey(LEVEL);
-        var packed = LegacyLevelFileFixOracle.pack(fixture.files.get(backup ? BACKUP : LEVEL));
-        var plan = packed.plan();
-        plan.savedData().forEach((name, tag) -> put(fixture.tree, name, tag));
         var startup = backup ? List.of("WARN Failed to load world data from world/level.dat",
                 "INFO Attempting to use fallback world/level.dat_old") : List.<String>of();
+        LegacyLevelFileFixOracle.Result packed;
+        try {
+            packed = LegacyLevelFileFixOracle.pack(fixture.files.get(backup ? BACKUP : LEVEL));
+        } catch (LegacyBuffetOptions.MalformedOptions | LegacyFlatOptions.MalformedOptions rejected) {
+            fixture.files.forEach((name,tag) -> put(fixture.tree,name,tag));
+            fixture.tree.put("world/session.lock", Map.of("path","world/session.lock","text","☃"));
+            var lines = new ArrayList<>(startup);
+            lines.add("INFO Starting upgrade for world \"world\"");
+            return Map.of("threw",rejected.getMessage(),"lines",lines,"tree",List.copyOf(fixture.tree.values()));
+        }
+        var plan = packed.plan();
+        plan.savedData().forEach((name, tag) -> put(fixture.tree, name, tag));
         return upgrade(fixture.tree, plan.level(), plan.info(), startup, packed.diagnostics());
     }
 

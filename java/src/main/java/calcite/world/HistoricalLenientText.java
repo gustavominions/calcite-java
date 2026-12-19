@@ -72,11 +72,29 @@ final class HistoricalLenientText {
         throw new IllegalArgumentException("unknown JSON value");
     }
 
+    static final class Failure extends IllegalArgumentException {
+        private final String syntax;
+        Failure(String syntax) { super("invalid lenient JSON"); this.syntax=syntax; }
+        String syntax() { return syntax; }
+    }
+
     private static final class Reader {
         private final String s;
         private int p;
         Reader(String s) { this.s=s; }
-        private IllegalArgumentException bad() { return new IllegalArgumentException("invalid lenient JSON"); }
+        private IllegalArgumentException bad() { return new Failure(null); }
+        private String at(int offset,String path) {
+            int line=1, start=0;
+            for (int i=0;i<offset;i++) if (s.charAt(i)=='\n') { line++; start=i+1; }
+            return " at line "+line+" column "+(offset-start+1)+" path "+path;
+        }
+        private Failure eof(String path) {
+            return new Failure("java.io.EOFException: End of input"+at(s.length(),path));
+        }
+        private Failure trailing() {
+            return new Failure("com.google.gson.stream.MalformedJsonException: Use JsonReader.setStrictness(Strictness.LENIENT) to accept malformed JSON"
+                    +at(p+1,"$")+"\nSee https://github.com/google/gson/blob/main/Troubleshooting.md#malformed-json");
+        }
         private char peek() { return p<s.length()?s.charAt(p):'\0'; }
         private void space() {
             while(p<s.length()) {
@@ -93,7 +111,7 @@ final class HistoricalLenientText {
         }
         Object read() {
             space();Object result=value(0);
-            space();if(result!=null&&p!=s.length())throw bad();
+            space();if(result!=null&&p!=s.length())throw trailing();
             return result;
         }
         private Object value(int depth) {
@@ -111,6 +129,7 @@ final class HistoricalLenientText {
         }
         private Map<String,Object> object(int depth) {
             p++;space();var out=new LinkedHashMap<String,Object>();
+            if(p==s.length() && depth==1) throw eof("$.");
             if(peek()=='}') { p++;return out; }
             while(true) {
                 space();char c=peek();

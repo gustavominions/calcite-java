@@ -46,12 +46,38 @@ final class LegacyLevelFileFixOracle {
                     case "buffet" -> buffet(compound, from);
                     default -> LegacyWorldgenSettings.upgrade(compound, Math.max(1519, from));
                 });
-            } else if (raw instanceof CompoundTag compound)
+            } else if (raw instanceof CompoundTag compound) {
+                var errors = dimensionsReadError(compound);
+                if (!errors.isEmpty()) diagnostics.add("ERROR "+String.join("; ",errors));
                 data.put(settings, HistoricalWorldgenSettings.upgrade(compound, Math.max(2551, from), 4541));
-            else diagnostics.add("ERROR Not a map: " + CommandSnbtPrefix.print(raw));
+            } else diagnostics.add("ERROR Not a map: " + CommandSnbtPrefix.print(raw));
         }
         return new Result(SplitLevelMetadataFileFix.plan(new CompoundTag(Map.of("Data", new CompoundTag(data))), 0),
                 List.copyOf(diagnostics));
+    }
+
+    private static List<String> dimensionsReadError(CompoundTag settings) {
+        if (!(settings.children().get("dimensions") instanceof CompoundTag dimensions)) return List.of();
+        var errors = new ArrayList<String>();
+        for (Tag dimension : WorldFolderPlayers.fresh(dimensions.children()).values()) {
+            String error = dimensionReadError(dimension);
+            if (error != null) errors.add(error);
+        }
+        return errors.reversed();
+    }
+
+    private static String dimensionReadError(Tag dimension) {
+        if (!(dimension instanceof CompoundTag map)) return "Not a map: "+CommandSnbtPrefix.print(dimension);
+        Tag generator = map.children().get("generator");
+        if (generator == null) return "No key generator in MapLike["+CommandSnbtPrefix.print(map)+"]";
+        if (!(generator instanceof CompoundTag g)) return "Not a map: "+CommandSnbtPrefix.print(generator);
+        Tag type = g.children().get("type");
+        if (type == null) return "No key type in MapLike["+CommandSnbtPrefix.print(g)+"]";
+        if (!(type instanceof StringTag name)) return "Not a string";
+        return switch (name.value()) {
+            case "minecraft:debug","minecraft:flat","minecraft:noise" -> null;
+            default -> "Unsupported key: "+name.value();
+        };
     }
 
     private static CompoundTag flat(CompoundTag input, int from) {

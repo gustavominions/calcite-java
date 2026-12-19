@@ -12,13 +12,23 @@ import java.util.Map;
 public final class LegacyBuffetOptions {
     private LegacyBuffetOptions() {}
 
+    public static final class MalformedOptions extends IllegalArgumentException {
+        private MalformedOptions(String message) { super(message); }
+    }
+
     public static Tag decode(String text) {
-        Object value = HistoricalLenientText.parse(text);
+        Object value;
+        try { value = HistoricalLenientText.parse(text); }
+        catch (HistoricalLenientText.Failure failed) {
+            if (failed.syntax() == null) throw failed;
+            throw new MalformedOptions("com.google.gson.JsonSyntaxException: "+failed.syntax());
+        }
         return value == null ? null : tag(value);
     }
 
     private static Tag tag(Object value) {
-        if (value == null) throw new IllegalArgumentException("null inside buffet options");
+        if (value == null) throw new MalformedOptions(
+                "java.lang.NullPointerException: Cannot invoke \"com.google.gson.JsonElement.getAsJsonPrimitive()\" because \"input\" is null");
         if (value instanceof String s) return new StringTag(s);
         if (value instanceof Boolean b) return new ByteTag((byte)(b ? 1 : 0));
         if (value instanceof NumberToken n) return number(n.text());
