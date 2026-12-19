@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Calcite Java · Progresso da portabilidade</title>
+<style>
+:root{color-scheme:dark;--bg:#10141c;--panel:#191f2a;--line:#303a4b;--text:#e8edf6;--muted:#9ba9be;--accent:#77d8bc;--blue:#84aaff;--amber:#e7ad62}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 system-ui,-apple-system,Segoe UI,sans-serif}
+main{max-width:1440px;margin:auto;padding:34px clamp(16px,4vw,64px) 60px}header{display:flex;justify-content:space-between;align-items:flex-start;gap:20px;flex-wrap:wrap;margin-bottom:28px}
+.eyebrow{color:var(--accent);font-size:11px;font-weight:750;letter-spacing:.17em;text-transform:uppercase}h1{font-size:clamp(30px,4vw,52px);letter-spacing:-.055em;line-height:1.12;margin:8px 0}h2{font-size:21px;letter-spacing:-.025em;margin:0}p{margin:5px 0}.muted,small{color:var(--muted)}a{color:var(--blue)}button,select,input{font:inherit}button,select,.file{background:#242d3b;border:1px solid var(--line);border-radius:8px;color:var(--text);padding:8px 12px;cursor:pointer}button:hover,select:hover,.file:hover{border-color:var(--blue)}button:focus-visible,select:focus-visible,a:focus-visible,.tile:focus-visible,.file:focus-within{outline:2px solid var(--blue);outline-offset:3px}
+.controls{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.file input{position:absolute;width:1px;height:1px;opacity:0}.panel,.card{background:var(--panel);border:1px solid var(--line);border-radius:15px}.panel{padding:22px;margin-top:18px}.cards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}.card{padding:18px;min-width:0}.label{font-size:12px;color:var(--muted);font-weight:650}.value{font-size:clamp(24px,3vw,40px);font-weight:730;letter-spacing:-.05em;line-height:1.25;margin:7px 0}.green{color:var(--accent)}.sub{font-size:12px;color:var(--muted)}.bar{display:flex;height:9px;border-radius:8px;overflow:hidden;background:#30394a;margin-top:12px}.bar span{display:block;min-width:0}.head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:16px}
+.notice{border-left:3px solid var(--amber);padding:9px 14px;background:#25221e;border-radius:5px;color:#e2c59b;margin:16px 0;font-size:13px}
+.map{position:relative;height:clamp(300px,39vw,490px);background:#121821;border-radius:9px;overflow:hidden}.tile{position:absolute;overflow:hidden;text-align:left;display:flex;flex-direction:column;align-items:flex-start;justify-content:flex-end;border:2px solid var(--panel);border-radius:5px;padding:9px;background:#344156;color:#f2f5fb;line-height:1.2;transition:filter .12s}.tile:hover,.tile.active{filter:brightness(1.24);border-color:#b8d0ff;z-index:2}.tile strong{font-size:clamp(11px,1.3vw,17px);overflow-wrap:anywhere}.tile small{font-size:11px;color:#e0e8f4;margin-top:4px}.tile.tiny{padding:2px}.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--muted);margin:12px 0}.dot{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px}.detail{background:#121923;border:1px solid var(--line);border-radius:9px;padding:13px 15px;min-height:58px}.lower{display:grid;grid-template-columns:1.1fr 1fr;gap:18px}.lower .panel{min-width:0}.timeline{display:grid;gap:12px}.point{padding:13px;border:1px solid var(--line);border-radius:9px;background:#151b25;text-align:left}.point.selected{border-color:var(--accent)}.point .top{display:flex;justify-content:space-between;gap:8px}.point .pct{color:var(--accent);font-weight:700}.track{height:13px;border-radius:3px;background:#2a3444;overflow:hidden;margin:9px 0 4px}.track span{display:block;height:100%;background:var(--accent)}table{width:100%;border-collapse:collapse;font-size:13px}th,td{text-align:left;padding:9px 5px;border-bottom:1px solid var(--line)}th{color:var(--muted);font-size:11px;text-transform:uppercase;letter-spacing:.06em}td:last-child,th:last-child{text-align:right;font-variant-numeric:tabular-nums}.foot{margin-top:22px;font-size:13px;color:var(--muted)}code{font-size:.9em;overflow-wrap:anywhere}.error{color:#ff9b9b}.chip{font-size:11px;border:1px solid var(--line);border-radius:20px;padding:4px 9px;color:var(--muted)}
+@media(max-width:800px){.cards{grid-template-columns:repeat(2,minmax(0,1fr))}.lower{grid-template-columns:1fr;gap:0}.panel{padding:16px}}@media(max-width:440px){main{padding-top:20px}.card{padding:12px}.tile{padding:4px}}
+</style>
+</head>
+<body>
+<main>
+<header>
+<div><div class="eyebrow">Calcite / Painel de engenharia</div><h1>Progresso da portabilidade Java</h1><p class="muted">Minecraft <span id="version"></span> · inventário do oráculo strict-math</p></div>
+<div class="controls"><label class="file">Importar replay JSON<input id="file" type="file" accept=".json,application/json"></label><button id="reset" hidden>Restaurar registro</button></div>
+</header>
+<div class="controls" style="margin-bottom:14px">
+<label>Replay <select id="replay"></select></label>
+<label>Referência <select id="axis"><option value="original_calcite">Calcite original</option><option value="vanilla_goldens">Vanilla publicado</option></select></label>
+<span class="chip" id="platform"></span>
+</div>
+<div id="notice" class="notice"></div><div id="error" class="error" role="alert"></div>
+<section class="cards" id="cards" aria-label="Métricas do replay"></section>
+<section class="panel">
+<div class="head"><div><h2>Inventário de casos</h2><p class="muted">Cada retângulo representa uma sonda. A área indica a quantidade de casos selados.</p></div>
+<label class="controls"><input type="checkbox" id="exclude"> Focar casos sem comandos</label></div>
+<div class="map" id="map" aria-label="Mapa de sondas"></div>
+<div class="legend"><span><i class="dot" style="background:#267b65"></i>Todos correspondem</span><span><i class="dot" style="background:#456aaa"></i>Correspondência parcial</span><span><i class="dot" style="background:#96613c"></i>Nenhuma correspondência</span><span><i class="dot" style="background:#344156"></i>Resultado por sonda indisponível</span></div>
+<div class="detail" id="detail" aria-live="polite">Selecione uma sonda para consultar as evidências.</div>
+</section>
+<div class="lower">
+<section class="panel"><div class="head"><div><h2>Replays registrados</h2><p class="muted">Sequência documentada de replays completos no Linux.</p></div></div><div id="plot"></div><div class="timeline" id="timeline"></div><p class="sub" style="margin-top:12px">A referência nativa mudou entre essas revisões. Os pontos mostram observações separadas e não isolam as mudanças no Java.</p></section>
+<section class="panel"><div class="head"><div><h2>Distribuição por área</h2><p class="muted">Quantidade de casos selados por área funcional.</p></div></div>
+<table><thead><tr><th>Área</th><th>Sondas</th><th>Casos</th></tr></thead><tbody id="groups"></tbody></table></section>
+</div>
+<div class="lower">
+<section class="panel"><h2>Casos não implementados</h2><p class="muted" id="breakSource"></p><div id="breakdown"></div></section>
+<section class="panel"><h2>Atividade de commits Java</h2><p class="muted" id="activitySource"></p><div id="activity"></div></section>
+</div>
+<section class="panel"><h2>Evidências e escopo</h2><p id="evidence" class="muted"></p><p class="muted">Dos seis critérios completos de lançamento, nenhum estava verificado no registro documentado. As correspondências do oráculo não medem a completude de um servidor jogável nem o esforço de engenharia.</p>
+<p class="foot">Fontes · <a href="../../docs/JAVA-PARITY-STATUS.md">Estado de paridade</a> · <a href="../reference/26.4.1-strict-manifest.json">Manifesto selado</a> · <a href="snapshots.json">Dados registrados</a></p>
+<p class="sub">SHA-256 do manifesto <code id="manifest"></code></p></section>
+</main>
+<script id="data" type="application/json">{"version": "26.4.1", "total": 85976, "probes": {"allow_list": 760, "biomes": 210, "block_entity": 348, "block_state": 104, "carvers": 227, "chunk": 13, "chunk_nbt": 265, "collections": 420, "command_parse": 74813, "datafix": 1701, "density": 842, "distance": 102, "entities_poi": 147, "environment": 92, "features": 640, "filefix": 175, "items": 1155, "level_data": 128, "levels": 270, "light": 35, "math": 73, "mth": 16, "nbt": 90, "noise": 1001, "packs": 229, "palette": 129, "ping": 5, "region": 6, "registries": 167, "rng": 182, "spawn": 21, "stats": 31, "strictmath": 73, "structures": 89, "surface": 246, "terrain": 83, "text": 363, "tickets": 274, "ticks": 193, "world_folder": 258}, "manifest_sha256": "271c9abae736856d71ab0364fa1034b6fd829015b2303de2fc2f392916387079", "activity": {"head": "300bb5351c4282bf0f207b1ba99ea0ff09d76320", "since": "42ae741125379fc7d5e439de82a5fdfe55347f87", "days": [["2026-12-19", 41]]}, "source": "../../docs/JAVA-PARITY-STATUS.md", "source_description": "Parity status, full Linux replays", "snapshots": [{"revision": "41f8fb72e57d169b469b6946b5c0d385d2552b2d", "reference": "2246d8100a78d9ab7784a3907e5d95fb0e051c80", "label": "Replay completo anterior", "platform": "Linux", "original_calcite": {"match": 81451, "java_unimplemented": 4144, "platform_excluded": 381}, "vanilla_goldens": {"match": 81447, "java_unimplemented": 4144, "platform_excluded": 381, "mismatch": 4}, "command_matches": 74813, "note": "Replay completo anterior no Linux com recibo de compila\u00e7\u00e3o nativa verificado."}, {"revision": "42ae741125379fc7d5e439de82a5fdfe55347f87", "reference": "faf2c24c2dcfba01d0c4c6195a942c7e0902e8f1", "label": "\u00daltimo replay documentado", "platform": "Linux", "original_calcite": {"match": 81861, "java_unimplemented": 3730, "platform_excluded": 385}, "vanilla_goldens": {"match": 81857, "java_unimplemented": 3730, "platform_excluded": 385, "mismatch": 4}, "command_matches": 74813, "unimplemented_breakdown": [["Migra\u00e7\u00e3o", 1418], ["Itens", 687], ["Decora\u00e7\u00f5es", 627], ["Densidade", 434], ["Outros", 564]], "breakdown_source": "Distribui\u00e7\u00e3o fornecida pelo usu\u00e1rio para os 3.730 casos n\u00e3o implementados do \u00faltimo replay.", "note": "Refer\u00eancia nativa sincronizada e hashes Vanilla publicados. A refer\u00eancia nativa difere da usada no replay anterior."}]}</script>
+<script>
+const DATA=JSON.parse(document.getElementById('data').textContent);
+const $=id=>document.getElementById(id);
+const fmt=n=>n.toLocaleString('pt-BR');
+const pct=(n,d)=>d?(100*n/d).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2})+'%':'—';
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const labels={command_parse:'Sintaxe de comandos',biomes:'Biomas',carvers:'Escavação',density:'Densidade',features:'Decorações',noise:'Ruído',structures:'Estruturas',surface:'Superfície',terrain:'Terreno',chunk_nbt:'NBT de chunks',datafix:'Migração de dados',filefix:'Migração de arquivos',level_data:'Dados de nível',levels:'Níveis',nbt:'NBT',palette:'Paleta',region:'Regiões',world_folder:'Pasta do mundo',block_entity:'Entidades de bloco',block_state:'Estados de bloco',chunk:'Chunks',distance:'Distância',entities_poi:'Entidades e pontos de interesse',environment:'Ambiente',light:'Iluminação',spawn:'Surgimento',stats:'Estatísticas',tickets:'Tickets',ticks:'Ticks',allow_list:'Lista de permissões',items:'Itens',packs:'Pacotes',ping:'Ping',registries:'Registros',text:'Texto',collections:'Coleções',math:'Matemática',mth:'Mth',rng:'Gerador aleatório',strictmath:'Matemática estrita',match:'Correspondências',java_unimplemented:'Não implementados',platform_excluded:'Excluídos pela plataforma',mismatch:'Divergências',java_error:'Erro Java',reference_error:'Erro de referência',native_error:'Erro nativo',native_not_run:'Nativo não executado',not_selected:'Não selecionados',comparison_unsupported:'Comparação não suportada',native_unimplemented:'Nativo não implementado'};
+const name=s=>labels[s]||s.replaceAll('_',' ');
+const areas=[
+ ['Sintaxe de comandos',['command_parse']],
+ ['Geração de mundo',['biomes','carvers','density','features','noise','structures','surface','terrain']],
+ ['Armazenamento e migração',['chunk_nbt','datafix','filefix','level_data','levels','nbt','palette','region','world_folder']],
+ ['Simulação de mundo',['block_entity','block_state','chunk','distance','entities_poi','environment','light','spawn','stats','tickets','ticks']],
+ ['Servidor e conteúdo',['allow_list','items','packs','ping','registries','text']],
+ ['Utilitários básicos',['collections','math','mth','rng','strictmath']]
+];
+const groupFor=p=>areas.find(a=>a[1].includes(p))?.[0]||'Outros';
+let imported=null,selectedProbe=null;
+const total=DATA.total;
+function fillReplay(){
+ const rows=DATA.snapshots.map((s,i)=>`<option value="${i}">${esc(s.label)} · ${esc(s.revision.slice(0,8))}</option>`);
+ if(imported) rows.push('<option value="import">Replay importado</option>');
+ $('replay').innerHTML=rows.join('');
+ $('replay').value=imported?'import':String(DATA.snapshots.length-1);
+ $('reset').hidden=!imported;
+}
+function current(){return $('replay').value==='import'&&imported?imported:DATA.snapshots[Number($('replay').value)]}
+function axis(){return $('axis').value}
+function statusBar(counts){
+ const colors={match:'#77d8bc',java_unimplemented:'#6588c3',platform_excluded:'#e7ad62',mismatch:'#ed7373'};
+ return Object.entries(counts).filter(([,n])=>n>0).map(([k,n])=>`<span title="${esc(name(k))}: ${fmt(n)}" style="width:${100*n/total}%;background:${colors[k]||'#8d809d'}"></span>`).join('');
+}
+function renderCards(s){
+ const counts=s[axis()], matches=counts.match||0;
+ const command=s.by_probe?.command_parse;
+ const cmd=command?(command.match||0):s.command_matches;
+ const non=total-DATA.probes.command_parse;
+ const nonMatch=cmd==null?null:matches-cmd;
+ const un=counts.java_unimplemented||0,ex=counts.platform_excluded||0;
+ $('cards').innerHTML=[
+ ['Taxa de correspondência',pct(matches,total),`${fmt(matches)} de ${fmt(total)} casos`,true],
+ ['Sem comandos',nonMatch==null?'—':pct(nonMatch,non),nonMatch==null?'Sem evidência por sonda':`${fmt(nonMatch)} de ${fmt(non)} casos`,false],
+ ['Não implementados',fmt(un),`${pct(un,total)} do inventário`,false],
+ ['Excluídos pela plataforma',fmt(ex),`${fmt(total-matches-un-ex)} outras divergências ou pendências`,false]
+ ].map(([l,v,d,g],i)=>`<article class="card"><div class="label">${l}</div><div class="value ${g?'green':''}">${v}</div><div class="sub">${d}</div>${i===0?'<div class="bar">'+statusBar(counts)+'</div>':''}</article>`).join('');
+}
+// Recursively split by weighted area along the longer dimension.
+function layout(items,x,y,w,h,out){
+ if(!items.length)return;
+ if(items.length===1){out.push({...items[0],x,y,w,h});return}
+ const sum=items.reduce((a,b)=>a+b.n,0);
+ let k=1,first=items[0].n;
+ while(k<items.length-1&&Math.abs(first+items[k].n-sum/2)<Math.abs(first-sum/2)){first+=items[k].n;k++}
+ const f=first/sum;
+ if(w>=h){layout(items.slice(0,k),x,y,w*f,h,out);layout(items.slice(k),x+w*f,y,w*(1-f),h,out)}
+ else{layout(items.slice(0,k),x,y,w,h*f,out);layout(items.slice(k),x,y+h*f,w,h*(1-f),out)}
+}
+function probeCounts(s,p){
+ if(s.by_probe)return s.by_probe[p]||null;
+ return p==='command_parse'?{match:s.command_matches}:null;
+}
+function renderMap(){
+ const s=current(), focus=$('exclude').checked;
+ const items=Object.entries(DATA.probes).filter(([p])=>!focus||p!=='command_parse').map(([p,n])=>({p,n})).sort((a,b)=>b.n-a.n);
+ const map=$('map'),out=[];layout(items,0,0,map.clientWidth||800,map.clientHeight||400,out);
+ map.innerHTML=out.map(({p,n,x,y,w,h})=>{
+  const c=probeCounts(s,p),color=!c?'#344156':c.match===n?'#267b65':c.match>0?'#456aaa':'#96613c';
+  const label=w>45&&h>25?`<strong>${esc(name(p))}</strong>`: '';
+  const count=w>85&&h>52?`<small>${fmt(n)} casos</small>`:'';
+  return `<button class="tile ${selectedProbe===p?'active':''} ${!label?'tiny':''}" data-probe="${esc(p)}" title="${esc(name(p))} · ${fmt(n)} casos" aria-label="${esc(name(p))}, ${fmt(n)} casos" style="left:${x}px;top:${y}px;width:${w}px;height:${h}px;background:${color}">${label}${count}</button>`;
+ }).join('');
+ map.querySelectorAll('button').forEach(b=>b.onclick=()=>{selectedProbe=b.dataset.probe;map.querySelectorAll('button').forEach(t=>t.classList.toggle('active',t===b));renderDetail()});
+}
+function renderDetail(){
+ const p=selectedProbe;if(!p||!DATA.probes[p]){$('detail').textContent='Selecione uma sonda para consultar as evidências.';return}
+ const c=probeCounts(current(),p);
+ const detail=c?Object.entries(c).map(([k,n])=>`${name(k)} ${fmt(n)}`).join(' · '):'Os resultados por sonda não foram publicados neste registro.';
+ $('detail').innerHTML=`<strong>${esc(name(p))}</strong> <span class="muted">· ${esc(groupFor(p))} · ${fmt(DATA.probes[p])} casos</span><p class="sub">${esc(detail)}</p>`;
+}
+function renderTimeline(){
+ const snaps=DATA.snapshots, x=i=>76+i*248/Math.max(1,snaps.length-1), y=v=>130-(v-90)*11;
+ const ticks=[90,95,100].map(v=>`<line x1="48" x2="356" y1="${y(v)}" y2="${y(v)}" stroke="#303a4b"/><text x="42" y="${y(v)+4}" text-anchor="end" fill="#9ba9be" font-size="11">${v}%</text>`).join('');
+ const points=snaps.map((s,i)=>{
+  const m=s[axis()].match||0,v=100*m/total,xx=x(i),yy=y(v),color=i===0?'#84aaff':'#77d8bc';
+  return `<circle cx="${xx}" cy="${yy}" r="6" fill="${color}"><title>${esc(s.revision.slice(0,8))} · ${pct(m,total)}</title></circle><text x="${xx}" y="${yy-13}" text-anchor="middle" fill="${color}" font-size="12" font-weight="700">${pct(m,total)}</text><text x="${xx}" y="150" text-anchor="middle" fill="#9ba9be" font-size="11">${esc(s.revision.slice(0,8))}</text><text x="${xx}" y="166" text-anchor="middle" fill="#9ba9be" font-size="10">ref. ${esc(s.reference.slice(0,8))}</text>`;
+ }).join('');
+ $('plot').innerHTML=`<svg viewBox="0 0 404 178" role="img" aria-label="Correspondência por revisão, escala de 90 a 100 por cento" style="display:block;width:100%;height:auto;max-height:220px;margin-bottom:10px"><title>Observações por revisão · escala de 90% a 100%</title>${ticks}${points}</svg>`;
+ $('timeline').innerHTML=DATA.snapshots.map((s,i)=>{
+  const m=s[axis()].match||0;
+  return `<button class="point ${String(i)===$('replay').value?'selected':''}" data-i="${i}"><div class="top"><strong>${esc(s.label)}</strong><span class="pct">${pct(m,total)}</span></div><div class="track"><span style="width:${100*m/total}%"></span></div><div class="sub">${esc(s.revision.slice(0,8))} · ${fmt(m)} / ${fmt(total)}</div></button>`;
+ }).join('');
+ $('timeline').querySelectorAll('button').forEach(b=>b.onclick=()=>{$('replay').value=b.dataset.i;selectedProbe=null;render()});
+}
+function renderGroups(){
+ const groups=new Map();
+ Object.entries(DATA.probes).forEach(([p,n])=>{const g=groupFor(p),v=groups.get(g)||[0,0];v[0]++;v[1]+=n;groups.set(g,v)});
+ $('groups').innerHTML=[...groups].sort((a,b)=>b[1][1]-a[1][1]).map(([g,[p,n]])=>`<tr><td>${esc(g)}</td><td>${p}</td><td>${fmt(n)}</td></tr>`).join('');
+}
+function renderBreakdown(s){
+ const rows=s.unimplemented_breakdown;
+ $('breakSource').textContent=rows?s.breakdown_source:'Não há distribuição por categoria publicada para este replay.';
+ $('breakdown').innerHTML=rows?rows.map(([label,n])=>`<div style="margin-top:12px"><div style="display:flex;justify-content:space-between"><span>${esc(label)}</span><strong>${fmt(n)}</strong></div><div class="track"><span style="width:${100*n/s.original_calcite.java_unimplemented}%;background:#6588c3"></span></div></div>`).join(''):'';
+}
+function renderActivity(){
+ const a=DATA.activity;
+ if(!a){$('activitySource').textContent='O histórico Git estava indisponível ao gerar este painel.';return}
+ const n=a.days.reduce((sum,[,v])=>sum+v,0),max=Math.max(1,...a.days.map(([,v])=>v));
+ $('activitySource').textContent=`${fmt(n)} commits com alterações em java/ após ${a.since.slice(0,8)} até ${a.head.slice(0,8)}. A contagem de commits não mede paridade.`;
+ $('activity').innerHTML=a.days.map(([date,count])=>`<div style="margin-top:12px"><div style="display:flex;justify-content:space-between"><span>${esc(date)}</span><strong>${fmt(count)}</strong></div><div class="track"><span style="width:${100*count/max}%;background:#6588c3"></span></div></div>`).join('');
+}
+function render(){
+ const s=current();$('platform').textContent=s.platform;
+ $('notice').textContent=imported&&$('replay').value==='import'?'Relatório importado de um arquivo local. A procedência não foi verificada independentemente.':`Registro histórico · Java ${s.revision.slice(0,8)} · Este registro não mede a versão atual do checkout.`;
+ $('evidence').textContent=imported&&$('replay').value==='import'?'As contagens foram conferidas com o total selado e os tamanhos das sondas. Confira a identidade da referência e a procedência da compilação no relatório original.':`Revisão Java ${s.revision}. Referência nativa ${s.reference}. ${s.note}`;
+ renderCards(s);renderMap();renderDetail();renderTimeline();renderBreakdown(s);
+}
+function importReport(raw){
+ const r=JSON.parse(raw);
+ if(r.schema_version!==1||r.reference?.recorded_cases!==total)throw Error('Esperado um inventário de paridade com esquema 1 para este corpus.');
+ const probes=r.reference.probes;
+ if(!probes||Object.keys(probes).length!==Object.keys(DATA.probes).length||Object.entries(DATA.probes).some(([p,n])=>probes[p]?.cases!==n))throw Error('As sondas do relatório diferem do manifesto selado.');
+ const result={platform:String(r.platform||'Imported'),revision:'imported',reference:String(r.reference.commit||'unknown'),by_probe:{}};
+ for(const a of ['original_calcite','vanilla_goldens']){
+  const row=r.axes?.[a];if(!row?.by_probe||!row.totals)throw Error('Eixo de referência ausente.');
+  let count=0, matches=0;
+  for(const [p,n] of Object.entries(DATA.probes)){
+   const c=row.by_probe[p];if(!c||Object.values(c).some(v=>!Number.isSafeInteger(v)||v<0)||Object.values(c).reduce((x,y)=>x+y,0)!==n)throw Error('Contagens de sonda inválidas.');
+   count+=n;matches+=c.match||0;
+  }
+  if(count!==total||matches!==(row.totals.match||0)||Object.values(row.totals).reduce((x,y)=>x+y,0)!==total)throw Error('Totais do eixo inválidos.');
+  result[a]=row.totals;
+  if(a===axis())result.by_probe=row.by_probe;
+ }
+ result.axes=r.axes;return result;
+}
+$('file').onchange=async e=>{
+ const f=e.target.files[0];if(!f)return;
+ try{imported=importReport(await f.text());$('error').textContent='';selectedProbe=null;fillReplay();render()}
+ catch(err){$('error').textContent=err.message}
+ e.target.value='';
+};
+$('reset').onclick=()=>{imported=null;selectedProbe=null;$('error').textContent='';fillReplay();render()};
+$('replay').onchange=()=>{selectedProbe=null;render()};
+$('axis').onchange=()=>{if(imported)imported.by_probe=imported.axes[axis()].by_probe;render()};
+$('exclude').onchange=()=>{if($('exclude').checked&&selectedProbe==='command_parse')selectedProbe=null;renderMap();renderDetail()};
+$('version').textContent=DATA.version;$('manifest').textContent=DATA.manifest_sha256;
+fillReplay();renderGroups();renderActivity();render();new ResizeObserver(()=>renderMap()).observe($('map'));
+</script>
+</body>
+</html>

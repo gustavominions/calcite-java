@@ -1,0 +1,34 @@
+{
+  "source": "../../docs/JAVA-PARITY-STATUS.md",
+  "source_description": "Parity status, full Linux replays",
+  "snapshots": [
+    {
+      "revision": "41f8fb72e57d169b469b6946b5c0d385d2552b2d",
+      "reference": "2246d8100a78d9ab7784a3907e5d95fb0e051c80",
+      "label": "Replay completo anterior",
+      "platform": "Linux",
+      "original_calcite": {"match": 81451, "java_unimplemented": 4144, "platform_excluded": 381},
+      "vanilla_goldens": {"match": 81447, "java_unimplemented": 4144, "platform_excluded": 381, "mismatch": 4},
+      "command_matches": 74813,
+      "note": "Replay completo anterior no Linux com recibo de compilação nativa verificado."
+    },
+    {
+      "revision": "42ae741125379fc7d5e439de82a5fdfe55347f87",
+      "reference": "faf2c24c2dcfba01d0c4c6195a942c7e0902e8f1",
+      "label": "Último replay documentado",
+      "platform": "Linux",
+      "original_calcite": {"match": 81861, "java_unimplemented": 3730, "platform_excluded": 385},
+      "vanilla_goldens": {"match": 81857, "java_unimplemented": 3730, "platform_excluded": 385, "mismatch": 4},
+      "command_matches": 74813,
+      "unimplemented_breakdown": [
+        ["Migração", 1418],
+        ["Itens", 687],
+        ["Decorações", 627],
+        ["Densidade", 434],
+        ["Outros", 564]
+      ],
+      "breakdown_source": "Distribuição fornecida pelo usuário para os 3.730 casos não implementados do último replay.",
+      "note": "Referência nativa sincronizada e hashes Vanilla publicados. A referência nativa difere da usada no replay anterior."
+    }
+  ]
+}
