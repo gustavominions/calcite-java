@@ -1057,21 +1057,24 @@ public final class PreparedWorldPlay implements AutoCloseable {
         var items=ticketWorld.liveItems(currentDimension(entry.join().dimension())).orElseThrow();
         var target=items.mobTarget(entity).orElseThrow();
         boolean creative=motion.profile().mode()==AuthoritativeMovement.Mode.CREATIVE;
-        if(target.type().equals("minecraft:sheep")&&calcite.world.StockItemData.name(stack.item()).equals("minecraft:shears")){
+        String item=calcite.world.StockItemData.name(stack.item());
+        if(target.type().equals("minecraft:sheep")&&item.equals("minecraft:shears")){
             var shorn=items.shearSheep(target);
             if(shorn==null)return null;
             boolean changed=!creative&&stockInventory.wearInHand(hand,stack,1);
             play.emitPreparedPeer(changed?List.of(shorn.packet(),stockInventory.contentPacket()):List.of(shorn.packet()));
             return shorn;
         }
-        var sound=items.dyeSheep(target,stack);
-        if(sound==null&&!items.feedMob(target,stack,entry.join().player()))return null;
+        boolean ageLock=item.equals("minecraft:golden_dandelion");
+        var sound=ageLock?items.useGoldenDandelion(target):items.dyeSheep(target,stack);
+        if(sound==null&&(ageLock||!items.feedMob(target,stack,entry.join().player())))return null;
         if(!creative){
             if(hand==1)inv.setWorn(off,stack.count()==1?null:
                     new calcite.wire.ScalarItemStacks.Stack(stack.item(),stack.count()-1,stack.patch()));
             else if(!stockInventory.consumeHeld(stack))throw new IllegalStateException("held stack changed");
-            play.emitPreparedPeer(List.of(stockInventory.contentPacket()));
-        }
+            var content=stockInventory.contentPacket();
+            play.emitPreparedPeer(ageLock?List.of(sound.packet(),content):List.of(content));
+        }else if(ageLock)play.emitPreparedPeer(List.of(sound.packet()));
         return sound;
     }
     Optional<byte[]> attackPlayer(PreparedWorldPlay target,calcite.wire.PlayPeerInteraction.Request request)throws IOException {

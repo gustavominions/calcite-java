@@ -1,6 +1,7 @@
 package calcite.runtime;
 
 import calcite.game.Aabb;
+import calcite.game.AnimalGrowth;
 import calcite.game.DroppedItem;
 import calcite.game.PlayerInventory;
 import calcite.game.SheepGrazing;
@@ -9,6 +10,7 @@ import calcite.wire.NbtCodec.*;
 import calcite.wire.PackedVelocity.Vec;
 import calcite.wire.PlayEntityPackets;
 import calcite.wire.PlayItemEntityPackets;
+import calcite.wire.PlaySoundPackets;
 import calcite.wire.ProtocolException;
 import calcite.wire.ScalarItemStacks;
 import calcite.wire.ScalarItemStacks.Component;
@@ -306,6 +308,17 @@ public final class LiveItemEntities {
         pendingTransfers=true;
         return residentSound(target,"minecraft:item.dye.use");
     }
+    ResidentSound useGoldenDandelion(LiveResidentMobs.Target target)throws IOException{
+        check();
+        var lock=mobs.useGoldenDandelion(target);
+        if(lock==AnimalGrowth.Lock.PASS)return null;
+        pendingTransfers=true;
+        var p=target.position();var at=new Vec3(Math.floor(p.x())+.5,Math.floor(p.y())+.5,Math.floor(p.z())+.5);
+        var holder=new PlaySoundPackets.Registered(ScalarItemStacks.builtin().stockBreakSoundId("minecraft:"+lock.sound()));
+        var packet=new PlaySoundPackets.At(holder,PlaySoundPackets.Source.PLAYERS,
+                PlaySoundPackets.Position.fromBlocks(at.x(),at.y(),at.z()),1,1,nextResidentSoundSeed()).encode();
+        return new ResidentSound(at,packet);
+    }
     ResidentSound shearSheep(LiveResidentMobs.Target target)throws IOException{
         check();
         var random=mobs.shearingRandom(target).orElse(null);
@@ -338,12 +351,12 @@ public final class LiveItemEntities {
     }
     private ResidentSound residentSound(LiveResidentMobs.Target target,String sound)throws IOException{
         var items=ScalarItemStacks.builtin();
-        long seed=RegionCounters.mix(soundSeeds+=RegionCounters.GOLDEN);
-        var holder=new calcite.wire.PlaySoundPackets.Registered(items.stockBreakSoundId(sound));
-        var packet=new calcite.wire.PlaySoundPackets.FromEntity(holder,calcite.wire.PlaySoundPackets.Source.PLAYERS,
-                target.entity(),1,1,seed).encode();
+        var holder=new PlaySoundPackets.Registered(items.stockBreakSoundId(sound));
+        var packet=new PlaySoundPackets.FromEntity(holder,PlaySoundPackets.Source.PLAYERS,
+                target.entity(),1,1,nextResidentSoundSeed()).encode();
         return new ResidentSound(target.position(),packet);
     }
+    private long nextResidentSoundSeed(){return RegionCounters.mix(soundSeeds+=RegionCounters.GOLDEN);}
     /** Reserve ordinary drops and experience before applying a lethal resident strike. */
     Runnable prepareMobStrike(LiveResidentMobs.Target target,float damage,Vec3 source)throws IOException{
         check();if(damage<=0)return null;

@@ -24,7 +24,8 @@ final class LiveResidentMobs {
             "minecraft:zombie",new Type(.6,1.95,20,false),
             "minecraft:blaze",new Type(.6,1.8,20,true));
     record View(int entity,UUID uuid,String type,Vec3 position,Vec3 velocity,float yaw,boolean ground,
-                float health,int color,boolean sheared,boolean ageLocked,boolean baby,long hearts,long grazing) {}
+                float health,int color,boolean sheared,boolean ageLocked,boolean baby,long hearts,long grazing,
+                long growthSequence,List<AnimalGrowth.Particle> growthParticles) {}
     record Hit(int entity,UUID uuid,double fraction) {}
     record Target(int entity,UUID uuid,String type,Vec3 position,Aabb box,float health,int color,boolean sheared,
                   boolean baby) {}
@@ -33,11 +34,14 @@ final class LiveResidentMobs {
     private record Player(int entity,Vec3 position,Aabb box) {}
     private static final class Mob {
         final int id;final UUID uuid;final String name;final Type type;final CompoundTag original;
-        int color;boolean sheared;final boolean ageLocked;
+        int color;boolean sheared;
+        final AnimalGrowth growth;
+        final Random growthRandom;
         final SheepGrazing grazing;
         WorldgenRandom.Legacy sheepRandom;
-        Vec3 pos,velocity;float yaw,health;boolean ground;int age,death,wander,noAction,lifeAge,love,mateTicks;
-        long hearts,grazes;UUID mate,loveCause;
+        Vec3 pos,velocity;float yaw,health;boolean ground;int age,death,wander,noAction,mateTicks;
+        long hearts,grazes,growthSequence;UUID mate;
+        List<AnimalGrowth.Particle> growthParticles=List.of();
         double dx,dz;
         UUID target;
         int repath,attackDelay;
@@ -45,23 +49,26 @@ final class LiveResidentMobs {
         Mob(int id,UUID uuid,String name,Type type,CompoundTag original,Vec3 pos,Vec3 velocity,float health,int color){
             this.id=id;this.uuid=uuid;this.name=name;this.type=type;this.original=original;
             this.pos=pos;this.velocity=velocity;this.health=health;this.color=color;
+            growth=AnimalGrowth.readFields(original).orElse(null);
+            growthRandom=growth==null?null:new Random(uuid.getMostSignificantBits());
             grazing=name.equals("minecraft:sheep")?new SheepGrazing():null;
             if(grazing!=null)sheepRandom=new WorldgenRandom.Legacy(uuid.getLeastSignificantBits());
             sheared=grazing!=null&&EntityNumbers.byteOr(original.children().get("Sheared"),0)!=0;
-            ageLocked=EntityNumbers.byteOr(original.children().get("AgeLocked"),0)!=0;
         }
         ChunkPos column(){return ChunkPos.containing(pos.x(),pos.z());}
         boolean hostile(){return name.equals("minecraft:zombie")||name.equals("minecraft:blaze");}
-        boolean baby(){return !hostile()&&lifeAge<0;}
+        boolean baby(){return growth!=null&&growth.baby();}
+        boolean canBreed(){return health>0&&growth!=null&&growth.age()==0&&growth.inLove()>0;}
         double width(){return type.width()*(baby()?.5:1);}
         double height(){return type.height()*(baby()?.5:1);}
         boolean persistent(){
             var f=original.children();
-            return f.get("PersistenceRequired") instanceof ByteTag p&&p.value()!=0
+            return (growth!=null?growth.persistent():EntityNumbers.byteOr(f.get("PersistenceRequired"),0)!=0)
                     ||f.containsKey("Leash")||f.containsKey("leash")||f.containsKey("Vehicle");
         }
         Aabb box(){double w=width()/2;return new Aabb(pos.x()-w,pos.y(),pos.z()-w,pos.x()+w,pos.y()+height(),pos.z()+w);}
-        View view(){return new View(id,uuid,name,pos,velocity,yaw,ground,health,color,sheared,ageLocked,baby(),hearts,grazes);}
+        View view(){return new View(id,uuid,name,pos,velocity,yaw,ground,health,color,sheared,
+                growth!=null&&growth.locked(),baby(),hearts,grazes,growthSequence,growthParticles);}
         CompoundTag save(){
             var f=new LinkedHashMap<String,Tag>(original.children());
             f.put("Pos",vector(pos));f.put("Motion",vector(velocity));
@@ -71,11 +78,7 @@ final class LiveResidentMobs {
             if(name.equals("minecraft:sheep")){
                 f.put("Sheared",new ByteTag((byte)(sheared?1:0)));f.put("Color",new ByteTag((byte)color));
             }
-            if(!hostile()){
-                f.put("Age",new IntTag(lifeAge));f.put("InLove",new IntTag(love));
-                if(loveCause!=null)f.put("LoveCause",LiveItemEntities.uuidTag(loveCause));
-                else f.remove("LoveCause");
-            }
+            if(growth!=null)growth.saveFields(f);
             return new CompoundTag(f);
         }
     }
@@ -116,7 +119,7 @@ final class LiveResidentMobs {
         fields.put("OnGround",new ByteTag((byte)1));fields.put("Age",new IntTag(spawn.baby()?-24000:0));
         if(name.equals("minecraft:sheep"))fields.put("Color",new ByteTag((byte)color));
         var m=new Mob(id,uuid,name,type,new CompoundTag(fields),pos,new Vec3(0,0,0),type.health(),color);
-        m.yaw=yaw;m.ground=true;m.lifeAge=spawn.baby()?-24000:0;
+        m.yaw=yaw;m.ground=true;
         mobs.put(uuid,m);dirty.add(m.column());return true;
     }
     List<Vec3> playerPositions(){return nearbyPlayers.values().stream().map(Player::position).toList();}
@@ -139,9 +142,6 @@ final class LiveResidentMobs {
         int color=(byte)EntityNumbers.intOr(f.get("Color"),0);
         if(color<0||color>=16)color=0;
         var mob=new Mob(id,uuid,name.value(),type,root,pos,vel,health,color);
-        mob.lifeAge=f.get("Age") instanceof IntTag a?a.value():0;
-        mob.love=f.get("InLove") instanceof IntTag l?Math.max(0,l.value()):0;
-        mob.loveCause=LiveItemEntities.uuid(f.get("LoveCause"));
         if(f.get("Rotation") instanceof ListTag r&&!r.elements().isEmpty()&&r.elements().getFirst() instanceof FloatTag yaw)mob.yaw=yaw.value();
         mob.ground=f.get("OnGround") instanceof ByteTag g&&g.value()!=0;
         mobs.put(uuid,mob);return true;
@@ -166,15 +166,18 @@ final class LiveResidentMobs {
     }
     boolean feed(Target target,int item,UUID player){
         var mob=mobs.get(target.uuid());
-        if(mob==null||mob.health<=0||mob.hostile()||!food(mob.name,item))return false;
-        if(mob.baby()){
-            if(mob.ageLocked)return false;
-            int seconds=Math.round((-mob.lifeAge/20)*.1f);
-            mob.lifeAge=Math.min(0,mob.lifeAge+Math.max(0,seconds)*20);
-        }else if(mob.lifeAge==0&&mob.love==0){
-            mob.love=600;mob.loveCause=player;mob.hearts++;
-        }else return false;
+        if(mob==null||mob.id!=target.entity()||mob.growth==null)return false;
+        var fed=mob.growth.feed(mob.health>0,food(mob.name,item),true,player);
+        if(fed==AnimalGrowth.Feeding.PASS)return false;
+        if(fed==AnimalGrowth.Feeding.STARTED_LOVE)mob.hearts++;
         dirty.add(mob.column());return true;
+    }
+    AnimalGrowth.Lock useGoldenDandelion(Target target){
+        var mob=mobs.get(target.uuid());
+        if(mob==null||mob.id!=target.entity()||mob.growth==null)return AnimalGrowth.Lock.PASS;
+        var lock=mob.growth.useGoldenDandelion(mob.health>0,false);
+        if(lock!=AnimalGrowth.Lock.PASS)dirty.add(mob.column());
+        return lock;
     }
     boolean dye(Target target,int color){
         var mob=mobs.get(target.uuid());
@@ -213,6 +216,7 @@ final class LiveResidentMobs {
               LiveItemEntities owner)throws IOException{
         var ticking=Set.copyOf(active);
         for(var m:List.copyOf(mobs.values())){
+            m.growthParticles=List.of();
             var from=m.column();if(!ticking.contains(from))continue;
             if(m.health<=0){
                 dirty.add(from);
@@ -222,13 +226,8 @@ final class LiveResidentMobs {
             if(despawn(m,difficulty)){
                 mobs.remove(m.uuid);dirty.add(from);continue;
             }
-            if(!m.hostile()){
-                if(m.lifeAge<0&&!m.ageLocked)m.lifeAge++;
-                else if(m.lifeAge>0)m.lifeAge--;
-                if(m.love>0&&--m.love==0){m.loveCause=null;clearMate(m);}
-            }
             boolean pursuing=m.name.equals("minecraft:zombie")&&difficulty>0&&pursue(m);
-            if(!m.hostile())pursuing=breedMovement(m,ticking,activate,owner);
+            if(m.growth!=null)pursuing=breedMovement(m,ticking,activate,owner);
             boolean eating=grazing(m,pursuing);
             if(!pursuing&&!eating&&m.wander--<=0){
                 long seed=m.uuid.getLeastSignificantBits()^((long)m.age*0x9e3779b97f4a7c15L);
@@ -245,15 +244,23 @@ final class LiveResidentMobs {
             var ask=new Vec3(v.x()*.5+m.dx,vy,v.z()*.5+m.dz);
             var moved=world.moveBody(m.pos,ask,m.width(),m.height());
             var to=ChunkPos.containing(moved.position().x(),moved.position().z());
-            if(!world.available(to)){m.velocity=new Vec3(0,0,0);continue;}
+            if(!world.available(to)){m.velocity=new Vec3(0,0,0);tickGrowth(m);dirty.add(from);continue;}
             if(!from.equals(to))activate.at(to);
             m.pos=moved.position();m.ground=moved.onGround();
             var mv=moved.velocity();
             m.velocity=new Vec3(mv.x()*.91,m.ground?0:mv.y()*.98,mv.z()*.91);
+            tickGrowth(m);
             m.age++;dirty.add(from);dirty.add(to);
             if(m.pos.y()<world.minY()-64){mobs.remove(m.uuid);deaths.addLast(m.id);}
         }
         players.clear();nearbyPlayers.clear();
+    }
+    private void tickGrowth(Mob mob){
+        if(mob.growth==null)return;
+        var tick=mob.growth.tick(true,mob.pos,(float)mob.width(),(float)mob.height(),mob.growthRandom);
+        mob.growthParticles=tick.particles();
+        if(!mob.growthParticles.isEmpty())mob.growthSequence++;
+        if(mob.mate!=null&&!mob.canBreed())clearMate(mob);
     }
     private boolean grazing(Mob mob,boolean breeding)throws IOException{
         var goal=mob.grazing;if(goal==null)return false;
@@ -265,13 +272,10 @@ final class LiveResidentMobs {
             if(!goal.canStart(at,world,mob.baby(),mob.sheepRandom::nextInt))return false;
             goal.start();mob.grazes++;mob.path.clear();mob.dx=mob.dz=0;mob.wander=0;
         }
-        var growth=new AnimalGrowth(AnimalGrowth.Kind.ORDINARY,new AnimalGrowth.Saved(mob.lifeAge,
-                EntityNumbers.intOr(mob.original.children().get("ForcedAge"),0),mob.ageLocked,mob.love,mob.loveCause,
-                mob.persistent()));
         byte wool=(byte)(mob.color|(mob.sheared?16:0));
-        var meal=goal.tick(at,feet,world,world.mobGriefing(),wool,growth);
+        var meal=goal.tick(at,feet,world,world.mobGriefing(),wool,mob.growth);
         if(meal!=null){
-            mob.sheared=(meal.wool()&16)!=0;mob.lifeAge=growth.saved().age();
+            mob.sheared=(meal.wool()&16)!=0;
             dirty.add(mob.column());
             world.graze(meal.change(),meal.food());
         }
@@ -286,14 +290,14 @@ final class LiveResidentMobs {
     }
     private boolean breedMovement(Mob mob,Set<ChunkPos> ticking,LiveExperienceOrbs.Activate activate,
                                   LiveItemEntities owner)throws IOException{
-        if(mob.love<=0||mob.lifeAge!=0){if(mob.mate!=null)clearMate(mob);return false;}
+        if(!mob.canBreed()){if(mob.mate!=null)clearMate(mob);return false;}
         Mob other=mobs.get(mob.mate);
-        if(other==null||other.health<=0||other.love<=0||other.lifeAge!=0
+        if(other==null||!other.canBreed()
                 ||!ticking.contains(other.column())||distance(mob.pos,other.pos)>8){
             if(mob.mate!=null)clearMate(mob);
             other=null;double best=8;
             for(var candidate:mobs.values()){
-                if(candidate==mob||candidate.health<=0||candidate.love<=0||candidate.lifeAge!=0
+                if(candidate==mob||!candidate.canBreed()
                         ||!candidate.name.equals(mob.name)||candidate.mate!=null
                         ||!ticking.contains(candidate.column()))continue;
                 double d=distance(mob.pos,candidate.pos);
@@ -314,8 +318,7 @@ final class LiveResidentMobs {
                     activate.at(mob.column());spawn(child);
                     xp.run();mob.hearts++;other.hearts++;
                 }
-                mob.lifeAge=other.lifeAge=6000;mob.love=other.love=0;
-                mob.loveCause=other.loveCause=null;
+                mob.growth.finishBreeding();other.growth.finishBreeding();
             }
             clearMate(mob);return false;
         }

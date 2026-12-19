@@ -73,7 +73,11 @@ public final class AnimalGrowth {
     }
 
     public Saved saved() { return new Saved(age, forcedAge, locked, inLove, loveCause, persistent); }
+    public int age() { return age; }
     public boolean baby() { return age < 0; }
+    public boolean locked() { return locked; }
+    public boolean persistent() { return persistent; }
+    public int inLove() { return inLove; }
     public int forcedAgeTimer() { return forcedAgeTimer; }
     public int lockParticleTicks() { return lockParticles; }
 

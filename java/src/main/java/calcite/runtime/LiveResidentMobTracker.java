@@ -5,6 +5,7 @@ import calcite.wire.PackedVelocity;
 import calcite.wire.PlayEntityMetadata;
 import calcite.wire.PlayEntityPackets;
 import calcite.wire.PlayJoinBootstrap;
+import calcite.wire.PlayParticlePackets;
 import calcite.world.ChunkPos;
 import java.io.IOException;
 import java.util.*;
@@ -47,6 +48,17 @@ final class LiveResidentMobTracker {
                         new PlayJoinBootstrap.EntityEvent(mob.entity(),(byte)18)));
                 if(old.grazing()!=mob.grazing())out.add(PlayJoinBootstrap.writeEntityEvent(
                         new PlayJoinBootstrap.EntityEvent(mob.entity(),(byte)10)));
+            }
+            if(old==null||old.growthSequence()!=mob.growthSequence())for(var effect:mob.growthParticles()){
+                var at=effect.at();double x=at.x()-viewer.x(),y=at.y()-viewer.y(),z=at.z()-viewer.z();
+                if(x*x+y*y+z*z>=32*32)continue;
+                var type=switch(effect.effect()){
+                    case HAPPY_VILLAGER -> PlayParticlePackets.Type.HAPPY_VILLAGER;
+                    case PAUSE_MOB_GROWTH -> PlayParticlePackets.Type.PAUSE_MOB_GROWTH;
+                    case RESET_MOB_GROWTH -> PlayParticlePackets.Type.RESET_MOB_GROWTH;
+                };
+                out.add(new PlayParticlePackets.Update(new PlayParticlePackets.Particle(type,PlayParticlePackets.Simple.INSTANCE),
+                        false,false,at.x(),at.y(),at.z(),0,0,0,0,0,0,1,PlayParticlePackets.Randomization.DEFAULT).encode());
             }
         }
         var removed=new ArrayList<Integer>();
