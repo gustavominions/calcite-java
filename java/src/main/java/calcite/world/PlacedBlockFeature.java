@@ -103,6 +103,7 @@ final class PlacedBlockFeature {
             case "minecraft:speleothem" -> new PointedCaveDecoration(m,facts)::place;
             case "minecraft:speleothem_cluster" -> new PointedCaveDecoration.Cluster(m,facts)::place;
             case "minecraft:large_speleothem" -> new LargePointedCave(m,facts)::place;
+            case "minecraft:sculk_patch" -> new SculkPatchDecoration(m,facts)::place;
             case "minecraft:vines" -> WorldIceAndVines::vine;
             case "minecraft:blue_ice" -> WorldIceAndVines::blueIce;
             case "minecraft:spike" -> {
