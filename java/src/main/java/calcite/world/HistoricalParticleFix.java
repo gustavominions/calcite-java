@@ -59,6 +59,17 @@ final class HistoricalParticleFix {
         } catch(IllegalArgumentException ignored) { }
         return new CompoundTag(out);
     }
+    /** 3818.5 componentizes the item produced by the preceding particle-string fix. */
+    static Tag componentizeGeneratedItem(Tag raw) {
+        if (!(raw instanceof CompoundTag entity) || !(entity.children().get("Particle") instanceof CompoundTag particle)
+                || !(particle.children().get("item") instanceof CompoundTag item)) return raw;
+        var options = new LinkedHashMap<>(particle.children());
+        options.put("item",HistoricalComponentItems.selected(item,3818,3819,0));
+        var fields = new LinkedHashMap<>(entity.children());
+        fields.put("Particle",new CompoundTag(options));
+        return new CompoundTag(fields);
+    }
+
     private static int floor(float value) { return (int)Math.floor(value); }
     static void upgrade(Map<String,Tag> fields,int from,int to) {
         if(from*10<38184&&to*10>=38184&&fields.get("Particle") instanceof StringTag text)

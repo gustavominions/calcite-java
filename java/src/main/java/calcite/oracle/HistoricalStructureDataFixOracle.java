@@ -182,7 +182,7 @@ final class HistoricalStructureDataFixOracle {
         }
         if (!HistoricalTerrainDataFixOracle.supportedEntity(raw,from) || !(raw instanceof CompoundTag entity)) return false;
         String kind = id(entity);
-        if (kind.equals("area_effect_cloud") || kind.equals("spawner_minecart") && from < 2831) return false;
+        if (kind.equals("spawner_minecart") && from < 2831) return false;
         if (kind.equals("frog") && from < 3087 && entity.children().get("Variant") instanceof IntTag n)
             return n.value() >= 0 && n.value() <= 2;
         return true;

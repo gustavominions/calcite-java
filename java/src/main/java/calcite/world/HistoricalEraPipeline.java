@@ -69,19 +69,33 @@ public final class HistoricalEraPipeline {
     public static Tag entityWithItems(Tag input,int from,int to) {
         typedRange(from,to);
         if (from == to || !readsEntity(input,from)) return input;
-        Tag result = from < 3819 ? HistoricalLegacyTrees.entity(input,from,Math.min(to,3819),0) : input;
-        if (to <= 3819) return HistoricalStoredStates.entity(result,from,to,0);
-        if (from < 4769) result = HistoricalTypedTrees.entity(result,Math.max(from,3819),Math.min(to,4769));
-        if (to > 4769) result = HistoricalModernData.entity(result,Math.max(from,4769),to);
-        // The 4420 cast keeps the original Particle field in the remainder.
-        if(from*10<38184&&to>=4420&&input instanceof CompoundTag old
-                &&old.children().get("Particle") instanceof StringTag particle&&result instanceof CompoundTag fixed
-                &&fixed.children().containsKey("custom_particle")) {
-            var fields=new LinkedHashMap<>(fixed.children());
-            fields.put("Particle",particle);
-            result=new CompoundTag(fields);
+        boolean cloud = "minecraft:area_effect_cloud".equals(typedId(input));
+        var original = ((CompoundTag)input).children();
+        Tag particle = cloud && from < 4420 ? original.get("Particle") : null;
+        Tag custom = cloud && from < 4420 ? original.get("custom_particle") : null;
+        boolean wasString = from * 10 < 38184 && particle instanceof StringTag;
+        boolean unreadParticle = particle != null && !(wasString || from * 10 >= 38184 && particle instanceof CompoundTag);
+        if (custom != null || unreadParticle) {
+            var typed = new LinkedHashMap<>(original);
+            typed.remove("custom_particle");
+            if (unreadParticle) typed.remove("Particle");
+            input = new CompoundTag(typed);
         }
-        return HistoricalStoredStates.entity(result,from,to,0);
+        Tag result = from < 3819 ? HistoricalLegacyTrees.entity(input,from,Math.min(to,3819),0) : input;
+        if (wasString && to >= 3819) result = HistoricalParticleFix.componentizeGeneratedItem(result);
+        if (to > 3819) {
+            if (from < 4769) result = HistoricalTypedTrees.entity(result,Math.max(from,3819),Math.min(to,4769));
+            if (to > 4769) result = HistoricalModernData.entity(result,Math.max(from,4769),to);
+        }
+        result = HistoricalStoredStates.entity(result,from,to,0);
+        // The 4420 cast writes the typed particle into custom_particle, not its legacy remainder.
+        if (custom != null || particle != null && (to >= 4420 || unreadParticle)) {
+            var fields = new LinkedHashMap<>(((CompoundTag)result).children());
+            if (custom != null) fields.putIfAbsent("custom_particle",custom);
+            if (particle != null && (to >= 4420 || unreadParticle)) fields.put("Particle",particle);
+            result = new CompoundTag(fields);
+        }
+        return result;
     }
 
     /** Upgrade a block entity and its typed item and entity fields. */
