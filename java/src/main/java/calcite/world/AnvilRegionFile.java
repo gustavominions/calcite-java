@@ -42,30 +42,43 @@ public final class AnvilRegionFile implements AutoCloseable {
     private final List<String> diagnostics = new ArrayList<>();
     private boolean closed, dirty, failedWrite;
 
+    private enum Mode { OPEN_OR_CREATE, READ_ONLY, CREATE_NEW, EXISTING }
+
     public static AnvilRegionFile open(Path regionDirectory, int rx, int rz, boolean durable) throws IOException {
-        return new AnvilRegionFile(regionDirectory, rx, rz, durable, true, null);
+        return new AnvilRegionFile(regionDirectory, rx, rz, durable, Mode.OPEN_OR_CREATE, null);
     }
 
     /** An existing region, without creation, writes or header repair side effects. */
     public static AnvilRegionFile openReadOnly(Path regionDirectory, int rx, int rz) throws IOException {
-        return new AnvilRegionFile(regionDirectory, rx, rz, false, false, null);
+        return new AnvilRegionFile(regionDirectory, rx, rz, false, Mode.READ_ONLY, null);
+    }
+
+    /** Never open a file that appeared after replay preflight, or recreate one that disappeared. */
+    static AnvilRegionFile openForReplay(Path directory, int rx, int rz, boolean missing) throws IOException {
+        return new AnvilRegionFile(directory, rx, rz, true, missing ? Mode.CREATE_NEW : Mode.EXISTING, null);
     }
 
     // Only RegionOracle uses the original repair/diagnostic semantics, inside its disposable
     // fixture directory. Public open/read/save still reject unsafe on-disk allocation.
     static AnvilRegionFile openFixture(Path directory, Consumer<FixtureDiagnostic> diagnostics) throws IOException {
-        return new AnvilRegionFile(directory, 0, 0, false, true, Objects.requireNonNull(diagnostics));
+        return new AnvilRegionFile(directory, 0, 0, false, Mode.OPEN_OR_CREATE, Objects.requireNonNull(diagnostics));
     }
 
-    private AnvilRegionFile(Path directory, int rx, int rz, boolean durable, boolean writable,
+    private AnvilRegionFile(Path directory, int rx, int rz, boolean durable, Mode mode,
                             Consumer<FixtureDiagnostic> fixtureDiagnostics) throws IOException {
-        this.rx = rx; this.rz = rz; this.durable = durable; this.writable = writable;
+        this.rx = rx; this.rz = rz; this.durable = durable; this.writable = mode != Mode.READ_ONLY;
         this.fixtureDiagnostics = fixtureDiagnostics;
         this.regionDirectory = Objects.requireNonNull(directory, "directory").toAbsolutePath().normalize();
-        if (writable) Files.createDirectories(regionDirectory);
+        if (mode == Mode.OPEN_OR_CREATE) Files.createDirectories(regionDirectory);
         Path path = regionDirectory.resolve("r." + rx + "." + rz + ".mca");
-        file = writable ? FileChannel.open(path, StandardOpenOption.CREATE, StandardOpenOption.READ, StandardOpenOption.WRITE,
-                LinkOption.NOFOLLOW_LINKS) : FileChannel.open(path, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS);
+        file = switch (mode) {
+            case READ_ONLY -> FileChannel.open(path, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS);
+            case EXISTING -> FileChannel.open(path, StandardOpenOption.READ, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
+            case CREATE_NEW -> FileChannel.open(path, StandardOpenOption.CREATE_NEW, StandardOpenOption.READ,
+                    StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
+            case OPEN_OR_CREATE -> FileChannel.open(path, StandardOpenOption.CREATE, StandardOpenOption.READ,
+                    StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
+        };
         boolean ok = false;
         try {
             loadHeader();
