@@ -1,0 +1,127 @@
+R	26.4.1	1686
+E	447	HEAD	minecraft:item.armor.equip_generic	-	minecraft:misc/pumpkinblur	-	1	0	1	0	0	minecraft:item.shears.snip
+E	597	BODY	minecraft:entity.llama.swag	minecraft:white_carpet	-	minecraft:llama,minecraft:trader_llama	1	1	1	0	1	minecraft:item.llama_carpet.unequip
+E	598	BODY	minecraft:entity.llama.swag	minecraft:orange_carpet	-	minecraft:llama,minecraft:trader_llama	1	1	1	0	1	minecraft:item.llama_carpet.unequip
+E	599	BODY	minecraft:entity.llama.swag	minecraft:magenta_carpet	-	minecraft:llama,minecraft:trader_llama	1	1	1	0	1	minecraft:item.llama_carpet.unequip
+E	600	BODY	minecraft:entity.llama.swag	minecraft:light_blue_carpet	-	minecraft:llama,minecraft:trader_llama	1	1	1	0	1	minecraft:item.llama_carpet.unequip
+E	601	BODY	minecraft:entity.llama.swag	minecraft:yellow_carpet	-	minecraft:llama,minecraft:trader_llama	1	1	1	0	1	minecraft:item.llama_carpet.unequip
+E	602	BODY	minecraft:entity.llama.swag	minecraft:lime_carpet	-	minecraft:llama,minecraft:trader_llama	1	1	1	0	1	minecraft:item.llama_carpet.unequip
+E	603	BODY	minecraft:entity.llama.swag	minecraft:pink_carpet	-	minecraft:llama,minecraft:trader_llama	1	1	1	0	1	minecraft:item.llama_carpet.unequip
+E	604	BODY	minecraft:entity.llama.swag	minecraft:gray_carpet	-	minecraft:llama,minecraft:trader_llama	1	1	1	0	1	minecraft:item.llama_carpet.unequip
+E	605	BODY	minecraft:entity.llama.swag	minecraft:light_gray_carpet	-	minecraft:llama,minecraft:trader_llama	1	1	1	0	1	minecraft:item.llama_carpet.unequip
+E	606	BODY	minecraft:entity.llama.swag	minecraft:cyan_carpet	-	minecraft:llama,minecraft:trader_llama	1	1	1	0	1	minecraft:item.llama_carpet.unequip
+E	607	BODY	minecraft:entity.llama.swag	minecraft:purple_carpet	-	minecraft:llama,minecraft:trader_llama	1	1	1	0	1	minecraft:item.llama_carpet.unequip
+E	608	BODY	minecraft:entity.llama.swag	minecraft:blue_carpet	-	minecraft:llama,minecraft:trader_llama	1	1	1	0	1	minecraft:item.llama_carpet.unequip
+E	609	BODY	minecraft:entity.llama.swag	minecraft:brown_carpet	-	minecraft:llama,minecraft:trader_llama	1	1	1	0	1	minecraft:item.llama_carpet.unequip
+E	610	BODY	minecraft:entity.llama.swag	minecraft:green_carpet	-	minecraft:llama,minecraft:trader_llama	1	1	1	0	1	minecraft:item.llama_carpet.unequip
+E	611	BODY	minecraft:entity.llama.swag	minecraft:red_carpet	-	minecraft:llama,minecraft:trader_llama	1	1	1	0	1	minecraft:item.llama_carpet.unequip
+E	612	BODY	minecraft:entity.llama.swag	minecraft:black_carpet	-	minecraft:llama,minecraft:trader_llama	1	1	1	0	1	minecraft:item.llama_carpet.unequip
+E	972	SADDLE	minecraft:entity.horse.saddle	minecraft:saddle	-	#minecraft:can_equip_saddle	1	1	1	1	1	minecraft:item.saddle.unequip
+E	973	BODY	minecraft:entity.happy_ghast.equip	minecraft:white_harness	-	#minecraft:can_equip_harness	1	1	1	1	1	minecraft:entity.happy_ghast.unequip
+E	974	BODY	minecraft:entity.happy_ghast.equip	minecraft:orange_harness	-	#minecraft:can_equip_harness	1	1	1	1	1	minecraft:entity.happy_ghast.unequip
+E	975	BODY	minecraft:entity.happy_ghast.equip	minecraft:magenta_harness	-	#minecraft:can_equip_harness	1	1	1	1	1	minecraft:entity.happy_ghast.unequip
+E	976	BODY	minecraft:entity.happy_ghast.equip	minecraft:light_blue_harness	-	#minecraft:can_equip_harness	1	1	1	1	1	minecraft:entity.happy_ghast.unequip
+E	977	BODY	minecraft:entity.happy_ghast.equip	minecraft:yellow_harness	-	#minecraft:can_equip_harness	1	1	1	1	1	minecraft:entity.happy_ghast.unequip
+E	978	BODY	minecraft:entity.happy_ghast.equip	minecraft:lime_harness	-	#minecraft:can_equip_harness	1	1	1	1	1	minecraft:entity.happy_ghast.unequip
+E	979	BODY	minecraft:entity.happy_ghast.equip	minecraft:pink_harness	-	#minecraft:can_equip_harness	1	1	1	1	1	minecraft:entity.happy_ghast.unequip
+E	980	BODY	minecraft:entity.happy_ghast.equip	minecraft:gray_harness	-	#minecraft:can_equip_harness	1	1	1	1	1	minecraft:entity.happy_ghast.unequip
+E	981	BODY	minecraft:entity.happy_ghast.equip	minecraft:light_gray_harness	-	#minecraft:can_equip_harness	1	1	1	1	1	minecraft:entity.happy_ghast.unequip
+E	982	BODY	minecraft:entity.happy_ghast.equip	minecraft:cyan_harness	-	#minecraft:can_equip_harness	1	1	1	1	1	minecraft:entity.happy_ghast.unequip
+E	983	BODY	minecraft:entity.happy_ghast.equip	minecraft:purple_harness	-	#minecraft:can_equip_harness	1	1	1	1	1	minecraft:entity.happy_ghast.unequip
+E	984	BODY	minecraft:entity.happy_ghast.equip	minecraft:blue_harness	-	#minecraft:can_equip_harness	1	1	1	1	1	minecraft:entity.happy_ghast.unequip
+E	985	BODY	minecraft:entity.happy_ghast.equip	minecraft:brown_harness	-	#minecraft:can_equip_harness	1	1	1	1	1	minecraft:entity.happy_ghast.unequip
+E	986	BODY	minecraft:entity.happy_ghast.equip	minecraft:green_harness	-	#minecraft:can_equip_harness	1	1	1	1	1	minecraft:entity.happy_ghast.unequip
+E	987	BODY	minecraft:entity.happy_ghast.equip	minecraft:red_harness	-	#minecraft:can_equip_harness	1	1	1	1	1	minecraft:entity.happy_ghast.unequip
+E	988	BODY	minecraft:entity.happy_ghast.equip	minecraft:black_harness	-	#minecraft:can_equip_harness	1	1	1	1	1	minecraft:entity.happy_ghast.unequip
+E	997	CHEST	minecraft:item.armor.equip_elytra	minecraft:elytra	-	-	1	1	0	0	0	minecraft:item.shears.snip
+E	1024	HEAD	minecraft:item.armor.equip_turtle	minecraft:turtle_scute	-	-	1	1	1	0	0	minecraft:item.shears.snip
+E	1027	BODY	minecraft:item.armor.equip_wolf	minecraft:armadillo_scute	-	minecraft:wolf	1	1	1	0	1	minecraft:item.armor.unequip_wolf
+T	1048	1	2	0	minecraft:cobweb	15.0	1	#minecraft:sword_instantly_mines	3.4028235e+38	-	#minecraft:sword_efficient	1.5	-
+T	1049	1	1	1	#minecraft:incorrect_for_wooden_tool	-	0	#minecraft:mineable/shovel	2.0	1
+T	1050	1	1	1	#minecraft:incorrect_for_wooden_tool	-	0	#minecraft:mineable/pickaxe	2.0	1
+T	1051	1	1	1	#minecraft:incorrect_for_wooden_tool	-	0	#minecraft:mineable/axe	2.0	1
+T	1052	1	1	1	#minecraft:incorrect_for_wooden_tool	-	0	#minecraft:mineable/hoe	2.0	1
+T	1053	1	2	0	minecraft:cobweb	15.0	1	#minecraft:sword_instantly_mines	3.4028235e+38	-	#minecraft:sword_efficient	1.5	-
+T	1054	1	1	1	#minecraft:incorrect_for_copper_tool	-	0	#minecraft:mineable/shovel	5.0	1
+T	1055	1	1	1	#minecraft:incorrect_for_copper_tool	-	0	#minecraft:mineable/pickaxe	5.0	1
+T	1056	1	1	1	#minecraft:incorrect_for_copper_tool	-	0	#minecraft:mineable/axe	5.0	1
+T	1057	1	1	1	#minecraft:incorrect_for_copper_tool	-	0	#minecraft:mineable/hoe	5.0	1
+T	1058	1	2	0	minecraft:cobweb	15.0	1	#minecraft:sword_instantly_mines	3.4028235e+38	-	#minecraft:sword_efficient	1.5	-
+T	1059	1	1	1	#minecraft:incorrect_for_stone_tool	-	0	#minecraft:mineable/shovel	4.0	1
+T	1060	1	1	1	#minecraft:incorrect_for_stone_tool	-	0	#minecraft:mineable/pickaxe	4.0	1
+T	1061	1	1	1	#minecraft:incorrect_for_stone_tool	-	0	#minecraft:mineable/axe	4.0	1
+T	1062	1	1	1	#minecraft:incorrect_for_stone_tool	-	0	#minecraft:mineable/hoe	4.0	1
+T	1063	1	2	0	minecraft:cobweb	15.0	1	#minecraft:sword_instantly_mines	3.4028235e+38	-	#minecraft:sword_efficient	1.5	-
+T	1064	1	1	1	#minecraft:incorrect_for_gold_tool	-	0	#minecraft:mineable/shovel	12.0	1
+T	1065	1	1	1	#minecraft:incorrect_for_gold_tool	-	0	#minecraft:mineable/pickaxe	12.0	1
+T	1066	1	1	1	#minecraft:incorrect_for_gold_tool	-	0	#minecraft:mineable/axe	12.0	1
+T	1067	1	1	1	#minecraft:incorrect_for_gold_tool	-	0	#minecraft:mineable/hoe	12.0	1
+T	1068	1	2	0	minecraft:cobweb	15.0	1	#minecraft:sword_instantly_mines	3.4028235e+38	-	#minecraft:sword_efficient	1.5	-
+T	1069	1	1	1	#minecraft:incorrect_for_iron_tool	-	0	#minecraft:mineable/shovel	6.0	1
+T	1070	1	1	1	#minecraft:incorrect_for_iron_tool	-	0	#minecraft:mineable/pickaxe	6.0	1
+T	1071	1	1	1	#minecraft:incorrect_for_iron_tool	-	0	#minecraft:mineable/axe	6.0	1
+T	1072	1	1	1	#minecraft:incorrect_for_iron_tool	-	0	#minecraft:mineable/hoe	6.0	1
+T	1073	1	2	0	minecraft:cobweb	15.0	1	#minecraft:sword_instantly_mines	3.4028235e+38	-	#minecraft:sword_efficient	1.5	-
+T	1074	1	1	1	#minecraft:incorrect_for_diamond_tool	-	0	#minecraft:mineable/shovel	8.0	1
+T	1075	1	1	1	#minecraft:incorrect_for_diamond_tool	-	0	#minecraft:mineable/pickaxe	8.0	1
+T	1076	1	1	1	#minecraft:incorrect_for_diamond_tool	-	0	#minecraft:mineable/axe	8.0	1
+T	1077	1	1	1	#minecraft:incorrect_for_diamond_tool	-	0	#minecraft:mineable/hoe	8.0	1
+T	1078	1	2	0	minecraft:cobweb	15.0	1	#minecraft:sword_instantly_mines	3.4028235e+38	-	#minecraft:sword_efficient	1.5	-
+T	1079	1	1	1	#minecraft:incorrect_for_netherite_tool	-	0	#minecraft:mineable/shovel	9.0	1
+T	1080	1	1	1	#minecraft:incorrect_for_netherite_tool	-	0	#minecraft:mineable/pickaxe	9.0	1
+T	1081	1	1	1	#minecraft:incorrect_for_netherite_tool	-	0	#minecraft:mineable/axe	9.0	1
+T	1082	1	1	1	#minecraft:incorrect_for_netherite_tool	-	0	#minecraft:mineable/hoe	9.0	1
+E	1091	HEAD	minecraft:item.armor.equip_leather	minecraft:leather	-	-	1	1	1	0	0	minecraft:item.shears.snip
+E	1092	CHEST	minecraft:item.armor.equip_leather	minecraft:leather	-	-	1	1	1	0	0	minecraft:item.shears.snip
+E	1093	LEGS	minecraft:item.armor.equip_leather	minecraft:leather	-	-	1	1	1	0	0	minecraft:item.shears.snip
+E	1094	FEET	minecraft:item.armor.equip_leather	minecraft:leather	-	-	1	1	1	0	0	minecraft:item.shears.snip
+E	1095	HEAD	minecraft:item.armor.equip_copper	minecraft:copper	-	-	1	1	1	0	0	minecraft:item.shears.snip
+E	1096	CHEST	minecraft:item.armor.equip_copper	minecraft:copper	-	-	1	1	1	0	0	minecraft:item.shears.snip
+E	1097	LEGS	minecraft:item.armor.equip_copper	minecraft:copper	-	-	1	1	1	0	0	minecraft:item.shears.snip
+E	1098	FEET	minecraft:item.armor.equip_copper	minecraft:copper	-	-	1	1	1	0	0	minecraft:item.shears.snip
+E	1099	HEAD	minecraft:item.armor.equip_chain	minecraft:chainmail	-	-	1	1	1	0	0	minecraft:item.shears.snip
+E	1100	CHEST	minecraft:item.armor.equip_chain	minecraft:chainmail	-	-	1	1	1	0	0	minecraft:item.shears.snip
+E	1101	LEGS	minecraft:item.armor.equip_chain	minecraft:chainmail	-	-	1	1	1	0	0	minecraft:item.shears.snip
+E	1102	FEET	minecraft:item.armor.equip_chain	minecraft:chainmail	-	-	1	1	1	0	0	minecraft:item.shears.snip
+E	1103	HEAD	minecraft:item.armor.equip_iron	minecraft:iron	-	-	1	1	1	0	0	minecraft:item.shears.snip
+E	1104	CHEST	minecraft:item.armor.equip_iron	minecraft:iron	-	-	1	1	1	0	0	minecraft:item.shears.snip
+E	1105	LEGS	minecraft:item.armor.equip_iron	minecraft:iron	-	-	1	1	1	0	0	minecraft:item.shears.snip
+E	1106	FEET	minecraft:item.armor.equip_iron	minecraft:iron	-	-	1	1	1	0	0	minecraft:item.shears.snip
+E	1107	HEAD	minecraft:item.armor.equip_diamond	minecraft:diamond	-	-	1	1	1	0	0	minecraft:item.shears.snip
+E	1108	CHEST	minecraft:item.armor.equip_diamond	minecraft:diamond	-	-	1	1	1	0	0	minecraft:item.shears.snip
+E	1109	LEGS	minecraft:item.armor.equip_diamond	minecraft:diamond	-	-	1	1	1	0	0	minecraft:item.shears.snip
+E	1110	FEET	minecraft:item.armor.equip_diamond	minecraft:diamond	-	-	1	1	1	0	0	minecraft:item.shears.snip
+E	1111	HEAD	minecraft:item.armor.equip_gold	minecraft:gold	-	-	1	1	1	0	0	minecraft:item.shears.snip
+E	1112	CHEST	minecraft:item.armor.equip_gold	minecraft:gold	-	-	1	1	1	0	0	minecraft:item.shears.snip
+E	1113	LEGS	minecraft:item.armor.equip_gold	minecraft:gold	-	-	1	1	1	0	0	minecraft:item.shears.snip
+E	1114	FEET	minecraft:item.armor.equip_gold	minecraft:gold	-	-	1	1	1	0	0	minecraft:item.shears.snip
+E	1115	HEAD	minecraft:item.armor.equip_netherite	minecraft:netherite	-	-	1	1	1	0	0	minecraft:item.shears.snip
+E	1116	CHEST	minecraft:item.armor.equip_netherite	minecraft:netherite	-	-	1	1	1	0	0	minecraft:item.shears.snip
+E	1117	LEGS	minecraft:item.armor.equip_netherite	minecraft:netherite	-	-	1	1	1	0	0	minecraft:item.shears.snip
+E	1118	FEET	minecraft:item.armor.equip_netherite	minecraft:netherite	-	-	1	1	1	0	0	minecraft:item.shears.snip
+T	1279	1	1	1	minecraft:cobweb	15.0	1	#minecraft:shears_extreme_breaking_speed	15.0	-	#minecraft:shears_major_breaking_speed	5.0	-	#minecraft:shears_minor_breaking_speed	2.0	-
+T	1399	1	2	0
+E	1409	HEAD	minecraft:item.armor.equip_generic	-	-	-	1	0	1	0	0	minecraft:item.shears.snip
+V	1409	minecraft:skeleton	0.5
+E	1410	HEAD	minecraft:item.armor.equip_generic	-	-	-	1	0	1	0	0	minecraft:item.shears.snip
+E	1411	HEAD	minecraft:item.armor.equip_generic	-	-	-	1	0	1	0	0	minecraft:item.shears.snip
+E	1412	HEAD	minecraft:item.armor.equip_generic	-	-	-	1	0	1	0	0	minecraft:item.shears.snip
+V	1412	minecraft:zombie	0.5
+E	1413	HEAD	minecraft:item.armor.equip_generic	-	-	-	1	0	1	0	0	minecraft:item.shears.snip
+V	1413	minecraft:creeper	0.5
+E	1414	HEAD	minecraft:item.armor.equip_generic	-	-	-	1	0	1	0	0	minecraft:item.shears.snip
+E	1415	HEAD	minecraft:item.armor.equip_generic	-	-	-	1	0	1	0	0	minecraft:item.shears.snip
+V	1415	minecraft:piglin,minecraft:piglin_brute	0.5
+E	1431	BODY	minecraft:entity.horse.armor	minecraft:copper	-	#minecraft:can_wear_horse_armor	1	1	0	0	1	minecraft:item.horse_armor.unequip
+E	1432	BODY	minecraft:entity.horse.armor	minecraft:iron	-	#minecraft:can_wear_horse_armor	1	1	0	0	1	minecraft:item.horse_armor.unequip
+E	1433	BODY	minecraft:entity.horse.armor	minecraft:gold	-	#minecraft:can_wear_horse_armor	1	1	0	0	1	minecraft:item.horse_armor.unequip
+E	1434	BODY	minecraft:entity.horse.armor	minecraft:diamond	-	#minecraft:can_wear_horse_armor	1	1	0	0	1	minecraft:item.horse_armor.unequip
+E	1435	BODY	minecraft:entity.horse.armor	minecraft:netherite	-	#minecraft:can_wear_horse_armor	1	1	0	0	1	minecraft:item.horse_armor.unequip
+E	1436	BODY	minecraft:entity.horse.armor	minecraft:leather	-	#minecraft:can_wear_horse_armor	1	1	0	0	1	minecraft:item.horse_armor.unequip
+E	1471	OFFHAND	minecraft:item.armor.equip_generic	-	-	-	1	0	1	0	0	minecraft:item.shears.snip
+T	1509	1	2	0
+E	1511	BODY	minecraft:item.armor.equip_nautilus	minecraft:iron	-	#minecraft:can_wear_nautilus_armor	1	1	0	1	1	minecraft:item.armor.unequip_nautilus
+E	1512	BODY	minecraft:item.armor.equip_nautilus	minecraft:gold	-	#minecraft:can_wear_nautilus_armor	1	1	0	1	1	minecraft:item.armor.unequip_nautilus
+E	1513	BODY	minecraft:item.armor.equip_nautilus	minecraft:diamond	-	#minecraft:can_wear_nautilus_armor	1	1	0	1	1	minecraft:item.armor.unequip_nautilus
+E	1514	BODY	minecraft:item.armor.equip_nautilus	minecraft:netherite	-	#minecraft:can_wear_nautilus_armor	1	1	0	1	1	minecraft:item.armor.unequip_nautilus
+E	1515	BODY	minecraft:item.armor.equip_nautilus	minecraft:copper	-	#minecraft:can_wear_nautilus_armor	1	1	0	1	1	minecraft:item.armor.unequip_nautilus

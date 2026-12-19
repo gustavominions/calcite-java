@@ -79,6 +79,9 @@ C	31	minecraft:enchantable
 C	33	minecraft:repairable
 C	38	minecraft:piercing_weapon
 C	44	minecraft:villager_food
+C	28	minecraft:tool
+C	32	minecraft:equippable
+C	88	minecraft:mob_visibility
 S	0	minecraft:entity.allay.ambient_with_item
 S	1	minecraft:entity.allay.ambient_without_item
 S	2	minecraft:entity.allay.death

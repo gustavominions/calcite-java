@@ -1,6 +1,7 @@
 package calcite.wire;
 
 import calcite.wire.NbtCodec.*;
+import calcite.world.VanillaWorldRegistries;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
@@ -107,7 +108,7 @@ public final class StockItemUseData {
         }
     }
 
-    public enum Registry { ITEMS, DAMAGE }
+    public enum Registry { ITEMS, DAMAGE, BLOCKS, ENTITIES }
     public record References(Registry registry, String tag, List<String> names) {
         public References {
             Objects.requireNonNull(registry);
@@ -137,10 +138,22 @@ public final class StockItemUseData {
             for (int i = 1; i < count; i++) {
                 int id = r.varInt();
                 if (id < 0) throw new ProtocolException("invalid stock reference ID");
-                if (registry == Registry.ITEMS) {
-                    if (id >= items.itemCount()) throw new ProtocolException("unknown stock item reference");
-                    names.add(items.item(id).key());
-                } else names.add(new StockItemTuning.DamageType(id).name());
+                names.add(switch (registry) {
+                    case ITEMS -> {
+                        if (id >= items.itemCount()) throw new ProtocolException("unknown stock item reference");
+                        yield items.item(id).key();
+                    }
+                    case DAMAGE -> new StockItemTuning.DamageType(id).name();
+                    case BLOCKS -> {
+                        var blocks = VanillaWorldRegistries.v26_4_1();
+                        if (id >= blocks.blockTypeCount()) throw new ProtocolException("unknown stock block reference");
+                        yield blocks.blockName(id);
+                    }
+                    case ENTITIES -> {
+                        if (id >= EntityNames.NAMES.size()) throw new ProtocolException("unknown stock entity reference");
+                        yield EntityNames.NAMES.get(id);
+                    }
+                });
             }
             return new References(registry, null, names);
         }
@@ -157,11 +170,15 @@ public final class StockItemUseData {
     }
 
     public static int referenceId(ScalarItemStacks items, Registry registry, String name) {
-        if (registry == Registry.DAMAGE) {
-            var found = StockItemTuning.DamageType.parse(name);
-            return found == null ? -1 : found.id();
-        }
-        return items.stockItemId(name);
+        return switch (registry) {
+            case DAMAGE -> {
+                var found = StockItemTuning.DamageType.parse(name);
+                yield found == null ? -1 : found.id();
+            }
+            case ITEMS -> items.stockItemId(name);
+            case BLOCKS -> VanillaWorldRegistries.v26_4_1().blockTypeId(name);
+            case ENTITIES -> EntityNames.NAMES.indexOf(name);
+        };
     }
     static Descriptor read(ScalarItemStacks items, PacketReader r, ScalarItemStacks.Component key) throws ProtocolException {
         try {
@@ -181,14 +198,14 @@ public final class StockItemUseData {
         }
     }
 
-    private static String readSound(ScalarItemStacks items, PacketReader r) throws ProtocolException {
+    static String readSound(ScalarItemStacks items, PacketReader r) throws ProtocolException {
         if (!r.bool()) return null;
         int holder = r.varInt();
         if (holder <= 0) throw new ProtocolException("only named stock sounds are projected");
         try { return items.stockBreakSoundName(holder - 1); }
         catch (IndexOutOfBoundsException invalid) { throw new ProtocolException("unknown stock sound"); }
     }
-    private static void writeSound(ScalarItemStacks items, PacketWriter w, String sound) throws ProtocolException {
+    static void writeSound(ScalarItemStacks items, PacketWriter w, String sound) throws ProtocolException {
         w.bool(sound != null);
         if (sound == null) return;
         int id = items.stockSoundId(sound);
@@ -197,23 +214,43 @@ public final class StockItemUseData {
     }
     private static boolean within(float value, float max) { return value >= 0 && value <= max; }
 
+    private static final class EntityNames {
+        private static final List<String> NAMES = load();
+        private static List<String> load() {
+            var names = new ArrayList<String>();
+            try (var in = StockItemUseData.class.getResourceAsStream("/calcite/wire/stock-item-entities-26.4.1.txt");
+                 var reader = new BufferedReader(new InputStreamReader(Objects.requireNonNull(in), StandardCharsets.US_ASCII))) {
+                for (String row; (row = reader.readLine()) != null;) {
+                    if (names.size() > 200 || !ScalarItemStacks.stockModelId(row) || names.contains(row))
+                        throw new IOException("invalid stock entity holder");
+                    names.add(row);
+                }
+                if (names.size() != 163) throw new IOException("invalid stock entity holder count");
+                return List.copyOf(names);
+            } catch (IOException invalid) {
+                throw new IllegalStateException("cannot load stock entity holders", invalid);
+            }
+        }
+    }
+
     private static final class StockTags {
         private static final Map<Registry,Set<String>> TAGS = load();
         static boolean allowed(Registry registry,String name) { return TAGS.get(registry).contains(name); }
         private static Map<Registry,Set<String>> load() {
-            var item = new HashSet<String>();
-            var damage = new HashSet<String>();
+            var staged = new java.util.EnumMap<Registry,Set<String>>(Registry.class);
+            for (var type : Registry.values()) staged.put(type, new HashSet<>());
             try (var in = StockItemUseData.class.getResourceAsStream("/calcite/wire/stock-item-use-tags-26.4.1.tsv");
                  var reader = new BufferedReader(new InputStreamReader(Objects.requireNonNull(in), StandardCharsets.US_ASCII))) {
                 for (String row; (row = reader.readLine()) != null;) {
                     String[] f = row.split("\t", -1);
                     if (f.length != 2 || !ScalarItemStacks.stockModelId(f[1])) throw new IOException("invalid pinned stock holder tag");
-                    if (!(Registry.valueOf(f[0]) == Registry.ITEMS ? item : damage).add(f[1])) throw new IOException("duplicate stock holder tag");
+                    if (!staged.get(Registry.valueOf(f[0])).add(f[1])) throw new IOException("duplicate stock holder tag");
                 }
             } catch (IOException | IllegalArgumentException invalid) {
                 throw new IllegalStateException("cannot load pinned stock holder tags", invalid);
             }
-            return Map.of(Registry.ITEMS, Set.copyOf(item), Registry.DAMAGE, Set.copyOf(damage));
+            staged.replaceAll((type, values) -> Set.copyOf(values));
+            return Map.copyOf(staged);
         }
     }
 

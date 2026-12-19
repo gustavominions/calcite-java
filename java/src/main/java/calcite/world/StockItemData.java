@@ -26,6 +26,7 @@ import calcite.wire.StockItemAttributes;
 import calcite.wire.StockItemSign;
 import calcite.wire.StockItemEffectsData;
 import calcite.wire.StockItemUseData;
+import calcite.wire.StockItemEquipmentData;
 import calcite.wire.StockBookCodec;
 import calcite.wire.ScalarItemStacks.*;
 import java.math.BigDecimal;
@@ -369,6 +370,11 @@ public final class StockItemData {
                     typed = StockItemTuning.DamageType.parse(name);
                     if (typed == null) why = "Failed to get element " + whole(name) + " from registry minecraft:damage_type";
                 }
+            } else if (type.equipmentData()) {
+                var equipment = readEquipment(type, value, nbt);
+                if (equipment == null) return Read.unsupported("equipment data outside the passive stock subset");
+                typed = equipment.value();
+                why = equipment.error();
             } else if (type.useData()) {
                 var use = readUseData(type, value, nbt);
                 if (use == null) return Read.unsupported("item use metadata outside the passive stock subset");
@@ -488,7 +494,7 @@ public final class StockItemData {
     }
 
     private static boolean oracleOnly(Component type) {
-        return type.variant() != null || type.inertMetadata() || type.brewData() || type.tuning() || type.utility() || type.ornament() || type.stockContents() || type.attributeData() || type.signText() || type.effectsData() || type.useData() || type == Component.CUSTOM_MODEL_DATA
+        return type.variant() != null || type.inertMetadata() || type.brewData() || type.tuning() || type.utility() || type.ornament() || type.stockContents() || type.attributeData() || type.signText() || type.effectsData() || type.useData() || type.equipmentData() || type == Component.CUSTOM_MODEL_DATA
                 || type == Component.NOTE_BLOCK_SOUND || type == Component.TOOLTIP_STYLE;
     }
 
@@ -561,6 +567,73 @@ public final class StockItemData {
     }
 
     private record Utility(Value value, String error) {}
+
+    private static final Set<String> EQUIPMENT_FLAGS = Set.of("correct_for_drops","can_destroy_blocks_in_creative",
+            "dispensable","swappable","damage_on_hurt","equip_on_interact","can_be_sheared");
+
+    private static Utility readEquipment(Component type, Object raw, boolean nbt) {
+        var map = record(raw);
+        if (map == null) return null;
+        try {
+            return switch (type) {
+                case TOOL -> {
+                    if (!map.keySet().stream().allMatch(Set.of("rules","default_mining_speed","damage_per_block","can_destroy_blocks_in_creative")::contains)) yield null;
+                    if (!map.containsKey("rules")) yield new Utility(null,"No key rules in MapLike[" + display(raw,nbt) + "]");
+                    var entries = StockItemText.elements(map.get("rules"),nbt);
+                    if (entries == null || entries.size() > StockItemEquipmentData.RULES) yield null;
+                    var rules = new ArrayList<StockItemEquipmentData.Rule>(entries.size());
+                    for (Object entry : entries) {
+                        var fields = record(entry);
+                        if (fields == null || !fields.keySet().stream().allMatch(Set.of("blocks","speed","correct_for_drops")::contains)) yield null;
+                        var blocks = useReferences(fields.get("blocks"),nbt,StockItemUseData.Registry.BLOCKS);
+                        Object rawSpeed = fields.get("speed"), rawDrops = fields.get("correct_for_drops");
+                        Float speed = rawSpeed == null ? null : floatValue(rawSpeed,nbt);
+                        Boolean drops = rawDrops == null ? null : booleanField(fields,"correct_for_drops",nbt,true);
+                        if (blocks == null || fields.containsKey("speed") && speed == null
+                                || fields.containsKey("correct_for_drops") && drops == null) yield null;
+                        rules.add(new StockItemEquipmentData.Rule(blocks,speed,drops));
+                    }
+                    Float speed = effectFloat(map,"default_mining_speed",nbt,1F);
+                    Object damageRaw = map.get("damage_per_block");
+                    Integer damage = damageRaw != null ? intValue(damageRaw,nbt) : map.containsKey("damage_per_block") ? null : Integer.valueOf(1);
+                    Boolean creative = booleanField(map,"can_destroy_blocks_in_creative",nbt,true);
+                    yield speed == null || damage == null || creative == null ? null
+                            : new Utility(new StockItemEquipmentData.Tool(rules,speed,damage,creative),null);
+                }
+                case EQUIPPABLE -> {
+                    if (!map.keySet().stream().allMatch(Set.of("slot","equip_sound","asset_id","camera_overlay","allowed_entities",
+                            "dispensable","swappable","damage_on_hurt","equip_on_interact","can_be_sheared","shearing_sound")::contains)) yield null;
+                    if (!map.containsKey("slot")) yield new Utility(null,"No key slot in MapLike[" + display(raw,nbt) + "]");
+                    String name = string(map.get("slot"));
+                    if (name == null) yield null;
+                    var slot = StockItemEquipmentData.slot(name);
+                    if (slot == null) yield new Utility(null,"Unknown element name: " + name);
+                    String equip = stockEffectsSound(map.get("equip_sound")), shear = stockEffectsSound(map.get("shearing_sound"));
+                    String asset = documentId(map.get("asset_id")), overlay = documentId(map.get("camera_overlay"));
+                    var entities = map.containsKey("allowed_entities") ? useReferences(map.get("allowed_entities"),nbt,StockItemUseData.Registry.ENTITIES) : null;
+                    if (equip == null && map.containsKey("equip_sound") || shear == null && map.containsKey("shearing_sound")
+                            || asset == null && map.containsKey("asset_id") || overlay == null && map.containsKey("camera_overlay")
+                            || entities == null && map.containsKey("allowed_entities")) yield null;
+                    Boolean dispensable = booleanField(map,"dispensable",nbt,true);
+                    Boolean swappable = booleanField(map,"swappable",nbt,true);
+                    Boolean damage = booleanField(map,"damage_on_hurt",nbt,true);
+                    Boolean equipOnInteract = booleanField(map,"equip_on_interact",nbt,false);
+                    Boolean sheared = booleanField(map,"can_be_sheared",nbt,false);
+                    if (dispensable == null || swappable == null || damage == null || equipOnInteract == null || sheared == null) yield null;
+                    yield new Utility(new StockItemEquipmentData.Equippable(slot,equip,asset,overlay,entities,dispensable,swappable,damage,
+                            equipOnInteract,sheared,shear),null);
+                }
+                case MOB_VISIBILITY -> {
+                    if (!map.keySet().equals(Set.of("targeting_entity_types","visibility"))) yield null;
+                    var entities = useReferences(map.get("targeting_entity_types"),nbt,StockItemUseData.Registry.ENTITIES);
+                    Float visibility = effectFloat(map,"visibility",nbt,0F);
+                    yield entities == null || visibility == null ? null
+                            : new Utility(new StockItemEquipmentData.Visibility(entities,visibility),null);
+                }
+                default -> null;
+            };
+        } catch (IllegalArgumentException outside) { return null; }
+    }
 
     private static Utility readUseData(Component type, Object raw, boolean nbt) {
         var map = record(raw);
@@ -782,18 +855,20 @@ public final class StockItemData {
         return id != null && REGISTRY.stockSoundId(id) >= 0 ? id : null;
     }
 
-    private static int hashEffectData(Tag value) {
+    private static int hashEffectData(Tag value) { return hashFlagData(value, EFFECT_FLAGS); }
+
+    private static int hashFlagData(Tag value, Set<String> flags) {
         if (value instanceof CompoundTag map) {
             var fields = new ArrayList<HashEntry>();
             map.children().forEach((key, child) -> fields.add(new HashEntry(hashString(key),
-                    EFFECT_FLAGS.contains(key) && child instanceof ByteTag flag ? hash(new FlagValue(flag.value() != 0))
-                            : hashEffectData(child))));
+                    flags.contains(key) && child instanceof ByteTag flag ? hash(new FlagValue(flag.value() != 0))
+                            : hashFlagData(child, flags))));
             return hashMap(fields);
         }
         if (value instanceof ListTag list) {
             var digest = new CRC32C();
             digest.update(4);
-            for (Tag child : list.elements()) littleInt(digest, hashEffectData(child));
+            for (Tag child : list.elements()) littleInt(digest, hashFlagData(child, flags));
             digest.update(5);
             return (int)digest.getValue();
         }
@@ -1405,6 +1480,9 @@ public final class StockItemData {
             case StockItemEffectsData.Consumable consume -> consume.saved();
             case StockItemEffectsData.Protection protection -> protection.saved();
             case StockItemUseData.Descriptor use -> use.saved();
+            case StockItemEquipmentData.Tool tool -> tool.saved();
+            case StockItemEquipmentData.Equippable equipment -> equipment.saved();
+            case StockItemEquipmentData.Visibility visibility -> visibility.saved();
             case StockBookCodec.StyledBook book -> {
                 var fields = new HashMap<String,Tag>();
                 fields.put("title", savedBookText(book.title()));
@@ -1661,6 +1739,9 @@ public final class StockItemData {
             case StockItemEffectsData.Consumable consume -> { return hashEffectData(consume.saved()); }
             case StockItemEffectsData.Protection protection -> { return hashEffectData(protection.saved()); }
             case StockItemUseData.Descriptor use -> { return hashUseData(use); }
+            case StockItemEquipmentData.Tool tool -> { return hashFlagData(tool.saved(),EQUIPMENT_FLAGS); }
+            case StockItemEquipmentData.Equippable equipment -> { return hashFlagData(equipment.saved(),EQUIPMENT_FLAGS); }
+            case StockItemEquipmentData.Visibility visibility -> { return hashMetadata(visibility.saved()); }
             case StockItemSign sign -> {
                 var fields = new ArrayList<HashEntry>();
                 fields.add(new HashEntry(hashString("messages"), hashPassiveList(sign.messages())));

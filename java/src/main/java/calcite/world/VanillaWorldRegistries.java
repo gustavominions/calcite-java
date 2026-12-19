@@ -113,6 +113,11 @@ public final class VanillaWorldRegistries {
         return 0;
     }
 
+    public int blockTypeId(String name) {
+        Block block = byName.get(name);
+        return block == null ? -1 : blockType(block.first);
+    }
+
     public int blockTypeCount() { return blocks.length; }
     public String blockName(int type) { return blocks[Objects.checkIndex(type,blocks.length)].name; }
     public boolean hasBlockProperty(String block,String name) {
