@@ -6,6 +6,7 @@ import calcite.wire.NbtCodec.*;
 import calcite.world.CommandSnbtPrefix;
 
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
@@ -13,20 +14,24 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 
-/** Detached text v1 subset: literals, object labels and ordinary presentation fields. */
+/** Detached text v1 subset: literals, object labels, keybinds and textual translations. */
 final class TextLiteralOracle {
     record Result(Map<String, Object> output, List<byte[]> blobs) {}
 
-    private static final int MAX_DEPTH = 16;
-    private static final List<String> WIRE_FIELDS = List.of("text", "atlas", "sprite", "player", "hat", "fallback",
+    private static final int MAX_DEPTH = 16, MAX_PLAIN = 65_536;
+    private static final List<String> WIRE_FIELDS = List.of("text", "translate", "keybind", "atlas", "sprite", "player", "hat", "fallback", "with",
             "extra", "color", "bold", "italic", "underlined", "strikethrough", "obfuscated", "insertion", "font");
-    private static final Set<String> KEYS = Set.of("type", "object", "text", "atlas", "sprite", "player", "hat",
+    private static final Set<String> KEYS = Set.of("type", "object", "text", "translate", "keybind", "with", "atlas", "sprite", "player", "hat",
             "fallback", "extra", "color", "bold", "italic", "underlined", "strikethrough", "obfuscated", "insertion", "font");
     private static final Set<String> PROFILE_KEYS = Set.of("name", "id");
 
     private TextLiteralOracle() {}
 
     static Result run(Map<String, Object> input, List<byte[]> blobs) throws IOException {
+        return run(input, blobs, null);
+    }
+
+    static Result run(Map<String, Object> input, List<byte[]> blobs, Map<String, String> language) throws IOException {
         if (!blobs.isEmpty()) throw new IllegalArgumentException("text takes no blobs");
         if (input.size() != 1) throw outside();
         Tag tag;
@@ -40,20 +45,20 @@ final class TextLiteralOracle {
             tag = read.value();
         } else throw outside();
 
-        boolean object = check(tag, 0);
+        boolean object = check(tag, 0, language != null);
         var saved = BlockSavedText.read(tag);
         if (saved.error() != null) {
             if (object) throw outside();
             return new Result(Map.of("error", saved.error()), List.of());
         }
         StringBuilder plain = new StringBuilder();
-        appendPlain(saved.tag(), plain);
+        appendPlain(saved.tag(), plain, language);
         return new Result(Map.of("json", Json.stringifyStableComponent(toJson(saved.tag())), "plain", plain.toString()),
                 List.of(NbtCodec.writeNetwork(networkOrder(saved.tag()))));
     }
 
     private static UnsupportedOperationException outside() {
-        return new UnsupportedOperationException("outside the detached literal and object text slice");
+        return new UnsupportedOperationException("outside the detached text slice");
     }
 
     private static Tag fromJson(Object value, int depth) {
@@ -92,7 +97,7 @@ final class TextLiteralOracle {
         return new CompoundTag(profile);
     }
 
-    private static boolean check(Tag tag, int depth) {
+    private static boolean check(Tag tag, int depth, boolean translates) {
         if (depth > MAX_DEPTH) throw outside();
         if (tag instanceof StringTag text) {
             if (!scalarString(text)) throw outside();
@@ -100,7 +105,7 @@ final class TextLiteralOracle {
         }
         if (tag instanceof ListTag list && !list.elements().isEmpty()) {
             boolean object = false;
-            for (Tag child : list.elements()) object |= check(BlockSavedText.unwrap(child), depth + 1);
+            for (Tag child : list.elements()) object |= check(BlockSavedText.unwrap(child), depth + 1, translates);
             return object;
         }
         if (!(tag instanceof CompoundTag component)) throw outside();
@@ -108,29 +113,39 @@ final class TextLiteralOracle {
         boolean sprite = fields.containsKey("sprite");
         boolean player = fields.containsKey("player");
         boolean literal = fields.containsKey("text");
-        if (!KEYS.containsAll(fields.keySet()) || (sprite ? 1 : 0) + (player ? 1 : 0) + (literal ? 1 : 0) != 1)
+        boolean translation = fields.containsKey("translate");
+        boolean keybind = fields.containsKey("keybind");
+        if (!KEYS.containsAll(fields.keySet()) || (translation && !translates)
+                || (sprite ? 1 : 0) + (player ? 1 : 0) + (literal ? 1 : 0)
+                + (translation ? 1 : 0) + (keybind ? 1 : 0) != 1)
             throw outside();
         boolean object = sprite || player;
+        String type = object ? "object" : literal ? "text" : translation ? "translatable" : "keybind";
         for (var entry : fields.entrySet()) {
             Tag value = entry.getValue();
             switch (entry.getKey()) {
                 case "type" -> {
-                    if (!(value instanceof StringTag kind) || !kind.value().equals(literal ? "text" : "object")) throw outside();
+                    if (!(value instanceof StringTag kind) || !kind.value().equals(type)) throw outside();
                 }
                 case "object" -> {
-                    if (literal || !(value instanceof StringTag kind) || !kind.value().equals(sprite ? "atlas" : "player")) throw outside();
+                    if ((!sprite && !player) || !(value instanceof StringTag kind) || !kind.value().equals(sprite ? "atlas" : "player")) throw outside();
                 }
-                case "text", "sprite", "color", "font", "insertion" -> { if (!scalarString(value)) throw outside(); }
+                case "text", "translate", "keybind", "sprite", "color", "font", "insertion" -> { if (!scalarString(value)) throw outside(); }
                 case "atlas" -> { if (!sprite || !scalarString(value)) throw outside(); }
                 case "player" -> checkProfile(value);
                 case "hat" -> { if (!player || !flag(value)) throw outside(); }
                 case "fallback" -> {
-                    if (literal) throw outside();
-                    check(value, depth + 1);
+                    if (translation) {
+                        if (!scalarString(value)) throw outside();
+                    } else {
+                        if (!sprite && !player) throw outside();
+                        check(value, depth + 1, translates);
+                    }
                 }
-                case "extra" -> {
-                    if (!(value instanceof ListTag list)) throw outside();
-                    for (Tag child : list.elements()) object |= check(BlockSavedText.unwrap(child), depth + 1);
+                case "extra", "with" -> {
+                    if ((entry.getKey().equals("with") && !translation) || !(value instanceof ListTag list))
+                        throw outside();
+                    for (Tag child : list.elements()) object |= check(BlockSavedText.unwrap(child), depth + 1, translates);
                 }
                 default -> { if (!flag(value)) throw outside(); }
             }
@@ -180,24 +195,81 @@ final class TextLiteralOracle {
         return sorted;
     }
 
-    private static void appendPlain(Tag tag, StringBuilder out) {
-        if (tag instanceof StringTag text) out.append(text.value());
+    private static void appendPlain(Tag tag, StringBuilder out, Map<String, String> language) {
+        if (tag instanceof StringTag text) append(out, text.value());
         else {
             var fields = ((CompoundTag) tag).children();
-            if (fields.get("text") instanceof StringTag literal) out.append(literal.value());
-            else if (fields.containsKey("fallback")) appendPlain(fields.get("fallback"), out);
+            if (fields.get("text") instanceof StringTag literal) append(out, literal.value());
+            else if (fields.get("keybind") instanceof StringTag keybind) append(out, keybind.value());
+            else if (fields.get("translate") instanceof StringTag key) {
+                String fallback = fields.get("fallback") instanceof StringTag f ? f.value() : key.value();
+                String format = language.getOrDefault(key.value(), fallback);
+                List<Tag> args = fields.get("with") instanceof ListTag with ? with.elements() : List.of();
+                appendTranslation(format, args, out, language);
+            } else if (fields.containsKey("fallback")) appendPlain(fields.get("fallback"), out, language);
             else if (fields.get("sprite") instanceof StringTag sprite) {
-                out.append('[').append(shortName(sprite.value()));
-                if (fields.get("atlas") instanceof StringTag atlas) out.append('@').append(shortName(atlas.value()));
-                out.append(']');
+                String atlas = fields.get("atlas") instanceof StringTag a ? "@" + shortName(a.value()) : "";
+                append(out, "[" + shortName(sprite.value()) + atlas + "]");
             } else {
                 var profile = (CompoundTag) fields.get("player");
-                if (profile.children().get("name") instanceof StringTag name) out.append('[').append(name.value()).append(" head]");
-                else out.append("[unknown player head]");
+                if (profile.children().get("name") instanceof StringTag name) append(out, "[" + name.value() + " head]");
+                else append(out, "[unknown player head]");
             }
             if (fields.get("extra") instanceof ListTag extra)
-                for (Tag child : extra.elements()) appendPlain(BlockSavedText.unwrap(child), out);
+                for (Tag child : extra.elements()) appendPlain(BlockSavedText.unwrap(child), out, language);
         }
+    }
+
+    private record Placeholder(int start, int end, int argument) {}
+
+    private static void appendTranslation(String format, List<Tag> args, StringBuilder out,
+                                          Map<String, String> language) {
+        // Validate the complete template before rendering: one invalid token leaves the format intact.
+        var placeholders = new ArrayList<Placeholder>();
+        int next = 0;
+        for (int start = format.indexOf('%'); start >= 0;) {
+            int kind = start + 1;
+            long position = 0;
+            while (kind < format.length() && digit(format.charAt(kind))) {
+                position = position * 10 + format.charAt(kind) - '0';
+                if (position > Integer.MAX_VALUE) { append(out, format); return; }
+                kind++;
+            }
+            boolean positional = kind > start + 1 && kind < format.length() && format.charAt(kind) == '$';
+            kind = positional ? kind + 1 : start + 1;
+            if (kind == format.length()) { append(out, format); return; }
+            char letter = format.charAt(kind);
+            int argument = -1;
+            if (letter != '%' || positional) {
+                argument = positional ? (int) position - 1 : next++;
+                if (letter != 's' || argument < 0 || argument >= args.size()) { append(out, format); return; }
+            }
+            placeholders.add(new Placeholder(start, kind + 1, argument));
+            start = format.indexOf('%', kind + 1);
+        }
+        int copied = 0;
+        var rendered = new String[args.size()];
+        for (Placeholder part : placeholders) {
+            append(out, format.substring(copied, part.start));
+            if (part.argument < 0) append(out, "%");
+            else {
+                if (rendered[part.argument] == null) {
+                    var argument = new StringBuilder();
+                    appendPlain(BlockSavedText.unwrap(args.get(part.argument)), argument, language);
+                    rendered[part.argument] = argument.toString();
+                }
+                append(out, rendered[part.argument]);
+            }
+            copied = part.end;
+        }
+        append(out, format.substring(copied));
+    }
+
+    private static boolean digit(char c) { return c >= '0' && c <= '9'; }
+
+    private static void append(StringBuilder out, String part) {
+        if (part.length() > MAX_PLAIN - out.length()) throw outside();
+        out.append(part);
     }
 
     private static String shortName(String name) {

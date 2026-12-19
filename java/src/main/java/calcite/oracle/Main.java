@@ -151,7 +151,7 @@ public final class Main {
         if (featureFactsPath != null && (surfacePath == null || carverPath == null))
             throw new IllegalArgumentException("--features-stock-slice requires --surface-assets and --carver-assets");
         RegistrySnapshotOracle registry = registryPath == null ? null : RegistrySnapshotOracle.open(registryPath);
-        EnvironmentOracle environment = vanillaBundle == null ? null : EnvironmentOracle.open(vanillaBundle);
+        EnvironmentOracle environment = vanillaBundle == null ? null : EnvironmentOracle.open(vanillaBundle, literalText);
         if (carverPath != null && surfacePath == null)
             throw new IllegalArgumentException("--carver-assets requires --surface-assets");
         SurfaceAssets surface = surfacePath == null ? null : SurfaceAssets.open(surfacePath);
@@ -315,7 +315,7 @@ public final class Main {
                 case "text" -> {
                     try {
                         if (!literalText) throw new UnsupportedOperationException("text requires --text-literal-slice");
-                        var result = TextLiteralOracle.run(input, f.blobs);
+                        var result = TextLiteralOracle.run(input, f.blobs, environment == null ? null : environment.language());
                         h.put("output", result.output());
                         yield new Frame(h, result.blobs());
                     } catch (UnsupportedOperationException unsupported) {

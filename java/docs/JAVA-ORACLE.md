@@ -109,22 +109,25 @@ These flags are for the framed oracle, not the server.
 `--density-noise-slice` opts in to [stock named noise and shift replay](JAVA-TERRAIN-DENSITY.md#named-noise-and-shift-slice).
 `--density-blended-slice` opts in to [old blended noise and base terrain replay](JAVA-TERRAIN-DENSITY.md#old-blended-noise-slice).
 
-### Literal and object text slice
+### Literal, object and translatable text slice
 
 `--text-literal-slice` enables detached `text` v1 for JSON and SNBT literal
-strings and ordinary styled components, including atlas sprites and player
-heads with standalone name/UUID profiles. An explicit fallback overrides
-their default plain-text label. The slice excludes translation, actions,
-hover content, profile properties or lookup, registry-dependent content,
-and unsupported input syntax. It compares stable JSON, plain text and
-ordered network NBT without changing the saved or live text paths. The
-pinned run matches **32 of 363** cases against both original Calcite and
-the published Vanilla hashes. The other 331 stay unimplemented.
+strings and ordinary styled components, including atlas sprites, player
+heads with standalone name/UUID profiles, and keybind names. With an explicit
+`--vanilla-bundle`, it also supports translations with textual arguments
+against the checksum-verified English asset, including fallback and positional
+substitution. Numeric or boolean translation arguments, actions, hover content,
+profile properties or lookup, and registry-dependent content remain outside
+the slice. It compares stable JSON, plain text and ordered network NBT without
+changing the saved or live text paths. The pinned sweep with the official bundle
+matches **43 of 363** cases against both original Calcite and the published
+Vanilla hashes. The other 320 stay unimplemented.
 
 ```sh
 python3 tools/parity_inventory.py --upstream "$PINNED_UPSTREAM" \
   --native-adapter "$NATIVE_ADAPTER" --native-receipt "$NATIVE_RECEIPT" \
-  --text-literal-slice --probe text --gate observe --report target/text-slice.json
+  --text-literal-slice --vanilla-bundle "$VANILLA_BUNDLE" \
+  --probe text --gate observe --report target/text-slice.json
 ```
 
 Java's slice needs no game assets. For native comparison, the pinned

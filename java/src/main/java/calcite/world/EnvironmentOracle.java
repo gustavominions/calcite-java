@@ -15,7 +15,15 @@ public final class EnvironmentOracle {
     private EnvironmentOracle(EnvironmentAssets assets) { this.assets=assets; }
 
     public static EnvironmentOracle open(Path verifiedLocalBundle) throws IOException {
-        return new EnvironmentOracle(EnvironmentAssets.load(verifiedLocalBundle));
+        return open(verifiedLocalBundle, false);
+    }
+
+    public static EnvironmentOracle open(Path verifiedLocalBundle, boolean language) throws IOException {
+        return new EnvironmentOracle(EnvironmentAssets.load(verifiedLocalBundle, language));
+    }
+
+    public Map<String, String> language() {
+        return assets.language();
     }
 
     /** Registry names read from the same checksum-verified local bundle as environment assets. */

@@ -18,6 +18,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 import java.util.zip.ZipInputStream;
 
 /** Narrow, authenticated, read-only view of dimension, clock and timeline JSON in the official bundle. */
@@ -28,6 +29,8 @@ final class EnvironmentAssets {
     private static final String INNER_SHA = "806f583879ef42ce53b9f2bc27d4af5334168e1d1a6ce39112cfa5c9421aca5f";
     private static final String SERVER = "META-INF/versions/26.4.1/server-26.4.1.jar";
     private static final String DATA = "data/minecraft/";
+    private static final String LANG = "assets/minecraft/lang/";
+    private static final Pattern NUMBER_FORMAT = Pattern.compile("%([0-9]+\\$)?[0-9.]*[df]");
     private static final Set<String> COMMAND_REGISTRIES = Set.of("worldgen/feature","worldgen/structure",
             "worldgen/template_pool","world_clock","timeline","damage_type","enchantment","dialog",
              "worldgen/biome","trim_pattern","trim_material","jukebox_song","test_instance","test_environment","trial_spawner",
@@ -44,7 +47,13 @@ final class EnvironmentAssets {
     private final Set<String> clocks = new HashSet<>();
     private final Map<String,Set<String>> commandNames = new HashMap<>();
 
+    private Map<String, String> language;
+
     static EnvironmentAssets load(Path path) throws IOException {
+        return load(path, false);
+    }
+
+    static EnvironmentAssets load(Path path, boolean language) throws IOException {
         byte[] outer;
         try (var input = Files.newInputStream(path)) { outer = input.readNBytes(BUNDLE_BYTES + 1); }
         if (outer.length != BUNDLE_BYTES || !BUNDLE_SHA.equals(sha(outer)))
@@ -60,9 +69,12 @@ final class EnvironmentAssets {
         }
         if (server == null || !INNER_SHA.equals(sha(server))) throw new IOException("nested server JAR differs from pinned bundle");
         var result = new EnvironmentAssets();
+        String english = null, deprecated = null;
         try (var zip = new ZipInputStream(new ByteArrayInputStream(server))) {
             for (var entry = zip.getNextEntry(); entry != null; entry = zip.getNextEntry()) {
                 String name = entry.getName();
+                if (language && name.equals(LANG + "en_us.json")) english = utf8(zip, 2 << 20);
+                if (language && name.equals(LANG + "deprecated.json")) deprecated = utf8(zip, MAX_JSON);
                 if (!(name.startsWith(DATA) && name.endsWith(".json"))) continue;
                 name = name.substring(DATA.length(),name.length()-5);
                 result.addCommandName(name);
@@ -75,8 +87,49 @@ final class EnvironmentAssets {
         }
         if (result.dimensions.size() != 4 || result.clocks.isEmpty() || result.timelines.isEmpty() || result.tags.isEmpty())
             throw new IOException("missing verified vanilla environment data");
+        if (language) result.language = readLanguage(english, deprecated);
         result.commandNames.replaceAll((key,names) -> Set.copyOf(names));
         return result;
+    }
+
+    Map<String, String> language() { return language; }
+
+    private static String utf8(InputStream input, int limit) throws IOException {
+        return StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bounded(input, limit))).toString();
+    }
+
+    private static Map<String, String> readLanguage(String english, String deprecated) throws IOException {
+        if (english == null || deprecated == null) throw new IOException("missing verified vanilla language data");
+        var translations = new HashMap<String, String>();
+        try {
+            if (!(JsonReader.parseDocument(english) instanceof Map<?, ?> words)
+                    || !(JsonReader.parseDocument(deprecated) instanceof Map<?, ?> changes)
+                    || !(changes.get("removed") instanceof List<?> removed)
+                    || !(changes.get("renamed") instanceof Map<?, ?> renamed))
+                throw new IOException("invalid vanilla language data");
+            for (var entry : words.entrySet()) {
+                String value = switch (entry.getValue()) {
+                    case String text -> text;
+                    case JsonReader.NumberToken number -> number.text();
+                    case Boolean flag -> flag.toString();
+                    case null, default -> throw new IOException("invalid vanilla language value");
+                };
+                translations.put((String) entry.getKey(), NUMBER_FORMAT.matcher(value).replaceAll("%$1s"));
+            }
+            for (Object key : removed) {
+                if (!(key instanceof String name)) throw new IOException("invalid removed vanilla language key");
+                translations.remove(name);
+            }
+            for (var entry : renamed.entrySet()) {
+                if (!(entry.getValue() instanceof String name)) throw new IOException("invalid renamed vanilla language key");
+                String found = translations.remove(entry.getKey());
+                if (found == null) translations.remove(name);
+                else translations.put(name, found);
+            }
+            return Map.copyOf(translations);
+        } catch (IllegalArgumentException malformed) {
+            throw new IOException("invalid vanilla language JSON", malformed);
+        }
     }
 
     private void addCommandName(String entry) {

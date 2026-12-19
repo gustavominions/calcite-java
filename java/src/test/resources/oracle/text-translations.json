@@ -1,0 +1,156 @@
+[
+  {
+    "case": "json-keybind",
+    "input": {
+      "json": "{\"keybind\":\"key.jump\"}"
+    },
+    "output": {
+      "json": "{\"keybind\":\"key.jump\"}",
+      "plain": "key.jump"
+    },
+    "nbt": "0a0800076b657962696e6400086b65792e6a756d7000"
+  },
+  {
+    "case": "json-keybind-extra",
+    "input": {
+      "json": "{\"keybind\":\"key.inventory\",\"extra\":[\" more\",{\"keybind\":\"key.drop\"}]}"
+    },
+    "output": {
+      "json": "{\"extra\":[\" more\",{\"keybind\":\"key.drop\"}],\"keybind\":\"key.inventory\"}",
+      "plain": "key.inventory morekey.drop"
+    },
+    "nbt": "0a0800076b657962696e64000d6b65792e696e76656e746f727909000565787472610a000000020800000005206d6f7265000800076b657962696e6400086b65792e64726f700000"
+  },
+  {
+    "case": "snbt-keybind",
+    "input": {
+      "snbt": "{keybind:\"key.jump\"}"
+    },
+    "output": {
+      "json": "{\"keybind\":\"key.jump\"}",
+      "plain": "key.jump"
+    },
+    "nbt": "0a0800076b657962696e6400086b65792e6a756d7000"
+  },
+  {
+    "case": "json-translate",
+    "input": {
+      "json": "{\"translate\":\"chat.type.text\",\"with\":[\"Steve\",{\"text\":\"hello\",\"italic\":true}]}"
+    },
+    "output": {
+      "json": "{\"translate\":\"chat.type.text\",\"with\":[\"Steve\",{\"italic\":true,\"text\":\"hello\"}]}",
+      "plain": "<Steve> hello"
+    },
+    "nbt": "0a090004776974680a00000002080000000553746576650008000474657874000568656c6c6f0100066974616c696301000800097472616e736c617465000e636861742e747970652e7465787400"
+  },
+  {
+    "case": "json-translate-missing-key",
+    "input": {
+      "json": "{\"translate\":\"no.such.key\",\"fallback\":\"Fallback %s\",\"with\":[\"x\"]}"
+    },
+    "output": {
+      "json": "{\"fallback\":\"Fallback %s\",\"translate\":\"no.such.key\",\"with\":[\"x\"]}",
+      "plain": "Fallback x"
+    },
+    "nbt": "0a09000477697468080000000100017808000866616c6c6261636b000b46616c6c6261636b2025730800097472616e736c617465000b6e6f2e737563682e6b657900"
+  },
+  {
+    "case": "json-translate-unknown-no-fallback",
+    "input": {
+      "json": "{\"translate\":\"no.such.key\"}"
+    },
+    "output": {
+      "json": "{\"translate\":\"no.such.key\"}",
+      "plain": "no.such.key"
+    },
+    "nbt": "0a0800097472616e736c617465000b6e6f2e737563682e6b657900"
+  },
+  {
+    "case": "json-translate-positional",
+    "input": {
+      "json": "{\"translate\":\"%2$s then %1$s, %%\",\"with\":[\"one\",\"two\"]}"
+    },
+    "output": {
+      "json": "{\"translate\":\"%2$s then %1$s, %%\",\"with\":[\"one\",\"two\"]}",
+      "plain": "two then one, %"
+    },
+    "nbt": "0a09000477697468080000000200036f6e65000374776f0800097472616e736c617465001225322473207468656e20253124732c20252500"
+  },
+  {
+    "case": "json-translate-too-few-args",
+    "input": {
+      "json": "{\"translate\":\"chat.type.text\",\"with\":[\"only\"]}"
+    },
+    "output": {
+      "json": "{\"translate\":\"chat.type.text\",\"with\":[\"only\"]}",
+      "plain": "<%s> %s"
+    },
+    "nbt": "0a09000477697468080000000100046f6e6c790800097472616e736c617465000e636861742e747970652e7465787400"
+  },
+  {
+    "case": "json-translate-arg-text-object",
+    "input": {
+      "json": "{\"translate\":\"%s\",\"with\":[{\"text\":\"plain\"}]}"
+    },
+    "output": {
+      "json": "{\"translate\":\"%s\",\"with\":[\"plain\"]}",
+      "plain": "plain"
+    },
+    "nbt": "0a0900047769746808000000010005706c61696e0800097472616e736c6174650002257300"
+  },
+  {
+    "case": "nested-textual-arguments",
+    "input": {
+      "json": "{\"translate\":\"%s/%2$s\",\"with\":[{\"keybind\":\"key.jump\",\"bold\":true},{\"translate\":\"unknown.example.key\",\"fallback\":\"%s!\",\"with\":[\"x\"]}]}"
+    },
+    "output": {
+      "json": "{\"translate\":\"%s/%2$s\",\"with\":[{\"bold\":true,\"keybind\":\"key.jump\"},{\"fallback\":\"%s!\",\"translate\":\"unknown.example.key\",\"with\":[\"x\"]}]}",
+      "plain": "key.jump/x!"
+    },
+    "nbt": "0a090004776974680a000000020800076b657962696e6400086b65792e6a756d70010004626f6c64010009000477697468080000000100017808000866616c6c6261636b00032573210800097472616e736c6174650013756e6b6e6f776e2e6578616d706c652e6b6579000800097472616e736c617465000725732f2532247300"
+  },
+  {
+    "case": "invalid-template-is-unchanged",
+    "input": {
+      "json": "{\"translate\":\"%s then %q\",\"with\":[\"x\"]}"
+    },
+    "output": {
+      "json": "{\"translate\":\"%s then %q\",\"with\":[\"x\"]}",
+      "plain": "%s then %q"
+    },
+    "nbt": "0a0900047769746808000000010001780800097472616e736c617465000a2573207468656e20257100"
+  },
+  {
+    "case": "snbt-translatable-typed",
+    "input": {
+      "snbt": "{type:\"translatable\",translate:\"chat.type.text\",with:[\"a\",{text:\"b\",color:\"red\"}]}"
+    },
+    "output": {
+      "json": "{\"translate\":\"chat.type.text\",\"with\":[\"a\",{\"color\":\"red\",\"text\":\"b\"}]}",
+      "plain": "<a> b"
+    },
+    "nbt": "0a090004776974680a0000000208000000016100080005636f6c6f72000372656408000474657874000162000800097472616e736c617465000e636861742e747970652e7465787400"
+  },
+  {
+    "case": "format-priority",
+    "input": {
+      "json": "{\"translate\":\"chat.type.text\",\"fallback\":\"[fallback]\",\"with\":[\"name\",\"message\"]}"
+    },
+    "output": {
+      "json": "{\"fallback\":\"[fallback]\",\"translate\":\"chat.type.text\",\"with\":[\"name\",\"message\"]}",
+      "plain": "<name> message"
+    },
+    "nbt": "0a09000477697468080000000200046e616d6500076d65737361676508000866616c6c6261636b000a5b66616c6c6261636b5d0800097472616e736c617465000e636861742e747970652e7465787400"
+  },
+  {
+    "case": "argument-counter",
+    "input": {
+      "json": "{\"translate\":\"%2$s,%s,%s,%1$s,%%\",\"with\":[\"1\",\"2\"]}"
+    },
+    "output": {
+      "json": "{\"translate\":\"%2$s,%s,%s,%1$s,%%\",\"with\":[\"1\",\"2\"]}",
+      "plain": "2,1,2,1,%"
+    },
+    "nbt": "0a0900047769746808000000020001310001320800097472616e736c6174650012253224732c25732c25732c253124732c252500"
+  }
+]
