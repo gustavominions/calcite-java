@@ -8,10 +8,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 
-/** The 1650 sign and written-book strict JSON fixes. */
-final class HistoricalLenientText {
+/** Historical Gson-compatible reader also used by file-layout progress documents. */
+public final class HistoricalLenientText {
     private HistoricalLenientText() {}
-    static Object parse(String text) { return new Reader(text).read(); }
+    public static Object parse(String text) { return new Reader(text).read(); }
     private static boolean crosses(int from,int to) { return from*10<1650&&to*10>=1650; }
 
     static void sign(Map<String,Tag> fields,int from,int to) {
@@ -72,10 +72,10 @@ final class HistoricalLenientText {
         throw new IllegalArgumentException("unknown JSON value");
     }
 
-    static final class Failure extends IllegalArgumentException {
+    public static final class Failure extends IllegalArgumentException {
         private final String syntax;
         Failure(String syntax) { super("invalid lenient JSON"); this.syntax=syntax; }
-        String syntax() { return syntax; }
+        public String syntax() { return syntax; }
     }
 
     private static final class Reader {

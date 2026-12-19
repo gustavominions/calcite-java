@@ -1,11 +1,11 @@
 package calcite.oracle;
 
-import calcite.data.JsonReader;
 import calcite.wire.MinecraftProtocol;
 import calcite.wire.NbtCodec.CompoundTag;
 import calcite.wire.NbtCodec.IntTag;
 import calcite.wire.NbtCodec.LongTag;
 import calcite.world.CommandSnbtPrefix;
+import calcite.world.HistoricalLenientText;
 import calcite.world.PostLayoutWorldFileFix;
 
 import java.nio.ByteBuffer;
@@ -80,8 +80,11 @@ final class InterruptedFileFixOracle {
         if (marker.chars().allMatch(ch -> " \t\n\r".indexOf(ch) >= 0))
             return refused(before, lines, "java.lang.IllegalStateException: Not a JSON object: null", false);
         Object parsed;
-        try { parsed = JsonReader.parseTree(marker); }
-        catch (IllegalArgumentException invalid) { throw outside(); }
+        try { parsed = HistoricalLenientText.parse(marker); }
+        catch (HistoricalLenientText.Failure invalid) {
+            if (invalid.syntax() == null) throw outside();
+            return refused(before, lines, "com.google.gson.JsonSyntaxException: " + invalid.syntax(), false);
+        }
         if (!(parsed instanceof Map<?, ?> progress)) {
             String type = parsed == null ? "JsonNull" : parsed instanceof List<?> ? "JsonArray" : "JsonPrimitive";
             return refused(before, lines, "com.google.gson.JsonSyntaxException: Expected a com.google.gson.JsonObject but was"
@@ -94,19 +97,32 @@ final class InterruptedFileFixOracle {
                     : "Not a json array: " + Json.stringifyStableComponent(requested);
             return refused(before, lines, "java.lang.IllegalStateException: " + problem, false);
         }
-        if (moves.size() > 64 || !progress.keySet().equals(Set.of("moves"))) throw outside();
+        if (moves.size() > 64) throw outside();
 
         var links = new ArrayList<Move>();
+        var failures = new ArrayList<String>();
         for (Object move : moves) {
-            if (!(move instanceof Map<?, ?> pair) || !pair.keySet().equals(Set.of("from", "to"))
-                    || !(pair.get("from") instanceof String oldPath) || !(pair.get("to") instanceof String stagedPath))
-                throw outside();
-            String source = normalized(oldPath), target = normalized(stagedPath);
-            if (!region(source, OLD_REGION) || !target.equals(NEW_REGION + source.substring(OLD_REGION.length()))) throw outside();
-            links.add(new Move(source, target));
+            if (!(move instanceof Map<?, ?> pair)) {
+                failures.add("Not a JSON object: " + Json.stringifyStableComponent(move));
+                continue;
+            }
+            var fields = new ArrayList<String>();
+            String source, target;
+            try {
+                source = guarded(pair, "from", fields);
+                target = guarded(pair, "to", fields);
+            } catch (java.nio.file.InvalidPathException invalid) {
+                return refused(before, lines, invalid.toString(), false);
+            }
+            if (fields.isEmpty()) links.add(new Move(source, target));
+            else failures.add(String.join("; ", fields.reversed()));
         }
+        if (!failures.isEmpty())
+            return refused(before, lines, "java.lang.IllegalStateException: " + String.join("; ", failures.reversed()), false);
 
         for (var move : links) {
+            if (!region(move.source, OLD_REGION) || !move.target.equals(NEW_REGION + move.source.substring(OLD_REGION.length())))
+                throw outside();
             if (staged.containsKey("world/" + move.target)) continue;
             var source = before.get("world/" + move.source);
             if (source == null) {
@@ -177,15 +193,31 @@ final class InterruptedFileFixOracle {
         return value;
     }
 
-    private static String normalized(String path) {
-        if (path.startsWith("/") || path.length() > 255) throw outside();
+    private static String guarded(Map<?, ?> row, String field, List<String> problems) {
+        Object raw = row.get(field);
+        if (raw == null) {
+            problems.add("No key " + field + " in MapLike[" + Json.stringifyStableComponent(row) + "]");
+            return null;
+        }
+        if (!(raw instanceof String path)) {
+            problems.add("Not a string: " + Json.stringifyStableComponent(raw));
+            return null;
+        }
+        if (path.indexOf('\0') >= 0) throw new java.nio.file.InvalidPathException(path, "Nul character not allowed");
+        boolean absolute = path.startsWith("/");
         var parts = new ArrayList<String>();
         for (String part : path.split("/")) {
             if (part.isEmpty() || part.equals(".")) continue;
-            if (part.equals("..")) throw outside();
-            parts.add(part);
+            if (!part.equals("..")) parts.add(part);
+            else if (!parts.isEmpty() && !parts.getLast().equals("..")) parts.removeLast();
+            else if (!absolute) parts.add(part);
         }
-        return String.join("/", parts);
+        String normal = String.join("/", parts);
+        if (absolute) problems.add("Illegal absolute path: /" + normal);
+        else if (parts.isEmpty()) problems.add("Path is empty: ");
+        else if (parts.getFirst().equals("..")) problems.add("Illegal path traversal: " + normal);
+        else return normal;
+        return null;
     }
 
     private static boolean region(String path, String prefix) {
