@@ -5,6 +5,8 @@ import calcite.wire.NbtCodec.CompoundTag;
 import calcite.wire.NbtCodec.IntTag;
 import calcite.world.CommandSnbtPrefix;
 import calcite.world.LegacyLevelMetadataPacking;
+import calcite.world.LegacyBuffetOptions;
+import calcite.world.LegacyFlatOptions;
 import calcite.world.PoiChunkData;
 import calcite.world.SavedDataMigration;
 import calcite.world.SavedBossEventsMigration;
@@ -29,9 +31,39 @@ final class SavedDataFixOracle {
         if (type.equals("chunk") || type.equals("entity_chunk"))
             return HistoricalTerrainDataFixOracle.run(input,blobs,type.equals("chunk"));
         if (type.equals("level")) {
-            var decoded = decode(input, blobs);
-            var fixed = LegacyLevelMetadataPacking.upgradeLevelTail(decoded.root(), decoded.version());
-            return Map.of("snbt", CommandSnbtPrefix.print(fixed));
+            var decoded = decode(input,blobs);
+            if (decoded.version() >= 4292) {
+                var fixed = LegacyLevelMetadataPacking.upgradeLevelTail(decoded.root(),decoded.version());
+                return Map.of("snbt",CommandSnbtPrefix.print(fixed));
+            }
+            if (HistoricalTerrainDataFixOracle.interactive(decoded.root()))
+                throw new UnsupportedOperationException("interactive metadata is outside the logical level migration");
+            try {
+                var fixed = LegacyLevelMetadataPacking.upgradeLevelFields(decoded.root(),decoded.version());
+                if (!fixed.equals(decoded.root())) return Map.of("snbt",CommandSnbtPrefix.print(fixed));
+                throw new UnsupportedOperationException("no logical level migration");
+            } catch (LegacyBuffetOptions.MalformedOptions | LegacyFlatOptions.MalformedOptions malformed) {
+                return Map.of("loads",false);
+            }
+        }
+        if (type.equals("player")) {
+            var decoded = decode(input,blobs);
+            if (HistoricalTerrainDataFixOracle.interactive(decoded.root()))
+                throw new UnsupportedOperationException("interactive metadata is outside the logical player migration");
+            int version = input.containsKey("version") || decoded.root().children().containsKey("DataVersion")
+                    ? decoded.version() : -1;
+            var fields = new java.util.LinkedHashMap<>(decoded.root().children());
+            fields.put("DataVersion",new IntTag(version));
+            var state = new CompoundTag(fields);
+            var upgraded = WorldFolderPlayers.upgrade(state);
+            if (upgraded.thrown() != null) return Map.of("loads",false);
+            if (upgraded.data() == null || state.equals(upgraded.data()))
+                throw new UnsupportedOperationException("no logical player migration");
+            fields = new java.util.LinkedHashMap<>(upgraded.data().children());
+            var stamp = decoded.root().children().get("DataVersion");
+            if (stamp == null) fields.remove("DataVersion");
+            else fields.put("DataVersion",stamp);
+            return Map.of("snbt",CommandSnbtPrefix.print(new CompoundTag(fields)));
         }
         if (type.equals("poi_chunk")) {
             var decoded = decode(input, blobs);

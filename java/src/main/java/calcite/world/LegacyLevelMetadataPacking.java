@@ -51,19 +51,54 @@ public final class LegacyLevelMetadataPacking {
     public static CompoundTag upgradeLevelTail(CompoundTag input, int from) {
         if (from < LAST_BOSS_TEXT_FIX)
             throw new UnsupportedOperationException("outside the modern level metadata tail");
+        return upgradeLevelFields(input,from);
+    }
+
+    /** The logical level migration; leaves the source DataVersion and embedded player unchanged. */
+    public static CompoundTag upgradeLevelFields(CompoundTag input,int from) {
         if (from >= SAVED_DATA_PREPARATION) return input;
-        var level = packFields(input, from);
-        if (input.children().get("CustomBossEvents") instanceof CompoundTag events)
+        CompoundTag source = input;
+        if (from < 1506 && input.children().get("generatorName") instanceof StringTag generator) {
+            var fields = new HashMap<>(input.children());
+            Tag options = fields.get("generatorOptions");
+            if (generator.value().equalsIgnoreCase("flat")) {
+                String text = options instanceof StringTag flat ? flat.value() : "";
+                fields.put("generatorOptions",LegacyFlatOptions.decode(text,Math.max(1343,from)));
+            } else if (generator.value().equalsIgnoreCase("buffet") && options instanceof StringTag buffet) {
+                // The logical native compound can render End here; normal file NBT cannot hold End as a member.
+                if (buffet.value().isBlank())
+                    throw new UnsupportedOperationException("level buffet options need a logical End member");
+                Tag decoded;
+                try { decoded = LegacyBuffetOptions.decode(buffet.value()); }
+                catch (LegacyBuffetOptions.MalformedOptions malformed) { throw malformed; }
+                catch (IllegalArgumentException unsupported) {
+                    throw new UnsupportedOperationException("outside the logical buffet parser");
+                }
+                if (decoded == null)
+                    throw new UnsupportedOperationException("level buffet options need a logical End member");
+                fields.put("generatorOptions",decoded);
+            }
+            source = new CompoundTag(fields);
+        }
+        var level = packFields(source,from,false);
+        if (level.get("CustomBossEvents") instanceof CompoundTag events)
             level.put("CustomBossEvents", SavedBossEventsMigration.upgradeEvents(events, from, SAVED_DATA_PREPARATION));
         SplitLevelMetadataFileFix.prepare(level);
         return new CompoundTag(level);
     }
 
     private static Map<String, Tag> packFields(CompoundTag input, int from) {
+        return packFields(input,from,true);
+    }
+
+    private static Map<String, Tag> packFields(CompoundTag input,int from,boolean physical) {
         var level = new HashMap<>(input.children());
-        if (from < 2550) LegacyLevelUuids.stockDimensions(level, from < 2514);
-        if (from < 2514) LegacyLevelUuids.upgrade(level);
-        if (from < 2538) hoistGeneration(level);
+        if (physical && from < 2550) LegacyLevelUuids.stockDimensions(level, from < 2514);
+        if (from < 2514) {
+            if (physical) LegacyLevelUuids.upgrade(level);
+            else LegacyLevelUuids.logical(level);
+        }
+        if (from < 2538) hoistGeneration(level,physical);
         if (from < 3440) removeFlag(level, "minecraft:update_1_20");
         if (from < 3459 && !level.containsKey("DragonFight")) level.put("DragonFight", legacyDragonFight(level));
         if (from < 3939) removeFlag(level, "minecraft:update_1_21");
@@ -85,17 +120,17 @@ public final class LegacyLevelMetadataPacking {
         return level;
     }
 
-    private static void hoistGeneration(Map<String, Tag> level) {
-        var raw = level.getOrDefault("WorldGenSettings", new CompoundTag(Map.of()));
-        if (!(raw instanceof CompoundTag settings))
+    private static void hoistGeneration(Map<String,Tag> level,boolean physical) {
+        Tag raw = level.getOrDefault("WorldGenSettings",new CompoundTag(Map.of()));
+        if (physical && !(raw instanceof CompoundTag))
             throw new UnsupportedOperationException("legacy world generation fields require a compound");
-        var packed = new HashMap<>(settings.children());
+        var packed = raw instanceof CompoundTag settings ? new HashMap<>(settings.children()) : null;
         for (String field : List.of("RandomSeed", "generatorName", "generatorOptions", "generatorVersion",
                 "legacy_custom_options", "MapFeatures", "BonusChest")) {
             var value = level.remove(field);
-            if (value != null) packed.put(field, value);
+            if (packed != null && value != null) packed.put(field,value);
         }
-        level.put("WorldGenSettings", new CompoundTag(packed));
+        level.put("WorldGenSettings",packed == null ? raw : new CompoundTag(packed));
     }
 
     private static CompoundTag legacyBorder(Map<String, Tag> level) {

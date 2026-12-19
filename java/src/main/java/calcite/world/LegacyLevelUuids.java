@@ -57,6 +57,54 @@ final class LegacyLevelUuids {
         level.put("CustomBossEvents", new CompoundTag(events));
     }
 
+    /** The logical level tag retains the unread members and does not require stock format keys. */
+    static void logical(Map<String,Tag> level) {
+        if (level.get("DimensionData") instanceof CompoundTag old) {
+            var dimensions = new HashMap<>(old.children());
+            dimensions.replaceAll((name,raw) -> {
+                if (!(raw instanceof CompoundTag d) || !(d.children().get("DragonFight") instanceof CompoundTag fight))
+                    return raw;
+                var fields = new HashMap<>(fight.children());
+                var uuid = fromNumbers(fields.get("DragonUUIDMost"),fields.get("DragonUUIDLeast"));
+                if (uuid == null) return raw;
+                fields.remove("DragonUUIDMost");
+                fields.remove("DragonUUIDLeast");
+                fields.put("Dragon",uuid);
+                var converted = new HashMap<>(d.children());
+                converted.put("DragonFight",new CompoundTag(fields));
+                return new CompoundTag(converted);
+            });
+            level.put("DimensionData",new CompoundTag(dimensions));
+        }
+        if (level.get("WanderingTraderId") instanceof StringTag text) try {
+            UUID uuid = UUID.fromString(text.value());
+            level.put("WanderingTraderId",integers(uuid.getMostSignificantBits(),uuid.getLeastSignificantBits()));
+        } catch (IllegalArgumentException invalid) { /* old text stays readable as a remainder */ }
+        if (level.get("CustomBossEvents") instanceof CompoundTag old) {
+            var events = new HashMap<>(old.children());
+            events.replaceAll((name,raw) -> {
+                if (!(raw instanceof CompoundTag event) || !event.children().containsKey("Players")) return raw;
+                var fields = new HashMap<>(event.children());
+                var input = ChunkSidecarNbt.elements(fields.get("Players"));
+                var players = new ArrayList<Tag>();
+                if (input != null) for (Tag value : input) {
+                    var uuid = value instanceof CompoundTag player
+                            ? fromNumbers(player.children().get("M"),player.children().get("L")) : null;
+                    players.add(uuid == null ? value : uuid);
+                }
+                fields.put("Players",ChunkSidecarNbt.mixedList(players));
+                return new CompoundTag(fields);
+            });
+            level.put("CustomBossEvents",new CompoundTag(events));
+        }
+    }
+
+    private static IntArrayTag fromNumbers(Tag most,Tag least) {
+        Number hi = ChunkSidecarNbt.number(most), lo = ChunkSidecarNbt.number(least);
+        if (hi == null || lo == null || hi.longValue() == 0 || lo.longValue() == 0) return null;
+        return integers(hi.longValue(),lo.longValue());
+    }
+
     private static CompoundTag dragon(CompoundTag fight) {
         var fields = new HashMap<>(fight.children());
         if (fields.containsKey("DragonUUIDMost") || fields.containsKey("DragonUUIDLeast")) {

@@ -137,6 +137,8 @@ final class HistoricalLenientText {
                 space();c=peek();
                 if(c!=':'&&c!='=')throw bad();
                 p++;if(c=='='&&peek()=='>')p++;
+                space();
+                if (p==s.length() && depth==1) throw eof("$."+key);
                 out.put(key,value(depth));space();c=peek();p++;
                 if(c=='}')return out;
                 if(c!=','&&c!=';')throw bad();

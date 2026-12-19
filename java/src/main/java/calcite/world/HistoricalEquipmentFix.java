@@ -28,8 +28,8 @@ public final class HistoricalEquipmentFix {
         var worn = new LinkedHashMap<String,Tag>();
         if (fields.containsKey("Inventory")) {
             var items = ChunkSidecarNbt.elements(fields.remove("Inventory"));
+            var kept = new ArrayList<Tag>();
             if (items != null) {
-                var kept = new ArrayList<Tag>();
                 for (Tag item : items) {
                     int slot = item instanceof CompoundTag stack ? integer(stack.children().get("Slot"), -1) : -1;
                     String name = switch (slot) {
@@ -43,8 +43,8 @@ public final class HistoricalEquipmentFix {
                         worn.put(name, new CompoundTag(stack));
                     }
                 }
-                fields.put("Inventory", ChunkSidecarNbt.mixedList(kept));
             }
+            fields.put("Inventory", ChunkSidecarNbt.mixedList(kept));
         }
         fields.put("equipment", new CompoundTag(worn));
         return new CompoundTag(fields);
