@@ -55,11 +55,12 @@ public final class HistoricalItemText {
         Tag result = raw;
         if (crosses(from,to,4290) && raw instanceof StringTag s) {
             Object parsed;
-            try { parsed = JsonReader.parseTree(s.value()); }
+            try { parsed = HistoricalLenientText.parse(s.value()); }
             catch (IllegalArgumentException invalid) { return raw; }
             Tag converted = json(parsed);
             if (converted == null) return raw;
-            if (!(converted instanceof StringTag || converted instanceof CompoundTag || converted instanceof ListTag))
+            converted = readText(converted);
+            if (converted == null)
                 throw new UnsupportedOperationException("text does not read as a text component");
             result = converted;
         }
@@ -69,6 +70,17 @@ public final class HistoricalItemText {
         }
         if (crosses(from,to,4292)) result = HistoricalTextEvents.stage(result,3);
         return HistoricalTextEvents.items(result,from,to);
+    }
+
+    private static Tag readText(Tag raw) {
+        if (raw instanceof StringTag || raw instanceof CompoundTag) return raw;
+        if (!(raw instanceof ListTag list)) return null;
+        var out = new ArrayList<Tag>();
+        for (Tag value : ChunkSidecarNbt.elements(list)) {
+            Tag text = readText(value);
+            if (text != null) out.add(text);
+        }
+        return ChunkSidecarNbt.mixedList(out);
     }
 
     static void entityFields(Map<String,Tag> fields,String kind,int from,int to) {
