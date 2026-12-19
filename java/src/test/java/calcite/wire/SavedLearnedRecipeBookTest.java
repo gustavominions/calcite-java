@@ -65,6 +65,33 @@ public final class SavedLearnedRecipeBookTest {
         book.accept(readChange(writeChange(new ChangeSettings(Tab.SMOKER,new PlayRecipePackets.BookTab(false,false)))));
         equal(false,book.pack().children().containsKey("isSmokerFilteringCraftable"));
 
+        // Original recipe_book() tests the temporary loss and return of a recipe by its stable key.
+        var learned = PlayerRecipeBook.fromSaved(catalog,(CompoundTag)NbtCodec.readNetwork(fixture.get("learned-saved")))
+                .orElseThrow();
+        var noRecipes = new PlayerRecipeBook.Catalog(List.of());
+        var gone = learned.reloaded(noRecipes);
+        equal(true,gone.knows(STICK));
+        bytes(fixture.get("learned-saved"),NbtCodec.writeNetwork(player(gone.pack().children())));
+        bytes(fixture.get("learned-settings"),gone.initialPackets().getFirst());
+        bytes(HexFormat.of().parseHex("4c0001"),gone.initialPackets().getLast());
+        gone.accept(readSeen(writeSeen(new Seen(entry.displayId()))));
+        bytes(fixture.get("learned-saved"),NbtCodec.writeNetwork(player(gone.pack().children())));
+        var recovered=gone.reloaded(catalog);
+        bytes(fixture.get("learned-add"),recovered.initialPackets().getLast());
+        bytes(fixture.get("learned-saved"),NbtCodec.writeNetwork(player(recovered.pack().children())));
+        equal(true,recovered.highlighted(STICK));
+        var renumbered = new Entry(8,entry.display(),entry.group(),entry.category(),entry.placement(),false,false);
+        var rotated = new PlayerRecipeBook.Catalog(List.of(new PlayerRecipeBook.Recipe(STICK,false,true,List.of(renumbered))));
+        var remapped = gone.reloaded(rotated);
+        equal(List.of(renumbered.flags(false,true)),remapped.snapshot().entries());
+        remapped.accept(readSeen(writeSeen(new Seen(entry.displayId()))));
+        equal(true,remapped.highlighted(STICK));
+        remapped.accept(readSeen(writeSeen(new Seen(renumbered.displayId()))));
+        equal(true,remapped.knows(STICK));
+        equal(false,remapped.highlighted(STICK));
+        equal(Optional.empty(),PlayerRecipeBook.fromSaved(noRecipes,player(gone.pack().children())));
+        bytes(fixture.get("learned-add"),learned.initialPackets().getLast());
+
         var empty = new ListTag(0, List.of());
         var stick = new StringTag(STICK);
         var unknown = new StringTag("minecraft:crafting_table");
@@ -76,7 +103,7 @@ public final class SavedLearnedRecipeBookTest {
         refuses(catalog, player(Map.of("recipes", new ListTag(8, List.of(new StringTag("not valid"))), "toBeDisplayed", empty)));
         var unresolved = new PlayerRecipeBook.Catalog(List.of(new PlayerRecipeBook.Recipe(STICK, false, true, List.of())));
         refuses(unresolved, player(Map.of("recipes", new ListTag(8, List.of(stick)), "toBeDisplayed", empty)));
-        System.out.println("Saved stock stick: original display 1473, group 73, typed tab and seen actions matched native packets and saved tags");
+        System.out.println("Saved stock stick: original display 1473, group 73, typed tab, seen and detached reload matched native packets and saved tags");
     }
 
     private static CompoundTag player(Map<String, Tag> book) {

@@ -26,6 +26,8 @@ public final class PlayerRecipeBook {
     private final Catalog catalog;
     private final LinkedHashSet<String> known = new LinkedHashSet<>();
     private final LinkedHashSet<String> highlighted = new LinkedHashSet<>();
+    private final LinkedHashSet<String> goneKnown = new LinkedHashSet<>();
+    private final LinkedHashSet<String> goneHighlighted = new LinkedHashSet<>();
     private final PlayRecipePackets.BookTab[] tabs = new PlayRecipePackets.BookTab[4];
 
     /** Recipe ID is stable; each display ID is connection-catalog scoped. */
@@ -169,7 +171,10 @@ public final class PlayerRecipeBook {
         if (owner!=null) highlighted.remove(owner);
     }
 
-    public boolean knows(String key) { return known.contains(canonical(key)); }
+    public boolean knows(String key) {
+        String id=canonical(key);
+        return catalog.recipes.containsKey(id)?known.contains(id):goneKnown.contains(id);
+    }
     public boolean highlighted(String key) { return highlighted.contains(canonical(key)); }
 
     public PlayRecipePackets.BookSettings settings() {
@@ -188,8 +193,8 @@ public final class PlayerRecipeBook {
     public CompoundTag pack() {
         // Calx packs its compound with JavaHashMap, including when tab flags share a bucket.
         var fields=new HashMap<String,Tag>(16);
-        fields.put("recipes",recipeKeys(known));
-        fields.put("toBeDisplayed",recipeKeys(highlighted));
+        fields.put("recipes",recipeKeys(known,goneKnown));
+        fields.put("toBeDisplayed",recipeKeys(highlighted,goneHighlighted));
         for (int tab=0;tab<tabs.length;tab++) {
             if (tabs[tab].open()) fields.put(TAB_KEYS.get(tab*2),new ByteTag((byte)1));
             if (tabs[tab].filtering()) fields.put(TAB_KEYS.get(tab*2+1),new ByteTag((byte)1));
@@ -197,8 +202,27 @@ public final class PlayerRecipeBook {
         return new CompoundTag(fields);
     }
 
-    private static ListTag recipeKeys(LinkedHashSet<String> keys) {
-        return new ListTag(keys.isEmpty()?0:8,keys.stream().<Tag>map(StringTag::new).toList());
+    private static ListTag recipeKeys(LinkedHashSet<String> active, LinkedHashSet<String> gone) {
+        var tags=new ArrayList<Tag>(active.size()+gone.size());
+        for(String key:active) tags.add(new StringTag(key));
+        for(String key:gone) tags.add(new StringTag(key));
+        return new ListTag(tags.isEmpty()?0:8,tags);
+    }
+
+    /** Switch an already resolved book to an owner-supplied catalog without teaching or forgetting keys. */
+    public PlayerRecipeBook reloaded(Catalog next) {
+        var book=new PlayerRecipeBook(next);
+        System.arraycopy(tabs,0,book.tabs,0,tabs.length);
+        switchCatalog(next,known,book.known,book.goneKnown);
+        switchCatalog(next,goneKnown,book.known,book.goneKnown);
+        switchCatalog(next,highlighted,book.highlighted,book.goneHighlighted);
+        switchCatalog(next,goneHighlighted,book.highlighted,book.goneHighlighted);
+        return book;
+    }
+
+    private static void switchCatalog(Catalog next, LinkedHashSet<String> keys, LinkedHashSet<String> active,
+                                      LinkedHashSet<String> gone) {
+        for(String key:keys) (next.recipes.containsKey(key)?active:gone).add(key);
     }
 
     /** Original initial recipe-book sequence: all four settings followed by a replacing book. */
