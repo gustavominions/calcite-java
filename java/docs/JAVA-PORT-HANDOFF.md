@@ -1,5 +1,7 @@
 # Continuação do port Java
 
+> O [README de continuação atualizado](../README-PORT.md) é a referência atual. As seções abaixo preservam os marcos históricos.
+
 Estado de entrega em 19/12/2026. Este documento reúne as regras, o código já escrito e a fila de trabalho. O código recente ainda não foi compilado ou testado nesta rodada.
 
 ## Regras de trabalho

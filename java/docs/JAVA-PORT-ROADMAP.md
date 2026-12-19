@@ -1,5 +1,7 @@
 # Roadmap do port Java
 
+> Para o estado atual e a checklist, consulte o [README de continuação](../README-PORT.md).
+
 Para continuar a implementação, consulte o [handoff atualizado e a checklist completa](JAVA-PORT-HANDOFF.md). As seções abaixo preservam o histórico dos marcos.
 
 ## Objetivo e regras

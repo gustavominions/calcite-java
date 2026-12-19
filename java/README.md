@@ -1,5 +1,7 @@
 # Calcite Java
 
+**Continuação do porte** — consulte o [README atualizado com regras, estado e checklist](README-PORT.md).
+
 An in-progress Java 21 port of [Calcite](https://github.com/ellipog/calcite),
 based on upstream commit `2246d8100a78d9ab7784a3907e5d95fb0e051c80`
 and targeting Minecraft Java Edition 26.4.1 (protocol 779).
