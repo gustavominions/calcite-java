@@ -418,7 +418,7 @@ public final class StockItemData {
             }
             case FireworkExplosion explosion -> saveExplosion(explosion);
             case Fireworks fireworks -> {
-                var fields = new LinkedHashMap<String,Tag>();
+                var fields = new HashMap<String,Tag>();
                 if (fireworks.flight() != 0) fields.put("flight_duration", new ByteTag((byte)fireworks.flight()));
                 if (!fireworks.explosions().isEmpty()) fields.put("explosions", new ListTag(10,
                         fireworks.explosions().stream().map(e -> (Tag)saveExplosion(e)).toList()));
@@ -769,13 +769,16 @@ public final class StockItemData {
         return value == null ? null : value != 0;
     }
     private static CompoundTag saveExplosion(FireworkExplosion e) {
-        var fields = new LinkedHashMap<String,Tag>();
+        var fields = new HashMap<String,Tag>();
         fields.put("shape", new StringTag(e.shape().saved()));
-        if (!e.colors().isEmpty()) fields.put("colors", new IntArrayTag(e.colors().stream().mapToInt(Integer::intValue).toArray()));
-        if (!e.fadeColors().isEmpty()) fields.put("fade_colors", new IntArrayTag(e.fadeColors().stream().mapToInt(Integer::intValue).toArray()));
+        if (!e.colors().isEmpty()) fields.put("colors", intList(e.colors()));
+        if (!e.fadeColors().isEmpty()) fields.put("fade_colors", intList(e.fadeColors()));
         if (e.trail()) fields.put("has_trail", new ByteTag((byte)1));
         if (e.twinkle()) fields.put("has_twinkle", new ByteTag((byte)1));
         return new CompoundTag(fields);
+    }
+    private static ListTag intList(List<Integer> values) {
+        return new ListTag(3, values.stream().map(v -> (Tag)new IntTag(v)).toList());
     }
     private static int hashExplosion(FireworkExplosion e) {
         var fields = new ArrayList<HashEntry>();
