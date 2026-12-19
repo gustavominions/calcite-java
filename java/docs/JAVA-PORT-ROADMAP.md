@@ -72,5 +72,6 @@ Cada frente tem um responsável e arquivos próprios. O coordenador resolve depe
 - O suporte opcional de plugins Wasm inclui ciclo de vida, callbacks delimitados e comandos com parsers escalares. Operações de mundo, tarefas regionais e cobertura integral do ABI ainda precisam de integração.
 - Há combate desarmado não letal com saúde persistida. Ainda faltam morte, respawn, combate completo, mineração geral e drops físicos, entidades e IA no mundo vivo, cobertura completa de itens, geração e persistência, além dos cenários de falha e reinício. As transferências atuais exigem inventário sem itens transitórios.
 - O mecanismo de crafting aceita grades até 3×3 e calcula a receita especial de reparo, preservando maldições. A mesa de trabalho ainda precisa de uma interface de contêiner conectada ao jogo e do catálogo completo de receitas. A entrada online agora usa o inventário persistido do dono para enviar o conteúdo real ao cliente.
+- O servidor online carrega receitas comuns de formato fixo e sem formato do pacote original verificado, resolvendo os ingredientes pelos grupos do registro. Receitas especiais e formatos não reconhecidos seguem pendentes, assim como a interface 3×3.
 
 Nenhum novo percentual integral foi medido neste marco. Builds, testes e benchmarks permanecem adiados até a conclusão da escrita do código.

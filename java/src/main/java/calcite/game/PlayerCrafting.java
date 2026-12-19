@@ -30,7 +30,8 @@ public final class PlayerCrafting<S> {
         public Recipe {
             ingredients = List.copyOf(ingredients);
             Objects.requireNonNull(result);
-            if (width < 1 || width > 3 || height < 1 || height > 3 || ingredients.size() != width * height
+            if (width < 1 || width > 3 || height < 1 || height > 3
+                    || (shapeless ? ingredients.isEmpty() || ingredients.size() > 9 : ingredients.size() != width * height)
                     || ingredients.stream().allMatch(i -> i.accepts() == null))
                 throw new IllegalArgumentException("invalid player crafting recipe");
             if (shapeless && ingredients.stream().anyMatch(i -> i.accepts() == null))
@@ -62,6 +63,9 @@ public final class PlayerCrafting<S> {
     private record Match<S>(S result, boolean[] used) {}
 
     private Match<S> match(List<S> slots) {
+        boolean occupied = false;
+        for (int i = 1; i <= layout.cells(); i++) if (slots.get(i) != null) { occupied = true; break; }
+        if (!occupied) return null;
         for (var recipe : recipes) {
             if (!stacks.enabled(recipe) || (recipe.shapeless() ? recipe.ingredients().size() > layout.cells()
                     : recipe.width() > layout.width() || recipe.height() > layout.height())) continue;

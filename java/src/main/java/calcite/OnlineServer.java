@@ -9,7 +9,6 @@ import calcite.runtime.LiveBlockPublications;
 import calcite.runtime.PlayerPlacement;
 import calcite.runtime.PreparedCohortService;
 import calcite.runtime.PreparedJoinPresentation;
-import calcite.runtime.StockPlayerSlots;
 import calcite.runtime.TickRate;
 import calcite.wire.LoginConfigurationSession;
 import calcite.wire.MojangSessionVerifier;
@@ -151,7 +150,7 @@ final class OnlineServer {
                 PinnedStockStonecutter.load(opts.assets.resolve("stonecutter.tsv")));
         var catalog = PinnedStockRecipeBook.load(opts.assets.resolve("recipe-book.tsv"));
         var publications = new LiveBlockPublications();
-        var factory = new OnlineWorldFactory(opts.assets, (dimension, edit) -> publications.sink(dimension).accept(edit));
+        var factory = new OnlineWorldFactory(opts.assets, registry, (dimension, edit) -> publications.sink(dimension).accept(edit));
         var rate = new TickRate();
         var count = new AtomicInteger();
         var policy = new PreparedCohortService.Policy("calcite-java", UUID.randomUUID(), 256, true, rate,

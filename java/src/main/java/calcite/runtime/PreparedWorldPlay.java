@@ -326,7 +326,8 @@ public final class PreparedWorldPlay implements AutoCloseable {
         PlayContainerPackets.ContentUpdate<Stack> stock = null;
         if (ticketWorld != null) {
             stockInventory = new StockPlayInventoryOwner(joined.savedData(), joined.selectedSlot(),
-                    () -> motion.snapshot().loaded() && motion.snapshot().profile().body().alive());
+                    () -> motion.snapshot().loaded() && motion.snapshot().profile().body().alive(),
+                    ticketWorld.crafting().map(StockCraftingRecipes::recipes).orElseGet(StockPlayerRecipes::recipes));
             vitals = new StockPlayVitals(joined.savedData());
             combat = new LivePlayerCombat(new Fighter(), id->combatTarget==null||combatTarget.entry.join().entityId()!=id
                     ?Optional.empty():Optional.of(combatTarget.new Fighter()));

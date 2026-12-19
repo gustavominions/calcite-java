@@ -7,6 +7,7 @@ import calcite.runtime.LiveSimulationHooks;
 import calcite.runtime.PreparedCohortService;
 import calcite.runtime.TicketedStockLevel;
 import calcite.runtime.TicketedStockWorld;
+import calcite.runtime.StockCraftingRecipes;
 import calcite.wire.NbtCodec.StringTag;
 import calcite.wire.PinnedVanillaRegistrySnapshot;
 import calcite.wire.PlayLevelInfoPackets;
@@ -38,14 +39,16 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
     private final MovementShapeCatalog shapes = MovementShapeCatalog.builtin();
     private final VanillaWorldRegistries registry = VanillaWorldRegistries.v26_4_1();
     private final SavedChunkTicks ticks;
+    private final StockCraftingRecipes crafting;
     private final BiConsumer<String, LiveChunkEditor.Edit> publish;
 
-    OnlineWorldFactory(Path assets, BiConsumer<String, LiveChunkEditor.Edit> publish) throws IOException {
+    OnlineWorldFactory(Path assets, PinnedVanillaRegistrySnapshot wireRegistry, BiConsumer<String, LiveChunkEditor.Edit> publish) throws IOException {
         this.publish = publish;
         surfaces = SurfaceAssets.open(assets.resolve("surface.json.gz"));
         carvers = CarverAssets.open(assets.resolve("carvers.json.gz"));
         facts = assets.resolve("features.gz");
         var bundle = assets.resolve("server-26.4.1.jar");
+        crafting = StockCraftingRecipes.load(bundle, wireRegistry);
         structures = new StockWorldGeneration.Structures(StructureAssets.open(assets.resolve("structures.json.gz")),
                 JigsawPools.openStock(bundle), StockStructureTemplates.open(bundle));
         // Use default block-state IDs as stable block-kind IDs within this owner.
@@ -110,6 +113,7 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
             public PlayLevelInfoPackets.Time time(PinnedVanillaRegistrySnapshot registry, String dimension,
                     PlayLevelInfoPackets.Time fallback) throws IOException { return world.time(registry, dimension, fallback); }
             public java.util.Optional<LiveSimulationHooks> liveHooks(String dimension) { return world.liveHooks(dimension); }
+            public java.util.Optional<StockCraftingRecipes> crafting() { return java.util.Optional.of(crafting); }
             public void tick() throws IOException { world.tick(); }
             public void close() throws IOException {
                 long time = world.gameTime();

@@ -65,10 +65,10 @@ public final class PinnedVanillaRegistrySnapshot {
         var ids=index.get(registry); if(ids==null) throw new IllegalArgumentException("unknown synchronized registry");
         return ids.size();
     }
-    boolean verifiedExport(){return verified;}
+    public boolean verifiedExport(){return verified;}
     List<ConfigurationPackets.KnownPack> knownPacks() { return CORE; }
     byte[] offerPacket() { return offer.clone(); }
-    byte[] tagPacket() { return tags.clone(); }
+    public byte[] tagPacket() { return tags.clone(); }
     List<byte[]> compactPackets() { return compact.stream().map(byte[]::clone).toList(); }
     List<byte[]> fullPackets() { return complete.stream().map(byte[]::clone).toList(); }
 

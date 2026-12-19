@@ -80,6 +80,8 @@ public final class PreparedCohortService {
         default calcite.wire.PlayLevelInfoPackets.Time time(PinnedVanillaRegistrySnapshot registry,String dimension,
                 calcite.wire.PlayLevelInfoPackets.Time fallback)throws IOException { return fallback; }
         default Optional<LiveSimulationHooks> liveHooks(String dimension)throws IOException { return Optional.empty(); }
+        /** Optional verified stock crafting catalog shared by all admitted players. */
+        default Optional<StockCraftingRecipes> crafting() { return Optional.empty(); }
         /** Advance simulation after the ticket graph settles and before the peer turns. */
         void tick() throws IOException;
         @Override void close() throws IOException;

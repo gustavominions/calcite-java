@@ -32,6 +32,10 @@ public final class StockPlayInventoryOwner {
 
     public StockPlayInventoryOwner(calcite.wire.NbtCodec.CompoundTag saved, int selected,
                                    BooleanSupplier ready) throws ProtocolException {
+        this(saved, selected, ready, StockPlayerRecipes.recipes());
+    }
+    public StockPlayInventoryOwner(calcite.wire.NbtCodec.CompoundTag saved, int selected,
+            BooleanSupplier ready, List<calcite.game.PlayerCrafting.Recipe<Stack>> recipes) throws ProtocolException {
         if (selected < 0 || selected >= PlayerInventory.HOTBAR_SLOTS)
             throw new ProtocolException("invalid saved hotbar selection");
         this.inventory = StockPlayerSlots.restore(saved == null ? new calcite.wire.NbtCodec.CompoundTag(Map.of()) : saved);
@@ -43,7 +47,7 @@ public final class StockPlayInventoryOwner {
         ingress = new PlayInventoryIngress(sink -> {
             var world = new MenuWorld(sink);
             var built = new InventoryMenu<>(world, 1);
-            built.installCrafting(StockPlayerRecipes.stacks(recipe -> true), StockPlayerRecipes.recipes());
+            built.installCrafting(StockPlayerRecipes.stacks(recipe -> true), recipes);
             built.seedInitialContent();
             menus.add(built);
             return built;
