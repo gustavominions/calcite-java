@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import platform
 import struct
 import subprocess
 import sys
@@ -90,6 +91,7 @@ def main():
     cases = []
     total_sha = hashlib.sha256()
     compact_sha = hashlib.sha256()
+    reference_sha = {label: hashlib.sha256() for label in ("calcite", "vanilla", "java")}
     options.scratch.mkdir(parents=True, exist_ok=True)
     with ExitStack() as stack:
         work = Path(stack.enter_context(tempfile.TemporaryDirectory(dir=options.scratch)))
@@ -121,8 +123,11 @@ def main():
                     raw.append(blobs[0])
                 observed = subprocess.check_output([java, "-cp", os.pathsep.join((str(work), str(classes))),
                     "calcite.world.TerrainDensitySample", work / "input.json", work / "points.bin"])
+                samples = dict(zip(("calcite", "vanilla", "java"), (*raw, observed)))
+                for label, data in samples.items():
+                    reference_sha[label].update(data)
                 if raw[0] != raw[1] or observed != raw[0]:
-                    bits = [hashlib.sha256(v).hexdigest() for v in (*raw, observed)]
+                    bits = {label: hashlib.sha256(data).hexdigest() for label, data in samples.items()}
                     raise ValueError(f"{setting}/{seed}: result hashes (native, Mojang, Java) {bits}")
                 total_sha.update(raw[0])
                 if seed == SEEDS[0]:
@@ -134,12 +139,17 @@ def main():
                         vstart = offset + 4*len(coords)
                         compact_sha.update(raw[0][vstart:vstart + compact_count - 4*7])
                 cases.append({"settings": setting, "seed": seed, "floats": want_count,
-                              "sha256": hashlib.sha256(raw[0]).hexdigest()})
+                              "sha256": hashlib.sha256(raw[0]).hexdigest(),
+                              "references": {label: hashlib.sha256(data).hexdigest()
+                                             for label, data in samples.items()}})
     report = {"source_commit": UPSTREAM_SHA, "cases": cases,
+              "platform": platform.platform(),
+              "reference_sha256": {label: value.hexdigest() for label, value in reference_sha.items()},
+              "native_receipt_sha256": hashlib.sha256(options.receipt.read_bytes()).hexdigest(),
               "point_samples_per_field": len(cases)*len(coords), "volume_samples_per_field": len(cases)*volumes,
               "sha256": total_sha.hexdigest(), "compact_sha256": compact_sha.hexdigest()}
     if options.report:
-        options.report.write_text(json.dumps(report, indent=2) + "\n")
+        options.report.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(f"{len(cases)} exact cases, {2*len(cases)*(len(coords)+volumes)} float-bit samples; "
           f"SHA-256 {report['sha256']}; compact fixture {report['compact_sha256']}")
 

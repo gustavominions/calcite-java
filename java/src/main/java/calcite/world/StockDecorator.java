@@ -35,6 +35,11 @@ final class StockDecorator {
     }
 
     void decorateRetained(FeatureRegion region,int cx,int cz,long seed,List<List<RuntimePalette>> quarts) {
+        decorateRetained(region,cx,cz,seed,quarts,step->{});
+    }
+
+    void decorateRetained(FeatureRegion region,int cx,int cz,long seed,List<List<RuntimePalette>> quarts,
+                          java.util.function.IntConsumer structures) {
         if(quarts.size()!=9) throw new IllegalArgumentException("expected nine retained quart columns");
         var presentIds=new HashSet<Integer>();
         for(var column:quarts) {
@@ -47,17 +52,29 @@ final class StockDecorator {
         var registry=VanillaWorldRegistries.v26_4_1().biomes();
         var present=new HashSet<String>();
         for(int id:presentIds) present.add(((StringTag) registry.encode(id)).value());
-        place(region,cx,cz,seed,present);
+        place(region,cx,cz,seed,present,structures);
     }
 
     private void place(FeatureRegion region,int cx,int cz,long seed,Set<String> present) {
+        place(region,cx,cz,seed,present,step->{});
+    }
+
+    private void place(FeatureRegion region,int cx,int cz,long seed,Set<String> present,
+                       java.util.function.IntConsumer structures) {
         var random=WorldgenRandom.xoroshiro(0L);
         var origin=new Pos(cx<<4,region.level().minY(),cz<<4);
         long decorationSeed=random.setDecorationSeed(seed,origin.x(),origin.z());
-        for(var next:schedule.forBiomes(present)) {
-            var placed=parsed.computeIfAbsent(next.key(),key->new PlacedBlockFeature(key,facts,bounds));
-            random.setFeatureSeed(decorationSeed,next.index(),next.step());
-            placed.registered(region,random,origin,schedule,next.key());
+        var features=schedule.forBiomes(present);
+        int at=0;
+        for(int step=0;step<11;step++) {
+            structures.accept(step);
+            while(at<features.size()&&features.get(at).step()==step) {
+                var next=features.get(at++);
+                var placed=parsed.computeIfAbsent(next.key(),key->new PlacedBlockFeature(key,facts,bounds));
+                random.setFeatureSeed(decorationSeed,next.index(),next.step());
+                placed.registered(region,random,origin,schedule,next.key());
+            }
         }
+        if(at!=features.size()) throw new UnsupportedOperationException("unknown feature step");
     }
 }

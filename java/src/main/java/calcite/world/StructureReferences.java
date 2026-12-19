@@ -76,6 +76,18 @@ final class StructureReferences {
         return new CompoundTag(fields);
     }
 
+    List<StructureStarts.Start> startsFor(String name,StructureStarts starts) {
+        for(var rule:references) if(rule.name.equals(name)) {
+            var result=new ArrayList<StructureStarts.Start>();
+            for(var ref:rule.refs) {
+                int x=(int)ref.key,z=(int)(ref.key>>32);
+                for(var start:starts.startsAt(x,z)) if(start.id().equals(name)) result.add(start);
+            }
+            return List.copyOf(result);
+        }
+        return List.of();
+    }
+
     void write(DataOutputStream out) throws IOException {
         out.writeInt(references.size());
         for(var rule:references) {

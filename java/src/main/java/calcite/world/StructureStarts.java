@@ -99,6 +99,21 @@ final class StructureStarts {
         return starts.computeIfAbsent(new ChunkPos(cx,cz),p->build(p.x(),p.z()));
     }
 
+    /** Retain post-processing changes to a piece's saved bounds and flags. */
+    void replacePiece(Start start,int index,Piece replacement) {
+        var pos=new ChunkPos(start.cx(),start.cz());
+        var current=new ArrayList<>(startsAt(start.cx(),start.cz()));
+        for(int i=0;i<current.size();i++) if(current.get(i).id().equals(start.id())) {
+            var active=current.get(i);
+            var pieces=new ArrayList<>(active.pieces());
+            pieces.set(index,replacement);
+            current.set(i,new Start(active.id(),active.cx(),active.cz(),List.copyOf(pieces)));
+            starts.put(pos,List.copyOf(current));
+            return;
+        }
+        throw new IllegalStateException("missing structure start");
+    }
+
     private List<Start> build(int cx,int cz) {
         var result=new ArrayList<Start>();
         var seen=new HashSet<String>();

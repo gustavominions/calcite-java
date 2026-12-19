@@ -283,6 +283,53 @@ final class FeatureRegion {
         setBlockEntity(p,"minecraft:chest",fields);
     }
 
+    void lootChest(Pos p,String table,long seed) {
+        var fields=new HashMap<String,Tag>();
+        fields.put("LootTable",new StringTag(table));
+        if(seed!=0L) fields.put("LootTableSeed",new LongTag(seed));
+        setBlockEntity(p,"minecraft:chest",fields);
+    }
+
+    void lootDispenser(Pos p,String table,long seed) {
+        var fields=new HashMap<String,Tag>();
+        fields.put("LootTable",new StringTag(table));
+        if(seed!=0L) fields.put("LootTableSeed",new LongTag(seed));
+        setBlockEntity(p,"minecraft:dispenser",fields);
+    }
+
+    void templateChest(Pos p,CompoundTag data,long seed) {
+        var fields=new HashMap<String,Tag>(data==null?Map.of():data.children());
+        fields.remove("id"); fields.remove("x"); fields.remove("y"); fields.remove("z");
+        if(fields.containsKey("LootTable")) {
+            fields.remove("Items");
+            if(seed!=0) fields.put("LootTableSeed",new LongTag(seed));
+            else fields.remove("LootTableSeed");
+        } else {
+            fields.remove("LootTableSeed");
+            fields.putIfAbsent("Items",new ListTag(0,List.of()));
+        }
+        setBlockEntity(p,"minecraft:chest",fields);
+    }
+
+    void lootBrushable(Pos p,String table,long seed) {
+        var fields=new HashMap<String,Tag>();
+        fields.put("LootTable",new StringTag(table));
+        if(seed!=0L) fields.put("LootTableSeed",new LongTag(seed));
+        setBlockEntity(p,"minecraft:brushable_block",fields);
+    }
+
+    /** Saved block entities for a generated column, rejecting unresolved proto entities. */
+    static List<CompoundTag> blockEntityTags(Chunk chunk) {
+        var result=new ArrayList<CompoundTag>();
+        var entries=chunk.blockEntities.entrySet().stream().sorted(Map.Entry.comparingByKey(
+                Comparator.comparingInt(Pos::y).thenComparingInt(Pos::z).thenComparingInt(Pos::x))).toList();
+        for(var entry:entries) {
+            if(!entry.getValue().real) throw new UnsupportedOperationException("unresolved generated block entity at "+entry.getKey());
+            result.add((CompoundTag)entry.getValue().data);
+        }
+        return List.copyOf(result);
+    }
+
     void spawner(Pos p,String mob) {
         var fields=new HashMap<String,Tag>();
         fields.put("Delay",new ShortTag((short)20));
@@ -338,6 +385,13 @@ final class FeatureRegion {
                              Map<ChunkPos, List<RuntimePalette>> quartNeighborhood) {
         if (!chunk.blockEntities.isEmpty() || !chunk.entities.isEmpty())
             throw new UnsupportedOperationException("feature handoff with entities is not yet supported");
+        return handoffPrepared(pos,chunk,seed,quartNeighborhood);
+    }
+
+    static Decorated handoffPrepared(ChunkPos pos,Chunk chunk,long seed,
+                                     Map<ChunkPos,List<RuntimePalette>> quartNeighborhood) {
+        if(!chunk.entities.isEmpty()) throw new UnsupportedOperationException("generated entities require handoff");
+        blockEntityTags(chunk);
         var filled = new NoiseTerrain.Chunk(chunk.level, chunk.blocks, chunk.baseFloor, chunk.baseSurface, chunk.post);
         var terrain = TerrainHandoff.assemble(pos, filled, seed, quartNeighborhood);
         return new Decorated(terrain, new SavedChunkTicks.Queues(

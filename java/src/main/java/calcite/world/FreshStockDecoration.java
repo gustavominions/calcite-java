@@ -14,11 +14,22 @@ import java.util.Objects;
 import java.util.Optional;
 
 /**
- * Finite fresh-world stock feature cohort with structures disabled. Work is owner-confined and
+ * Finite fresh-world stock feature cohort. Work is owner-confined and
  * can be advanced one terrain or decoration job at a time. No columns are published to a world.
  */
 public final class FreshStockDecoration {
-    public record Column(TerrainHandoff.Unlit terrain,SavedChunkTicks.Queues ticks) {}
+    public record Column(TerrainHandoff.Unlit terrain,SavedChunkTicks.Queues ticks,
+                         calcite.wire.NbtCodec.CompoundTag structures,
+                         List<calcite.wire.NbtCodec.CompoundTag> blockEntities) {
+        public Column { blockEntities=List.copyOf(blockEntities); }
+        public Column(TerrainHandoff.Unlit terrain,SavedChunkTicks.Queues ticks,calcite.wire.NbtCodec.CompoundTag structures) {
+            this(terrain,ticks,structures,List.of());
+        }
+        public Column(TerrainHandoff.Unlit terrain,SavedChunkTicks.Queues ticks) {
+            this(terrain,ticks,new calcite.wire.NbtCodec.CompoundTag(Map.of("starts",new calcite.wire.NbtCodec.CompoundTag(Map.of()),
+                    "References",new calcite.wire.NbtCodec.CompoundTag(Map.of()))));
+        }
+    }
 
     private final ChunkPos center;
     private final long seed;
@@ -28,6 +39,7 @@ public final class FreshStockDecoration {
     private final FeatureFacts facts;
     private final CarverTerrain terrain;
     private final FreshWorldTerrain structureCheck;
+    private final StockStructureTemplates templates;
     private final ClimateBiomeSource.Resolver biomes;
     private final StockDecorator decorator;
     private final List<ChunkPos> terrainPlan, decorationPlan;
@@ -40,7 +52,7 @@ public final class FreshStockDecoration {
     public static FreshStockDecoration withoutStructures(ChunkPos center,String settings,long seed,
             NoiseTerrain.Level level,ClimateBiomeSource source,SurfaceAssets surfaces,CarverAssets carvers,
             Path featureFacts) throws IOException {
-        return new FreshStockDecoration(center,settings,seed,level,source,surfaces,carvers,FeatureFacts.open(featureFacts),null);
+        return new FreshStockDecoration(center,settings,seed,level,source,surfaces,carvers,FeatureFacts.open(featureFacts),null,null);
     }
 
     /** Enable stock structure checks and decline the cohort if any required column has a structure. */
@@ -48,18 +60,28 @@ public final class FreshStockDecoration {
             NoiseTerrain.Level level,ClimateBiomeSource source,SurfaceAssets surfaces,CarverAssets carvers,
             Path featureFacts,StructureAssets structures,JigsawPools pools) throws IOException {
         var check=FreshWorldTerrain.withStructures(settings,seed,level,source,surfaces,carvers,structures,pools);
-        return new FreshStockDecoration(center,settings,seed,level,source,surfaces,carvers,FeatureFacts.open(featureFacts),check);
+        return new FreshStockDecoration(center,settings,seed,level,source,surfaces,carvers,FeatureFacts.open(featureFacts),check,null);
+    }
+
+    /** Place supported stock jigsaw templates before each step's features. */
+    public static FreshStockDecoration withStructures(ChunkPos center,String settings,long seed,
+            NoiseTerrain.Level level,ClimateBiomeSource source,SurfaceAssets surfaces,CarverAssets carvers,
+            Path featureFacts,StructureAssets structures,JigsawPools pools,StockStructureTemplates templates) throws IOException {
+        var world=FreshWorldTerrain.withStructures(settings,seed,level,source,surfaces,carvers,structures,pools);
+        return new FreshStockDecoration(center,settings,seed,level,source,surfaces,carvers,FeatureFacts.open(featureFacts),
+                world,Objects.requireNonNull(templates));
     }
 
     private FreshStockDecoration(ChunkPos center,String name,long seed,NoiseTerrain.Level level,
             ClimateBiomeSource source,SurfaceAssets surfaces,CarverAssets carvers,FeatureFacts facts,
-            FreshWorldTerrain structureCheck) {
+            FreshWorldTerrain structureCheck,StockStructureTemplates templates) {
         this.center=Objects.requireNonNull(center);
         this.seed=seed;
         this.level=Objects.requireNonNull(level);
         this.surfaces=Objects.requireNonNull(surfaces);
         this.facts=facts;
         this.structureCheck=structureCheck;
+        this.templates=templates;
         settings=surfaces.readSettings(name);
         var router=new ClimateRouter(name,seed);
         biomes=Objects.requireNonNull(source).resolver(router);
@@ -85,9 +107,10 @@ public final class FreshStockDecoration {
         try {
             if(terrainNext<terrainPlan.size()) {
                 var pos=terrainPlan.get(terrainNext);
-                if(structureCheck!=null&&structureCheck.hasStructureInfluence(pos))
+                if(structureCheck!=null&&templates==null&&structureCheck.hasStructureInfluence(pos))
                     throw new UnsupportedOperationException("structure placement is required at "+pos);
-                chunks.put(pos,new FeatureRegion.Chunk(terrain.chunk(pos.x(),pos.z(),level)));
+                var base=templates==null?terrain.chunk(pos.x(),pos.z(),level):structureCheck.generate(pos).terrain();
+                chunks.put(pos,new FeatureRegion.Chunk(base));
                 terrainNext++;
                 return true;
             }
@@ -97,7 +120,9 @@ public final class FreshStockDecoration {
                 var local=neighbors.stream().map(chunks::get).toList();
                 var region=FeatureRegion.withRetainedBiomes(pos.x(),pos.z(),facts,local,seed,this::biome,
                         surfaces,settings.sea(),settings.height());
-                decorator.decorateRetained(region,pos.x(),pos.z(),seed,neighbors.stream().map(this::quart).toList());
+                var placement=templates==null?null:structureCheck.placement(pos,templates,facts,region);
+                decorator.decorateRetained(region,pos.x(),pos.z(),seed,neighbors.stream().map(this::quart).toList(),
+                        step->{ if(placement!=null) placement.step(step); });
                 if(!region.poiChanges().isEmpty())
                     throw new UnsupportedOperationException("fresh feature cohort cannot retain POI edits");
                 decorationNext++;
@@ -114,7 +139,7 @@ public final class FreshStockDecoration {
     public Optional<Map<ChunkPos,Column>> take() {
         if(failed||taken||terrainNext!=terrainPlan.size()||decorationNext!=decorationPlan.size()) return Optional.empty();
         try {
-            for(var chunk:chunks.values()) if(!chunk.blockEntities.isEmpty()||!chunk.entities.isEmpty()) {
+            for(var chunk:chunks.values()) if((templates==null&&!chunk.blockEntities.isEmpty())||!chunk.entities.isEmpty()) {
                 failed=true;
                 return Optional.empty();
             }
@@ -122,8 +147,11 @@ public final class FreshStockDecoration {
             for(var pos:FeatureDependencyPlan.window(center,1)) {
                 var neighbors=new LinkedHashMap<ChunkPos,List<RuntimePalette>>();
                 for(var near:FeatureDependencyPlan.window(pos,1)) neighbors.put(near,quart(near));
-                var body=FeatureRegion.handoff(pos,chunks.get(pos),seed,neighbors);
-                result.put(pos,new Column(body.terrain(),body.ticks()));
+                var chunk=chunks.get(pos);
+                var body=templates==null?FeatureRegion.handoff(pos,chunk,seed,neighbors)
+                        :FeatureRegion.handoffPrepared(pos,chunk,seed,neighbors);
+                result.put(pos,templates==null?new Column(body.terrain(),body.ticks())
+                        :new Column(body.terrain(),body.ticks(),structureCheck.savedStructures(pos),FeatureRegion.blockEntityTags(chunk)));
             }
             taken=true;
             chunks.clear();

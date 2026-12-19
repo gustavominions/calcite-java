@@ -53,6 +53,7 @@ final class FeatureFacts {
     boolean solid(int state) { return (flags[state]&1)!=0; }
     boolean replaceable(int state) { return (flags[state]&2)!=0; }
     boolean collisionEmpty(int state) { return (flags[state]&4)!=0; }
+    boolean collisionFull(int state) { return (flags[state]&8)!=0; }
     boolean sturdy(int state,int face) { return ((flags[state]>>>(7+face))&1)!=0; }
     boolean sturdyCenter(int state,int face) { return ((flags[state]>>>(13+face))&1)!=0; }
     boolean collisionFace(int state,int face) { return ((flags[state]>>>(25+face))&1)!=0; }

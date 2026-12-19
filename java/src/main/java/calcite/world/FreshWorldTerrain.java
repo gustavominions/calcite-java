@@ -89,6 +89,27 @@ public final class FreshWorldTerrain {
         return !new StructureReferences(assets,starts,position.x(),position.z()).saved().children().isEmpty();
     }
 
+    StockStructurePlacement placement(ChunkPos position,StockStructureTemplates templates,FeatureFacts facts,FeatureRegion region) {
+        requireBounds(position);
+        if(starts==null) throw new IllegalStateException("structure generation is disabled");
+        return new StockStructurePlacement(assets,starts,templates,facts,region,position,seed);
+    }
+
+    CompoundTag savedStructures(ChunkPos position) {
+        requireBounds(position);
+        if(starts==null) throw new IllegalStateException("structure generation is disabled");
+        var held=new LinkedHashMap<String,Tag>();
+        for(var start:starts.startsAt(position.x(),position.z())) {
+            var fields=new LinkedHashMap<String,Tag>(start.tag().children());
+            fields.put("id",new StringTag(start.id()));
+            held.put(start.id(),new CompoundTag(fields));
+        }
+        var fields=new LinkedHashMap<String,Tag>();
+        fields.put("starts",new CompoundTag(held));
+        fields.put("References",new StructureReferences(assets,starts,position.x(),position.z()).saved());
+        return new CompoundTag(fields);
+    }
+
     /** Resolve the nine noise-biome columns required for the block-biome Voronoi handoff. */
     public Map<ChunkPos,List<RuntimePalette>> quartNeighborhood(ChunkPos center) {
         requireBounds(center);
