@@ -3,6 +3,7 @@ package calcite.oracle;
 import calcite.wire.NbtCodec.*;
 import calcite.world.CommandSnbtPrefix;
 import calcite.world.LegacyLevelMetadataPacking;
+import calcite.world.LegacyFlatOptions;
 import calcite.world.LegacyWorldgenSettings;
 import calcite.world.SplitLevelMetadataFileFix;
 
@@ -57,10 +58,13 @@ final class LegacyLevelFileFixOracle {
 
     private static CompoundTag flat(CompoundTag input, int from) {
         if (from >= 1519) return LegacyWorldgenSettings.upgrade(input, from);
-        if (!(input.children().get("generatorOptions") instanceof StringTag options)) throw outside();
-        // The typed options are equivalent to the 1519 input of the same 2550 preset rebuild.
-        return LegacyWorldgenSettings.upgrade(FlatWorldgenDataFixOracle.with(input, "generatorOptions",
-                LegacyTextFlatOptions.decode(options.value())), 1519);
+        var raw = input.children().get("generatorOptions");
+        if (from < 1506) {
+            if (raw != null && !(raw instanceof StringTag)) throw outside();
+            String text = raw instanceof StringTag options ? options.value() : "";
+            input = FlatWorldgenDataFixOracle.with(input, "generatorOptions", LegacyFlatOptions.decode(text, from));
+        } else if (raw != null && !(raw instanceof CompoundTag)) throw outside();
+        return LegacyWorldgenSettings.upgrade(input, 1519);
     }
 
     private static Tag boss(Tag tag, int from) {

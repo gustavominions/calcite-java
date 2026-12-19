@@ -60,6 +60,9 @@ final class HistoricalLegacyItemFormat {
         if (name == null) return null;
         return Holder.DATA.flat.get(name + ".0");
     }
+    static int legacyBlockIndex(String name) {
+        return Holder.DATA.blockIds.getOrDefault(qualified(name), 0);
+    }
     /** Apply the ordered legacy block renames from the shared flattening table. */
     static String renameLegacyBlock(String id,int after,int upto) {
         String full=qualified(id),name=full;

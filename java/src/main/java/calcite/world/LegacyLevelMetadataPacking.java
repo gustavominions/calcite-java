@@ -29,7 +29,9 @@ public final class LegacyLevelMetadataPacking {
             }
             if (version >= 1343 && version < 1519 && data.children().get("generatorName") instanceof StringTag name) {
                 var options = data.children().get("generatorOptions");
-                if (version <= 1451 && name.value().equalsIgnoreCase("flat") && options instanceof StringTag) return version;
+                if (name.value().equalsIgnoreCase("flat")
+                        && (options == null || version < 1506 && options instanceof StringTag
+                        || version >= 1506 && options instanceof CompoundTag)) return version;
                 if (name.value().equalsIgnoreCase("default") && !data.children().containsKey("Player")
                         && (options == null || options instanceof StringTag text && text.value().isEmpty())) return version;
             }
