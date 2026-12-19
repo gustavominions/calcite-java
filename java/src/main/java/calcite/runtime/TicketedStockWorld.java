@@ -5,6 +5,7 @@ import calcite.world.FreshStockLighting;
 import calcite.world.SavedChunkTicks;
 import calcite.world.SavedWorldStart;
 import calcite.world.StockWorldGeneration;
+import calcite.game.AuthoritativeMovement;
 import java.io.IOException;
 import java.util.Objects;
 import java.util.concurrent.ExecutorService;
@@ -34,7 +35,11 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             Objects.requireNonNull(dimension); Objects.requireNonNull(settings); Objects.requireNonNull(ticks);
             Objects.requireNonNull(generation); Objects.requireNonNull(hooks);
             Objects.requireNonNull(runsNormally); Objects.requireNonNull(dueFunctions);
-            if (!dimension.equals("minecraft:overworld")) throw new IllegalArgumentException("cohort requires the Overworld");
+            if (!java.util.Set.of("minecraft:overworld","minecraft:the_nether","minecraft:the_end").contains(dimension))
+                throw new IllegalArgumentException("unsupported stock dimension");
+            if(generation instanceof StockWorldGeneration stock && (!dimension.equals(stock.dimension())
+                    || !settings.equals(stock.settings()) || sky!=stock.sky()))
+                throw new IllegalArgumentException("generation and dimension settings differ");
             if (workers < 1 || workers > 64 || workPerTick < 1) throw new IllegalArgumentException("invalid world work limits");
         }
     }
@@ -48,7 +53,15 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
     private boolean closed;
 
     public TicketedStockWorld(SavedWorldStart world, Spec spec) throws IOException {
+        this(world,spec,false);
+    }
+
+    private TicketedStockWorld(SavedWorldStart world,Spec spec,boolean standalone) throws IOException {
         this.spec = Objects.requireNonNull(spec);
+        // The prepared cohort binds every player to its one level. Other dimensions use the
+        // separately owned interface below until the cohort can route players by dimension.
+        if(!standalone&&!spec.dimension().equals("minecraft:overworld"))
+            throw new IOException("prepared cohort requires the Overworld; use openDimension for a separate owner");
         var clock = world.localClockStart();
         advanceTime = clock.advanceTime();
         var storage = world.openStockChunkStorage(spec.dimension(), spec.settings(), spec.ticks(), FreshStockLighting::project);
@@ -63,7 +76,40 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         }
     }
 
+    /**
+     * A separately owned dimension on the world's exclusive generation lease. This type cannot
+     * be installed as a PreparedCohortService world, which currently routes all players to one level.
+     */
+    public static final class Dimension implements AutoCloseable {
+        private final TicketedStockWorld world;
+        private Dimension(SavedWorldStart save,Spec spec)throws IOException { world=new TicketedStockWorld(save,spec,true); }
+        public String name() { return world.spec.dimension(); }
+        public SavedChunkViewSource chunks() { return world.level.view(); }
+        public TicketedStockSimulation simulation() { return world.simulation(); }
+        public void enter(int entity,String dimension,AuthoritativeMovement.Snapshot motion) {
+            requireDimension(dimension); world.level.enter(entity,motion);
+        }
+        public void moved(int entity,String dimension,AuthoritativeMovement.Snapshot motion) {
+            requireDimension(dimension); world.level.moved(entity,motion);
+        }
+        public void leave(int entity) { world.level.leave(entity); }
+        public void tick()throws IOException { world.level.settleBetweenTicks(); world.tick(); }
+        private void requireDimension(String dimension) {
+            if(!name().equals(dimension)) throw new IllegalArgumentException("player belongs to another dimension");
+        }
+        @Override public void close()throws IOException { world.close(); }
+    }
+
+    /** Open Nether or End generation under the existing exclusive world-storage lease. */
+    public static Dimension openDimension(SavedWorldStart world,Spec spec)throws IOException {
+        Objects.requireNonNull(spec);
+        if(spec.dimension().equals("minecraft:overworld"))
+            throw new IllegalArgumentException("use the prepared Overworld owner");
+        return new Dimension(world,spec);
+    }
+
     private long gameTime() { return simulation == null ? 0 : simulation.gameTime(); }
+    public String dimension() { check(); return spec.dimension(); }
     @Override public TicketedStockLevel level() { return level; }
     public TicketedStockSimulation simulation() { check(); return simulation; }
 
