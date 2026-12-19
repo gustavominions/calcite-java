@@ -93,6 +93,15 @@ final class PlacedBlockFeature {
             case "minecraft:underwater_magma" -> OverworldDecoration.Magma.read(m)::place;
             case "minecraft:fallen_tree" -> new FallenTreeDecoration(m,providers,facts)::place;
             case "minecraft:tree" -> new TreeDecoration(m,providers,predicates,facts)::place;
+            case "minecraft:vegetation_patch","minecraft:waterlogged_vegetation_patch" -> {
+                var vegetation=nested(m.get("vegetation_feature"),nesting);
+                yield new VegetationPatch(m,facts,providers,vegetation,
+                        ClimateRouter.qualified(SurfaceAssets.text(m.get("type"))).equals("minecraft:waterlogged_vegetation_patch"))::place;
+            }
+            case "minecraft:root_system" -> new RootSystemDecoration(m,facts,providers,predicates,
+                    nested(m.get("feature"),nesting))::place;
+            case "minecraft:vines" -> WorldIceAndVines::vine;
+            case "minecraft:blue_ice" -> WorldIceAndVines::blueIce;
             case "minecraft:monster_room" -> DungeonDecoration::place;
             case "minecraft:geode" -> new GeodeDecoration(m,providers,facts)::place;
             case "minecraft:lake" -> OverworldDecoration.Lake.read(m,providers,predicates)::place;
