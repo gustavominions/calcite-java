@@ -126,6 +126,7 @@ public final class SavedWorldStart implements AutoCloseable {
     private static SavedWorldStart open(Path path,boolean poseContinuity,boolean editableContinuity,boolean preflight)throws IOException {
         Path root=Objects.requireNonNull(path).toAbsolutePath().normalize();
         for(Path p=root;p!=null;p=p.getParent())requireDirectory(p,false);
+        OfflineWorldRecovery.requireFinishedCopy(root);
         var lockPath=root.resolve("session.lock");
         FileChannel channel;
         if(preflight){

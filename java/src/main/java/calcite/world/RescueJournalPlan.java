@@ -56,14 +56,22 @@ final class RescueJournalPlan {
     private record Target(Kind kind, UUID player, String folder, ChunkPos position) {}
     private record Seen(Target target, long tick, byte[] payload) {}
 
+    static boolean ordinaryJournal(String name) {
+        return LOG.matcher(name).matches() && !specialJournal(name);
+    }
+
+    private static boolean specialJournal(String name) {
+        return name.startsWith("entities-poi-") || name.startsWith("entities-provider-")
+                || name.startsWith("entities-sections-");
+    }
+
     /** Accepts canonical stock records only; no filesystem reads or replay. */
     static Plan plan(String level, byte[] currentLevel, Map<String, byte[]> journals) throws IOException {
         var logs = new ArrayList<Log>();
         for (var entry : journals.entrySet()) {
             var name = entry.getKey();
             var id = LOG.matcher(name);
-            if (!id.matches() || name.startsWith("entities-poi-") || name.startsWith("entities-provider-")
-                    || name.startsWith("entities-sections-"))
+            if (!id.matches() || specialJournal(name))
                 throw new IOException("not an ordinary format-2 journal: " + name);
             try { logs.add(new Log(name, id.group(1), Long.parseUnsignedLong(id.group(2)), entry.getValue())); }
             catch (NumberFormatException bad) { throw new IOException("bad journal number: " + name, bad); }

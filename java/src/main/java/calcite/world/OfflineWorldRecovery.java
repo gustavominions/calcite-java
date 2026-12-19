@@ -1,0 +1,203 @@
+package calcite.world;
+
+import java.io.IOException;
+import java.io.PrintStream;
+import java.nio.channels.FileChannel;
+import java.nio.channels.FileLock;
+import java.nio.channels.OverlappingFileLockException;
+import java.nio.file.FileVisitResult;
+import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.Path;
+import java.nio.file.SimpleFileVisitor;
+import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.nio.file.attribute.PosixFilePermissions;
+import java.time.Instant;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.regex.Pattern;
+
+import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
+
+/** Explicit recovery of a stopped stock world into a new directory. */
+public final class OfflineWorldRecovery {
+    private static final String INCOMPLETE = ".calcite-recovery-incomplete";
+    private static final int MAX_JOURNAL_BYTES = 256 << 20;
+    private static final int MAX_JOURNALS = 1024;
+    private static final Pattern JOURNAL = Pattern.compile("(?:journal|journal-deferred-.*|entities-.*)-[0-9]+\\.bin");
+    private static final Pattern ATTEMPT = Pattern.compile("recovering-[0-9a-fA-F]{32}(?:\\.part)?");
+    private static final String USAGE = """
+            Usage: java -cp calcite-java.jar calcite.world.OfflineWorldRecovery SOURCE_WORLD JOURNAL_DIRECTORY NEW_WORLD [LEVEL]
+            Stop the source server first. NEW_WORLD must not exist. LEVEL defaults to SOURCE_WORLD's directory name.
+            """;
+
+    private OfflineWorldRecovery() {}
+
+    public static void main(String[] args) {
+        int code = run(args, System.out, System.err);
+        if (code != 0) System.exit(code);
+    }
+
+    static int run(String[] args, PrintStream out, PrintStream err) {
+        if (args.length == 1 && args[0].equals("--help")) { out.print(USAGE); return 0; }
+        if (args.length < 3 || args.length > 4) { err.print(USAGE); return 2; }
+        try {
+            Path source = Path.of(args[0]).toAbsolutePath().normalize();
+            Path journal = Path.of(args[1]).toAbsolutePath().normalize();
+            Path copy = Path.of(args[2]).toAbsolutePath().normalize();
+            String level = args.length == 4 ? args[3] : leaf(source);
+            var applied = recover(source, journal, copy, level, (int) Instant.now().getEpochSecond());
+            out.printf("Recovered %s: %d files and %d changed chunk records.%n",
+                    copy, applied.files(), applied.records());
+            return 0;
+        } catch (IOException | InvalidPathException | UnsupportedOperationException failed) {
+            err.println("Offline recovery failed: " + failed.getMessage());
+            return 1;
+        }
+    }
+
+    static StockRescueReplay.Applied recover(Path source, Path journal, Path copy, String level, int timestamp)
+            throws IOException {
+        source = source.toAbsolutePath().normalize();
+        journal = journal.toAbsolutePath().normalize();
+        copy = copy.toAbsolutePath().normalize();
+        if (level.isEmpty() || source.getParent() == null || journal.getParent() == null || copy.getParent() == null)
+            throw new IOException("choose a level and three non-root paths");
+        directories(source);
+        directories(journal);
+        directories(copy.getParent());
+        if (overlap(source, copy) || overlap(source, journal) || overlap(journal, copy))
+            throw new IOException("source world, journal directory and new world must be separate");
+        if (attributes(copy) != null) throw new IOException("destination already exists: " + copy);
+        var destinationStore = Files.getFileStore(copy.getParent());
+        if (!destinationStore.supportsFileAttributeView("posix")
+                || !destinationStore.supportsFileAttributeView("unix")
+                || !Files.getFileStore(source).supportsFileAttributeView("unix"))
+            throw new IOException("offline recovery requires a POSIX filesystem");
+
+        var sourceLock = source.resolve("session.lock");
+        requireRegular(sourceLock);
+        if (!Integer.valueOf(1).equals(Files.getAttribute(sourceLock, "unix:nlink", NOFOLLOW_LINKS)))
+            throw new IOException("source session.lock has more than one link");
+        try (var channel = FileChannel.open(sourceLock, StandardOpenOption.READ, NOFOLLOW_LINKS);
+             var held = readLock(channel)) {
+            requireFinishedCopy(source);
+            var logs = journals(journal);
+            requireRegular(source.resolve("level.dat"));
+            byte[] levelBytes;
+            try (var in = Files.newInputStream(source.resolve("level.dat"), NOFOLLOW_LINKS)) {
+                levelBytes = AnvilCompression.readBounded(in, AnvilCompression.MAX_COMPRESSED_BYTES);
+            }
+            if (RescueJournalPlan.plan(level, levelBytes, logs).batches() == 0)
+                throw new IOException("no complete stock journal batches to replay");
+
+            Files.createDirectory(copy, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")));
+            var incomplete = copy.resolve(INCOMPLETE);
+            Files.createFile(incomplete);
+            try {
+                // Closing a second descriptor to the source lock can drop the process's POSIX lock.
+                Files.createFile(copy.resolve("session.lock"));
+                copyWorld(source, copy, sourceLock);
+                StockRescueReplay.Applied applied;
+                try (var replay = StockRescueReplay.lockPrivateCopy(copy)) {
+                    applied = replay.apply(level, logs, timestamp);
+                }
+                Files.delete(incomplete);
+                return applied;
+            } catch (IOException failure) {
+                throw new IOException("copy left incomplete at " + copy + ": " + failure.getMessage(), failure);
+            }
+        }
+    }
+
+    static void requireFinishedCopy(Path world) throws IOException {
+        if (attributes(world.resolve(INCOMPLETE)) != null)
+            throw new IOException("this save is an unfinished Java recovery copy");
+    }
+
+    private static Map<String, byte[]> journals(Path folder) throws IOException {
+        var result = new LinkedHashMap<String, byte[]>();
+        int remaining = MAX_JOURNAL_BYTES;
+        try (var names = Files.newDirectoryStream(folder)) {
+            for (Path item : names) {
+                String name = leaf(item);
+                if (!pending(name)) continue;
+                if (!journalName(name)) throw new IOException("recovery marker needs native Calcite: " + name);
+                if (!RescueJournalPlan.ordinaryJournal(name))
+                    throw new IOException("journal requires native Calcite recovery: " + name);
+                if (result.size() >= MAX_JOURNALS || requireRegular(item).size() > remaining)
+                    throw new IOException("journal input exceeds the offline recovery limit");
+                try (var in = Files.newInputStream(item, NOFOLLOW_LINKS)) {
+                    byte[] bytes = AnvilCompression.readBounded(in, remaining);
+                    remaining -= bytes.length;
+                    result.put(name, bytes);
+                }
+            }
+        }
+        return result;
+    }
+
+    private static boolean pending(String name) {
+        return journalName(name) || name.endsWith(".part") && journalName(name.substring(0, name.length() - 5))
+                || name.equals("retiring.bin") || name.equals("retiring.bin.part") || ATTEMPT.matcher(name).matches();
+    }
+
+    private static boolean journalName(String name) {
+        if (!JOURNAL.matcher(name).matches()) return false;
+        try { Long.parseUnsignedLong(name.substring(name.lastIndexOf('-') + 1, name.length() - 4)); return true; }
+        catch (NumberFormatException invalid) { return false; }
+    }
+
+    private static FileLock readLock(FileChannel channel) throws IOException {
+        try {
+            var lock = channel.tryLock(0, Long.MAX_VALUE, true);
+            if (lock != null) return lock;
+        } catch (OverlappingFileLockException ignored) {}
+        throw new IOException("source session.lock is already held; stop the server first");
+    }
+
+    private static void copyWorld(Path source, Path copy, Path sourceLock) throws IOException {
+        Files.walkFileTree(source, new SimpleFileVisitor<Path>() {
+            @Override public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) throws IOException {
+                if (!dir.equals(source)) Files.createDirectory(copy.resolve(source.relativize(dir)));
+                return FileVisitResult.CONTINUE;
+            }
+            @Override public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) throws IOException {
+                if (file.equals(sourceLock)) return FileVisitResult.CONTINUE;
+                if (!attrs.isRegularFile()) throw new IOException("world copy refuses a symlink or special file: " + file);
+                try (var in = Files.newInputStream(file, NOFOLLOW_LINKS)) {
+                    Files.copy(in, copy.resolve(source.relativize(file)));
+                }
+                return FileVisitResult.CONTINUE;
+            }
+        });
+    }
+
+    private static void directories(Path path) throws IOException {
+        for (Path parent = path; parent != null; parent = parent.getParent())
+            if (!directoryPresent(parent)) throw new IOException("directory not found: " + parent);
+    }
+
+    private static boolean directoryPresent(Path path) throws IOException {
+        var info = attributes(path);
+        if (info == null) return false;
+        if (!info.isDirectory()) throw new IOException("not a real directory: " + path);
+        return true;
+    }
+
+    private static BasicFileAttributes requireRegular(Path path) throws IOException {
+        var info = attributes(path);
+        if (info == null || !info.isRegularFile()) throw new IOException("not a regular file: " + path);
+        return info;
+    }
+
+    private static BasicFileAttributes attributes(Path path) throws IOException {
+        try { return Files.readAttributes(path, BasicFileAttributes.class, NOFOLLOW_LINKS); }
+        catch (NoSuchFileException absent) { return null; }
+    }
+
+    private static String leaf(Path path) { return path.getFileName().toString(); }
+    private static boolean overlap(Path a, Path b) { return a.startsWith(b) || b.startsWith(a); }
+}

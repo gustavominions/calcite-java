@@ -51,6 +51,25 @@ The [preflight](docs/JAVA-SAVED-WORLD-BOOTSTRAP.md#packaged-preflight) checks
 pinned registry data and the required saved spawn columns. It does not
 start the server or change the save.
 
+## Offline recovery to a copy
+
+On POSIX, stop the source server and supply its stock format-2 journal directory:
+
+```sh
+java -cp target/jdk-build/calcite-java.jar calcite.world.OfflineWorldRecovery \
+  /path/to/source-world /path/to/journals /path/to/new-world
+```
+
+The paths must be separate and the destination must not exist. Pass the journal
+level name as a fourth argument if it differs from the source folder name.
+Recovery keeps a shared lock on the stopped source while it copies and applies
+the journals to the new directory only. It does not write, move or delete the
+source world or journal files. Supported records include level and player data
+and inline terrain/entity chunks. Pending native recovery markers, POI,
+provider journals and external chunk records are not supported. Failed copies
+keep an incomplete marker and cannot be opened by the Java saved-world loader.
+Keep the source and journals; this is not an automatic or crash-atomic recovery.
+
 ## Evidence and limits
 
 - The [controlled Play save test](docs/JAVA-PLAY-DIG-SAVE.md) edits and reopens an actual fixture chunk. [Ordinary placement](docs/JAVA-PLAY-PLACE-SAVE.md) is verified over the same opt-in Play path. The JDK-only build passes, including a packaged-JAR TCP smoke test for
