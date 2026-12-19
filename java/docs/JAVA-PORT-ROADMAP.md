@@ -1,5 +1,7 @@
 # Roadmap do port Java
 
+Para continuar a implementação, consulte o [handoff atualizado e a checklist completa](JAVA-PORT-HANDOFF.md). As seções abaixo preservam o histórico dos marcos.
+
 ## Objetivo e regras
 
 Concluir o servidor Java com comportamento equivalente ao Calcite sincronizado. Manter o Calcite base e o sincronizado como referências independentes e registrar os quatro desvios conhecidos perante o Vanilla publicado. O port só chega a 100% quando o inventário e os cenários completos forem verificados. Desempenho será medido e otimizado depois da paridade funcional.
