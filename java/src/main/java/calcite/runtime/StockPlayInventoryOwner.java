@@ -1,8 +1,11 @@
 package calcite.runtime;
 
 import calcite.game.InventoryMenu;
+import calcite.game.PlayerCrafting;
 import calcite.game.PlayerInventory;
+import calcite.game.PlayInventoryBinding;
 import calcite.wire.PlayContainerPackets;
+import calcite.wire.PlayCraftingTablePackets;
 import calcite.wire.PlayHeldInputPackets;
 import calcite.wire.ProtocolException;
 import calcite.wire.ScalarItemStacks;
@@ -27,6 +30,9 @@ public final class StockPlayInventoryOwner {
     private final BooleanSupplier ready;
     private final PlayInventoryIngress ingress;
     private final InventoryMenu<Stack> menu;
+    private final List<PlayerCrafting.Recipe<Stack>> recipes;
+    private Table table;
+    private int nextContainer;
     private Stack cursor;
     private int selected;
 
@@ -41,6 +47,7 @@ public final class StockPlayInventoryOwner {
         this.inventory = StockPlayerSlots.restore(saved == null ? new calcite.wire.NbtCodec.CompoundTag(Map.of()) : saved);
         this.selected = selected;
         this.ready = Objects.requireNonNull(ready);
+        this.recipes = List.copyOf(recipes);
         // Reject a stack that cannot be sent by the admitted stock codec before joining Play.
         for (var slot : inventory.snapshot(selected).items()) StockItemData.toClientboundStack(slot.stack());
         var menus = new ArrayList<InventoryMenu<Stack>>(1);
@@ -74,7 +81,7 @@ public final class StockPlayInventoryOwner {
     }
     boolean cleanForTransfer() {
         check();
-        if (cursor != null) return false;
+        if (cursor != null || table != null) return false;
         for (int n = 0; n <= 4; n++) if (inventory.menuSlot(n) != null) return false;
         return true;
     }
@@ -101,12 +108,14 @@ public final class StockPlayInventoryOwner {
             lease.drainedSelectedStock(source, close, inventory, cursor, selected);
             return;
         }
+        if (table != null && !closeTable()) throw new IOException("inventory has no room for the crafting table grid");
         if (!returnTransient()) throw new IOException("inventory close cannot return all cursor and crafting stock");
         lease.drainedSelectedStock(source, close, inventory, cursor, selected);
     }
     void drained(calcite.world.SavedWorldStart.PlayerSession lease,calcite.wire.LoginConfigurationSession.Result source,
                  BoundedPlayTranscript.CloseInfo close,StockPlayVitals vitals)throws IOException {
         check();
+        if (table != null && !closeTable()) throw new IOException("inventory has no room for the crafting table grid");
         if(!returnTransient())throw new IOException("inventory close cannot return all cursor and crafting stock");
         lease.drainedLiveStock(source,close,inventory,cursor,selected,vitals);
     }
@@ -131,6 +140,153 @@ public final class StockPlayInventoryOwner {
     @FunctionalInterface private interface Encode { byte[] body() throws ProtocolException; }
     private static byte[] encode(Encode operation) {
         try { return operation.body(); } catch (ProtocolException error) { throw new UncheckedIOException(error); }
+    }
+
+    /** Open a table only with a clean player grid. The validity check remains bound to the clicked block. */
+    boolean openTable(BooleanSupplier valid, Consumer<byte[]> send) throws ProtocolException {
+        check();
+        if (table != null || cursor != null || !ready.getAsBoolean() || !valid.getAsBoolean()) return false;
+        for (int n = 0; n <= 4; n++) if (inventory.menuSlot(n) != null) return false;
+        nextContainer = nextContainer % 100 + 1;
+        table = new Table(nextContainer, valid);
+        send.accept(PlayCraftingTablePackets.open(nextContainer));
+        table.withOutput(send, table.menu::sendAll);
+        return true;
+    }
+    boolean tableOpen() { check(); return table != null; }
+
+    void receiveTable(int id, byte[] body, Consumer<byte[]> send) throws ProtocolException {
+        check();
+        if (table == null) throw new IllegalStateException("crafting table is absent");
+        if (id == PlayContainerPackets.CLOSE_ID) {
+            if (PlayContainerPackets.readClose(body) == table.id && !closeTable()) {
+                send.accept(PlayCraftingTablePackets.open(table.id));
+                table.withOutput(send, table.menu::sendAll);
+            }
+            return;
+        }
+        if (!table.valid.getAsBoolean()) { closeInvalidTable(send); return; }
+        table.withOutput(send, () -> table.binding.click(body));
+    }
+
+    void broadcastTable(Consumer<byte[]> send) throws ProtocolException {
+        check();
+        if (table == null) return;
+        if (!table.valid.getAsBoolean()) { closeInvalidTable(send); return; }
+        table.withOutput(send, table.menu::broadcast);
+    }
+
+    private void closeInvalidTable(Consumer<byte[]> send) throws ProtocolException {
+        int id = table.id;
+        if (closeTable()) send.accept(PlayContainerPackets.writeClose(id));
+        else table.withOutput(send, table.menu::sendAll);
+    }
+
+    /** Plan every return against a detached inventory before releasing any grid stock. */
+    private boolean closeTable() throws ProtocolException {
+        var copy = PlayerInventory.restore(inventory.snapshot(selected).items(), Map.<PlayerInventory.Equipment,Stack>of());
+        var returning = new ArrayList<Stack>();
+        if (cursor != null) returning.add(cursor);
+        for (int n = 1; n <= 9; n++) if (table.grid[n] != null) returning.add(table.grid[n]);
+        for (Stack stack : returning) {
+            var plan = StockCursorReturn.plan(copy, selected, stack);
+            if (plan.isEmpty() || !plan.orElseThrow().apply(copy, selected, stack)) return false;
+        }
+        for (int n = 0; n < PlayerInventory.SLOTS; n++) inventory.setSlot(n, selected, copy.slot(n, selected));
+        cursor = null;
+        table = null;
+        return true;
+    }
+
+    /** The table uses its own grid and maps its last 36 slots onto the live player inventory. */
+    private final class Table implements InventoryMenu.World<Stack> {
+        final int id;
+        final BooleanSupplier valid;
+        final Stack[] grid = new Stack[10];
+        final InventoryMenu<Stack> menu;
+        final PlayInventoryBinding<Stack> binding;
+        Consumer<byte[]> output;
+        Table(int id, BooleanSupplier valid) {
+            this.id = id; this.valid = Objects.requireNonNull(valid);
+            menu = new InventoryMenu<>(this, 1, id);
+            menu.installCrafting(StockPlayerRecipes.stacks(recipe -> true), recipes, PlayerCrafting.Layout.TABLE);
+            binding = new PlayInventoryBinding<>(menu, new PlayContainerPackets.Bounds(items.itemCount(), items.componentCount()));
+        }
+        @FunctionalInterface interface Operation { void run() throws ProtocolException; }
+        void withOutput(Consumer<byte[]> sink, Operation operation) throws ProtocolException {
+            if (output != null) throw new IllegalStateException("nested crafting table output");
+            output = Objects.requireNonNull(sink);
+            try { operation.run(); } finally { output = null; }
+        }
+        @Override public boolean ready() { return StockPlayInventoryOwner.this.ready.getAsBoolean() && valid.getAsBoolean(); }
+        @Override public void acted() {}
+        @Override public Stack slot(int n) { return n >= 0 && n <= 9 ? grid[n] : n >= 10 && n < 46 ? inventory.menuSlot(n - 1) : null; }
+        @Override public void setSlot(int n, Stack stack) {
+            if (n >= 0 && n <= 9) grid[n] = stack;
+            else if (n >= 10 && n < 46) inventory.setMenuSlot(n - 1, stack);
+        }
+        @Override public Stack carried() { return cursor; }
+        @Override public void setCarried(Stack stack) { cursor = stack; }
+        @Override public Stack withCount(Stack stack, int count) { return new Stack(stack.item(), count, stack.patch()); }
+        @Override public int count(Stack stack) { return stack.count(); }
+        @Override public boolean sameStack(Stack a, Stack b) { return Objects.equals(a, b); }
+        @Override public boolean sameComponents(Stack a, Stack b) {
+            return a != null && b != null && a.item() == b.item() && a.patch().equals(b.patch());
+        }
+        @Override public boolean mayPickup(int n) { return n >= 0 && n < 46; }
+        @Override public boolean mayPlace(int n, Stack stack) { return n >= 1 && n < 46; }
+        @Override public boolean ordinaryPickup(int n) { return n >= 1 && n < 46; }
+        @Override public boolean mayQuickCraft(int n, Stack stack) { return mayPlace(n, stack); }
+        // Table throws need the same physical item owner as the player inventory.
+        @Override public boolean fitsItemEntity(Stack stack) { return false; }
+        @Override public boolean commitCursorThrow(Stack stack) { return false; }
+        @Override public int itemMaximum(Stack stack) {
+            return items.effective(stack, Component.MAX_STACK_SIZE) instanceof NumberValue n ? n.value() : 1;
+        }
+        @Override public int slotMaximum(int n, Stack stack) { return itemMaximum(stack); }
+        @Override public PlayContainerPackets.HashedStack hashVisible(Stack stack) {
+            try { return StockItemData.hashVisible(stack); } catch (ProtocolException failure) { throw new UncheckedIOException(failure); }
+        }
+        @Override public void sendFull(int state, List<Stack> slots, Stack carried) {
+            output.accept(encode(() -> PlayContainerPackets.writeContent(
+                    new PlayContainerPackets.ContentUpdate<>(id, state, slots, carried), items.stockLiteralCodec())));
+        }
+        @Override public void sendSlot(int state, int n, Stack stack) {
+            output.accept(encode(() -> PlayContainerPackets.writeSlot(
+                    new PlayContainerPackets.SlotUpdate<>(id, state, (short)n, stack), items.stockLiteralCodec())));
+        }
+        @Override public void sendCursor(Stack stack) {
+            output.accept(encode(() -> PlayContainerPackets.writeCursor(stack, items.stockLiteralCodec())));
+        }
+        @Override public InventoryMenu.ActionOutcome overrideClick(PlayContainerPackets.Header h) {
+            int source = h.slot();
+            if (h.input() == PlayContainerPackets.Input.QUICK_MOVE) {
+                if (source < 1 || source >= 46 || (h.button() != 0 && h.button() != 1)) return InventoryMenu.ActionOutcome.DONE;
+                Stack stack = slot(source);
+                if (stack == null) return InventoryMenu.ActionOutcome.DONE;
+                int start = source < 10 ? 10 : source < 37 ? 37 : 10;
+                int end = source < 10 ? 46 : source < 37 ? 46 : 37;
+                int left = stack.count();
+                for (int pass = 0; pass < 2; pass++) for (int n = start; n < end && left > 0; n++) {
+                    Stack current = slot(n);
+                    if (pass == 0 && (current == null || !sameComponents(current, stack))) continue;
+                    if (pass == 1 && current != null) continue;
+                    int present = current == null ? 0 : current.count();
+                    int moved = Math.min(left, Math.max(0, itemMaximum(stack) - present));
+                    if (moved > 0) { setSlot(n, withCount(current == null ? stack : current, present + moved)); left -= moved; }
+                }
+                setSlot(source, left == 0 ? null : withCount(stack, left));
+                return InventoryMenu.ActionOutcome.DONE;
+            }
+            if (h.input() == PlayContainerPackets.Input.SWAP) {
+                if (source < 1 || source >= 46 || h.button() < 0 || h.button() > 8) return InventoryMenu.ActionOutcome.UNSUPPORTED;
+                int target = 37 + h.button();
+                Stack a = slot(source), b = slot(target);
+                setSlot(source, b); setSlot(target, a);
+                return InventoryMenu.ActionOutcome.DONE;
+            }
+            return null;
+        }
     }
 
     private final class MenuWorld implements InventoryMenu.World<Stack> {

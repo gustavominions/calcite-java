@@ -759,7 +759,10 @@ public final class BoundedPlayTranscript {
                 else if(id==PlayHeldInputPackets.INPUT&&s.motion.ownsOnFootInput())apply(e,s.motion.receiveOnFootInput(packet),outputs);
                 else if(s.itemUse!=null&&id==calcite.wire.PlayItemUsePackets.ID)s.itemUse.receive(packet);
                 else if(s.itemUse!=null&&s.itemUse.release(id,packet)){}
-                else if(s.inventory!=null&&PlayInventoryIngress.supports(id))s.inventory.receive(id,packet,outputs::add);
+                else if(s.inventory!=null&&PlayInventoryIngress.supports(id)) {
+                    if(s.stockOwner!=null&&s.stockOwner.tableOpen())s.stockOwner.receiveTable(id,packet,outputs::add);
+                    else s.inventory.receive(id,packet,outputs::add);
+                }
                 else if(s.blockUse!=null&&LiveBlockUseIngress.supports(id))s.blockUse.receive(packet,outputs::add,s.view::sent);
                 else if(s.liveDigging!=null&&LiveDiggingIngress.supports(id))s.liveDigging.receive(packet,outputs::add,s.view::sent);
                   else if(s.stockOwner!=null&&id==PlayHeldInputPackets.CARRIED)
@@ -781,7 +784,10 @@ public final class BoundedPlayTranscript {
             if(s.localEdit!=null)s.localEdit.applyStaged(outputs::add,s.view::sent);
             var end=s.motion.endOwnerTick(true);apply(e,end,outputs);
             if(s.ticketLevel!=null)s.ticketLevel.moved(s.ticketEntity,end.snapshot());
-            if(s.inventory!=null)s.inventory.broadcast(outputs::add);
+            if(s.inventory!=null) {
+                if(s.stockOwner!=null&&s.stockOwner.tableOpen())s.stockOwner.broadcastTable(outputs::add);
+                else s.inventory.broadcast(outputs::add);
+            }
             if(s.localEdit!=null)s.localEdit.broadcastStock(outputs::add);
             if(s.vitals!=null)s.vitals.tick(end.snapshot(),outputs::add);
             if(e.eof&&e.inbound.isEmpty()){e.emit(outputs.bodies);finish(e,CloseReason.PEER_EOF);return;}

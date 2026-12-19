@@ -87,6 +87,8 @@ public final class InventoryMenu<S> {
         default void suppressClickError(Header h, Predictions known) {}
         default void inventoryChanged(int n, S stack) {}
         default ActionOutcome specialClick(Header h) { return ActionOutcome.UNSUPPORTED; }
+        /** Optional container-specific handling before the stock player-slot actions. */
+        default ActionOutcome overrideClick(Header h) { return null; }
         /** Optional item behavior override. Null continues with ordinary pickup. */
         default ActionOutcome pickupOverride(int slot, boolean primary) { return null; }
         default void otherContainer(Header h, Predictions p) {}
@@ -101,6 +103,7 @@ public final class InventoryMenu<S> {
     }
 
     private final World<S> world;
+    private final int container;
     @FunctionalInterface private interface PickupOverride {
         ActionOutcome apply(int slot, boolean primary);
     }
@@ -114,11 +117,14 @@ public final class InventoryMenu<S> {
     private boolean suppressed, synced;
 
     public InventoryMenu(World<S> world, int initialState) {
-        this(world, initialState, null);
+        this(world, initialState, 0, null);
     }
+    public InventoryMenu(World<S> world, int initialState, int container) { this(world, initialState, container, null); }
 
-    private InventoryMenu(World<S> world, int initialState, PickupOverride pickupOverride) {
+    private InventoryMenu(World<S> world, int initialState, int container, PickupOverride pickupOverride) {
         this.world = Objects.requireNonNull(world);
+        if (container < 0 || container > 100) throw new IllegalArgumentException("invalid container id");
+        this.container = container;
         this.pickupOverride = pickupOverride;
         if ((initialState & 32767) != initialState) throw new IllegalArgumentException("state must be 15 bits");
         state = initialState;
@@ -129,14 +135,17 @@ public final class InventoryMenu<S> {
                                               ScalarItemStacks items, BundleContents.Interaction selection) {
         var bundles = new BundleContents(items);
         Objects.requireNonNull(selection);
-        return new InventoryMenu<>(world, initialState, (slot, primary) -> bundles.pickup(world, selection, slot, primary));
+        return new InventoryMenu<>(world, initialState, 0, (slot, primary) -> bundles.pickup(world, selection, slot, primary));
     }
 
     public World<S> world() { return world; }
     /** Bind the admitted recipe manager before the first inventory synchronization. */
     public void installCrafting(PlayerCrafting.Stacks<S> stacks, List<PlayerCrafting.Recipe<S>> recipes) {
+        installCrafting(stacks, recipes, PlayerCrafting.Layout.PLAYER);
+    }
+    public void installCrafting(PlayerCrafting.Stacks<S> stacks, List<PlayerCrafting.Recipe<S>> recipes, PlayerCrafting.Layout layout) {
         if (synced || crafting != null) throw new IllegalStateException("crafting must be bound before inventory sync");
-        crafting = new PlayerCrafting<>(world, stacks, recipes);
+        crafting = new PlayerCrafting<>(world, stacks, recipes, layout);
         crafting.refresh();
     }
     public int state() { return state; }
@@ -170,7 +179,7 @@ public final class InventoryMenu<S> {
             world.otherContainer(h, predictions);
             return Outcome.DELEGATED;
         }
-        if (h.container() != 0) return Outcome.IGNORED;
+        if (h.container() != container) return Outcome.IGNORED;
         if (world.spectator() || !(world.health() > 0)) {
             sendAll();
             return Outcome.CORRECTED;
@@ -304,6 +313,8 @@ public final class InventoryMenu<S> {
         if (crafting != null && h.slot() == 0
                 && (h.input() == Input.PICKUP || h.input() == Input.QUICK_MOVE))
             return crafting.take(h.input(), h.button());
+        ActionOutcome specific = world.overrideClick(h);
+        if (specific != null) return specific;
         if (h.input() == Input.QUICK_CRAFT) {
             return quickCraft.click(world, h.slot(), h.button(), (slot, button) ->
                     doClick(new Header(h.container(), h.state(), (short) slot, (byte) button, Input.PICKUP.ordinal())));

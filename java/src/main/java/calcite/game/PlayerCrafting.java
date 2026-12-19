@@ -146,7 +146,7 @@ public final class PlayerCrafting<S> {
                 if (cursor != null && !world.sameComponents(cursor, result)) break;
                 if ((long)count(cursor) + count(result) > world.itemMaximum(result)) break;
                 cursor = size(result, count(cursor) + count(result));
-            } else if (!insert(next, result)) break;
+            } else if (!insert(next, result, true)) break;
             boolean fits = true;
             for (int i = 0; i < layout.cells(); i++) if (match.used()[i]) {
                 int n = i + 1;
@@ -158,7 +158,7 @@ public final class PlayerCrafting<S> {
                     else if (left != null && world.sameComponents(left, remainder)
                             && count(left) + count(remainder) <= Math.min(world.itemMaximum(left), world.slotMaximum(n, left)))
                         next.set(n, size(left, count(left) + count(remainder)));
-                    else if (!insert(next, remainder)) { fits = false; break; }
+                    else if (!insert(next, remainder, false)) { fits = false; break; }
                 }
             }
             if (!fits) break;
@@ -175,12 +175,12 @@ public final class PlayerCrafting<S> {
         return ActionOutcome.DONE;
     }
     /** Insert into ordinary inventory only. A failed plan leaves the supplied snapshot unchanged. */
-    private boolean insert(List<S> slots, S stack) {
+    private boolean insert(List<S> slots, S stack, boolean reverse) {
         var planned = new ArrayList<>(slots);
         int left = count(stack);
-        for (int pass = 0; pass < 2; pass++) for (int n = layout.inventoryStart(); n < layout.slotCount() && left > 0; n++) {
-            // The player inventory ends at the offhand slot, which is not a normal crafting destination.
-            if (layout.equals(Layout.PLAYER) && n == PlayerInventory.MENU_SLOTS - 1) break;
+        int end = layout.equals(Layout.PLAYER) ? layout.slotCount() - 1 : layout.slotCount();
+        for (int pass = 0; pass < 2; pass++) for (int i = 0; i < end - layout.inventoryStart() && left > 0; i++) {
+            int n = reverse ? end - 1 - i : layout.inventoryStart() + i;
             S current = planned.get(n);
             if (pass == 0 && (current == null || !world.sameComponents(current, stack))) continue;
             if (pass == 1 && current != null) continue;

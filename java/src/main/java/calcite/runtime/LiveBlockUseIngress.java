@@ -3,6 +3,7 @@ package calcite.runtime;
 import calcite.game.Aabb;
 import calcite.game.AuthoritativeMovement.Snapshot;
 import calcite.game.BlockPos;
+import calcite.game.Mining;
 import calcite.game.PlayBlockUseBinding;
 import calcite.game.PlayDiggingBinding;
 import calcite.game.PlayerBlockUse;
@@ -38,6 +39,7 @@ public final class LiveBlockUseIngress {
     private final Consumer<Hand> swing;
     private final int minY, maxY;
     private final Map<Integer,Integer> cubes;
+    private final int craftingTable;
     private final PlayBlockUseBinding<Stack,Void> binding;
     private Consumer<byte[]> output;
     private Predicate<calcite.world.ChunkPos> sent;
@@ -55,12 +57,13 @@ public final class LiveBlockUseIngress {
         if (minY >= maxY) throw new IllegalArgumentException("invalid dimension bounds");
         this.minY = minY; this.maxY = maxY;
         var states = VanillaWorldRegistries.v26_4_1().blockStates();
+        craftingTable = states.decode(new StringTag("minecraft:crafting_table"));
         var allowed = new HashMap<Integer,Integer>();
         for (String name : List.of("stone", "cobblestone", "dirt", "coarse_dirt", "granite", "diorite", "andesite",
                 "deepslate", "bricks", "stone_bricks", "glass", "glowstone", "sandstone", "red_sandstone",
                 "oak_planks", "spruce_planks", "birch_planks", "jungle_planks", "acacia_planks",
                 "dark_oak_planks", "mangrove_planks", "cherry_planks", "pale_oak_planks",
-                "crimson_planks", "warped_planks", "bamboo_planks")) {
+                "crimson_planks", "warped_planks", "bamboo_planks", "crafting_table")) {
             String key = "minecraft:" + name;
             allowed.put(StockItemData.id(key), states.decode(new StringTag(key)));
         }
@@ -112,6 +115,12 @@ public final class LiveBlockUseIngress {
             return BlockResult.EMPTY;
         }
         @Override public BlockResult useWithoutItem(PlayerBlockUse.Interaction<Stack> click, Void unused, PlayerBlockUse.Effects<Stack> effects) {
+            if (click.state() == craftingTable) {
+                var pos = click.hit().pos();
+                try {
+                    return inventory.openTable(() -> tableValid(pos), output) ? BlockResult.DONE : BlockResult.PASS;
+                } catch (calcite.wire.ProtocolException failure) { throw new UncheckedIOException(failure); }
+            }
             return blocks.useLever(click.hit().pos()) ? BlockResult.DONE : BlockResult.PASS;
         }
         @Override public boolean blockItem(Stack stack) { return stack != null && cubes.containsKey(stack.item()); }
@@ -144,6 +153,13 @@ public final class LiveBlockUseIngress {
     }
     private boolean visible(BlockPos at) {
         return sent.test(new calcite.world.ChunkPos(at.x() >> 4, at.z() >> 4));
+    }
+    private boolean tableValid(BlockPos at) {
+        var m = motion.get(); var body = m.profile().body();
+        return m.loaded() && !m.awaitingTeleport() && body.alive()
+                && m.profile().mode() != calcite.game.AuthoritativeMovement.Mode.SPECTATOR
+                && world.state(at).orElse(-1) == craftingTable
+                && Mining.blockInReach(at, m.position(), body.pose(), body.scale(), 4.5, 1.0);
     }
     private static boolean air(int state) {
         String text = VanillaWorldRegistries.v26_4_1().commandText(state);
