@@ -34,7 +34,7 @@ public final class HistoricalFlatteningChunk {
             for (Tag raw : ChunkSidecarNbt.elements(ticks)) {
                 Map<String,Tag> tick = raw instanceof CompoundTag c ? c.children() : Map.of();
                 int x = number(tick.get("x")), y = number(tick.get("y")), z = number(tick.get("z"));
-                if ((y >> 4) < 0 || (y >> 4) > 15) throw new IllegalArgumentException("legacy tick outside chunk height");
+                if ((y >> 4) < 0 || (y >> 4) > 15) throw new HistoricalChunkLoadFailure("legacy tick outside chunk height");
                 sections.get(y >> 4).add(new ShortTag((short)((x & 15) | ((y & 15) << 4) | ((z & 15) << 8))));
             }
             var lists = new ArrayList<Tag>();

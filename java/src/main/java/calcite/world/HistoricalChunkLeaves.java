@@ -41,10 +41,8 @@ final class HistoricalChunkLeaves {
             }
             if (!active) return;
             int bits = bits(palette.size());
-            List<Tag> words = ChunkSidecarNbt.elements(source.children().get("BlockStates"));
-            if (words == null || words.size() != 64 * bits || words.stream().anyMatch(t -> ChunkSidecarNbt.number(t) == null))
-                throw new IllegalArgumentException("invalid legacy leaf block states");
-            long[] data = new long[words.size()]; for (int i = 0; i < data.length; i++) data[i] = ChunkSidecarNbt.number(words.get(i)).longValue();
+            long[] data = ChunkSidecarNbt.longStream(source.children().get("BlockStates"));
+            if (data.length != 64 * bits) throw new HistoricalChunkLoadFailure("invalid legacy leaf block states");
             blocks = new int[4096]; for (int i = 0; i < blocks.length; i++) blocks[i] = get(data,bits,i);
         }
         boolean leafAt(int pos) { return blocks[pos] < palette.size() && LEAVES.contains(name(palette.get(blocks[pos]))); }
@@ -105,7 +103,8 @@ final class HistoricalChunkLeaves {
         var sections = new ArrayList<Section>(); var byY = new HashMap<Integer,Section>();
         for (Tag t : raw) {
             Section s = new Section((CompoundTag)t);
-            if (s.y < 0 || s.y > 15 || byY.put(s.y,s) != null) throw new IllegalArgumentException("invalid legacy leaf section height");
+            if (s.y < 0 || s.y > 15) throw new IllegalArgumentException("invalid legacy leaf section height");
+            if (byY.put(s.y,s) != null) throw new HistoricalChunkLoadFailure("duplicate legacy leaf section height");
             sections.add(s);
         }
         if (sections.stream().noneMatch(s -> s.active)) return;

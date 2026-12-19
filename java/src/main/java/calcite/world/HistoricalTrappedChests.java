@@ -30,10 +30,8 @@ final class HistoricalTrappedChests {
                 if (palette.get(i) instanceof CompoundTag c && new StringTag("minecraft:trapped_chest").equals(c.children().get("Name"))) ids.add(i);
             if (ids.isEmpty()) continue;
             int bits = Math.max(4,32 - Integer.numberOfLeadingZeros(Math.max(0,palette.size() - 1)));
-            List<Tag> words = ChunkSidecarNbt.elements(section.children().get("BlockStates"));
-            if (words == null || words.size() != 64 * bits || words.stream().anyMatch(v -> ChunkSidecarNbt.number(v) == null))
-                throw new IllegalArgumentException("invalid legacy trapped chest block states");
-            long[] data = new long[words.size()]; for (int i = 0; i < data.length; i++) data[i] = ChunkSidecarNbt.number(words.get(i)).longValue();
+            long[] data = ChunkSidecarNbt.longStream(section.children().get("BlockStates"));
+            if (data.length != 64 * bits) throw new HistoricalChunkLoadFailure("invalid legacy trapped chest block states");
             int y = number(section.children().get("Y"));
             for (int i = 0; i < 4096; i++) if (ids.contains(packed(data,bits,i))) chests.add((y << 12) | i);
         }

@@ -3,6 +3,7 @@ package calcite.oracle;
 import calcite.wire.MinecraftProtocol;
 import calcite.wire.NbtCodec.*;
 import calcite.world.CommandSnbtPrefix;
+import calcite.world.HistoricalChunkLoadFailure;
 import calcite.world.HistoricalEraPipeline;
 
 import java.util.LinkedHashMap;
@@ -52,6 +53,9 @@ final class HistoricalTerrainDataFixOracle {
             var fields = new LinkedHashMap<>(updated.children());
             fields.put("DataVersion",new IntTag(to));
             return Map.of("snbt",CommandSnbtPrefix.print(new CompoundTag(fields)));
+        } catch (HistoricalChunkLoadFailure rejected) {
+            if (terrain) return Map.of("loads",false);
+            throw outside();
         } catch (IllegalArgumentException invalid) {
             throw outside();
         }

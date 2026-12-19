@@ -75,20 +75,16 @@ public final class HistoricalChunkPalette {
     private static int nibble(byte[] bytes,int index) {
         return bytes == null ? 0 : ((bytes[index >>> 1] & 255) >>> ((index & 1) * 4)) & 15;
     }
-    private static byte[] bytes(Tag raw,int expected,String key) {
-        if (raw == null) return null;
-        if (raw instanceof ByteArrayTag b) {
-            byte[] v = b.value();
-            if (expected >= 0 && v.length != expected) throw new IllegalArgumentException("invalid legacy " + key + " length");
-            return v;
-        }
+    private static byte[] bytes(Tag raw) {
+        if (raw instanceof ByteArrayTag b) return b.value();
         List<Tag> values = ChunkSidecarNbt.elements(raw);
-        if (!(raw instanceof ListTag || raw instanceof IntArrayTag || raw instanceof LongArrayTag) || values == null
-                || values.stream().anyMatch(v -> ChunkSidecarNbt.number(v) == null))
-            throw new IllegalArgumentException("invalid legacy " + key);
-        if (expected >= 0 && values.size() != expected) throw new IllegalArgumentException("invalid legacy " + key + " length");
+        if (values == null) return null;
         byte[] out = new byte[values.size()];
-        for (int i = 0; i < out.length; i++) out[i] = (byte)number(values.get(i));
+        for (int i = 0; i < out.length; i++) {
+            Number n = ChunkSidecarNbt.number(values.get(i));
+            if (n == null) return null;
+            out[i] = (byte)n.longValue();
+        }
         return out;
     }
     private static int side(int x,int z) {
@@ -217,11 +213,10 @@ public final class HistoricalChunkPalette {
         return true;
     }
     private static byte[] layer(CompoundTag section,String key) {
-        Tag raw = section.children().get(key);
-        if (!(raw instanceof ByteArrayTag || raw instanceof IntArrayTag || raw instanceof LongArrayTag || raw instanceof ListTag)) return null;
-        List<Tag> values = ChunkSidecarNbt.elements(raw);
-        if (values == null || values.stream().anyMatch(v -> ChunkSidecarNbt.number(v) == null)) return null;
-        return bytes(raw,2048,key);
+        byte[] values = bytes(section.children().get(key));
+        if (values != null && values.length != 2048)
+            throw new HistoricalChunkLoadFailure("invalid legacy " + key + " length");
+        return values;
     }
     private static Tag write(Section section,Tables t) {
         if (!section.data || !(section.source instanceof CompoundTag source)) return section.source;
@@ -267,11 +262,12 @@ public final class HistoricalChunkPalette {
         for (Tag raw : ChunkSidecarNbt.elements(rawSections)) {
             CompoundTag section = raw instanceof CompoundTag c ? c : new CompoundTag(Map.of());
             int y = number(section.children().get("Y"));
-            if (y < 0 || y > 15) throw new IllegalArgumentException("legacy section outside chunk height");
+            if (y < 0 || y > 15) throw new HistoricalChunkLoadFailure("legacy section outside chunk height");
             Section s = new Section(); s.source = raw; s.data = section.children().containsKey("Blocks");
             if (s.data) {
-                byte[] blocks = bytes(section.children().get("Blocks"),-1,"Blocks");
-                if (blocks == null || blocks.length < 4096) throw new IllegalArgumentException("short legacy Blocks array");
+                byte[] blocks = bytes(section.children().get("Blocks"));
+                if (blocks == null) throw new HistoricalChunkLoadFailure("invalid legacy Blocks");
+                if (blocks.length < 4096) throw new HistoricalChunkLoadFailure("short legacy Blocks array");
                 byte[] data = layer(section,"Data"), add = layer(section,"Add");
                 s.set(0,AIR);
                 for (int i = 0; i < 4096; i++) {
