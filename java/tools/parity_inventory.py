@@ -443,6 +443,8 @@ def main():
     parser.add_argument("--filefix-post-layout-slice", action="store_true", help="Opt in to the virtual Linux metadata-only filefix transcript")
     parser.add_argument("--filefix-split-level-slice", action="store_true", help="Opt in to the virtual Linux 4770–4771 level metadata split")
     parser.add_argument("--filefix-legacy-level-slice", action="store_true", help="Opt in to virtual Linux stock legacy level metadata packing")
+    parser.add_argument("--packs-directory-slice", action="store_true",
+                        help="Opt in to virtual directory packs replay; requires --vanilla-bundle")
     parser.add_argument("--registry-snapshot", type=Path, help="Explicit authenticated local production 26.4.1 registry export")
     parser.add_argument("--vanilla-bundle", type=Path, help="Explicit checksum-verified 26.4.1 bundle for environment assets")
     parser.add_argument("--surface-assets", type=Path, help="Explicit checksum-verified generated 26.4.1 material export")
@@ -470,6 +472,7 @@ def main():
         require(not (a.filefix_post_layout_slice or a.filefix_split_level_slice or a.filefix_legacy_level_slice)
                 or platform.system()=="Linux",
                 "virtual filefix is verified only on Linux")
+        require(not a.packs_directory_slice or a.vanilla_bundle, "directory packs require --vanilla-bundle")
         require(not a.experimental_block_entity or a.vanilla_bundle, "block_entity requires --vanilla-bundle")
         require(not a.carver_assets or a.surface_assets, "carver assets require a local surface export")
         require(not a.structure_assets or (a.surface_assets and a.vanilla_bundle),
@@ -547,6 +550,8 @@ def main():
                 java_command.append("--filefix-split-level-slice")
             if a.filefix_legacy_level_slice:
                 java_command.append("--filefix-legacy-level-slice")
+            if a.packs_directory_slice:
+                java_command.append("--packs-directory-slice")
             if a.vanilla_bundle is not None:
                 java_command.extend(("--vanilla-bundle", str(a.vanilla_bundle.resolve())))
             if a.surface_assets is not None:
@@ -651,6 +656,8 @@ def main():
             result["explicit_post_layout_filefix_slice"] = True
         if a.filefix_split_level_slice:
             result["explicit_split_level_filefix_slice"] = True
+        if a.packs_directory_slice:
+            result["explicit_directory_packs_slice"] = True
         if a.filefix_legacy_level_slice:
             result["explicit_legacy_level_filefix_slice"] = True
         if inputs is not None:

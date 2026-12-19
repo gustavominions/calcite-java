@@ -84,7 +84,8 @@ class MergeInventoryTest(unittest.TestCase):
                      SELECTOR_DENSITY, STRUCTURE_PALETTE_DATAFIX, PROGRESS_DATAFIX, LEGACY_PROGRESS_DATAFIX,
                      SCOREBOARD_DATAFIX, LEGACY_WORLDGEN_DATAFIX, NOISE_WORLDGEN_DATAFIX, MAP_DATAFIX, POST_LAYOUT_FILEFIX,
                      "explicit_noise_density_slice", "explicit_blended_density_slice",
-                     "explicit_split_level_filefix_slice", "explicit_legacy_level_filefix_slice"):
+                     "explicit_split_level_filefix_slice", "explicit_legacy_level_filefix_slice",
+                     "explicit_directory_packs_slice"):
             with self.subTest(flag=flag):
                 linux, windows = self.report("linux"), self.report("windows")
                 windows[flag] = False

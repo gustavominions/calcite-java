@@ -1,0 +1,74 @@
+package calcite.pack;
+
+import calcite.test.StandaloneSkip;
+
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Map;
+
+public final class DirectoryPackProbeTest {
+    private static final List<String> LIST = List.of("list", "dimension_type", ".json");
+    private static final Map<String, Object> NEW = setup(List.of("vanilla"), List.of(""), true);
+    private static final byte[] META = bytes("{\"pack\": {\"description\": \"a pack\", \"min_format\": 121, \"max_format\": 121}}");
+
+    public static void main(String[] args) throws Exception {
+        String path = args.length > 0 ? args[0] : System.getenv("CALCITE_TEST_VANILLA_BUNDLE");
+        if (path == null) {
+            StandaloneSkip.missing("CALCITE_TEST_VANILLA_BUNDLE");
+            return;
+        }
+        var probe = DirectoryPackProbe.openStock(Path.of(path));
+        // Original 2246d810 adapter plus sealed 26.4.1 cases.
+        hash(probe, "a735bdbc9a6357adf0c8a1c31ee2c331f6afd9a1a32dea7e4d6748848cba54b4", List.of(), pick(NEW), LIST);
+        hash(probe, "855e7b952fd936885cff81d622b06f1137b0b7fc71d9a65410ffe6e395bc325f",
+                List.of(bytes("{\"pack\": {\"description\": \"a pack\", \"min_format\": 121, \"max_format\": 121}, "
+                        + "\"features\": {\"enabled\": [\"minecraft:redstone_experiments\", \"minecraft:trade_rebalance\", "
+                        + "\"minecraft:minecart_improvements\"]}}"), bytes("features-several")),
+                put("p/pack.mcmeta", 0), put("p/data/minecraft/dimension_type/p.json", 1), pick(NEW), LIST);
+        hash(probe, "16bf25f4e314879c2da58c03c74cb33d492d04b954ebebac7e81787cbb67a7da",
+                List.of(META, bytes("from a"), META, bytes("from b")),
+                put("a/pack.mcmeta", 0), put("a/data/minecraft/dimension_type/x.json", 1),
+                put("b/pack.mcmeta", 2), put("b/data/minecraft/dimension_type/x.json", 3),
+                pick(setup(List.of("vanilla", "file/b", "file/a"), List.of(), false)), LIST);
+        hash(probe, "b4e587d088f3aa30bd9fc70a936a12e5aa0b8b2d9b2f0373e476962f2b22ca7b",
+                List.of(), List.of("dir", "datapacks/p/pack.mcmeta"), pick(NEW));
+
+        rejects(probe, List.of(META), put("../pack.mcmeta", 0), pick(NEW));
+        rejects(probe, List.of(META), put("p.zip", 0), pick(NEW));
+        rejects(probe, List.of(), List.of("link", "datapacks/p", "p"), pick(NEW));
+        rejects(probe, List.of(), pick(NEW), List.of("load"));
+        rejects(probe, List.of(), pick(NEW), List.of("list", "worldgen", ".json"));
+        System.out.println("Directory packs: four pinned discovery, feature and listing transcripts; out-of-slice operations refused");
+    }
+
+    private static Map<String,Object> setup(List<String> enabled, List<String> disabled, boolean init) {
+        return Map.of("enabled", enabled, "disabled", disabled, "features", List.of("minecraft:vanilla"),
+                "init", init, "safe", false);
+    }
+
+    private static List<?> pick(Map<String,Object> config) { return List.of("pick", config); }
+    private static List<?> put(String path, long blob) { return List.of("put", "datapacks/" + path, blob); }
+    private static byte[] bytes(String text) { return text.getBytes(StandardCharsets.UTF_8); }
+
+    private static void hash(DirectoryPackProbe probe, String expected, List<byte[]> blobs, List<?>... ops) throws Exception {
+        var body = probe.run(Map.of("ops", List.of(ops)), blobs);
+        var sha = MessageDigest.getInstance("SHA-256");
+        sha.update(bytes("{}"));
+        sha.update(ByteBuffer.allocate(Long.BYTES).putLong(body.length).array());
+        var observed = HexFormat.of().formatHex(sha.digest(body));
+        if (!expected.equals(observed)) throw new AssertionError("packs transcript: " + observed);
+    }
+
+    private static void rejects(DirectoryPackProbe probe, List<byte[]> blobs, List<?>... ops) throws Exception {
+        try {
+            probe.run(Map.of("ops", List.of(ops)), blobs);
+        } catch (UnsupportedOperationException expected) {
+            return;
+        }
+        throw new AssertionError("outside-slice operation accepted");
+    }
+}

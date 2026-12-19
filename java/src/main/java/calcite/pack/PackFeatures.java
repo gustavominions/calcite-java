@@ -16,11 +16,15 @@ final class PackFeatures {
     }
 
     static String names(int bits) {
+        return String.join(", ", ids(bits));
+    }
+
+    static List<String> ids(int bits) {
         var ids = new HashSet<Id>();
         for (int i = 0; i < PATHS.size(); i++) {
             if ((bits & (1 << i)) != 0) ids.add(new Id("minecraft", PATHS.get(i)));
         }
-        return String.join(", ", ids.stream().map(Id::toString).toList());
+        return ids.stream().map(Id::toString).toList();
     }
 
     static int bit(Id id) {

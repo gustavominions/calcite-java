@@ -37,7 +37,8 @@ NOISE_WORLDGEN_DATAFIX = "explicit_noise_worldgen_datafix_slice"
 MAP_DATAFIX = "explicit_map_datafix_slice"
 POST_LAYOUT_FILEFIX = "explicit_post_layout_filefix_slice"
 ADDITIONAL_FLAGS = ("explicit_noise_density_slice", "explicit_blended_density_slice",
-                    "explicit_split_level_filefix_slice", "explicit_legacy_level_filefix_slice")
+                    "explicit_split_level_filefix_slice", "explicit_legacy_level_filefix_slice",
+                    "explicit_directory_packs_slice")
 ASSETS = {"registry_snapshot", "vanilla_bundle", "surface_assets", "carver_assets", "structure_assets", "feature_facts"}
 
 
