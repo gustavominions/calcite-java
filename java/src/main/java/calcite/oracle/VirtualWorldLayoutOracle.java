@@ -70,7 +70,7 @@ final class VirtualWorldLayoutOracle {
                     original.captureFile(name,new RegionRows(rows,header,Map.of()));
                 }
             } else if (fields.keySet().equals(Set.of("path","snbt")) && fields.get("snbt") instanceof String snbt
-                    && snbt.length()<=MAX_NBT_TEXT) {
+                    && snbt.length()<=(name.equals(LEVEL) ? 1 << 20 : MAX_NBT_TEXT)) {
                 original.captureFile(name,PostLayoutFileFixOracle.compound(snbt));
             } else if (fields.keySet().equals(Set.of("path","text")) && fields.get("text") instanceof String text
                     && text.length()<=MAX_NBT_TEXT) {
@@ -116,6 +116,7 @@ final class VirtualWorldLayoutOracle {
             var rules=SavedGameRulesFileFix.plan(new CompoundTag(oldFields),draft.nbt(RULES));
             for (String info:rules.info()) lines.add("INFO "+info);
             rules.replacement().ifPresent(tag -> draft.write(RULES,tag,lines));
+            if (version>=4772) SavedLevelReadBudget.check(root);
             if (!draft.write(LEVEL,new CompoundTag(Map.of("Data",finalLevel)),lines)) throw outside();
             draft.nodes.remove(BACKUP);
             lines.addAll(PostLayoutFileFixOracle.VIRTUAL_SWAP);
