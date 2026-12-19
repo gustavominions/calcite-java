@@ -1,15 +1,15 @@
 restored 41 1001 false 3 2
 gate 1 false 41 true
 gate 2 true 41 true
-global 2 true 1001 1061158912 true
+global 2 true false 1001 1048576000 1056964608 false
 level 2 42
 barrier 2 3 2 1 2
 gate 3 true 42 false
-global 3 false 1001 1061158912 true
+global 3 false false 1001 1048576000 1056964608 false
 level 3 42
 barrier 3 3 2 1 2
 gate 4 true 42 false
-global 4 true 1002 1048576000 true
+global 4 true false 1001 1048576000 1056964608 false
 level 4 43
 block 4 0 minecraft:redstone_wire 7 42 -1
 block 4 0 minecraft:oak_button 5 43 -2
@@ -17,7 +17,7 @@ fluid 4 0 minecraft:lava 5 43 -2
 fluid 4 0 minecraft:water 7 43 -1
 barrier 4 1 0 999 1
 gate 5 true 43 false
-global 5 true 1002 1061158912 true
+global 5 true true 1001 1061158912 1056964608 true
 level 5 44
 block 5 1 minecraft:stone_button 17 44 -1
 barrier 5 0 0 999 999

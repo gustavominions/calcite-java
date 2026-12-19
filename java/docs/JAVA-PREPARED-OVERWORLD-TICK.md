@@ -126,10 +126,15 @@ NBT projections from `prepared-tick-snapshot-26.4.1.txt`. The original NBT,
 chunk, clock and tick codecs then feed a synthetic Calx owner driven by the real
 `Regions.tick_whole`. The Java owner runs through `TickLoop` and
 `WholeRegions`. The 24-line trace matches byte for byte; SHA-256:
-`7bb8d46dd74decb6cd8aba990eb855303d13dba6c5162ed109ea00bf84a54c71`.
+`2a0219f13ee5ba2ab44303c2d77961e9323b37b00fa1bbbabe84e82e828c9025`.
 The blocked first attempt leaves game time and the queued single step intact.
 The center unpacks against 41, then runs due work at 43 once entities are
 ready; the neighbor became ready for unpacking at 42 and still runs at 44.
+Both owners start with an explicit canonical `advance_time` value of zero.
+Running the saved step and draining the center work preserve the restored raw
+clock (1,001 whole ticks, 0.25 partial ticks, nominal rate 0.5) and its clean
+state. Re-enabling the rule on attempt five advances the partial ticks to 0.75
+and marks the same clock dirty, while game time reaches 44.
 No world file, host, actual chunk promotion or entity loading is involved.
 
 ## Saved function timers

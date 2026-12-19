@@ -3,7 +3,9 @@ package calcite.runtime;
 import calcite.game.BlockPos.ChunkPos;
 import calcite.game.ScheduledBlockTicks.Owned;
 import calcite.wire.NbtCodec;
+import calcite.wire.NbtCodec.ByteTag;
 import calcite.wire.NbtCodec.CompoundTag;
+import calcite.world.AdvanceTimeRule;
 import calcite.world.PreparedOverworldTick;
 import calcite.world.PreparedOverworldTick.Readiness;
 import calcite.world.PreparedOverworldTick.Snapshot;
@@ -16,6 +18,7 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 
 public final class PreparedOverworldResumeTest {
@@ -61,12 +64,14 @@ public final class PreparedOverworldResumeTest {
         final TickRate rate = new TickRate();
         final List<String> trace = new ArrayList<>();
         final PreparedOverworldTick level;
+        AdvanceTimeRule advanceTime;
         TickLoop loop;
         Thread thread;
         int attempt;
 
-        Owner(Snapshot saved) {
+        Owner(Snapshot saved, AdvanceTimeRule advanceTime) {
             level = PreparedOverworldTick.restore(saved, CODEC);
+            this.advanceTime = advanceTime;
             eq(level.snapshot(BOTH, CODEC), saved);
             rate.setFrozen(true);
             eq(rate.step(1), true);
@@ -81,14 +86,18 @@ public final class PreparedOverworldResumeTest {
             if (!ready) return false;
             if (attempt == 2) world.makeSendable(List.of(CENTER));
             if (attempt == 4) rate.setFrozen(false);
+            if (attempt == 5) advanceTime = AdvanceTimeRule.readCanonical(Optional.of(new ByteTag((byte) 1)));
             return true;
         }
 
         @Override public void global(PreparedOverworldTick world, long now) {
-            world.advanceClocks(rate.runs(), true);
+            var previous = world.clocks();
+            world.advanceClocks(rate.runs(), advanceTime.advanceTime());
+            if (!advanceTime.advanceTime()) eq(world.clocks(), previous);
             var clock = world.clocks().clocks().getFirst();
-            row("global " + attempt + " " + rate.runs() + " " + clock.totalTicks() + " "
-                    + Float.floatToRawIntBits(clock.partialTick()) + " " + world.clocks().dirty());
+            row("global " + attempt + " " + rate.runs() + " " + advanceTime.advanceTime() + " "
+                    + clock.totalTicks() + " " + Float.floatToRawIntBits(clock.partialTick()) + " "
+                    + Float.floatToRawIntBits(clock.rate()) + " " + world.clocks().dirty());
         }
 
         @Override public void world(PreparedOverworldTick world, long now) {
@@ -148,7 +157,7 @@ public final class PreparedOverworldResumeTest {
     }
 
     public static void main(String[] args) throws Exception {
-        String trace = new Owner(saved()).run();
+        String trace = new Owner(saved(), AdvanceTimeRule.readCanonical(Optional.of(new ByteTag((byte) 0)))).run();
         eq(trace, fixture("prepared-overworld-resume-26.4.1.txt"));
         if (args.length == 1 && args[0].equals("--trace")) System.out.print(trace);
     }

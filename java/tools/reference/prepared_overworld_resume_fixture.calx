@@ -10,6 +10,7 @@ import storage.chunk.{ChunkData, ChunkFormat}
 import storage.level.{LevelData}
 import test.support.region_sim.{Bodies}
 import world.clocks.{Clocks}
+import world.game_rule_map.{read_rules}
 import world.ticks.{ChunkTicks, LevelTicks}
 
 fn fields(input: String) -> JavaHashMap<String,Tag> {
@@ -29,6 +30,14 @@ fn prepared_chunk(fmt: ChunkFormat, input: String, x: i32) -> ChunkData {
     return chunk(fmt,data)
 }
 
+fn advance_time(value: i8) -> bool {
+    var raw = JavaHashMap<String,Tag>()
+    raw.insert("minecraft:advance_time",Tag.Byte(value))
+    let (rules,error) = read_rules(raw)
+    assert(error == none)
+    return rules["minecraft:advance_time"].number_bool()!
+}
+
 struct Owner {
     fmt: ChunkFormat
     rate: TickRate = TickRate{frozen:true}
@@ -38,6 +47,7 @@ struct Owner {
     fluids: LevelTicks
     center: i64
     neighbor: i64
+    advance: bool
     step: u64 = 0
 }
 
@@ -59,13 +69,15 @@ impl WholeTick for Owner {
             self.sendable(center)
         }
         if now == 4 { self.rate.frozen = false }
+        if now == 5 { self.advance = advance_time(1) }
         self.rate.tick()
         return true
     }
 
     fn global_phase(mut self, now: u64) {
-        if self.rate.runs { self.clocks.tick(true) }
-        println("global {now} {self.rate.runs} {self.clocks.clocks[0].total_ticks} {self.clocks.clocks[0].partial_tick.to_bits()} {self.clocks.dirty}")
+        if self.rate.runs { self.clocks.tick(self.advance) }
+        let clock = self.clocks.clocks[0].copy()
+        println("global {now} {self.rate.runs} {self.advance} {clock.total_ticks} {clock.partial_tick.to_bits()} {clock.rate.to_bits()} {self.clocks.dirty}")
     }
 
     fn world_phase(mut self, now: u64) {
@@ -102,7 +114,7 @@ pub fn main() {
     let c1 = prepared_chunk(fmt,input[3],1)
     let center = c0.pos.pack()
     let neighbor = c1.pos.pack()
-    var owner = Owner{fmt:fmt,clocks:clock,time:time,blocks:LevelTicks.new(),fluids:LevelTicks.new(),center:center,neighbor:neighbor}
+    var owner = Owner{fmt:fmt,clocks:clock,time:time,blocks:LevelTicks.new(),fluids:LevelTicks.new(),center:center,neighbor:neighbor,advance:advance_time(0)}
     for loaded in [c0,c1] {
         let key = loaded.pos.pack()
         owner.blocks.add_container(key,ChunkTicks.saved(loaded.block_ticks.copy()))
