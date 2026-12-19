@@ -646,7 +646,8 @@ public final class PreparedWorldPlay implements AutoCloseable {
                     if(!fireworkHits.isEmpty())play.emitPreparedPeer(fireworkHits);
                     if(experiencePickupDelay>0)experiencePickupDelay--;
                     if(motion.loaded()&&!motion.awaitingTeleport()&&motion.profile().body().alive()&&vitals.health()>0){
-                        items.pickup(peerId(),motion.box().inflate(1,.5,1),stockInventory.inventory(),stockInventory.selected());
+                        items.pickup(peerId(),entry.join().entityId(),motion.box().inflate(1,.5,1),
+                                stockInventory.inventory(),stockInventory.selected());
                         var body=motion.profile().body();
                         items.orbViewer(peerId(),new calcite.game.ExperienceOrb.Player(entry.join().entityId(),
                                 entry.join().entityId(),motion.position(),(float)body.pose().eyeHeight(body.scale()),false,false));
@@ -664,7 +665,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
                     }
                     ticketWorld.flushItemTransfers(dimension);
                     if(itemTracker!=null){
-                        var packets=itemTracker.refresh(items.views(),motion.position(),play::preparedViewContains);
+                        var packets=itemTracker.refresh(items.views(),items.pickups(),motion.position(),play::preparedViewContains);
                         if(!packets.isEmpty())play.emitPreparedPeer(packets);
                     }
                     if(orbTracker!=null){

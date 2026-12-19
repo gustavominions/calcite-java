@@ -20,15 +20,28 @@ public final class LiveItemTracker {
     private final int type;
     private final double range;
     private final Map<UUID,LiveItemEntities.View> known = new HashMap<>();
+    private long lastPickup;
     public LiveItemTracker(int itemEntityType,double range) {
         if(itemEntityType<0||!Double.isFinite(range)||range<=0)throw new IllegalArgumentException("invalid item tracker");
         type=itemEntityType; this.range=range;
     }
     /** Called after the world entity turn, with the viewer's actual sent chunks. */
     public List<byte[]> refresh(List<LiveItemEntities.View> items,Vec3 viewer,Predicate<ChunkPos> sent) throws IOException {
+        return refresh(items,List.of(),viewer,sent);
+    }
+
+    List<byte[]> refresh(List<LiveItemEntities.View> items,List<LiveItemEntities.Pickup> pickups,
+            Vec3 viewer,Predicate<ChunkPos> sent)throws IOException{
         check();
         var out=new ArrayList<byte[]>();
         var visible=new HashMap<UUID,LiveItemEntities.View>();
+        for(var pickup:pickups)if(pickup.serial()>lastPickup){
+            var old=known.get(pickup.uuid());
+            if(old!=null&&old.entity()==pickup.entity())
+                out.add(PlayItemEntityPackets.writeTake(new PlayItemEntityPackets.Take(
+                        pickup.entity(),pickup.collector(),pickup.amount())));
+            lastPickup=pickup.serial();
+        }
         for(var item:items){
             var p=item.position();
             double dx=p.x()-viewer.x(),dy=p.y()-viewer.y(),dz=p.z()-viewer.z();
@@ -56,7 +69,7 @@ public final class LiveItemTracker {
         known.clear();known.putAll(visible);
         return List.copyOf(out);
     }
-    public void reset(){check();known.clear();}
+    public void reset(){check();known.clear();lastPickup=0;}
     private void check(){if(Thread.currentThread()!=owner)throw new IllegalStateException("item tracker owner");}
     private static PackedVelocity.Vec vec(Vec3 v){return new PackedVelocity.Vec(v.x(),v.y(),v.z());}
     private static byte angle(float n){return (byte)Math.floor(n*256.0/360.0);}

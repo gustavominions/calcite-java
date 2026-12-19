@@ -1,10 +1,25 @@
 package calcite.wire;
 
 import calcite.wire.ScalarItemStacks.Stack;
+import static calcite.wire.PacketRegistry.Direction.CLIENTBOUND;
+import static calcite.wire.PlayPacketSupport.*;
 
-/** Item entity's synchronized ItemStack field in protocol 779. */
+/** Item entity presentation in protocol 779. */
 public final class PlayItemEntityPackets {
+    private static final int TAKE=id(CLIENTBOUND,"take_item_entity");
     private PlayItemEntityPackets() {}
+    public record Take(int item,int collector,int amount) {}
+
+    public static byte[] writeTake(Take take){
+        return new PacketWriter(16).varInt(TAKE).varInt(take.item()).varInt(take.collector()).varInt(take.amount()).toByteArray();
+    }
+
+    public static Take readTake(byte[] body)throws ProtocolException{
+        var r=expect(body,TAKE);
+        var take=new Take(r.varInt(),r.varInt(),r.varInt());
+        r.finish();
+        return take;
+    }
     public static byte[] metadata(int entity, Stack stack) throws ProtocolException {
         int packet = PacketRegistry.id(MinecraftProtocol.State.PLAY, PacketRegistry.Direction.CLIENTBOUND, "set_entity_data");
         var writer = new PacketWriter().varInt(packet).varInt(entity).u8(8).varInt(7);

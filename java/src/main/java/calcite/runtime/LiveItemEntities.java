@@ -21,6 +21,7 @@ import calcite.world.ItemEntityAnvil;
 import calcite.world.StockItemData;
 import calcite.world.WorldgenRandom;
 import java.io.IOException;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
@@ -65,6 +66,7 @@ public final class LiveItemEntities {
         int minY();
     }
     public record View(int entity, UUID uuid, Vec3 position, Vec3 velocity, float yaw, boolean onGround, Stack stack) {}
+    record Pickup(long serial,UUID uuid,int entity,int collector,int amount) {}
     private static final class Item {
         final int entity;
         final UUID uuid;
@@ -107,6 +109,8 @@ public final class LiveItemEntities {
     private final Supplier<UUID> uuids;
     private final Map<ChunkPos,Column> columns = new LinkedHashMap<>();
     private final Map<UUID,Item> items = new LinkedHashMap<>();
+    private final ArrayDeque<Pickup> pickups=new ArrayDeque<>();
+    private long pickupSerial;
     private final Set<ChunkPos> dirty = new HashSet<>();
     private final LiveExperienceOrbs orbs;
     private final LiveFireworks fireworks;
@@ -564,6 +568,12 @@ public final class LiveItemEntities {
     }
     /** Insert into the real player inventory, retaining any uncollected remainder on the entity. */
     public int pickup(UUID player, Aabb contact, PlayerInventory<Stack> inventory, int selected) throws ProtocolException {
+        return pickup(player,-1,contact,inventory,selected);
+    }
+
+    List<Pickup> pickups(){check();return List.copyOf(pickups);}
+
+    int pickup(UUID player,int collector,Aabb contact,PlayerInventory<Stack> inventory,int selected)throws ProtocolException{
         check(); Objects.requireNonNull(player); Objects.requireNonNull(contact); Objects.requireNonNull(inventory);
         int total=0;
         for (var item : List.copyOf(items.values())) {
@@ -583,7 +593,13 @@ public final class LiveItemEntities {
             if (remaining!=stack.count()) {
                 item.data.setCount(remaining); if (remaining==0) item.data.discard();
                 dirty.add(item.column()); pendingTransfers=true;
-                if (item.data.removed()) items.remove(item.uuid);
+                if (item.data.removed()){
+                    items.remove(item.uuid);
+                    if(collector>=0){
+                        pickups.addLast(new Pickup(++pickupSerial,item.uuid,item.entity,collector,stack.count()));
+                        if(pickups.size()>4096)pickups.removeFirst();
+                    }
+                }
             }
         }
         return total;

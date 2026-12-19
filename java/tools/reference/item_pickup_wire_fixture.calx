@@ -1,0 +1,20 @@
+module item_pickup_wire_fixture
+
+import protocol.play.{ClientboundTakeItemEntity}
+import protocol.state.{State}
+import protocol.wire.{Writer, write_packet}
+
+pub fn main() {
+    let digits:[rune;16]=['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f']
+    for (item,collector,amount) in [(300,130,3),(301,130,1),(701,130,1)] {
+        var w=Writer.new()
+        write_packet(ClientboundTakeItemEntity{item_id:item,collector_id:collector,amount:amount},State.Play,mut w)
+        if let problem=w.problem() { panic(problem) }
+        var line=String()
+        for b in w.into_bytes() {
+            line.push(digits[usize(b/16)])
+            line.push(digits[usize(b&15)])
+        }
+        println(line)
+    }
+}

@@ -1,12 +1,10 @@
 package calcite.runtime;
 
 import calcite.game.Vec3;
-import calcite.wire.MinecraftProtocol;
-import calcite.wire.PacketRegistry;
-import calcite.wire.PacketWriter;
 import calcite.wire.PackedVelocity;
 import calcite.wire.PlayEntityMetadata;
 import calcite.wire.PlayEntityPackets;
+import calcite.wire.PlayItemEntityPackets;
 import calcite.world.ChunkPos;
 import java.io.IOException;
 import java.util.ArrayList;
@@ -53,8 +51,7 @@ final class LiveOrbTracker {
         known.clear();known.putAll(visible);return List.copyOf(out);
     }
     static byte[] take(int orb,int player){
-        int id=PacketRegistry.id(MinecraftProtocol.State.PLAY,PacketRegistry.Direction.CLIENTBOUND,"take_item_entity");
-        return new PacketWriter().varInt(id).varInt(orb).varInt(player).varInt(1).toByteArray();
+        return PlayItemEntityPackets.writeTake(new PlayItemEntityPackets.Take(orb,player,1));
     }
     private static byte[] value(LiveExperienceOrbs.View o)throws IOException{
         return PlayEntityMetadata.write(new PlayEntityMetadata.Update(o.entity(),List.of(
