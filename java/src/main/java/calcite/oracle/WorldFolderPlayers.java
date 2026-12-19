@@ -28,11 +28,15 @@ final class WorldFolderPlayers {
     private static final List<String> SLOTS=List.of("mainhand","offhand","feet","legs","chest","head","body","saddle");
     private static final Set<String> PLAIN_ENTITIES=Set.of("minecraft:chicken","minecraft:parrot","minecraft:turtle","minecraft:zombie",
             "minecraft:pig","minecraft:cow","minecraft:bee","minecraft:donkey","minecraft:mule","minecraft:horse",
-            "minecraft:skeleton_horse","minecraft:zombie_horse","minecraft:ender_pearl","minecraft:frog");
+            "minecraft:skeleton_horse","minecraft:zombie_horse","minecraft:ender_pearl","minecraft:frog",
+            "minecraft:skeleton","minecraft:item","minecraft:chest_minecart","minecraft:hopper_minecart");
     private static final Set<String> UNPORTABLE_PLAYER=Set.of("ActiveEffects","CustomPotionEffects","Effects",
             "recipeBook","SleepingX","SleepingY","SleepingZ","enteredNetherPosition","SpawnAngle");
     private static final Set<String> UNPORTABLE_ENTITY=Set.of("AttributesModifiers",
             "Riding","ActiveEffects","CustomPotionEffects","Effects","Armor","Trident","BoundingBox");
+    private static final Set<String> REFRESH_SADDLE_REMAINDER=Set.of("minecraft:pig","minecraft:strider",
+            "minecraft:horse","minecraft:skeleton_horse","minecraft:zombie_horse","minecraft:donkey","minecraft:mule",
+            "minecraft:camel","minecraft:llama","minecraft:trader_llama");
 
     private final int version, target;
     private final List<String> warnings=new ArrayList<>();
@@ -60,6 +64,7 @@ final class WorldFolderPlayers {
     private CompoundTag player(CompoundTag data) {
         var fields=fresh(data.children());
         if(version<3818) WorldFolderLegacyItems.readWarnings(fields,warnings,version,version);
+        if(version<105 && target>=105) WorldFolderLegacyItems.readEggAt105(fields,warnings,version);
         if(version<108) WorldFolderLegacyItems.readEntityUuidFields(fields);
         if(version<135 && target>=135) WorldFolderLegacyItems.readWarnings(fields,warnings,135,version);
         if(version<1022 && target>=1022) WorldFolderLegacyItems.readWarnings(fields,warnings,1022,version);
@@ -123,6 +128,7 @@ final class WorldFolderPlayers {
                 default -> "minecraft:horse";
             };
         }
+        if (version<705) id=HistoricalEraPipeline.namespacedEarlyEntity(id);
         if(!PLAIN_ENTITIES.contains(id)) throw unported("historical entity "+id);
         for(String key:UNPORTABLE_ENTITY) if(m.containsKey(key)) throw unported("entity field "+key);
         m.put("id",new StringTag(id));
@@ -158,8 +164,16 @@ final class WorldFolderPlayers {
             else m.put("CustomName",text(custom,version<1458));
         }
         if(version<4301) {
+            var refreshed = new HashMap<String,Tag>();
+            if (version<4300 && target>=4301 && REFRESH_SADDLE_REMAINDER.contains(id)) {
+                var atSaddle = new WorldFolderPlayers(version,4300);
+                for (String field:List.of("HandItems","ArmorItems"))
+                    if (m.containsKey(field)) refreshed.put(field,mapped(m.get(field),v -> atSaddle.item(v,depth+1)));
+                if (m.containsKey("body_armor_item")) refreshed.put("body_armor_item",atSaddle.item(m.get("body_armor_item"),depth+1));
+            }
             m=fresh(HistoricalEquipmentFix.entity(new CompoundTag(m),id,version,target,
                     value -> item(value,depth+1)).children());
+            m.putAll(refreshed);
             if(m.get("equipment") instanceof CompoundTag gear)
                 m.put("equipment",new CompoundTag(typedRecord(gear.children(),SLOTS)));
         } else if(m.get("equipment") instanceof CompoundTag gear) {
@@ -175,6 +189,9 @@ final class WorldFolderPlayers {
         }
         if(version<4424 && m.containsKey("locator_bar_icon"))
             m=with(m,"locator_bar_icon",icon(m.get("locator_bar_icon")));
+        if(id.equals("minecraft:item") && m.containsKey("Item")) m.put("Item",item(m.get("Item"),depth+1));
+        if(Set.of("minecraft:chest_minecart","minecraft:hopper_minecart").contains(id) && m.containsKey("Items"))
+            m.put("Items",mapped(m.get("Items"),v -> item(v,depth+1)));
         if(m.containsKey("Passengers")) m.put("Passengers",mapped(m.get("Passengers"),v -> entity(v,depth+1)));
         return new CompoundTag(writtenChoice(m,List.of("CustomName","equipment","Passengers")));
     }
@@ -193,7 +210,8 @@ final class WorldFolderPlayers {
         if(depth>16) throw unported("item recursion");
         if(version>=4769)return HistoricalModernData.item(raw,version,target);
         if(!(raw instanceof CompoundTag stack) || stack.children().isEmpty()) return raw;
-        if(version<3818) return WorldFolderLegacyItems.componentize(stack,version,depth,target);
+        if(version<3818) return WorldFolderLegacyItems.componentize(stack,version,depth,target,(value,nest,until) ->
+                (until==target ? this : new WorldFolderPlayers(version,until)).entity(value,nest));
         var map=fresh(stack.children());
         if(map.get("components") instanceof CompoundTag patches) {
             rejectPrimitiveText(patches.children().get("minecraft:custom_name"));

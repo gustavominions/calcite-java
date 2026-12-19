@@ -124,8 +124,24 @@ public final class HistoricalEraPipeline {
 
     /** Whether the source schema owns this entity record. */
     public static boolean readsEntity(Tag raw,int from) {
+        if (from < 705) return HistoricalEarlyData.readsEntity(raw,from);
         String id = typedId(raw);
         return id != null && HistoricalFlattenedEntities.known(id,from);
+    }
+
+    public static String namespacedEarlyEntity(String id) {
+        return HistoricalEarlyTables.ENTITIES.getOrDefault(id,id);
+    }
+
+    /** File-layout migration reports the underlying 111 direction exception rather than a logical load error. */
+    public static String earlyHangingFailure(CompoundTag input,int from) {
+        try {
+            entity(input,from,111);
+            return null;
+        } catch (HistoricalEarlyData.RecordFailure invalid) {
+            if (invalid.fileFixMessage==null) throw invalid;
+            return invalid.fileFixMessage;
+        }
     }
 
     private static CompoundTag withFields(CompoundTag old,Map<String,Tag> fields) {

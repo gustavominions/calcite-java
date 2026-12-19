@@ -19,7 +19,12 @@ final class HistoricalEarlyData {
     private static final int[][] FACING = {{0,1},{-1,0},{0,-1},{1,0}};
 
     static final class RecordFailure extends IllegalArgumentException {
-        RecordFailure(String message) { super(message); }
+        final String fileFixMessage;
+        RecordFailure(String message) { this(message,null); }
+        RecordFailure(String message,String fileFixMessage) {
+            super(message);
+            this.fileFixMessage=fileFixMessage;
+        }
     }
 
     private HistoricalEarlyData() {}
@@ -331,7 +336,8 @@ final class HistoricalEarlyData {
         int direction;
         if (number(out.get("Direction")) != null) {
             direction = (byte)integer(out.remove("Direction")) % FACING.length;
-            if (direction < 0) throw new RecordFailure("legacy block-facing direction outside range");
+            if (direction < 0) throw new RecordFailure("legacy block-facing direction outside range",
+                    "java.lang.ArrayIndexOutOfBoundsException: Index "+direction+" out of bounds for length "+FACING.length);
             var step = FACING[direction];
             out.put("TileX",new IntTag(integer(out.get("TileX")) + step[0]));
             out.put("TileY",new IntTag(integer(out.get("TileY"))));

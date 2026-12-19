@@ -7,7 +7,6 @@ package calcite.oracle;
 import calcite.data.JsonReader;
 import calcite.wire.NbtCodec.*;
 import calcite.world.HistoricalEraPipeline;
-import calcite.wire.MinecraftProtocol;
 import calcite.world.HistoricalItemAttributes;
 import calcite.world.HistoricalItemTooltips;
 import java.util.ArrayList;
@@ -54,7 +53,13 @@ final class WorldFolderLegacyItems {
     private static final Set<String> UNSUPPORTED_TAGS=Set.of("BlockStateTag","ChargedProjectiles","CustomModelData");
     private static final Set<String> NAMEABLE_BE=Set.of("banner","beacon","brewing_stand","chest","dispenser","dropper",
             "enchanting_table","furnace","hopper","shulker_box","trapped_chest");
+    private static final Set<String> TYPED_PLAIN_TAGS=Set.of("BlockEntityTag","EntityTag","Items","ChargedProjectiles");
     private WorldFolderLegacyItems() {}
+
+    @FunctionalInterface
+    interface EntityFix {
+        Tag upgrade(CompoundTag entity,int depth,int target);
+    }
 
     /** The input hook emits its warnings before the first sequential datafix runs. */
     static void readWarnings(Map<String,Tag> player,List<String> warnings,int version,int original) {
@@ -63,6 +68,31 @@ final class WorldFolderLegacyItems {
 
     static void rereadNamesAt1458(Map<String,Tag> player,List<String> warnings,int original) {
         visitPlayer(player,warnings,1458,original,true);
+    }
+
+    static void readEggAt105(Map<String,Tag> player,List<String> warnings,int original) {
+        for (String field:List.of("Inventory","EnderItems"))
+            if (player.get(field) instanceof ListTag items && items.elements().stream().allMatch(CompoundTag.class::isInstance))
+                for (Tag raw:items.elements()) inspectEggAt105((CompoundTag)raw,warnings,original,0);
+    }
+
+    private static void inspectEggAt105(CompoundTag item,List<String> warnings,int original,int depth) {
+        if (depth>16) throw unsupported("legacy egg read traversal depth");
+        if (!(item.children().get("tag") instanceof CompoundTag data)) return;
+        if (item.children().get("id") instanceof StringTag id && whole(id.value()).equals(M+"spawn_egg")
+                && data.children().get("EntityTag") instanceof CompoundTag entity
+                && entity.children().get("id") instanceof StringTag old
+                && HistoricalEraPipeline.readsEntity(entity,original)) {
+            String replacement = CLASSIC_EGGS.get(value(item.children().get("Damage"),0)&255);
+            if (replacement != null && !HistoricalEraPipeline.namespacedEarlyEntity(old.value()).equals(M+replacement))
+                visitEntity(entity,warnings,105,original,depth+1,false);
+        }
+        for (String key:List.of("Items","ChargedProjectiles"))
+            if (data.children().get(key) instanceof ListTag items && items.elements().stream().allMatch(CompoundTag.class::isInstance))
+                for (Tag raw:items.elements()) inspectEggAt105((CompoundTag)raw,warnings,original,depth+1);
+        if (data.children().get("BlockEntityTag") instanceof CompoundTag block
+                && block.children().get("Items") instanceof ListTag items && items.elements().stream().allMatch(CompoundTag.class::isInstance))
+            for (Tag raw:items.elements()) inspectEggAt105((CompoundTag)raw,warnings,original,depth+1);
     }
 
     private static void visitPlayer(Map<String,Tag> player,List<String> warnings,int version,int original,boolean namesOnly) {
@@ -84,7 +114,10 @@ final class WorldFolderLegacyItems {
 
     private static void visitEntity(Tag raw,List<String> warnings,int version,int original,int depth,boolean namesOnly) {
         if (depth>16) throw unsupported("legacy entity warning traversal depth");
-        if (!(raw instanceof CompoundTag entity) || !HistoricalEraPipeline.readsEntity(entity,version)) return;
+        if (!(raw instanceof CompoundTag entity)) return;
+        if (version>=705 && original<705 && entity.children().get("id") instanceof StringTag id)
+            entity=new CompoundTag(with(entity.children(),"id",new StringTag(HistoricalEraPipeline.namespacedEarlyEntity(id.value()))));
+        if (!HistoricalEraPipeline.readsEntity(entity,version)) return;
         var fields = entity.children();
         if (version<135) visitEntity(fields.get("Riding"),warnings,version,original,depth+1,namesOnly);
         else if (fields.get("Passengers") instanceof ListTag riders)
@@ -144,11 +177,7 @@ final class WorldFolderLegacyItems {
         catch(IllegalArgumentException bad) { throw new OriginalFailure(bad.toString()); }
     }
 
-    static Tag componentize(CompoundTag raw,int version,int depth) {
-        return componentize(raw,version,depth,MinecraftProtocol.DATA_VERSION);
-    }
-
-    static Tag componentize(CompoundTag raw,int version,int depth,int target) {
+    static Tag componentize(CompoundTag raw,int version,int depth,int target,EntityFix entities) {
         if(depth>16) throw unsupported("legacy item component depth");
         var fields=fresh(raw.children());
         Tag savedId = fields.get("id");
@@ -179,13 +208,12 @@ final class WorldFolderLegacyItems {
             }
             if(stack.take("EntityTag") instanceof CompoundTag entity && entity.children().get("id") instanceof StringTag e) {
                 if (version<111 && target>=111 && (e.value().equals("Painting") || e.value().equals("ItemFrame"))) {
-                    try { entity=(CompoundTag)HistoricalEraPipeline.entity(entity,version,111); }
-                    catch (ArrayIndexOutOfBoundsException invalid) { throw new OriginalFailure(invalid.toString()); }
+                    String failure=HistoricalEraPipeline.earlyHangingFailure(entity,version);
+                    if (failure!=null) throw new OriginalFailure(failure);
                 }
                 var body=fresh(entity.children());
-                String name=whole(e.value().toLowerCase(java.util.Locale.ROOT));
-                if(!name.startsWith(M) || !CLASSIC_EGGS.containsValue(name.substring(10))
-                        || body.size()!=1 && !(version<108 && body.size()==2 && body.get("UUID") instanceof StringTag))
+                String name=whole(HistoricalEraPipeline.namespacedEarlyEntity(e.value()).toLowerCase(java.util.Locale.ROOT));
+                if(!name.startsWith(M) || !CLASSIC_EGGS.containsValue(name.substring(10)))
                     throw unsupported("older egg entity payload");
                 if(version<108 && body.get("UUID") instanceof StringTag oldUuid) {
                     UUID parsed=checkedUuid(oldUuid.value());
@@ -200,11 +228,14 @@ final class WorldFolderLegacyItems {
                 }
                 item=name+"_spawn_egg";
                 body.put("id",new StringTag(name));
-                stack.put("entity_data",new CompoundTag(body));
+                Tag data=new CompoundTag(body);
+                if (body.keySet().stream().anyMatch(key -> !Set.of("id","UUID","UUIDMost","UUIDLeast").contains(key)))
+                    data=entities.upgrade((CompoundTag)data,depth+1,target);
+                stack.put("entity_data",data);
             } else throw unsupported("legacy egg item without a recognized entity type");
         } else {
             if(item.equals(M+"fireworks") && version<1452) item=M+"firework_rocket";
-            boolean ordinary = stack.tag.isEmpty() || stack.tag.keySet().equals(Set.of("BlockEntityTag"));
+            boolean ordinary = TYPED_PLAIN_TAGS.containsAll(stack.tag.keySet());
             String flattened = ordinary ? HistoricalEraPipeline.flattenedItemName(item,itemDamage) : null;
             if ((!item.startsWith(M) || !KNOWN_PLAIN.contains(item.substring(10)) && !shulkerItem(item))
                     && !(ordinary && (item.equals(M) || flattened != null || HistoricalEraPipeline.namedLegacyItem(item))))
@@ -215,9 +246,28 @@ final class WorldFolderLegacyItems {
             }
             numberComponent(stack,"Damage","damage");
             numberComponent(stack,"RepairCost","repair_cost");
-            if(stack.tag.containsKey("EntityTag")) throw unsupported("entity tag on a non-egg legacy item");
+            if(stack.tag.containsKey("EntityTag")) {
+                Tag entity=stack.take("EntityTag");
+                if (entity instanceof CompoundTag typed) {
+                    if (version<705 && typed.children().get("id") instanceof StringTag id)
+                        typed=new CompoundTag(with(typed.children(),"id",new StringTag(HistoricalEraPipeline.namespacedEarlyEntity(id.value()))));
+                    entity=entities.upgrade(typed,depth+1,target);
+                }
+                stack.put("entity_data",entity);
+            }
+            // These typed lists stop receiving item fixes when the enclosing stack moves the
+            // legacy tag to custom_data at componentization.
+            for (String key:List.of("Items","ChargedProjectiles")) {
+                if (!(stack.tag.get(key) instanceof ListTag list) || !list.elements().stream().allMatch(CompoundTag.class::isInstance)) continue;
+                var fixed=new ArrayList<Tag>();
+                for (Tag nested:list.elements()) {
+                    var compound=(CompoundTag)nested;
+                    fixed.add(compound.children().isEmpty() ? compound : componentize(compound,version,depth+1,Math.min(target,3819),entities));
+                }
+                stack.tag=with(stack.tag,key,tags(fixed));
+            }
             if(stack.tag.containsKey("BlockEntityTag"))
-                item=block(stack,item,version,depth,target);
+                item=block(stack,item,version,depth,target,entities);
             if(item.equals(M+"written_book")||item.equals(M+"writable_book")) book(stack,item,version);
             if(item.equals(M+"firework_rocket")) fireworks(stack);
         }
@@ -291,7 +341,7 @@ final class WorldFolderLegacyItems {
         return false;
     }
 
-    private static String block(OldStack stack,String item,int version,int depth,int target) {
+    private static String block(OldStack stack,String item,int version,int depth,int target,EntityFix entities) {
         if(!(stack.tag.get("BlockEntityTag") instanceof CompoundTag map)) {
             stack.put("block_entity_data",stack.take("BlockEntityTag"));
             return item;
@@ -333,7 +383,7 @@ final class WorldFolderLegacyItems {
                     if(!(raw instanceof CompoundTag prior)) throw unsupported("legacy nested item shape");
                     var itemFields=fresh(prior.children());
                     int slot=value(itemFields.remove("Slot"),0)&255;
-                    Tag nested=componentize(new CompoundTag(itemFields),version,depth+1,target);
+                    Tag nested=componentize(new CompoundTag(itemFields),version,depth+1,target,entities);
                     var slotted=new HashMap<String,Tag>();slotted.put("slot",new IntTag(slot));slotted.put("item",nested);
                     kept.add(new CompoundTag(slotted));
                 }
