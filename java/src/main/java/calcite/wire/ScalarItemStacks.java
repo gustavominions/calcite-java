@@ -95,7 +95,9 @@ public final class ScalarItemStacks {
         JUKEBOX_PLAYABLE("jukebox_playable", true), BANNER_PATTERNS("banner_patterns", true), MAP_DECORATIONS("map_decorations", true),
         CHARGED_PROJECTILES("charged_projectiles", true), POT_DECORATIONS("pot_decorations", true),
         USE_REMAINDER("use_remainder", true), SULFUR_CUBE_CONTENT("sulfur_cube_content", true), RECIPES("recipes", true),
-        CONTAINER_LOOT("container_loot", true);
+        CONTAINER_LOOT("container_loot", true),
+        ATTRIBUTE_MODIFIERS("attribute_modifiers", true), ATTACK_ANIMATION("attack_animation", true),
+        INTERACT_ANIMATION("interact_animation", true);
 
         private final String key;
         private final boolean extendedOnly;
@@ -108,7 +110,7 @@ public final class ScalarItemStacks {
         public StockAnimalVariant variant() { return variant; }
         public String key() { return key; }
         public boolean enchantments() { return this == ENCHANTMENTS || this == STORED_ENCHANTMENTS; }
-        private boolean structured() { return enchantments() || this == BUNDLE_CONTENTS || this == CONTAINER || this == PROFILE || this == CUSTOM_NAME || this == LORE || this == FOOD || this == POTION_CONTENTS || this == BEES || this == WRITABLE_BOOK || this == WRITTEN_BOOK || presentation() || this == MAP_ID || this == FIREWORK_EXPLOSION || this == FIREWORKS || variant != null || modelData() || inertMetadata() || brewData() || tuning() || utility() || ornament() || stockContents(); }
+        private boolean structured() { return enchantments() || this == BUNDLE_CONTENTS || this == CONTAINER || this == PROFILE || this == CUSTOM_NAME || this == LORE || this == FOOD || this == POTION_CONTENTS || this == BEES || this == WRITABLE_BOOK || this == WRITTEN_BOOK || presentation() || this == MAP_ID || this == FIREWORK_EXPLOSION || this == FIREWORKS || variant != null || modelData() || inertMetadata() || brewData() || tuning() || utility() || ornament() || stockContents() || attributeData(); }
         public boolean brewData() {
             return this == POTION_DURATION_SCALE || this == SUSPICIOUS_STEW_EFFECTS || this == OMINOUS_BOTTLE_AMPLIFIER;
         }
@@ -127,6 +129,9 @@ public final class ScalarItemStacks {
             return this == CHARGED_PROJECTILES || this == POT_DECORATIONS || this == USE_REMAINDER
                     || this == SULFUR_CUBE_CONTENT || this == RECIPES || this == CONTAINER_LOOT;
         }
+        public boolean attributeData() {
+            return this == ATTRIBUTE_MODIFIERS || this == ATTACK_ANIMATION || this == INTERACT_ANIMATION;
+        }
         private boolean modelData() { return this == CUSTOM_MODEL_DATA || this == TOOLTIP_STYLE || this == NOTE_BLOCK_SOUND; }
         public boolean inertMetadata() { return this == CUSTOM_DATA || this == BUCKET_ENTITY_DATA || this == BLOCK_STATE; }
         private boolean presentation() { return this == ITEM_NAME || this == ITEM_MODEL || this == RARITY || this == BREAK_SOUND
@@ -142,7 +147,7 @@ public final class ScalarItemStacks {
         }
     }
 
-    public sealed interface Value permits NumberValue, FlagValue, UnitValue, EnchantmentValue, StockItemEnchantments.Levels, BundleValue, ContainerValue, DisplayProfile, ItemLiteral, ItemLore, StockItemLabel, StockItemLabel.Lore, FoodValue, PotionValue, HiveOccupants, WritableBook, WrittenBook, ItemName, ItemModel, ItemRarity, BreakSound, DyeColor, DyedColor, FireworkExplosion, Fireworks, StockAnimalVariant.Choice, StockModelData, PresentationId, StockItemMetadata, StockItemMetadata.Properties, StewEffects, DurationScale, StockItemTuning.DamageType, StockItemTuning.Charge, StockItemTuning.UseEffects, StockItemUtility.Lodestone, StockItemUtility.Tooltip, StockItemUtility.DebugProperties, StockItemOrnaments.Entry, StockItemOrnaments.Trim, StockItemOrnaments.Banner, StockItemOrnaments.MapMarks, StockItemContents.Template, StockItemContents.Projectiles, StockItemContents.Pot, StockItemContents.Recipes, StockItemContents.Loot {}
+    public sealed interface Value permits NumberValue, FlagValue, UnitValue, EnchantmentValue, StockItemEnchantments.Levels, BundleValue, ContainerValue, DisplayProfile, ItemLiteral, ItemLore, StockItemLabel, StockItemLabel.Lore, FoodValue, PotionValue, HiveOccupants, WritableBook, WrittenBook, ItemName, ItemModel, ItemRarity, BreakSound, DyeColor, DyedColor, FireworkExplosion, Fireworks, StockAnimalVariant.Choice, StockModelData, PresentationId, StockItemMetadata, StockItemMetadata.Properties, StewEffects, DurationScale, StockItemTuning.DamageType, StockItemTuning.Charge, StockItemTuning.UseEffects, StockItemUtility.Lodestone, StockItemUtility.Tooltip, StockItemUtility.DebugProperties, StockItemOrnaments.Entry, StockItemOrnaments.Trim, StockItemOrnaments.Banner, StockItemOrnaments.MapMarks, StockItemContents.Template, StockItemContents.Projectiles, StockItemContents.Pot, StockItemContents.Recipes, StockItemContents.Loot, StockItemAttributes.Modifiers, StockItemAttributes.Animation {}
     public enum FireworkShape { SMALL_BALL, LARGE_BALL, STAR, CREEPER, BURST;
         public String saved() { return name().toLowerCase(Locale.ROOT); }
         public static FireworkShape named(String name) {
@@ -623,6 +628,8 @@ public final class ScalarItemStacks {
             }
             case RECIPES -> StockItemContents.Recipes.read(r);
             case CONTAINER_LOOT -> StockItemContents.Loot.read(r);
+            case ATTRIBUTE_MODIFIERS -> StockItemAttributes.Modifiers.read(r);
+            case ATTACK_ANIMATION, INTERACT_ANIMATION -> StockItemAttributes.Animation.read(r);
             case GLINT_OVERRIDE -> new FlagValue(r.bool());
             case FOOD -> new FoodValue(r.varInt(), r.f32(), r.bool());
             case POTION_CONTENTS -> readPotion(r, view == View.STOCK_MODELS);
@@ -985,6 +992,8 @@ public final class ScalarItemStacks {
             }
             case StockItemContents.Recipes recipes -> recipes.write(w);
             case StockItemContents.Loot loot -> loot.write(w);
+            case StockItemAttributes.Modifiers modifiers -> modifiers.write(w);
+            case StockItemAttributes.Animation animation -> animation.write(w);
             case StewEffects stew -> {
                 w.varInt(stew.effects().size());
                 for (var effect : stew.effects()) w.varInt(effect.kind().id()).varInt(effect.duration());
@@ -1080,6 +1089,8 @@ public final class ScalarItemStacks {
             case POT_DECORATIONS -> v instanceof StockItemContents.Pot;
             case RECIPES -> v instanceof StockItemContents.Recipes;
             case CONTAINER_LOOT -> v instanceof StockItemContents.Loot;
+            case ATTRIBUTE_MODIFIERS -> v instanceof StockItemAttributes.Modifiers;
+            case ATTACK_ANIMATION, INTERACT_ANIMATION -> v instanceof StockItemAttributes.Animation;
             case GLINT_OVERRIDE -> v instanceof FlagValue;
             case ENCHANTMENTS, STORED_ENCHANTMENTS -> v instanceof StockItemEnchantments.Levels levels && levels.entries().size() > 1 || v instanceof EnchantmentValue e
                     && (e.empty() || e.index() >= 0 && e.index() < StockEnchantmentRegistry.builtin().size()
@@ -1159,7 +1170,7 @@ public final class ScalarItemStacks {
     }
 
     private static boolean allowed(Component c, View view) {
-        if (c.modelData() || c.inertMetadata() || c.brewData() || c.tuning() || c.utility() || c.ornament() || c.stockContents()) return view == View.STOCK_MODELS;
+        if (c.modelData() || c.inertMetadata() || c.brewData() || c.tuning() || c.utility() || c.ornament() || c.stockContents() || c.attributeData()) return view == View.STOCK_MODELS;
         if (view == View.STOCK_MODELS) view = View.STOCK_VARIANTS;
         if (c.variant() != null) return view == View.STOCK_VARIANTS;
         if (view == View.STOCK_VARIANTS) view = View.STOCK_MAP;
@@ -1238,6 +1249,7 @@ public final class ScalarItemStacks {
             var hives = readHiveDefaults(count, typeCount, byId, ids);
             var writable = readBookDefaults(count, typeCount, byId, ids);
             var presentation = readPresentationDefaults(count, typeCount, byId, ids);
+            var attributes = StockItemAttributes.loadDefaults(count);
             int dyes = 0, cushions = 0;
             for (int i = 0; i < count; i++) {
                 var row = fields(in.readLine(), 9);
@@ -1287,6 +1299,9 @@ public final class ScalarItemStacks {
                 defaults.put(Component.TOOLTIP_DISPLAY, StockItemUtility.Tooltip.DEFAULT);
                 addOrnamentDefaults(i, key, defaults);
                 addContentsDefaults(key, defaults);
+                defaults.put(Component.ATTRIBUTE_MODIFIERS, attributes.attributes().getOrDefault(i, StockItemAttributes.Modifiers.EMPTY));
+                defaults.put(Component.ATTACK_ANIMATION, attributes.animations().getOrDefault(i, StockItemAttributes.Animation.DEFAULT));
+                defaults.put(Component.INTERACT_ANIMATION, StockItemAttributes.Animation.DEFAULT);
                 if (key.endsWith("_spear")) {
                     defaults.put(Component.USE_EFFECTS, new StockItemTuning.UseEffects(true, false, 1F));
                     defaults.put(Component.MINIMUM_ATTACK_CHARGE, new StockItemTuning.Charge(1F));
@@ -1419,7 +1434,7 @@ public final class ScalarItemStacks {
             for (var key : List.of(Component.ITEM_NAME, Component.ITEM_MODEL, Component.RARITY, Component.BREAK_SOUND,
                     Component.DYE, Component.DYED_COLOR, Component.BASE_COLOR, Component.MAP_ID))
                 readComponent(in, key, typeCount, byId, ids);
-            for (var key : Component.values()) if (key.variant() != null || key.modelData() || key.brewData() || key.tuning() || key.utility() || key.ornament() || key.stockContents()) readComponent(in, key, typeCount, byId, ids);
+            for (var key : Component.values()) if (key.variant() != null || key.modelData() || key.brewData() || key.tuning() || key.utility() || key.ornament() || key.stockContents() || key.attributeData()) readComponent(in, key, typeCount, byId, ids);
             var sounds = new ArrayList<String>(soundCount);
             var soundIds = new LinkedHashMap<String,Integer>();
             for (int i = 0; i < soundCount; i++) {

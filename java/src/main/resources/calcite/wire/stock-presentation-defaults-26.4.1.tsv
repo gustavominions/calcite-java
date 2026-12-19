@@ -64,6 +64,9 @@ C	25	minecraft:use_remainder
 C	81	minecraft:sulfur_cube_content
 C	69	minecraft:recipes
 C	83	minecraft:container_loot
+C	16	minecraft:attribute_modifiers
+C	40	minecraft:attack_animation
+C	41	minecraft:interact_animation
 S	0	minecraft:entity.allay.ambient_with_item
 S	1	minecraft:entity.allay.ambient_without_item
 S	2	minecraft:entity.allay.death

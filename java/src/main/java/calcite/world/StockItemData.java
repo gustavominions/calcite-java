@@ -22,6 +22,7 @@ import calcite.wire.StockItemUtility;
 import calcite.wire.StockItemOrnaments;
 import calcite.wire.StockItemOrnaments.Registry;
 import calcite.wire.StockItemContents;
+import calcite.wire.StockItemAttributes;
 import calcite.wire.ScalarItemStacks.*;
 import java.math.BigDecimal;
 import java.util.ArrayList;
@@ -364,6 +365,11 @@ public final class StockItemData {
                     typed = StockItemTuning.DamageType.parse(name);
                     if (typed == null) why = "Failed to get element " + whole(name) + " from registry minecraft:damage_type";
                 }
+            } else if (type.attributeData()) {
+                var attributes = readAttributes(type, value, nbt);
+                if (attributes == null) return Read.unsupported("attribute data outside the passive stock component subset");
+                typed = attributes.value();
+                why = attributes.error();
             } else if (type.stockContents()) {
                 var content = readContents(type, value, nbt, tree, depth);
                 if (content == null) return Read.unsupported("item contents outside the bounded stock component subset");
@@ -462,7 +468,7 @@ public final class StockItemData {
     }
 
     private static boolean oracleOnly(Component type) {
-        return type.variant() != null || type.inertMetadata() || type.brewData() || type.tuning() || type.utility() || type.ornament() || type.stockContents() || type == Component.CUSTOM_MODEL_DATA
+        return type.variant() != null || type.inertMetadata() || type.brewData() || type.tuning() || type.utility() || type.ornament() || type.stockContents() || type.attributeData() || type == Component.CUSTOM_MODEL_DATA
                 || type == Component.NOTE_BLOCK_SOUND || type == Component.TOOLTIP_STYLE;
     }
 
@@ -535,6 +541,68 @@ public final class StockItemData {
     }
 
     private record Utility(Value value, String error) {}
+
+    private static Utility readAttributes(Component type, Object raw, boolean nbt) {
+        if (type != Component.ATTRIBUTE_MODIFIERS) {
+            var fields = record(raw);
+            if (fields == null || !fields.keySet().stream().allMatch(Set.of("type","duration")::contains)) return null;
+            var swing = fields.containsKey("type") ? StockItemAttributes.named(StockItemAttributes.Swing.values(),
+                    string(fields.get("type"))) : StockItemAttributes.Swing.WHACK;
+            if (swing == null) {
+                String name = string(fields.get("type"));
+                return name == null ? null : new Utility(null, "Unknown element name: " + name);
+            }
+            Object durationRaw = fields.get("duration");
+            Integer duration = durationRaw != null ? intValue(durationRaw, nbt)
+                    : fields.containsKey("duration") ? null : Integer.valueOf(6);
+            if (duration == null) return new Utility(null, numberError(durationRaw, nbt));
+            if (duration < 0) return new Utility(null, "Value must be non-negative: " + duration);
+            return new Utility(new StockItemAttributes.Animation(swing, duration), null);
+        }
+        List<?> entries = raw instanceof ListTag list ? list.elements() : raw instanceof List<?> list ? list : null;
+        if (entries == null || entries.size() > StockItemAttributes.LIMIT) return null;
+        var modifiers = new ArrayList<StockItemAttributes.Modifier>(entries.size());
+        String errors = null;
+        for (Object entry : entries) {
+            var map = record(entry);
+            if (map == null || !map.keySet().stream().allMatch(Set.of("type","id","amount","operation","slot","display")::contains)) return null;
+            String attr = string(map.get("type")), rawId = string(map.get("id"));
+            String id = rawId == null ? null : BlockEntitySaveOracle.parseId(rawId).id();
+            Double amount = ornamentDouble(map.get("amount"), nbt);
+            var operation = StockItemAttributes.named(StockItemAttributes.Operation.values(), string(map.get("operation")));
+            var slot = map.containsKey("slot") ? StockItemAttributes.named(StockItemAttributes.Slot.values(),
+                    string(map.get("slot"))) : StockItemAttributes.Slot.ANY;
+            if (attr == null || id == null || amount == null || !ScalarItemStacks.stockModelId(id)
+                    || !Double.isFinite(amount) || operation == null || slot == null) return null;
+            var parsed = BlockEntitySaveOracle.parseId(attr).id();
+            if (parsed == null) return null;
+            int attribute = StockItemAttributes.typeId(parsed);
+            var display = StockItemAttributes.Display.DEFAULT;
+            StockItemLabel label = null;
+            if (map.containsKey("display")) {
+                var data = record(map.get("display"));
+                if (data == null) return null;
+                display = StockItemAttributes.named(StockItemAttributes.Display.values(), string(data.get("type")));
+                if (display == null) return null;
+                if (display == StockItemAttributes.Display.OVERRIDE) {
+                    if (!data.keySet().equals(Set.of("type","value"))) return null;
+                    label = passiveLabel(data.get("value"), nbt);
+                    if (label == null) return null;
+                } else if (!data.keySet().equals(Set.of("type"))) return null;
+            }
+            if (attribute < 0) errors = StockItemText.prepend(errors, unknownRegistry("attribute", parsed));
+            else modifiers.add(new StockItemAttributes.Modifier(attribute, id, amount, operation, slot, display, label));
+        }
+        return errors == null ? new Utility(new StockItemAttributes.Modifiers(modifiers), null) : new Utility(null, errors);
+    }
+
+    private static StockItemLabel passiveLabel(Object value, boolean nbt) {
+        if (value == null) return null;
+        var literal = StockItemText.read(value, nbt);
+        if (literal != null && literal.error() == null) return new StockItemLabel(literal.text().saved());
+        var styled = StockItemText.styled(value, nbt);
+        return styled == null || styled.error() != null ? null : new StockItemLabel(styled.tag());
+    }
 
     private static Read readTemplate(Object raw, boolean nbt, StockTree tree, int depth) {
         var fields = record(raw);
@@ -700,16 +768,8 @@ public final class StockItemData {
             String key = string(map.get("translation_key"));
             return asset == null || key == null ? null : new StockItemOrnaments.BannerPattern(whole(asset), key);
         }
-        Object desc = map.get("description");
-        if (desc == null) return null;
-        var literal = StockItemText.read(desc, nbt);
-        StockItemLabel label;
-        if (literal != null && literal.error() == null) label = new StockItemLabel(literal.text().saved());
-        else {
-            var styled = StockItemText.styled(desc, nbt);
-            if (styled == null || styled.error() != null) return null;
-            label = new StockItemLabel(styled.tag());
-        }
+        var label = passiveLabel(map.get("description"), nbt);
+        if (label == null) return null;
         return switch (registry) {
             case MATERIAL -> {
                 String id = string(map.get("palette_id"));
@@ -734,6 +794,21 @@ public final class StockItemData {
             }
             default -> null;
         };
+    }
+
+    private static int hashModifier(StockItemAttributes.Modifier modifier) {
+        var fields = new ArrayList<HashEntry>();
+        modifier.saved().children().forEach((key, val) -> {
+            if (!key.equals("display") || modifier.override() == null)
+                fields.add(new HashEntry(hashString(key), hashMetadata(val)));
+            else {
+                var display = new ArrayList<HashEntry>();
+                display.add(new HashEntry(hashString("type"), hashString("override")));
+                display.add(new HashEntry(hashString("value"), hashLabel(modifier.override().saved())));
+                fields.add(new HashEntry(hashString("display"), hashMap(display)));
+            }
+        });
+        return hashMap(fields);
     }
 
     private static int hashOrnament(StockItemOrnaments.Entry entry) {
@@ -1027,6 +1102,8 @@ public final class StockItemData {
             }
             case StockItemContents.Recipes recipes -> recipes.saved();
             case StockItemContents.Loot loot -> loot.saved();
+            case StockItemAttributes.Modifiers modifiers -> modifiers.saved();
+            case StockItemAttributes.Animation animation -> animation.saved();
             case StockItemTuning.Charge charge -> new FloatTag(charge.value());
             case StockItemTuning.DamageType type -> new StringTag(type.name());
             case StockItemTuning.UseEffects use -> {
@@ -1270,6 +1347,12 @@ public final class StockItemData {
             }
             case StockItemContents.Recipes recipes -> { return hashMetadata(recipes.saved()); }
             case StockItemContents.Loot loot -> { return hashMetadata(loot.saved()); }
+            case StockItemAttributes.Animation animation -> { return hashMetadata(animation.saved()); }
+            case StockItemAttributes.Modifiers modifiers -> {
+                h.update(4);
+                for (var modifier : modifiers.entries()) littleInt(h, hashModifier(modifier));
+                h.update(5);
+            }
             case StockItemOrnaments.Entry entry -> { return hashOrnament(entry); }
             case StockItemOrnaments.Trim trim -> {
                 return hashMap(new ArrayList<>(List.of(new HashEntry(hashString("material"), hashOrnament(trim.material())),

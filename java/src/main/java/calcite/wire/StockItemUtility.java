@@ -59,31 +59,32 @@ public final class StockItemUtility {
 
     public static int componentId(String id) { return ComponentTypes.IDS.getOrDefault(id, -1); }
     private static final class ComponentTypes {
-        static final List<String> NAMES = load();
+        static final List<String> NAMES = stockRegistry("R	11	123	data_component_type", 123);
         static final Map<String,Integer> IDS = ids();
         private static Map<String,Integer> ids() {
             var ids = new HashMap<String,Integer>();
             for (int i = 0; i < NAMES.size(); ++i) ids.put(NAMES.get(i), i);
             return Map.copyOf(ids);
         }
-        private static List<String> load() {
-            try (var input = StockItemUtility.class.getResourceAsStream("/calcite/runtime/stock-builtin-registries-26.4.1.txt");
-                 var reader = new BufferedReader(new InputStreamReader(Objects.requireNonNull(input), StandardCharsets.US_ASCII))) {
-                for (String line; (line = reader.readLine()) != null;) {
-                    if (!line.equals("R\t11\t123\tdata_component_type")) continue;
-                    var names = new ArrayList<String>(123);
-                    while (names.size() < 123) {
-                        String name = reader.readLine();
-                        if (name == null || !ScalarItemStacks.stockModelId(name) || names.contains(name))
-                            throw new IOException("invalid stock component type entry");
-                        names.add(name);
-                    }
-                    return List.copyOf(names);
+    }
+
+    static List<String> stockRegistry(String header, int count) {
+        try (var input = StockItemUtility.class.getResourceAsStream("/calcite/runtime/stock-builtin-registries-26.4.1.txt");
+             var reader = new BufferedReader(new InputStreamReader(Objects.requireNonNull(input), StandardCharsets.US_ASCII))) {
+            for (String line; (line = reader.readLine()) != null;) {
+                if (!line.equals(header)) continue;
+                var names = new ArrayList<String>(count);
+                while (names.size() < count) {
+                    String name = reader.readLine();
+                    if (name == null || !ScalarItemStacks.stockModelId(name) || names.contains(name))
+                        throw new IOException("invalid stock registry entry");
+                    names.add(name);
                 }
-                throw new IOException("missing pinned item component types");
-            } catch (IOException invalid) {
-                throw new IllegalStateException("cannot load stock data component types", invalid);
+                return List.copyOf(names);
             }
+            throw new IOException("missing pinned stock registry");
+        } catch (IOException invalid) {
+            throw new IllegalStateException("cannot load stock registry " + header, invalid);
         }
     }
 
