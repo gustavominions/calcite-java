@@ -47,28 +47,47 @@ public final class FreshStockLighting {
         return new Generated(new Full(packet,column.ticks()),document);
     }
 
-    /** Client-visible tags for the block entities currently produced by stock generation. */
+    /** Project saved block entity data into the chunk packet's public update tag. */
     public static java.util.Optional<ChunkPacket.BlockEntity> project(ChunkPos pos,CompoundTag entity) {
+        return project(pos,entity,false);
+    }
+
+    /** The caller supplies the active block state for a trial spawner. */
+    public static java.util.Optional<ChunkPacket.BlockEntity> project(ChunkPos pos,CompoundTag entity,boolean active) {
         var f=entity.children();
         if(!(f.get("id") instanceof StringTag id)||!(f.get("x") instanceof IntTag x)||
                 !(f.get("y") instanceof IntTag y)||!(f.get("z") instanceof IntTag z)||
                 (x.value()>>4)!=pos.x()||(z.value()>>4)!=pos.z())
             throw new IllegalArgumentException("invalid stock block entity coordinates");
         String kind=id.value();
-        // These inventories and their loot seeds are never sent in chunk updates.
-        if(kind.equals("minecraft:chest")||kind.equals("minecraft:beehive")||kind.equals("minecraft:dispenser"))
-            return java.util.Optional.empty();
+        int type=VanillaWorldRegistries.v26_4_1().blockEntityType(kind);
+        if(type<0)return java.util.Optional.empty();
         var update=new LinkedHashMap<String,Tag>();
         switch(kind){
             case "minecraft:brushable_block" -> {if(f.containsKey("item"))update.put("item",f.get("item"));}
-            case "minecraft:mob_spawner","minecraft:end_gateway" -> {
-                for(var entry:f.entrySet())if(!List.of("id","x","y","z","keepPacked","components","SpawnPotentials").contains(entry.getKey()))
+            case "minecraft:campfire","minecraft:shelf" -> {
+                update.put("Items",f.getOrDefault("Items",new ListTag(0,List.of())));
+                if(kind.equals("minecraft:shelf"))update.put("align_items_to_bottom",f.getOrDefault("align_items_to_bottom",new ByteTag((byte)0)));
+            }
+            case "minecraft:vault" -> update.put("shared_data",f.getOrDefault("shared_data",new CompoundTag(Map.of())));
+            case "minecraft:trial_spawner" -> {
+                if(active)update.put("next_mob_spawns_at",f.getOrDefault("next_mob_spawns_at",new LongTag(0)));
+                if(f.containsKey("spawn_data"))update.put("spawn_data",f.get("spawn_data"));
+            }
+            case "minecraft:beacon","minecraft:conduit","minecraft:creaking_heart","minecraft:decorated_pot",
+                    "minecraft:jigsaw","minecraft:piston","minecraft:sign","minecraft:hanging_sign","minecraft:skull",
+                    "minecraft:structure_block","minecraft:test_block","minecraft:test_instance_block","minecraft:end_gateway",
+                    "minecraft:banner","minecraft:mob_spawner" -> {
+                for(var entry:f.entrySet())if(!List.of("id","x","y","z","keepPacked").contains(entry.getKey())&&
+                        (!entry.getKey().equals("components")||kind.equals("minecraft:banner"))&&
+                        (!entry.getKey().equals("SpawnPotentials")||!kind.equals("minecraft:mob_spawner")))
                     update.put(entry.getKey(),entry.getValue());
             }
-            default -> throw new UnsupportedOperationException("stock block entity projection is unavailable for "+kind);
+            // Other registered types send their type and position with an empty update tag.
+            default -> {}
         }
-        int type=VanillaWorldRegistries.v26_4_1().blockEntityType(kind);
-        return java.util.Optional.of(ChunkPacket.BlockEntity.at(x.value()&15,y.value(),z.value()&15,type,new CompoundTag(update)));
+        return java.util.Optional.of(ChunkPacket.BlockEntity.at(x.value()&15,y.value(),z.value()&15,type,
+                update.isEmpty()?null:new CompoundTag(update)));
     }
 
     private static ChunkNbtDocument save(FreshStockDecoration.Column column,WorldLighting light,

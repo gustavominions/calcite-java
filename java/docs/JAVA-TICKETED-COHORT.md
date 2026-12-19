@@ -20,3 +20,8 @@ end-to-end replay has been run for this increment.
 join and quit notifications as the active player set changes, including on
 shutdown. Entity interaction cancellation only suppresses the downstream
 callback. Full native and Wasm event routing remains incomplete.
+
+`FreshStockLighting.project` follows the built-in block entity update field
+selection, including empty tags for ordinary containers. It does not yet run
+the item, text and component wire filters or infer active trial spawner state.
+The caller can supply the latter explicitly.
