@@ -1,5 +1,7 @@
 package calcite.plugin;
 
+import calcite.runtime.StatisticRegistry;
+import calcite.runtime.StatisticRegistry.Builtin;
 import calcite.world.BlockStateSyntax;
 import calcite.world.ChunkPos;
 import calcite.world.VanillaWorldRegistries;
@@ -34,6 +36,9 @@ public final class CalciteV1Core implements AutoCloseable {
     private static final int LOG_BYTES = 65_536;
     private static final int LOG_LINES = 128;
     private static final int INVENTORY_KIND = 5;
+    private static final int REGISTRY_ENTRY_KIND = 6;
+    private static final int REGISTRY_COUNT = 25;
+    private static final int BLOCK_ENTITY_REGISTRY = 3;
     private static final int TASK_KIND = 7;
     private static final int SCRATCH_KIND = 8;
     private static final int SCRATCH_BYTES = 8 * 1_048_576;
@@ -348,7 +353,7 @@ public final class CalciteV1Core implements AutoCloseable {
             case 90 -> 8;
             case 3, 5, 6, 7, 12, 33, 38, 67, 135, 144, 170, 174, 196, 198 -> 2;
             case 4, 19, 21, 22, 25, 26, 27, 28, 31, 36, 40, 51, 52, 74, 80, 81, 83, 84, 171, 187 -> 3;
-            case 66, 69, 70, 77, 203, 204 -> 4;
+            case 18, 66, 69, 70, 77, 203, 204 -> 4;
             default -> -1;
         };
         if (arity < 0) return CalciteV1.UNSUPPORTED;
@@ -365,7 +370,8 @@ public final class CalciteV1Core implements AutoCloseable {
             case 8 -> scratchRead(memory, args[0], args[1], args[2], args[3], args[4]);
             case 9 -> scratchFree(args[0]);
             case 12 -> serverPlayers(memory, args[0], args[1]);
-            case 19 -> entityTypeName(memory,args[0],args[1],args[2]);
+            case 18 -> registryResolve(memory, args[0], args[1], args[2], args[3]);
+            case 19 -> registryName(memory, args[0], args[1], args[2]);
             case 21 -> blockStateResolve(memory, args[0], args[1], args[2]);
             case 22 -> blockStateName(memory, (int) args[0], args[1], args[2]);
             case 25 -> playerByUuid(memory, args[0], args[1], args[2]);
@@ -818,16 +824,53 @@ public final class CalciteV1Core implements AutoCloseable {
         return give(memory,ptr,capacity,loan.snapshot().bytes());
     }
 
-    private int entityTypeName(byte[] memory,long raw,long ptr,long capacity) {
-        var handle=new CalciteV1.Handle(raw);
-        if(!handle.isKind(6)||handle.generation()==0)return BAD_HANDLE;
-        if(!fits(memory,ptr,capacity))return BAD_ARGUMENT;
-        if(handle.generation()!=3)return CalciteV1.UNSUPPORTED;
-        if(handle.index()>Integer.MAX_VALUE)return BAD_HANDLE;
-        try {
-            String name=calcite.runtime.StatisticRegistry.VANILLA_26_4_1.entityTypeName((int)handle.index());
-            return give(memory,ptr,capacity,utf8(name));
-        }catch(IllegalArgumentException unknown){return BAD_HANDLE;}
+    private static Builtin builtinRegistry(int registry) {
+        return switch (registry) {
+            case 0 -> Builtin.BLOCK;
+            case 1 -> Builtin.ITEM;
+            case 2 -> Builtin.ENTITY_TYPE;
+            default -> null;
+        };
+    }
+
+    private static int registryResolve(byte[] memory, long registry, long ptr, long length, long out) {
+        if (registry < 0 || registry >= REGISTRY_COUNT || !fits(memory, ptr, length)) return BAD_ARGUMENT;
+        final String text;
+        try { text = decodeUtf8(memory, ptr, length); }
+        catch (CharacterCodingException invalid) { return BAD_UTF8; }
+        if (!fits(memory, out, Long.BYTES)) return BAD_ARGUMENT;
+        String name = text.indexOf(':') < 0 ? "minecraft:" + text : text.startsWith(":") ? "minecraft" + text : text;
+        int id;
+        if (registry == BLOCK_ENTITY_REGISTRY) {
+            id = VanillaWorldRegistries.v26_4_1().blockEntityType(name);
+        } else {
+            var builtin = builtinRegistry((int) registry);
+            if (builtin == null) return CalciteV1.UNSUPPORTED;
+            id = StatisticRegistry.VANILLA_26_4_1.builtinId(builtin, name);
+        }
+        if (id < 0) return NOT_FOUND;
+        writeWord(memory, out, CalciteV1.Handle.make(REGISTRY_ENTRY_KIND, id, (int) registry + 1).raw());
+        return CalciteV1.OK;
+    }
+
+    private int registryName(byte[] memory, long raw, long ptr, long capacity) {
+        var handle = new CalciteV1.Handle(raw);
+        if (!handle.isKind(REGISTRY_ENTRY_KIND)) return BAD_HANDLE;
+        if (!fits(memory, ptr, capacity)) return BAD_ARGUMENT;
+        int registry = handle.generation() - 1;
+        if (registry < 0 || registry >= REGISTRY_COUNT) return BAD_HANDLE;
+        if (handle.index() > Integer.MAX_VALUE) return BAD_HANDLE;
+        int id = (int) handle.index();
+        final String name;
+        if (registry == BLOCK_ENTITY_REGISTRY) {
+            try { name = VanillaWorldRegistries.v26_4_1().blockEntityName(id); }
+            catch (IndexOutOfBoundsException unknown) { return BAD_HANDLE; }
+        } else {
+            var builtin = builtinRegistry(registry);
+            if (builtin == null) return CalciteV1.UNSUPPORTED;
+            name = StatisticRegistry.VANILLA_26_4_1.builtinName(builtin, id).orElse(null);
+        }
+        return name == null ? BAD_HANDLE : give(memory, ptr, capacity, utf8(name));
     }
 
     private static int blockStateResolve(byte[] memory, long ptr, long length, long out) {

@@ -25,6 +25,7 @@ public final class StatisticRegistry {
     public static final StatisticRegistry VANILLA_26_4_1 = new StatisticRegistry();
 
     private final Map<String, Map<String, Integer>> ids;
+    private final Map<String, List<String>> names;
     private final List<String> types;
 
     private StatisticRegistry() {
@@ -55,7 +56,12 @@ public final class StatisticRegistry {
         }
         types = List.copyOf(tables.get("stat_type").keySet());
         ids = new HashMap<>();
-        tables.forEach((key, entries) -> ids.put(key, Map.copyOf(entries)));
+        var namesByRegistry = new HashMap<String,List<String>>();
+        tables.forEach((key, entries) -> {
+            ids.put(key, Map.copyOf(entries));
+            namesByRegistry.put(key, List.copyOf(entries.keySet()));
+        });
+        names = Map.copyOf(namesByRegistry);
     }
 
     public record Ids(int type, int value) {}
@@ -66,10 +72,24 @@ public final class StatisticRegistry {
         return id;
     }
 
+    public enum Builtin {
+        BLOCK("block"), ITEM("item"), ENTITY_TYPE("entity_type");
+        private final String key;
+        Builtin(String key) { this.key = key; }
+    }
+
+    /** Lookup uses canonical names and returns -1 for an unregistered entry. */
+    public int builtinId(Builtin registry, String name) { return lookup(registry.key, name); }
+
+    public Optional<String> builtinName(Builtin registry, int id) {
+        var entries = names.get(registry.key);
+        return id < 0 || id >= entries.size() ? Optional.empty() : Optional.of(entries.get(id));
+    }
+
     /** Canonical name of a base entity-type registry entry. */
     public String entityTypeName(int id) {
-        return ids.get("entity_type").entrySet().stream().filter(e -> e.getValue() == id)
-                .map(Map.Entry::getKey).findFirst().orElseThrow(() -> new IllegalArgumentException("unknown entity type ID"));
+        return builtinName(Builtin.ENTITY_TYPE, id)
+                .orElseThrow(() -> new IllegalArgumentException("unknown entity type ID"));
     }
 
     /** Numeric IDs from the corresponding base registries, with canonical full ID inputs. */
