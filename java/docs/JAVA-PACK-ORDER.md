@@ -118,3 +118,14 @@ source. The fixture supplies ordinary resource descriptors to the unchanged
 calx build src/pack/resources.calx -o /tmp/calcite-pack-stack-reference
 /tmp/calcite-pack-stack-reference > pack-stacks-native.tsv
 ```
+
+## Captured folder overlays
+
+The opt-in `--packs-directory-slice` witness lists `dimension_type` and
+`worldgen` resources from ordinary captured directories and the pinned
+26.4.1 bundle. It indexes active directory overlays under their own
+`data/` roots; missing roots contribute no resources, and the last active
+overlay covers earlier layers and the base. An invalid metadata directory
+name still produces the pack metadata diagnostic. The witness never
+maps captured names onto the host filesystem; world ZIP packs, filters,
+links, and registry loading remain outside this slice.

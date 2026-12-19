@@ -52,8 +52,40 @@ public final class DirectoryPackProbeTest {
         names(probe, "sp ace/dimension_type/x.json",
                 "5051a1274f5a5d1faa8ce0c4fc4f8ec46cdc6cd375e5ed6609a3406af0930e8e");
 
+        // Sealed 26.4.1 directory overlays: compatible resources win, old layers stay out.
+        hash(probe, "27b7316baad08750a69e4587ac734c4a3b93a842a2d2ccc74434f9a848f16609",
+                List.of(overlayMeta(overlay("one", "121", "121"), overlay("old", "82", "100"),
+                                overlay("two", "[121, 0]", "200")), bytes("base"), bytes("base x"), bytes("one x"),
+                        bytes("one y"), bytes("two y"), bytes("old x"), bytes("old")),
+                put("p/pack.mcmeta", 0), put("p/data/minecraft/dimension_type/base.json", 1),
+                put("p/data/minecraft/dimension_type/x.json", 2), put("p/one/data/minecraft/dimension_type/x.json", 3),
+                put("p/one/data/minecraft/dimension_type/y.json", 4), put("p/two/data/minecraft/dimension_type/y.json", 5),
+                put("p/old/data/minecraft/dimension_type/x.json", 6), put("p/old/data/minecraft/dimension_type/old.json", 7),
+                pick(NEW), LIST);
+        hash(probe, "c864073db85d4ac003232a53644c6eb6e33bcbfb936d2f6f54884086ffd809aa",
+                List.of(overlayMeta(overlay("gone", "121", "121")), bytes("p")),
+                put("p/pack.mcmeta", 0), put("p/data/minecraft/dimension_type/p.json", 1), pick(NEW), LIST);
+        hash(probe, "267bd04a886fc2391fce4d5b11c1322214e113bf033a5d3d69380363bcd757ff",
+                List.of(overlayMeta(overlay("Bad Name", "121", "121"))), put("p/pack.mcmeta", 0), pick(NEW), LIST);
+        // Activating a missing layer or an equivalent lower layer preserves the corresponding transcript.
+        hash(probe, "c864073db85d4ac003232a53644c6eb6e33bcbfb936d2f6f54884086ffd809aa",
+                List.of(overlayMeta(overlay("gone", "129", "129")), bytes("p")),
+                put("p/pack.mcmeta", 0), put("p/data/minecraft/dimension_type/p.json", 1), pick(NEW), LIST);
+        hash(probe, "27b7316baad08750a69e4587ac734c4a3b93a842a2d2ccc74434f9a848f16609",
+                List.of(overlayMeta(overlay("one", "129", "129"), overlay("old", "82", "100"),
+                                overlay("two", "129", "129")), bytes("base"), bytes("base x"), bytes("base x"),
+                        bytes("one y"), bytes("two y"), bytes("old x"), bytes("old")),
+                put("p/pack.mcmeta", 0), put("p/data/minecraft/dimension_type/base.json", 1),
+                put("p/data/minecraft/dimension_type/x.json", 2), put("p/one/data/minecraft/dimension_type/x.json", 3),
+                put("p/one/data/minecraft/dimension_type/y.json", 4), put("p/two/data/minecraft/dimension_type/y.json", 5),
+                put("p/old/data/minecraft/dimension_type/x.json", 6), put("p/old/data/minecraft/dimension_type/old.json", 7),
+                pick(NEW), LIST);
+
         rejects(probe, List.of(META), put("../pack.mcmeta", 0), pick(NEW));
         rejects(probe, List.of(META), put("p.zip", 0), pick(NEW));
+        rejects(probe, List.of(overlayMeta(overlay(".", "129", "129"))), put("p/pack.mcmeta", 0), pick(NEW), LIST);
+        rejects(probe, List.of(overlayMeta(overlay("file", "129", "129")), bytes("not a directory")),
+                put("p/pack.mcmeta", 0), put("p/file", 1), pick(NEW), LIST);
         rejects(probe, List.of(), List.of("link", "datapacks/p", "p"), pick(NEW));
         rejects(probe, List.of(), pick(NEW), List.of("load"));
         rejects(probe, List.of(), pick(NEW), List.of("list", "recipe", ".json"));
@@ -62,7 +94,16 @@ public final class DirectoryPackProbeTest {
         rejects(probe, List.of(META, bytes("bad")), put("p/pack.mcmeta", 0),
                 put("p/data/Bad/dimension_type/x.json", 1), put("p/data/AlsoBad/dimension_type/y.json", 1),
                 pick(NEW), LIST);
-        System.out.println("Directory packs: nine pinned discovery, diagnostic and resource listing transcripts");
+        System.out.println("Directory packs: twelve pinned discovery, diagnostic and resource listing transcripts");
+    }
+
+    private static String overlay(String name, String min, String max) {
+        return "{\"directory\": \"" + name + "\", \"min_format\": " + min + ", \"max_format\": " + max + "}";
+    }
+
+    private static byte[] overlayMeta(String... entries) {
+        return bytes("{\"pack\": {\"description\": \"a pack\", \"min_format\": 121, \"max_format\": 121}, "
+                + "\"overlays\": {\"entries\": [" + String.join(", ", entries) + "]}}");
     }
 
     private static void names(DirectoryPackProbe probe, String bad, String digest) throws Exception {

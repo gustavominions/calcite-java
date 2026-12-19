@@ -22,7 +22,7 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.zip.ZipInputStream;
 
-/** The stock packs witness for plain captured directories and stock resource listings. */
+/** The stock packs witness for captured directories and stock resource listings. */
 public final class DirectoryPackProbe {
     private static final String DATA = "data/";
     private static final Set<String> GROUPS = Set.of("dimension_type", "worldgen");
@@ -91,7 +91,9 @@ public final class DirectoryPackProbe {
             var result = metadata(id, raw);
             if (!result.logs().isEmpty() || result.metadata().isEmpty())
                 throw new IOException("cannot decode pinned bundled pack " + id);
-            found.add(new Found(id, PackOrder.Source.FEATURE, result.metadata().orElseThrow(), resources(bundle.getValue()), List.of(), List.of()));
+            var meta = result.metadata().orElseThrow();
+            if (!meta.overlays().isEmpty()) throw new IOException("pinned bundled pack has an overlay: " + id);
+            found.add(new Found(id, PackOrder.Source.FEATURE, meta, resources(bundle.getValue()), List.of(), List.of()));
         }
         return new DirectoryPackProbe(found);
     }
@@ -203,31 +205,20 @@ public final class DirectoryPackProbe {
             var decoded = metadata(id, world.files.get(path + "/" + META));
             logs.addAll(decoded.logs());
             if (decoded.metadata().isEmpty()) continue;
-            var views = new LinkedHashMap<String, byte[]>();
+            var meta = decoded.metadata().orElseThrow();
             var warnings = new ArrayList<PackOrder.Line>();
             var invalid = new ArrayList<InvalidPath>();
-            var prefix = path + "/";
-            if (world.files.containsKey(prefix + "data")) throw outside("data is not a directory");
-            for (var entry : world.paths.entrySet()) {
-                if (!entry.getKey().startsWith(prefix + DATA)) continue;
-                var relative = entry.getKey().substring(prefix.length());
-                var afterData = relative.substring(DATA.length());
-                int slash = afterData.indexOf('/');
-                var namespace = slash == -1 ? afterData : afterData.substring(0, slash);
-                if (slash == -1 && !entry.getValue()) throw outside("non-directory resource namespace");
-                if (!namespace.matches("[a-z0-9_.-]+")) {
-                    if (slash == -1) warnings.add(new PackOrder.Line(PackOrder.Level.WARN,
-                            "Non [a-z0-9_.-] character in namespace " + namespace
-                                    + " in pack directory world/" + prefix + "data, ignoring"));
-                    continue;
-                }
-                if (entry.getValue() || !listedResource(relative)) continue;
-                var resourcePath = afterData.substring(slash + 1);
-                if (!resourcePath.matches("[a-z0-9_./-]+")) invalid.add(new InvalidPath(namespace, resourcePath));
-                else views.put(relative, world.files.get(entry.getKey()));
+            var overlays = new LinkedHashMap<String, List<PackResourceStacks.Entry<byte[]>>>();
+            if (meta.overlays().size() > 64) throw outside("active overlay count");
+            for (String overlay : meta.overlays().reversed()) {
+                if (overlay.equals(".") || world.files.containsKey(path + "/" + overlay))
+                    throw outside("overlay is not a distinct directory");
+                // Diagnostics are collected from the top layer first.
+                overlays.put(overlay, indexLayer(world, path + "/" + overlay + "/", warnings, invalid));
             }
+            var base = indexLayer(world, path + "/", warnings, invalid);
             if (warnings.size() > 1) throw outside("filesystem-dependent namespace warning order");
-            found.add(new Found(id, PackOrder.Source.WORLD, decoded.metadata().orElseThrow(), resources(views),
+            found.add(new Found(id, PackOrder.Source.WORLD, meta, PackResourceStacks.index(meta, base, overlays, List.of()),
                     List.copyOf(warnings), List.copyOf(invalid)));
         }
         // Diagnostic iteration may follow the filesystem's native directory enumeration.
@@ -237,6 +228,32 @@ public final class DirectoryPackProbe {
             throw outside("filesystem-dependent diagnostic order");
         found.sort(java.util.Comparator.comparing(Found::id));
         return found;
+    }
+
+    private static List<PackResourceStacks.Entry<byte[]>> indexLayer(Snapshot world, String prefix,
+                List<PackOrder.Line> warnings, List<InvalidPath> invalid) {
+        if (world.files.containsKey(prefix + "data")) throw outside("data is not a directory");
+        var entries = new ArrayList<PackResourceStacks.Entry<byte[]>>();
+        for (var entry : world.paths.entrySet()) {
+            if (!entry.getKey().startsWith(prefix + DATA)) continue;
+            var relative = entry.getKey().substring(prefix.length());
+            var afterData = relative.substring(DATA.length());
+            int slash = afterData.indexOf('/');
+            var namespace = slash == -1 ? afterData : afterData.substring(0, slash);
+            if (slash == -1 && !entry.getValue()) throw outside("non-directory resource namespace");
+            if (!namespace.matches("[a-z0-9_.-]+")) {
+                if (slash == -1) warnings.add(new PackOrder.Line(PackOrder.Level.WARN,
+                        "Non [a-z0-9_.-] character in namespace " + namespace
+                                + " in pack directory world/" + prefix + "data, ignoring"));
+                continue;
+            }
+            if (entry.getValue() || !listedResource(relative)) continue;
+            var resourcePath = afterData.substring(slash + 1);
+            if (!resourcePath.matches("[a-z0-9_./-]+")) invalid.add(new InvalidPath(namespace, resourcePath));
+            else entries.add(new PackResourceStacks.Entry<>(new PackResourceStacks.Id(namespace, resourcePath),
+                    world.files.get(entry.getKey())));
+        }
+        return entries;
     }
 
     private static PackOrder.BootOptions boot(Map<?, ?> setup) {
@@ -261,9 +278,9 @@ public final class DirectoryPackProbe {
             text = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(raw)).toString();
             var parsed = JsonReader.parseFirstDocument(text);
             if (parsed.isPresent() && parsed.get().value() instanceof Map<?, ?> fields
-                    && (fields.containsKey("filter") || fields.containsKey("overlays"))) throw outside("filters or overlays");
+                    && fields.containsKey("filter")) throw outside("pack filters");
         } catch (IllegalArgumentException | java.nio.charset.CharacterCodingException bad) {
-            throw outside("metadata JSON outside the plain directory slice");
+            throw outside("metadata JSON outside the directory slice");
         }
         return PackMetadata.decode(id, text);
     }
