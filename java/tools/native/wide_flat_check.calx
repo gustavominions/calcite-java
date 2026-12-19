@@ -1,0 +1,23 @@
+/// Detached evidence for wide custom block layers, no registry pack or world files.
+module wide_flat_check
+
+import world.chunk.{BlockStates}
+import world.state_shapes.{StateRow}
+import worldgen.flat_gen.{flat_terrain}
+
+pub fn main() {
+    let stock = BlockStates.new([1], [1], 1)
+    let first = stock.len()
+    let size = usize(65537u32 - first)
+    var rows = List<StateRow>()
+    for _ in 0..size { rows.push(StateRow { template: 1u32, collision: none, outline: none }) }
+    let table = stock.with_states([first], [stock.flags(1u32); size], [true; size], rows)
+    for top in [0u32, 65535u32, 65536u32] {
+        var layers: List<u32> = [0u32; 17]
+        layers[0] = 1u32
+        layers[15] = 65535u32
+        layers[16] = top
+        let terrain = flat_terrain(layers, table, -64, 32)
+        println("{top} {terrain.state_at(0)} {terrain.state_at(4095)} {terrain.state_at(4096)} {terrain.state_at(4351)} {terrain.state_at(8191)} {terrain.world_surface[0]} {terrain.world_surface[255]} {terrain.ocean_floor[0]} {terrain.ocean_floor[255]}")
+    }
+}

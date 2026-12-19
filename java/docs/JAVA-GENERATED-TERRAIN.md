@@ -88,3 +88,17 @@ does not run the full Level. The eight-line transcript
 checks two init-only replies, replacement, unload and reentry. In the
 last case the held holder's request lets initialization and lighting
 arrive together; neither makes a Java chunk FULL or entity-ready.
+
+## Wide flat layers
+
+The detached flat layer and palette paths already carry integer registry IDs.
+`WideFlatTerrainTest` compares IDs 65,535 and 65,536 at a section boundary
+with an independently run native fixture, including both generation
+heightmaps, and checks every cell through a palette pack and reopen with a
+synthetic enlarged registry. To reproduce the native rows, copy
+`java/tools/native/wide_flat_check.calx` to `src/wide_flat_check.calx` in the
+original checkout at `faf2c24c2dcfba01d0c4c6195a942c7e0902e8f1`, compile
+with Calx `34c6db6258fa2dc92ddef2946e2702d3eb702c76`, and compare its stdout
+with the standalone Java test. No official JAR or world save is needed.
+This does not widen the stock terrain handoff or add a custom provider,
+decoration, lighting, Anvil, or network support for custom states.

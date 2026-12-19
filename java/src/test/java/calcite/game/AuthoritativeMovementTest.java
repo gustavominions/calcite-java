@@ -27,6 +27,7 @@ public final class AuthoritativeMovementTest {
         teleportHandshake();
         relativeTeleport();
         flight();
+        dedicatedServerSpeedChecks();
         stateModes();
         wallSnappingAndPlugins();
         floatingClock();
@@ -165,6 +166,59 @@ public final class AuthoritativeMovementTest {
         credits.profile(new Profile(Mode.SURVIVAL, Abilities.SURVIVAL, new Posture(true, false, false, false, false), Body.PLAYER));
         equal(Outcome.CREDITS, credits.move(turn(75, 30), Rules.DEFAULT, true).outcome(), "end credits gate");
         equal(STRAIGHT, credits.snapshot().facing(), "credits preserve rotation");
+    }
+
+    // CAL-2459: dedicated-server movement policy and correction, without an item-use owner.
+    private static void dedicatedServerSpeedChecks() {
+        var fixture = new Fixture();
+        fixture.floor = false;
+        var player = loaded(fixture, new Vec3(.5, -35, .5));
+        var noElytraCheck = new Rules(true, false, false);
+
+        speedMove(player, -35, Rules.DEFAULT, false, "initial player report");
+        speedMove(player, -25, Rules.DEFAULT, false, "ten-block survival move");
+        speedMove(player, -10, Rules.DEFAULT, true, "fifteen-block survival move");
+
+        player.profile(new Profile(Mode.CREATIVE, new Abilities(false, true, .05F), Posture.ON_FOOT, Body.PLAYER));
+        speedMove(player, -10, Rules.DEFAULT, true, "creative does not bypass check");
+        Body camera = new Body(PlayerPose.STANDING, 1, .6F, true, false, false, false, 0, .08, true);
+        player.profile(new Profile(Mode.SPECTATOR, new Abilities(true, true, .05F), Posture.ON_FOOT, camera));
+        speedMove(player, -10, Rules.DEFAULT, true, "spectator does not bypass check");
+
+        player.profile(Profile.SURVIVAL);
+        speedMove(player, -10, noElytraCheck, true, "elytra rule alone does not affect walking");
+        speedMove(player, -10, new Rules(false, false, false), false, "player movement rule disables check");
+        Body gliding = new Body(PlayerPose.FALL_FLYING, 1, .6F, false, true, false, false, 0, .08, true);
+        player.profile(new Profile(Mode.SURVIVAL, Abilities.SURVIVAL, Posture.ON_FOOT, gliding));
+        speedMove(player, 5, Rules.DEFAULT, false, "fifteen-block elytra move");
+        speedMove(player, 35, Rules.DEFAULT, true, "thirty-block elytra move");
+        speedMove(player, 35, noElytraCheck, false, "elytra rule bypasses checking only while gliding");
+
+        Body spinning = new Body(PlayerPose.SPIN_ATTACK, 1, .6F, false, false, true, false, 0, .08, true);
+        var riptide = loaded(fixture, START);
+        riptide.profile(new Profile(Mode.SURVIVAL, Abilities.SURVIVAL, Posture.ON_FOOT, spinning));
+        riptide.updatePhysics(new Physics(START, new Vec3(0, 2, 0), false, false, false, false, null, false));
+        speedMove(riptide, -40, noElytraCheck, true, "riptide still uses the ordinary limit with velocity subtracted");
+    }
+
+    private static void speedMove(AuthoritativeMovement player, double y, Rules rules, boolean corrected, String name) {
+        var from = player.snapshot().position();
+        var to = new Vec3(.5, y, .5);
+        var result = player.move(new Packet(to, null, 0), rules, true);
+        equal(corrected ? Outcome.TOO_QUICK : Outcome.ACCEPTED, result.outcome(), name);
+        equal(corrected ? from : to, result.state().position(), name + " position");
+        equal(corrected, result.state().awaitingTeleport(), name + " correction pending");
+        player.clientTickEnd();
+        tick(player);
+        if (corrected) {
+            var correction = result.correction();
+            equal(from, correction.position(), name + " correction target");
+            equal(Outcome.ACCEPTED, player.acceptTeleport(correction.id(), from, correction.angles(), rules, true).outcome(),
+                    name + " accepts its correction echo");
+            tick(player);
+        } else {
+            equal(null, result.correction(), name + " no correction");
+        }
     }
 
     private static void wallSnappingAndPlugins() {

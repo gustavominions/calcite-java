@@ -3,9 +3,12 @@ package calcite;
 import calcite.plugin.CalcitePlugin;
 import calcite.plugin.PluginContext;
 import calcite.plugin.PluginDataKey;
+import calcite.plugin.PluginEvent;
 import java.io.DataInputStream;
 import java.io.File;
 import java.io.IOException;
+import java.net.InetAddress;
+import java.net.ServerSocket;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -29,12 +32,26 @@ public final class ServerOwnerStopTest {
 
         @Override public void onLoad(PluginContext context){
             save(context);
+            context.subscribe("server_started",PluginContext.Priority.NORMAL,start->{
+                lifecycle(start,"server_started");
+                trace.add("start "+start.tick());
+            });
             context.subscribe("tick_end",PluginContext.Priority.NORMAL,tick->{
                 if(owner==null)owner=Thread.currentThread();
                 trace.add("tick "+tick.tick());
             });
-            context.subscribe("server_stopping",PluginContext.Priority.NORMAL,stop->
-                trace.add("stop "+(Thread.currentThread()==owner)));
+            context.subscribe("server_stopping",PluginContext.Priority.NORMAL,stop->{
+                lifecycle(stop,"server_stopping");
+                trace.add("stop "+stop.tick()+" "+(Thread.currentThread()==owner));
+            });
+        }
+
+        private static void lifecycle(PluginContext context,String name){
+            var event=context.currentEvent();
+            if(context.phase()!=PluginContext.Phase.EVENT||context.scope()!=PluginEvent.Scope.GLOBAL
+                ||event.scope()!=PluginEvent.Scope.GLOBAL||!event.name().equals(name)
+                ||event.cancellable()||event.cancelled()||!event.fields().isEmpty()
+                ||!event.mutableFields().isEmpty())throw new AssertionError("not an empty global lifecycle event");
         }
 
         @Override public void onUnload(PluginContext context){
@@ -58,37 +75,54 @@ public final class ServerOwnerStopTest {
             var cli=Path.of(System.getProperty("java.home"),"bin","java").toString();
             var cp=Arrays.stream(System.getProperty("java.class.path").split(Pattern.quote(File.pathSeparator)))
                 .map(part->Path.of(part).toAbsolutePath().toString()).collect(Collectors.joining(File.pathSeparator));
-            var log=dir.resolve("server.log");
-            var build=new ProcessBuilder(cli,"-cp",cp,"calcite.ServerMain","--port","0","--ticks","2",
-                "--data",dir.toString(),"--trusted-plugin","stopfixture="+plugin)
-                .directory(dir.toFile()).redirectErrorStream(true).redirectOutput(log.toFile());
-            var child=build.start();
-            try{
-                if(!child.waitFor(15,TimeUnit.SECONDS))throw new AssertionError("CLI did not stop");
-                if(child.exitValue()!=0)throw new AssertionError(Files.readString(log));
-            }finally{
-                if(child.isAlive()){child.destroyForcibly();child.waitFor(5,TimeUnit.SECONDS);}
+            var healthy=Files.createDirectory(dir.resolve("healthy"));
+            runServer(cli,cp,plugin,healthy,0,0);
+            var trace=trace(healthy);
+            eq(trace,"start 0\ntick 1\ntick 2\nstop 2 true\nunload true");
+            if(args.length==1&&args[0].equals("--trace"))System.out.println(trace+"\ndrained");
+
+            var occupied=Files.createDirectory(dir.resolve("occupied"));
+            try(var listener=new ServerSocket(0,1,InetAddress.getByName("127.0.0.1"))){
+                runServer(cli,cp,plugin,occupied,listener.getLocalPort(),1);
             }
-            var messages=Files.readAllLines(log);
-            if(messages.stream().noneMatch(line->line.startsWith("Listening on 127.0.0.1:"))
-                ||!messages.contains("Stopped after 2 completed ticks."))throw new AssertionError(messages);
-            var data=dir.resolve("plugin-data/stopfixture/records-v1.bin");
-            if(!Files.exists(data))throw new AssertionError(messages);
-            try(var input=new DataInputStream(Files.newInputStream(data))){
-                eq(input.readInt(),0x434a5031);
-                eq(input.readInt(),1);
-                eq(input.readUnsignedByte(),PluginDataKey.Owner.GLOBAL.ordinal());
-                eq(input.readUTF(),"");
-                eq(input.readUTF(),"trace");
-                var trace=new String(input.readNBytes(input.readInt()),StandardCharsets.UTF_8);
-                eq(trace,"tick 1\ntick 2\nstop true\nunload true");
-                eq(input.read(),-1);
-                if(args.length==1&&args[0].equals("--trace"))System.out.println(trace+"\ndrained");
-            }
+            eq(trace(occupied),"unload false");
         }finally{
             try(var paths=Files.walk(dir)){
                 for(var path:paths.sorted(Comparator.reverseOrder()).toList())Files.delete(path);
             }
+        }
+    }
+
+    private static void runServer(String cli,String cp,Path plugin,Path dir,int port,int exit) throws Exception {
+        var log=dir.resolve("server.log");
+        var build=new ProcessBuilder(cli,"-cp",cp,"calcite.ServerMain","--port",Integer.toString(port),
+            "--ticks","2","--data",dir.toString(),"--trusted-plugin","stopfixture="+plugin)
+            .directory(dir.toFile()).redirectErrorStream(true).redirectOutput(log.toFile());
+        var child=build.start();
+        try{
+            if(!child.waitFor(15,TimeUnit.SECONDS))throw new AssertionError("CLI did not stop");
+            if(child.exitValue()!=exit)throw new AssertionError(Files.readString(log));
+        }finally{
+            if(child.isAlive()){child.destroyForcibly();child.waitFor(5,TimeUnit.SECONDS);}
+        }
+        var messages=Files.readAllLines(log);
+        boolean listening=messages.stream().anyMatch(line->line.startsWith("Listening on 127.0.0.1:"));
+        boolean stopped=messages.contains("Stopped after 2 completed ticks.");
+        if(exit==0 ? !listening||!stopped : listening||stopped
+            ||messages.stream().noneMatch(line->line.startsWith("Server failed: java.net.BindException")))
+            throw new AssertionError(messages);
+    }
+
+    private static String trace(Path dir) throws IOException {
+        try(var input=new DataInputStream(Files.newInputStream(dir.resolve("plugin-data/stopfixture/records-v1.bin")))){
+            eq(input.readInt(),0x434a5031);
+            eq(input.readInt(),1);
+            eq(input.readUnsignedByte(),PluginDataKey.Owner.GLOBAL.ordinal());
+            eq(input.readUTF(),"");
+            eq(input.readUTF(),"trace");
+            var trace=new String(input.readNBytes(input.readInt()),StandardCharsets.UTF_8);
+            eq(input.read(),-1);
+            return trace;
         }
     }
 
