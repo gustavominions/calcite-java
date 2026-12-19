@@ -235,7 +235,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         int max=spec.dimension().equals("minecraft:overworld")?320:256;
         var grazingEdits=hooks instanceof LiveSimulationHooks live?live.world():null;
         items=new LiveItemEntities(new LiveItemPhysics(level,calcite.game.MovementShapeCatalog.builtin(),min,max,
-                grazingEdits,save.mobGriefing()),
+                grazingEdits,save.mobGriefing(),save.mobDrops()),
                 storage,ids,java.util.UUID::randomUUID);
         level.onPlayerLeave(items::forgetPlayer);
         itemSave=save;

@@ -19,17 +19,17 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
     private final MovementShapeCatalog shapes;
     private final int minY,maxY;
     private final LivePlayWorld grazingEdits;
-    private final boolean mobGriefing;
+    private final boolean mobGriefing,mobDrops;
     private final VanillaWorldRegistries registry=VanillaWorldRegistries.v26_4_1();
     public LiveItemPhysics(TicketedStockLevel level,MovementShapeCatalog shapes,int minY,int maxY){
-        this(level,shapes,minY,maxY,null,false);
+        this(level,shapes,minY,maxY,null,false,true);
     }
     LiveItemPhysics(TicketedStockLevel level,MovementShapeCatalog shapes,int minY,int maxY,
-                    LivePlayWorld grazingEdits,boolean mobGriefing){
+                    LivePlayWorld grazingEdits,boolean mobGriefing,boolean mobDrops){
         this.level=Objects.requireNonNull(level);this.shapes=Objects.requireNonNull(shapes);
         if(minY>=maxY)throw new IllegalArgumentException("invalid dimension bounds");
         this.minY=minY;this.maxY=maxY;
-        this.grazingEdits=grazingEdits;this.mobGriefing=mobGriefing;
+        this.grazingEdits=grazingEdits;this.mobGriefing=mobGriefing;this.mobDrops=mobDrops;
     }
     @Override public boolean available(ChunkPos column){return level.full(column).isPresent();}
     @Override public int minY(){return minY;}
@@ -122,6 +122,7 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         };
     }
     @Override public boolean mobGriefing(){return mobGriefing;}
+    @Override public boolean mobDrops(){return mobDrops;}
     @Override public void graze(SheepGrazing.Change change,BlockPos at)throws IOException{
         if(!mobGriefing||grazingEdits==null)return;
         switch(change){

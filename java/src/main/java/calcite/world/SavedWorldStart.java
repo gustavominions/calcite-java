@@ -397,6 +397,9 @@ public final class SavedWorldStart implements AutoCloseable {
     public boolean mobGriefing()throws IOException {
         active();return flag(rule(rules,"mob_griefing"),true);
     }
+    public boolean mobDrops()throws IOException {
+        active();return flag(rule(rules,"mob_drops"),true);
+    }
 
     public record StockClockStart(LevelData metadata,WorldClockBanks clocks,boolean advanceTime) {}
 

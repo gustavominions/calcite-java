@@ -58,6 +58,7 @@ public final class LiveItemEntities {
         default boolean edible(calcite.game.BlockPos at){return false;}
         default boolean grassBlock(calcite.game.BlockPos at){return grassBelow(at.offset(0,1,0));}
         default boolean mobGriefing(){return false;}
+        default boolean mobDrops(){return true;}
         default void graze(SheepGrazing.Change change,calcite.game.BlockPos at)throws IOException {}
         Fluid fluid(Vec3 position);
         double groundFriction(Vec3 position);

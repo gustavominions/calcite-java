@@ -244,7 +244,7 @@ final class LiveResidentMobs {
             var ask=new Vec3(v.x()*.5+m.dx,vy,v.z()*.5+m.dz);
             var moved=world.moveBody(m.pos,ask,m.width(),m.height());
             var to=ChunkPos.containing(moved.position().x(),moved.position().z());
-            if(!world.available(to)){m.velocity=new Vec3(0,0,0);tickGrowth(m);dirty.add(from);continue;}
+            if(!world.available(to)){m.velocity=new Vec3(0,0,0);tickGrowth(m);m.age++;dirty.add(from);continue;}
             if(!from.equals(to))activate.at(to);
             m.pos=moved.position();m.ground=moved.onGround();
             var mv=moved.velocity();
@@ -265,8 +265,7 @@ final class LiveResidentMobs {
     private boolean grazing(Mob mob,boolean breeding)throws IOException{
         var goal=mob.grazing;if(goal==null)return false;
         if(breeding){goal.stop();return false;}
-        int ticks=mob.age+1;
-        if(ticks>1&&((ticks+mob.id)&1)!=0)return goal.continuing();
+        if(!runsOrdinaryGoals(mob))return goal.continuing();
         var feet=mob.pos;var at=new BlockPos((int)Math.floor(feet.x()),(int)Math.floor(feet.y()),(int)Math.floor(feet.z()));
         if(!goal.continuing()){
             if(!goal.canStart(at,world,mob.baby(),mob.sheepRandom::nextInt))return false;
@@ -281,45 +280,47 @@ final class LiveResidentMobs {
         }
         return true;
     }
+    private static boolean runsOrdinaryGoals(Mob mob){
+        int ticks=mob.age+1;
+        return ticks<=1||((ticks+mob.id)&1)==0;
+    }
     private void clearMate(Mob mob){
-        var other=mobs.get(mob.mate);
-        if(other!=null&&mob.uuid.equals(other.mate)){
-            other.mate=null;other.mateTicks=0;other.path.clear();other.dx=other.dz=0;other.wander=0;
-        }
         mob.mate=null;mob.mateTicks=0;mob.path.clear();mob.dx=mob.dz=0;mob.wander=0;
     }
     private boolean breedMovement(Mob mob,Set<ChunkPos> ticking,LiveExperienceOrbs.Activate activate,
                                   LiveItemEntities owner)throws IOException{
         if(!mob.canBreed()){if(mob.mate!=null)clearMate(mob);return false;}
+        if(!runsOrdinaryGoals(mob))return mob.mate!=null;
         Mob other=mobs.get(mob.mate);
         if(other==null||!other.canBreed()
-                ||!ticking.contains(other.column())||distance(mob.pos,other.pos)>8){
+                ||!ticking.contains(other.column())||mob.mateTicks>=60){
             if(mob.mate!=null)clearMate(mob);
-            other=null;double best=8;
+            other=null;double best=Double.POSITIVE_INFINITY;
+            var search=mob.box().inflate(8,8,8);
             for(var candidate:mobs.values()){
                 if(candidate==mob||!candidate.canBreed()
-                        ||!candidate.name.equals(mob.name)||candidate.mate!=null
-                        ||!ticking.contains(candidate.column()))continue;
+                        ||!candidate.name.equals(mob.name)||!ticking.contains(candidate.column())
+                        ||!search.intersects(candidate.box()))continue;
                 double d=distance(mob.pos,candidate.pos);
-                if(d<best){best=d;other=candidate;}
+                if(d<=8&&d<best){best=d;other=candidate;}
             }
             if(other==null)return false;
-            mob.mate=other.uuid;other.mate=mob.uuid;mob.mateTicks=other.mateTicks=60;
+            mob.mate=other.uuid;
         }
-        if(--mob.mateTicks<=0){
-            if(distance(mob.pos,other.pos)<3){
-                int color=mob.color;
-                if(mob.name.equals("minecraft:sheep"))color=offspringColor(mob.color,other.color);
-                var child=reserve(mob.name,mob.pos,mob.yaw,color,true);
-                boolean accepted=child!=null&&breedingGate.test(new LiveItemEntities.NaturalSpawn(
-                        child.entity(),child.uuid(),child.type(),child.position(),child.yaw(),mob.type.health(),true));
-                if(accepted){
-                    var xp=owner.prepareExperience(mob.pos,java.util.concurrent.ThreadLocalRandom.current().nextInt(1,8));
-                    activate.at(mob.column());spawn(child);
-                    xp.run();mob.hearts++;other.hearts++;
-                }
-                mob.growth.finishBreeding();other.growth.finishBreeding();
+        if(++mob.mateTicks>=30&&distance(mob.pos,other.pos)<3){
+            int amount=world.mobDrops()?1+mob.growthRandom.nextInt(7):0;
+            int color=mob.name.equals("minecraft:sheep")?offspringColor(mob.color,other.color):mob.color;
+            var child=reserve(mob.name,mob.pos,0,color,true);
+            boolean accepted=child!=null&&breedingGate.test(new LiveItemEntities.NaturalSpawn(
+                    child.entity(),child.uuid(),child.type(),child.position(),child.yaw(),mob.type.health(),true));
+            if(accepted){
+                Runnable xp=amount>0?owner.prepareExperience(mob.pos,amount):()->{};
+                activate.at(mob.column());
+                mob.hearts++;xp.run();spawn(child);
             }
+            mob.growth.finishBreeding();other.growth.finishBreeding();
+            dirty.add(mob.column());dirty.add(other.column());
+            if(other.mate!=null)clearMate(other);
             clearMate(mob);return false;
         }
         double dx=other.pos.x()-mob.pos.x(),dz=other.pos.z()-mob.pos.z(),length=Math.hypot(dx,dz);
