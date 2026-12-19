@@ -138,7 +138,7 @@ final class PlacedBlockFeature {
                 int state=SurfaceAssets.state(m.get("state"));
                 yield (w,r,p)->new IcebergDecoration(state).place(w,r,p);
             }
-            case "minecraft:monster_room" -> DungeonDecoration::place;
+            case "minecraft:monster_room" -> new DungeonDecoration(facts)::place;
             case "minecraft:geode" -> new GeodeDecoration(m,providers,facts)::place;
             case "minecraft:lake" -> OverworldDecoration.Lake.read(m,providers,predicates)::place;
             case "minecraft:multiface_growth" -> OverworldDecoration.Multiface.read(m,facts)::place;

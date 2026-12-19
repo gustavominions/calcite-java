@@ -10,12 +10,14 @@ final class DungeonDecoration {
             CAVE_AIR=SurfaceAssets.state("minecraft:cave_air");
     private static final int[] WALL_DIRECTIONS={2,5,3,4};
     private static final String[] MOBS={"minecraft:skeleton","minecraft:zombie","minecraft:zombie","minecraft:spider"};
+    private final Set<String> protectedBlocks;
 
-    private DungeonDecoration() {}
+    DungeonDecoration(FeatureFacts facts) {
+        protectedBlocks=Set.copyOf(facts.resolve("block","#minecraft:features_cannot_replace"));
+    }
 
-    static boolean place(FeatureRegion world,WorldgenRandom random,Pos origin) {
+    boolean place(FeatureRegion world,WorldgenRandom random,Pos origin) {
         var facts=world.facts();
-        var protectedBlocks=Set.copyOf(facts.resolve("block","#minecraft:features_cannot_replace"));
         int xRadius=random.nextInt(2)+2,zRadius=random.nextInt(2)+2;
         int xEdge=xRadius+1,zEdge=zRadius+1,holes=0;
         for(int x=-xEdge;x<=xEdge;x++) for(int y=-1;y<=4;y++) for(int z=-zEdge;z<=zEdge;z++) {

@@ -97,6 +97,7 @@ public final class PlacedFeatureSliceTest {
         assert !PlacedFeatureSlice.supportsDecoration(decorate,true);
         retainedQuartsUsePreviousBlockBiomes();
         endSpikesHaveTheirOwnBoundedPort();
+        caveRoomsUseTheStockPlacementChain();
         if (args.length==1) {
             var fixtures=(Map<?,?>)JsonReader.parseFrame(Files.readString(Path.of(args[0])));
             var selected=new HashSet<>();
@@ -159,6 +160,27 @@ public final class PlacedFeatureSliceTest {
         tower.put("radius",4L);
         input.put("ops",List.of(List.of("place",-2L,0L,1L,64L,2L,"0")));
         assert !PlacedFeatureSlice.supportsEndSpikes(input);
+    }
+
+    private static void caveRoomsUseTheStockPlacementChain() {
+        var input=input("monster_room");
+        input.put("settings","minecraft:caves");
+        input.put("source",Map.of("type","minecraft:multi_noise","preset","minecraft:overworld"));
+        var count=new LinkedHashMap<String,Object>(Map.of("type","minecraft:count","count",4096L));
+        var uniform=new LinkedHashMap<String,Object>(Map.of("type","minecraft:uniform",
+                "min_inclusive",Map.of("absolute",-48L),"max_inclusive",Map.of("absolute",112L)));
+        var steps=List.of(count,Map.of("type","minecraft:in_square"),Map.of("type","minecraft:height_range","height",uniform));
+        input.put("feature",Map.of("feature","minecraft:monster_room","placement",steps));
+        assert PlacedFeatureSlice.supportsCaveRooms(input);
+        count.put("count",4097L);
+        assert !PlacedFeatureSlice.supportsCaveRooms(input);
+        count.put("count",Map.of("type","minecraft:uniform","min_inclusive",14L,"max_inclusive",22L));
+        assert PlacedFeatureSlice.supportsCaveRooms(input);
+        uniform.put("max_inclusive",Map.of("absolute",-49L));
+        assert !PlacedFeatureSlice.supportsCaveRooms(input);
+        uniform.put("max_inclusive",Map.of("absolute",112L));
+        input.put("feature",Map.of("feature","minecraft:tree","placement",steps));
+        assert !PlacedFeatureSlice.supportsCaveRooms(input);
     }
 
     private static Map<String,Object> input(String name) {

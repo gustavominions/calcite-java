@@ -138,6 +138,31 @@ public final class PlacedFeatureSlice {
         return !fields.containsKey(key)||fields.get(key) instanceof Long n&&n>=min&&n<=max;
     }
 
+    static boolean supportsCaveRooms(Map<?,?> input) {
+        if(!input.keySet().equals(FIELDS)||!List.of(-64L,384L).equals(input.get("level"))
+                ||!(input.get("settings") instanceof String settings)
+                ||!Set.of("minecraft:overworld","minecraft:caves").contains(settings)
+                ||!Map.of("type","minecraft:multi_noise","preset","minecraft:overworld").equals(input.get("source"))
+                ||!(input.get("feature") instanceof Map<?,?> placed)||!placed.keySet().equals(Set.of("feature","placement"))
+                ||!(placed.get("placement") instanceof List<?> steps)||steps.size()!=3
+                ||!Map.of("type","minecraft:in_square").equals(steps.get(1))
+                ||!placeOps(input.get("ops"),-64,320))return false;
+        Object configured=placed.get("feature");
+        if(!"minecraft:monster_room".equals(configured)&&!Map.of("type","minecraft:monster_room").equals(configured))return false;
+        if(!(steps.getFirst() instanceof Map<?,?> count)||count.size()!=2||!"minecraft:count".equals(count.get("type"))
+                ||!boundedCount(count.get("count"),4096))return false;
+        if(!(steps.getLast() instanceof Map<?,?> range)||range.size()!=2||!"minecraft:height_range".equals(range.get("type"))
+                ||!(range.get("height") instanceof Map<?,?> uniform)||uniform.size()!=3
+                ||!"minecraft:uniform".equals(uniform.get("type")))return false;
+        Long min=absoluteHeight(uniform.get("min_inclusive")),max=absoluteHeight(uniform.get("max_inclusive"));
+        return min!=null&&max!=null&&min<=max;
+    }
+
+    private static Long absoluteHeight(Object raw) {
+        return raw instanceof Map<?,?> anchor&&anchor.size()==1&&anchor.get("absolute") instanceof Long y
+                &&y>=-64&&y<320?y:null;
+    }
+
     boolean supportsStockDirect(Map<?,?> input) {
         if(!input.keySet().equals(FIELDS)||!fixedSource(input.get("source"))
                 ||!(input.get("feature") instanceof Map<?,?> feature)||feature.size()!=2
@@ -185,7 +210,7 @@ public final class PlacedFeatureSlice {
     private static boolean inlineModifier(Object raw,int depth){
         if(depth>4||!(raw instanceof Map<?,?> fields)||!(fields.get("type") instanceof String type))return false;
         return switch(type){
-            case "minecraft:count","minecraft:count_on_every_layer" -> boundedCount(fields.get("count"));
+            case "minecraft:count","minecraft:count_on_every_layer" -> boundedCount(fields.get("count"),256);
             case "minecraft:rarity_filter" -> fields.get("chance") instanceof Long chance&&chance>0&&chance<=Integer.MAX_VALUE;
             case "minecraft:environment_scan" -> ("up".equals(fields.get("direction_of_search"))
                     ||"down".equals(fields.get("direction_of_search")))&&fields.get("max_steps") instanceof Long count
@@ -196,8 +221,8 @@ public final class PlacedFeatureSlice {
         };
     }
 
-    private static boolean boundedCount(Object raw){
-        try{CarverProviders.integer(raw,0,256);return true;}
+    private static boolean boundedCount(Object raw,int max){
+        try{CarverProviders.integer(raw,0,max);return true;}
         catch(IllegalArgumentException invalid){return false;}
     }
 
@@ -279,7 +304,7 @@ public final class PlacedFeatureSlice {
     public TerrainOracle.Result run(Map<?,?> input, List<byte[]> blobs) throws IOException {
         boolean decoration=supportsDecoration(input,definitions!=null&&pools!=null&&bundle!=null);
         if (!blobs.isEmpty()) throw new IllegalArgumentException("features takes no blobs");
-        if (!supports(input)&&!supportsStockDirect(input)&&!supportsEndSpikes(input)&&!decoration) {
+        if (!supports(input)&&!supportsStockDirect(input)&&!supportsEndSpikes(input)&&!supportsCaveRooms(input)&&!decoration) {
             var unread=unreadExplicit(input);
             if(unread!=null)return unread;
             throw new UnsupportedOperationException("outside the detached stock feature placement slice");
