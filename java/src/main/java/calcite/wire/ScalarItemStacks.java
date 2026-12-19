@@ -96,7 +96,7 @@ public final class ScalarItemStacks {
         }
     }
 
-    public sealed interface Value permits NumberValue, FlagValue, UnitValue, EnchantmentValue, StockItemEnchantments.Levels, BundleValue, ContainerValue, DisplayProfile, ItemLiteral, ItemLore, FoodValue, PotionValue, HiveOccupants, WritableBook, WrittenBook, ItemName, ItemModel, ItemRarity, BreakSound, DyeColor, DyedColor, FireworkExplosion, Fireworks, StockAnimalVariant.Choice, StockModelData, PresentationId {}
+    public sealed interface Value permits NumberValue, FlagValue, UnitValue, EnchantmentValue, StockItemEnchantments.Levels, BundleValue, ContainerValue, DisplayProfile, ItemLiteral, ItemLore, StockItemLabel, StockItemLabel.Lore, FoodValue, PotionValue, HiveOccupants, WritableBook, WrittenBook, ItemName, ItemModel, ItemRarity, BreakSound, DyeColor, DyedColor, FireworkExplosion, Fireworks, StockAnimalVariant.Choice, StockModelData, PresentationId {}
     public enum FireworkShape { SMALL_BALL, LARGE_BALL, STAR, CREEPER, BURST;
         public String saved() { return name().toLowerCase(Locale.ROOT); }
         public static FireworkShape named(String name) {
@@ -430,6 +430,8 @@ public final class ScalarItemStacks {
         var changes = new LinkedHashMap<Component, Value>();
         for (Change c : stack.patch()) {
             if (!allowed(c.component(), view)) throw new ProtocolException("component outside the selected item projection");
+            if (view != View.STOCK_MODELS && (c.value() instanceof StockItemLabel || c.value() instanceof StockItemLabel.Lore))
+                throw new ProtocolException("styled item labels only belong to the detached projection");
             if (!composedLabels(view) && c.value() instanceof ItemLiteral label && !label.siblings().isEmpty())
                 throw new ProtocolException("item name siblings outside the selected item projection");
             if (view != View.BASIC) checkValue(c.component(), c.value());
@@ -554,9 +556,15 @@ public final class ScalarItemStacks {
                 yield new ContainerValue(width, occupied);
             }
             case PROFILE -> readDisplayProfile(r);
-            case CUSTOM_NAME -> composedLabels(view) ? readItemLabel(r) : new ItemLiteral(readItemLiteral(r));
+            case CUSTOM_NAME -> view == View.STOCK_MODELS ? StockItemLabel.read(r)
+                    : composedLabels(view) ? readItemLabel(r) : new ItemLiteral(readItemLiteral(r));
             case LORE -> {
                 int count = r.count(ITEM_LORE_LINES);
+                if (view == View.STOCK_MODELS && count != 0) {
+                    var lines = new ArrayList<StockItemLabel>(count);
+                    for (int i = 0; i < count; i++) lines.add(StockItemLabel.read(r));
+                    yield new StockItemLabel.Lore(lines);
+                }
                 var lines = new ArrayList<String>(count);
                 for (int i = 0; i < count; i++) lines.add(readItemLiteral(r));
                 yield new ItemLore(lines);
@@ -834,6 +842,11 @@ public final class ScalarItemStacks {
                 w.varInt(lore.lines().size());
                 for (String line : lore.lines()) writeItemLiteral(w, line);
             }
+            case StockItemLabel label -> label.write(w);
+            case StockItemLabel.Lore lore -> {
+                w.varInt(lore.lines().size());
+                for (var line : lore.lines()) line.write(w);
+            }
         }
     }
 
@@ -857,9 +870,10 @@ public final class ScalarItemStacks {
             case BUNDLE_CONTENTS -> v instanceof BundleValue;
             case CONTAINER -> v instanceof ContainerValue;
             case PROFILE -> v instanceof DisplayProfile p && displayProfileAllowed(p);
-            case CUSTOM_NAME -> v instanceof ItemLiteral p && itemLiteralAllowed(p.text())
+            case CUSTOM_NAME -> v instanceof StockItemLabel || v instanceof ItemLiteral p && itemLiteralAllowed(p.text())
                     && p.siblings().size() <= ITEM_LITERAL_SIBLINGS && p.siblings().stream().allMatch(ScalarItemStacks::itemLiteralAllowed);
-            case LORE -> v instanceof ItemLore p && p.lines().size() <= ITEM_LORE_LINES && p.lines().stream().allMatch(ScalarItemStacks::itemLiteralAllowed);
+            case LORE -> v instanceof StockItemLabel.Lore || v instanceof ItemLore p && p.lines().size() <= ITEM_LORE_LINES
+                    && p.lines().stream().allMatch(ScalarItemStacks::itemLiteralAllowed);
             case FOOD -> v instanceof FoodValue p && p.nutrition() >= 0 && Float.isFinite(p.saturation());
             case POTION_CONTENTS -> v instanceof PotionValue;
             case FIREWORK_EXPLOSION -> v instanceof FireworkExplosion;

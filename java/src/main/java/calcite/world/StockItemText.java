@@ -1,10 +1,13 @@
 package calcite.world;
 
+import calcite.command.BlockSavedText;
 import calcite.data.JsonReader.NumberToken;
 import calcite.wire.NbtCodec.*;
 import calcite.wire.ScalarItemStacks;
 import calcite.wire.ScalarItemStacks.ItemLiteral;
+import calcite.wire.StockItemLabel;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -46,6 +49,36 @@ final class StockItemText {
     static List<?> elements(Object raw, boolean nbt) {
         if (nbt && raw instanceof ListTag tag) return ChunkSidecarNbt.elements(tag);
         return !nbt && raw instanceof List<?> list ? list : null;
+    }
+
+    static BlockSavedText.Projection styled(Object raw, boolean nbt) {
+        Tag input = nbt && raw instanceof Tag tag ? tag : jsonLiteral(raw,0);
+        var parsed = StockItemLabel.project(input);
+        return parsed != null && (nbt || parsed.error() == null) ? parsed : null;
+    }
+
+    private static Tag jsonLiteral(Object raw,int depth) {
+        if (depth > 6) return null;
+        if (raw instanceof String text) return new StringTag(text);
+        if (raw instanceof Boolean flag) return new ByteTag((byte)(flag ? 1 : 0));
+        if (raw instanceof List<?> list && list.size() <= ScalarItemStacks.ITEM_LITERAL_SIBLINGS + 1) {
+            var values=new ArrayList<Tag>();
+            for (Object entry:list) {
+                Tag tag=jsonLiteral(entry,depth+1);if (tag==null) return null;
+                values.add(tag);
+            }
+            return BlockSavedText.list(values);
+        }
+        if (raw instanceof Map<?,?> fields && fields.size() <= 8) {
+            var values=new HashMap<String,Tag>();
+            for (var field:fields.entrySet()) {
+                if (!(field.getKey() instanceof String key)) return null;
+                Tag tag=jsonLiteral(field.getValue(),depth+1);if (tag==null) return null;
+                values.put(key,tag);
+            }
+            return new CompoundTag(values);
+        }
+        return null;
     }
 
     static String notList(Object raw, boolean nbt) {

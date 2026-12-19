@@ -1,5 +1,6 @@
 package calcite.world;
 
+import calcite.command.BlockSavedText;
 import calcite.data.JsonReader.NumberToken;
 import calcite.game.MobEffects;
 import calcite.game.MobEffects.Details;
@@ -14,6 +15,7 @@ import calcite.wire.StockAnimalVariant;
 import calcite.wire.StockEnchantmentRegistry;
 import calcite.wire.StockItemEnchantments;
 import calcite.wire.StockPotionContents;
+import calcite.wire.StockItemLabel;
 import calcite.wire.ScalarItemStacks.*;
 import java.math.BigDecimal;
 import java.util.ArrayList;
@@ -122,13 +124,39 @@ public final class StockItemData {
             } else if (type == Component.CUSTOM_NAME) {
                 if (detached) {
                     var label = StockItemText.read(value, nbt);
-                    if (label == null) return Read.unsupported("only bounded plain stock item labels are supported");
-                    typed = label.text();
-                    why = label.error();
+                    if (label != null) { typed = label.text(); why = label.error(); }
+                    else if (tree.extended) {
+                        var styled=StockItemText.styled(value,nbt);
+                        if (styled==null) return Read.unsupported("item label outside the passive literal subset");
+                        why=styled.error();
+                        if (why==null) typed=new StockItemLabel(styled.tag());
+                    } else return Read.unsupported("only bounded plain stock item labels are supported");
                 } else {
                     String text = literal(value);
                     if (text == null) return Read.unsupported("only bounded plain stock item labels are supported");
                     typed = new ItemLiteral(text);
+                }
+            } else if (type == Component.LORE && tree.extended) {
+                List<?> entries=nbt && value instanceof Tag raw ? ChunkSidecarNbt.elements(raw) : StockItemText.elements(value,nbt);
+                if (entries==null) {
+                    if (nbt && value instanceof StringTag) why=StockItemText.notList(value,true);
+                    else return Read.unsupported("lore outside the passive literal list subset");
+                } else {
+                    if (entries.size()>ScalarItemStacks.ITEM_LORE_LINES) return Read.unsupported("lore list outside bounds");
+                    var lines=new ArrayList<StockItemLabel>(entries.size());
+                    for (Object line:entries) {
+                        var plain=StockItemText.read(line,nbt);
+                        if (plain!=null) {
+                            if (plain.error()!=null) why=StockItemText.prepend(why,plain.error());
+                            else lines.add(new StockItemLabel(plain.text().saved()));
+                            continue;
+                        }
+                        var styled=StockItemText.styled(line,nbt);
+                        if (styled==null) return Read.unsupported("lore line outside the passive literal subset");
+                        if (styled.error()!=null) why=StockItemText.prepend(why,styled.error());
+                        else lines.add(new StockItemLabel(styled.tag()));
+                    }
+                    typed=lines.isEmpty()?ItemLore.EMPTY:new StockItemLabel.Lore(lines);
                 }
             } else if (type == Component.LORE) {
                 List<?> entries = detached ? StockItemText.elements(value, nbt)
@@ -438,6 +466,8 @@ public final class StockItemData {
                 yield new ListTag(entries.isEmpty() ? 0 : 10, entries);
             }
             case ItemLiteral text -> text.saved();
+            case StockItemLabel text -> text.saved();
+            case StockItemLabel.Lore lore -> lore.saved();
             case ItemName name -> name.saved();
             case ItemModel model -> new StringTag(model.id());
             case ItemRarity rarity -> new StringTag(rarity.saved());
@@ -656,6 +686,8 @@ public final class StockItemData {
                 for (String line : lore.lines()) littleInt(h, hashString(line));
                 h.update(5);
             }
+            case StockItemLabel label -> { return hashLabel(label.saved()); }
+            case StockItemLabel.Lore lore -> { return hashLabel(lore.saved()); }
             case WritableBook book -> {
                 var fields = new ArrayList<HashEntry>();
                 if (!book.pages().isEmpty()) fields.add(new HashEntry(hashString("pages"), hashBookPages(book.pages())));
@@ -734,6 +766,24 @@ public final class StockItemData {
             }
         }
         return (int) h.getValue();
+    }
+
+    private static int hashLabel(Tag body) {
+        return switch (body) {
+            case StringTag text -> hashString(text.value());
+            case ByteTag flag -> hash(new FlagValue(flag.value()!=0));
+            case CompoundTag fields -> {
+                var entries=new ArrayList<HashEntry>();
+                fields.children().forEach((key,value)->entries.add(new HashEntry(hashString(key),hashLabel(value))));
+                yield hashMap(entries);
+            }
+            case ListTag children -> {
+                var list=new CRC32C();list.update(4);
+                for (Tag child:children.elements()) littleInt(list,hashLabel(BlockSavedText.unwrap(child)));
+                list.update(5);yield (int)list.getValue();
+            }
+            default -> throw new IllegalStateException("unprojected item label type");
+        };
     }
 
     private static CompoundTag savedBookText(BookText text) {
