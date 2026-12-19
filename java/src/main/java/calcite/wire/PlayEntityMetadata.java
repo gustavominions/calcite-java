@@ -19,7 +19,7 @@ public final class PlayEntityMetadata {
     private static final int PARTICLES_SERIALIZER=17;
     private static final int ENTITY_EFFECT=PlayParticlePackets.Type.ENTITY_EFFECT.ordinal();
 
-    public sealed interface Value permits Tiny,IntegerField,LongField,Decimal,Text,Component,OptionalComponent,
+    public sealed interface Value permits Tiny,IntegerField,LongField,Decimal,Text,Component,OptionalComponent,ItemStack,
             Flag,Rotation,Position,OptionalPosition,OptionalLivingReference,EntityEffectParticles,EntityEffectParticleList {}
     public record Tiny(byte value) implements Value {}
     /** Serializers with one VarInt in this version; registry-aware callers retain the written raw ID. */
@@ -29,6 +29,7 @@ public final class PlayEntityMetadata {
     public record LongField(long value) implements Value {}
     public record Decimal(float value) implements Value {}
     public record Text(String value) implements Value { public Text { Objects.requireNonNull(value); } }
+    public record ItemStack(ScalarItemStacks.Stack value) implements Value {}
     public record Component(NbtCodec.Tag value) implements Value { public Component { Objects.requireNonNull(value); } }
     public record OptionalComponent(Optional<NbtCodec.Tag> value) implements Value {
         public OptionalComponent { Objects.requireNonNull(value); }
@@ -74,6 +75,7 @@ public final class PlayEntityMetadata {
                 case LongField v -> w.varInt(2).varLong(v.value());
                 case Decimal v -> w.varInt(3).f32(v.value());
                 case Text v -> w.varInt(4).string(v.value(),MAX_STRING);
+                case ItemStack v -> { w.varInt(7); ScalarItemStacks.builtin().stockMapCodec().write(w,v.value()); }
                 case Component v -> component(w.varInt(5),v.value());
                 case OptionalComponent v -> {
                     w.varInt(6).bool(v.value().isPresent()); if(v.value().isPresent()) component(w,v.value().get());
@@ -117,6 +119,7 @@ public final class PlayEntityMetadata {
                 case 4 -> new Text(r.string(MAX_STRING));
                 case 5 -> new Component(component(r));
                 case 6 -> new OptionalComponent(r.bool()?Optional.of(component(r)):Optional.empty());
+                case 7 -> new ItemStack(ScalarItemStacks.builtin().stockMapCodec().read(r));
                 case 8 -> new Flag(r.bool());
                 case 9 -> new Rotation(r.f32(),r.f32(),r.f32());
                 case 10 -> new Position(BlockPos.unpack(r.i64()));

@@ -91,12 +91,14 @@ public final class LiveItemEntities {
     private final Map<UUID,Item> items = new LinkedHashMap<>();
     private final Set<ChunkPos> dirty = new HashSet<>();
     private final LiveExperienceOrbs orbs;
+    private final LiveFireworks fireworks;
     private boolean failed, pendingTransfers;
 
     public LiveItemEntities(World world, ItemEntityAnvil storage, IntSupplier ids, Supplier<UUID> uuids) {
         this.world=Objects.requireNonNull(world); this.storage=Objects.requireNonNull(storage);
         this.ids=Objects.requireNonNull(ids); this.uuids=Objects.requireNonNull(uuids);
         this.orbs=new LiveExperienceOrbs(world,ids,uuids,dirty);
+        this.fireworks=new LiveFireworks(world,ids,uuids,dirty);
     }
     private void check() {
         if (Thread.currentThread()!=owner || failed) throw new IllegalStateException("item entity owner is unavailable");
@@ -112,6 +114,7 @@ public final class LiveItemEntities {
         var seen=new HashSet<UUID>();
         for (var row : snapshot.entities()) {
             if(orbs.load(row,pos))continue;
+            if(fireworks.load(row,pos))continue;
             var parsed=parse(row, pos);
             if (parsed.isEmpty()) { column.untouched.add(row); continue; }
             var item=parsed.orElseThrow();
@@ -214,6 +217,15 @@ public final class LiveItemEntities {
         return items.values().stream().filter(i->!i.data.removed()).map(this::view).toList();
     }
     List<LiveExperienceOrbs.View> orbViews(){check();return orbs.views();}
+    List<LiveFireworks.View> fireworkViews(){check();return fireworks.views();}
+    List<LiveFireworks.Event> fireworkEvents(){check();return fireworks.events();}
+    boolean launchFirework(Stack stack,Vec3 position,java.util.random.RandomGenerator random)throws IOException {
+        check();var column=columnOf(position);
+        if(!finite(position)||!world.available(column))return false;
+        activate(column);
+        if(!fireworks.launch(stack,position,random))return false;
+        pendingTransfers=true;return true;
+    }
     List<LiveExperienceOrbs.Pickup> orbCollections(){check();return orbs.collections();}
     void orbViewer(UUID key,calcite.game.ExperienceOrb.Player player){check();orbs.viewer(key,player);}
     Runnable prepareExperience(Vec3 position,int amount)throws IOException {
@@ -271,6 +283,7 @@ public final class LiveItemEntities {
             dirty.add(i.column()); items.remove(i.uuid);
         }
         orbs.tick(ticking,gameTime,this::activate);
+        fireworks.tick(ticking,this::activate);
     }
     private void merge(Item item) {
         for (var other : List.copyOf(items.values())) {
@@ -326,6 +339,7 @@ public final class LiveItemEntities {
             var rows=new ArrayList<>(col.untouched);
             for (var item : items.values()) if (!item.data.removed() && item.column().equals(pos)) rows.add(item.save());
             rows.addAll(orbs.save(pos));
+            rows.addAll(fireworks.save(pos));
             after.put(pos,List.copyOf(rows));
         }
         try {
@@ -344,7 +358,7 @@ public final class LiveItemEntities {
         check();
         if (dirty.contains(pos)) throw new IllegalStateException("item column still has unsaved changes");
         if (columns.remove(pos)!=null) {
-            items.values().removeIf(i->i.column().equals(pos));orbs.unload(pos);
+            items.values().removeIf(i->i.column().equals(pos));orbs.unload(pos);fireworks.unload(pos);
         }
     }
     private Optional<Item> parse(CompoundTag root, ChunkPos expected) throws IOException {

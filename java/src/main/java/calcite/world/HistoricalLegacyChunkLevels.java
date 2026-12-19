@@ -57,11 +57,17 @@ final class HistoricalLegacyChunkLevels {
 
     private static boolean crosses(int from,int to,int version) { return from < version && to >= version; }
 
-    /** Lift Level into the chunk at 2842 and collect neighboring ticks at 2843. */
+    /** Apply the 1.18 biome, proto-tick and layout stages before collecting neighboring ticks. */
     static CompoundTag upgradeLayout(CompoundTag root,int from,int to) {
-        if (from < 2832 || to > 2843)
+        if (from < 2832 || to < from || to > 2843)
             throw new IllegalArgumentException("outside the chunk layout slice");
         var out = new LinkedHashMap<>(root.children());
+        if (out.get("Level") instanceof CompoundTag level && (crosses(from,to,2838) || crosses(from,to,2841))) {
+            var l = new LinkedHashMap<>(level.children());
+            if (crosses(from,to,2838)) HistoricalChunkBiomes.upgrade(l,"Sections",2838);
+            if (crosses(from,to,2841)) HistoricalChunkProtoTicks.upgrade(l);
+            out.put("Level",new CompoundTag(l));
+        }
         if (crosses(from,to,2842) && out.get("Level") instanceof CompoundTag level) {
             out.remove("Level");
             level.children().forEach((key,value) -> {
@@ -82,6 +88,7 @@ final class HistoricalLegacyChunkLevels {
             });
         }
         if (crosses(from,to,2843)) {
+            HistoricalChunkBiomes.upgrade(out,"sections",2843);
             int x = integer(out.get("xPos")), z = integer(out.get("zPos"));
             neighborTicks(out,"block_ticks","neighbor_block_ticks",x,z);
             neighborTicks(out,"fluid_ticks","neighbor_fluid_ticks",x,z);

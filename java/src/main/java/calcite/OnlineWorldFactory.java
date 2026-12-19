@@ -129,6 +129,12 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
                 if(name==null)return java.util.Optional.empty();
                 return world.clocks().effective(dimension).clocks().stream().filter(c->c.name().equals(name)).findFirst();
             }
+            public ClockChange changeClock(String name,boolean add,int amount) {
+                return world.changeClock(name,add,amount);
+            }
+            public java.util.Map<String,byte[]> drainClockUpdates(PinnedVanillaRegistrySnapshot registry)throws IOException {
+                return world.drainClockUpdates(registry);
+            }
             public java.util.Optional<LiveSimulationHooks> liveHooks(String dimension) { return world.liveHooks(dimension); }
             public void bindEntityIds(java.util.function.IntSupplier ids)throws IOException { world.bindItems(save,ids); }
             public java.util.Optional<calcite.runtime.LiveItemEntities> liveItems(String dimension) { return world.liveItems(dimension); }

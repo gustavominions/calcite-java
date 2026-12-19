@@ -69,12 +69,33 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         final SavedWorldStart.StockClockStart start;
         volatile long gameTime;
         WorldClockBanks clocks;
+        final java.util.Set<String> changed=new java.util.LinkedHashSet<>();
         Timeline(SavedWorldStart world)throws IOException {
             start=world.stockClockStart();gameTime=start.metadata().time();clocks=start.clocks();
         }
         void advance(boolean normal,LongConsumer functions){
             clocks=clocks.tick(normal,start.advanceTime());
             if(normal)functions.accept(++gameTime);
+        }
+        PreparedCohortService.TicketedWorld.ClockChange change(String name,boolean add,int amount) {
+            var old=clocks.global().clocks().stream().filter(c->c.name().equals(name)).findFirst()
+                    .orElseThrow(()->new IllegalArgumentException("unknown world clock"));
+            if(!add&&amount<0)throw new IllegalArgumentException("negative clock time");
+            if(!add&&old.totalTicks()==amount)
+                return new PreparedCohortService.TicketedWorld.ClockChange(name,amount,false);
+            long value=add?Math.max(0,old.totalTicks()+amount):amount;
+            clocks=new WorldClockBanks(clocks.global().withTime(name,value,!add),clocks.overrides());
+            changed.add(name);
+            return new PreparedCohortService.TicketedWorld.ClockChange(name,value,true);
+        }
+        java.util.Map<String,byte[]> drain(calcite.wire.PinnedVanillaRegistrySnapshot registry,
+                java.util.Collection<String> dimensions)throws IOException {
+            if(changed.isEmpty())return java.util.Map.of();
+            var packets=new LinkedHashMap<String,byte[]>();
+            for(String dimension:dimensions)if(!clocks.overrides().containsKey(dimension))
+                packets.put(dimension,calcite.wire.PlayLevelInfoPackets.writeTime(time(registry,dimension)));
+            changed.clear();
+            return java.util.Map.copyOf(packets);
         }
         calcite.wire.PlayLevelInfoPackets.Time time(calcite.wire.PinnedVanillaRegistrySnapshot registry,String dimension)
                 throws IOException {
@@ -141,6 +162,12 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
     private long gameTime() { return simulation == null ? 0 : simulation.gameTime(); }
     public String dimension() { check(); return spec.dimension(); }
     @Override public TicketedStockLevel level() { return level; }
+    @Override public PreparedCohortService.TicketedWorld.ClockChange changeClock(String name,boolean add,int amount) {
+        check();return timeline.change(name,add,amount);
+    }
+    @Override public Map<String,byte[]> drainClockUpdates(calcite.wire.PinnedVanillaRegistrySnapshot registry)throws IOException {
+        check();return timeline.drain(registry,List.of(spec.dimension()));
+    }
     @Override public calcite.wire.PlayLevelInfoPackets.Time time(calcite.wire.PinnedVanillaRegistrySnapshot registry,
             String dimension,calcite.wire.PlayLevelInfoPackets.Time fallback)throws IOException {
         check();return timeline.time(registry,dimension);
@@ -263,6 +290,12 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         public TicketedStockSimulation simulation(String dimension){return world(dimension).simulation;}
         public long gameTime(){check();return timeline.gameTime;}
         public WorldClockBanks clocks(){check();return timeline.clocks;}
+        public PreparedCohortService.TicketedWorld.ClockChange changeClock(String name,boolean add,int amount) {
+            check();return timeline.change(name,add,amount);
+        }
+        public Map<String,byte[]> drainClockUpdates(calcite.wire.PinnedVanillaRegistrySnapshot registry)throws IOException {
+            check();return timeline.drain(registry,dimensions.keySet());
+        }
         private TicketedStockWorld world(String dimension){
             check();var result=dimensions.get(Objects.requireNonNull(dimension));
             if(result==null)throw new IllegalArgumentException("dimension is not open: "+dimension);

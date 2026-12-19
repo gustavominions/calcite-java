@@ -1,0 +1,143 @@
+package calcite.runtime;
+
+import calcite.game.Vec3;
+import calcite.wire.NbtCodec.*;
+import calcite.wire.ScalarItemStacks;
+import calcite.wire.ScalarItemStacks.Component;
+import calcite.wire.ScalarItemStacks.Fireworks;
+import calcite.wire.ScalarItemStacks.Stack;
+import calcite.world.ChunkPos;
+import calcite.world.StockItemData;
+import java.io.IOException;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+import java.util.function.IntSupplier;
+import java.util.function.Supplier;
+import java.util.random.RandomGenerator;
+
+/** Dimension-owned, saved free-flying firework rockets. Sidecar writes share the item owner. */
+final class LiveFireworks {
+    record View(int entity, UUID uuid, Vec3 position, Vec3 velocity, Stack stack, float yaw, float pitch) {}
+    record Event(long serial, int entity, Vec3 position, boolean burst, boolean colored, boolean large) {}
+    private static final class Rocket {
+        final int id;
+        final UUID uuid;
+        final CompoundTag original;
+        final Stack stack;
+        int life, lifetime;
+        Vec3 position, velocity;
+        float yaw, pitch;
+        Rocket(int id, UUID uuid, CompoundTag original, Stack stack, Vec3 position, Vec3 velocity, int life, int lifetime) {
+            this.id=id;this.uuid=uuid;this.original=original;this.stack=stack;this.position=position;
+            this.velocity=velocity;this.life=life;this.lifetime=lifetime;
+        }
+        ChunkPos column(){return ChunkPos.containing(position.x(),position.z());}
+        CompoundTag save() throws IOException {
+            var fields=new LinkedHashMap<String,Tag>(original.children());
+            fields.put("id",new StringTag("minecraft:firework_rocket"));
+            fields.put("UUID",LiveItemEntities.uuidTag(uuid));
+            fields.put("Pos",vector(position));fields.put("Motion",vector(velocity));
+            fields.put("Rotation",new ListTag(5,List.of(new FloatTag(yaw),new FloatTag(pitch))));
+            fields.put("Life",new IntTag(life));fields.put("LifeTime",new IntTag(lifetime));
+            fields.put("FireworksItem",StockItemData.toSavedPlay(stack));
+            return new CompoundTag(fields);
+        }
+        View view(){return new View(id,uuid,position,velocity,stack,yaw,pitch);}
+    }
+    private final LiveItemEntities.World world;
+    private final IntSupplier ids;
+    private final Supplier<UUID> uuids;
+    private final Set<ChunkPos> dirty;
+    private final Map<UUID,Rocket> rockets=new LinkedHashMap<>();
+    private final ArrayDeque<Event> events=new ArrayDeque<>();
+    private long serial;
+    LiveFireworks(LiveItemEntities.World world,IntSupplier ids,Supplier<UUID> uuids,Set<ChunkPos> dirty){
+        this.world=world;this.ids=ids;this.uuids=uuids;this.dirty=dirty;
+    }
+    boolean load(CompoundTag tag,ChunkPos column)throws IOException {
+        var f=tag.children();
+        if(!new StringTag("minecraft:firework_rocket").equals(f.get("id")) || f.containsKey("AttachedToEntity")
+                ||f.get("ShotAtAngle") instanceof ByteTag angle&&angle.value()!=0
+                || !(f.get("FireworksItem") instanceof CompoundTag item))return false;
+        var stack=StockItemData.fromSavedPlay(item).stack();
+        var pos=LiveItemEntities.vector(f.get("Pos"));var velocity=LiveItemEntities.vector(f.get("Motion"));
+        var uuid=LiveItemEntities.uuid(f.get("UUID"));
+        if(stack==null||!StockItemData.name(stack.item()).equals("minecraft:firework_rocket")||pos==null||velocity==null
+                ||uuid==null||Math.hypot(Math.hypot(velocity.x(),velocity.z()),velocity.y())>16
+                ||!ChunkPos.containing(pos.x(),pos.z()).equals(column)
+                ||!(f.get("Life") instanceof IntTag life)||!(f.get("LifeTime") instanceof IntTag time))return false;
+        int id=ids.getAsInt();
+        if(id<0||rockets.containsKey(uuid))throw new IOException("duplicate or invalid firework entity");
+        rockets.put(uuid,new Rocket(id,uuid,tag,stack,pos,velocity,life.value(),time.value()));
+        return true;
+    }
+    boolean launch(Stack stack,Vec3 pos,RandomGenerator random)throws IOException {
+        var column=ChunkPos.containing(pos.x(),pos.z());
+        if(!world.available(column)||!StockItemData.name(stack.item()).equals("minecraft:firework_rocket"))return false;
+        var single=new Stack(stack.item(),1,stack.patch());
+        if(StockItemData.toSavedPlay(single)==null)return false;
+        int flight=ScalarItemStacks.builtin().effective(single,Component.FIREWORKS) instanceof Fireworks fw?fw.flight():1;
+        int id=ids.getAsInt();var uuid=uuids.get();
+        if(id<0||uuid==null||rockets.containsKey(uuid))throw new IOException("invalid firework identity");
+        var velocity=new Vec3((random.nextDouble()-random.nextDouble())*.002297,.05,
+                (random.nextDouble()-random.nextDouble())*.002297);
+        var rocket=new Rocket(id,uuid,new CompoundTag(Map.of()),single,pos,velocity,0,10*(1+flight)+random.nextInt(6)+random.nextInt(7));
+        rockets.put(uuid,rocket);dirty.add(column);return true;
+    }
+    void tick(Collection<ChunkPos> active,LiveExperienceOrbs.Activate activate)throws IOException {
+        var ticking=Set.copyOf(active);
+        for(var r:List.copyOf(rockets.values())){
+            var from=r.column();if(!ticking.contains(from))continue;
+            if(r.life==0)event(r,false);
+            var v=r.velocity;
+            var next=new Vec3(v.x()*1.15,v.y()+.04,v.z()*1.15);
+            // Bound collision scans for unusually long flight durations or edited saves.
+            double speed=Math.hypot(Math.hypot(next.x(),next.z()),next.y());
+            if(speed>16){double scale=16/speed;next=new Vec3(next.x()*scale,next.y()*scale,next.z()*scale);}
+            var move=world.move(r.position,next);
+            var to=ChunkPos.containing(move.position().x(),move.position().z());
+            if(!world.available(to)){move=new LiveItemEntities.Move(r.position,new Vec3(0,0,0),true);to=from;}
+            if(!from.equals(to))activate.at(to);
+            // A rocket with a visual explosion bursts on contact with a block.
+            boolean hit=Math.abs(move.position().y()-r.position.y()-next.y())>1e-7
+                    ||Math.abs(move.position().x()-r.position.x()-next.x())>1e-7
+                    ||Math.abs(move.position().z()-r.position.z()-next.z())>1e-7;
+            r.position=move.position();r.velocity=next;
+            double across=Math.hypot(next.x(),next.z());
+            r.yaw=turn(r.yaw,(float)Math.toDegrees(Math.atan2(next.x(),next.z())));
+            r.pitch=turn(r.pitch,(float)Math.toDegrees(Math.atan2(next.y(),across)));
+            dirty.add(from);dirty.add(to);r.life++;
+            boolean colored=explosions(r)>0;
+            if(r.life>r.lifetime||hit&&colored){event(r,true);rockets.remove(r.uuid);}
+        }
+    }
+    private static float turn(float old,float target){
+        float delta=(target-old)%360; if(delta>=180)delta-=360;if(delta< -180)delta+=360;
+        return old+delta*.2f;
+    }
+    private static int explosions(Rocket r){
+        return ScalarItemStacks.builtin().effective(r.stack,Component.FIREWORKS) instanceof Fireworks fw?fw.explosions().size():0;
+    }
+    private void event(Rocket r,boolean burst){
+        boolean large=ScalarItemStacks.builtin().effective(r.stack,Component.FIREWORKS) instanceof Fireworks fw
+                &&fw.explosions().stream().anyMatch(e->e.shape()==ScalarItemStacks.FireworkShape.LARGE_BALL);
+        events.addLast(new Event(++serial,r.id,r.position,burst,explosions(r)>0,large));
+        while(events.size()>4096)events.removeFirst();
+    }
+    List<View> views(){return rockets.values().stream().map(Rocket::view).toList();}
+    List<Event> events(){return List.copyOf(events);}
+    List<CompoundTag> save(ChunkPos column)throws IOException {
+        var out=new ArrayList<CompoundTag>();
+        for(var r:rockets.values())if(r.column().equals(column))out.add(r.save());
+        return out;
+    }
+    void unload(ChunkPos column){rockets.values().removeIf(r->r.column().equals(column));}
+    private static ListTag vector(Vec3 p){return new ListTag(6,List.of(new DoubleTag(p.x()),new DoubleTag(p.y()),new DoubleTag(p.z())));}
+}

@@ -99,3 +99,10 @@ Este marco registra código escrito. O inventário e a sessão completa ainda n�
 - Consultas de comandos, incluindo lista e relógio, usam o estado do servidor. Operadores podem ser configurados explicitamente.
 - Ainda faltam fluxos de simulação, componentes de itens, comandos, migrações e integração. Alguns caminhos de geração usam aleatoriedade simplificada e precisam de comparação posterior.
 - O percentual integral permanece sem nova medição. Builds, testes e benchmarks seguem adiados até o fim da escrita.
+
+### Próximo marco de código
+
+- Minas e fortalezas do Nether agora têm colocação de peças, suportes, baús e spawners no caminho de geração.
+- A migração de chunks ganhou etapas adicionais até 4996. A conversão de altura e biomas de 2832 ainda precisa ser integrada.
+- Comandos de horário alteram o relógio global e encaminham a atualização aos clientes.
+- Fogos lançados por uso de item têm entidade, movimento, persistência e evento visual. Dano da explosão e impulso com élitros continuam pendentes.

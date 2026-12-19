@@ -19,6 +19,44 @@ public final class StockPlayerCommands {
                 throw new IllegalArgumentException("invalid difficulty");
         }
     }
+    public record TimeEdit(boolean add,int amount) {}
+    /** Parse the stock time units and bounds before asking the owner to change a clock. */
+    public static Optional<TimeEdit> timeEdit(String command,int permission) {
+        if(permission<2||permission>4)return Optional.empty();
+        var parts=command.split(" ",-1);
+        if(parts.length!=3||!parts[0].equals("time"))return Optional.empty();
+        boolean add=parts[1].equals("add");
+        if(!add&&!parts[1].equals("set"))return Optional.empty();
+        try {
+            String token=parts[2];int factor=1;
+            if(token.endsWith("d")||token.endsWith("s")||token.endsWith("t")) {
+                char unit=token.charAt(token.length()-1);token=token.substring(0,token.length()-1);
+                factor=unit=='d'?24000:unit=='s'?20:1;
+            }
+            if(!token.matches("-?[0-9.]+"))return Optional.empty();
+            double value=Double.parseDouble(token);
+            if(!Double.isFinite(value))return Optional.empty();
+            long ticks=Math.round(value*factor);
+            if(ticks<Integer.MIN_VALUE||ticks>Integer.MAX_VALUE||!add&&ticks<0)return Optional.empty();
+            return Optional.of(new TimeEdit(add,(int)ticks));
+        } catch(NumberFormatException invalid) { return Optional.empty(); }
+    }
+    public static List<byte[]> timeChange(TimeEdit edit,Optional<calcite.world.SavedWorldClocks.Clock> clock,
+            Optional<PreparedCohortService.TicketedWorld.ClockChange> change,boolean feedback)throws IOException {
+        if(clock.isEmpty())throw new IllegalArgumentException("clock context required");
+        var result=change.orElseThrow();
+        String key=result.changed()?"commands.time.set.absolute":"commands.time.set.already_at_time";
+        if(result.changed()&&!feedback)return List.of();
+        Tag number=edit.add()?new LongTag(result.value()):new IntTag(edit.amount());
+        var message=new TranslatableText(key,Optional.empty(),List.of(
+                new TranslatableText.Text(new StringTag(result.name())),new TranslatableText.Number(number))).toNbt();
+        return List.of(new PlayChatPresentation.SystemMessage(message,false).encode());
+    }
+    public static List<byte[]> noClock(String dimension)throws IOException {
+        var message=new TranslatableText("commands.time.no_default_clock",Optional.empty(),
+                List.of(new TranslatableText.Text(new StringTag(dimension)))).toNbt();
+        return List.of(new PlayChatPresentation.SystemMessage(message,false).encode());
+    }
 
     public static Optional<List<byte[]>> execute(String command,List<PreparedCohortService.Player> players,
             int capacity,boolean feedback,int permission,World world,long gameTime,String dimension,
@@ -78,12 +116,13 @@ public final class StockPlayerCommands {
             try {
                 if(permission>=2&&command.equals("help")) {
                     var all=new ArrayList<>(StockCommandTree.ordinaryHelp(1));
-                    all.addAll(List.of("/seed","/difficulty","/time query (time|gametime)"));
+                    all.addAll(List.of("/seed","/difficulty","/time (set|add|query)"));
                     lines=Optional.of(List.copyOf(all));
                 } else if(permission>=2&&command.startsWith("help ")) {
                     lines=switch(command.substring(5)) {
                         case "seed","difficulty","time query time","time query gametime" -> Optional.of(List.of());
-                        case "time" -> Optional.of(List.of("/time query (time|gametime)"));
+                        case "time" -> Optional.of(List.of("/time (set|add|query)"));
+                        case "time set","time add" -> Optional.of(List.of("/"+command.substring(5)+" <time>"));
                         case "time query" -> Optional.of(List.of("/time query time","/time query gametime"));
                         default -> StockCommandTree.ordinaryHelp(1,command.substring(5));
                     };

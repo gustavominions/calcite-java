@@ -90,6 +90,15 @@ public final class PreparedCohortService {
         default Optional<calcite.world.SavedWorldClocks.Clock> commandClock(String dimension)throws IOException {
             return Optional.empty();
         }
+        record ClockChange(String name,long value,boolean changed) {}
+        /** Mutate the global bank on the world owner, after command authorization. */
+        default ClockChange changeClock(String name,boolean add,int amount)throws IOException {
+            throw new IOException("world clock writes are unavailable");
+        }
+        /** Time packets for dimensions that share the changed global clock bank. */
+        default java.util.Map<String,byte[]> drainClockUpdates(PinnedVanillaRegistrySnapshot registry)throws IOException {
+            return java.util.Map.of();
+        }
         default Optional<LiveSimulationHooks> liveHooks(String dimension)throws IOException { return Optional.empty(); }
         /** Bind the cohort-wide entity ID allocator on the world owner before ticking. */
         default void bindEntityIds(java.util.function.IntSupplier ids)throws IOException {}
@@ -330,6 +339,14 @@ public final class PreparedCohortService {
                             var packets=new ArrayList<byte[]>();
                             for(var change:changes)if(owner.seesChunk(change.dimension(),change.column()))packets.add(change.body());
                             if(!packets.isEmpty())owner.sendPeer(packets);
+                        }
+                    }
+                    if(worldFactory!=null) {
+                        var updates=ticketed.getNow(null).drainClockUpdates(registries);
+                        if(!updates.isEmpty())for(var owner:live) {
+                            var state=owner.peerState().orElse(null);
+                            if(state!=null&&updates.containsKey(state.dimension()))
+                                owner.sendPeer(List.of(updates.get(state.dimension())));
                         }
                     }
                     tracking.update(live);

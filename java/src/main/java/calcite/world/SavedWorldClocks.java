@@ -56,6 +56,19 @@ public final class SavedWorldClocks {
     public List<Clock> clocks(){return clocks;}
     public boolean dirty(){return dirty;}
 
+    /** Replace one clock's total, retaining its rate and pause state. */
+    public SavedWorldClocks withTime(String name,long total,boolean resetPartial) {
+        var next=new ArrayList<Clock>(clocks.size());boolean found=false;
+        for(var clock:clocks) {
+            if(clock.name().equals(name)) {
+                found=true;
+                next.add(new Clock(name,total,resetPartial?0:clock.partialTick(),clock.rate(),clock.paused()));
+            } else next.add(clock);
+        }
+        if(!found)throw new IllegalArgumentException("unknown world clock");
+        return new SavedWorldClocks(next,true);
+    }
+
     /** Applies the global clock step before world work, without changing this snapshot. */
     public SavedWorldClocks tick(boolean runsNormally,boolean advanceTime){
         if(!runsNormally||!advanceTime)return this;

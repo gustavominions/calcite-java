@@ -72,14 +72,22 @@ public final class StockCommandTree {
             nodes.add(new CommandTreePacket.Node(new CommandTreePacket.Literal(name),spec.executable(),
                     spec.level()>0,List.of(),OptionalInt.empty()));
             if(name.equals("time")) {
-                int query=nodes.size(),time=query+1,game=query+2;
+                int set=nodes.size(),setArg=set+1,add=set+2,addArg=set+3,query=set+4,time=set+5,game=set+6;
                 nodes.set(index,new CommandTreePacket.Node(new CommandTreePacket.Literal(name),false,true,
-                        List.of(query),OptionalInt.empty()));
-                nodes.add(new CommandTreePacket.Node(new CommandTreePacket.Literal("query"),false,true,
+                        List.of(set,add,query),OptionalInt.empty()));
+                nodes.add(new CommandTreePacket.Node(new CommandTreePacket.Literal("set"),false,false,
+                        List.of(setArg),OptionalInt.empty()));
+                nodes.add(new CommandTreePacket.Node(new CommandTreePacket.Argument("time",58,
+                        new byte[]{1,0,0,0,0},Optional.empty()),true,false,List.of(),OptionalInt.empty()));
+                nodes.add(new CommandTreePacket.Node(new CommandTreePacket.Literal("add"),false,false,
+                        List.of(addArg),OptionalInt.empty()));
+                nodes.add(new CommandTreePacket.Node(new CommandTreePacket.Argument("time",58,
+                        new byte[]{0},Optional.empty()),true,false,List.of(),OptionalInt.empty()));
+                nodes.add(new CommandTreePacket.Node(new CommandTreePacket.Literal("query"),false,false,
                         List.of(time,game),OptionalInt.empty()));
-                nodes.add(new CommandTreePacket.Node(new CommandTreePacket.Literal("time"),true,true,
+                nodes.add(new CommandTreePacket.Node(new CommandTreePacket.Literal("time"),true,false,
                         List.of(),OptionalInt.empty()));
-                nodes.add(new CommandTreePacket.Node(new CommandTreePacket.Literal("gametime"),true,true,
+                nodes.add(new CommandTreePacket.Node(new CommandTreePacket.Literal("gametime"),true,false,
                         List.of(),OptionalInt.empty()));
             }
         }

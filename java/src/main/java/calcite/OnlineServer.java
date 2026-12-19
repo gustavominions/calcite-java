@@ -220,10 +220,19 @@ final class OnlineServer {
                     public Optional<List<byte[]>> command(PreparedCohortService.Player player,String command,
                                                           List<PreparedCohortService.Player> players) throws IOException {
                         var world=java.util.Objects.requireNonNull(liveWorld.get(),"world not opened");
+                        int permission=operatorLevel(player.id());
+                        var clock=world.commandClock(player.dimension());
+                        var edit=StockPlayerCommands.timeEdit(command,permission);
+                        if(edit.isPresent()) {
+                            if(clock.isEmpty())return Optional.of(StockPlayerCommands.noClock(player.dimension()));
+                            var request=edit.orElseThrow();
+                            var change=world.changeClock(clock.orElseThrow().name(),request.add(),request.amount());
+                            return Optional.of(StockPlayerCommands.timeChange(request,clock,Optional.of(change),commandFeedback.get()));
+                        }
                         long gameTime=world.time(registry,player.dimension(),null).gameTime();
                         return StockPlayerCommands.execute(command,players,opts.players,commandFeedback.get(),
-                                operatorLevel(player.id()),java.util.Objects.requireNonNull(commandWorld.get()),gameTime,
-                                player.dimension(),world.commandClock(player.dimension()));
+                                permission,java.util.Objects.requireNonNull(commandWorld.get()),gameTime,
+                                player.dimension(),clock);
                     }
                 };
                 PreparedCohortService.AfterTick callbacks=observer;

@@ -19,6 +19,8 @@ final class StockStructurePlacement {
     private final ShipwreckPlacement shipwrecks;
     private final OceanRuinPlacement ruins;
     private final RuinedPortalPlacement portals;
+    private final MineshaftPlacement mines;
+    private final FortressPlacement fortresses;
     private final int cx,cz;
     private final long seed;
     private final NoiseTerrain.Level level;
@@ -39,6 +41,8 @@ final class StockStructurePlacement {
         shipwrecks=new ShipwreckPlacement(templates,this.templates,facts,region,cx,cz);
         ruins=new OceanRuinPlacement(templates,this.templates,facts,region,cx,cz,seed);
         portals=new RuinedPortalPlacement(templates,facts,region,cx,cz);
+        mines=new MineshaftPlacement(region,facts,cx,cz);
+        fortresses=new FortressPlacement(region,facts,cx,cz);
     }
 
     void step(int step) {
@@ -85,6 +89,13 @@ final class StockStructurePlacement {
                     portals.place(piece,random);
                 } else if(piece.id().equals("minecraft:nefos")) {
                     templates.netherFossil(piece,random,seed);
+                } else if(piece.id().equals("minecraft:msroom")||piece.id().equals("minecraft:msstairs")
+                        ||piece.id().equals("minecraft:mscrossing")||piece.id().equals("minecraft:mscorridor")) {
+                    var updated=mines.place(piece,random);
+                    if(updated!=piece)starts.replacePiece(start,i,updated);
+                } else if(FortressPlacement.supports(piece.id())) {
+                    var updated=fortresses.place(piece,random);
+                    if(updated!=piece)starts.replacePiece(start,i,updated);
                 } else templates.place(piece,random);
               }
               if(!start.pieces().isEmpty()&&start.pieces().getFirst().id().equals("minecraft:wmp"))mansionFoundation(start);

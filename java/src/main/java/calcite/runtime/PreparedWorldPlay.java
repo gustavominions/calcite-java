@@ -104,6 +104,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
     private StockPlayInventoryOwner stockInventory;
     private LiveItemTracker itemTracker;
     private LiveOrbTracker orbTracker;
+    private LiveFireworkTracker fireworkTracker;
     private int experiencePickupDelay;
     private TicketedStockLevel.SpawnHold deathHold;
     private boolean deathSettled,respawnRequested;
@@ -346,6 +347,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
             stockInventory.withItemTransfers(this::itemTransfers);
             itemTracker=new LiveItemTracker(StatisticRegistry.VANILLA_26_4_1.entityTypeId("minecraft:item"),64);
             orbTracker=new LiveOrbTracker(StatisticRegistry.VANILLA_26_4_1.entityTypeId("minecraft:experience_orb"));
+            fireworkTracker=new LiveFireworkTracker(StatisticRegistry.VANILLA_26_4_1.entityTypeId("minecraft:firework_rocket"));
             vitals = new StockPlayVitals(joined.savedData(),new LivePlayerEnvironment.Rules(
                     prepared.environmentalDamage("drowning_damage"),prepared.environmentalDamage("fire_damage"),
                     prepared.environmentalDamage("fall_damage")));
@@ -631,6 +633,10 @@ public final class PreparedWorldPlay implements AutoCloseable {
                         var packets=orbTracker.refresh(items.orbViews(),items.orbCollections(),motion.position(),play::preparedViewContains);
                         if(!packets.isEmpty())play.emitPreparedPeer(packets);
                     }
+                    if(fireworkTracker!=null){
+                        var packets=fireworkTracker.refresh(items.fireworkViews(),items.fireworkEvents(),motion.position(),play::preparedViewContains);
+                        if(!packets.isEmpty())play.emitPreparedPeer(packets);
+                    }
                 }else ticketWorld.flushItemTransfers(dimension);
             }catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
         }
@@ -794,6 +800,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
         releaseDeathHold();deathSettled=false;respawnRequested=false;
         if(itemTracker!=null)itemTracker.reset();
         if(orbTracker!=null)orbTracker.reset();
+        if(fireworkTracker!=null)fireworkTracker.reset();
         experiencePickupDelay=0;
     }
 
@@ -820,7 +827,8 @@ public final class PreparedWorldPlay implements AutoCloseable {
                 .orElseThrow(()->new IOException("unknown block dimension"));
         return new LiveBlockUseIngress(hooks.world(),hooks.blocks(),stockInventory,entry.motion()::snapshot,
                 ()->entry.motion().snapshot().profile().body().pose()==calcite.game.PlayerPose.CROUCHING,
-                realm.bounds().minY(),realm.bounds().maxY(),blockBorder(dimension),p->false,clearOfPlayers,hand->{});
+                realm.bounds().minY(),realm.bounds().maxY(),blockBorder(dimension),p->false,clearOfPlayers,hand->{},
+                ticketWorld.liveItems(dimension).orElse(null));
     }
 
     private Predicate<calcite.game.BlockPos> blockBorder(String dimension) {
@@ -877,7 +885,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
         var view=new PlayDimensionTransition.View(ticketBootstrap.commands(),tracked,level,entry.tail().inventory(),List.of(),List.of());
         var transfer=new PlaySavedRealmTransfer(ticketRegistries,landing,actor,view,request.facing(),VIEW_RADIUS,source);
         boolean moved=play.transferTicketedRealm(transfer,target,ticketCollision(request.dimension(),target));
-        if(moved){ticketLevel=target;if(itemTracker!=null)itemTracker.reset();if(orbTracker!=null)orbTracker.reset();
+        if(moved){ticketLevel=target;if(itemTracker!=null)itemTracker.reset();if(orbTracker!=null)orbTracker.reset();if(fireworkTracker!=null)fireworkTracker.reset();
             if(targetBlocks!=null)play.replaceTicketedBlocks(targetBlocks,targetDig);}
         return moved;
     }

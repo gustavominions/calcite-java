@@ -32,6 +32,7 @@ public final class LiveBlockUseIngress {
     private final LivePlayWorld world;
     private final LiveBlockUpdates blocks;
     private final StockPlayInventoryOwner inventory;
+    private final LiveItemEntities items;
     private final Supplier<Snapshot> motion;
     private final BooleanSupplier sneaking;
     private final Predicate<BlockPos> border, protectedAt;
@@ -48,9 +49,10 @@ public final class LiveBlockUseIngress {
     public LiveBlockUseIngress(LivePlayWorld world, LiveBlockUpdates blocks, StockPlayInventoryOwner inventory,
             Supplier<Snapshot> motion, BooleanSupplier sneaking, int minY, int maxY,
             Predicate<BlockPos> border, Predicate<BlockPos> protectedAt, Predicate<Aabb> noEntityCollision,
-            Consumer<Hand> swing) {
+            Consumer<Hand> swing, LiveItemEntities items) {
         this.world = Objects.requireNonNull(world); this.blocks = Objects.requireNonNull(blocks);
         this.inventory = Objects.requireNonNull(inventory); this.motion = Objects.requireNonNull(motion);
+        this.items = items;
         this.sneaking = Objects.requireNonNull(sneaking); this.border = Objects.requireNonNull(border);
         this.protectedAt = Objects.requireNonNull(protectedAt); this.noEntityCollision = Objects.requireNonNull(noEntityCollision);
         this.swing = Objects.requireNonNull(swing);
@@ -128,6 +130,21 @@ public final class LiveBlockUseIngress {
             return stack != null && (cubes.containsKey(stack.item())||blocks.redstoneItem(StockItemData.name(stack.item())));
         }
         @Override public boolean useItem(PlayerBlockUse.Interaction<Stack> click, Void unused, PlayerBlockUse.Effects<Stack> effects) {
+            if (click.hit().hand()==Hand.MAIN && click.held()!=null
+                    && StockItemData.name(click.held().item()).equals("minecraft:firework_rocket")) {
+                if(items==null||!Objects.equals(click.held(),inventory.held()))return false;
+                var hit=click.hit();var point=hit.location();var p=hit.pos();var neighbor=hit.face().neighbor(p);
+                var at=new calcite.game.Vec3(point.x()+(neighbor.x()-p.x())*.15,
+                        point.y()+(neighbor.y()-p.y())*.15,point.z()+(neighbor.z()-p.z())*.15);
+                if(at.y()<minY||at.y()>=maxY||!border.test(neighbor)||protectedAt.test(neighbor)||!visible(neighbor))return false;
+                try {
+                    if(!items.launchFirework(click.held(),at,java.util.concurrent.ThreadLocalRandom.current()))return false;
+                } catch(IOException failure){throw new UncheckedIOException(failure);}
+                if(player().mode()!=calcite.game.AuthoritativeMovement.Mode.CREATIVE && !inventory.consumeHeld(click.held()))
+                    throw new IllegalStateException("held firework changed during launch");
+                output.accept(inventory.contentPacket());
+                return true;
+            }
             if (click.hit().hand() != Hand.MAIN || !blockItem(click.held()) || !Objects.equals(click.held(), inventory.held()))
                 return false;
             var hit = click.hit(); var p = hit.pos(); var at = hit.face().neighbor(p);
