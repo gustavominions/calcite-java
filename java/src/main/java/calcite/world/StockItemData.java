@@ -40,6 +40,8 @@ public final class StockItemData {
     private static final StockEnchantmentRegistry ENCHANTMENTS = StockEnchantmentRegistry.builtin();
     private static final Map<String, Integer> ITEMS = items();
     private static final Map<String, Component> COMPONENTS = components();
+    private static final Set<String> WIRE_ONLY = Set.of(
+            "minecraft:creative_slot_lock", "minecraft:additional_trade_cost", "minecraft:map_post_processing");
 
     private StockItemData() {}
 
@@ -105,19 +107,36 @@ public final class StockItemData {
                     : Read.ok(new Stack(item, count, List.of()));
         }
         Map<?, ?> patch = rawPatch instanceof CompoundTag tag ? tag.children() : rawPatch instanceof Map<?, ?> m ? m : null;
-        if (patch == null) return Read.unsupported("component patch is not a supported map");
+        if (patch == null) return tree.extended
+                ? Read.invalid((nbt ? "Not a map: " : "Not a JSON object: ") + display(rawPatch, nbt), true)
+                : Read.unsupported("component patch is not a supported map");
         if (patch.size() > (tree.extended ? ScalarItemStacks.DETACHED_PATCH_BUDGET : ScalarItemStacks.PATCH_BUDGET)) return Read.unsupported("stock component patch exceeds implementation bound");
         var changes = new ArrayList<Change>();
         var seen = EnumSet.noneOf(Component.class);
+        var savedKeys = new LinkedHashSet<String>();
+        var failed = new LinkedHashMap<String,Object>();
         String diagnostic = null;
         for (var e : patch.entrySet()) {
             if (!(e.getKey() instanceof String key)) return Read.unsupported("component map key");
             boolean remove = key.startsWith("!");
-            Component type = COMPONENTS.get(whole(remove ? key.substring(1) : key));
+            String rawName = remove ? key.substring(1) : key;
+            String canonical = tree.extended ? BlockEntitySaveOracle.parseId(rawName).id() : whole(rawName);
+            Object value = e.getValue();
+            if (tree.extended) {
+                String bad = null;
+                if (canonical == null || StockItemUtility.componentId(canonical) == -1)
+                    bad = "No component with type: '" + canonical + "'";
+                else if (WIRE_ONLY.contains(canonical)) bad = "'" + canonical + "' is not a persistent component";
+                if (bad != null) {
+                    failed.put(key, value);
+                    diagnostic = StockItemText.prepend(diagnostic, bad + "; " + bad);
+                    continue;
+                }
+            }
+            Component type = COMPONENTS.get(canonical);
             if (type == null || !detached && detachedOnly(type) || !tree.extended && oracleOnly(type))
                 return Read.unsupported("stock item component is outside the scalar subset");
-            if (!seen.add(type)) return Read.unsupported("ambiguous duplicate stock component");
-            Object value = e.getValue();
+            if (!tree.extended && !seen.add(type)) return Read.unsupported("ambiguous duplicate stock component");
             Value typed = null;
             String why = null;
             if (remove || type == Component.UNBREAKABLE || type == Component.WAXED
@@ -259,9 +278,13 @@ public final class StockItemData {
                 typed = new ItemModel(whole(id));
             } else if (type == Component.RARITY) {
                 String rarity = string(value);
-                if (rarity == null) return Read.unsupported("item rarity requires a stock enum name");
-                typed = ItemRarity.fromSaved(rarity);
-                if (typed == null) why = "Unknown element name: " + rarity;
+                if (rarity == null) {
+                    if (!tree.extended) return Read.unsupported("item rarity requires a stock enum name");
+                    why = nbt ? "Not a string" : "Not a string: " + display(value, false);
+                } else {
+                    typed = ItemRarity.fromSaved(rarity);
+                    if (typed == null) why = "Unknown element name: " + rarity;
+                }
             } else if (type == Component.DYE || type == Component.BASE_COLOR) {
                 String color = string(value);
                 if (color == null) why = nbt ? "Not a string" : "Not a string: " + display(value, false);
@@ -393,12 +416,25 @@ public final class StockItemData {
                 };
                 typed = new NumberValue(number);
             }
+            if (tree.extended) {
+                if ((why == null || typed != null) && !savedKeys.add(remove ? "!" + canonical : canonical))
+                    why = "Duplicate entry for key: '" + (remove ? "!" : "") + canonical + "'";
+                if (why != null) {
+                    failed.put(key, value);
+                    diagnostic = StockItemText.prepend(diagnostic, why);
+                    continue;
+                }
+            }
             if (why != null) {
                 if (diagnostic != null) return Read.unsupported("multiple invalid scalar component fields");
                 diagnostic = why + " missed input: " + displayMap(Collections.singletonMap(key, value), nbt);
             } else changes.add(new Change(type, typed));
         }
-        return diagnostic != null ? Read.invalid(diagnostic, true) : Read.ok(new Stack(item, count, changes));
+        if (diagnostic != null) {
+            if (tree.extended) diagnostic += " missed input: " + displayMap(failed, nbt);
+            return Read.invalid(diagnostic, true);
+        }
+        return Read.ok(new Stack(item, count, changes));
     }
 
     private static boolean oracleOnly(Component type) {
