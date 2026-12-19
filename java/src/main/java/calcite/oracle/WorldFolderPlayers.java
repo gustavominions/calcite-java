@@ -12,6 +12,7 @@ import calcite.world.HistoricalVillageEraFix;
 import calcite.world.HistoricalItemAttributes;
 import calcite.world.HistoricalItemTooltips;
 import calcite.world.HistoricalModernData;
+import calcite.world.HistoricalEraPipeline;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -99,7 +100,10 @@ final class WorldFolderPlayers {
 
     private Tag entity(Tag raw,int depth) {
         if(depth>16) throw unported("entity tree depth");
-        if(version>=4769)return HistoricalModernData.entity(raw,version,MinecraftProtocol.DATA_VERSION);
+        if(version>=4769) {
+            Tag fixed=HistoricalModernData.entity(raw,version,MinecraftProtocol.DATA_VERSION);
+            return modernEntityRecord(fixed,depth);
+        }
         if(!(raw instanceof CompoundTag entity)) return raw;
         var m=fresh(entity.children());
         String id=m.get("id") instanceof StringTag name?name.value():"";
@@ -161,6 +165,16 @@ final class WorldFolderPlayers {
             m=with(m,"locator_bar_icon",icon(m.get("locator_bar_icon")));
         if(m.containsKey("Passengers")) m.put("Passengers",mapped(m.get("Passengers"),v -> entity(v,depth+1)));
         return new CompoundTag(writtenChoice(m,List.of("CustomName","equipment","Passengers")));
+    }
+
+    private static Tag modernEntityRecord(Tag fixed,int depth) {
+        if (depth>16) throw new UnsupportedOperationException("historical entity tree depth");
+        if (!(fixed instanceof CompoundTag entity) || !HistoricalEraPipeline.readsEntity(entity,MinecraftProtocol.DATA_VERSION))
+            return fixed;
+        var fields=fresh(entity.children());
+        if (fields.containsKey("Passengers"))
+            fields.put("Passengers",mapped(fields.get("Passengers"),p -> modernEntityRecord(p,depth+1)));
+        return new CompoundTag(writtenChoice(fields,List.of("CustomName","equipment","Passengers")));
     }
 
     private Tag item(Tag raw,int depth) {
