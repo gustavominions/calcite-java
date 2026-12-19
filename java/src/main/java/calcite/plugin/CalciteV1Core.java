@@ -99,6 +99,19 @@ public final class CalciteV1Core implements AutoCloseable {
         int cancel(CalciteV1.Handle task);
     }
 
+    interface PermissionRecords {
+        int register(String name, int level, boolean namespace);
+        int check(long player, String node);
+    }
+
+    private PermissionRecords permissionRecords;
+
+    static CalciteV1Core permissionLoan(CalciteV1.Invocation invocation, String pluginId, PermissionRecords records) {
+        var core = new CalciteV1Core(invocation, pluginId, new byte[0]);
+        core.permissionRecords = Objects.requireNonNull(records);
+        return core;
+    }
+
     /** A sequence owned by the plugin host, reused across its invocations; seed as a 55-bit word. */
     public static final class ScratchSequence {
         private static final long MASK = 0x7f_ffff_ffff_ffffL;
@@ -168,6 +181,11 @@ public final class CalciteV1Core implements AutoCloseable {
     CalciteV1Core(CalciteV1.Invocation invocation, String pluginId, SessionRecords sessionRecords) {
         this(invocation, pluginId, new byte[0], new byte[0], null, null, null,
                 null, null, false, null, null, sessionRecords);
+    }
+
+    static CalciteV1Core dataLoan(CalciteV1.Invocation invocation, String pluginId, byte[] input, SessionRecords records) {
+        return new CalciteV1Core(invocation, pluginId, input, new byte[0], null, null, null,
+                null, null, false, null, null, Objects.requireNonNull(records));
     }
 
     static CalciteV1Core taskLoan(CalciteV1.Invocation invocation, String pluginId, byte[] input, TaskRecords taskRecords) {
@@ -250,6 +268,7 @@ public final class CalciteV1Core implements AutoCloseable {
         if (id == 196 && !(eventEdits instanceof EventClock)) return CalciteV1.UNSUPPORTED;
         if (id >= 85 && id <= 87 && sessionRecords == null) return CalciteV1.UNSUPPORTED;
         if (id == 90 && taskRecords == null) return CalciteV1.UNSUPPORTED;
+        if ((id == 83 || id == 84 || id == 171) && permissionRecords == null) return CalciteV1.UNSUPPORTED;
         int arity = switch (id) {
             case 0, 1, 2, 9, 29, 68, 75, 91 -> 1;
             case 76 -> 0;
@@ -257,7 +276,7 @@ public final class CalciteV1Core implements AutoCloseable {
             case 85, 86 -> 7;
             case 90 -> 8;
             case 3, 5, 6, 7, 12, 33, 38, 67, 135, 170, 174, 196 -> 2;
-            case 4, 25, 26, 27, 28, 31, 36, 51, 52, 74 -> 3;
+            case 4, 25, 26, 27, 28, 31, 36, 51, 52, 74, 83, 84, 171 -> 3;
             case 66, 69, 70, 77 -> 4;
             default -> -1;
         };
@@ -299,6 +318,7 @@ public final class CalciteV1Core implements AutoCloseable {
             case 76 -> eventEdits != null ? eventEdits.cancelled()
                     : joinQuitEvent ? 0 : CalciteV1.WRONG_PHASE;
             case 77 -> eventEdits == null ? CalciteV1.UNSUPPORTED : eventSetField(memory, args[0], args[1], args[2], args[3]);
+            case 83, 84, 171 -> permissionRecord(id, memory, args);
             case 85, 86, 87 -> sessionRecord(id, memory, args);
             case 90 -> scheduleTask(memory, args);
             case 91 -> {
@@ -312,6 +332,19 @@ public final class CalciteV1Core implements AutoCloseable {
             case 196 -> ((EventClock) eventEdits).proposeTime(args[0], (int) args[1]);
             default -> throw new AssertionError(id);
         };
+    }
+
+    private int permissionRecord(int id, byte[] memory, long[] args) {
+        boolean query = id == 84;
+        if (query && !new CalciteV1.Handle(args[0]).isKind(CalciteV1PlayerView.PLAYER_KIND)) return BAD_HANDLE;
+        long pointer = args[query ? 1 : 0], length = args[query ? 2 : 1];
+        if (!fits(memory, pointer, length)) return BAD_ARGUMENT;
+        final String node;
+        try { node = decodeUtf8(memory, pointer, length); }
+        catch (CharacterCodingException e) { return BAD_UTF8; }
+        if (query) return permissionRecords.check(args[0], node);
+        if (args[2] < 0 || args[2] > 5) return BAD_ARGUMENT;
+        return permissionRecords.register(node, (int) args[2], id == 171);
     }
 
     private int densityPoint(byte[] memory, long raw, int x, int y, int z, long out) {

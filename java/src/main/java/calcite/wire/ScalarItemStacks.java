@@ -72,7 +72,7 @@ public final class ScalarItemStacks {
     }
 
     public sealed interface Value permits NumberValue, FlagValue, UnitValue, EnchantmentValue, StockItemEnchantments.Levels, BundleValue, ContainerValue, DisplayProfile, ItemLiteral, ItemLore, FoodValue, PotionValue, HiveOccupants, WritableBook, WrittenBook, ItemName, ItemModel, ItemRarity, BreakSound, DyeColor, DyedColor {}
-    /** The stock projection supports empty or a single stock entry; larger maps remain unsupported. */
+    /** Compact representation for empty or single-entry stock enchantment maps. */
     public record EnchantmentValue(int index, int level) implements Value {
         public static final EnchantmentValue EMPTY = new EnchantmentValue(-1, 0);
         public boolean empty() { return equals(EMPTY); }

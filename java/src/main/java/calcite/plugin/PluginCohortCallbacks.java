@@ -1,0 +1,59 @@
+package calcite.plugin;
+
+import calcite.runtime.PreparedCohortService;
+import calcite.wire.PlayPeerInteraction;
+
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.UUID;
+
+/**
+ * Adapts paired cohort interactions to the trusted Java plugin SPI. A cancelled event suppresses
+ * the downstream interaction callback. The cohort currently provides notification after pairing;
+ * it does not use this decision to undo gameplay or network effects.
+ */
+public final class PluginCohortCallbacks implements PreparedCohortService.AfterTick {
+    private final PluginHost plugins;
+    private final PreparedCohortService.AfterTick next;
+
+    public PluginCohortCallbacks(PluginHost plugins, PreparedCohortService.AfterTick next) {
+        this.plugins = Objects.requireNonNull(plugins);
+        this.next = Objects.requireNonNull(next);
+    }
+
+    @Override public boolean continuePlaying(long tick, List<PreparedCohortService.Player> players) throws IOException {
+        return next.continuePlaying(tick, players);
+    }
+
+    @Override public void interacted(PreparedCohortService.Interaction interaction) throws IOException {
+        if (!cancelled(interaction)) next.interacted(interaction);
+    }
+
+    /** Dispatch a use event. Attacks remain on the downstream path. */
+    public boolean cancelled(PreparedCohortService.Interaction interaction) {
+        Objects.requireNonNull(interaction);
+        var request = interaction.request();
+        var source = interaction.source();
+        var target = interaction.target();
+        if (request.entity() != target.entity() || source.id().equals(target.id())
+                || !source.dimension().equals(target.dimension()))
+            throw new IllegalArgumentException("inconsistent paired interaction");
+        if (request.kind() != PlayPeerInteraction.Kind.INTERACT) return false;
+        if (request.hand() != 0 && request.hand() != 1) throw new IllegalArgumentException("invalid hand");
+        // Java SPI fields use UUIDs as two little-endian i64 words and hand as a little-endian i32.
+        var fields = Map.of("player", uuid(source.id()), "entity", uuid(target.id()), "hand",
+                ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(request.hand()).array());
+        return plugins.dispatch(new PluginEvent("player_interact_entity", PluginEvent.Scope.REGION,
+                true, false, fields, Set.of())).cancelled();
+    }
+
+    private static byte[] uuid(UUID id) {
+        return ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN)
+                .putLong(id.getMostSignificantBits()).putLong(id.getLeastSignificantBits()).array();
+    }
+}

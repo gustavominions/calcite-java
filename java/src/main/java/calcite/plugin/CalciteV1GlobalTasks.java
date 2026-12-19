@@ -106,6 +106,13 @@ public final class CalciteV1GlobalTasks {
         return due.stream().map(Task::id).toList();
     }
 
+    /** Drop a stopped plugin's tasks before its callback targets are released. */
+    public void forgetPlugin(String plugin) {
+        requireIdle();
+        Objects.requireNonNull(plugin);
+        committed.values().removeIf(task -> task.plugin().equals(plugin));
+    }
+
     /** Takes one description. An overdue repeat is scheduled from this tick, without catch-up. */
     public Optional<Firing> takeDue(long tick, long id) {
         requireIdle();

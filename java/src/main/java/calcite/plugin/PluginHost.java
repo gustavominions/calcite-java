@@ -25,6 +25,7 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
 import java.util.function.Consumer;
+import java.util.function.ToIntFunction;
 import java.util.jar.JarFile;
 import java.util.jar.Manifest;
 
@@ -50,6 +51,9 @@ public final class PluginHost implements AutoCloseable {
     private final int faultLimit;
     private final Map<String, Loaded> plugins = new LinkedHashMap<>();
     private final Map<String, List<Subscription>> listeners = new HashMap<>();
+    private PluginPermissions permissions = new PluginPermissions();
+    private ToIntFunction<UUID> operatorLevels = player -> -1;
+    private PermissionProvider permissionProvider = (player, node) -> PermissionAnswer.DEFAULT;
     private final Map<Long, Task> tasks = new HashMap<>();
     private final PriorityQueue<Task> queue = new PriorityQueue<>(
             Comparator.comparingLong((Task t) -> t.due).thenComparingInt(t -> t.owner.order)
@@ -80,6 +84,49 @@ public final class PluginHost implements AutoCloseable {
     }
 
     public record PluginInfo(String id, String version, Set<String> capabilities, boolean enabled) {}
+
+    public enum PermissionAnswer { GRANTED, DENIED, DEFAULT }
+
+    /** Trusted server-side permission provider. An absent opinion uses the registered default. */
+    @FunctionalInterface
+    public interface PermissionProvider {
+        PermissionAnswer answer(UUID player, String node);
+    }
+
+    /** Bind authoritative player levels and an optional provider. A negative level denotes an unknown player. */
+    public synchronized void bindPermissions(ToIntFunction<UUID> levels, PermissionProvider provider) {
+        requireOpen();
+        operatorLevels = Objects.requireNonNull(levels);
+        permissionProvider = provider == null ? (player, node) -> PermissionAnswer.DEFAULT : provider;
+        permissions.invalidate();
+    }
+
+    /** Call when operator levels or provider answers change. */
+    public synchronized void invalidatePermissions() {
+        requireOpen();
+        permissions.invalidate();
+    }
+
+    public synchronized long permissionVersion() { return permissions.version(); }
+
+    /** Server-side check using the bound authoritative player source. */
+    public synchronized boolean hasPermission(UUID player, String node) {
+        requireOpen();
+        return checkPermission(player, node);
+    }
+
+    private boolean checkPermission(UUID player, String node) {
+        return checkPermission(player, node, permissions);
+    }
+
+    private boolean checkPermission(UUID player, String node, PluginPermissions registry) {
+        Objects.requireNonNull(player);
+        if (!PluginPermissions.validNode(node)) throw new IllegalArgumentException("invalid permission node");
+        int level = operatorLevels.applyAsInt(player);
+        if (level < 0) return false;
+        PermissionAnswer answer = Objects.requireNonNull(permissionProvider.answer(player, node));
+        return registry.allows(node, level, answer);
+    }
 
     /** Enumerates metadata without loading or executing any Java class. */
     public synchronized PluginInfo inspect(Path jar) throws IOException {
@@ -223,6 +270,44 @@ public final class PluginHost implements AutoCloseable {
         if (first != null) throw first;
     }
 
+    /** Unload a running plugin at a server phase boundary. Dependents are removed first when cascading. */
+    public synchronized List<String> unload(String id, boolean cascade) throws IOException {
+        requireOpen();
+        if (!plugins.containsKey(id)) throw new IllegalArgumentException("unknown plugin: " + id);
+        var affected = new LinkedHashSet<String>();
+        affected.add(id);
+        // Plugins are inserted after their dependencies, so one forward pass finds the closure.
+        for (Loaded p : plugins.values()) {
+            if (p.descriptor.requires.stream().anyMatch(affected::contains)) {
+                if (!cascade) throw new IllegalStateException("plugin has dependent: " + p.descriptor.id);
+                affected.add(p.descriptor.id);
+            }
+        }
+        var order = new ArrayList<>(affected);
+        Collections.reverse(order);
+        IOException first = null;
+        for (String name : order) {
+            Loaded p = plugins.remove(name);
+            first = dispose(p, first);
+        }
+        if (first != null) throw first;
+        return List.copyOf(order);
+    }
+
+    private IOException dispose(Loaded p, IOException first) {
+        if (p.enabled && p.entry != null)
+            invoke(p, PluginContext.Phase.UNLOAD, PluginEvent.Scope.GLOBAL, null, null, p.entry::onUnload);
+        p.enabled = false;
+        for (List<Subscription> subs : listeners.values()) subs.removeIf(s -> s.owner == p);
+        for (Task task : List.copyOf(tasks.values())) if (task.owner == p) dropTask(task);
+        permissions.removeOwner(p.descriptor.id);
+        try { p.data.flush(); }
+        catch (IOException e) { first = add(first, e); }
+        try { p.loader.close(); }
+        catch (IOException e) { first = add(first, e); }
+        return first;
+    }
+
     @Override
     public synchronized void close() throws IOException {
         if (closed) return;
@@ -231,13 +316,7 @@ public final class PluginHost implements AutoCloseable {
         var ordered = new ArrayList<>(plugins.values());
         Collections.reverse(ordered);
         for (Loaded p : ordered) {
-            if (p.enabled && p.entry != null)
-                invoke(p, PluginContext.Phase.UNLOAD, PluginEvent.Scope.GLOBAL,
-                        null, null, p.entry::onUnload);
-            try { p.data.flush(); }
-            catch (IOException e) { first = add(first, e); }
-            try { p.loader.close(); }
-            catch (IOException e) { first = add(first, e); }
+            first = dispose(p, first);
         }
         plugins.clear();
         listeners.clear();
@@ -280,6 +359,7 @@ public final class PluginHost implements AutoCloseable {
 
     private void disable(Loaded p, String reason) {
         p.enabled = false;
+        permissions.removeOwner(p.descriptor.id);
         for (List<Subscription> subs : listeners.values()) subs.removeIf(s -> s.owner == p);
         for (Task task : List.copyOf(tasks.values())) if (task.owner == p) dropTask(task);
         emit("plugin " + p.descriptor.id + " disabled: " + reason);
@@ -360,6 +440,7 @@ public final class PluginHost implements AutoCloseable {
         private final Priority priority;
         private final Map<String, byte[]> eventFields;
         private final Map<PluginDataKey, Optional<byte[]>> writes = new LinkedHashMap<>();
+        private PluginPermissions stagedPermissions;
         private final List<Subscription> addedListeners = new ArrayList<>();
         private final Map<Long, Task> addedTasks = new LinkedHashMap<>();
         private final Set<Long> removedTasks = new LinkedHashSet<>();
@@ -430,6 +511,29 @@ public final class PluginHost implements AutoCloseable {
             if (addedTasks.remove(id) != null) return true;
             Task task = tasks.get(id);
             return task != null && task.owner == owner && removedTasks.add(id);
+        }
+
+        @Override public int registerPermission(String node, int defaultLevel) {
+            return registerPermission(node, defaultLevel, false);
+        }
+
+        @Override public int registerPermissionNamespace(String prefix, int defaultLevel) {
+            return registerPermission(prefix, defaultLevel, true);
+        }
+
+        private int registerPermission(String node, int defaultLevel, boolean namespace) {
+            check();
+            if (phase != Phase.LOAD) throw new IllegalStateException("permission registration is load-only");
+            if (stagedPermissions == null) stagedPermissions = permissions.copy();
+            return stagedPermissions.register(owner.descriptor.id,
+                    new PluginPermissions.Registration(node, defaultLevel, namespace));
+        }
+
+        @Override public boolean hasPermission(UUID player, String node) {
+            check();
+            if (scope != PluginEvent.Scope.GLOBAL && scope != PluginEvent.Scope.REGION && scope != PluginEvent.Scope.NET)
+                throw new IllegalStateException("permission checks aren't available in this scope");
+            return checkPermission(player, node, stagedPermissions == null ? permissions : stagedPermissions);
         }
 
         @Override
@@ -523,6 +627,7 @@ public final class PluginHost implements AutoCloseable {
 
         private void commit() {
             owner.data.apply(writes);
+            if (stagedPermissions != null) permissions = stagedPermissions;
             for (long id : removedTasks) {
                 var task = tasks.get(id);
                 if (task != null) dropTask(task);
