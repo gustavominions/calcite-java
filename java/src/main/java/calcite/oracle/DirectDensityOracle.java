@@ -3,6 +3,7 @@ package calcite.oracle;
 import calcite.world.DensityAxisSlice;
 import calcite.world.DensityDistanceSlice;
 import calcite.world.DensityGradientSlice;
+import calcite.world.DensityMarkerSlice;
 
 import java.util.List;
 import java.util.Map;
@@ -42,6 +43,11 @@ final class DirectDensityOracle {
             case "distance_to_point", "minecraft:distance_to_point" -> {
                 if (!distance(function)) throw outside();
                 var result = DensityDistanceSlice.run(input, blobs);
+                yield new Result(result.output(), result.blobs());
+            }
+            case "blend_alpha", "minecraft:blend_alpha", "blend_offset", "minecraft:blend_offset",
+                    "beardifier", "minecraft:beardifier" -> {
+                var result = DensityMarkerSlice.run(input, blobs);
                 yield new Result(result.output(), result.blobs());
             }
             default -> throw outside();

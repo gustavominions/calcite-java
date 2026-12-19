@@ -17,6 +17,7 @@ import calcite.wire.PlayJoinPackets;
 import calcite.wire.PlayLevelInfoPackets;
 import calcite.wire.PlayPreChunkJoin;
 import calcite.wire.PlayWorldPackets;
+import calcite.wire.ProtocolException;
 import calcite.wire.ScalarItemStacks.Stack;
 import calcite.world.SavedWorldStart;
 import java.io.IOException;
@@ -59,9 +60,11 @@ public final class PreparedWorldPlay implements AutoCloseable {
     }
 
     private record Entry(PlayerPlacement.Join join, AuthoritativeMovement motion, PlayPreChunkJoin tail,
-                         PlayContainerPackets.ContentUpdate<Stack> stock, List<byte[]> beforeChunks, PreparedFreshRecipeBook freshBook) {}
+                         PlayContainerPackets.ContentUpdate<Stack> stock, List<byte[]> beforeChunks,
+                         PreparedFreshRecipeBook freshBook, PreparedOrdinaryHelp ordinaryHelp) {}
     private record FreshRecipes(PinnedStockRecipeUpdate update, PinnedStockRecipeBook catalog) {}
-    private record VerifiedJoin(VerifiedFinish finish, boolean clientOptions) {
+    private enum VerifiedInput { NONE, CLIENT_OPTIONS, ORDINARY_HELP }
+    private record VerifiedJoin(VerifiedFinish finish, VerifiedInput input) {
         Result result() { return finish.result(); }
     }
 
@@ -213,7 +216,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
                 !matchesSavedTime(tail.time()) || !tail.others().isEmpty() || tail.self().mode() != joined.mode())
             throw new IOException("headless pre-chunk presentation differs from the prepared level");
         var acknowledged = finalized.get();
-        if (acknowledged != null && acknowledged.clientOptions() &&
+        if (acknowledged != null && acknowledged.input() == VerifiedInput.CLIENT_OPTIONS &&
                 (editable != null || tail.self().hat() != ((source.clientInformation().modelCustomisation() & 64) != 0)))
             throw new IOException("prepared client options require a pose-only join with the acknowledged hat");
         PlayContainerPackets.ContentUpdate<Stack> stock = null;
@@ -227,7 +230,13 @@ public final class PreparedWorldPlay implements AutoCloseable {
             encoded.addAll(tail.encode(source.profile(), joined.entityId(), stock));
             beforeChunks = List.copyOf(encoded);
         }
-        entry = new Entry(joined, motion, tail, stock, beforeChunks, freshBook);
+        PreparedOrdinaryHelp help = null;
+        if (acknowledged != null && acknowledged.input() == VerifiedInput.ORDINARY_HELP) {
+            if (editable != null) throw new ProtocolException("ordinary help requires a prepared pose-only owner");
+            help = PreparedOrdinaryHelp.bind(source, joined.entityId(), bootstrap.permissions(), bootstrap.commands(),
+                    world.commandFeedback());
+        }
+        entry = new Entry(joined, motion, tail, stock, beforeChunks, freshBook, help);
         return bootstrap;
     }
 
@@ -271,8 +280,9 @@ public final class PreparedWorldPlay implements AutoCloseable {
                     (ignored, reply) -> {}, null, null, null, null, anchor);
             if (editable != null) session.withPreparedLocalEdit(editable, peerPlacement);
             var acknowledged = finalized.get();
-            if (acknowledged != null && acknowledged.clientOptions())
+            if (acknowledged != null && acknowledged.input() == VerifiedInput.CLIENT_OPTIONS)
                 session.withPreparedClientOptions(acknowledged.finish(), joined);
+            if (entry.ordinaryHelp() != null) session.withPreparedOrdinaryHelp(entry.ordinaryHelp());
             chunks.seedPrepared(center);
             return session;
         } catch (IOException | RuntimeException e) { chunks.close(); throw e; }
@@ -295,17 +305,23 @@ public final class PreparedWorldPlay implements AutoCloseable {
     /** Prepare one owner for the existing wire session. The session alone writes the join bodies. */
     public static LoginConfigurationSession.VerifiedSpawnPreparation verifiedPreparation(
             VerifiedOwner factory, Consumer<PreparedWorldPlay> publishOwner) {
-        return verifiedPreparation(factory, publishOwner, false);
+        return verifiedPreparation(factory, publishOwner, VerifiedInput.NONE);
     }
 
     /** Opt in only this verified pose-only peer to settings updates within its fixed saved view. */
     public static LoginConfigurationSession.VerifiedSpawnPreparation verifiedPreparationWithClientOptions(
             VerifiedOwner factory, Consumer<PreparedWorldPlay> publishOwner) {
-        return verifiedPreparation(factory, publishOwner, true);
+        return verifiedPreparation(factory, publishOwner, VerifiedInput.CLIENT_OPTIONS);
+    }
+
+    /** The verified loopback service runs read-only help with its already advertised stock tree. */
+    static LoginConfigurationSession.VerifiedSpawnPreparation verifiedPreparationWithOrdinaryHelp(
+            VerifiedOwner factory, Consumer<PreparedWorldPlay> publishOwner) {
+        return verifiedPreparation(factory, publishOwner, VerifiedInput.ORDINARY_HELP);
     }
 
     private static LoginConfigurationSession.VerifiedSpawnPreparation verifiedPreparation(
-            VerifiedOwner factory, Consumer<PreparedWorldPlay> publishOwner, boolean clientOptions) {
+            VerifiedOwner factory, Consumer<PreparedWorldPlay> publishOwner, VerifiedInput input) {
         Objects.requireNonNull(factory); Objects.requireNonNull(publishOwner);
         return new LoginConfigurationSession.VerifiedSpawnPreparation() {
             private final AtomicBoolean used = new AtomicBoolean();
@@ -317,7 +333,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
                 play.claimPeer();
                 try {
                     publishOwner.accept(play);
-                    return play.joinHandle(verified, play.spawn.prepare(play.admitted), clientOptions);
+                    return play.joinHandle(verified, play.spawn.prepare(play.admitted), input);
                 } catch (IOException | RuntimeException failure) {
                     play.lease.close();
                     throw failure;
@@ -327,12 +343,12 @@ public final class PreparedWorldPlay implements AutoCloseable {
     }
 
     private LoginConfigurationSession.VerifiedPreparedSpawn joinHandle(
-            VerifiedPreparation verified, LoginConfigurationSession.PreparedSpawn pending, boolean clientOptions) {
+            VerifiedPreparation verified, LoginConfigurationSession.PreparedSpawn pending, VerifiedInput input) {
         return new LoginConfigurationSession.VerifiedPreparedSpawn() {
             private VerifiedFinish committed;
             private final AtomicBoolean playUsed = new AtomicBoolean();
             @Override public PlayJoinBootstrap.Bootstrap admit(VerifiedFinish finish) throws IOException {
-                if (finish.preparation() != verified || !finalized.compareAndSet(null, new VerifiedJoin(finish, clientOptions)))
+                if (finish.preparation() != verified || !finalized.compareAndSet(null, new VerifiedJoin(finish, input)))
                     throw new IOException("wrong or repeated verified finish");
                 var bootstrap = pending.admit(finish.result());
                 committed = finish;

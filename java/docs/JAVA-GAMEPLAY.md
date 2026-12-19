@@ -144,6 +144,19 @@ or drink requires the following original boundaries:
   metadata is handled by the tracker. Save/reload must preserve the
   effect state through the same owner and storage drain.
 
+The prepared regeneration owner turn compares exact effect packet
+bodies with a native fixture. To regenerate
+`src/test/resources/calcite/wire/prepared-regen-notices-calcite.txt`,
+copy `tools/reference/prepared_regen_events_fixture.calx` into `src/rig/`
+of the pinned original checkout and run
+`calx run src/rig/prepared_regen_events_fixture.calx`. It uses native
+`PlayerEffects.act/end`, `tick_food` and the Play packet encoder, with
+the projection from `effect_packet` and `tell_effects`. It checks the
+change notices before food/health/XP, including expiry and a hidden
+promotion that also triggers the periodic refresh. It leaves metadata
+for the tracker. This test supplies the criterion callback and does not
+admit active effects on a running session or implement advancement rewards.
+
 A bounded first integration can verify an ordinary consumed potion's
 count, remainder, effect update, countdown and saved reconnect, plus a
 cancelled use with no change. Unsupported effects, damage and other

@@ -126,7 +126,7 @@ These flags are for the framed oracle, not the server.
 `--filefix-split-level-slice` opts in to the earlier [4770–4771 metadata split](JAVA-WORLD-FOLDER-ORACLE.md#virtual-level-metadata-split).
 `--filefix-legacy-level-slice` opts in to [stock legacy metadata packing](JAVA-WORLD-FOLDER-ORACLE.md#virtual-legacy-level-metadata).
 `--density-direct-slice` opts in to the separate
-[single-root gradient, distance and axis slice replay](JAVA-TERRAIN-DENSITY.md#framed-direct-density-slice).
+[single-root gradient, distance, axis slice and marker replay](JAVA-TERRAIN-DENSITY.md#framed-direct-density-slice).
 `--density-unary-slice` opts in to [stock unary replay](JAVA-TERRAIN-DENSITY.md#unary-density-slice).
 `--density-arithmetic-slice` opts in to [stock arithmetic and clamp replay](JAVA-TERRAIN-DENSITY.md#arithmetic-density-slice).
 `--density-rounding-slice` opts in to [stock rounding replay](JAVA-TERRAIN-DENSITY.md#rounding-density-slice).

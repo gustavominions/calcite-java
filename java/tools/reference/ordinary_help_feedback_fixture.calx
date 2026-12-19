@@ -1,0 +1,35 @@
+/// Detached native packet oracle for the ordinary, non-hidden player help feedback.
+module ordinary_help_feedback_fixture
+
+import chat.component.{Component}
+import command.dispatcher.{entity_types}
+import protocol.play.{ClientboundSystemChat}
+import protocol.state.{State}
+import protocol.wire.{Writer, write_packet}
+import server.commands.{full_tree_for, help_node, usage}
+import storage.level.{VANILLA_FEATURES}
+import std.bytes.{hex}
+
+fn emit(content: Component) {
+    var writer=Writer.new()
+    write_packet(ClientboundSystemChat { content: content.copy(), overlay: false }, State.Play, mut writer)
+    if let problem=writer.problem() { panic(problem) }
+    println(hex(writer.into_bytes()))
+}
+
+pub fn main() {
+    let tree=full_tree_for(VANILLA_FEATURES)
+    let types=entity_types()
+    let level=0
+    for u in usage(tree,0,level) { emit(Component.literal("/{u}")) }
+    for name in ["random", "bogus", "list uuids"] {
+        if let at=help_node(tree,String(name),level,types) {
+            for u in usage(tree,at,level) { emit(Component.literal("/{name} {u}")) }
+        } else {
+            // As Network.failure wraps Failure.alone("commands.help.failed").
+            var red=Component.empty().colored("red")
+            red.extra.push(Component.translatable("commands.help.failed",[]))
+            emit(red)
+        }
+    }
+}

@@ -93,6 +93,7 @@ public final class BoundedPlayTranscript {
         private SavedDistanceOwner.Member distance;
         private final PlaySavedRespawn respawn;
         private PlayPlayerStatus vitals;
+        private PreparedOrdinaryHelp ordinaryHelp;
         private PreparedWorldEdit localEdit;
         private boolean localPeerPlacement;
         private boolean didRespawn,sameRealmRespawnPending,anchorLive;
@@ -236,6 +237,13 @@ public final class BoundedPlayTranscript {
         public Optional<ClientInformation> clientOptions(){
             view.layout();
             return options==null?Optional.empty():Optional.of(options.information());
+        }
+
+        void withPreparedOrdinaryHelp(PreparedOrdinaryHelp help) throws ProtocolException {
+            if(view.layout().isPresent()||ordinaryHelp!=null||optionsSetup!=null||realm==null||vitals!=null||
+                    localEdit!=null||distance!=null||respawn!=null||inventory!=null||held!=null||digging!=null||orb!=null)
+                throw new ProtocolException("ordinary help requires the fixed prepared pose owner");
+            ordinaryHelp=Objects.requireNonNull(help);
         }
 
         private void reenter(PlayRegistryResume.View next,AuthoritativeMovement.Snapshot snapshot,SavedDistanceOwner.Member arrived){
@@ -478,6 +486,8 @@ public final class BoundedPlayTranscript {
             if(e.session==null){
                 if(e.eof&&e.inbound.isEmpty()){finish(e,CloseReason.PEER_EOF);return;}
                 e.session=Objects.requireNonNull(host.open(e.authenticated));
+                if(e.session.ordinaryHelp!=null&&(!e.session.ordinaryHelp.matches(e.authenticated)||e.reload!=null||e.chatSetup!=null))
+                    throw new ProtocolException("ordinary help requires the same authenticated prepared exchange");
                 e.latest=e.session.initial;
                 if(e.session.distance!=null)e.session.distance.enterInitial(e.latest,e.session.realm);
                 e.viewer=new SwingViewer(e,Thread.currentThread());
@@ -522,6 +532,12 @@ public final class BoundedPlayTranscript {
                     if(!e.liveness.answer(ConnectionKeepAlive.challenge(PLAY,d,packet),now)){
                         moveView(s,e.latest,outputs);
                         endKeepAlive(e,outputs);return;
+                    }
+                }else if(s.ordinaryHelp!=null&&id==PreparedOrdinaryHelp.PACKET){
+                    String refusal=s.ordinaryHelp.receive(packet,outputs::add);
+                    if(refusal!=null){
+                        endWithTranslation(e,outputs.bodies,refusal,CloseReason.REJECTED_PACKET);
+                        return;
                     }
                 }else if(e.chat!=null&&AuthenticatedPlayChat.supportsPacketId(id)){
                     var step=e.chat.receive(packet);

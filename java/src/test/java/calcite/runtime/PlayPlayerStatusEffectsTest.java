@@ -9,6 +9,9 @@ import calcite.wire.PlayEntityMetadata.Field;
 import calcite.wire.PlayEntityMetadata.Flag;
 import calcite.wire.PlayRespawnPackets.Health;
 import calcite.wire.ProtocolException;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -66,7 +69,8 @@ public final class PlayPlayerStatusEffectsTest {
         rejects(source, "attributes", new CompoundTag(Map.of()));
         rejects(source, "Health", new FloatTag(21F));
         trackerBeforePlayerTick();
-        System.out.println("Player vitals: shared health, separate tracker and player phases, no world admission.");
+        ownerTurnEffectNotices();
+        System.out.println("Player vitals: shared health, exact effect notices, separate tracker phase, no world admission.");
     }
 
     private static void trackerBeforePlayerTick() throws Exception {
@@ -116,10 +120,62 @@ public final class PlayPlayerStatusEffectsTest {
 
     private static Field tracked(float health) { return new Field(9, new Decimal(health)); }
 
+    private static void ownerTurnEffectNotices() throws Exception {
+        var source = withEffect(saved(19F, 9), 601);
+        var state = new PlayPlayerStatus.Vitals(source, true, true);
+        state.takeTrackedMetadata();
+        var notices = new ArrayList<String>();
+        notices.add("refresh");
+        state.sendPlayerTurn(300, body -> notices.add(hex(body)), changed -> {
+            equal(null, changed.source());
+            equal(600, changed.effects().getFirst().now().duration());
+            var duringNotice = state.saved(source).children();
+            equal(new FloatTag(19F), duringNotice.get("Health"));
+            equal(new IntTag(9), duringNotice.get("foodTickTimer"));
+            notices.add("effects_changed");
+        });
+        equal(List.of(tracked(19F + 5F / 6F), new Field(10,
+                new EntityEffectParticles(OptionalInt.of(0x26cd5cab)))), state.takeTrackedMetadata());
+
+        var expiredSave = withEffect(saved(10F, 0), 1);
+        var expired = new PlayPlayerStatus.Vitals(expiredSave, false, true);
+        expired.takeTrackedMetadata();
+        notices.add("expiry");
+        expired.sendPlayerTurn(300, body -> notices.add(hex(body)), changed -> {
+            equal(List.of(), changed.effects());
+            equal(false, expired.saved(expiredSave).children().containsKey("active_effects"));
+            notices.add("effects_changed");
+        });
+        int afterExpiry = notices.size();
+        expired.sendPlayerTurn(300, body -> notices.add(hex(body)), changed -> notices.add("unexpected effect notice"));
+        equal(afterExpiry, notices.size());
+        equal(List.of(new Field(10, new EntityEffectParticles(OptionalInt.empty()))), expired.takeTrackedMetadata());
+
+        // Hidden promotion and the 600-tick refresh are distinct, ordered native notices.
+        var promoted = new PlayPlayerStatus.Vitals(withEffect(saved(10F, 0), 1,
+                List.of(new MobEffects.Details(601, 0, false, false, true))), false, true);
+        notices.add("promotion");
+        promoted.sendPlayerTurn(300, body -> notices.add(hex(body)), changed -> {
+            equal(List.of(), changed.effects().getFirst().hidden());
+            equal(600, changed.effects().getFirst().now().duration());
+            notices.add("effects_changed");
+        });
+        try (var nativeNotices = PlayPlayerStatusEffectsTest.class.getResourceAsStream("/calcite/wire/prepared-regen-notices-calcite.txt")) {
+            if (nativeNotices == null) throw new AssertionError("missing pinned regeneration fixture");
+            equal(new String(nativeNotices.readAllBytes(), StandardCharsets.UTF_8), String.join("\n", notices) + "\n");
+        }
+    }
+
+    private static String hex(byte[] body) { return HexFormat.of().formatHex(body); }
+
     private static CompoundTag withEffect(CompoundTag original, int duration) {
+        return withEffect(original, duration, List.of());
+    }
+
+    private static CompoundTag withEffect(CompoundTag original, int duration, List<MobEffects.Details> hidden) {
         var fields = new LinkedHashMap<>(original.children());
         var regen = new MobEffects.Active(MobEffects.Kind.REGENERATION,
-                new MobEffects.Details(duration, 1, true, true, true), List.of());
+                new MobEffects.Details(duration, 1, true, true, true), hidden);
         fields.put("active_effects", new ListTag(10, List.of(regen.saved())));
         return new CompoundTag(fields);
     }

@@ -377,7 +377,7 @@ def main():
                         help="Opt in to the Linux-only detached world_folder save trace oracle")
     parser.add_argument("--items-stock-slice", action="store_true", help="Opt in to measuring the incomplete items probe")
     parser.add_argument("--text-literal-slice", action="store_true", help="Opt in to detached literal text replay")
-    parser.add_argument("--density-direct-slice", action="store_true", help="Opt in to detached direct gradient and distance replay")
+    parser.add_argument("--density-direct-slice", action="store_true", help="Opt in to detached gradient, distance, axis and marker replay")
     parser.add_argument("--density-unary-slice", action="store_true", help="Opt in to detached stock unary density replay")
     parser.add_argument("--density-arithmetic-slice", action="store_true", help="Opt in to detached binary arithmetic and clamp density replay")
     parser.add_argument("--density-rounding-slice", action="store_true", help="Opt in to detached stock rounding density replay")

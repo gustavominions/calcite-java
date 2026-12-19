@@ -131,8 +131,7 @@ final class DensitySliceReader {
                 yield new DirectDensitySlice.Root(g.axes(), g.range(), g::sample);
             }
             case "distance_to_point" -> distance(node);
-            case "beardifier" -> new DirectDensitySlice.Root(7,
-                    DensityUnary.bounds(Float.NEGATIVE_INFINITY, Float.POSITIVE_INFINITY), (x, y, z) -> 0f);
+            case "beardifier" -> DensityMarkerSlice.beardifierWithoutContext();
             case "noise" -> noise(node);
             case "sub" -> arithmetic ? arithmetic(node, depth) : shiftedDistance(node);
             case "add", "mul", "div", "min", "max", "clamp", "lerp" -> {

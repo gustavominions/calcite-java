@@ -170,6 +170,8 @@ public final class SavedWorldStart implements AutoCloseable {
     public LevelData metadata(){return level;}
     public List<Realm> realms(){return realms;}
     public List<PinnedJoinWire.NamedClock> clocks(){return clocks;}
+    /** Frozen saved rule for the prepared player's command-success feedback. */
+    public boolean commandFeedback()throws IOException {return flag(rule(rules,"send_command_feedback"),true);}
     public PlayLevelInfoPackets.Border border(){return border(level.spawn().dimension());}
     public PlayLevelInfoPackets.Border border(String dimension){
         var value=borders.get(Objects.requireNonNull(dimension));

@@ -10,6 +10,7 @@ import calcite.wire.PlayEntityMetadata.Decimal;
 import calcite.wire.PlayEntityMetadata.EntityEffectParticles;
 import calcite.wire.PlayEntityMetadata.Field;
 import calcite.wire.PlayEntityMetadata.Flag;
+import calcite.wire.PlayMobEffectPackets;
 import calcite.wire.PlayRespawnPackets;
 import calcite.wire.PlayerEffectPresentation;
 import calcite.wire.ProtocolException;
@@ -41,6 +42,11 @@ public final class PlayPlayerStatus {
         PlayerTurn { effects = List.copyOf(effects); }
     }
 
+    @FunctionalInterface
+    private interface EffectNotice {
+        void tell(PlayerEffects.Event<Void> event) throws ProtocolException;
+    }
+
     /** Shared mutable vitals for one player; accepting effects here does not bind a Play admission. */
     static final class Vitals {
         private final boolean regenerates;
@@ -67,11 +73,38 @@ public final class PlayPlayerStatus {
 
         // Called only for a player's actual doTick, even if the world is frozen.
         PlayerTurn tickPlayer() throws ProtocolException {
+            return tickPlayer(event -> {});
+        }
+
+        private PlayerTurn tickPlayer(EffectNotice tellEffect) throws ProtocolException {
             var events = regeneration == null ? List.<PlayerEffects.Event<Void>>of() : regeneration.tickPlayer();
+            for (var event : events) tellEffect.tell(event);
             vitals.tickRegeneration(++ticks, true, regenerates, MAX_HEALTH);
             if (vitals.tickFood(0, regenerates, MAX_HEALTH))
                 throw new ProtocolException("starvation is outside the saved peaceful vitals scope");
             return new PlayerTurn(events, vitals.pollHealth(false), vitals.pollExperience());
+        }
+
+        /** Native tell_effects precedes food, health and XP, without consuming the later tracker assignments. */
+        void sendPlayerTurn(int entity, Consumer<byte[]> send, Consumer<PlayerEffects.Changed<Void>> criteria)
+                throws ProtocolException {
+            var turn = tickPlayer(event -> {
+                switch (event) {
+                    case PlayerEffects.Updated<Void> updated -> {
+                        var effect = updated.effect();
+                        var now = effect.now();
+                        int flags = (now.ambient() ? 1 : 0) | (now.visible() ? 2 : 0) | (now.showIcon() ? 4 : 0);
+                        send.accept(PlayMobEffectPackets.write(new PlayMobEffectPackets.Update(entity, effect.kind().id(),
+                                now.amplifier(), now.duration(), flags)));
+                    }
+                    case PlayerEffects.Removed<Void> removed ->
+                        send.accept(PlayMobEffectPackets.write(new PlayMobEffectPackets.Remove(entity, removed.kind().id())));
+                    case PlayerEffects.Changed<Void> changed -> criteria.accept(changed);
+                    default -> throw new ProtocolException("unexpected effect event in prepared regeneration");
+                }
+            });
+            turn.health().ifPresent(health -> send.accept(PlayRespawnPackets.writeHealth(health)));
+            turn.experience().ifPresent(xp -> send.accept(PlayRespawnPackets.writeExperience(xp)));
         }
 
         /** Observe only during the level's eligible tracker phase, separately from doTick. */
@@ -125,9 +158,9 @@ public final class PlayPlayerStatus {
         checkOwner(admission);
         checkPose(snapshot);
         // doTick runs for admitted survival, not just after the motion load/teleport acknowledgements
-        var turn = state.tickPlayer();
-        turn.health().ifPresent(health -> send.accept(PlayRespawnPackets.writeHealth(health)));
-        turn.experience().ifPresent(xp -> send.accept(PlayRespawnPackets.writeExperience(xp)));
+        state.sendPlayerTurn(admission.entity(), send, changed -> {
+            throw new AssertionError("stationary vitals do not admit active effects");
+        });
     }
 
     public CompoundTag saved(PlaySavedRealmTransfer.Anchor anchor, CompoundTag retained) throws ProtocolException {

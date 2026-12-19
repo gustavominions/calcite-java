@@ -1,0 +1,78 @@
+module rig.prepared_regen_events_fixture
+
+import protocol.play.{ClientboundRemoveMobEffect, ClientboundSetExperience, ClientboundSetHealth, ClientboundUpdateMobEffect}
+import protocol.state.{State}
+import protocol.wire.{Packet, Wire, Writer, write_packet}
+import registry.builtin.{builtin_entries}
+import registry.registry.{Registry}
+import resources.identifier.{Identifier}
+import world.attributes.{Attributes}
+import world.chunk.{BlockStates}
+import world.effects.{ActiveEffect, Details, NO_HURT, REGENERATION}
+import world.entity_data.{HEALTH, Value, player_data}
+import world.living.{LivingFacts}
+import world.player_effects.{EffectEvent, PlayerEffects}
+import world.player_status.{Status, tick_food, tick_regeneration}
+import worldgen.facts.{Facts}
+
+fn registry(index: usize, name: str) -> Registry {
+    var r = Registry.new(Identifier { namespace: "minecraft", path: String(name) }, false)
+    for e in builtin_entries(index) {
+        r.add(Identifier { namespace: "minecraft", path: e.copy() }, none)
+    }
+    return r
+}
+
+fn packet<T: Wire + Packet>(p: T) {
+    var out = Writer.new()
+    write_packet(p, State.Play, mut out)
+    if let problem = out.problem() { panic(problem) }
+    let bytes = out.into_bytes()
+    let digits: [rune; 16] = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f']
+    var hex = String()
+    for b in bytes {
+        hex.push(digits[usize(u32(b) >> 4)])
+        hex.push(digits[usize(b & 15)])
+    }
+    println(hex)
+}
+
+fn run(key: str, lf: LivingFacts, effect: ActiveEffect, health: f32, food_timer: i32, naturally: bool) {
+    println(key)
+    var a = Attributes()
+    a.set_base(lf.max_health, 20.0)
+    a.set_base(lf.max_absorption, 0.0)
+    var d = player_data()
+    d.set(HEALTH, Value.Float(health))
+    var s = Status { food_timer: food_timer, xp_level: 7 }
+    var e = PlayerEffects { list: [effect.copy()] }
+    let (kept, hurt, _) = e.act(lf, 0, a, mut d, mut s, 1, false, false, false)
+    if hurt != NO_HURT { panic("unexpected damage") }
+    _ = e.end(lf, 0, kept, mut a, mut d)
+    for t in e.told {
+        match t {
+            EffectEvent.Updated(updated) => {
+                let flags = (if updated.now.ambient { 1 } else { 0 }) | (if updated.now.visible { 2 } else { 0 }) | (if updated.now.show_icon { 4 } else { 0 })
+                packet(ClientboundUpdateMobEffect { entity_id: 300, effect: updated.id, amplifier: updated.amplifier(), duration: updated.duration(), flags: i8.wrap(flags) })
+            },
+            EffectEvent.Removed(k) => packet(ClientboundRemoveMobEffect { entity_id: 300, effect: k }),
+            EffectEvent.Changed(_, _) => println("effects_changed"),
+            _ => panic("unexpected effect event"),
+        }
+    }
+    tick_regeneration(mut s, mut d, 1, true, naturally, 20.0f32)
+    if tick_food(mut s, mut d, 0, naturally, 20.0f32) { panic("unexpected starvation") }
+    packet(ClientboundSetHealth { health: d.float(HEALTH), food: s.food, saturation: s.saturation })
+    packet(ClientboundSetExperience { progress: s.xp_progress, level: s.xp_level, total: s.xp_total })
+}
+
+pub fn main() {
+    let f = Facts.new(registry(5, "block"), registry(2, "fluid"), BlockStates.new([1], [1], 1))!
+    let lf = LivingFacts.new(f)
+    let fresh = ActiveEffect { id: REGENERATION, now: Details { duration: 601, amplifier: 1, ambient: true } }
+    run("refresh", lf, fresh, 19.0f32, 9, true)
+    let brief = ActiveEffect { id: REGENERATION, now: Details { duration: 1, amplifier: 1, ambient: true } }
+    run("expiry", lf, brief, 10.0f32, 0, false)
+    let layered = ActiveEffect { id: REGENERATION, now: Details { duration: 1, amplifier: 1, ambient: true }, hidden: [Details { duration: 601, amplifier: 0, visible: false }] }
+    run("promotion", lf, layered, 10.0f32, 0, false)
+}

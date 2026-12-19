@@ -73,7 +73,7 @@ public final class PreparedLoopbackService {
         });
         try(var storage=Executors.newSingleThreadExecutor(Thread.ofPlatform().name("calcite-verified-storage").factory());
                 var reader=Executors.newThreadPerTaskExecutor(Thread.ofVirtual().name("calcite-verified-peer").factory())) {
-            var preparation=PreparedWorldPlay.verifiedPreparation(receipt->storageResult(storage.submit(()->
+            var preparation=PreparedWorldPlay.verifiedPreparationWithOrdinaryHelp(receipt->storageResult(storage.submit(()->
                     PreparedWorldPlay.prepare(world,receipt.result(),policy.spawnRandom(),policy.entityIds(),packets))),gate::publish);
             var exchange=reader.submit(()->{connection.run(preparation);return null;});
             var loop=new AtomicReference<TickLoop>();

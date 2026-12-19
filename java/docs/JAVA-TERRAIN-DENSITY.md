@@ -87,13 +87,22 @@ batches across signed coordinate limits.
 ## Framed direct density slice
 
 `--density-direct-slice` advertises density v1 for a direct gradient,
-distance-to-point or fixed axis slice with the default anchors. An axis
-slice can pin X, Y or Z over the bounded arithmetic inputs and a nested
-chain of slices. Its reported range is the child's range; it removes the
-pinned axis from the dependency mask. Point and volume sampling both use
-the pinned coordinate. Custom settings, cache wrappers, named functions,
-router roots and multi-root requests remain unimplemented here. Without
-an explicit density slice the adapter does not advertise `density`.
+distance-to-point, fixed axis slice, or stock marker with the default
+anchors. An axis slice can pin X, Y or Z over bounded arithmetic inputs
+and a nested chain of slices. Its reported range is the child's range;
+it removes the pinned axis from the dependency mask. Point and volume
+sampling both use the pinned coordinate. Custom settings, cache
+wrappers, named functions, router roots and multi-root requests remain
+unimplemented here. Without an explicit density slice the adapter does
+not advertise `density`.
+
+The marker roots are `blend_alpha`, `blend_offset` and `beardifier`.
+The detached context has neither neighboring terrain to blend nor
+structures to contribute density. Their point and volume fallbacks are
+therefore 1, 0 and 0, but their axis masks and ranges remain those of
+the original markers. The standalone test checks all three sealed
+Vanilla cases from both 26.4 and 26.4.1. This does not implement live
+blending, structure influence or `blend_density`.
 
 ```sh
 python3 tools/parity_inventory.py --upstream "$PINNED_UPSTREAM" \
@@ -101,12 +110,13 @@ python3 tools/parity_inventory.py --upstream "$PINNED_UPSTREAM" \
   --density-direct-slice --probe density --gate observe --report target/density-slice.json
 ```
 
-The complete selected sweep classifies 842 sealed cases: 51 gradients,
-17 distance-to-point cases and 13 axis slices match on both references;
-761 remain unimplemented. Java needs no local game data for this replay;
-the original adapter needs the verified local bundle in its
-[reference checkout](JAVA-ORACLE.md#full-parity-inventory). This does not
-close a density gate or enable live terrain generation.
+With only this flag, 84 of 842 cases match the sealed Vanilla corpus
+under both `baseline` and `faf2c24c`: 51 gradients, 17 distance cases,
+13 axis slices and three markers. The remaining 758 are unimplemented
+in this slice. Java needs no local game data; a fresh comparison
+against the original adapter additionally needs the verified local
+bundle in its [reference checkout](JAVA-ORACLE.md#full-parity-inventory).
+This does not close a density gate or enable live terrain generation.
 
 ## Unary density slice
 
