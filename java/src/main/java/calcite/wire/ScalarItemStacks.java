@@ -342,6 +342,22 @@ public final class ScalarItemStacks {
     /** Detached stock map IDs in addition to the presentation projection. */
     public PlayContainerPackets.StackCodec<Stack> stockMapCodec() { return slotCodec(View.STOCK_MAP); }
 
+    /** ItemStackTemplate uses item before count and cannot represent an empty stack. */
+    public PlayContainerPackets.StackCodec<Stack> stockTemplateCodec() {
+        return new PlayContainerPackets.StackCodec<>() {
+            @Override public Stack read(PacketReader reader) throws ProtocolException {
+                try {
+                    return readStack(reader, false, View.STOCK_MAP, new StockTree(), 0, true);
+                } catch (UnsupportedStack e) {
+                    throw new ProtocolException(e.getMessage());
+                }
+            }
+            @Override public void write(PacketWriter writer, Stack value) throws ProtocolException {
+                writeStack(writer, value, false, View.STOCK_MAP, new StockTree(), 0, true);
+            }
+        };
+    }
+
     private PlayContainerPackets.StackCodec<Stack> slotCodec(View view) {
         return new PlayContainerPackets.StackCodec<>() {
             @Override public Stack read(PacketReader reader) throws ProtocolException {

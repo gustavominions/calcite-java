@@ -75,7 +75,7 @@ public final class PlayParticlePackets {
     public enum Randomization { DEFAULT, ALTERNATIVE, ALTERNATIVE_WITH_SPEED }
     private static final Randomization[] RANDOMIZATION = Randomization.values();
     public sealed interface Options permits Simple, Block, IntegerOption, Decimal, Color, GeyserImpulse,
-            Spell, Dust, DustTransition, BlockVibration, Trail, Shriek {}
+            Spell, Dust, DustTransition, BlockVibration, Trail, Shriek, ItemTemplate {}
     public enum Simple implements Options { INSTANCE }
     /** A global block state ID, not a block type ID. */
     public record Block(int state) implements Options {
@@ -94,6 +94,9 @@ public final class PlayParticlePackets {
     }
     public record Trail(double targetX, double targetY, double targetZ, int color, int duration) implements Options {}
     public record Shriek(int delay) implements Options {}
+    public record ItemTemplate(ScalarItemStacks.Stack stack) implements Options {
+        public ItemTemplate { Objects.requireNonNull(stack); }
+    }
 
     public record Particle(Type type, Options options) {
         public Particle {
@@ -153,7 +156,7 @@ public final class PlayParticlePackets {
             }
             case TRAIL -> new Trail(r.f64(), r.f64(), r.f64(), r.i32(), r.varInt());
             case SHRIEK -> new Shriek(r.varInt());
-            case ITEM_TEMPLATE -> throw new ProtocolException("item-template particles are not implemented");
+            case ITEM_TEMPLATE -> new ItemTemplate(ScalarItemStacks.builtin().stockTemplateCodec().read(r));
         };
     }
     private static Layout shape(Options value) {
@@ -170,9 +173,10 @@ public final class PlayParticlePackets {
             case BlockVibration ignored -> Layout.BLOCK_VIBRATION;
             case Trail ignored -> Layout.TRAIL;
             case Shriek ignored -> Layout.SHRIEK;
+            case ItemTemplate ignored -> Layout.ITEM_TEMPLATE;
         };
     }
-    private static void writeOptions(PacketWriter w, Options value) {
+    private static void writeOptions(PacketWriter w, Options value) throws ProtocolException {
         switch (value) {
             case Simple ignored -> { }
             case Block block -> w.varInt(block.state());
@@ -186,6 +190,7 @@ public final class PlayParticlePackets {
             case BlockVibration v -> w.varInt(0).i64(v.target().pack()).varInt(v.arrivalTicks());
             case Trail t -> w.f64(t.targetX()).f64(t.targetY()).f64(t.targetZ()).i32(t.color()).varInt(t.duration());
             case Shriek s -> w.varInt(s.delay());
+            case ItemTemplate t -> ScalarItemStacks.builtin().stockTemplateCodec().write(w, t.stack());
         }
     }
 }
