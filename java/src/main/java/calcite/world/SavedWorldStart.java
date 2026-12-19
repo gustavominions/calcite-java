@@ -1051,8 +1051,9 @@ public final class SavedWorldStart implements AutoCloseable {
                 if((current.isPresent()&&current.get().from()!=PlayerSaveFiles.From.CURRENT)||
                         !before.equals(current.map(PlayerSaveFiles.Loaded::data)))
                     throw new IOException("player data changed after pose preparation");
+                var ready=PlayerSaveFiles.prepare(id,data);
                 if(terrain!=null&&!terrain.chunks().isEmpty())writeEditedTerrain(realm,terrain);
-                new PlayerSaveFiles(directory("players/data",false),Clock.systemUTC()).save(id,data);
+                new PlayerSaveFiles(directory("players/data",false),Clock.systemUTC()).savePrepared(ready);
             }
         }
     }

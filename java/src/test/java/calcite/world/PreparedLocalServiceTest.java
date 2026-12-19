@@ -2,6 +2,7 @@ package calcite.world;
 
 import calcite.ServerMain;
 import calcite.game.Vec3;
+import calcite.runtime.PlayerSaveFiles;
 import calcite.runtime.PreparedLocalService;
 import calcite.runtime.PreparedWorldPlay;
 import calcite.runtime.SavedPlayerPosition.Position;
@@ -11,6 +12,11 @@ import calcite.wire.ConfigurationPackets;
 import calcite.wire.LoginConfigurationSession.Result;
 import calcite.wire.LoginPackets;
 import calcite.wire.MinecraftProtocol;
+import calcite.wire.NbtCodec;
+import calcite.wire.NbtCodec.ByteTag;
+import calcite.wire.NbtCodec.CompoundTag;
+import calcite.wire.NbtCodec.ListTag;
+import calcite.wire.NbtCodec.Tag;
 import calcite.wire.PacketReader;
 import calcite.wire.PacketRegistry;
 import calcite.wire.PinnedVanillaRegistrySnapshot;
@@ -20,8 +26,11 @@ import calcite.wire.PlayMovementPackets;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Clock;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -76,13 +85,45 @@ public final class PreparedLocalServiceTest {
                 var at = PreparedWorldEditTest.TARGET;
                 equal(PreparedWorldEditTest.STATE, feed.readLoaded(at.chunk()).orElseThrow().world().block(at.x(), at.y(), at.z()));
             }
-            System.out.println("Prepared local service: owner stop → peer drain → storage flush/reopen; tick failure leaves both files unchanged"
+            refusePlayerEncodingBeforeTerrain(Files.createDirectory(root.resolve("unencodable")),registry);
+            System.out.println("Prepared local service: owner stop → peer drain → storage flush/reopen; tick and player-encoding failures leave both files unchanged"
                     + (args.length == 0 ? "" : " (production classes loaded from the packaged JAR)"));
         } finally {
             try (var files = Files.walk(root)) {
                 for (var p : files.sorted(Comparator.reverseOrder()).toList()) Files.delete(p);
             }
         }
+    }
+
+    private static void refusePlayerEncodingBeforeTerrain(Path root,PinnedVanillaRegistrySnapshot registry)throws Exception {
+        PreparedWorldEditTest.seed(root,ID);
+        var store=new PlayerSaveFiles(root.resolve("players/data"),Clock.systemUTC());
+        var existing=store.load(ID).orElseThrow().data();
+        // A valid save fills the tag budget. The normal close adds the final UUID tag.
+        equal(false,existing.children().containsKey("UUID"));
+        var fields=new LinkedHashMap<>(existing.children());
+        int padding=NbtCodec.DEFAULT_LIMITS.tags()-tagCount(existing)-1;
+        fields.put("FixturePadding",new ListTag(1,Collections.nCopies(padding,new ByteTag((byte)0))));
+        var atLimit=new CompoundTag(fields);
+        equal(NbtCodec.DEFAULT_LIMITS.tags(),tagCount(atLimit));
+        store.save(ID,atLimit);
+        equal(atLimit,store.load(ID).orElseThrow().data());
+        var before=SavedWorldTcpAdmissionTest.bytesByRelativePath(root);
+        try {
+            launch(root,registry,false);
+            throw new AssertionError("unencodable player save was reported as saved");
+        } catch(IOException expected) {
+            equal("NBT tag or depth budget exceeded",expected.getMessage());
+        }
+        SavedWorldTcpAdmissionTest.checkSavedBytes(root,before);
+    }
+
+    private static int tagCount(Tag tag) {
+        return 1+switch(tag) {
+            case CompoundTag compound -> compound.children().values().stream().mapToInt(PreparedLocalServiceTest::tagCount).sum();
+            case ListTag list -> list.elements().stream().mapToInt(PreparedLocalServiceTest::tagCount).sum();
+            default -> 0;
+        };
     }
 
     private static void launch(Path root, PinnedVanillaRegistrySnapshot registry, boolean fail) throws Exception {

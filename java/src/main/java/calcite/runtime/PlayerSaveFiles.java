@@ -89,15 +89,48 @@ public final class PlayerSaveFiles {
         catch(IOException unreadable){if(broken!=null)unreadable.addSuppressed(broken);throw unreadable;}
     }
 
-    public synchronized void save(UUID player,CompoundTag data)throws IOException {
-        if(readOnly)throw new IOException("player saves were opened read-only");
+    /** A destination UUID and its validated save bytes, with no filesystem state or permission. */
+    public static final class PreparedSave {
+        private final UUID player;
+        private final byte[] compressed;
+
+        private PreparedSave(UUID player,byte[] compressed) {
+            this.player=player;
+            this.compressed=compressed;
+        }
+    }
+
+    /** Validate and encode the exact snapshot before a coupled caller begins any disk writes. */
+    public static PreparedSave prepare(UUID player,CompoundTag data)throws IOException {
+        Objects.requireNonNull(player);
         requireVersion(Objects.requireNonNull(data));
         byte[] compressed=gzip(data);
+        if(compressed.length>COMPRESSED_LIMIT)throw new IOException("compressed player save exceeds input limit");
+        return new PreparedSave(player,compressed);
+    }
+
+    public synchronized void save(UUID player,CompoundTag data)throws IOException {
+        ensureWritable();
+        publish(prepare(player,data));
+    }
+
+    /** Publish the already encoded snapshot. The caller still owns its before-image checks. */
+    public synchronized void savePrepared(PreparedSave ready)throws IOException {
+        ensureWritable();
+        publish(Objects.requireNonNull(ready));
+    }
+
+    private void ensureWritable()throws IOException {
+        if(readOnly)throw new IOException("player saves were opened read-only");
+    }
+
+    private void publish(PreparedSave ready)throws IOException {
+        UUID player=ready.player;
         Path primary=file(player,".dat"),old=file(player,".dat_old");
         regularIfPresent(primary);regularIfPresent(old);
         var replacement=Files.createTempFile(folder,player+"-",".dat");
         try{
-            putAndSync(replacement,compressed);
+            putAndSync(replacement,ready.compressed);
             // Snapshot the existing primary first, leaving it visible until replacement completes.
             try{preserve(primary,old);}catch(NoSuchFileException fresh){}
             Files.move(replacement,primary,ATOMIC_MOVE,REPLACE_EXISTING);

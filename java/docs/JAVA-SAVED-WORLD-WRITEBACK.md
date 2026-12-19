@@ -24,6 +24,11 @@ is refused before any entry is written: the existing header refers to the
 same sidecar name until the new header is published. Same-format external
 writes and replacements that fit inline are still supported.
 
+For the coupled editable close, the player snapshot is validated and
+encoded before the first terrain write. The storage lane publishes those
+same bytes after terrain; an unencodable player snapshot is refused before
+any terrain publication.
+
 An I/O failure after a successful preflight can leave a partial
 multi-region commit. A same-format external replacement and player data
 are not journaled with the region header. The plan does not claim crash

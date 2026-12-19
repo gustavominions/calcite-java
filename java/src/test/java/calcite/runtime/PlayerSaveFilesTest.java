@@ -30,7 +30,18 @@ public final class PlayerSaveFilesTest {
             eq(store.load(ID),Optional.empty());
             store.save(ID,record(20,PlayerSaveFiles.VERSION));
             eq(Files.exists(backup),false);
-            store.save(ID,record(7,PlayerSaveFiles.VERSION));
+            var data=record(7,PlayerSaveFiles.VERSION);
+            var ready=PlayerSaveFiles.prepare(ID,data);
+            eq(x(store.load(ID).orElseThrow()),20.0);
+            eq(Files.exists(backup),false);
+            try{PlayerSaveFiles.readOnly(dir).savePrepared(ready);throw new AssertionError("prepared bytes bypassed read-only");}
+            catch(IOException expected){eq(expected.getMessage(),"player saves were opened read-only");}
+            eq(x(store.load(ID).orElseThrow()),20.0);
+            eq(Files.exists(backup),false);
+            var witness=dir.resolve("witness.gz");
+            writeGzip(witness,data);
+            store.savePrepared(ready);
+            eq(Arrays.mismatch(Files.readAllBytes(current),Files.readAllBytes(witness)),-1);
             eq(x(store.load(ID).orElseThrow()),7.0);
             try(var stream=new java.util.zip.GZIPInputStream(Files.newInputStream(backup))){
                 var c=(CompoundTag)NbtCodec.readNamed(stream.readAllBytes(),NbtCodec.DEFAULT_LIMITS).tag();
