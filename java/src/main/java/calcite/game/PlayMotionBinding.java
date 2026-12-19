@@ -146,6 +146,12 @@ public final class PlayMotionBinding {
         return moved;
     }
     public AuthoritativeMovement.Snapshot snapshot() { return controller.snapshot(); }
+    public void gliding(boolean enabled) { controller.gliding(enabled); }
+    public void velocity(calcite.game.Vec3 velocity) {
+        var old=controller.snapshot().physics();
+        controller.updatePhysics(new AuthoritativeMovement.Physics(old.position(),velocity,old.onGround(),
+                old.horizontalCollision(),old.verticalCollision(),old.verticalBelow(),old.supportingBlock(),old.blockless()));
+    }
     public void useItemRotation(float yaw,float pitch) { controller.useItemRotation(yaw,pitch); }
 
     public static byte[] encodeTeleport(Teleport teleport) {

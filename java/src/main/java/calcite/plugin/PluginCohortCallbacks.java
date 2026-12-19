@@ -52,6 +52,20 @@ public final class PluginCohortCallbacks implements PreparedCohortService.AfterT
     @Override public Optional<List<byte[]>> command(PreparedCohortService.Player player, String command) throws IOException {
         return next.command(player, command);
     }
+    @Override public int operatorLevel(UUID id) { return next.operatorLevel(id); }
+    @Override public PreparedCohortService.PlacementDecision blockPlacement(PreparedCohortService.BlockPlacement event)throws IOException {
+        return next.blockPlacement(event);
+    }
+    @Override public PreparedCohortService.BreakDecision blockBreak(PreparedCohortService.BlockBreak event)throws IOException {
+        return next.blockBreak(event);
+    }
+    @Override public boolean allowProjectileHit(String dimension,calcite.runtime.LiveItemEntities.ProjectileImpact impact)throws IOException {
+        return next.allowProjectileHit(dimension,impact);
+    }
+    @Override public Optional<List<byte[]>> command(PreparedCohortService.Player player,String command,
+            List<PreparedCohortService.Player> players,PreparedCohortService.CommandAccess access)throws IOException {
+        return next.command(player,command,players,access);
+    }
     @Override public calcite.wire.CommandTreePacket.Tree commandTree(PreparedCohortService.Player player,
             calcite.wire.CommandTreePacket.Tree stock) { return next.commandTree(player, stock); }
 

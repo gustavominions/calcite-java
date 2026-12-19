@@ -35,10 +35,30 @@ public final class PreparedCohortService {
                     drainTimeout.compareTo(Duration.ofSeconds(30))>0)throw new IllegalArgumentException("invalid cohort policy");
         }
     }
-    public record Player(UUID id,String name,int entity,String dimension,AuthoritativeMovement.Snapshot motion) {
-        public Player(UUID id,int entity,String dimension,AuthoritativeMovement.Snapshot motion){this(id,"",entity,dimension,motion);}
+    public record Player(UUID id,String name,int entity,String dimension,AuthoritativeMovement.Snapshot motion,int level,
+                         int food,float saturation,int selectedSlot) {
+        public Player(UUID id,String name,int entity,String dimension,AuthoritativeMovement.Snapshot motion,int level){
+            this(id,name,entity,dimension,motion,level,-1,0,-1);
+        }
+        public Player(UUID id,String name,int entity,String dimension,AuthoritativeMovement.Snapshot motion){
+            this(id,name,entity,dimension,motion,0);
+        }
+        public Player(UUID id,int entity,String dimension,AuthoritativeMovement.Snapshot motion){this(id,"",entity,dimension,motion,0);}
     }
     public record Interaction(Player source,Player target,calcite.wire.PlayPeerInteraction.Request request) {}
+    public record ResidentInteraction(Player source,UUID target,calcite.wire.PlayPeerInteraction.Request request) {}
+    public record BlockPlacement(Player player,calcite.game.BlockPos pos,calcite.game.BlockPos against,
+                                 int state,boolean cancelled) {}
+    public record PlacementDecision(int state,boolean cancelled) {}
+    public record BlockBreak(Player player,calcite.game.BlockPos pos,int state,
+                             List<calcite.wire.ScalarItemStacks.Stack> drops,boolean cancelled,boolean clearDrops) {
+        public BlockBreak { drops=List.copyOf(drops); }
+    }
+    public record BreakDecision(boolean cancelled,boolean clearDrops) {}
+    /** Short-lived owner-thread access for authorized stock command handlers. */
+    @FunctionalInterface public interface CommandAccess {
+        boolean give(List<UUID> players,calcite.wire.ScalarItemStacks.Stack item,int count)throws IOException;
+    }
     /** A trusted host request, prepared off the tick owner before changing the live player. */
     public record Transfer(UUID player,String dimension,BlockPos feet,AuthoritativeMovement.Angles facing,
                            Optional<PlayDimensionTransition.Rain> rain) {
@@ -63,6 +83,16 @@ public final class PreparedCohortService {
         default void interacted(Interaction interaction)throws IOException {}
         /** Let cancellable plugin adapters settle the interaction before gameplay changes. */
         default boolean allowInteraction(Interaction interaction)throws IOException { interacted(interaction);return true; }
+        default boolean allowResidentInteraction(ResidentInteraction interaction)throws IOException { return true; }
+        /** Runs before a validated live placement is committed. */
+        default PlacementDecision blockPlacement(BlockPlacement event)throws IOException {
+            return new PlacementDecision(event.state(),event.cancelled());
+        }
+        default BreakDecision blockBreak(BlockBreak event)throws IOException {
+            return new BreakDecision(event.cancelled(),event.clearDrops());
+        }
+        /** Return false to let the projectile pass through the proposed hit. */
+        default boolean allowProjectileHit(String dimension,LiveItemEntities.ProjectileImpact impact)throws IOException { return true; }
         default List<Transfer> transfers(long tick,List<Player> players)throws IOException { return List.of(); }
         default void transferred(TransferResult result)throws IOException {}
         /** Execute an unsigned command for this verified player on the world owner. */
@@ -70,6 +100,10 @@ public final class PreparedCohortService {
         /** The live, admitted players at the moment the command is dispatched. */
         default Optional<List<byte[]>> command(Player player,String command,List<Player> players)throws IOException {
             return command(player,command);
+        }
+        default Optional<List<byte[]>> command(Player player,String command,List<Player> players,
+                CommandAccess access)throws IOException {
+            return command(player,command,players);
         }
         /** Project the commands visible to a newly admitted player. Runs on the world owner. */
         default calcite.wire.CommandTreePacket.Tree commandTree(Player player,calcite.wire.CommandTreePacket.Tree stock) {
@@ -99,6 +133,12 @@ public final class PreparedCohortService {
         default java.util.Map<String,byte[]> drainClockUpdates(PinnedVanillaRegistrySnapshot registry)throws IOException {
             return java.util.Map.of();
         }
+        default Optional<calcite.wire.PlayJoinPackets.DifficultyChange> difficulty(){return Optional.empty();}
+        /** Apply an authorized difficulty command. False means the requested value was already set. */
+        default boolean changeDifficulty(calcite.wire.PlayJoinPackets.Difficulty value)throws IOException {
+            throw new IOException("difficulty writes are unavailable");
+        }
+        default Optional<byte[]> drainDifficultyUpdate(){return Optional.empty();}
         default Optional<LiveSimulationHooks> liveHooks(String dimension)throws IOException { return Optional.empty(); }
         /** Bind the cohort-wide entity ID allocator on the world owner before ticking. */
         default void bindEntityIds(java.util.function.IntSupplier ids)throws IOException {}
@@ -236,7 +276,26 @@ public final class PreparedCohortService {
                                     catch(IOException|RuntimeException failure){owner.close();throw failure;}
                                 }
                                 owner.withCohortCollision(box->clearOfPlayers(gates,owner,box));
+                                owner.withCohortBlockPlacement((pos,against,state)->{
+                                    var source=owner.peerState().orElse(null);
+                                    if(source==null)return new PlacementDecision(state,true);
+                                    return afterTick.blockPlacement(new BlockPlacement(player(source),pos,against,state,false));
+                                });
+                                owner.withCohortBlockBreak((pos,state,drops)->{
+                                    var source=owner.peerState().orElse(null);
+                                    if(source==null)return new BreakDecision(true,false);
+                                    return afterTick.blockBreak(new BlockBreak(player(source),pos,state,drops,false,false));
+                                });
                                 owner.withCohortInput((source,request)->{
+                                    if(request.kind()==calcite.wire.PlayPeerInteraction.Kind.ATTACK){
+                                        var resident=owner.residentTarget(request.entity());
+                                        if(resident.isPresent()){
+                                            if(afterTick.allowResidentInteraction(new ResidentInteraction(
+                                                    player(source),resident.orElseThrow(),request)))
+                                                owner.attackResident(request.entity());
+                                            return;
+                                        }
+                                    }
                                     if(!tracking.paired(source.entity(),request.entity()))return;
                                     for(var other:gates.snapshot()){
                                         if(other.owner==null||other.closed)continue;
@@ -259,9 +318,28 @@ public final class PreparedCohortService {
                                     var source=owner.peerState().orElse(null);
                                     if(source==null)return Optional.empty();
                                     var present=new ArrayList<Player>();
+                                    var owners=new LinkedHashMap<UUID,PreparedWorldPlay>();
                                     for(var candidate:gates.snapshot())if(candidate.owner!=null&&!candidate.closed&&!candidate.finished)
-                                        candidate.owner.peerState().ifPresent(state->present.add(player(state)));
-                                    return afterTick.command(player(source),command,List.copyOf(present));
+                                        candidate.owner.peerState().ifPresent(state->{
+                                            var p=player(state);present.add(p);owners.put(p.id(),candidate.owner);
+                                        });
+                                    boolean[] active={true};
+                                    Thread caller=Thread.currentThread();
+                                    CommandAccess access=(targets,item,count)->{
+                                        if(!active[0]||Thread.currentThread()!=caller)throw new IllegalStateException("command access expired");
+                                        var work=new ArrayList<PreparedWorldPlay.GiveWork>();
+                                        for(var id:new java.util.LinkedHashSet<>(targets)){
+                                            var target=owners.get(id);
+                                            if(target==null)return false;
+                                            var plan=target.prepareCommandGive(item,count);
+                                            if(plan.isEmpty())return false;
+                                            work.add(plan.orElseThrow());
+                                        }
+                                        for(var plan:work)plan.commit();
+                                        return true;
+                                    };
+                                    try{return afterTick.command(player(source),command,List.copyOf(present),access);}
+                                    finally{active[0]=false;}
                                 });
                                 owner.withCohortCommandTree(afterTick::commandTree);
                                 return owner;
@@ -348,11 +426,14 @@ public final class PreparedCohortService {
                             if(state!=null&&updates.containsKey(state.dimension()))
                                 owner.sendPeer(List.of(updates.get(state.dimension())));
                         }
+                        var difficulty=ticketed.getNow(null).drainDifficultyUpdate();
+                        if(difficulty.isPresent())for(var owner:live)owner.sendPeer(List.of(difficulty.orElseThrow()));
                     }
                     tracking.update(live);
                     var players=new ArrayList<Player>();
                     for(var owner:live)owner.peerState().ifPresent(p->players.add(
-                            new Player(p.tab().id(),p.tab().name(),p.entity(),p.dimension(),p.motion())));
+                            new Player(p.tab().id(),p.tab().name(),p.entity(),p.dimension(),p.motion(),p.level(),
+                                    p.food(),p.saturation(),p.selectedSlot())));
                     if(worldFactory!=null)plates.update(ticketed.getNow(null),players);
                     for(var request:List.copyOf(afterTick.transfers(number,List.copyOf(players)))){
                         Slot selected=null;
@@ -437,7 +518,8 @@ public final class PreparedCohortService {
     }
 
     private static Player player(PreparedWorldPlay.PeerState state){
-        return new Player(state.tab().id(),state.tab().name(),state.entity(),state.dimension(),state.motion());
+        return new Player(state.tab().id(),state.tab().name(),state.entity(),state.dimension(),state.motion(),state.level(),
+                state.food(),state.saturation(),state.selectedSlot());
     }
 
     /** Called on the world owner, using only authoritative player boxes in the same dimension. */

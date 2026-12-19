@@ -154,11 +154,12 @@ public final class CalciteV1BlockBreak {
         return new Observation(result, result < 0 ? new byte[0] : bytes);
     }
 
-    private static final class State implements CalciteV1Core.EventState {
+    static final class State implements CalciteV1Core.EventState {
         private final long subject;
         private final Input original;
         private final Phase phase;
         private final boolean mutable;
+        private final boolean allowXp;
         private boolean cancelled;
         private boolean xpTouched;
         private int xp;
@@ -167,11 +168,15 @@ public final class CalciteV1BlockBreak {
         private byte[] input;
 
         State(long subject, Input original, Phase phase, boolean initial, boolean mutable) {
+            this(subject,original,phase,initial,mutable,null,true);
+        }
+        State(long subject, Input original, Phase phase, boolean initial, boolean mutable,ListTag suppliedDrops,boolean allowXp) {
             this.subject = subject;
             this.original = original;
             this.phase = phase;
             this.cancelled = initial;
             this.mutable = mutable;
+            this.allowXp=allowXp;
             xp = original.xp();
             var entries = new ArrayList<Tag>(original.drops().size());
             for (Stack item : original.drops()) {
@@ -180,12 +185,14 @@ public final class CalciteV1BlockBreak {
                 fields.put("id", new StringTag(item.id()));
                 entries.add(new CompoundTag(fields));
             }
-            currentDrops = new ListTag(entries.isEmpty() ? 0 : 10, entries);
+            currentDrops = suppliedDrops==null?new ListTag(entries.isEmpty() ? 0 : 10, entries):suppliedDrops;
             input = frame(subject, original, xp, currentDrops);
-            if (input.length > MAX_BYTES) throw new IllegalArgumentException("break frame too large for rehearsal");
+            if (input.length > (suppliedDrops==null?MAX_BYTES:65_536))
+                throw new IllegalArgumentException("break frame too large");
         }
 
         @Override public byte[] input() { return input; }
+        boolean dropsCleared(){return dropEdit==Drops.CLEAR;}
         @Override public int cancel(boolean requested) {
             if (!mutable || !phase.cancellable) return DENIED;
             cancelled = requested;
@@ -197,6 +204,7 @@ public final class CalciteV1BlockBreak {
             if (!"xp".equals(name) && !"drops".equals(name))
                 return switch (name) { case "player", "pos", "state" -> DENIED; default -> NOT_FOUND; };
             boolean editsXp = "xp".equals(name);
+            if(editsXp&&!allowXp)return DENIED;
             if (!mutable || (editsXp ? phase.fixedXp : phase.fixedDrops)) return DENIED;
             if (length == 0 || length > MAX_BYTES) return BAD_ARGUMENT;
             final Tag decoded;

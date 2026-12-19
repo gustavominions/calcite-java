@@ -70,11 +70,17 @@ final class LivePlayerEnvironment {
     private byte flags(AuthoritativeMovement.Snapshot motion) {
         var pose=motion.profile().body().pose();
         return (byte)((fire>0?1:0)|(pose==calcite.game.PlayerPose.CROUCHING?2:0)
-                |(pose==calcite.game.PlayerPose.SWIMMING?16:0));
+                |(pose==calcite.game.PlayerPose.SWIMMING?16:0)|(motion.profile().body().gliding()?128:0));
     }
     List<PlayEntityMetadata.Field> metadata(int air,AuthoritativeMovement.Snapshot motion) {
         return List.of(new PlayEntityMetadata.Field(0,new PlayEntityMetadata.Tiny(flags(motion))),
-                new PlayEntityMetadata.Field(1,new PlayEntityMetadata.IntegerField(1,air)));
+                new PlayEntityMetadata.Field(1,new PlayEntityMetadata.IntegerField(1,air)),
+                new PlayEntityMetadata.Field(6,new PlayEntityMetadata.IntegerField(20,motion.profile().body().pose().wireId())));
+    }
+    byte[] glideMetadata(int entity,AuthoritativeMovement.Snapshot motion)throws IOException {
+        return PlayEntityMetadata.write(new PlayEntityMetadata.Update(entity,List.of(
+                new PlayEntityMetadata.Field(0,new PlayEntityMetadata.Tiny(flags(motion))),
+                new PlayEntityMetadata.Field(6,new PlayEntityMetadata.IntegerField(20,motion.profile().body().pose().wireId())))));
     }
     void reset() { fire=-20;fall=0;previousY=null;previousLevel=null;sentAir=300;sentBurning=false; }
     CompoundTag write(CompoundTag prior) {

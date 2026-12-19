@@ -175,6 +175,27 @@ public final class ChicoryEndpoint implements AutoCloseable {
         if (session == null) throw new IllegalStateException("no managed session");
         return session.interactEntity(region, players, source, target, hand, priority, subscriptions, cancelled, tick);
     }
+    public CalciteV1EndpointSession.PlacementResult blockPlacement(CalciteV1AdmissionView.Region region,
+            CalciteV1PlayerView players,long source,calcite.world.BlockPos pos,calcite.world.BlockPos against,int state,
+            calcite.plugin.CalciteV1JoinQuit.Priority priority,int subscriptions,boolean cancelled,long tick) {
+        check(State.LOADED);
+        if(session==null)throw new IllegalStateException("no managed session");
+        return session.blockPlacement(region,players,source,pos,against,state,priority,subscriptions,cancelled,tick);
+    }
+    public CalciteV1EndpointSession.BreakResult blockBreak(CalciteV1AdmissionView.Region region,
+            CalciteV1PlayerView players,long source,calcite.world.BlockPos pos,int state,List<NbtCodec.CompoundTag> drops,
+            CalciteV1JoinQuit.Priority priority,int subscriptions,boolean cancelled,long tick) {
+        check(State.LOADED);
+        if(session==null)throw new IllegalStateException("no managed session");
+        return session.blockBreak(region,players,source,pos,state,drops,priority,subscriptions,cancelled,tick);
+    }
+    public CalciteV1EndpointSession.ProjectileResult projectileHit(CalciteV1AdmissionView.Region region,
+            CalciteV1PlayerView players,long projectile,long entity,calcite.world.BlockPos pos,
+            CalciteV1JoinQuit.Priority priority,int subscriptions,boolean cancelled,long tick) {
+        check(State.LOADED);
+        if(session==null)throw new IllegalStateException("no managed session");
+        return session.projectileHit(region,players,projectile,entity,pos,priority,subscriptions,cancelled,tick);
+    }
 
     /** Execute a host-resolved command; replies are published only on a successful guest return. */
     public CalciteV1EndpointSession.Result command(boolean global, CalciteV1AdmissionView.Region region,

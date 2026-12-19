@@ -1,0 +1,59 @@
+package calcite.runtime;
+
+import calcite.game.AuthoritativeMovement;
+import calcite.game.CombatRules;
+import calcite.game.PlayMotionBinding;
+import calcite.game.Vec3;
+import calcite.wire.PackedVelocity;
+import calcite.wire.PinnedVanillaRegistrySnapshot;
+import calcite.wire.PlayCombatPackets;
+import calcite.wire.PlayEntityPackets;
+import java.io.IOException;
+import java.util.*;
+
+/** Applies dimension-owned melee strikes to the actual player's hurt and movement owners. */
+final class LiveMobDamage {
+    private LiveItemEntities source;
+    private long last;
+    List<byte[]> tick(LiveItemEntities items,PlayMotionBinding motion,StockPlayVitals vitals,
+                      StockPlayInventoryOwner inventory,PinnedVanillaRegistrySnapshot registry,int entity,
+                      int difficulty,boolean canDie)throws IOException{
+        if(source!=items){
+            source=items;last=0;
+            for(var e:items.mobAttacks())last=Math.max(last,e.serial());
+            return List.of();
+        }
+        var out=new ArrayList<byte[]>();
+        for(var e:items.mobAttacks()){
+            if(e.serial()<=last)continue;
+            last=e.serial();
+            var p=motion.snapshot();var mode=p.profile().mode();
+            if(!e.target().equals(playerId)||difficulty==0||!p.loaded()||p.awaitingTeleport()
+                    ||!p.profile().body().alive()||vitals.health()<=0
+                    ||mode==AuthoritativeMovement.Mode.CREATIVE||mode==AuthoritativeMovement.Mode.SPECTATOR)continue;
+            float amount=difficulty==1?Math.min(e.damage()/2+1,e.damage()):difficulty==3?e.damage()*1.5f:e.damage();
+            var hit=vitals.hit(amount,inventory,canDie);
+            if(!hit.accepted())continue;
+            int type=registry.networkId("minecraft:damage_type","minecraft:mob_attack")
+                    .orElseThrow(()->new IOException("missing mob attack damage type"));
+            out.add(new PlayCombatPackets.Damage(entity,type,OptionalInt.of(e.attacker()),OptionalInt.of(e.attacker()),
+                    Optional.empty()).encode());
+            if(hit.full()){
+                var at=p.position();double dx=e.position().x()-at.x(),dz=e.position().z()-at.z();
+                float yaw=(float)(Math.toDegrees(Math.atan2(dz,dx))-p.facing().yaw());
+                out.add(new PlayCombatPackets.HurtAnimation(entity,yaw).encode());
+                double resistance=Math.clamp(StockEquipmentSlots.attribute(inventory.equipment(),
+                        "minecraft:knockback_resistance",0),0,1);
+                var velocity=CombatRules.knockMotion(new CombatRules.Knock(CombatRules.Kind.HURT,.4,resistance,
+                        new Vec3(dx,0,dz)),p.physics().velocity(),p.physics().onGround()).orElse(p.physics().velocity());
+                motion.velocity(velocity);
+                out.add(PlayEntityPackets.write(new PlayEntityPackets.Velocity(entity,false,
+                        new PackedVelocity.Vec(velocity.x(),velocity.y(),velocity.z()))));
+            }
+            out.add(vitals.healthPacket());
+        }
+        return List.copyOf(out);
+    }
+    private UUID playerId;
+    void bindPlayer(UUID id){playerId=Objects.requireNonNull(id);}
+}

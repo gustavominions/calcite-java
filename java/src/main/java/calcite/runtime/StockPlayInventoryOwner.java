@@ -85,6 +85,68 @@ public final class StockPlayInventoryOwner {
     public int selected() { check(); return selected; }
     public PlayerInventory<Stack> inventory() { check(); return inventory; }
     public Stack held() { check(); return inventory.selected(selected); }
+    /** A detached command insertion plan. Overflow must be reserved before commit. */
+    final class GivePlan {
+        private final Stack[] before, after;
+        private final Stack offhandBefore, offhandAfter;
+        private final List<Stack> overflow;
+        private boolean used;
+        GivePlan(Stack[] before,Stack[] after,Stack offhandBefore,Stack offhandAfter,List<Stack> overflow) {
+            this.before=before;this.after=after;this.offhandBefore=offhandBefore;this.offhandAfter=offhandAfter;
+            this.overflow=List.copyOf(overflow);
+        }
+        List<Stack> overflow(){return overflow;}
+        void commit() {
+            check();
+            if(used||!Objects.equals(inventory.worn(PlayerInventory.Equipment.OFFHAND),offhandBefore))
+                throw new IllegalStateException("give inventory changed");
+            for(int n=0;n<before.length;n++)if(!Objects.equals(inventory.slot(n,selected),before[n]))
+                throw new IllegalStateException("give inventory changed");
+            used=true;
+            for(int n=0;n<after.length;n++)if(!Objects.equals(before[n],after[n]))inventory.setSlot(n,selected,after[n]);
+            if(!Objects.equals(offhandBefore,offhandAfter))inventory.setWorn(PlayerInventory.Equipment.OFFHAND,offhandAfter);
+        }
+    }
+    GivePlan prepareGive(Stack item,int count) {
+        check();
+        var prototype=new Stack(item.item(),1,item.patch());
+        int max=items.effective(prototype,Component.MAX_STACK_SIZE) instanceof NumberValue n?n.value():1;
+        if(count<1||count>max*100)throw new IllegalArgumentException("invalid give count");
+        var before=new Stack[PlayerInventory.SLOTS];
+        for(int n=0;n<before.length;n++)before[n]=inventory.slot(n,selected);
+        var after=before.clone();
+        Stack offhand=inventory.worn(PlayerInventory.Equipment.OFFHAND),offhandAfter=offhand;
+        int remaining=count;
+        // Stock insertion prefers the selected slot, then the offhand, then other stacks.
+        if(giveMerge(after[selected],prototype,max)) {
+            int moved=Math.min(remaining,max-after[selected].count());
+            after[selected]=new Stack(item.item(),after[selected].count()+moved,after[selected].patch());remaining-=moved;
+        }
+        if(remaining>0&&giveMerge(offhandAfter,prototype,max)) {
+            int moved=Math.min(remaining,max-offhandAfter.count());
+            offhandAfter=new Stack(item.item(),offhandAfter.count()+moved,offhandAfter.patch());remaining-=moved;
+        }
+        for(int n=0;n<after.length&&remaining>0;n++) {
+            if(!giveMerge(after[n],prototype,max))continue;
+            int moved=Math.min(remaining,max-after[n].count());
+            after[n]=new Stack(item.item(),after[n].count()+moved,after[n].patch());remaining-=moved;
+        }
+        for(int n=0;n<after.length&&remaining>0;n++)if(after[n]==null) {
+            int moved=Math.min(remaining,max);after[n]=new Stack(item.item(),moved,item.patch());remaining-=moved;
+        }
+        var overflow=new ArrayList<Stack>();
+        while(remaining>0){int moved=Math.min(remaining,max);overflow.add(new Stack(item.item(),moved,item.patch()));remaining-=moved;}
+        return new GivePlan(before,after,offhand,offhandAfter,overflow);
+    }
+    private boolean giveMerge(Stack stack,Stack item,int max) {
+        if(stack==null||stack.item()!=item.item()||stack.count()>=max)return false;
+        for(var component:Component.values())if(!Objects.equals(items.effective(stack,component),items.effective(item,component)))return false;
+        return true;
+    }
+    void broadcastCommandInventory(Consumer<byte[]> output)throws ProtocolException {
+        check();
+        if(table!=null)broadcastTable(output);else ingress.broadcast(output);
+    }
     /** Apply mending to equipped damaged stacks, returning the XP left to award. */
     int repairExperience(int amount) {
         check();
@@ -165,6 +227,44 @@ public final class StockPlayInventoryOwner {
         inventory.setMenuSlot(36 + selected, observed.count() == 1 ? null
                 : new Stack(observed.item(), observed.count() - 1, observed.patch()));
         return true;
+    }
+    /** Reserve the complete bucket result before the world is changed. */
+    Runnable prepareBucketExchange(Stack observed,Stack result,boolean creative,boolean pickup) {
+        check();
+        if(observed==null||result==null||!Objects.equals(held(),observed))return null;
+        var before=inventory.snapshot(selected);
+        if(creative&&!pickup)return ()->{};
+        if(creative) {
+            for(int i=0;i<PlayerInventory.SLOTS;i++){
+                Stack s=inventory.slot(i,selected);
+                if(s!=null&&s.item()==result.item())return ()->{};
+            }
+        }
+        var copy=PlayerInventory.restore(before.items(),before.equipment());
+        boolean swap=!creative&&observed.count()==1;
+        if(!swap)for(int n=0;n<=4;n++)if(inventory.menuSlot(n)!=null)return null;
+        if(!creative&&!swap)copy.setMenuSlot(36+selected,
+                new Stack(observed.item(),observed.count()-1,observed.patch()));
+        if(swap)copy.setMenuSlot(36+selected,result);
+        StockCursorReturn.Plan insertion=null;
+        if(!swap){
+            try{insertion=StockCursorReturn.plan(copy,selected,result).orElse(null);}
+            catch(ProtocolException unsupported){return null;}
+            if(insertion==null)return null;
+        }
+        var plan=insertion;
+        return ()->{
+            check();
+            if(!inventory.snapshot(selected).equals(before)||!Objects.equals(held(),observed))
+                throw new IllegalStateException("bucket inventory changed during use");
+            if(swap)inventory.setMenuSlot(36+selected,result);
+            else{
+                if(!creative)inventory.setMenuSlot(36+selected,
+                        new Stack(observed.item(),observed.count()-1,observed.patch()));
+                if(!plan.apply(inventory,selected,result))
+                    throw new IllegalStateException("bucket return changed during use");
+            }
+        };
     }
     /** Wear the observed tool after a successful ordinary break. */
     void wearHeld(Stack observed,int amount) {

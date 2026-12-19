@@ -1,6 +1,7 @@
 package calcite.runtime;
 
 import calcite.game.Vec3;
+import calcite.game.AuthoritativeMovement;
 import calcite.wire.NbtCodec.*;
 import calcite.wire.ScalarItemStacks;
 import calcite.wire.ScalarItemStacks.Component;
@@ -24,14 +25,15 @@ import java.util.random.RandomGenerator;
 
 /** Dimension-owned, saved free-flying firework rockets. Sidecar writes share the item owner. */
 final class LiveFireworks {
-    record View(int entity, UUID uuid, Vec3 position, Vec3 velocity, Stack stack, float yaw, float pitch) {}
-    record Event(long serial, int entity, Vec3 position, boolean burst, boolean colored, boolean large) {}
+    record View(int entity, UUID uuid, Vec3 position, Vec3 velocity, Stack stack, float yaw, float pitch, Integer attached) {}
+    record Event(long serial, int entity, Vec3 position, boolean burst, int explosions) {}
     private static final class Rocket {
         final int id;
         final UUID uuid;
         final CompoundTag original;
         final Stack stack;
         int life, lifetime;
+        Integer attached;
         Vec3 position, velocity;
         float yaw, pitch;
         Rocket(int id, UUID uuid, CompoundTag original, Stack stack, Vec3 position, Vec3 velocity, int life, int lifetime) {
@@ -49,13 +51,14 @@ final class LiveFireworks {
             fields.put("FireworksItem",StockItemData.toSavedPlay(stack));
             return new CompoundTag(fields);
         }
-        View view(){return new View(id,uuid,position,velocity,stack,yaw,pitch);}
+        View view(){return new View(id,uuid,position,velocity,stack,yaw,pitch,attached);}
     }
     private final LiveItemEntities.World world;
     private final IntSupplier ids;
     private final Supplier<UUID> uuids;
     private final Set<ChunkPos> dirty;
     private final Map<UUID,Rocket> rockets=new LinkedHashMap<>();
+    private final Map<Integer,AuthoritativeMovement.Snapshot> followers=new LinkedHashMap<>();
     private final ArrayDeque<Event> events=new ArrayDeque<>();
     private long serial;
     LiveFireworks(LiveItemEntities.World world,IntSupplier ids,Supplier<UUID> uuids,Set<ChunkPos> dirty){
@@ -79,6 +82,9 @@ final class LiveFireworks {
         return true;
     }
     boolean launch(Stack stack,Vec3 pos,RandomGenerator random)throws IOException {
+        return launch(stack,pos,random,null);
+    }
+    boolean launch(Stack stack,Vec3 pos,RandomGenerator random,Integer attached)throws IOException {
         var column=ChunkPos.containing(pos.x(),pos.z());
         if(!world.available(column)||!StockItemData.name(stack.item()).equals("minecraft:firework_rocket"))return false;
         var single=new Stack(stack.item(),1,stack.patch());
@@ -89,13 +95,30 @@ final class LiveFireworks {
         var velocity=new Vec3((random.nextDouble()-random.nextDouble())*.002297,.05,
                 (random.nextDouble()-random.nextDouble())*.002297);
         var rocket=new Rocket(id,uuid,new CompoundTag(Map.of()),single,pos,velocity,0,10*(1+flight)+random.nextInt(6)+random.nextInt(7));
+        rocket.attached=attached;
         rockets.put(uuid,rocket);dirty.add(column);return true;
     }
+    void follow(int entity,AuthoritativeMovement.Snapshot player){followers.put(entity,player);}
+    int attachedCount(int entity){return (int)rockets.values().stream().filter(r->r.attached!=null&&r.attached==entity).count();}
     void tick(Collection<ChunkPos> active,LiveExperienceOrbs.Activate activate)throws IOException {
         var ticking=Set.copyOf(active);
         for(var r:List.copyOf(rockets.values())){
             var from=r.column();if(!ticking.contains(from))continue;
             if(r.life==0)event(r,false);
+            if(r.attached!=null){
+                var player=followers.get(r.attached);
+                if(player!=null){
+                    var p=player.position();
+                    var to=ChunkPos.containing(p.x(),p.z());
+                    if(world.available(to)){
+                        if(!from.equals(to))activate.at(to);
+                        r.position=p;r.velocity=player.physics().velocity();dirty.add(to);
+                    }
+                }
+                dirty.add(from);r.life++;
+                if(r.life>r.lifetime){event(r,true);rockets.remove(r.uuid);}
+                continue;
+            }
             var v=r.velocity;
             var next=new Vec3(v.x()*1.15,v.y()+.04,v.z()*1.15);
             // Bound collision scans for unusually long flight durations or edited saves.
@@ -117,6 +140,7 @@ final class LiveFireworks {
             boolean colored=explosions(r)>0;
             if(r.life>r.lifetime||hit&&colored){event(r,true);rockets.remove(r.uuid);}
         }
+        followers.clear();
     }
     private static float turn(float old,float target){
         float delta=(target-old)%360; if(delta>=180)delta-=360;if(delta< -180)delta+=360;
@@ -126,9 +150,7 @@ final class LiveFireworks {
         return ScalarItemStacks.builtin().effective(r.stack,Component.FIREWORKS) instanceof Fireworks fw?fw.explosions().size():0;
     }
     private void event(Rocket r,boolean burst){
-        boolean large=ScalarItemStacks.builtin().effective(r.stack,Component.FIREWORKS) instanceof Fireworks fw
-                &&fw.explosions().stream().anyMatch(e->e.shape()==ScalarItemStacks.FireworkShape.LARGE_BALL);
-        events.addLast(new Event(++serial,r.id,r.position,burst,explosions(r)>0,large));
+        events.addLast(new Event(++serial,r.id,r.position,burst,explosions(r)));
         while(events.size()>4096)events.removeFirst();
     }
     List<View> views(){return rockets.values().stream().map(Rocket::view).toList();}

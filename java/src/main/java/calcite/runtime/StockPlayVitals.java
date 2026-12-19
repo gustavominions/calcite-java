@@ -93,6 +93,9 @@ public final class StockPlayVitals {
         return amplifier<0?damage:Math.max(0,damage*(25-(amplifier+1)*5)/25F);
     }
     public float health(){check();return status.health();}
+    byte[] glideMetadata(int entity,calcite.game.AuthoritativeMovement.Snapshot motion)throws java.io.IOException {
+        check();return environment.glideMetadata(entity,motion);
+    }
     /** Apply a plain survival hit only when this owner can retain the result safely. */
     public PlayerHurt.Result hit(float damage, StockPlayInventoryOwner inventory){return hit(damage,inventory,false);}
     public PlayerHurt.Result hit(float damage, StockPlayInventoryOwner inventory,boolean allowDeath){

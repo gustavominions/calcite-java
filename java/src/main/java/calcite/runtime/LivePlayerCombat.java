@@ -41,6 +41,15 @@ public final class LivePlayerCombat {
     }
     public void tick() { check(); attack.tick(); }
     public void reset() { check(); attack.reset(); }
+    Optional<PlayerAttack.Swing> swingResident(calcite.game.Aabb box) {
+        check();
+        var source=player.motion();var mode=source.profile().mode();
+        if(!player.alive()||!source.loaded()||source.awaitingTeleport()||
+                mode==calcite.game.AuthoritativeMovement.Mode.SPECTATOR)return Optional.empty();
+        var a=player.attackAttributes();var feet=source.position();
+        if(!PlayerAttack.inRange(new Vec3(feet.x(),feet.y()+a.eyeHeight(),feet.z()),box,a.range()))return Optional.empty();
+        return attack.swing(a.speed(),a.damage(),a.enchantedDelta(),a.smashBonus(),a.conditions());
+    }
     /** Relative direction used by the clientbound hurt animation. */
     public static float hurtYaw(Snapshot source, Snapshot target) {
         double dx = source.position().x() - target.position().x();

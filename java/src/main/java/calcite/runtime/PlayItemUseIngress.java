@@ -40,7 +40,8 @@ final class PlayItemUseIngress {
         if (pending >= 0) { out.accept(calcite.game.PlayDiggingBinding.ack(pending)); pending = -1; }
     }
 
-    void receive(byte[] body) throws ProtocolException {
+    void receive(byte[] body,LiveBlockUseIngress blocks,Consumer<byte[]> send,
+                 java.util.function.Predicate<calcite.world.ChunkPos> visible) throws ProtocolException {
         check();
         var packet = PlayItemUsePackets.read(body);
         if (packet.hand() < 0 || packet.hand() > 1) throw new ProtocolException("invalid use-item hand");
@@ -50,6 +51,7 @@ final class PlayItemUseIngress {
         Hand hand = packet.hand() == 1 ? Hand.OFF : Hand.MAIN;
         if (world.held(hand) == null) return;
         motion.useItemRotation(packet.yaw(), packet.pitch());
+        if(blocks!=null&&blocks.bucketInAir(hand,motion.snapshot(),send,visible))return;
         use.start(hand);
     }
 

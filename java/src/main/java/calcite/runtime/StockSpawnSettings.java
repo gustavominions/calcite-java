@@ -1,0 +1,80 @@
+package calcite.runtime;
+
+import calcite.data.JsonReader;
+import java.io.*;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.*;
+import java.security.*;
+import java.util.*;
+import java.util.zip.ZipInputStream;
+
+/** Biome spawn weights from the pinned server data pack. */
+public final class StockSpawnSettings {
+    private static final String SHA="ca9ff6a1b27e603d4abb3660eb00884019675471f8cfe99a4f4659d2c79ffa96";
+    private static final String INNER="806f583879ef42ce53b9f2bc27d4af5334168e1d1a6ce39112cfa5c9421aca5f";
+    record Entry(String type,int weight,int min,int max) {}
+    private final Map<String,Map<String,List<Entry>>> biomes;
+    private final Map<String,String> categories;
+    private StockSpawnSettings(Map<String,Map<String,List<Entry>>> biomes,Map<String,String> categories){
+        this.biomes=Map.copyOf(biomes);this.categories=Map.copyOf(categories);
+    }
+    public static StockSpawnSettings load(Path bundle)throws IOException{
+        byte[] outer=Files.readAllBytes(bundle);
+        if(!sha(outer).equals(SHA))throw new IOException("unverified spawn settings bundle");
+        byte[] server=null;
+        try(var zip=new ZipInputStream(new ByteArrayInputStream(outer))){
+            for(var e=zip.getNextEntry();e!=null;e=zip.getNextEntry())if(e.getName().equals("META-INF/versions/26.4.1/server-26.4.1.jar")){
+                server=zip.readNBytes((32<<20)+1);break;
+            }
+        }
+        if(server==null||server.length>32<<20||!sha(server).equals(INNER))throw new IOException("unverified spawn settings archive");
+        var biomes=new HashMap<String,Map<String,List<Entry>>>();var categories=new HashMap<String,String>();
+        String prefix="data/minecraft/worldgen/biome/";
+        try(var zip=new ZipInputStream(new ByteArrayInputStream(server))){
+            for(var e=zip.getNextEntry();e!=null;e=zip.getNextEntry()){
+                String name=e.getName();if(!name.startsWith(prefix)||!name.endsWith(".json"))continue;
+                byte[] bytes=zip.readNBytes((1<<20)+1);if(bytes.length>1<<20)throw new IOException("biome data exceeds limit");
+                try{
+                    Object root=JsonReader.parseTree(new String(bytes,StandardCharsets.UTF_8));
+                    if(!(root instanceof Map<?,?> map))
+                        throw new IOException("invalid biome "+name);
+                    Object raw=map.containsKey("spawns_by_category")?map.get("spawns_by_category"):map.get("spawners");
+                    if(!(raw instanceof Map<?,?> spawners))
+                        throw new IOException("missing biome spawners "+name);
+                    var groups=new HashMap<String,List<Entry>>();
+                    for(var group:spawners.entrySet()){
+                        if(!(group.getKey() instanceof String category)||!(group.getValue() instanceof List<?> rows))continue;
+                        var list=new ArrayList<Entry>();
+                        for(var row:rows){
+                            if(!(row instanceof Map<?,?> m)||!(m.get("type") instanceof String type))throw new IOException("invalid spawn entry");
+                            int weight=number(m.get("weight")),min,max;
+                            if(m.containsKey("count")){
+                                Object count=m.get("count");
+                                if(count instanceof Map<?,?> bounds){
+                                    if(bounds.containsKey("value"))min=max=number(bounds.get("value"));
+                                    else {min=number(bounds.get("min_inclusive"));max=number(bounds.get("max_inclusive"));}
+                                }else min=max=number(count);
+                            }else{
+                                min=number(m.get(m.containsKey("min_count")?"min_count":"minCount"));
+                                max=number(m.get(m.containsKey("max_count")?"max_count":"maxCount"));
+                            }
+                            if(weight<=0||min<1||max<min||max>128)throw new IOException("invalid spawn weight");
+                            list.add(new Entry(type,weight,min,max));categories.putIfAbsent(type,category);
+                        }
+                        groups.put(category,List.copyOf(list));
+                    }
+                    biomes.put("minecraft:"+name.substring(prefix.length(),name.length()-5),Map.copyOf(groups));
+                }catch(IllegalArgumentException failure){throw new IOException("invalid biome spawn settings "+name,failure);}
+            }
+        }
+        if(biomes.isEmpty())throw new IOException("no biome spawn settings");
+        return new StockSpawnSettings(biomes,categories);
+    }
+    List<Entry> entries(String biome,String category){return biomes.getOrDefault(biome,Map.of()).getOrDefault(category,List.of());}
+    String category(String type){return categories.get(type);}
+    private static int number(Object n){if(n instanceof JsonReader.NumberToken t)return Integer.parseInt(t.text());throw new IllegalArgumentException("number");}
+    private static String sha(byte[] bytes){
+        try{return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));}
+        catch(NoSuchAlgorithmException e){throw new IllegalStateException(e);}
+    }
+}

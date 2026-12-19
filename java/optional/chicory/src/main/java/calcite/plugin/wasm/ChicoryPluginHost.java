@@ -7,6 +7,7 @@ import calcite.plugin.CalciteV1PlayerView;
 import calcite.plugin.CalciteV1Core;
 import calcite.plugin.CalciteV1EndpointSession;
 import calcite.plugin.CalciteV1EventRegistration;
+import calcite.plugin.CalciteV1WorldBlocks;
 import calcite.wire.NbtCodec;
 
 import java.io.IOException;
@@ -174,6 +175,95 @@ public final class ChicoryPluginHost implements AutoCloseable {
             }
             return cancelled;
         } finally { busy = false; }
+    }
+
+    public record Placement(int state,boolean cancelled) {}
+    /** Return whether the impact remains cancelled after all registered listeners. */
+    public boolean projectileHit(CalciteV1AdmissionView.Region region,CalciteV1PlayerView players,long projectile,
+            long entity,calcite.world.BlockPos pos,boolean cancelled,long tick) {
+        idle();
+        if(!started||tick<now)throw new IllegalStateException("invalid projectile phase");
+        busy=true;
+        try {
+            now=tick;
+            var plans=plugins.values().stream().map(Loaded::plan).toList();
+            var routes=CalciteV1EventRegistration.activeBuiltIns(plans,Set.copyOf(plugins.keySet())).routes(29);
+            for(var route:routes) {
+                var loaded=plugins.get(route.plugin());if(loaded==null)continue;
+                try {
+                    int mask=loaded.plan().eventMasks().get(29L);
+                    var result=loaded.endpoint().projectileHit(region,players,projectile,entity,pos,
+                            route.priority(),mask,cancelled,tick);
+                    if(result.result().status()>=0)cancelled=result.cancelled();
+                }catch(RuntimeException failure) {
+                    if(failure instanceof CalciteV1WorldBlocks.CommitFailure)throw failure;
+                    plugins.remove(route.plugin());
+                    try{loaded.endpoint().close();}catch(RuntimeException closeFailure){failure.addSuppressed(closeFailure);}
+                    System.err.println("plugin "+route.plugin()+" failed: "+failure);
+                }
+            }
+            return cancelled;
+        }finally{busy=false;}
+    }
+    public record BreakDecision(boolean cancelled,boolean clearDrops) {}
+    /** Dispatch the pre-break event using the generated stock drops. */
+    public BreakDecision blockBreak(CalciteV1AdmissionView.Region region,CalciteV1PlayerView players,long source,
+            calcite.world.BlockPos pos,int state,List<NbtCodec.CompoundTag> drops,boolean cancelled,long tick) {
+        idle();
+        if(!started||tick<now)throw new IllegalStateException("invalid break phase");
+        try {
+            var tags=new ArrayList<NbtCodec.Tag>(drops);
+            if(NbtCodec.writeNetwork(new NbtCodec.ListTag(tags.isEmpty()?0:10,tags)).length>65_000)
+                return new BreakDecision(cancelled,false);
+        }catch(IOException invalid){throw new UncheckedIOException(invalid);}
+        busy=true;
+        try {
+            now=tick;boolean clear=false;
+            var plans=plugins.values().stream().map(Loaded::plan).toList();
+            var routes=CalciteV1EventRegistration.activeBuiltIns(plans,Set.copyOf(plugins.keySet())).routes(14);
+            for(var route:routes) {
+                var loaded=plugins.get(route.plugin());if(loaded==null)continue;
+                try {
+                    int mask=loaded.plan().eventMasks().get(14L);
+                    var result=loaded.endpoint().blockBreak(region,players,source,pos,state,clear?List.of():drops,
+                            route.priority(),mask,cancelled,tick);
+                    if(result.result().status()>=0){cancelled=result.cancelled();clear|=result.clearDrops();}
+                }catch(RuntimeException failure) {
+                    if(failure instanceof CalciteV1WorldBlocks.CommitFailure)throw failure;
+                    plugins.remove(route.plugin());
+                    try{loaded.endpoint().close();}catch(RuntimeException closeFailure){failure.addSuppressed(closeFailure);}
+                    System.err.println("plugin "+route.plugin()+" failed: "+failure);
+                }
+            }
+            return new BreakDecision(cancelled,clear);
+        }finally{busy=false;}
+    }
+    /** Run placement listeners before the live block owner commits its edit. */
+    public Placement blockPlacement(CalciteV1AdmissionView.Region region,CalciteV1PlayerView players,long source,
+            calcite.world.BlockPos pos,calcite.world.BlockPos against,int state,boolean cancelled,long tick) {
+        idle();
+        if(!started||tick<now)throw new IllegalStateException("invalid placement phase");
+        busy=true;
+        try {
+            now=tick;
+            var plans=plugins.values().stream().map(Loaded::plan).toList();
+            var routes=CalciteV1EventRegistration.activeBuiltIns(plans,Set.copyOf(plugins.keySet())).routes(15);
+            for(var route:routes) {
+                var loaded=plugins.get(route.plugin());if(loaded==null)continue;
+                try {
+                    int mask=loaded.plan().eventMasks().get(15L);
+                    var result=loaded.endpoint().blockPlacement(region,players,source,pos,against,state,
+                            route.priority(),mask,cancelled,tick);
+                    if(result.result().status()>=0){state=result.state();cancelled=result.cancelled();}
+                } catch(RuntimeException failure) {
+                    if(failure instanceof CalciteV1WorldBlocks.CommitFailure)throw failure;
+                    plugins.remove(route.plugin());
+                    try{loaded.endpoint().close();}catch(RuntimeException closeFailure){failure.addSuppressed(closeFailure);}
+                    System.err.println("plugin "+route.plugin()+" failed: "+failure);
+                }
+            }
+            return new Placement(state,cancelled);
+        } finally {busy=false;}
     }
 
     /** Resolve against the current registrations and execute exactly one authorized command. */

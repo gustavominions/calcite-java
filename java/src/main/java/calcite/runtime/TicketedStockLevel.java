@@ -73,6 +73,49 @@ public final class TicketedStockLevel implements AutoCloseable {
             return OptionalInt.of(world.block(at.x()&15,at.y(),at.z()&15));
         }catch(IOException invalid){throw new IllegalStateException("could not decode held stock chunk",invalid);}
     }
+    Optional<String> biome(BlockPos at){
+        check();
+        try{
+            var chunk=chunks.editable(new ChunkPos(at.x()>>4,at.z()>>4));
+            if(chunk.isEmpty())return Optional.empty();
+            var world=chunk.orElseThrow().world();
+            if(at.y()<world.minY()||at.y()>=world.maxYExclusive())return Optional.empty();
+            int id=world.biome(at.x()&15,at.y(),at.z()&15);
+            return Optional.of(((calcite.wire.NbtCodec.StringTag)calcite.world.VanillaWorldRegistries.v26_4_1()
+                    .biomes().encode(id)).value());
+        }catch(IOException invalid){throw new IllegalStateException("could not read biome",invalid);}
+    }
+    OptionalInt surface(int x,int z){
+        check();
+        try{
+            var chunk=chunks.editable(new ChunkPos(x>>4,z>>4));
+            if(chunk.isEmpty())return OptionalInt.empty();
+            return OptionalInt.of(chunk.orElseThrow().world().height(calcite.world.WorldChunk.Heightmap.MOTION_BLOCKING_NO_LEAVES,x&15,z&15));
+        }catch(IOException invalid){throw new IllegalStateException("could not read height",invalid);}
+    }
+    int light(BlockPos pos,boolean sky){
+        var full=full(new ChunkPos(pos.x()>>4,pos.z()>>4));
+        if(full.isEmpty())return 15;
+        var light=full.orElseThrow().packet().light();
+        int min=pos.y()<0?-64:0;
+        // Overworld section offsets are supplied by the held column, even above y=0.
+        try{
+            var chunk=chunks.editable(new ChunkPos(pos.x()>>4,pos.z()>>4));
+            if(chunk.isEmpty())return 15;
+            min=chunk.orElseThrow().world().minY();
+        }catch(IOException invalid){return 15;}
+        int section=((pos.y()-min)>>4)+1;
+        if(section<0)return 15;
+        var mask=java.util.BitSet.valueOf(sky?light.skyMask():light.blockMask());
+        var empty=java.util.BitSet.valueOf(sky?light.emptySkyMask():light.emptyBlockMask());
+        if(empty.get(section))return 0;
+        if(!mask.get(section))return sky?15:0;
+        var layers=sky?light.sky():light.block();int index=mask.get(0,section).cardinality();
+        if(index>=layers.size())return 15;
+        byte[] layer=layers.get(index);int cell=(pos.y()&15)*256+(pos.z()&15)*16+(pos.x()&15);
+        if((cell>>1)>=layer.length)return 15;
+        return (layer[cell>>1]>>((cell&1)*4))&15;
+    }
 
     public SavedChunkViewSource view(){check();return SavedChunkViewSource.ticketed(chunks);}
     boolean owns(SavedChunkViewSource view){check();return view.uses(chunks);}

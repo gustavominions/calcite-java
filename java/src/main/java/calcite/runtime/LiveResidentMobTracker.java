@@ -1,0 +1,58 @@
+package calcite.runtime;
+
+import calcite.game.Vec3;
+import calcite.wire.PackedVelocity;
+import calcite.wire.PlayEntityMetadata;
+import calcite.wire.PlayEntityPackets;
+import calcite.wire.PlayJoinBootstrap;
+import calcite.world.ChunkPos;
+import java.io.IOException;
+import java.util.*;
+import java.util.function.Predicate;
+
+/** Tracks supported living residents only in columns sent to this viewer. */
+final class LiveResidentMobTracker {
+    private final Map<UUID,LiveResidentMobs.View> known=new HashMap<>();
+    void reset(){known.clear();}
+    boolean knows(int entity){return known.values().stream().anyMatch(v->v.entity()==entity);}
+    List<byte[]> refresh(List<LiveResidentMobs.View> mobs,Vec3 viewer,Predicate<ChunkPos> sent)throws IOException{
+        var out=new ArrayList<byte[]>();var visible=new HashMap<UUID,LiveResidentMobs.View>();
+        for(var mob:mobs){
+            var p=mob.position();double dx=p.x()-viewer.x(),dz=p.z()-viewer.z();
+            if(dx*dx+dz*dz>64*64||!sent.test(ChunkPos.containing(p.x(),p.z())))continue;
+            visible.put(mob.uuid(),mob);var old=known.get(mob.uuid());
+            if(old==null){
+                int type=StatisticRegistry.VANILLA_26_4_1.entityTypeId(mob.type());
+                out.add(PlayEntityPackets.write(new PlayEntityPackets.Spawn(mob.entity(),mob.uuid(),type,
+                        vec(p),vec(mob.velocity()),(byte)0,angle(mob.yaw()),angle(mob.yaw()),0)));
+                out.add(metadata(mob));
+            }else{
+                if(!old.position().equals(p)||old.ground()!=mob.ground()||old.yaw()!=mob.yaw())
+                    out.add(PlayEntityPackets.write(new PlayEntityPackets.Sync(mob.entity(),
+                            new PlayEntityPackets.LinearPosition(vec(p)),
+                            new PlayEntityPackets.Angles(mob.yaw(),0,mob.yaw()),mob.ground())));
+                if(!old.velocity().equals(mob.velocity()))
+                    out.add(PlayEntityPackets.write(new PlayEntityPackets.Velocity(mob.entity(),false,vec(mob.velocity()))));
+                if(old.health()!=mob.health()){
+                    out.add(metadata(mob));
+                    if(old.health()>0&&mob.health()<=0)out.add(PlayJoinBootstrap.writeEntityEvent(
+                            new PlayJoinBootstrap.EntityEvent(mob.entity(),(byte)3)));
+                    else if(mob.health()<old.health())out.add(PlayJoinBootstrap.writeEntityEvent(
+                            new PlayJoinBootstrap.EntityEvent(mob.entity(),(byte)2)));
+                }
+            }
+        }
+        var removed=new ArrayList<Integer>();
+        for(var old:known.values())if(!visible.containsKey(old.uuid()))removed.add(old.entity());
+        if(!removed.isEmpty())out.add(PlayEntityPackets.write(new PlayEntityPackets.Remove(removed)));
+        known.clear();known.putAll(visible);return List.copyOf(out);
+    }
+    private byte[] metadata(LiveResidentMobs.View mob)throws IOException{
+        var fields=new ArrayList<PlayEntityMetadata.Field>();
+        fields.add(new PlayEntityMetadata.Field(9,new PlayEntityMetadata.Decimal(mob.health())));
+        if(mob.type().equals("minecraft:sheep"))fields.add(new PlayEntityMetadata.Field(17,new PlayEntityMetadata.Tiny((byte)mob.color())));
+        return PlayEntityMetadata.write(new PlayEntityMetadata.Update(mob.entity(),fields));
+    }
+    private static PackedVelocity.Vec vec(Vec3 p){return new PackedVelocity.Vec(p.x(),p.y(),p.z());}
+    private static byte angle(float n){return (byte)Math.floor(n*256/360);}
+}

@@ -64,13 +64,34 @@ public final class StockCommandTree {
         var nodes=new ArrayList<>(base.nodes());
         var root=nodes.get(base.root());
         var children=new ArrayList<>(root.children());
-        for(String name:List.of("seed","difficulty","time")) {
+        for(String name:List.of("seed","difficulty","time","give")) {
             int original=Pinned.GRAMMAR.nodes.getFirst().children().stream()
                     .filter(id->Pinned.GRAMMAR.nodes.get(id).name().equals(name)).findFirst().orElseThrow();
             var spec=Pinned.GRAMMAR.nodes.get(original);
             int index=nodes.size();children.add(index);
             nodes.add(new CommandTreePacket.Node(new CommandTreePacket.Literal(name),spec.executable(),
                     spec.level()>0,List.of(),OptionalInt.empty()));
+            if(name.equals("give")) {
+                int targets=nodes.size(),item=targets+1,count=targets+2;
+                nodes.set(index,new CommandTreePacket.Node(new CommandTreePacket.Literal(name),false,true,
+                        List.of(targets),OptionalInt.empty()));
+                nodes.add(new CommandTreePacket.Node(new CommandTreePacket.Argument("targets",12,
+                        new byte[]{2},Optional.empty()),false,false,List.of(item),OptionalInt.empty()));
+                nodes.add(new CommandTreePacket.Node(new CommandTreePacket.Argument("item",28,
+                        new byte[0],Optional.empty()),true,false,List.of(count),OptionalInt.empty()));
+                nodes.add(new CommandTreePacket.Node(new CommandTreePacket.Argument("count",24,
+                        new byte[]{1,0,0,0,1},Optional.empty()),true,false,List.of(),OptionalInt.empty()));
+            }
+            if(name.equals("difficulty")) {
+                var choices=new ArrayList<Integer>();
+                for(String choice:List.of("peaceful","easy","normal","hard")) {
+                    choices.add(nodes.size());
+                    nodes.add(new CommandTreePacket.Node(new CommandTreePacket.Literal(choice),true,false,
+                            List.of(),OptionalInt.empty()));
+                }
+                nodes.set(index,new CommandTreePacket.Node(new CommandTreePacket.Literal(name),true,true,
+                        choices,OptionalInt.empty()));
+            }
             if(name.equals("time")) {
                 int set=nodes.size(),setArg=set+1,add=set+2,addArg=set+3,query=set+4,time=set+5,game=set+6;
                 nodes.set(index,new CommandTreePacket.Node(new CommandTreePacket.Literal(name),false,true,

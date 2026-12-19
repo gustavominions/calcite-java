@@ -39,8 +39,14 @@ public final class CalciteV1PlayerView {
 
     public record Player(Identity identity, long world, double x, double y, double z,
                          int gameMode, int pingMillis, WireName fallback, int reserved, long region, float yaw, float pitch,
-                         String locale, boolean departing) {
+                         String locale, boolean departing, int food, float saturation, int selectedSlot) {
         public Player { Objects.requireNonNull(identity); Objects.requireNonNull(fallback); Objects.requireNonNull(locale); }
+        public Player(Identity identity, long world, double x, double y, double z,
+                      int gameMode, int pingMillis, WireName fallback, int reserved, long region, float yaw, float pitch,
+                      String locale, boolean departing) {
+            this(identity, world, x, y, z, gameMode, pingMillis, fallback, reserved, region, yaw, pitch,
+                    locale, departing, -1, 0, -1);
+        }
         public Player(Identity identity, long world, double x, double y, double z,
                       int gameMode, int pingMillis, WireName fallback, int reserved) {
             this(identity, world, x, y, z, gameMode, pingMillis, fallback, reserved, 0, 0, 0, "", false);

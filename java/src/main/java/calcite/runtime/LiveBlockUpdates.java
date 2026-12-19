@@ -171,6 +171,21 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         if(is(s,"repeater"))checkRepeater(s,pos);
         if(is(s,"redstone_wire"))updateWire(pos,s);
     }
+    /** Start the normal fluid scheduler after an accepted bucket placement. */
+    void fluidPlaced(BlockPos pos,int state) {
+        int fluid=fluids.liquid(state).id();
+        if(fluid!=0)fluids.scheduleDefault(pos,fluid);
+    }
+    double bucketFluidHeight(BlockPos pos,calcite.game.BlockRaycast.FluidMode mode) {
+        if(mode==calcite.game.BlockRaycast.FluidMode.NONE)return 0;
+        var state=world.state(pos);
+        if(state.isEmpty())return 0;
+        var fluid=fluids.liquid(state.getAsInt());
+        if(fluid.id()==0||mode==calcite.game.BlockRaycast.FluidMode.SOURCE_ONLY&&!fluid.source())return 0;
+        var above=world.state(pos.offset(0,1,0));
+        if(above.isPresent()&&fluids.liquid(above.getAsInt()).id()==fluid.id())return 1;
+        return fluid.amount()/9.0;
+    }
     private void checkRepeater(int s,BlockPos pos) {
         var facing=facing(s);
         if(facing==null)return;

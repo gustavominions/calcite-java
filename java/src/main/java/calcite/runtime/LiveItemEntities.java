@@ -37,11 +37,20 @@ import java.util.function.Supplier;
  * Sidecar writes are explicit and preserve unrelated entity records.
  */
 public final class LiveItemEntities {
+    /** A projectile collision has exactly one target, either an entity or a block. */
+    public record ProjectileImpact(int projectile,UUID projectileUuid,Integer entity,calcite.game.BlockPos block) {}
     public enum Fluid { NONE, WATER, LAVA }
     public record Move(Vec3 position, Vec3 velocity, boolean onGround) {}
     public interface World {
         boolean available(ChunkPos column);
         Move move(Vec3 position, Vec3 velocity);
+        default Move moveBody(Vec3 position,Vec3 velocity,double width,double height){return move(position,velocity);}
+        default calcite.game.BlockRaycast.Hit traceProjectile(Vec3 from,Vec3 to){return null;}
+        default boolean canStand(calcite.game.BlockPos at,double width,double height){return false;}
+        default Optional<String> biome(calcite.game.BlockPos at){return Optional.empty();}
+        default java.util.OptionalInt surface(int x,int z){return java.util.OptionalInt.empty();}
+        default int light(calcite.game.BlockPos at,boolean sky){return 15;}
+        default boolean grassBelow(calcite.game.BlockPos at){return false;}
         Fluid fluid(Vec3 position);
         double groundFriction(Vec3 position);
         int minY();
@@ -92,6 +101,10 @@ public final class LiveItemEntities {
     private final Set<ChunkPos> dirty = new HashSet<>();
     private final LiveExperienceOrbs orbs;
     private final LiveFireworks fireworks;
+    private final LiveSnowballs snowballs;
+    private final LiveResidentMobs mobs;
+    private StockSpawnSettings spawnSettings;
+    private LiveNaturalSpawning spawning;
     private boolean failed, pendingTransfers;
 
     public LiveItemEntities(World world, ItemEntityAnvil storage, IntSupplier ids, Supplier<UUID> uuids) {
@@ -99,6 +112,8 @@ public final class LiveItemEntities {
         this.ids=Objects.requireNonNull(ids); this.uuids=Objects.requireNonNull(uuids);
         this.orbs=new LiveExperienceOrbs(world,ids,uuids,dirty);
         this.fireworks=new LiveFireworks(world,ids,uuids,dirty);
+        this.mobs=new LiveResidentMobs(world,ids,uuids,dirty);
+        this.snowballs=new LiveSnowballs(world,ids,uuids,dirty,mobs);
     }
     private void check() {
         if (Thread.currentThread()!=owner || failed) throw new IllegalStateException("item entity owner is unavailable");
@@ -115,6 +130,8 @@ public final class LiveItemEntities {
         for (var row : snapshot.entities()) {
             if(orbs.load(row,pos))continue;
             if(fireworks.load(row,pos))continue;
+            if(snowballs.load(row,pos))continue;
+            if(mobs.load(row,pos))continue;
             var parsed=parse(row, pos);
             if (parsed.isEmpty()) { column.untouched.add(row); continue; }
             var item=parsed.orElseThrow();
@@ -140,6 +157,9 @@ public final class LiveItemEntities {
         return Optional.of(view(item));
     }
     private Item createItem(UUID thrower,CompoundTag saved,Vec3 position,Vec3 velocity,int pickupDelay)throws IOException {
+        return createItem(thrower,null,saved,position,velocity,pickupDelay);
+    }
+    private Item createItem(UUID thrower,UUID owner,CompoundTag saved,Vec3 position,Vec3 velocity,int pickupDelay)throws IOException {
         UUID uuid=Objects.requireNonNull(uuids.get());
         if (items.containsKey(uuid)) throw new IOException("duplicate generated item UUID");
         int id=ids.getAsInt();
@@ -148,7 +168,7 @@ public final class LiveItemEntities {
         initial.put("Fire",new ShortTag((short)0)); initial.put("Air",new ShortTag((short)300));
         initial.put("Invulnerable",new ByteTag((byte)0)); initial.put("PortalCooldown",new IntTag(0));
         initial.put("fall_distance",new DoubleTag(0));
-        return new Item(id,uuid,new CompoundTag(initial),new DroppedItem(saved,5,0,pickupDelay,null,thrower),
+        return new Item(id,uuid,new CompoundTag(initial),new DroppedItem(saved,5,0,pickupDelay,owner,thrower),
                 position,velocity,(float)(Integer.toUnsignedLong((int)uuid.getLeastSignificantBits()) * (360.0 / 4294967296.0)),false,false);
     }
     /** Reserve all loot before the block edit, then publish it in the same owner turn. */
@@ -203,6 +223,23 @@ public final class LiveItemEntities {
         }
         return Optional.of(new BlockDrops(column,staged));
     }
+    /** Reserve overflow for a command recipient before changing their inventory. */
+    Optional<BlockDrops> prepareGiveDrops(UUID player,Vec3 position,List<Stack> stacks,
+            java.util.random.RandomGenerator random)throws IOException {
+        check();Objects.requireNonNull(player);Objects.requireNonNull(position);Objects.requireNonNull(random);
+        var column=columnOf(position);
+        if(!finite(position)||!world.available(column))return Optional.empty();
+        activate(column);
+        var staged=new ArrayList<Item>();var reserved=new HashSet<UUID>();
+        for(var stack:stacks){
+            var saved=StockItemData.toSavedPlay(stack);if(saved==null)return Optional.empty();
+            double angle=random.nextDouble()*Math.PI*2, speed=random.nextDouble()*.5;
+            var item=createItem(player,player,saved,position,new Vec3(-Math.sin(angle)*speed,.2,Math.cos(angle)*speed),0);
+            if(!reserved.add(item.uuid))throw new IOException("duplicate reserved give drop UUID");
+            staged.add(item);
+        }
+        return Optional.of(new BlockDrops(column,staged));
+    }
     /** Spawn one ordinary block loot stack at a randomized position inside the broken block. */
     public Optional<View> dropBlock(calcite.game.BlockPos block,Stack stack,java.util.random.RandomGenerator random)
             throws IOException {
@@ -219,13 +256,82 @@ public final class LiveItemEntities {
     List<LiveExperienceOrbs.View> orbViews(){check();return orbs.views();}
     List<LiveFireworks.View> fireworkViews(){check();return fireworks.views();}
     List<LiveFireworks.Event> fireworkEvents(){check();return fireworks.events();}
+    List<LiveSnowballs.View> snowballViews(){check();return snowballs.views();}
+    List<LiveResidentMobs.View> mobViews(){check();return mobs.views();}
+    Optional<LiveResidentMobs.Target> mobTarget(int entity){check();return mobs.target(entity);}
+    /** Reserve ordinary drops and experience before applying a lethal resident strike. */
+    Runnable prepareMobStrike(LiveResidentMobs.Target target,float damage,Vec3 source)throws IOException{
+        check();if(damage<=0)return null;
+        var at=target.position();var random=java.util.concurrent.ThreadLocalRandom.current();
+        boolean lethal=mobs.afterArmor(target,damage)>=target.health();
+        BlockDrops drops=null;Runnable xp=()->{};
+        if(lethal){
+            var loot=new ArrayList<Stack>();
+            java.util.function.BiConsumer<String,Integer> add=(name,count)->{
+                if(count>0)loot.add(new Stack(StockItemData.id("minecraft:"+name),count,List.of()));
+            };
+            int experience;
+            switch(target.type()){
+                case "minecraft:cow" -> {add.accept("leather",random.nextInt(3));add.accept("beef",1+random.nextInt(3));experience=1+random.nextInt(3);}
+                case "minecraft:pig" -> {add.accept("porkchop",1+random.nextInt(3));experience=1+random.nextInt(3);}
+                case "minecraft:sheep" -> {
+                    var colors=List.of("white","orange","magenta","light_blue","yellow","lime","pink","gray",
+                            "light_gray","cyan","purple","blue","brown","green","red","black");
+                    if(!target.sheared())add.accept(colors.get(target.color())+"_wool",1);
+                    add.accept("mutton",1+random.nextInt(2));experience=1+random.nextInt(3);
+                }
+                case "minecraft:chicken" -> {add.accept("feather",random.nextInt(3));add.accept("chicken",1);experience=1+random.nextInt(3);}
+                case "minecraft:zombie" -> {add.accept("rotten_flesh",random.nextInt(3));experience=5;}
+                case "minecraft:blaze" -> {add.accept("blaze_rod",random.nextInt(2));experience=10;}
+                default -> throw new IllegalArgumentException("unsupported resident");
+            }
+            var block=new calcite.game.BlockPos((int)Math.floor(at.x()),(int)Math.floor(at.y()),(int)Math.floor(at.z()));
+            drops=prepareBlockDrops(block,loot,random).orElse(null);
+            if(drops==null)return null;
+            xp=prepareExperience(at,experience);
+        }
+        var reserved=drops;var award=xp;
+        return ()->{
+            check();float health=mobs.damage(target,damage,source);
+            if(health<=0&&reserved!=null){reserved.commit();award.run();}
+            pendingTransfers=true;
+        };
+    }
+    /** Bind the dimension's cancellable projectile-hit event on its owner thread. */
+    public void projectileImpact(java.util.function.Predicate<ProjectileImpact> gate){check();snowballs.impactGate(gate);}
+    public void spawnSettings(StockSpawnSettings settings){
+        check();if(spawning!=null)throw new IllegalStateException("spawn settings already bound");
+        spawnSettings=Objects.requireNonNull(settings);spawning=new LiveNaturalSpawning(world,mobs,settings);
+    }
+    public record NaturalSpawn(String type,calcite.game.Vec3 position) {}
+    public void naturalSpawn(java.util.function.Predicate<NaturalSpawn> gate){
+        check();if(spawning==null)throw new IllegalStateException("spawn settings not bound");spawning.gate(gate);
+    }
+    List<LiveSnowballs.Burst> snowballBursts(){check();return snowballs.bursts();}
+    boolean launchSnowball(UUID owner,Stack stack,calcite.game.AuthoritativeMovement.Snapshot player,
+                           java.util.random.RandomGenerator random)throws IOException{
+        check();var pos=columnOf(player.position());
+        if(!world.available(pos))return false;
+        activate(pos);
+        if(!snowballs.launch(owner,stack,player,random))return false;
+        pendingTransfers=true;return true;
+    }
     boolean launchFirework(Stack stack,Vec3 position,java.util.random.RandomGenerator random)throws IOException {
+        return launchFirework(stack,position,random,null);
+    }
+    boolean launchFirework(Stack stack,Vec3 position,java.util.random.RandomGenerator random,Integer attached)throws IOException {
         check();var column=columnOf(position);
         if(!finite(position)||!world.available(column))return false;
         activate(column);
-        if(!fireworks.launch(stack,position,random))return false;
+        if(!fireworks.launch(stack,position,random,attached))return false;
         pendingTransfers=true;return true;
     }
+    void followFireworks(int entity,calcite.game.AuthoritativeMovement.Snapshot player){check();fireworks.follow(entity,player);}
+    void followSnowballs(UUID id,int entity,calcite.game.AuthoritativeMovement.Snapshot player){
+        check();snowballs.follow(id,entity,player);mobs.follow(id,entity,player);
+    }
+    List<LiveResidentMobs.Attack> mobAttacks(){check();return mobs.attacks();}
+    int attachedFireworks(int entity){check();return fireworks.attachedCount(entity);}
     List<LiveExperienceOrbs.Pickup> orbCollections(){check();return orbs.collections();}
     void orbViewer(UUID key,calcite.game.ExperienceOrb.Player player){check();orbs.viewer(key,player);}
     Runnable prepareExperience(Vec3 position,int amount)throws IOException {
@@ -249,7 +355,7 @@ public final class LiveItemEntities {
         } catch (RuntimeException bad) { throw bad; }
     }
     /** Tick only entity-ticking columns. Newly loaded columns join the next pass. */
-    public void tick(Collection<ChunkPos> ticking,long gameTime) throws IOException {
+    public void tick(Collection<ChunkPos> ticking,long gameTime,int difficulty) throws IOException {
         check();
         var active=Set.copyOf(ticking);
         for (var pos : active) if (world.available(pos)) activate(pos);
@@ -284,6 +390,18 @@ public final class LiveItemEntities {
         }
         orbs.tick(ticking,gameTime,this::activate);
         fireworks.tick(ticking,this::activate);
+        if(spawning!=null)spawning.tick(active,gameTime,difficulty,this::activate,this::untouchedCount);
+        mobs.tick(ticking,this::activate,difficulty);
+        snowballs.tick(ticking,this::activate);
+    }
+    private long untouchedCount(String category){
+        long count=0;
+        for(var column:columns.values())for(var row:column.untouched){
+            var f=row.children();
+            if(f.get("PersistenceRequired") instanceof calcite.wire.NbtCodec.ByteTag p&&p.value()!=0)continue;
+            if(f.get("id") instanceof calcite.wire.NbtCodec.StringTag id&&category.equals(spawnSettings.category(id.value())))count++;
+        }
+        return count;
     }
     private void merge(Item item) {
         for (var other : List.copyOf(items.values())) {
@@ -340,6 +458,8 @@ public final class LiveItemEntities {
             for (var item : items.values()) if (!item.data.removed() && item.column().equals(pos)) rows.add(item.save());
             rows.addAll(orbs.save(pos));
             rows.addAll(fireworks.save(pos));
+            rows.addAll(snowballs.save(pos));
+            rows.addAll(mobs.save(pos));
             after.put(pos,List.copyOf(rows));
         }
         try {
@@ -358,7 +478,7 @@ public final class LiveItemEntities {
         check();
         if (dirty.contains(pos)) throw new IllegalStateException("item column still has unsaved changes");
         if (columns.remove(pos)!=null) {
-            items.values().removeIf(i->i.column().equals(pos));orbs.unload(pos);fireworks.unload(pos);
+            items.values().removeIf(i->i.column().equals(pos));orbs.unload(pos);fireworks.unload(pos);snowballs.unload(pos);mobs.unload(pos);
         }
     }
     private Optional<Item> parse(CompoundTag root, ChunkPos expected) throws IOException {

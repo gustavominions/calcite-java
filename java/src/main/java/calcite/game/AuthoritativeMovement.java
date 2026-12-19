@@ -124,6 +124,15 @@ public final class AuthoritativeMovement {
         knownMovement=ZERO;floating=false;floatingTicks=0;
     }
     public void updatePhysics(Physics state) { physics = Objects.requireNonNull(state); }
+    /** Change the fall-flying flag and corresponding player dimensions after owner validation. */
+    public void gliding(boolean enabled) {
+        var body=profile.body();
+        if(body.gliding()==enabled)return;
+        var pose=enabled?PlayerPose.FALL_FLYING:PlayerPose.STANDING;
+        if(!enabled&&!fitsOnFoot(snapshot(),pose))pose=PlayerPose.CROUCHING;
+        profile=new Profile(profile.mode(),profile.abilities(),profile.posture(),new Body(pose,body.scale(),
+                body.stepHeight(),body.noPhysics(),enabled,body.spinning(),body.levitation(),body.impulseGrace(),body.gravity(),body.alive()));
+    }
     public void markLoaded() { loadTimer = 0; }
     public void resetClientLoadTimer() { loadTimer = 60; }
 

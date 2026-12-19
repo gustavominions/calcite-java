@@ -70,8 +70,27 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         volatile long gameTime;
         WorldClockBanks clocks;
         final java.util.Set<String> changed=new java.util.LinkedHashSet<>();
+        calcite.wire.PlayJoinPackets.DifficultyChange difficulty;
+        final boolean hardcore;
+        boolean difficultyChanged;
         Timeline(SavedWorldStart world)throws IOException {
             start=world.stockClockStart();gameTime=start.metadata().time();clocks=start.clocks();
+            var saved=start.metadata().difficulty();
+            difficulty=new calcite.wire.PlayJoinPackets.DifficultyChange(
+                    calcite.wire.PlayJoinPackets.Difficulty.valueOf(saved.name().toUpperCase(java.util.Locale.ROOT)),saved.locked());
+            hardcore=saved.hardcore();
+        }
+        boolean difficulty(calcite.wire.PlayJoinPackets.Difficulty wanted) {
+            Objects.requireNonNull(wanted);
+            if(difficulty.difficulty()==wanted)return false;
+            difficulty=new calcite.wire.PlayJoinPackets.DifficultyChange(
+                    hardcore?calcite.wire.PlayJoinPackets.Difficulty.HARD:wanted,difficulty.locked());
+            difficultyChanged=true;return true;
+        }
+        java.util.Optional<byte[]> drainDifficulty() {
+            if(!difficultyChanged)return java.util.Optional.empty();
+            difficultyChanged=false;
+            return java.util.Optional.of(calcite.wire.PlayJoinPackets.writeDifficulty(difficulty));
         }
         void advance(boolean normal,LongConsumer functions){
             clocks=clocks.tick(normal,start.advanceTime());
@@ -162,6 +181,13 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
     private long gameTime() { return simulation == null ? 0 : simulation.gameTime(); }
     public String dimension() { check(); return spec.dimension(); }
     @Override public TicketedStockLevel level() { return level; }
+    @Override public java.util.Optional<calcite.wire.PlayJoinPackets.DifficultyChange> difficulty() {
+        check();return java.util.Optional.of(timeline.difficulty);
+    }
+    @Override public boolean changeDifficulty(calcite.wire.PlayJoinPackets.Difficulty value) {
+        check();return timeline.difficulty(value);
+    }
+    @Override public java.util.Optional<byte[]> drainDifficultyUpdate(){check();return timeline.drainDifficulty();}
     @Override public PreparedCohortService.TicketedWorld.ClockChange changeClock(String name,boolean add,int amount) {
         check();return timeline.change(name,add,amount);
     }
@@ -188,7 +214,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         if(items==null)return;
         var full=level.fullDemand();
         var ticking=full.stream().filter(level::ticking).toList();
-        if(normal)items.tick(ticking,timeline.gameTime);
+        if(normal)items.tick(ticking,timeline.gameTime,timeline.difficulty.difficulty().ordinal());
         // Release only after persisting moved, merged or collected items.
         var held=new java.util.HashSet<>(full);
         if(items.hasColumnsOutside(held) || ++itemTicks>=600){
@@ -276,6 +302,9 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         public void bindItems(SavedWorldStart save,java.util.function.IntSupplier ids)throws IOException {
             check();for(var world:dimensions.values())world.bindItems(save,ids);
         }
+        public void spawnSettings(StockSpawnSettings settings){
+            check();for(var world:dimensions.values())world.items.spawnSettings(settings);
+        }
         @Override public java.util.Optional<LiveItemEntities> liveItems(String dimension){
             check();return world(dimension).liveItems(dimension);
         }
@@ -290,6 +319,9 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         public TicketedStockSimulation simulation(String dimension){return world(dimension).simulation;}
         public long gameTime(){check();return timeline.gameTime;}
         public WorldClockBanks clocks(){check();return timeline.clocks;}
+        public calcite.wire.PlayJoinPackets.DifficultyChange difficulty(){check();return timeline.difficulty;}
+        public boolean changeDifficulty(calcite.wire.PlayJoinPackets.Difficulty value){check();return timeline.difficulty(value);}
+        public java.util.Optional<byte[]> drainDifficultyUpdate(){check();return timeline.drainDifficulty();}
         public PreparedCohortService.TicketedWorld.ClockChange changeClock(String name,boolean add,int amount) {
             check();return timeline.change(name,add,amount);
         }

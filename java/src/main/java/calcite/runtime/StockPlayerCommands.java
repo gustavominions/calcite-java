@@ -20,6 +20,24 @@ public final class StockPlayerCommands {
         }
     }
     public record TimeEdit(boolean add,int amount) {}
+    public static Optional<calcite.wire.PlayJoinPackets.Difficulty> difficultyEdit(String command,int permission) {
+        if(permission<2||permission>4||!command.startsWith("difficulty "))return Optional.empty();
+        return switch(command.substring(11)) {
+            case "peaceful" -> Optional.of(calcite.wire.PlayJoinPackets.Difficulty.PEACEFUL);
+            case "easy" -> Optional.of(calcite.wire.PlayJoinPackets.Difficulty.EASY);
+            case "normal" -> Optional.of(calcite.wire.PlayJoinPackets.Difficulty.NORMAL);
+            case "hard" -> Optional.of(calcite.wire.PlayJoinPackets.Difficulty.HARD);
+            default -> Optional.empty();
+        };
+    }
+    public static List<byte[]> difficultyChange(calcite.wire.PlayJoinPackets.Difficulty wanted,
+            boolean changed,boolean feedback)throws IOException {
+        if(changed&&!feedback)return List.of();
+        var name=new TranslatableText("options.difficulty."+wanted.name().toLowerCase(java.util.Locale.ROOT)).toNbt();
+        var result=new TranslatableText(changed?"commands.difficulty.success":"commands.difficulty.failure",
+                Optional.empty(),List.of(new TranslatableText.Text(name))).toNbt();
+        return List.of(new PlayChatPresentation.SystemMessage(result,false).encode());
+    }
     /** Parse the stock time units and bounds before asking the owner to change a clock. */
     public static Optional<TimeEdit> timeEdit(String command,int permission) {
         if(permission<2||permission>4)return Optional.empty();
@@ -116,14 +134,17 @@ public final class StockPlayerCommands {
             try {
                 if(permission>=2&&command.equals("help")) {
                     var all=new ArrayList<>(StockCommandTree.ordinaryHelp(1));
-                    all.addAll(List.of("/seed","/difficulty","/time (set|add|query)"));
+                    all.addAll(List.of("/seed","/difficulty [peaceful|easy|normal|hard]","/time (set|add|query)",
+                            "/give <targets> <item> [<count>]"));
                     lines=Optional.of(List.copyOf(all));
                 } else if(permission>=2&&command.startsWith("help ")) {
                     lines=switch(command.substring(5)) {
-                        case "seed","difficulty","time query time","time query gametime" -> Optional.of(List.of());
+                        case "seed","time query time","time query gametime" -> Optional.of(List.of());
+                        case "difficulty" -> Optional.of(List.of("/difficulty (peaceful|easy|normal|hard)"));
                         case "time" -> Optional.of(List.of("/time (set|add|query)"));
                         case "time set","time add" -> Optional.of(List.of("/"+command.substring(5)+" <time>"));
                         case "time query" -> Optional.of(List.of("/time query time","/time query gametime"));
+                        case "give" -> Optional.of(List.of("/give <targets> <item> [<count>]"));
                         default -> StockCommandTree.ordinaryHelp(1,command.substring(5));
                     };
                 } else lines=command.equals("help")?Optional.of(StockCommandTree.ordinaryHelp(Math.min(permission,1)))

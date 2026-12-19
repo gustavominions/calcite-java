@@ -113,7 +113,7 @@ public final class CalciteV1BlockPlacement {
         return new Observation(result, result < 0 ? new byte[0] : bytes);
     }
 
-    private static final class State implements CalciteV1Core.EventState {
+    static final class State implements CalciteV1Core.EventState {
         private final long subject;
         private final Input original;
         private final boolean writable;
@@ -131,6 +131,7 @@ public final class CalciteV1BlockPlacement {
         }
 
         @Override public byte[] input() { return input; }
+        int state() { return changed ? (int)proposed : (int)original.state(); }
         @Override public int cancel(boolean requested) {
             if (!writable) return DENIED;
             cancelled = requested;

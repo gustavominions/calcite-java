@@ -1,6 +1,7 @@
 package calcite;
 
 import calcite.runtime.StockPlayerCommands;
+import calcite.runtime.StockGiveCommand;
 import calcite.game.PlayerEffects;
 import calcite.plugin.PluginEvent;
 import calcite.plugin.PluginHost;
@@ -218,9 +219,18 @@ final class OnlineServer {
                                 "target", playerFields(interaction.target()).get("uuid"))));
                     }
                     public Optional<List<byte[]>> command(PreparedCohortService.Player player,String command,
-                                                          List<PreparedCohortService.Player> players) throws IOException {
+                            List<PreparedCohortService.Player> players,PreparedCohortService.CommandAccess access) throws IOException {
                         var world=java.util.Objects.requireNonNull(liveWorld.get(),"world not opened");
                         int permission=operatorLevel(player.id());
+                        var give=StockGiveCommand.execute(command,permission,commandFeedback.get(),player,players,access);
+                        if(give.isPresent())return give;
+                        var difficulty=world.difficulty().orElseThrow(()->new IOException("difficulty unavailable"));
+                        var requestedDifficulty=StockPlayerCommands.difficultyEdit(command,permission);
+                        if(requestedDifficulty.isPresent()) {
+                            var wanted=requestedDifficulty.orElseThrow();
+                            boolean changed=world.changeDifficulty(wanted);
+                            return Optional.of(StockPlayerCommands.difficultyChange(wanted,changed,commandFeedback.get()));
+                        }
                         var clock=world.commandClock(player.dimension());
                         var edit=StockPlayerCommands.timeEdit(command,permission);
                         if(edit.isPresent()) {
@@ -231,7 +241,8 @@ final class OnlineServer {
                         }
                         long gameTime=world.time(registry,player.dimension(),null).gameTime();
                         return StockPlayerCommands.execute(command,players,opts.players,commandFeedback.get(),
-                                permission,java.util.Objects.requireNonNull(commandWorld.get()),gameTime,
+                                permission,new StockPlayerCommands.World(java.util.Objects.requireNonNull(commandWorld.get()).seed(),
+                                        difficulty.difficulty().name().toLowerCase(java.util.Locale.ROOT)),gameTime,
                                 player.dimension(),clock);
                     }
                 };

@@ -112,6 +112,7 @@ public final class BoundedPlayTranscript {
         private PeerInput peerInput;
         private PreparedWorldPlay.PeerCommand peerCommand;
         private PlayItemUseIngress itemUse;
+        private LiveGliding gliding;
         private TicketedStockLevel ticketLevel;
         private int ticketEntity;
         private StockPlayInventoryOwner stockOwner;
@@ -131,6 +132,10 @@ public final class BoundedPlayTranscript {
             inventory.attach();
             stockOwner=stock;
             return this;
+        }
+        Session withGliding(LiveGliding owner)throws ProtocolException {
+            if(ticketLevel==null||stockOwner==null||gliding!=null)throw new ProtocolException("gliding requires ticketed stock");
+            gliding=Objects.requireNonNull(owner);return this;
         }
         Session withTicketedBlocks(LiveBlockUseIngress blocks,LiveDiggingIngress digging)throws ProtocolException {
             if(ticketLevel==null||stockOwner==null||blockUse!=null)throw new ProtocolException("block input needs a ticketed stock owner");
@@ -795,7 +800,11 @@ public final class BoundedPlayTranscript {
                 else if(PlayMotionBinding.supports(id))apply(e,s.motion.receive(packet),outputs);
                 else if(id==PlayPlayerAbilitiesRequest.ID&&s.motion.ownsFlightInput())apply(e,s.motion.receiveFlightRequest(packet),outputs);
                 else if(id==PlayHeldInputPackets.INPUT&&s.motion.ownsOnFootInput())apply(e,s.motion.receiveOnFootInput(packet),outputs);
-                else if(s.itemUse!=null&&id==calcite.wire.PlayItemUsePackets.ID)s.itemUse.receive(packet);
+                else if(s.gliding!=null&&id==LiveGliding.COMMAND)s.gliding.command(packet,s.motion,s.ticketLevel,outputs::add);
+                else if(s.itemUse!=null&&id==calcite.wire.PlayItemUsePackets.ID){
+                    s.itemUse.receive(packet,s.blockUse,outputs::add,s.view::sent);
+                    if(s.gliding!=null)s.gliding.use(packet,s.motion);
+                }
                 else if(s.itemUse!=null&&s.itemUse.release(id,packet)){}
                 else if(s.inventory!=null&&PlayInventoryIngress.supports(id)) {
                     if(s.stockOwner!=null&&s.stockOwner.tableOpen())s.stockOwner.receiveTable(id,packet,outputs::add);
@@ -827,6 +836,7 @@ public final class BoundedPlayTranscript {
             if(s.itemUse!=null)s.itemUse.tick();
             if(s.digging!=null)s.digging.tickGameMode(outputs::add,s.view::sent);
             if(s.localEdit!=null)s.localEdit.applyStaged(outputs::add,s.view::sent);
+            if(s.gliding!=null)s.gliding.tick(s.motion,s.ticketLevel,outputs::add);
             var end=s.motion.endOwnerTick(true);apply(e,end,outputs);
             if(s.ticketLevel!=null)s.ticketLevel.moved(s.ticketEntity,end.snapshot());
             if(s.inventory!=null) {

@@ -51,6 +51,15 @@ public final class ChicoryCohortRuntime implements PreparedCohortService.AfterTi
             throw new IllegalStateException("invalid plugin world binding phase");
         openedWorld = Objects.requireNonNull(world);
         next.worldOpened(world);
+        for(String dimension:List.of("minecraft:overworld","minecraft:the_nether","minecraft:the_end")) {
+            calcite.runtime.LiveItemEntities items;
+            try{items=world.liveItems(dimension).orElse(null);}
+            catch(IllegalArgumentException absent){continue;}
+            if(items!=null)items.projectileImpact(impact->{
+                try{return allowProjectileHit(dimension,impact);}
+                catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
+            });
+        }
     }
 
     private CalciteV1WorldBlocks.World level(String name) {
@@ -130,6 +139,28 @@ public final class ChicoryCohortRuntime implements PreparedCohortService.AfterTi
         });
     }
 
+    private long entityHandle(String dimension,int entity) {
+        for(var p:online.values())if(p.entity()==entity&&p.dimension().equals(dimension)) {
+            var player=new CalciteV1.Handle(handle(p.id()));
+            return CalciteV1.Handle.make(2,player.index(),player.generation()).raw();
+        }
+        // Non-player entity indices occupy a separate part of the handle space.
+        return CalciteV1.Handle.make(2,0x8000_0000L|Integer.toUnsignedLong(entity),1).raw();
+    }
+
+    @Override public boolean allowProjectileHit(String dimension,calcite.runtime.LiveItemEntities.ProjectileImpact impact)
+            throws IOException {
+        if(host!=null) {
+            var region=CalciteV1AdmissionView.Region.forOwner(0,world(dimension));
+            long projectile=CalciteV1.Handle.make(2,0x8000_0000L|Integer.toUnsignedLong(impact.projectile()),1).raw();
+            long entity=impact.entity()==null?0:entityHandle(dimension,impact.entity());
+            var p=impact.block();
+            var block=p==null?null:new calcite.world.BlockPos(p.x(),p.y(),p.z());
+            if(host.projectileHit(region,view(Set.of()),projectile,entity,block,false,tick))return false;
+        }
+        return next.allowProjectileHit(dimension,impact);
+    }
+
     private CalciteV1PlayerView view(Set<UUID> departing) {
         var players = new ArrayList<CalciteV1PlayerView.Player>();
         for (var p : online.values()) {
@@ -137,9 +168,12 @@ public final class ChicoryCohortRuntime implements PreparedCohortService.AfterTi
             var pos = p.motion().position();
             var facing = p.motion().facing();
             var identity = new CalciteV1PlayerView.Identity(h, p.name(), p.id());
+            int mode=switch(p.motion().profile().mode()) {
+                case SURVIVAL -> 0; case CREATIVE -> 1; case ADVENTURE -> 2; case SPECTATOR -> 3;
+            };
             players.add(new CalciteV1PlayerView.Player(identity, world(p.dimension()), pos.x(), pos.y(), pos.z(),
-                    0, 0, new CalciteV1PlayerView.WireName(new byte[0], 0), 0, 0,
-                    facing.yaw(), facing.pitch(), "", departing.contains(p.id())));
+                    mode, 0, new CalciteV1PlayerView.WireName(new byte[0], 0), 0, 0,
+                    facing.yaw(), facing.pitch(), "", departing.contains(p.id()),p.food(),p.saturation(),p.selectedSlot()));
         }
         return new CalciteV1PlayerView(players, List.of(), null, List.of(), null, null);
     }
@@ -198,6 +232,36 @@ public final class ChicoryCohortRuntime implements PreparedCohortService.AfterTi
         return next.allowInteraction(interaction);
     }
 
+    @Override public PreparedCohortService.PlacementDecision blockPlacement(PreparedCohortService.BlockPlacement event)
+            throws IOException {
+        if(host==null||!online.containsKey(event.player().id()))return next.blockPlacement(event);
+        var player=event.player();online.put(player.id(),player);
+        var region=CalciteV1AdmissionView.Region.forOwner(0,world(player.dimension()));
+        var pos=event.pos();var against=event.against();
+        var decision=host.blockPlacement(region,view(Set.of()),handle(player.id()),
+                new calcite.world.BlockPos(pos.x(),pos.y(),pos.z()),
+                new calcite.world.BlockPos(against.x(),against.y(),against.z()),
+                event.state(),event.cancelled(),tick);
+        return next.blockPlacement(new PreparedCohortService.BlockPlacement(player,event.pos(),event.against(),
+                decision.state(),decision.cancelled()));
+    }
+    @Override public PreparedCohortService.BreakDecision blockBreak(PreparedCohortService.BlockBreak event)throws IOException {
+        if(host==null||!online.containsKey(event.player().id()))return next.blockBreak(event);
+        var player=event.player();online.put(player.id(),player);
+        var region=CalciteV1AdmissionView.Region.forOwner(0,world(player.dimension()));
+        var pos=event.pos();
+        var drops=new ArrayList<NbtCodec.CompoundTag>();
+        if(!event.clearDrops())for(var stack:event.drops()) {
+            var saved=calcite.world.StockItemData.toSavedPlay(stack);
+            if(saved==null)throw new IOException("empty block loot stack");
+            drops.add(saved);
+        }
+        var decision=host.blockBreak(region,view(Set.of()),handle(player.id()),
+                new calcite.world.BlockPos(pos.x(),pos.y(),pos.z()),event.state(),drops,event.cancelled(),tick);
+        return next.blockBreak(new PreparedCohortService.BlockBreak(player,pos,event.state(),event.drops(),
+                decision.cancelled(),event.clearDrops()||decision.clearDrops()));
+    }
+
     @Override public boolean allowPlayer(UUID id) { return next.allowPlayer(id); }
     @Override public int operatorLevel(UUID id) { return next.operatorLevel(id); }
     @Override public List<PreparedCohortService.Transfer> transfers(long tick,
@@ -208,6 +272,10 @@ public final class ChicoryCohortRuntime implements PreparedCohortService.AfterTi
     }
     @Override public Optional<List<byte[]>> command(PreparedCohortService.Player player, String command,
             List<PreparedCohortService.Player> players) throws IOException {
+        return command(player,command,players,(targets,item,count)->false);
+    }
+    @Override public Optional<List<byte[]>> command(PreparedCohortService.Player player, String command,
+            List<PreparedCohortService.Player> players,PreparedCohortService.CommandAccess access) throws IOException {
         if (host != null && online.containsKey(player.id())) {
             var live = online.get(player.id());
             long h = handle(live.id());
@@ -233,7 +301,7 @@ public final class ChicoryCohortRuntime implements PreparedCohortService.AfterTi
                 return Optional.of(List.copyOf(packets));
             }
         }
-        return next.command(player, command, players);
+        return next.command(player, command, players,access);
     }
 
     /** Merge commands into a stock tree before sending it to this live player. */

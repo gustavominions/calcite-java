@@ -33,6 +33,7 @@ final class LiveDiggingIngress {
     private final StockBlockLoot loot;
     private final LiveItemEntities items;
     private final StockPlayVitals vitals;
+    private PreparedWorldPlay.BlockBreakHandler blockBreak;
     private final java.util.random.RandomGenerator random=java.util.random.RandomGenerator.getDefault();
     private final VanillaWorldRegistries registry=VanillaWorldRegistries.v26_4_1();
     private Consumer<byte[]> output;
@@ -47,6 +48,10 @@ final class LiveDiggingIngress {
         blocks=Mining.Blocks.builtin();digging=new PlayerDigging(new World(),blocks);binding=new PlayDiggingBinding(digging);
     }
     static boolean supports(int id){return PlayDiggingBinding.supports(id);}
+    void withBreak(PreparedWorldPlay.BlockBreakHandler handler){
+        check();if(blockBreak!=null)throw new IllegalStateException("block break already bound");
+        blockBreak=Objects.requireNonNull(handler);
+    }
     void beginTick(){check();binding.beginNetworkTick();}
     void receive(byte[] packet,Consumer<byte[]> send,Predicate<calcite.world.ChunkPos> sent)throws IOException {
         check();output=send;visible=sent;
@@ -118,6 +123,14 @@ final class LiveDiggingIngress {
                 List<calcite.wire.ScalarItemStacks.Stack> drops;
                 try { drops=target.correctTool()?loot.drops(cell.state(),held,random):List.of(); }
                 catch(UnsupportedOperationException unsupported){return PlayerDigging.BreakOutcome.NOT_BROKEN;}
+                if(blockBreak!=null) {
+                    var decision=blockBreak.decide(pos,cell.state(),drops);
+                    if(decision.cancelled()||!cell.equals(state(0,pos))||!Objects.equals(held,inventory.held())) {
+                        if(visible(pos))world.state(pos).ifPresent(s->output.accept(PlayDiggingBinding.blockUpdate(pos,s)));
+                        return PlayerDigging.BreakOutcome.NOT_BROKEN;
+                    }
+                    if(decision.clearDrops())drops=List.of();
+                }
                 LiveItemEntities.BlockDrops reserved=null;
                 if(!drops.isEmpty()){
                     if(items==null)return PlayerDigging.BreakOutcome.NOT_BROKEN;

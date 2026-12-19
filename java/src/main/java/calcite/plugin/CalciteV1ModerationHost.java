@@ -76,8 +76,20 @@ public final class CalciteV1ModerationHost {
             }
             @Override public void beforeTick(long tick) throws IOException { next.beforeTick(tick); }
             @Override public boolean allowPlayer(UUID id) { return !banned(id) && next.allowPlayer(id); }
+            @Override public int operatorLevel(UUID id) { return next.operatorLevel(id); }
+            @Override public PreparedCohortService.PlacementDecision blockPlacement(
+                    PreparedCohortService.BlockPlacement event)throws IOException { return next.blockPlacement(event); }
+            @Override public PreparedCohortService.BreakDecision blockBreak(
+                    PreparedCohortService.BlockBreak event)throws IOException { return next.blockBreak(event); }
+            @Override public boolean allowProjectileHit(String dimension,calcite.runtime.LiveItemEntities.ProjectileImpact impact)
+                    throws IOException { return next.allowProjectileHit(dimension,impact); }
             @Override public java.util.Optional<java.util.List<byte[]>> command(PreparedCohortService.Player player,
                     String command) throws IOException { return next.command(player, command); }
+            @Override public java.util.Optional<java.util.List<byte[]>> command(PreparedCohortService.Player player,
+                    String command,List<PreparedCohortService.Player> players,
+                    PreparedCohortService.CommandAccess access)throws IOException {
+                return next.command(player,command,players,access);
+            }
             @Override public calcite.wire.CommandTreePacket.Tree commandTree(PreparedCohortService.Player player,
                     calcite.wire.CommandTreePacket.Tree stock) { return next.commandTree(player, stock); }
             @Override public java.util.List<PreparedCohortService.Transfer> transfers(long tick,

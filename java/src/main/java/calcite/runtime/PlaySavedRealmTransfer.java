@@ -11,11 +11,17 @@ import java.util.Objects;
 /** Explicit owner authorization for one clean transfer to a prevalidated saved destination. */
 public record PlaySavedRealmTransfer(PinnedVanillaRegistrySnapshot registry, SavedWorldStart.Landing landing,
                                      PlayDimensionTransition.Player actor, PlayDimensionTransition.View level,
-                                     Angles facing,int viewRadius,Anchor source,SavedDistanceOwner targetDistance) {
+                                     Angles facing,int viewRadius,Anchor source,SavedDistanceOwner targetDistance,
+                                     calcite.wire.PlayJoinPackets.DifficultyChange liveDifficulty) {
     public PlaySavedRealmTransfer(PinnedVanillaRegistrySnapshot registry,SavedWorldStart.Landing landing,
                                   PlayDimensionTransition.Player actor,PlayDimensionTransition.View level,
                                   Angles facing,int viewRadius,Anchor source){
-        this(registry,landing,actor,level,facing,viewRadius,source,null);
+        this(registry,landing,actor,level,facing,viewRadius,source,null,null);
+    }
+    public PlaySavedRealmTransfer(PinnedVanillaRegistrySnapshot registry,SavedWorldStart.Landing landing,
+                                  PlayDimensionTransition.Player actor,PlayDimensionTransition.View level,
+                                  Angles facing,int viewRadius,Anchor source,SavedDistanceOwner targetDistance){
+        this(registry,landing,actor,level,facing,viewRadius,source,targetDistance,null);
     }
 
     /** Owner credential for one admitted player and their current realm under one world lock. */
@@ -51,7 +57,10 @@ public record PlaySavedRealmTransfer(PinnedVanillaRegistrySnapshot registry, Sav
         if(!landing.matches(authenticated,current.world)||current.entity()!=actor.entity())
             throw new ProtocolException("dimension target does not match the active player and saved world");
         var p=landing.position();
-        return PlayDimensionTransition.pinned(registry,landing.catalogue(),source.dimension(),landing.dimension(),landing.difficultyLocked(),
+        var catalogue=landing.catalogue();
+        if(liveDifficulty!=null)catalogue=catalogue.stream().map(d->new PinnedJoinWire.NamedDimension(
+                d.instance(),d.type(),d.seaLevel(),liveDifficulty.difficulty(),d.flat(),d.inactive())).toList();
+        return PlayDimensionTransition.pinned(registry,catalogue,source.dimension(),landing.dimension(),landing.difficultyLocked(),
                 actor,new PlayDimensionTransition.Teleport(teleportId,p.x(),p.y(),p.z(),facing.yaw(),facing.pitch()),level);
     }
 }

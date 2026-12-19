@@ -218,6 +218,58 @@ public final class CalciteV1EndpointSession implements AutoCloseable {
 
     public record InteractionResult(Result result, boolean cancelled) {}
 
+    /** Invoke one placement listener on the owning region before the world edit. */
+    public PlacementResult blockPlacement(CalciteV1AdmissionView.Region region,CalciteV1PlayerView directory,
+            long subject,calcite.world.BlockPos pos,calcite.world.BlockPos against,int state,
+            CalciteV1JoinQuit.Priority priority,int subscriptions,boolean cancelled,long tick) {
+        require(State.LOADED);
+        var player=Objects.requireNonNull(directory).session(CalciteV1.Scope.REGION.code(),subject);
+        if(player==null||player.departing()||!Objects.requireNonNull(region).owns(player))
+            throw new IllegalArgumentException("placement subject is outside the owning region");
+        var input=new CalciteV1BlockPlacement.Input(pos,against,Integer.toUnsignedLong(state));
+        var edits=new CalciteV1BlockPlacement.State(subject,input,cancelled,priority!=CalciteV1JoinQuit.Priority.OBSERVE);
+        long target=CalciteV1EventRegistration.target(15,priority,subscriptions);
+        var result=run(Phase.CALL,0,target,edits.input(),hooks.call(),null,tick,
+                new RegionBinding(directory,new CalciteV1AdmissionView(region,null),edits));
+        return result.status()>=0?new PlacementResult(result,edits.state(),edits.cancelled()!=0)
+                :new PlacementResult(result,state,cancelled);
+    }
+    public record PlacementResult(Result result,int state,boolean cancelled) {}
+
+    /** Invoke one pre-break listener with the already generated stock drops. */
+    public BreakResult blockBreak(CalciteV1AdmissionView.Region region,CalciteV1PlayerView directory,long subject,
+            calcite.world.BlockPos pos,int state,List<NbtCodec.CompoundTag> drops,
+            CalciteV1JoinQuit.Priority priority,int subscriptions,boolean cancelled,long tick) {
+        require(State.LOADED);
+        var player=Objects.requireNonNull(directory).session(CalciteV1.Scope.REGION.code(),subject);
+        if(player==null||player.departing()||!Objects.requireNonNull(region).owns(player))
+            throw new IllegalArgumentException("break subject is outside the owning region");
+        var input=new CalciteV1BlockBreak.Input(pos,Integer.toUnsignedLong(state),0,List.of());
+        var list=new NbtCodec.ListTag(drops.isEmpty()?0:10,new java.util.ArrayList<NbtCodec.Tag>(drops));
+        var edits=new CalciteV1BlockBreak.State(subject,input,CalciteV1BlockBreak.Phase.PROJECTED,cancelled,
+                priority!=CalciteV1JoinQuit.Priority.OBSERVE,list,false);
+        long target=CalciteV1EventRegistration.target(14,priority,subscriptions);
+        var result=run(Phase.CALL,0,target,edits.input(),hooks.call(),null,tick,
+                new RegionBinding(directory,new CalciteV1AdmissionView(region,null),edits));
+        return result.status()>=0?new BreakResult(result,edits.cancelled()!=0,edits.dropsCleared())
+                :new BreakResult(result,cancelled,false);
+    }
+    public record BreakResult(Result result,boolean cancelled,boolean clearDrops) {}
+
+    /** Dispatch a projectile hit owned by the live dimension, before its effects. */
+    public ProjectileResult projectileHit(CalciteV1AdmissionView.Region region,CalciteV1PlayerView directory,
+            long projectile,long entity,calcite.world.BlockPos pos,CalciteV1JoinQuit.Priority priority,
+            int subscriptions,boolean cancelled,long tick) {
+        require(State.LOADED);
+        var edits=new CalciteV1ProjectileHit(projectile,entity,pos,cancelled,priority!=CalciteV1JoinQuit.Priority.OBSERVE);
+        long target=CalciteV1EventRegistration.target(29,priority,subscriptions);
+        var result=run(Phase.CALL,0,target,edits.input(),hooks.call(),null,tick,
+                new RegionBinding(Objects.requireNonNull(directory),
+                        new CalciteV1AdmissionView(Objects.requireNonNull(region),null),edits));
+        return new ProjectileResult(result,result.status()>=0?edits.cancelled()!=0:cancelled);
+    }
+    public record ProjectileResult(Result result,boolean cancelled) {}
+
     private static final class InteractionState implements CalciteV1Core.EventState {
         private final byte[] input;
         private final boolean mutable;

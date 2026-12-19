@@ -39,9 +39,13 @@ public final class LiveBlockUseIngress {
     private final Predicate<Aabb> noEntityCollision;
     private final Consumer<Hand> swing;
     private final int minY, maxY;
+    private final LiveBucketUse buckets;
+    private final calcite.game.MovementShapeCatalog shapes;
+    private final java.util.UUID playerId;
     private final Map<Integer,Integer> cubes;
     private final int craftingTable;
     private final PlayBlockUseBinding<Stack,Void> binding;
+    private PreparedWorldPlay.BlockPlacementHandler placement;
     private Consumer<byte[]> output;
     private Predicate<calcite.world.ChunkPos> sent;
     private int pending = -1;
@@ -49,7 +53,8 @@ public final class LiveBlockUseIngress {
     public LiveBlockUseIngress(LivePlayWorld world, LiveBlockUpdates blocks, StockPlayInventoryOwner inventory,
             Supplier<Snapshot> motion, BooleanSupplier sneaking, int minY, int maxY,
             Predicate<BlockPos> border, Predicate<BlockPos> protectedAt, Predicate<Aabb> noEntityCollision,
-            Consumer<Hand> swing, LiveItemEntities items) {
+            Consumer<Hand> swing, LiveItemEntities items,boolean ultrawarm,calcite.game.MovementShapeCatalog shapes,
+            java.util.UUID playerId) {
         this.world = Objects.requireNonNull(world); this.blocks = Objects.requireNonNull(blocks);
         this.inventory = Objects.requireNonNull(inventory); this.motion = Objects.requireNonNull(motion);
         this.items = items;
@@ -58,6 +63,9 @@ public final class LiveBlockUseIngress {
         this.swing = Objects.requireNonNull(swing);
         if (minY >= maxY) throw new IllegalArgumentException("invalid dimension bounds");
         this.minY = minY; this.maxY = maxY;
+        buckets=new LiveBucketUse(world,blocks,inventory,ultrawarm);
+        this.shapes=Objects.requireNonNull(shapes);
+        this.playerId=Objects.requireNonNull(playerId);
         var states = VanillaWorldRegistries.v26_4_1().blockStates();
         craftingTable = states.decode(new StringTag("minecraft:crafting_table"));
         var allowed = new HashMap<Integer,Integer>();
@@ -73,6 +81,72 @@ public final class LiveBlockUseIngress {
         binding = new PlayBlockUseBinding<>(new PlayerBlockUse<>(new World()));
     }
     public static boolean supports(int id) { return id == PlayBlockUsePackets.USE_ITEM_ON_PACKET_ID; }
+    void withPlacement(PreparedWorldPlay.BlockPlacementHandler handler) {
+        check();if(placement!=null)throw new IllegalStateException("placement already bound");
+        placement=Objects.requireNonNull(handler);
+    }
+
+    /** The use-item packet raycasts fluids for an empty bucket. */
+    boolean bucketInAir(Hand hand,Snapshot current,Consumer<byte[]> send,Predicate<calcite.world.ChunkPos> visible){
+        check();
+        if(hand!=Hand.MAIN||inventory.held()==null||!current.loaded()||current.awaitingTeleport()
+                ||!current.profile().body().alive())return false;
+        var mode=current.profile().mode();
+        if(mode!=calcite.game.AuthoritativeMovement.Mode.SURVIVAL&&mode!=calcite.game.AuthoritativeMovement.Mode.CREATIVE)return false;
+        var held=inventory.held();
+        if(StockItemData.name(held.item()).equals("minecraft:snowball")){
+            if(items==null)return false;
+            try{
+                if(!items.launchSnowball(playerId,held,current,java.util.concurrent.ThreadLocalRandom.current()))return false;
+            }catch(IOException failure){throw new UncheckedIOException(failure);}
+            if(mode!=calcite.game.AuthoritativeMovement.Mode.CREATIVE&&!inventory.consumeHeld(held))
+                throw new IllegalStateException("snowball changed during launch");
+            send.accept(inventory.contentPacket());
+            return true;
+        }
+        if(!buckets.supports(held))return false;
+        var body=current.profile().body();
+        var feet=current.position();
+        var from=new calcite.game.Vec3(feet.x(),feet.y()+body.pose().eyeHeight(body.scale()),feet.z());
+        double yaw=Math.toRadians(current.facing().yaw()),pitch=Math.toRadians(current.facing().pitch()),range=4.5;
+        var to=new calcite.game.Vec3(from.x()-Math.sin(yaw)*Math.cos(pitch)*range,
+                from.y()-Math.sin(pitch)*range,from.z()+Math.cos(yaw)*Math.cos(pitch)*range);
+        var fluidMode=StockItemData.name(inventory.held().item()).equals("minecraft:bucket")
+                ?calcite.game.BlockRaycast.FluidMode.SOURCE_ONLY:calcite.game.BlockRaycast.FluidMode.NONE;
+        var trace=calcite.game.BlockRaycast.trace(new calcite.game.BlockRaycast.Shapes(){
+            public List<Aabb> boxes(BlockPos at,calcite.game.BlockRaycast.ShapeKind kind){
+                var state=world.state(at);
+                if(state.isEmpty())return List.of(new Aabb(0,0,0,1,1,1));
+                int id=state.getAsInt();
+                if(air(id))return List.of();
+                String name=VanillaWorldRegistries.v26_4_1().commandText(id);
+                if(name.startsWith("minecraft:water[")||name.startsWith("minecraft:lava["))return List.of();
+                var boxes=shapes.byState(id).boxes();
+                return boxes.isEmpty()?List.of(new Aabb(0,0,0,1,1,1)):boxes;
+            }
+            public double fluidHeight(BlockPos at,calcite.game.BlockRaycast.FluidMode kind){
+                return blocks.bucketFluidHeight(at,kind);
+            }
+        },from,to,calcite.game.BlockRaycast.ShapeKind.OUTLINE,fluidMode);
+        if(trace.missed())return false;
+        var pos=trace.block();var state=world.state(pos);
+        if(state.isEmpty())return false;
+        var face=PlayerBlockUse.Face.valueOf(trace.face().name());
+        var hit=new PlayerBlockUse.Hit(0,pos,hand,face,trace.point(),false);
+        var view=new World().player();
+        var click=new PlayerBlockUse.Interaction<>(hit,view,state.getAsInt(),inventory.held(),null,false);
+        Predicate<BlockPos> allowed=at->border.test(at)&&!protectedAt.test(at)
+                &&visible.test(new calcite.world.ChunkPos(at.x()>>4,at.z()>>4));
+        boolean used=buckets.use(click,mode==calcite.game.AuthoritativeMovement.Mode.CREATIVE,
+                minY,maxY,allowed,true,send);
+        if(used){
+            send.accept(inventory.contentPacket());
+            var neighbor=face.neighbor(pos);
+            if(allowed.test(pos))world.state(pos).ifPresent(s->send.accept(PlayDiggingBinding.blockUpdate(pos,s)));
+            if(allowed.test(neighbor))world.state(neighbor).ifPresent(s->send.accept(PlayDiggingBinding.blockUpdate(neighbor,s)));
+        }
+        return used;
+    }
 
     void inheritAcknowledgement(LiveBlockUseIngress previous) {
         check(); previous.check();
@@ -160,6 +234,22 @@ public final class LiveBlockUseIngress {
                         hit.face(),motion.get().facing().yaw());
                 if(stateForPlacement.isEmpty())return false;
                 placed=stateForPlacement.getAsInt();
+            }
+            if(placement!=null) {
+                try {
+                    var decision=placement.decide(at,p,placed);
+                    // Only ordinary known full-cube substitutions can use the already checked collision path.
+                    if(decision.cancelled()||decision.state()!=placed&&!cubes.containsValue(decision.state())) {
+                        world.state(at).ifPresent(s->output.accept(PlayDiggingBinding.blockUpdate(at,s)));
+                        return false;
+                    }
+                    placed=decision.state();
+                } catch(IOException failure){throw new UncheckedIOException(failure);}
+                var current=world.state(at);
+                if(current.isEmpty()||!air(current.getAsInt())||!Objects.equals(click.held(),inventory.held())) {
+                    current.ifPresent(s->output.accept(PlayDiggingBinding.blockUpdate(at,s)));
+                    return false;
+                }
             }
             try {
                 if (world.replace(at, placed).isEmpty()) return false;

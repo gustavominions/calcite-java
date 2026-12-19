@@ -45,7 +45,11 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
     private static Aabb box(Vec3 p){return new Aabb(p.x()-.125,p.y(),p.z()-.125,p.x()+.125,p.y()+.25,p.z()+.125);}
     private static int floor(double n){return (int)Math.floor(n);}
     @Override public LiveItemEntities.Move move(Vec3 position,Vec3 velocity){
-        var body=box(position);
+        return moveBody(position,velocity,.25,.25);
+    }
+    @Override public LiveItemEntities.Move moveBody(Vec3 position,Vec3 velocity,double width,double height){
+        var body=new Aabb(position.x()-width/2,position.y(),position.z()-width/2,
+                position.x()+width/2,position.y()+height,position.z()+width/2);
         var area=body.sweep(velocity.x(),velocity.y(),velocity.z()).inflate(1,1,1);
         var shapesHere=new ArrayList<ShapeCollision.Shape>();
         for(int y=floor(area.minY());y<=floor(area.maxY());y++)for(int z=floor(area.minZ());z<=floor(area.maxZ());z++)
@@ -63,6 +67,38 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         double vz=Math.abs(moved.z()-velocity.z())>1.0e-7?0:velocity.z();
         return new LiveItemEntities.Move(new Vec3(position.x()+moved.x(),position.y()+moved.y(),position.z()+moved.z()),
                 new Vec3(vx,vy,vz),ground);
+    }
+    @Override public calcite.game.BlockRaycast.Hit traceProjectile(Vec3 from,Vec3 to){
+        return calcite.game.BlockRaycast.trace(new calcite.game.BlockRaycast.Shapes(){
+            public java.util.List<Aabb> boxes(BlockPos pos,calcite.game.BlockRaycast.ShapeKind kind){
+                var state=level.block(pos);
+                return state.isPresent()?shapes.byState(state.getAsInt()).boxes():java.util.List.of(new Aabb(0,0,0,1,1,1));
+            }
+        },from,to,calcite.game.BlockRaycast.ShapeKind.COLLIDER,calcite.game.BlockRaycast.FluidMode.NONE);
+    }
+    @Override public boolean canStand(BlockPos at,double width,double height){
+        double r=width/2;
+        var body=new Aabb(at.x()+.5-r,at.y()+1e-5,at.z()+.5-r,at.x()+.5+r,at.y()+height,at.z()+.5+r);
+        var foot=new Aabb(body.minX(),at.y()-.08,body.minZ(),body.maxX(),at.y(),body.maxZ());
+        boolean support=false;
+        for(int y=at.y()-1;y<=Math.floor(body.maxY());y++)
+            for(int z=(int)Math.floor(body.minZ());z<=(int)Math.floor(body.maxZ());z++)
+                for(int x=(int)Math.floor(body.minX());x<=(int)Math.floor(body.maxX());x++){
+                    var state=level.block(new BlockPos(x,y,z));if(state.isEmpty())return false;
+                    var shape=shapes.byState(state.getAsInt()).move(x,y,z);
+                    for(var box:shape.boxes()){
+                        if(ShapeCollision.meets(box,body))return false;
+                        if(box.intersects(foot))support=true;
+                    }
+                }
+        return support;
+    }
+    @Override public java.util.Optional<String> biome(BlockPos at){return level.biome(at);}
+    @Override public java.util.OptionalInt surface(int x,int z){return level.surface(x,z);}
+    @Override public int light(BlockPos at,boolean sky){return level.light(at,sky);}
+    @Override public boolean grassBelow(BlockPos at){
+        var s=level.block(at.offset(0,-1,0));
+        return s.isPresent()&&registry.commandText(s.getAsInt()).startsWith("minecraft:grass_block");
     }
     @Override public LiveItemEntities.Fluid fluid(Vec3 position){
         var state=level.block(new BlockPos(floor(position.x()),floor(position.y()+.125),floor(position.z())));

@@ -339,8 +339,8 @@ public final class CalciteV1Core implements AutoCloseable {
             case 58 -> 4;
             case 85, 86, 202 -> 7;
             case 90 -> 8;
-            case 3, 5, 6, 7, 12, 33, 38, 67, 135, 170, 174, 196 -> 2;
-            case 4, 25, 26, 27, 28, 31, 36, 51, 52, 74, 80, 81, 83, 84, 171 -> 3;
+            case 3, 5, 6, 7, 12, 33, 38, 67, 135, 144, 170, 174, 196, 198 -> 2;
+            case 4, 25, 26, 27, 28, 31, 36, 51, 52, 74, 80, 81, 83, 84, 171, 187 -> 3;
             case 66, 69, 70, 77, 203, 204 -> 4;
             default -> -1;
         };
@@ -368,6 +368,8 @@ public final class CalciteV1Core implements AutoCloseable {
             case 36 -> playerLocale(memory, args[0], args[1], args[2]);
             case 38 -> playerConnection(memory, args[0], args[1]);
             case 174 -> connectionPlayer(memory, args[0], args[1]);
+            case 187 -> playerFood(memory, args[0], args[1], args[2]);
+            case 198 -> playerSelectedSlot(memory, args[0], args[1]);
             case 51 -> worldByName(memory, args[0], args[1], args[2]);
             case 52 -> worldName(memory, args[0], args[1], args[2]);
             case 55, 58, 60, 64 -> worldBlocksRead(id, memory, args);
@@ -396,6 +398,7 @@ public final class CalciteV1Core implements AutoCloseable {
             }
             case 109 -> densityPoint(memory, args[0], (int) args[1], (int) args[2], (int) args[3], args[4]);
             case 135 -> take(memory, args[0], args[1]);
+            case 144 -> playerEntity(memory, args[0], args[1]);
             case 170 -> worldOpenState(memory, args[0], args[1]);
             case 196 -> ((EventClock) eventEdits).proposeTime(args[0], (int) args[1]);
             case 199 -> worldLifecycle.request(CalciteV1WorldLifecycle.Operation.SNAPSHOT, args[0]);
@@ -762,6 +765,41 @@ public final class CalciteV1Core implements AutoCloseable {
             mode = player.gameMode();
         }
         for (int i = 0; i < Integer.BYTES; i++) memory[(int)outputPtr + i] = (byte)(mode >>> (i * Byte.SIZE));
+        return CalciteV1.OK;
+    }
+
+    private int playerFood(byte[] memory,long raw,long ptr,long capacity) {
+        if(!isPlayer(raw))return BAD_HANDLE;
+        if(!fits(memory,ptr,capacity))return BAD_ARGUMENT;
+        if(!playerDirectoryAvailable())return CalciteV1.UNSUPPORTED;
+        var player=playerView.session(invocation.token().scope(),raw);
+        if(player==null)return STALE_HANDLE;
+        if(admission==null||!admission.owns(player))return CalciteV1AdmissionView.OUT_OF_REGION;
+        if(player.food()<0)return CalciteV1.UNSUPPORTED;
+        byte[] bytes=ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN)
+                .putInt(player.food()).putFloat(player.saturation()).array();
+        return give(memory,ptr,capacity,bytes);
+    }
+
+    private int playerEntity(byte[] memory,long raw,long ptr) {
+        if(!isPlayer(raw))return BAD_HANDLE;
+        if(!fits(memory,ptr,Long.BYTES))return BAD_ARGUMENT;
+        if(!playerDirectoryAvailable())return CalciteV1.UNSUPPORTED;
+        var player=playerView.session(invocation.token().scope(),raw);
+        if(player==null||player.departing())return STALE_HANDLE;
+        if(admission==null||!admission.owns(player))return CalciteV1AdmissionView.OUT_OF_REGION;
+        writeWord(memory,ptr,CalciteV1AdmissionView.kindOf(raw,2));
+        return CalciteV1.OK;
+    }
+
+    private int playerSelectedSlot(byte[] memory,long raw,long ptr) {
+        if(!isPlayer(raw))return BAD_HANDLE;
+        if(!fits(memory,ptr,Integer.BYTES))return BAD_ARGUMENT;
+        if(!playerDirectoryAvailable())return CalciteV1.UNSUPPORTED;
+        var player=playerView.session(invocation.token().scope(),raw);
+        if(player==null)return STALE_HANDLE;
+        if(player.selectedSlot()<0)return CalciteV1.UNSUPPORTED;
+        ByteBuffer.wrap(memory,(int)ptr,Integer.BYTES).order(ByteOrder.LITTLE_ENDIAN).putInt(player.selectedSlot());
         return CalciteV1.OK;
     }
 

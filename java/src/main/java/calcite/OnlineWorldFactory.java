@@ -41,6 +41,7 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
     private final SavedChunkTicks ticks;
     private final StockCraftingRecipes crafting;
     private final calcite.runtime.StockBlockLoot blockLoot;
+    private final calcite.runtime.StockSpawnSettings spawnSettings;
     private final calcite.runtime.StockMiningTools miningTools;
     private final BiConsumer<String, LiveChunkEditor.Edit> publish;
 
@@ -52,6 +53,7 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
         var bundle = assets.resolve("server-26.4.1.jar");
         crafting = StockCraftingRecipes.load(bundle, wireRegistry);
         blockLoot = calcite.runtime.StockBlockLoot.load(bundle, wireRegistry);
+        spawnSettings = calcite.runtime.StockSpawnSettings.load(bundle);
         miningTools = calcite.runtime.StockMiningTools.load(wireRegistry);
         structures = new StockWorldGeneration.Structures(StructureAssets.open(assets.resolve("structures.json.gz"),bundle),
                 JigsawPools.openStock(bundle), StockStructureTemplates.open(bundle));
@@ -135,8 +137,18 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
             public java.util.Map<String,byte[]> drainClockUpdates(PinnedVanillaRegistrySnapshot registry)throws IOException {
                 return world.drainClockUpdates(registry);
             }
+            public java.util.Optional<calcite.wire.PlayJoinPackets.DifficultyChange> difficulty() {
+                return java.util.Optional.of(world.difficulty());
+            }
+            public boolean changeDifficulty(calcite.wire.PlayJoinPackets.Difficulty value) {
+                return world.changeDifficulty(value);
+            }
+            public java.util.Optional<byte[]> drainDifficultyUpdate(){return world.drainDifficultyUpdate();}
             public java.util.Optional<LiveSimulationHooks> liveHooks(String dimension) { return world.liveHooks(dimension); }
-            public void bindEntityIds(java.util.function.IntSupplier ids)throws IOException { world.bindItems(save,ids); }
+            public void bindEntityIds(java.util.function.IntSupplier ids)throws IOException {
+                world.bindItems(save,ids);
+                world.spawnSettings(spawnSettings);
+            }
             public java.util.Optional<calcite.runtime.LiveItemEntities> liveItems(String dimension) { return world.liveItems(dimension); }
             public void flushItemTransfers(String dimension)throws IOException {world.flushItemTransfers(dimension);}
             public java.util.Optional<StockCraftingRecipes> crafting() { return java.util.Optional.of(crafting); }
@@ -146,8 +158,9 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
             public void close() throws IOException {
                 long time = world.gameTime();
                 var clocks = world.clocks();
+                var difficulty=world.difficulty().difficulty();
                 world.close();
-                clockSave.flush(time, clocks, Instant.now().toEpochMilli());
+                clockSave.flush(time, clocks, Instant.now().toEpochMilli(),difficulty);
             }
         };
     }

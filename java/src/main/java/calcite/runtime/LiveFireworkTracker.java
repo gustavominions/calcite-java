@@ -4,6 +4,7 @@ import calcite.game.Vec3;
 import calcite.wire.PackedVelocity;
 import calcite.wire.PlayEntityPackets;
 import calcite.wire.PlayItemEntityPackets;
+import calcite.wire.PlayEntityMetadata;
 import calcite.wire.PlayJoinBootstrap;
 import calcite.wire.PlaySoundPackets;
 import calcite.world.ChunkPos;
@@ -32,7 +33,9 @@ final class LiveFireworkTracker {
                 out.add(PlayEntityPackets.write(new PlayEntityPackets.Spawn(r.entity(),r.uuid(),type,vec(p),vec(r.velocity()),
                         angle(r.pitch()),angle(r.yaw()),(byte)0,0)));
                 out.add(PlayItemEntityPackets.metadata(r.entity(),r.stack()));
+                if(r.attached()!=null)out.add(attachment(r));
             }else{
+                if(!java.util.Objects.equals(old.attached(),r.attached()))out.add(attachment(r));
                 if(!old.position().equals(p)||old.yaw()!=r.yaw()||old.pitch()!=r.pitch())
                     out.add(PlayEntityPackets.write(new PlayEntityPackets.Sync(r.entity(),new PlayEntityPackets.LinearPosition(vec(p)),
                             new PlayEntityPackets.Angles(r.yaw(),r.pitch(),0),false)));
@@ -62,5 +65,9 @@ final class LiveFireworkTracker {
         double x=p.x()-viewer.x(),z=p.z()-viewer.z();return x*x+z*z<=range*range&&sent.test(ChunkPos.containing(p.x(),p.z()));
     }
     private static PackedVelocity.Vec vec(Vec3 p){return new PackedVelocity.Vec(p.x(),p.y(),p.z());}
+    private static byte[] attachment(LiveFireworks.View r)throws IOException {
+        return PlayEntityMetadata.write(new PlayEntityMetadata.Update(r.entity(),List.of(new PlayEntityMetadata.Field(9,
+                new PlayEntityMetadata.IntegerField(19,r.attached()==null?0:r.attached()+1)))));
+    }
     private static byte angle(float n){return (byte)Math.floor(n*256.0/360.0);}
 }
