@@ -7,6 +7,7 @@ import calcite.wire.PlayPlayerListPacket;
 import calcite.wire.PlayAttributePackets;
 import calcite.wire.PlayEntityMetadata;
 import calcite.wire.PlayMobEffectPackets;
+import calcite.game.AuthoritativeMovement.Snapshot;
 import calcite.game.PlayerInventory.Equipment;
 import java.io.IOException;
 import java.util.ArrayList;
@@ -16,6 +17,7 @@ import java.util.LinkedHashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 /** Owner-thread pairing and position updates for the explicitly prepared peer cohort. */
 final class PreparedPeerTracking {
@@ -74,12 +76,8 @@ final class PreparedPeerTracking {
                     pair(packets,target);
                 }else if(!visible&&spawned){
                     packets.add(PlayEntityPackets.write(new PlayEntityPackets.Remove(List.of(target.entity()))));
-                }else if(visible&&spawned&&changed(previous.state(),target)){
-                    var angles=target.motion().facing();
-                    packets.add(PlayEntityPackets.write(new PlayEntityPackets.Sync(target.entity(),
-                            new PlayEntityPackets.LinearPosition(position(target)),
-                            new PlayEntityPackets.Angles(angles.yaw(),angles.pitch(),angles.yaw()),target.motion().physics().onGround())));
-                    packets.add(PlayEntityPackets.write(new PlayEntityPackets.Head(target.entity(),yaw(target))));
+                }else if(visible&&spawned){
+                    movement(packets,previous.state(),target);
                 }
                 if(visible&&spawned){
                     var equipment=equipment(target,previous.state());
@@ -160,6 +158,42 @@ final class PreparedPeerTracking {
         return !a.motion().position().equals(b.motion().position())||!a.motion().facing().equals(b.motion().facing())||
                 a.motion().physics().onGround()!=b.motion().physics().onGround();
     }
+
+    private static void movement(List<byte[]> packets,PreparedWorldPlay.PeerState previous,
+                                 PreparedWorldPlay.PeerState target)throws IOException {
+        if(!changed(previous,target))return;
+        var old=previous.motion();var now=target.motion();
+        boolean grounded=now.physics().onGround();
+        byte yaw=yaw(target),pitch=pitch(target),oldYaw=yaw(previous);
+        boolean turned=yaw!=oldYaw||pitch!=pitch(previous);
+        var from=old.position();var to=now.position();
+        long x=relative(to.x(),from.x()),y=relative(to.y(),from.y()),z=relative(to.z(),from.z());
+        if(!ordinary(old)||!ordinary(now)||grounded!=old.physics().onGround()||wide(x)||wide(y)||wide(z)){
+            var angles=now.facing();
+            packets.add(PlayEntityPackets.write(new PlayEntityPackets.Sync(target.entity(),
+                    new PlayEntityPackets.LinearPosition(position(target)),
+                    new PlayEntityPackets.Angles(angles.yaw(),angles.pitch(),angles.yaw()),grounded)));
+            return;
+        }
+        var angles=new PlayEntityPackets.PackedAngles(yaw,pitch);
+        if(x!=0||y!=0||z!=0){
+            var delta=new PlayEntityPackets.LinearDelta(new PlayEntityPackets.Offset((short)x,(short)y,(short)z));
+            packets.add(PlayEntityPackets.write(new PlayEntityPackets.Delta(target.entity(),grounded,delta,
+                    turned?Optional.of(angles):Optional.empty())));
+        }else if(turned)packets.add(PlayEntityPackets.write(new PlayEntityPackets.Rotation(target.entity(),grounded,angles)));
+        if(yaw!=oldYaw)packets.add(PlayEntityPackets.write(new PlayEntityPackets.Head(target.entity(),yaw)));
+    }
+
+    private static boolean ordinary(Snapshot motion){
+        var profile=motion.profile();var body=profile.body();var posture=profile.posture();
+        return body.alive()&&!profile.abilities().flying()&&!body.gliding()&&!body.spinning()&&!posture.riding()&&
+                !posture.sleeping()&&!posture.changingDimension()&&!motion.awaitingTeleport();
+    }
+
+    // quantize both endpoints so zero-delta samples do not shift the client's relative base.
+    private static long relative(double next,double old){return Math.round(next*4096.0)-Math.round(old*4096.0);}
+    private static boolean wide(long axis){return axis<Short.MIN_VALUE||axis>Short.MAX_VALUE;}
+
     private static PackedVelocity.Vec position(PreparedWorldPlay.PeerState p){
         var v=p.motion().position();return new PackedVelocity.Vec(v.x(),v.y(),v.z());
     }
