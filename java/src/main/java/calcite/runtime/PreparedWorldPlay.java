@@ -97,6 +97,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
     private PreparedSavedRecipeBook savedRecipeBook; // Owner-only.
     private PreparedLocalPresence localPresence; // Configured only before local admission.
     private PeerInput peerInput;
+    private java.util.function.BiConsumer<PeerState,byte[]> peerSwing;
     private PeerCommand peerCommand;
     private BlockPlacementHandler blockPlacement;
     private BlockBreakHandler blockBreak;
@@ -452,6 +453,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
                     fireworkDamage.bind(ticketWorld.liveItems(joined.dimension()).orElse(null));
                     mobDamage.bindPlayer(peerId());
                     session.withTicketedStock(stockInventory);
+                    session.withTicketedPunch(new LivePlayerPunch(joined.entityId(),stockInventory,vitals,combat,this::publishSwing));
                     session.withItemUse(new LiveStockItemUseWorld(stockInventory,vitals,joined.entityId(),
                             packet -> play.emitPreparedPeer(List.of(packet))));
                     session.withGliding(new LiveGliding(stockInventory,vitals,()->ticketWorld.liveItems(
@@ -771,6 +773,20 @@ public final class PreparedWorldPlay implements AutoCloseable {
     void withCohortInput(PeerInput input){
         if(peerUsed.get())throw new IllegalStateException("cohort input must be installed before admission");
         peerInput=Objects.requireNonNull(input);
+    }
+
+    void withCohortSwing(java.util.function.BiConsumer<PeerState,byte[]> swing){
+        if(peerUsed.get()||peerSwing!=null)throw new IllegalStateException("swing output already bound");
+        peerSwing=Objects.requireNonNull(swing);
+    }
+
+    private void publishSwing(byte[] body){
+        if(peerSwing!=null)peerState().ifPresent(state->peerSwing.accept(state,body));
+    }
+
+    void sendPeerSwing(byte[] body){
+        bindOwner();
+        play.swingViewer().ifPresent(viewer->viewer.offer(body));
     }
 
     void withCohortCollision(Predicate<calcite.game.Aabb> clear) {

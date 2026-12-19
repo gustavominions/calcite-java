@@ -116,6 +116,7 @@ public final class BoundedPlayTranscript {
         private TicketedStockLevel ticketLevel;
         private int ticketEntity;
         private StockPlayInventoryOwner stockOwner;
+        private LivePlayerPunch punch;
         private LiveBlockUseIngress blockUse;
         private LiveDiggingIngress liveDigging;
 
@@ -136,6 +137,10 @@ public final class BoundedPlayTranscript {
         Session withGliding(LiveGliding owner)throws ProtocolException {
             if(ticketLevel==null||stockOwner==null||gliding!=null)throw new ProtocolException("gliding requires ticketed stock");
             gliding=Objects.requireNonNull(owner);return this;
+        }
+        Session withTicketedPunch(LivePlayerPunch owner)throws ProtocolException {
+            if(stockOwner==null||held!=null||punch!=null)throw new ProtocolException("punch requires ticketed stock");
+            punch=Objects.requireNonNull(owner);return this;
         }
         Session withTicketedBlocks(LiveBlockUseIngress blocks,LiveDiggingIngress digging)throws ProtocolException {
             if(ticketLevel==null||stockOwner==null||blockUse!=null)throw new ProtocolException("block input needs a ticketed stock owner");
@@ -486,6 +491,7 @@ public final class BoundedPlayTranscript {
             s.saved.close();s.saved=source;s.view=next;s.realm=s.realm.arrive(dimension);
             s.awaitingRealmAck=id;s.sameRealmRespawnPending=same;s.realmAckBegan=Long.MIN_VALUE;
             s.ticketRespawnRequested=false;
+            if(s.punch!=null)s.punch.reset();
             e.emit(packets);return true;
         }catch(IOException|RuntimeException failure){source.close();throw failure;}
     }
@@ -839,6 +845,8 @@ public final class BoundedPlayTranscript {
                 else if(s.liveDigging!=null&&LiveDiggingIngress.supports(id))s.liveDigging.receive(packet,outputs::add,s.view::sent);
                   else if(s.stockOwner!=null&&id==PlayHeldInputPackets.CARRIED)
                       s.stockOwner.select(packet,s.motion.snapshot());
+                  else if(s.punch!=null&&id==PlayHeldInputPackets.PUNCH)
+                      s.punch.receive(packet,s.motion.snapshot().profile().body().alive());
                   else if(s.held!=null&&PlayHeldIngress.supports(id))s.held.receive(packet,outputs::add,e.viewer);
                 else if(s.digging!=null&&s.digging.supports(id))s.digging.receive(id,packet,outputs::add,s.view::sent);
                 else if(s.localEdit!=null&&s.localEdit.localSlotEnabled()&&id==PlayHeldInputPackets.CARRIED)
@@ -850,6 +858,7 @@ public final class BoundedPlayTranscript {
                 else throw new ProtocolException("unsupported Play transcript packet "+id);
             }
             if(s.held!=null)s.held.tick();
+            if(s.punch!=null)s.punch.tick();
             if(s.liveDigging!=null)s.liveDigging.tick(outputs::add,s.view::sent);
             if(s.itemUse!=null)s.itemUse.tick();
             if(s.digging!=null)s.digging.tickGameMode(outputs::add,s.view::sent);

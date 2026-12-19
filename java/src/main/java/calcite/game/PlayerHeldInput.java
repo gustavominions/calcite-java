@@ -47,7 +47,14 @@ public final class PlayerHeldInput<S> {
             return duration;
         }
     }
-    public record SwingState(boolean swinging, int ticks, int length) {}
+    public record SwingState(boolean swinging, int ticks, int length) {
+        public static final SwingState IDLE = new SwingState(false, 0, 0);
+        public boolean allowsStart() { return !swinging || ticks <= 0 || ticks > length / 2; }
+        public SwingState start(int duration, Amplifiers effects) {
+            return new SwingState(true, 0, effects.modifySwingDuration(duration));
+        }
+        public SwingState tick() { return swinging ? new SwingState(ticks <= length, ticks + 1, length) : this; }
+    }
 
     public interface World<S> {
         int selectedSlot();
@@ -80,7 +87,7 @@ public final class PlayerHeldInput<S> {
     }
 
     private final World<S> world;
-    private SwingState swing = new SwingState(false, 0, 0);
+    private SwingState swing = SwingState.IDLE;
 
     public PlayerHeldInput(World<S> world) { this.world = Objects.requireNonNull(world); }
 
@@ -136,16 +143,15 @@ public final class PlayerHeldInput<S> {
     public boolean swingHand(Hand hand, Animation animation, boolean selfAlso) {
         Objects.requireNonNull(hand);
         Objects.requireNonNull(animation);
-        if (swing.swinging() && swing.ticks() > 0 && swing.ticks() <= swing.length() / 2) return false;
-        swing = new SwingState(true, 0, world.amplifiers().modifySwingDuration(animation.duration()));
+        if (!swing.allowsStart()) return false;
+        swing = swing.start(animation.duration(), world.amplifiers());
         // Local effect-adjusted duration gates reuse; wire contains the original item's duration.
         if (!world.removed()) world.sendSwing(world.entityId(), hand, animation, selfAlso);
         return true;
     }
 
     public void baseTickSwing() {
-        if (!swing.swinging()) return;
-        swing = new SwingState(swing.ticks() <= swing.length(), swing.ticks() + 1, swing.length());
+        swing = swing.tick();
     }
 
     public SwingState snapshot() { return swing; }
