@@ -30,6 +30,7 @@ public final class OfflineWorldRecovery {
     private static final Pattern ATTEMPT = Pattern.compile("recovering-[0-9a-fA-F]{32}(?:\\.part)?");
     private static final String USAGE = """
             Usage: java -cp calcite-java.jar calcite.world.OfflineWorldRecovery SOURCE_WORLD JOURNAL_DIRECTORY NEW_WORLD [LEVEL]
+                   java -cp calcite-java.jar calcite.world.OfflineWorldRecovery --preview SOURCE_WORLD JOURNAL_DIRECTORY [LEVEL]
             Stop the source server first. NEW_WORLD must not exist. LEVEL defaults to SOURCE_WORLD's directory name.
             """;
 
@@ -44,6 +45,17 @@ public final class OfflineWorldRecovery {
         if (args.length == 1 && args[0].equals("--help")) { out.print(USAGE); return 0; }
         if (args.length < 3 || args.length > 4) { err.print(USAGE); return 2; }
         try {
+            if (args[0].equals("--preview")) {
+                Path source = Path.of(args[1]).toAbsolutePath().normalize();
+                Path journal = Path.of(args[2]).toAbsolutePath().normalize();
+                String level = args.length == 4 ? args[3] : leaf(source);
+                var report = preview(source, journal, level);
+                out.printf("Preview only: %d batches, tick %s, %d torn tail bytes.%n",
+                        report.batches(), Long.toUnsignedString(report.tick()), report.tornBytes());
+                out.printf("Would replace %d files and %d chunk records, and create %d regions in a copy.%n",
+                        report.files(), report.records(), report.newRegions());
+                return 0;
+            }
             Path source = Path.of(args[0]).toAbsolutePath().normalize();
             Path journal = Path.of(args[1]).toAbsolutePath().normalize();
             Path copy = Path.of(args[2]).toAbsolutePath().normalize();
@@ -58,31 +70,34 @@ public final class OfflineWorldRecovery {
         }
     }
 
+    static StockRescueReplay.Preview preview(Path source, Path journal, String level) throws IOException {
+        source = source.toAbsolutePath().normalize();
+        journal = journal.toAbsolutePath().normalize();
+        checkInputs(source, journal, level);
+        try (var channel = openSourceLock(source); var held = readLock(channel)) {
+            requireFinishedCopy(source);
+            return StockRescueReplay.preview(source, level, journals(journal));
+        }
+    }
+
     static StockRescueReplay.Applied recover(Path source, Path journal, Path copy, String level, int timestamp)
             throws IOException {
         source = source.toAbsolutePath().normalize();
         journal = journal.toAbsolutePath().normalize();
         copy = copy.toAbsolutePath().normalize();
-        if (level.isEmpty() || source.getParent() == null || journal.getParent() == null || copy.getParent() == null)
-            throw new IOException("choose a level and three non-root paths");
-        directories(source);
-        directories(journal);
+        checkInputs(source, journal, level);
+        if (copy.getParent() == null) throw new IOException("choose a non-root destination");
         directories(copy.getParent());
-        if (overlap(source, copy) || overlap(source, journal) || overlap(journal, copy))
+        if (overlap(source, copy) || overlap(journal, copy))
             throw new IOException("source world, journal directory and new world must be separate");
         if (attributes(copy) != null) throw new IOException("destination already exists: " + copy);
         var destinationStore = Files.getFileStore(copy.getParent());
         if (!destinationStore.supportsFileAttributeView("posix")
-                || !destinationStore.supportsFileAttributeView("unix")
-                || !Files.getFileStore(source).supportsFileAttributeView("unix"))
+                || !destinationStore.supportsFileAttributeView("unix"))
             throw new IOException("offline recovery requires a POSIX filesystem");
 
         var sourceLock = source.resolve("session.lock");
-        requireRegular(sourceLock);
-        if (!Integer.valueOf(1).equals(Files.getAttribute(sourceLock, "unix:nlink", NOFOLLOW_LINKS)))
-            throw new IOException("source session.lock has more than one link");
-        try (var channel = FileChannel.open(sourceLock, StandardOpenOption.READ, NOFOLLOW_LINKS);
-             var held = readLock(channel)) {
+        try (var channel = openSourceLock(source); var held = readLock(channel)) {
             requireFinishedCopy(source);
             var logs = journals(journal);
             requireRegular(source.resolve("level.dat"));
@@ -110,6 +125,24 @@ public final class OfflineWorldRecovery {
                 throw new IOException("copy left incomplete at " + copy + ": " + failure.getMessage(), failure);
             }
         }
+    }
+
+    private static void checkInputs(Path source, Path journal, String level) throws IOException {
+        if (level.isEmpty() || source.getParent() == null || journal.getParent() == null)
+            throw new IOException("choose a level and two non-root input paths");
+        directories(source);
+        directories(journal);
+        if (overlap(source, journal)) throw new IOException("source world and journal directory must be separate");
+        if (!Files.getFileStore(source).supportsFileAttributeView("unix"))
+            throw new IOException("offline recovery requires a POSIX filesystem");
+    }
+
+    private static FileChannel openSourceLock(Path source) throws IOException {
+        var lock = source.resolve("session.lock");
+        requireRegular(lock);
+        if (!Integer.valueOf(1).equals(Files.getAttribute(lock, "unix:nlink", NOFOLLOW_LINKS)))
+            throw new IOException("source session.lock has more than one link");
+        return FileChannel.open(lock, StandardOpenOption.READ, NOFOLLOW_LINKS);
     }
 
     static void requireFinishedCopy(Path world) throws IOException {
@@ -198,6 +231,6 @@ public final class OfflineWorldRecovery {
         catch (NoSuchFileException absent) { return null; }
     }
 
-    private static String leaf(Path path) { return path.getFileName().toString(); }
+    private static String leaf(Path path) { return path.getFileName() == null ? "" : path.getFileName().toString(); }
     private static boolean overlap(Path a, Path b) { return a.startsWith(b) || b.startsWith(a); }
 }

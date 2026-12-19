@@ -30,6 +30,7 @@ final class StockRescueReplay implements AutoCloseable {
     private boolean uncertain;
 
     record Applied(int files, int records) {}
+    record Preview(long batches, long tick, long tornBytes, int files, int records, int newRegions) {}
     private record FileTarget(Path path, byte[] bytes, boolean changed) {}
     private record RegionTarget(Path folder, int x, int z) {
         Path path() { return folder.resolve("r." + x + "." + z + ".mca"); }
@@ -40,6 +41,7 @@ final class StockRescueReplay implements AutoCloseable {
     private record RegionPlan(boolean missing, List<ChunkTarget> chunks) {
         boolean needsWrite() { return missing || chunks.stream().anyMatch(ChunkTarget::changed); }
     }
+    private record Prepared(RescueJournalPlan.Plan plan, List<FileTarget> files, Map<RegionTarget,RegionPlan> regions) {}
     @FunctionalInterface interface AfterWrite { void applied(String key) throws IOException; }
 
     private StockRescueReplay(Path world, FileChannel channel, FileLock lease) {
@@ -73,46 +75,9 @@ final class StockRescueReplay implements AutoCloseable {
             throws IOException {
         if (!lease.isValid()) throw new IOException("offline replay requires a held session.lock");
         if (uncertain) throw new IOException("replay interrupted: close and inspect the copy before applying again");
-        Path levelFile = target("level.dat");
-        var plan = RescueJournalPlan.plan(level, read(levelFile), journals);
-        var files = new ArrayList<FileTarget>();
-        for (var row : plan.files()) {
-            Path path = target(row.key());
-            byte[] bytes = row.payload();
-            files.add(new FileTarget(path, bytes, !Arrays.equals(bytes, readIfPresent(path))));
-        }
-        var regions = new LinkedHashMap<RegionTarget, RegionPlan>();
-        for (var batch : plan.regions()) {
-            Path folder = target(batch.folder());
-            requireDirectory(folder);
-            // Open each affected region read-only before any writes, including after later folders.
-            var entries = new LinkedHashMap<RegionTarget, List<RescueJournalPlan.RegionEdit>>();
-            for (var edit : batch.edits()) {
-                var p = edit.position();
-                entries.computeIfAbsent(new RegionTarget(folder, p.regionX(), p.regionZ()), k -> new ArrayList<>()).add(edit);
-            }
-            for (var entry : entries.entrySet()) {
-                var key = entry.getKey();
-                boolean missing = attributesIfPresent(key.path()) == null;
-                if (!missing) {
-                    requireRegular(key.path());
-                    requireUnshared(key.path());
-                }
-                var chunks = new ArrayList<ChunkTarget>();
-                try (var region = missing ? null : AnvilRegionFile.openReadOnly(folder, key.x, key.z)) {
-                    if (region != null && !region.diagnostics().isEmpty())
-                        throw new IOException("damaged Anvil header: " + key.path());
-                    for (var edit : entry.getValue()) {
-                        requireNoSidecar(key, edit.position());
-                        var before = region == null ? null : region.readInlineRecord(edit.position()).orElse(null);
-                        var record = edit.delete() ? null : edit.payload();
-                        var codec = record == null ? null : AnvilCompression.fromId(Byte.toUnsignedInt(record[4]));
-                        chunks.add(new ChunkTarget(edit.position(), before, record, codec));
-                    }
-                }
-                regions.put(key, new RegionPlan(missing, chunks));
-            }
-        }
+        var ready = prepare(world, level, journals, true);
+        var files = ready.files;
+        var regions = ready.regions;
 
         int fileWrites = 0, recordWrites = 0;
         // The original's ordinary path writes files first, then region folders.
@@ -178,12 +143,70 @@ final class StockRescueReplay implements AutoCloseable {
         return new Applied(fileWrites, recordWrites);
     }
 
+    /** The caller holds the source's shared lock. Neither this check nor prepare writes anything. */
+    static Preview preview(Path world, String level, Map<String,byte[]> journals) throws IOException {
+        var ready = prepare(world, level, journals, false);
+        int files = 0, records = 0, newRegions = 0;
+        for (var file : ready.files) if (file.changed) files++;
+        for (var region : ready.regions.values()) {
+            if (region.missing) newRegions++;
+            for (var chunk : region.chunks) if (chunk.changed()) records++;
+        }
+        var plan = ready.plan;
+        return new Preview(plan.batches(), plan.tick(), plan.tornBytes(), files, records, newRegions);
+    }
+
+    private static Prepared prepare(Path world, String level, Map<String,byte[]> journals, boolean privateCopy)
+            throws IOException {
+        Path levelFile = target(world, "level.dat");
+        var plan = RescueJournalPlan.plan(level, read(levelFile), journals);
+        var files = new ArrayList<FileTarget>();
+        for (var row : plan.files()) {
+            Path path = target(world, row.key());
+            byte[] bytes = row.payload();
+            files.add(new FileTarget(path, bytes, !Arrays.equals(bytes, readIfPresent(path))));
+        }
+        var regions = new LinkedHashMap<RegionTarget, RegionPlan>();
+        for (var batch : plan.regions()) {
+            Path folder = target(world, batch.folder());
+            requireDirectory(folder);
+            // Open each affected region read-only before any writes, including after later folders.
+            var entries = new LinkedHashMap<RegionTarget, List<RescueJournalPlan.RegionEdit>>();
+            for (var edit : batch.edits()) {
+                var p = edit.position();
+                entries.computeIfAbsent(new RegionTarget(folder, p.regionX(), p.regionZ()), k -> new ArrayList<>()).add(edit);
+            }
+            for (var entry : entries.entrySet()) {
+                var key = entry.getKey();
+                boolean missing = attributesIfPresent(key.path()) == null;
+                if (!missing) {
+                    requireRegular(key.path());
+                    if (privateCopy) requireUnshared(key.path());
+                }
+                var chunks = new ArrayList<ChunkTarget>();
+                try (var region = missing ? null : AnvilRegionFile.openReadOnly(folder, key.x, key.z)) {
+                    if (region != null && !region.diagnostics().isEmpty())
+                        throw new IOException("damaged Anvil header: " + key.path());
+                    for (var edit : entry.getValue()) {
+                        requireNoSidecar(key, edit.position());
+                        var before = region == null ? null : region.readInlineRecord(edit.position()).orElse(null);
+                        var record = edit.delete() ? null : edit.payload();
+                        var codec = record == null ? null : AnvilCompression.fromId(Byte.toUnsignedInt(record[4]));
+                        chunks.add(new ChunkTarget(edit.position(), before, record, codec));
+                    }
+                }
+                regions.put(key, new RegionPlan(missing, chunks));
+            }
+        }
+        return new Prepared(plan, files, regions);
+    }
+
     private static void requireNoSidecar(RegionTarget key, ChunkPos position) throws IOException {
         if (attributesIfPresent(key.folder.resolve(position.externalFilename())) != null)
             throw new IOException("external Anvil path outside stock replay at " + position);
     }
 
-    private Path target(String key) throws IOException {
+    private static Path target(Path world, String key) throws IOException {
         Path file = world.resolve(key).normalize();
         if (!file.startsWith(world) || file.equals(world)) throw new IOException("invalid stock rescue target");
         requireDirectories(world, file.getParent());

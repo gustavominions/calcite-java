@@ -60,6 +60,11 @@ java -cp target/jdk-build/calcite-java.jar calcite.world.OfflineWorldRecovery \
   /path/to/source-world /path/to/journals /path/to/new-world
 ```
 
+To inspect first, use `--preview SOURCE_WORLD JOURNAL_DIRECTORY [LEVEL]` in
+place of the positional arguments. Preview reads the journals and affected
+source records under the shared world lock and reports expected changes. It
+does not make a copy or write anything.
+
 The paths must be separate and the destination must not exist. Pass the journal
 level name as a fourth argument if it differs from the source folder name.
 Recovery keeps a shared lock on the stopped source while it copies and applies
