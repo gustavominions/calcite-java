@@ -68,7 +68,12 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
     public static FreshStockDecoration withoutStructures(ChunkPos center,String settings,long seed,
             NoiseTerrain.Level level,ClimateBiomeSource source,SurfaceAssets surfaces,CarverAssets carvers,
             Path featureFacts) throws IOException {
-        return new FreshStockDecoration(center,settings,seed,level,source,surfaces,carvers,FeatureFacts.open(featureFacts),null,null);
+        return withoutStructures(center,settings,seed,level,source,surfaces,carvers,featureFacts,null);
+    }
+    public static FreshStockDecoration withoutStructures(ChunkPos center,String settings,long seed,
+            NoiseTerrain.Level level,ClimateBiomeSource source,SurfaceAssets surfaces,CarverAssets carvers,
+            Path featureFacts,StockStructureTemplates templates) throws IOException {
+        return new FreshStockDecoration(center,settings,seed,level,source,surfaces,carvers,FeatureFacts.open(featureFacts),null,templates);
     }
 
     /** Enable stock structure checks and decline the cohort if any required column has a structure. */
@@ -102,7 +107,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
         var router=new ClimateRouter(name,seed);
         biomes=Objects.requireNonNull(source).resolver(router);
         terrain=new CarverTerrain(surfaces,Objects.requireNonNull(carvers),name,seed,source,null,null);
-        decorator=new StockDecorator(facts,source,router,new CarverProviders.Bounds(settings.minY(),settings.height(),settings.sea()));
+        decorator=new StockDecorator(facts,source,router,new CarverProviders.Bounds(settings.minY(),settings.height(),settings.sea()),templates);
         // Finish the center and its eight neighbors so the caller can initialize fresh light.
         decorationPlan=FeatureDependencyPlan.passes(center,1);
         var required=FeatureDependencyPlan.terrainFor(decorationPlan);

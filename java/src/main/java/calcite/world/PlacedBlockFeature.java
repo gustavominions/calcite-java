@@ -19,12 +19,17 @@ final class PlacedBlockFeature {
     private final FeatureProviders providers;
     private final FeatureFacts facts;
     private final CarverProviders.Bounds bounds;
+    private final StockStructureTemplates templates;
 
-    PlacedBlockFeature(Object raw,FeatureFacts facts,CarverProviders.Bounds bounds) { this(raw,facts,bounds,0); }
+    PlacedBlockFeature(Object raw,FeatureFacts facts,CarverProviders.Bounds bounds) { this(raw,facts,bounds,null,0); }
+    PlacedBlockFeature(Object raw,FeatureFacts facts,CarverProviders.Bounds bounds,StockStructureTemplates templates) {
+        this(raw,facts,bounds,templates,0);
+    }
 
-    private PlacedBlockFeature(Object raw,FeatureFacts facts,CarverProviders.Bounds bounds,int nesting) {
+    private PlacedBlockFeature(Object raw,FeatureFacts facts,CarverProviders.Bounds bounds,StockStructureTemplates templates,int nesting) {
         if(nesting>48) throw new IllegalArgumentException("placed feature nesting exceeded");
-        this.bounds=bounds; this.facts=facts; predicates=new FeaturePredicates(facts,bounds); providers=new FeatureProviders(facts,predicates);
+        this.bounds=bounds; this.facts=facts; this.templates=templates;
+        predicates=new FeaturePredicates(facts,bounds); providers=new FeatureProviders(facts,predicates);
         var m=SurfaceAssets.map(raw instanceof String name?facts.definition("placed_feature",name):raw);
         var modifiers=new ArrayList<Modifier>();
         for(var d:ClimateRouter.list(m.get("placement"))) {
@@ -48,12 +53,20 @@ final class PlacedBlockFeature {
     }
 
     private PlacedBlockFeature nested(Object raw,int nesting) {
-        return new PlacedBlockFeature(raw,facts,bounds,nesting+1);
+        return new PlacedBlockFeature(raw,facts,bounds,templates,nesting+1);
     }
 
     private Builder readFeature(Object raw,int nesting) {
         var m=SurfaceAssets.map(raw instanceof String name?facts.definition("feature",name):raw);
         return switch(ClimateRouter.qualified(SurfaceAssets.text(m.get("type")))) {
+            case "minecraft:template" -> {
+                var feature=new TemplateDecoration(templates,facts);
+                yield (w,r,p)->feature.template(m,w,r,p);
+            }
+            case "minecraft:fossil" -> {
+                var feature=new TemplateDecoration(templates,facts);
+                yield (w,r,p)->feature.fossil(m,w,r,p);
+            }
             case "minecraft:simple_block" -> {
                 var provider=providers.read(m.get("to_place"));
                 boolean scheduled=m.containsKey("schedule_tick")&&SurfaceAssets.bool(m.get("schedule_tick"));

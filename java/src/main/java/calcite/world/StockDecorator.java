@@ -13,12 +13,17 @@ final class StockDecorator {
     private final FeatureFacts facts;
     private final FeatureSchedule schedule;
     private final CarverProviders.Bounds bounds;
+    private final StockStructureTemplates templates;
     private final ClimateBiomeSource.Resolver biomes;
     private final Map<String,PlacedBlockFeature> parsed=new HashMap<>();
     private final Map<ChunkPos,Set<String>> biomeCache=new HashMap<>();
 
     StockDecorator(FeatureFacts facts,ClimateBiomeSource source,ClimateRouter router,CarverProviders.Bounds bounds) {
-        this.facts=facts; this.bounds=bounds;
+        this(facts,source,router,bounds,null);
+    }
+    StockDecorator(FeatureFacts facts,ClimateBiomeSource source,ClimateRouter router,CarverProviders.Bounds bounds,
+                   StockStructureTemplates templates) {
+        this.facts=facts; this.bounds=bounds; this.templates=templates;
         schedule=FeatureSchedule.stock(facts,source.possibleBiomes());
         this.biomes=source.resolver(router);
     }
@@ -70,7 +75,7 @@ final class StockDecorator {
             structures.accept(step);
             while(at<features.size()&&features.get(at).step()==step) {
                 var next=features.get(at++);
-                var placed=parsed.computeIfAbsent(next.key(),key->new PlacedBlockFeature(key,facts,bounds));
+                var placed=parsed.computeIfAbsent(next.key(),key->new PlacedBlockFeature(key,facts,bounds,templates));
                 random.setFeatureSeed(decorationSeed,next.index(),next.step());
                 placed.registered(region,random,origin,schedule,next.key());
             }

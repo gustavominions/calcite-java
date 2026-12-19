@@ -35,17 +35,22 @@ public final class FreshFlatDecoration implements StockWorldGeneration.Cohort {
 
     public static FreshFlatDecoration withoutStructures(ChunkPos center,long seed,NoiseTerrain.Level level,
             FlatWorldSettings settings,SurfaceAssets surfaces,Path featureFacts) throws IOException {
-        return new FreshFlatDecoration(center,seed,level,settings,surfaces,FeatureFacts.open(featureFacts),null);
+        return withoutStructures(center,seed,level,settings,surfaces,featureFacts,null);
+    }
+    public static FreshFlatDecoration withoutStructures(ChunkPos center,long seed,NoiseTerrain.Level level,
+            FlatWorldSettings settings,SurfaceAssets surfaces,Path featureFacts,StockStructureTemplates templates) throws IOException {
+        return new FreshFlatDecoration(center,seed,level,settings,surfaces,FeatureFacts.open(featureFacts),null,templates);
     }
     public static FreshFlatDecoration withStructures(ChunkPos center,long seed,NoiseTerrain.Level level,
             FlatWorldSettings settings,SurfaceAssets surfaces,Path featureFacts,StockWorldGeneration.Structures structures)
             throws IOException {
         return new FreshFlatDecoration(center,seed,level,settings,surfaces,FeatureFacts.open(featureFacts),
-                Objects.requireNonNull(structures));
+                Objects.requireNonNull(structures),structures.templates());
     }
 
     private FreshFlatDecoration(ChunkPos center,long seed,NoiseTerrain.Level level,FlatWorldSettings settings,
-                                SurfaceAssets surfaces,FeatureFacts facts,StockWorldGeneration.Structures structures) {
+                                SurfaceAssets surfaces,FeatureFacts facts,StockWorldGeneration.Structures structures,
+                                StockStructureTemplates featureTemplates) {
         this.center=Objects.requireNonNull(center); this.seed=seed; this.level=Objects.requireNonNull(level);
         this.settings=Objects.requireNonNull(settings); this.surfaces=Objects.requireNonNull(surfaces); this.facts=facts;
         passes=FeatureDependencyPlan.passes(center,1);
@@ -62,9 +67,9 @@ public final class FreshFlatDecoration implements StockWorldGeneration.Cohort {
         int id=registry.decode(new StringTag(settings.biome()));
         biomeSections=java.util.stream.IntStream.range(0,level.height()>>4)
                 .mapToObj(i->new RuntimePalette(RuntimePalette.Kind.NOISE_BIOMES,registry.size(),id)).toList();
-        decorator=new FlatStockDecorator(settings,facts,level);
+        decorator=new FlatStockDecorator(settings,facts,level,featureTemplates);
         assets=structures==null?null:structures.assets();
-        templates=structures==null?null:structures.templates();
+        templates=featureTemplates;
         if(structures==null)starts=null;
         else {
             if(!structures.pools().completeStock())throw new IllegalArgumentException("flat structures require stock jigsaw pools");

@@ -16,6 +16,10 @@ final class StockStructureProcessors {
     }
 
     Block apply(Map<?,?> p,Block b,int templateY,int rx,int ry,int rz) {
+        return apply(p,b,templateY,rx,ry,rz,null);
+    }
+
+    Block apply(Map<?,?> p,Block b,int templateY,int rx,int ry,int rz,WorldgenRandom placementRandom) {
         String kind=ClimateRouter.qualified(SurfaceAssets.text(p.get("processor_type")));
         int here=region.state(new FeatureRegion.Pos(b.x,b.y,b.z));
         var random=WorldgenRandom.legacy(WorldgenRandom.positionSeed(b.x,b.y,b.z));
@@ -25,7 +29,7 @@ final class StockStructureProcessors {
             case "minecraft:block_ignore" -> matches(p.get("blocks"),b.state)?null:b;
             case "minecraft:block_rot" -> {
                 if(p.containsKey("rottable_blocks")&&!matches(p.get("rottable_blocks"),b.state))yield b;
-                yield random.nextFloat()<=SurfaceAssets.number(p.get("integrity"))?b:null;
+                yield (placementRandom==null?random:placementRandom).nextFloat()<=SurfaceAssets.number(p.get("integrity"))?b:null;
             }
             case "minecraft:gravity" -> {
                 String name=p.containsKey("heightmap")?SurfaceAssets.text(p.get("heightmap")):"WORLD_SURFACE_WG";

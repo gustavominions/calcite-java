@@ -218,8 +218,8 @@ final class StructureTemplatePlacement {
                 var level=region.level();
                 var bounds=new CarverProviders.Bounds(level.minY(),level.height(),region.seaLevel());
                 var placed=feature instanceof StringTag s
-                        ?features.computeIfAbsent(s.value(),key->new PlacedBlockFeature(key,facts,bounds))
-                        :new PlacedBlockFeature(definition,facts,bounds);
+                        ?features.computeIfAbsent(s.value(),key->new PlacedBlockFeature(key,facts,bounds,templates))
+                        :new PlacedBlockFeature(definition,facts,bounds,templates);
                 placed.place(region,random,new FeatureRegion.Pos(x,y,z));
                 return;
             }

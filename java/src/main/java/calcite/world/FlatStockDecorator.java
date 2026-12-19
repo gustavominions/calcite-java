@@ -13,13 +13,17 @@ final class FlatStockDecorator {
     private static final List<String> LAKES=List.of("minecraft:lake_lava_underground","minecraft:lake_lava_surface");
     private static final String FILL="calcite:flat_layer/";
     private final FeatureFacts facts;
+    private final StockStructureTemplates templates;
     private final CarverProviders.Bounds bounds;
     private final FeatureSchedule schedule;
     private final List<FlatWorldSettings.Fill> fills;
     private final Map<String,PlacedBlockFeature> placed=new HashMap<>();
 
     FlatStockDecorator(FlatWorldSettings settings,FeatureFacts facts,NoiseTerrain.Level level) {
-        this.facts=facts;
+        this(settings,facts,level,null);
+    }
+    FlatStockDecorator(FlatWorldSettings settings,FeatureFacts facts,NoiseTerrain.Level level,StockStructureTemplates templates) {
+        this.facts=facts; this.templates=templates;
         bounds=new CarverProviders.Bounds(0,384,-63);
         fills=settings.fillLayers();
         var steps=new ArrayList<List<String>>();
@@ -65,7 +69,7 @@ final class FlatStockDecorator {
                         if(ChunkProperties.vanilla26_4_1().air(region.state(pos))) region.set(pos,fill.state(),2);
                     }
                 } else {
-                    var feature=placed.computeIfAbsent(next.key(),key->new PlacedBlockFeature(key,facts,bounds));
+                    var feature=placed.computeIfAbsent(next.key(),key->new PlacedBlockFeature(key,facts,bounds,templates));
                     feature.registered(region,random,origin,schedule,next.key());
                 }
             }

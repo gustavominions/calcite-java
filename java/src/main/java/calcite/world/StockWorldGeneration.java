@@ -99,9 +99,11 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
             case NOISE -> structures
                     ?FreshStockDecoration.withStructures(pos,noise,seed,level,source,surfaces,carvers,facts,
                             structureAssets.assets(),structureAssets.pools(),structureAssets.templates())
-                    :FreshStockDecoration.withoutStructures(pos,noise,seed,level,source,surfaces,carvers,facts);
+                    :FreshStockDecoration.withoutStructures(pos,noise,seed,level,source,surfaces,carvers,facts,
+                            structureAssets==null?null:structureAssets.templates());
             case FLAT -> structures?FreshFlatDecoration.withStructures(pos,seed,level,flat,surfaces,facts,structureAssets)
-                    :FreshFlatDecoration.withoutStructures(pos,seed,level,flat,surfaces,facts);
+                    :FreshFlatDecoration.withoutStructures(pos,seed,level,flat,surfaces,facts,
+                            structureAssets==null?null:structureAssets.templates());
             case DEBUG -> new DebugCohort(pos,seed,level);
         };
     }
