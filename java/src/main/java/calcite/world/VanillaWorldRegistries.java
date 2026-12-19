@@ -59,6 +59,13 @@ public final class VanillaWorldRegistries {
         return state == b.first + b.defaultOffset;
     }
 
+    /** Pinned block registry index for a state, used by mining facts. */
+    public int blockType(int state) {
+        Objects.checkIndex(state, states);
+        int at = Arrays.binarySearch(firsts, state);
+        return at < 0 ? -2 - at : at;
+    }
+
     private Tag stateTag(int state) {
         Block b = blockAt(state);
         if (state == b.first + b.defaultOffset) return new StringTag(b.name);

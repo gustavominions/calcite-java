@@ -405,7 +405,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
                 if (stockInventory != null) {
                     session.withTicketedStock(stockInventory);
                     var blocks=blockInput(joined.dimension());
-                    if(blocks!=null)session.withTicketedBlocks(blocks);
+                    if(blocks!=null)session.withTicketedBlocks(blocks,digInput(joined.dimension(),blocks));
                 }
             }
             if(peerInput!=null)session.withPreparedPeerInput(request->peerInput.receive(
@@ -626,14 +626,25 @@ public final class PreparedWorldPlay implements AutoCloseable {
         if(hooks==null)return null;
         var realm=world.realms().stream().filter(r->r.name().equals(dimension)).findFirst()
                 .orElseThrow(()->new IOException("unknown block dimension"));
-        var border=world.border(dimension);
         return new LiveBlockUseIngress(hooks.world(),hooks.blocks(),stockInventory,entry.motion()::snapshot,
                 ()->entry.motion().snapshot().profile().body().pose()==calcite.game.PlayerPose.CROUCHING,
-                realm.bounds().minY(),realm.bounds().maxY(),p->{
-                    double half=border.oldSize()/2;
-                    return p.x()>=Math.max(-border.absoluteMaxSize(),border.x()-half)&&p.x()<Math.min(border.absoluteMaxSize(),border.x()+half)
-                            &&p.z()>=Math.max(-border.absoluteMaxSize(),border.z()-half)&&p.z()<Math.min(border.absoluteMaxSize(),border.z()+half);
-                },p->false,clearOfPlayers,hand->{});
+                realm.bounds().minY(),realm.bounds().maxY(),blockBorder(dimension),p->false,clearOfPlayers,hand->{});
+    }
+
+    private Predicate<calcite.game.BlockPos> blockBorder(String dimension) {
+        var border=world.border(dimension);
+        return p->{
+            double half=border.oldSize()/2;
+            return p.x()>=Math.max(-border.absoluteMaxSize(),border.x()-half)&&p.x()<Math.min(border.absoluteMaxSize(),border.x()+half)
+                    &&p.z()>=Math.max(-border.absoluteMaxSize(),border.z()-half)&&p.z()<Math.min(border.absoluteMaxSize(),border.z()+half);
+        };
+    }
+
+    private LiveDiggingIngress digInput(String dimension,LiveBlockUseIngress use)throws IOException {
+        var hooks=ticketWorld.liveHooks(dimension).orElseThrow(()->new IOException("missing live block owner"));
+        var realm=world.realms().stream().filter(r->r.name().equals(dimension)).findFirst().orElseThrow();
+        return new LiveDiggingIngress(hooks.world(),stockInventory,use,entry.motion()::snapshot,blockBorder(dimension),
+                entry.join().entityId(),realm.bounds().maxY());
     }
 
     /** Bind on the storage lane before publishing the verified owner. The level is used only on the tick owner. */
@@ -659,6 +670,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
         if(source==null||source.dimension().equals(request.dimension())||!landing.dimension().equals(request.dimension()))return false;
         var target=ticketWorld.level(request.dimension());
         var targetBlocks=blockInput(request.dimension());
+        var targetDig=targetBlocks==null?null:digInput(request.dimension(),targetBlocks);
         if(targetBlocks==null&&ticketWorld.liveHooks(source.dimension()).isPresent())return false;
         var prefix=ticketBootstrap.prefix();var spawn=prefix.login().spawn();
         var actor=new PlayDimensionTransition.Player(source.entity(),spawn.mode(),spawn.previousMode(),spawn.lastDeath(),
@@ -670,7 +682,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
         var view=new PlayDimensionTransition.View(ticketBootstrap.commands(),tracked,level,entry.tail().inventory(),List.of(),List.of());
         var transfer=new PlaySavedRealmTransfer(ticketRegistries,landing,actor,view,request.facing(),VIEW_RADIUS,source);
         boolean moved=play.transferTicketedRealm(transfer,target,ticketCollision(request.dimension(),target));
-        if(moved){ticketLevel=target;if(targetBlocks!=null)play.replaceTicketedBlocks(targetBlocks);}
+        if(moved){ticketLevel=target;if(targetBlocks!=null)play.replaceTicketedBlocks(targetBlocks,targetDig);}
         return moved;
     }
 

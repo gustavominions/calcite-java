@@ -66,10 +66,10 @@ Cada frente tem um responsável e arquivos próprios. O coordenador resolve depe
 ## Marco de implementação de 19/12/2026
 
 - A entrada `--play` compõe autenticação online, sessão compartilhada, geração por dimensão e relógio persistido. Requer um save existente e os assets descritos em `--play --help`.
-- Foram ligados inventário comum, seleção, crafting 2×2 parcial, uso de alavancas e colocação de alguns blocos sólidos. Alterações e luz são encaminhadas aos clientes com a coluna carregada.
+- Foram ligados inventário comum, seleção, crafting 2×2 parcial, uso de alavancas e colocação de alguns blocos sólidos. A mineração aceita alguns blocos sem drops à mão. Alterações e luz são encaminhadas aos clientes com a coluna carregada.
 - Foram adicionados estágios de migração de entidades e itens recentes e regras selecionadas da era 1904–2537. A migração histórica completa continua pendente.
 - O inventário por caso e o roteiro de execução Windows estão preparados. Os 385 casos ainda precisam de execução nativa.
 - O suporte opcional de plugins Wasm inclui ciclo de vida, callbacks delimitados e comandos com parsers escalares. Operações de mundo, tarefas regionais e cobertura integral do ABI ainda precisam de integração.
-- Ainda faltam mineração e drops físicos, combate e morte, entidades e IA no mundo vivo, cobertura completa de itens, geração e persistência, além dos cenários de falha e reinício. As transferências atuais exigem inventário sem itens transitórios.
+- Há combate desarmado não letal com saúde persistida. Ainda faltam morte, respawn, combate completo, mineração geral e drops físicos, entidades e IA no mundo vivo, cobertura completa de itens, geração e persistência, além dos cenários de falha e reinício. As transferências atuais exigem inventário sem itens transitórios.
 
 Nenhum novo percentual integral foi medido neste marco. Builds, testes e benchmarks permanecem adiados até a conclusão da escrita do código.

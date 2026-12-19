@@ -74,6 +74,7 @@ public final class LiveBlockUseIngress {
         pending = Math.max(pending, previous.pending);
         previous.pending = -1;
     }
+    void acknowledgeSequence(int sequence){check();if(sequence>=0)pending=Math.max(pending,sequence);}
 
     /** Flush the shared prediction acknowledgement at the beginning of the next owner turn. */
     public void beginTick(Consumer<byte[]> send) {

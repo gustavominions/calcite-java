@@ -116,6 +116,7 @@ public final class BoundedPlayTranscript {
         private int ticketEntity;
         private StockPlayInventoryOwner stockOwner;
         private LiveBlockUseIngress blockUse;
+        private LiveDiggingIngress liveDigging;
 
         /** Bind this fixed-dimension session to its shared level before the first Play tick. */
         public Session withTicketedPlayer(TicketedStockLevel level,int entity)throws ProtocolException{
@@ -131,9 +132,9 @@ public final class BoundedPlayTranscript {
             stockOwner=stock;
             return this;
         }
-        Session withTicketedBlocks(LiveBlockUseIngress blocks)throws ProtocolException {
+        Session withTicketedBlocks(LiveBlockUseIngress blocks,LiveDiggingIngress digging)throws ProtocolException {
             if(ticketLevel==null||stockOwner==null||blockUse!=null)throw new ProtocolException("block input needs a ticketed stock owner");
-            blockUse=Objects.requireNonNull(blocks);return this;
+            blockUse=Objects.requireNonNull(blocks);liveDigging=Objects.requireNonNull(digging);return this;
         }
 
         /** Bind the admitted player's authoritative item world before Play begins. */
@@ -496,12 +497,14 @@ public final class BoundedPlayTranscript {
         return transferRealm(requested,Objects.requireNonNull(target),Objects.requireNonNull(collision));
     }
 
-    void replaceTicketedBlocks(LiveBlockUseIngress blocks) {
+    void replaceTicketedBlocks(LiveBlockUseIngress blocks,LiveDiggingIngress digging) {
         if(Thread.currentThread()!=owner.get())throw new IllegalStateException("block input belongs to the world owner");
         var e=lease.get();
         if(e==null||e.session==null||e.session.ticketLevel==null)throw new IllegalStateException("ticketed Play is unavailable");
+        if(e.session.liveDigging!=null)e.session.liveDigging.releaseAcknowledgement();
         if(e.session.blockUse!=null)blocks.inheritAcknowledgement(e.session.blockUse);
         e.session.blockUse=Objects.requireNonNull(blocks);
+        e.session.liveDigging=Objects.requireNonNull(digging);
     }
 
     private boolean transferRealm(PlaySavedRealmTransfer requested,TicketedStockLevel target,
@@ -685,6 +688,7 @@ public final class BoundedPlayTranscript {
                 if(metadata.isPresent())e.emit(List.of(metadata.orElseThrow()));
             }
             var outputs=new TickOutput();s.motion.beginOwnerTick();
+            if(s.liveDigging!=null)s.liveDigging.beginTick();
             if(s.blockUse!=null)s.blockUse.beginTick(outputs::add);
             if(s.digging!=null)s.digging.beginNetworkTick(outputs::add,s.view::sent);
             if(s.itemUse!=null)s.itemUse.beginTick(outputs::add);
@@ -757,6 +761,7 @@ public final class BoundedPlayTranscript {
                 else if(s.itemUse!=null&&s.itemUse.release(id,packet)){}
                 else if(s.inventory!=null&&PlayInventoryIngress.supports(id))s.inventory.receive(id,packet,outputs::add);
                 else if(s.blockUse!=null&&LiveBlockUseIngress.supports(id))s.blockUse.receive(packet,outputs::add,s.view::sent);
+                else if(s.liveDigging!=null&&LiveDiggingIngress.supports(id))s.liveDigging.receive(packet,outputs::add,s.view::sent);
                   else if(s.stockOwner!=null&&id==PlayHeldInputPackets.CARRIED)
                       s.stockOwner.select(packet,s.motion.snapshot());
                   else if(s.held!=null&&PlayHeldIngress.supports(id))s.held.receive(packet,outputs::add,e.viewer);
@@ -770,6 +775,7 @@ public final class BoundedPlayTranscript {
                 else throw new ProtocolException("unsupported Play transcript packet "+id);
             }
             if(s.held!=null)s.held.tick();
+            if(s.liveDigging!=null)s.liveDigging.tick(outputs::add,s.view::sent);
             if(s.itemUse!=null)s.itemUse.tick();
             if(s.digging!=null)s.digging.tickGameMode(outputs::add,s.view::sent);
             if(s.localEdit!=null)s.localEdit.applyStaged(outputs::add,s.view::sent);
