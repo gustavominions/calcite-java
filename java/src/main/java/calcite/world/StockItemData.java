@@ -21,6 +21,7 @@ import calcite.wire.StockItemTuning;
 import calcite.wire.StockItemUtility;
 import calcite.wire.StockItemOrnaments;
 import calcite.wire.StockItemOrnaments.Registry;
+import calcite.wire.StockItemContents;
 import calcite.wire.ScalarItemStacks.*;
 import java.math.BigDecimal;
 import java.util.ArrayList;
@@ -217,17 +218,27 @@ public final class StockItemData {
                 for (Object child : entries) {
                     Map<?, ?> fields = child instanceof CompoundTag tag ? tag.children() : child instanceof Map<?, ?> map ? map : null;
                     if (fields == null) return Read.unsupported("stock container slot needs a record");
-                    Integer slot = intValue(fields.get("slot"), nbt);
+                    Object slotValue = fields.get("slot");
+                    Integer slot = slotValue == null ? null : intValue(slotValue, nbt);
                     Object rawItem = fields.get("item");
                     Map<?, ?> itemFields = rawItem instanceof CompoundTag tag ? tag.children()
                             : rawItem instanceof Map<?, ?> map ? map : null;
-                    if (slot == null || slot < 0 || slot >= ScalarItemStacks.CONTAINER_WIDTH || itemFields == null) {
+                    if (tree.extended && slot != null && (slot < 0 || slot >= ScalarItemStacks.CONTAINER_WIDTH)) {
+                        why = StockItemText.prepend(why, "Value " + slot + " outside of range [0:255]");
+                        continue;
+                    }
+                    if (slot == null || slot < 0 || slot >= ScalarItemStacks.CONTAINER_WIDTH || !tree.extended && itemFields == null)
                         return Read.unsupported("stock container slot outside bounds or no supported template");
-                    }
-                    var decoded = fromFields(itemFields, nbt, detached, tree, depth + 1);
-                    if (decoded.status() != Read.DecodedStatus.OK || decoded.stack() == null) {
+                    var decoded = tree.extended ? readTemplate(rawItem, nbt, tree, depth)
+                            : fromFields(itemFields, nbt, detached, tree, depth + 1);
+                    if (decoded == null || decoded.status() == Read.DecodedStatus.UNSUPPORTED)
                         return Read.unsupported("container has a child outside the stock template subset");
+                    if (decoded.status() == Read.DecodedStatus.INVALID) {
+                        if (!tree.extended) return Read.unsupported("container has a child outside the stock template subset");
+                        why = StockItemText.prepend(why, decoded.diagnostic());
+                        continue;
                     }
+                    if (decoded.stack() == null) return Read.unsupported("empty stock container template");
                     occupied.put(slot, decoded.stack()); // native fromSlots keeps the later duplicate
                     width = Math.max(width, slot + 1);
                 }
@@ -240,12 +251,13 @@ public final class StockItemData {
                 var contents = new ArrayList<Stack>(entries.size());
                 for (Object child : entries) {
                     Map<?, ?> fields = child instanceof CompoundTag tag ? tag.children() : child instanceof Map<?, ?> map ? map : null;
-                    if (fields == null) return Read.unsupported("stock bundle child is not a supported item template");
-                    var decoded = fromFields(fields, nbt, detached, tree, depth + 1);
-                    if (decoded.status() != Read.DecodedStatus.OK || decoded.stack() == null) {
+                    if (!tree.extended && fields == null) return Read.unsupported("stock bundle child is not a supported item template");
+                    var decoded = tree.extended ? readTemplate(child, nbt, tree, depth) : fromFields(fields, nbt, detached, tree, depth + 1);
+                    if (decoded == null || decoded.status() == Read.DecodedStatus.UNSUPPORTED || !tree.extended && decoded.stack() == null)
                         return Read.unsupported("bundle has a child outside the stock template subset");
-                    }
-                    contents.add(decoded.stack());
+                    if (decoded.status() == Read.DecodedStatus.INVALID) why = StockItemText.prepend(why, decoded.diagnostic());
+                    else if (decoded.stack() == null) return Read.unsupported("empty stock bundle template");
+                    else contents.add(decoded.stack());
                 }
                 typed = new BundleValue(contents);
             } else if (type.enchantments()) {
@@ -352,6 +364,11 @@ public final class StockItemData {
                     typed = StockItemTuning.DamageType.parse(name);
                     if (typed == null) why = "Failed to get element " + whole(name) + " from registry minecraft:damage_type";
                 }
+            } else if (type.stockContents()) {
+                var content = readContents(type, value, nbt, tree, depth);
+                if (content == null) return Read.unsupported("item contents outside the bounded stock component subset");
+                typed = content.value();
+                why = content.error();
             } else if (type.ornament()) {
                 var ornament = readOrnament(type, value, nbt);
                 if (ornament == null) return Read.unsupported("ornament outside the bounded stock component subset");
@@ -445,7 +462,7 @@ public final class StockItemData {
     }
 
     private static boolean oracleOnly(Component type) {
-        return type.variant() != null || type.inertMetadata() || type.brewData() || type.tuning() || type.utility() || type.ornament() || type == Component.CUSTOM_MODEL_DATA
+        return type.variant() != null || type.inertMetadata() || type.brewData() || type.tuning() || type.utility() || type.ornament() || type.stockContents() || type == Component.CUSTOM_MODEL_DATA
                 || type == Component.NOTE_BLOCK_SOUND || type == Component.TOOLTIP_STYLE;
     }
 
@@ -518,6 +535,90 @@ public final class StockItemData {
     }
 
     private record Utility(Value value, String error) {}
+
+    private static Read readTemplate(Object raw, boolean nbt, StockTree tree, int depth) {
+        var fields = record(raw);
+        String simple = string(raw);
+        if (simple != null) return fromFields(Map.of("id", raw), nbt, true, tree, depth + 1);
+        if (fields == null) return null;
+        var decoded = fromFields(fields, nbt, true, tree, depth + 1);
+        if (decoded.status() == Read.DecodedStatus.INVALID && !decoded.partial()) {
+            String simpleError = nbt ? "Not a string" : "Not a string: " + display(raw, false);
+            return Read.invalid("Failed to parse either. First: " + decoded.diagnostic() + "; Second: " + simpleError, true);
+        }
+        return decoded;
+    }
+
+    private static Utility readContents(Component type, Object raw, boolean nbt, StockTree tree, int depth) {
+        return switch (type) {
+            case USE_REMAINDER, SULFUR_CUBE_CONTENT -> {
+                var decoded = readTemplate(raw, nbt, tree, depth);
+                yield decoded == null || decoded.status() == Read.DecodedStatus.UNSUPPORTED ? null
+                        : decoded.status() == Read.DecodedStatus.INVALID ? new Utility(null, decoded.diagnostic())
+                        : new Utility(new StockItemContents.Template(decoded.stack()), null);
+            }
+            case CHARGED_PROJECTILES -> {
+                List<?> entries = raw instanceof ListTag list ? list.elements() : raw instanceof List<?> list ? list : null;
+                if (entries == null || entries.size() > ScalarItemStacks.BUNDLE_ENTRIES) yield null;
+                var contents = new ArrayList<Stack>(entries.size());
+                String error = null;
+                for (Object entry : entries) {
+                    var decoded = readTemplate(entry, nbt, tree, depth);
+                    if (decoded == null || decoded.status() == Read.DecodedStatus.UNSUPPORTED) yield null;
+                    if (decoded.status() == Read.DecodedStatus.INVALID) error = StockItemText.prepend(error, decoded.diagnostic());
+                    else contents.add(decoded.stack());
+                }
+                yield error == null ? new Utility(new StockItemContents.Projectiles(contents), null) : new Utility(null, error);
+            }
+            case POT_DECORATIONS -> {
+                var fields = record(raw);
+                if (fields == null) yield new Utility(null, (nbt ? "Not a map: " : "Not a JSON object: ") + display(raw, nbt));
+                if (!StockItemContents.Pot.SIDES.containsAll(fields.keySet())) yield null;
+                var sides = new Stack[4];
+                String error = null;
+                for (int i = 0; i < sides.length; i++) {
+                    String direction = StockItemContents.Pot.SIDES.get(i);
+                    if (!fields.containsKey(direction)) continue;
+                    var decoded = readTemplate(fields.get(direction), nbt, tree, depth);
+                    if (decoded == null || decoded.status() == Read.DecodedStatus.UNSUPPORTED) yield null;
+                    if (decoded.status() == Read.DecodedStatus.INVALID) error = StockItemText.prepend(error, decoded.diagnostic());
+                    else sides[i] = decoded.stack();
+                }
+                yield error == null ? new Utility(new StockItemContents.Pot(sides[0], sides[1], sides[2], sides[3]), null) : new Utility(null, error);
+            }
+            case RECIPES -> {
+                List<?> entries = raw instanceof ListTag list ? list.elements() : raw instanceof List<?> list ? list : null;
+                if (entries == null || entries.size() > StockItemContents.RECIPE_LIMIT) yield null;
+                var ids = new ArrayList<String>(entries.size());
+                for (Object entry : entries) {
+                    String key = string(entry);
+                    String id = key == null ? null : BlockEntitySaveOracle.parseId(key).id();
+                    if (id == null || !ScalarItemStacks.stockModelId(id)) yield null;
+                    ids.add(id);
+                }
+                yield new Utility(new StockItemContents.Recipes(ids), null);
+            }
+            case CONTAINER_LOOT -> {
+                var fields = record(raw);
+                if (fields == null || !fields.keySet().stream().allMatch(Set.of("loot_table","seed")::contains)) yield null;
+                String key = string(fields.get("loot_table"));
+                String id = key == null ? null : BlockEntitySaveOracle.parseId(key).id();
+                if (id == null || !ScalarItemStacks.stockModelId(id)) yield null;
+                long seed = 0;
+                if (fields.containsKey("seed")) {
+                    Object value = fields.get("seed");
+                    if (nbt && value instanceof Tag tag) {
+                        Number number = BlockEntitySaveOracle.number(tag);
+                        if (number == null) yield null;
+                        seed = number.longValue();
+                    } else if (!nbt && value instanceof NumberToken n) seed = new BigDecimal(n.text()).longValue();
+                    else yield null;
+                }
+                yield new Utility(new StockItemContents.Loot(id, seed), null);
+            }
+            default -> null;
+        };
+    }
 
     private static Utility readOrnament(Component type, Object raw, boolean nbt) {
         try {
@@ -915,6 +1016,17 @@ public final class StockItemData {
             case StockItemOrnaments.Trim trim -> trim.saved();
             case StockItemOrnaments.Banner banner -> banner.saved();
             case StockItemOrnaments.MapMarks marks -> marks.saved();
+            case StockItemContents.Template entry -> saved(entry.stack(), true);
+            case StockItemContents.Projectiles projectiles -> new ListTag(projectiles.stacks().isEmpty() ? 0 : 10,
+                    projectiles.stacks().stream().map(entry -> (Tag)saved(entry,true)).toList());
+            case StockItemContents.Pot pot -> {
+                var fields = new HashMap<String,Tag>();
+                for (int i = 0; i < 4; i++) if (pot.side(i) != null)
+                    fields.put(StockItemContents.Pot.SIDES.get(i), saved(pot.side(i), true));
+                yield new CompoundTag(fields);
+            }
+            case StockItemContents.Recipes recipes -> recipes.saved();
+            case StockItemContents.Loot loot -> loot.saved();
             case StockItemTuning.Charge charge -> new FloatTag(charge.value());
             case StockItemTuning.DamageType type -> new StringTag(type.name());
             case StockItemTuning.UseEffects use -> {
@@ -1144,6 +1256,20 @@ public final class StockItemData {
             case DurationScale scale -> { return hashFloat(scale.factor()); }
             case StockItemUtility.DebugProperties properties -> { return hashMetadata(properties.saved()); }
             case StockItemOrnaments.MapMarks marks -> { return hashMetadata(marks.saved()); }
+            case StockItemContents.Template item -> { return hashTemplate(item.stack()); }
+            case StockItemContents.Projectiles projectiles -> {
+                h.update(4);
+                for (var stack : projectiles.stacks()) littleInt(h, hashTemplate(stack));
+                h.update(5);
+            }
+            case StockItemContents.Pot pot -> {
+                var fields = new ArrayList<HashEntry>();
+                for (int i = 0; i < 4; i++) if (pot.side(i) != null)
+                    fields.add(new HashEntry(hashString(StockItemContents.Pot.SIDES.get(i)), hashTemplate(pot.side(i))));
+                return hashMap(fields);
+            }
+            case StockItemContents.Recipes recipes -> { return hashMetadata(recipes.saved()); }
+            case StockItemContents.Loot loot -> { return hashMetadata(loot.saved()); }
             case StockItemOrnaments.Entry entry -> { return hashOrnament(entry); }
             case StockItemOrnaments.Trim trim -> {
                 return hashMap(new ArrayList<>(List.of(new HashEntry(hashString("material"), hashOrnament(trim.material())),

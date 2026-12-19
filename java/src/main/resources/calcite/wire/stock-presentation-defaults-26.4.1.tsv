@@ -58,6 +58,12 @@ C	64	minecraft:instrument
 C	67	minecraft:jukebox_playable
 C	75	minecraft:banner_patterns
 C	50	minecraft:map_decorations
+C	52	minecraft:charged_projectiles
+C	77	minecraft:pot_decorations
+C	25	minecraft:use_remainder
+C	81	minecraft:sulfur_cube_content
+C	69	minecraft:recipes
+C	83	minecraft:container_loot
 S	0	minecraft:entity.allay.ambient_with_item
 S	1	minecraft:entity.allay.ambient_without_item
 S	2	minecraft:entity.allay.death
