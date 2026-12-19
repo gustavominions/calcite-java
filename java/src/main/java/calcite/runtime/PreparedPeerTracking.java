@@ -9,6 +9,7 @@ import calcite.wire.PlayEntityMetadata;
 import calcite.wire.PlayMobEffectPackets;
 import calcite.game.AuthoritativeMovement.Snapshot;
 import calcite.game.PlayerInventory.Equipment;
+import calcite.game.Vec3;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -21,7 +22,18 @@ import java.util.Optional;
 
 /** Owner-thread pairing and position updates for the explicitly prepared peer cohort. */
 final class PreparedPeerTracking {
-    private record Seen(PreparedWorldPlay.PeerState state,boolean spawned) {}
+    private static final int MOVE_INTERVAL=2, POSITION_INTERVAL=60, FULL_SYNC_DELAY=400;
+    private static final double MOVE_EPSILON_SQUARED=7.6293945e-6F;
+    private record Seen(PreparedWorldPlay.PeerState state,boolean spawned,Motion motion) {
+        Seen(PreparedWorldPlay.PeerState state,boolean spawned){this(state,spawned,null);}
+    }
+    // the playback clock starts with the viewer's spawn and advances only on accepted output.
+    private record Motion(Vec3 base,byte yaw,byte pitch,boolean grounded,int phase,int elapsed,int repairRuns) {
+        static Motion start(PreparedWorldPlay.PeerState state){
+            return new Motion(state.motion().position(),PreparedPeerTracking.yaw(state),PreparedPeerTracking.pitch(state),
+                    state.motion().physics().onGround(),1,0,0);
+        }
+    }
     private final Map<Integer,Map<Integer,Seen>> viewers=new HashMap<>();
     private final int playerType=StatisticRegistry.VANILLA_26_4_1.entityTypeId("minecraft:player");
 
@@ -72,19 +84,21 @@ final class PreparedPeerTracking {
                 if(previous==null)packets.add(PlayPlayerListPacket.writeUpdate(new PlayPlayerListPacket.Update(255,List.of(target.tab()))));
                 boolean visible=viewer.seesPeer(target);
                 boolean spawned=previous!=null&&previous.spawned();
+                Motion motion=null;
                 if(visible&&!spawned){
                     pair(packets,target);
+                    if(ordinary(target.motion()))motion=Motion.start(target);
                 }else if(!visible&&spawned){
                     packets.add(PlayEntityPackets.write(new PlayEntityPackets.Remove(List.of(target.entity()))));
                 }else if(visible&&spawned){
-                    movement(packets,previous.state(),target);
+                    motion=movement(packets,previous,target);
                 }
                 if(visible&&spawned){
                     var equipment=equipment(target,previous.state());
                     if(!equipment.isEmpty())packets.add(PlayEquipmentPackets.write(target.entity(),equipment));
                     presentation(packets,target.entity(),target.presentation(),previous.state().presentation(),target.equipment());
                 }
-                next.put(target.entity(),new Seen(target,visible));
+                next.put(target.entity(),new Seen(target,visible,motion));
             }
             if(viewer.sendPeer(packets)){known.clear();known.putAll(next);}
         }
@@ -159,29 +173,50 @@ final class PreparedPeerTracking {
                 a.motion().physics().onGround()!=b.motion().physics().onGround();
     }
 
-    private static void movement(List<byte[]> packets,PreparedWorldPlay.PeerState previous,
-                                 PreparedWorldPlay.PeerState target)throws IOException {
-        if(!changed(previous,target))return;
-        var old=previous.motion();var now=target.motion();
+    private static Motion movement(List<byte[]> packets,Seen previous,PreparedWorldPlay.PeerState target)throws IOException {
+        var old=previous.state().motion();var now=target.motion();
         boolean grounded=now.physics().onGround();
-        byte yaw=yaw(target),pitch=pitch(target),oldYaw=yaw(previous);
-        boolean turned=yaw!=oldYaw||pitch!=pitch(previous);
-        var from=old.position();var to=now.position();
+        boolean ordinary=ordinary(now),wasOrdinary=ordinary(old);
+        if(!ordinary||!wasOrdinary){
+            if(ordinary!=wasOrdinary||changed(previous.state(),target))
+                sync(packets,target,new PlayEntityPackets.LinearPosition(position(target)));
+            return ordinary?Motion.start(target):null;
+        }
+        var sent=previous.motion()==null?Motion.start(previous.state()):previous.motion();
+        int phase=(sent.phase()+1)%POSITION_INTERVAL;
+        int elapsed=sent.elapsed()+1;
+        if(sent.phase()%MOVE_INTERVAL!=0)
+            return new Motion(sent.base(),sent.yaw(),sent.pitch(),sent.grounded(),phase,elapsed,sent.repairRuns());
+
+        int repairRuns=sent.repairRuns()+1;
+        byte yaw=yaw(target),pitch=pitch(target);
+        boolean turned=yaw!=sent.yaw()||pitch!=sent.pitch();
+        var from=sent.base();var to=now.position();
+        double dx=to.x()-from.x(),dy=to.y()-from.y(),dz=to.z()-from.z();
+        boolean sendPosition=dx*dx+dy*dy+dz*dz>=MOVE_EPSILON_SQUARED||sent.phase()==0;
+        boolean repair=repairRuns>FULL_SYNC_DELAY||grounded!=sent.grounded();
         long x=relative(to.x(),from.x()),y=relative(to.y(),from.y()),z=relative(to.z(),from.z());
-        if(!ordinary(old)||!ordinary(now)||grounded!=old.physics().onGround()||wide(x)||wide(y)||wide(z)){
-            var angles=now.facing();
-            packets.add(PlayEntityPackets.write(new PlayEntityPackets.Sync(target.entity(),
-                    new PlayEntityPackets.LinearPosition(position(target)),
-                    new PlayEntityPackets.Angles(angles.yaw(),angles.pitch(),angles.yaw()),grounded)));
-            return;
+        if(repair||sendPosition&&(wide(x)||wide(y)||wide(z))){
+            sync(packets,target,new PlayEntityPackets.SteppedPosition(
+                    List.of(new PlayEntityPackets.AbsoluteStep(position(target),elapsed)),false));
+            return new Motion(to,yaw,pitch,grounded,phase,0,repair?0:repairRuns);
         }
         var angles=new PlayEntityPackets.PackedAngles(yaw,pitch);
-        if(x!=0||y!=0||z!=0){
-            var delta=new PlayEntityPackets.LinearDelta(new PlayEntityPackets.Offset((short)x,(short)y,(short)z));
+        if(sendPosition){
+            var step=new PlayEntityPackets.TrackedDeltaStep(elapsed,new PlayEntityPackets.Offset((short)x,(short)y,(short)z));
+            var delta=new PlayEntityPackets.SteppedDelta(false,List.of(step));
             packets.add(PlayEntityPackets.write(new PlayEntityPackets.Delta(target.entity(),grounded,delta,
                     turned?Optional.of(angles):Optional.empty())));
         }else if(turned)packets.add(PlayEntityPackets.write(new PlayEntityPackets.Rotation(target.entity(),grounded,angles)));
-        if(yaw!=oldYaw)packets.add(PlayEntityPackets.write(new PlayEntityPackets.Head(target.entity(),yaw)));
+        if(yaw!=sent.yaw())packets.add(PlayEntityPackets.write(new PlayEntityPackets.Head(target.entity(),yaw)));
+        return new Motion(sendPosition?to:from,yaw,pitch,grounded,phase,0,repairRuns);
+    }
+
+    private static void sync(List<byte[]> packets,PreparedWorldPlay.PeerState target,
+                             PlayEntityPackets.PositionPath path)throws IOException {
+        var now=target.motion();var angles=now.facing();
+        packets.add(PlayEntityPackets.write(new PlayEntityPackets.Sync(target.entity(),path,
+                new PlayEntityPackets.Angles(angles.yaw(),angles.pitch(),angles.yaw()),now.physics().onGround())));
     }
 
     private static boolean ordinary(Snapshot motion){
