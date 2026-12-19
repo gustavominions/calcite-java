@@ -47,7 +47,7 @@ public final class BoundedPlayTranscript {
         }
     }
     private static final int EGRESS_BYTE_LIMIT=32<<20, PACKET_LIMIT=16<<10, CHUNK_ACK=id("chunk_batch_received"), KEEP_ALIVE=id("keep_alive"), TELEPORT_ACK=id("accept_teleportation"),
-            CLIENT_COMMAND=id("client_command"), CLIENT_INFORMATION=id("client_information");
+            CLIENT_COMMAND=id("client_command"), CLIENT_INFORMATION=id("client_information"), LATENCY=id("ping_request");
     private static final MinecraftProtocol.State PLAY=MinecraftProtocol.State.PLAY;
     private static int id(String name){return PacketRegistry.id(MinecraftProtocol.State.PLAY,PacketRegistry.Direction.SERVERBOUND,name);}
 
@@ -452,7 +452,7 @@ public final class BoundedPlayTranscript {
 
     /** The optional machine must have been bound by this connection's verified reader before handing it off. */
     public void run(Result authenticated,PacketChannel channel,PlayRegistryResume reload)throws IOException {
-        run(authenticated,channel,reload,null);
+        run(authenticated,channel,reload,null,false);
     }
 
     /** Binds only the signed adapter minted by this exact secure, authenticated Play conversation. */
@@ -460,10 +460,16 @@ public final class BoundedPlayTranscript {
                                   PlaySignedChatAudience audience)throws IOException{
         if(!Objects.requireNonNull(adapter).boundToSecureConversation(authenticated))
             throw new ProtocolException("signed chat adapter belongs to another or nonsecure conversation");
-        run(authenticated,channel,null,new ChatSetup(adapter,Objects.requireNonNull(audience)));
+        run(authenticated,channel,null,new ChatSetup(adapter,Objects.requireNonNull(audience)),false);
     }
 
-    private void run(Result authenticated,PacketChannel channel,PlayRegistryResume reload,ChatSetup chatSetup)throws IOException {
+    /** The explicit direct prepared Play transport can answer latency requests without the world owner. */
+    void runWithPreparedLatency(VerifiedFinish finish,PacketChannel channel)throws IOException {
+        run(Objects.requireNonNull(finish).result(),channel,null,null,true);
+    }
+
+    private void run(Result authenticated,PacketChannel channel,PlayRegistryResume reload,ChatSetup chatSetup,
+                     boolean preparedLatency)throws IOException {
         if(Thread.currentThread()==owner.get())throw new IllegalStateException("world owner cannot run socket I/O");
         var e=new Exchange(Objects.requireNonNull(authenticated),Objects.requireNonNull(channel),inboundCount,outboundGroups,reload,chatSetup);
         if(stopped||!lease.compareAndSet(null,e))throw new IOException("Play transcript already stopped or occupied");
@@ -474,8 +480,16 @@ public final class BoundedPlayTranscript {
                 while(!e.eof){
                     byte[] p=channel.receive();
                     if(p==null)break;
-                    if(p.length==0||p.length>PACKET_LIMIT||!e.inbound.offer(p.clone()))
+                    if(p.length==0||p.length>PACKET_LIMIT)
                         throw new ProtocolException("Play transcript ingress limit exceeded");
+                    if(preparedLatency&&new PacketReader(p).varInt()==LATENCY){
+                        // Calcite handles this on the connection, outside the owner phase.
+                        // Use only this exchange's existing bounded output queue and writer.
+                        long token=ConnectionPackets.readLatency(PacketRegistry.Direction.SERVERBOUND,p);
+                        e.emit(List.of(ConnectionPackets.latency(PacketRegistry.Direction.CLIENTBOUND,token)));
+                        continue;
+                    }
+                    if(!e.inbound.offer(p.clone()))throw new ProtocolException("Play transcript ingress limit exceeded");
                 }
             }catch(IOException io){
                 if(!e.eof)e.reported.compareAndSet(null,io);

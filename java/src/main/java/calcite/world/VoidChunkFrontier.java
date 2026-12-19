@@ -42,6 +42,12 @@ public final class VoidChunkFrontier {
         this.generation = generation;
     }
 
+    /** Reflects the original save lease only; reopening the same path cannot reactivate this frontier. */
+    public boolean leaseActive() {
+        owner();
+        return world.acceptsVoidFrontier(this);
+    }
+
     /** Offer fresh work after the world owner decides that a full chunk is wanted. */
     public Request request(ChunkPos position) {
         owner();

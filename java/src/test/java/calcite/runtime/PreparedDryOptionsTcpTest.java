@@ -88,6 +88,16 @@ public final class PreparedDryOptionsTcpTest {
                     pos.z(),pos.yaw(),pos.pitch())));
             peer.send(PlayMovementPackets.write(new PlayMovementPackets.PlayerLoaded()));
             peer.until("chunk_batch_finished");
+            if(reconnect) {
+                peer.send(ConnectionPackets.latency(SERVERBOUND,Long.MIN_VALUE));
+                expect(Long.MIN_VALUE,ConnectionPackets.readLatency(CLIENTBOUND,peer.until("pong_response")));
+            } else {
+                var latency=latencyWitness();
+                peer.send(latency.get(10));
+                same(latency.get(11),peer.until("pong_response"));
+                peer.send(ConnectionPackets.latency(SERVERBOUND,Long.MAX_VALUE));
+                expect(Long.MAX_VALUE,ConnectionPackets.readLatency(CLIENTBOUND,peer.until("pong_response")));
+            }
             if(!reconnect) {
                 peer.send(nativeBody("r near"));
                 peer.send(PlayHeldInputPackets.write(new PlayHeldInputPackets.Input(PlayerHeldInput.SHIFT)));
@@ -198,6 +208,11 @@ public final class PreparedDryOptionsTcpTest {
             String row=new String(in.readAllBytes(),StandardCharsets.US_ASCII).lines()
                     .filter(line->line.startsWith(name+" ")).findFirst().orElseThrow();
             return HexFormat.of().parseHex(row.substring(name.length()+1));
+        }
+    }
+    private static List<byte[]> latencyWitness()throws IOException {
+        try(var in=Objects.requireNonNull(PreparedDryOptionsTcpTest.class.getResourceAsStream("/wire/connection-packets-779.hex"))){
+            return new String(in.readAllBytes(),StandardCharsets.US_ASCII).lines().map(HexFormat.of()::parseHex).toList();
         }
     }
     private static void expect(Object expected,Object actual) {

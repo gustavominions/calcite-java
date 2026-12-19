@@ -117,6 +117,39 @@ public final class TicketedVoidFrontierTest {
                 assert graph.holder(TARGET.pack()).readiness() != ChunkDistanceManager.EntityReadiness.READY;
                 drive.betweenTicks(6, view);
                 assert view.next(TARGET, false).isEmpty();
+
+                // The sender still holds an unsent cached candidate when the save lease closes.
+                // Leave its graph unchanged, so the ticket check alone would pass.
+                var waitingView = new PlayerChunkView(drive, PlayerChunkView.Rate.vanilla(),
+                        PlayerChunkView.DEFAULT_BYTES_PER_TICK);
+                waitingView.track(new PlayerChunkView.View(TARGET, 1), true);
+                assert waitingView.pending(TARGET) && drive.ready(TARGET).isPresent();
+                var held = graph.fullDemand(TARGET.pack()).orElseThrow();
+                world.close();
+                assert held.equals(graph.fullDemand(TARGET.pack()).orElseThrow());
+                assert drive.ready(TARGET).isEmpty() && waitingView.next(TARGET, false).isEmpty();
+                drive.betweenTicks(7, waitingView);
+                assert waitingView.next(TARGET, false).isEmpty();
+                assert !drive.stageWanted() && drive.commitWanted(60).isEmpty() && drive.reopenCommitted().isEmpty();
+            }
+        }
+
+        var graph = new ChunkDistanceManager();
+        graph.addTicket(TARGET.pack(), new Ticket(Type.PREGEN, TICKING));
+        settle(graph);
+        try (var world = SavedWorldStart.open(root);
+             var drive = new TicketedVoidFrontier(graph, world.openVoidFrontier(generator), TARGET)) {
+            assert drive.stageWanted();
+            assert drive.commitWanted(70).orElseThrow() == VoidChunkFrontier.Completion.EXISTING;
+            var delayed = drive.reopenCommitted().orElseThrow();
+            var held = graph.fullDemand(TARGET.pack()).orElseThrow();
+            world.close();
+            // A new lock on the same folder does not renew the source lease of this packet.
+            try (var replacement = SavedWorldStart.open(root)) {
+                assert held.equals(graph.fullDemand(TARGET.pack()).orElseThrow());
+                assert !drive.acceptReopened(delayed);
+                var renewed = replacement.openVoidFrontier(generator);
+                assert SavedWorldWritePlan.digest(renewed.reopenSaved(TARGET).orElseThrow().encode()).equals(NATIVE_REOPENED);
             }
         }
     }

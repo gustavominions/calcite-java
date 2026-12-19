@@ -69,3 +69,8 @@ and movement, a normal 15-second keepalive, and a fresh encrypted reconnect.
 Set `CALCITE_TEST_REGISTRY_SNAPSHOT` for the test to use the exact pinned
 registry. No Mojang account, public listener, signed chat, command, edit,
 recipe, or reload path is enabled by this explicit walking route.
+
+The same route answers repeated 64-bit Play latency requests using its
+existing bounded writer, without touching simulation, player saves, or
+the separate keepalive challenge. The encrypted fixture compares the
+original response bytes and verifies new tokens on both connections.

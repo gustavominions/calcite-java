@@ -61,6 +61,7 @@ public final class TicketedVoidFrontier implements PlayerChunkView.Chunks, AutoC
     /** After the graph processes ticket updates, stage one column for a current FULL demand. */
     public boolean stageWanted() throws IOException {
         check();
+        if (!retainLease()) return false;
         retireStaleWork();
         var demand = tickets.fullDemand(target.pack()).orElse(null);
         if (work != null || full != null || demand == null) return false;
@@ -77,6 +78,7 @@ public final class TicketedVoidFrontier implements PlayerChunkView.Chunks, AutoC
     /** After another graph pass, publish storage only if the very same FULL demand is active. */
     public Optional<VoidChunkFrontier.Completion> commitWanted(int timestamp) throws IOException {
         check();
+        if (!retainLease()) return Optional.empty();
         retireStaleWork();
         if (work == null || work.committed) return Optional.empty();
         try {
@@ -93,6 +95,7 @@ public final class TicketedVoidFrontier implements PlayerChunkView.Chunks, AutoC
     /** Read the stored 26.4.1 packet. The coordinator can hold the receipt until its next pass. */
     public Optional<Reopened> reopenCommitted() throws IOException {
         check();
+        if (!retainLease()) return Optional.empty();
         retireStaleWork();
         if (work == null || !work.committed || work.issued) return Optional.empty();
         try {
@@ -108,6 +111,7 @@ public final class TicketedVoidFrontier implements PlayerChunkView.Chunks, AutoC
     /** A late readback from an old demand cannot make the fresh holder FULL. */
     public boolean acceptReopened(Reopened completion) {
         check();
+        if (!retainLease()) return false;
         retireStaleWork();
         if (completion == null || work == null || completion.work != work || !work.issued) return false;
         full = completion;
@@ -118,6 +122,7 @@ public final class TicketedVoidFrontier implements PlayerChunkView.Chunks, AutoC
     /** The owner attaches a separately loaded, already saved FULL neighbor for its current demand. */
     public boolean attachSavedNeighbor(ChunkPos chunk) throws IOException {
         check();
+        if (!retainLease()) return false;
         if (chunk.equals(target) || Math.abs((long) chunk.x() - target.x()) > 1
                 || Math.abs((long) chunk.z() - target.z()) > 1)
             throw new IllegalArgumentException("expected a neighbor in the target's 3x3");
@@ -137,6 +142,7 @@ public final class TicketedVoidFrontier implements PlayerChunkView.Chunks, AutoC
         Objects.requireNonNull(view);
         if (boundary <= lastBoundary) throw new IllegalArgumentException("Void frontier requires a distinct owner boundary");
         lastBoundary = boundary;
+        if (!retainLease()) return;
         retireStaleWork();
         if (sendable != null && !current(sendable)) sendable = null;
         if (owed != null && !current(owed)) owed = null;
@@ -158,7 +164,7 @@ public final class TicketedVoidFrontier implements PlayerChunkView.Chunks, AutoC
     /** Nonblocking lookup only; never falls back to stage, disk I/O or fresh light. */
     @Override public Optional<ChunkPacket> ready(ChunkPos chunk) {
         check();
-        if (!target.equals(chunk) || sendable == null || !current(sendable)) return Optional.empty();
+        if (!target.equals(chunk) || sendable == null || !current(sendable) || !storage.leaseActive()) return Optional.empty();
         return Optional.of(full.packet);
     }
 
@@ -190,6 +196,20 @@ public final class TicketedVoidFrontier implements PlayerChunkView.Chunks, AutoC
         }
     }
 
+    private boolean retainLease() {
+        if (storage.leaseActive()) return true;
+        clear();
+        return false;
+    }
+
+    private void clear() {
+        discardWork();
+        full = null;
+        owed = null;
+        sendable = null;
+        adjacent.clear();
+    }
+
     private void check() {
         if (Thread.currentThread() != owner || closed) throw new IllegalStateException("Void ticket coordinator is not active on this owner");
     }
@@ -197,11 +217,7 @@ public final class TicketedVoidFrontier implements PlayerChunkView.Chunks, AutoC
     @Override public void close() {
         if (Thread.currentThread() != owner) throw new IllegalStateException("Void ticket coordinator is not on its owner");
         if (closed) return;
-        discardWork();
-        full = null;
-        owed = null;
-        sendable = null;
-        adjacent.clear();
+        clear();
         closed = true;
     }
 }

@@ -194,6 +194,12 @@ public final class SavedWorldStart implements AutoCloseable {
     }
 
     record VoidFrontierPaths(Path region,Path entities,Path poi) {}
+
+    // Nonblocking lease check for the owner when it handles a detached readback or cached packet.
+    boolean acceptsVoidFrontier(VoidChunkFrontier frontier){
+        return !closed&&uncertainSave==null&&lock.isValid()&&frontier==voidFrontier;
+    }
+
     VoidFrontierPaths voidFrontierPaths(VoidChunkFrontier frontier,VoidChunkGeneration generation)throws IOException{
         active();
         requireKnownSave();

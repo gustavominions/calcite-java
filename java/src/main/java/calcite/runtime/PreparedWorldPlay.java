@@ -442,11 +442,14 @@ public final class PreparedWorldPlay implements AutoCloseable {
             @Override public void runPlay(VerifiedPlay peer) throws IOException {
                 acknowledged(peer.finish());
                 if (!playUsed.compareAndSet(false, true)) throw new IOException("verified Play already used");
-                play.run(peer.finish().result(), new BoundedPlayTranscript.PacketChannel() {
+                var channel = new BoundedPlayTranscript.PacketChannel() {
                     @Override public byte[] receive() throws IOException { return peer.receive(); }
                     @Override public void send(byte[] body) throws IOException { peer.send(body); }
                     @Override public void stopReading() throws IOException { peer.stopReading(); }
-                });
+                };
+                if (input == VerifiedInput.CLIENT_OPTIONS && dryWalking && peer.finish().result().forwardedAddress().isEmpty())
+                    play.runWithPreparedLatency(peer.finish(),channel);
+                else play.run(peer.finish().result(),channel);
                 verifiedPlayDrained = true;
             }
             @Override public void close() throws IOException {

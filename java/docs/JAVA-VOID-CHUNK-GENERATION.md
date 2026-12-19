@@ -120,7 +120,10 @@ from their saved data. Level 32 plus those nine current bodies queues a
 saved-light answer. Another outside-tick boundary rechecks the same
 ticking demand and neighborhood before announcing readiness to
 `PlayerChunkView`. A demotion from 32 to 33 can invalidate this answer
-without invalidating the durable FULL load. `ready()` only reads the
+without invalidating the durable FULL load. Losing the original save
+lease invalidates pending readbacks and cached packets even if the ticket
+is unchanged; a new lock on the same folder doesn't revive them.
+`ready()` only reads the
 already admitted snapshot, never stages world generation or opens files.
 There is no entity attachment, dynamic light service, edit/clock
 integration, or change to the listener or its defaults.
@@ -129,4 +132,6 @@ integration, or change to the listener or its defaults.
 writer, saved readback and the batch sender. It tests stale work even
 when the holder serial is reused, a stale neighbor load, an interrupted
 ticking hold, refusal to consume a second pass at the same boundary, and
-the exact native **reopened** packet as the only column in the batch.
+the exact native **reopened** packet as the only column in the batch. It
+also closes the lease with a still-current ticket and confirms no cached
+packet or delayed readback can escape after closure.
