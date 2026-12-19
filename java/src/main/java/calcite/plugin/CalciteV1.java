@@ -67,7 +67,7 @@ public final class CalciteV1 {
      * and does not mean the Java port implements the function.
      */
     public static int checkCall(int id, ContextToken offered, Invocation invocation) {
-        if (id >= 202 && id <= 204) {
+        if (id >= 199 && id <= 204) {
             var f = CalciteV1SyncedCatalog.FUNCTIONS.get(id);
             if (offered == null || invocation == null || !offered.equals(invocation.token())) return STALE_CONTEXT;
             var token = invocation.token();

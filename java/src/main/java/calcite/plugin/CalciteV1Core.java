@@ -106,6 +106,15 @@ public final class CalciteV1Core implements AutoCloseable {
 
     private PermissionRecords permissionRecords;
     private CalciteV1Moderation.Transaction moderation;
+    private CalciteV1WorldLifecycle.Transaction worldLifecycle;
+
+    /** Attach a trusted, invocation-bound dynamic world snapshot before entering the guest. */
+    public void bindWorldLifecycle(CalciteV1WorldLifecycle.Transaction transaction) {
+        requireActive();
+        if (worldLifecycle != null) throw new IllegalStateException("world lifecycle already bound");
+        Objects.requireNonNull(transaction).attach(invocation.token(), pluginId);
+        worldLifecycle = transaction;
+    }
 
     /** Attach a trusted, invocation-bound moderation snapshot before entering the guest. */
     public void bindModeration(CalciteV1Moderation.Transaction transaction) {
@@ -288,9 +297,10 @@ public final class CalciteV1Core implements AutoCloseable {
         if (id >= 85 && id <= 87 && sessionRecords == null) return CalciteV1.UNSUPPORTED;
         if (id == 90 && taskRecords == null) return CalciteV1.UNSUPPORTED;
         if ((id == 83 || id == 84 || id == 171) && permissionRecords == null) return CalciteV1.UNSUPPORTED;
+        if (id >= 199 && id <= 201 && worldLifecycle == null) return CalciteV1.UNSUPPORTED;
         if (id >= 202 && id <= 204 && moderation == null) return CalciteV1.UNSUPPORTED;
         int arity = switch (id) {
-            case 0, 1, 2, 9, 29, 68, 75, 91 -> 1;
+            case 0, 1, 2, 9, 29, 68, 75, 91, 199, 200, 201 -> 1;
             case 76 -> 0;
             case 8, 87, 109 -> 5;
             case 85, 86, 202 -> 7;
@@ -350,6 +360,9 @@ public final class CalciteV1Core implements AutoCloseable {
             case 135 -> take(memory, args[0], args[1]);
             case 170 -> worldOpenState(memory, args[0], args[1]);
             case 196 -> ((EventClock) eventEdits).proposeTime(args[0], (int) args[1]);
+            case 199 -> worldLifecycle.request(CalciteV1WorldLifecycle.Operation.SNAPSHOT, args[0]);
+            case 200 -> worldLifecycle.request(CalciteV1WorldLifecycle.Operation.ROLLBACK, args[0]);
+            case 201 -> worldLifecycle.request(CalciteV1WorldLifecycle.Operation.DELETE, args[0]);
             case 202, 203, 204 -> moderationRecord(id, memory, args);
             default -> throw new AssertionError(id);
         };
