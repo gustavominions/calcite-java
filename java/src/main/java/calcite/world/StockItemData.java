@@ -24,6 +24,7 @@ import calcite.wire.StockItemOrnaments.Registry;
 import calcite.wire.StockItemContents;
 import calcite.wire.StockItemAttributes;
 import calcite.wire.StockItemSign;
+import calcite.wire.StockItemEffectsData;
 import calcite.wire.StockBookCodec;
 import calcite.wire.ScalarItemStacks.*;
 import java.math.BigDecimal;
@@ -367,6 +368,11 @@ public final class StockItemData {
                     typed = StockItemTuning.DamageType.parse(name);
                     if (typed == null) why = "Failed to get element " + whole(name) + " from registry minecraft:damage_type";
                 }
+            } else if (type.effectsData()) {
+                var effects = readEffectData(type, value, nbt);
+                if (effects == null) return Read.unsupported("effect data outside the passive stock component subset");
+                typed = effects.value();
+                why = effects.error();
             } else if (type.signText()) {
                 var sign = readSign(value, nbt);
                 if (sign == null) return Read.unsupported("sign side outside the passive stock text subset");
@@ -476,7 +482,7 @@ public final class StockItemData {
     }
 
     private static boolean oracleOnly(Component type) {
-        return type.variant() != null || type.inertMetadata() || type.brewData() || type.tuning() || type.utility() || type.ornament() || type.stockContents() || type.attributeData() || type.signText() || type == Component.CUSTOM_MODEL_DATA
+        return type.variant() != null || type.inertMetadata() || type.brewData() || type.tuning() || type.utility() || type.ornament() || type.stockContents() || type.attributeData() || type.signText() || type.effectsData() || type == Component.CUSTOM_MODEL_DATA
                 || type == Component.NOTE_BLOCK_SOUND || type == Component.TOOLTIP_STYLE;
     }
 
@@ -549,6 +555,136 @@ public final class StockItemData {
     }
 
     private record Utility(Value value, String error) {}
+
+    private static final Set<String> EFFECT_FLAGS = Set.of("has_consume_particles", "directional_particles", "ambient",
+            "show_particles", "show_icon");
+
+    private static Utility readEffectData(Component type, Object raw, boolean nbt) {
+        var map = record(raw);
+        if (map == null) return null;
+        boolean protection = type == Component.DEATH_PROTECTION;
+        var supported = protection ? Set.of("death_effects") : Set.of("consume_seconds","animation","sound","has_consume_particles","on_consume_effects");
+        if (!map.keySet().stream().allMatch(supported::contains)) return null;
+        String key = protection ? "death_effects" : "on_consume_effects";
+        List<?> entries = map.containsKey(key) ? StockItemText.elements(map.get(key), nbt) : List.of();
+        if (entries == null || entries.size() > StockItemEffectsData.LIMIT) return null;
+        var effects = new ArrayList<StockItemEffectsData.Effect>(entries.size());
+        String errors = null;
+        for (Object entry : entries) {
+            var fields = record(entry);
+            String name = fields == null ? null : string(fields.get("type"));
+            String id = name == null ? null : BlockEntitySaveOracle.parseId(name).id();
+            if (id == null) return null;
+            var effectType = id.startsWith("minecraft:") ? StockItemEffectsData.named(StockItemEffectsData.Type.values(), id.substring(10)) : null;
+            if (effectType == null) {
+                errors = StockItemText.prepend(errors, unknownRegistry("consume_effect_type", id));
+                continue;
+            }
+            var effect = readEffectDescriptor(effectType, fields, nbt);
+            if (effect == null) return null;
+            effects.add(effect);
+        }
+        if (errors != null) return new Utility(null, errors);
+        if (protection) return new Utility(new StockItemEffectsData.Protection(effects), null);
+        Float seconds = effectFloat(map, "consume_seconds", nbt, 1.6F);
+        var animation = map.containsKey("animation") ? StockItemEffectsData.named(StockItemEffectsData.Animation.values(),
+                string(map.get("animation"))) : StockItemEffectsData.Animation.EAT;
+        String sound = map.containsKey("sound") ? stockEffectsSound(map.get("sound")) : null;
+        Boolean particles = booleanField(map, "has_consume_particles", nbt, true);
+        if (seconds == null || animation == null || map.containsKey("sound") && sound == null || particles == null) return null;
+        if (!(seconds >= 0 && Float.isFinite(seconds))) return new Utility(null,"Value must be non-negative: " + seconds);
+        return new Utility(new StockItemEffectsData.Consumable(seconds, animation, sound, particles, effects), null);
+    }
+
+    private static StockItemEffectsData.Effect readEffectDescriptor(StockItemEffectsData.Type type, Map<?,?> fields, boolean nbt) {
+        return switch (type) {
+            case APPLY_EFFECTS -> {
+                if (!fields.keySet().stream().allMatch(Set.of("type","effects","probability")::contains)) yield null;
+                var entries = StockItemText.elements(fields.get("effects"), nbt);
+                if (entries == null || entries.size() > StockItemEffectsData.LIMIT) yield null;
+                var effects = new ArrayList<StockItemEffectsData.Instance>(entries.size());
+                for (Object entry : entries) {
+                    var current = record(entry);
+                    String id = current == null ? null : string(current.get("id"));
+                    var kind = id == null ? null : MobEffects.find(id).orElse(null);
+                    if (kind == null) yield null;
+                    var chain = new ArrayList<Details>();
+                    while (current != null) {
+                        if (chain.size() == ScalarItemStacks.EFFECT_STAGES) yield null;
+                        var d = effectDetails(current, nbt, chain.isEmpty());
+                        if (d == null) yield null;
+                        chain.add(d);
+                        if (!current.containsKey("hidden_effect")) break;
+                        current = record(current.get("hidden_effect"));
+                        if (current == null) yield null;
+                    }
+                    effects.add(new StockItemEffectsData.Instance(kind, chain));
+                }
+                Float probability = effectFloat(fields, "probability", nbt, 1F);
+                yield probability != null && probability >= 0 && probability <= 1
+                        ? new StockItemEffectsData.Apply(effects, probability) : null;
+            }
+            case REMOVE_EFFECTS -> {
+                if (!fields.keySet().equals(Set.of("type","effects"))) yield null;
+                Object raw = fields.get("effects");
+                String single = string(raw);
+                List<?> entries = single == null ? StockItemText.elements(raw, nbt) : List.of(raw);
+                if (entries == null || entries.size() > StockItemEffectsData.LIMIT) yield null;
+                var names = new ArrayList<MobEffects.Kind>(entries.size());
+                for (Object entry : entries) {
+                    String name = string(entry);
+                    var kind = name == null ? null : MobEffects.find(name).orElse(null);
+                    if (kind == null) yield null;
+                    names.add(kind);
+                }
+                yield new StockItemEffectsData.Remove(names);
+            }
+            case CLEAR_ALL_EFFECTS -> fields.keySet().equals(Set.of("type")) ? StockItemEffectsData.Clear.INSTANCE : null;
+            case TELEPORT_RANDOMLY -> {
+                if (!fields.keySet().stream().allMatch(Set.of("type","diameter","directional_particles")::contains)) yield null;
+                Float diameter = effectFloat(fields, "diameter", nbt, 16F);
+                Boolean particles = booleanField(fields, "directional_particles", nbt, true);
+                yield diameter != null && diameter > 0 && Float.isFinite(diameter) && particles != null
+                        ? new StockItemEffectsData.Teleport(diameter, particles) : null;
+            }
+            case PLAY_SOUND -> {
+                if (!fields.keySet().equals(Set.of("type","sound"))) yield null;
+                String id = stockEffectsSound(fields.get("sound"));
+                yield id == null ? null : new StockItemEffectsData.Sound(id);
+            }
+        };
+    }
+
+    private static Float effectFloat(Map<?,?> fields, String key, boolean nbt, float fallback) {
+        if (!fields.containsKey(key)) return fallback;
+        Object value = fields.get(key);
+        return value == null ? null : floatValue(value, nbt);
+    }
+
+    private static String stockEffectsSound(Object value) {
+        String name = string(value);
+        if (name == null) return null;
+        String id = BlockEntitySaveOracle.parseId(name).id();
+        return id != null && REGISTRY.stockSoundId(id) >= 0 ? id : null;
+    }
+
+    private static int hashEffectData(Tag value) {
+        if (value instanceof CompoundTag map) {
+            var fields = new ArrayList<HashEntry>();
+            map.children().forEach((key, child) -> fields.add(new HashEntry(hashString(key),
+                    EFFECT_FLAGS.contains(key) && child instanceof ByteTag flag ? hash(new FlagValue(flag.value() != 0))
+                            : hashEffectData(child))));
+            return hashMap(fields);
+        }
+        if (value instanceof ListTag list) {
+            var digest = new CRC32C();
+            digest.update(4);
+            for (Tag child : list.elements()) littleInt(digest, hashEffectData(child));
+            digest.update(5);
+            return (int)digest.getValue();
+        }
+        return hashMetadata(value);
+    }
 
     private static Utility readSign(Object raw, boolean nbt) {
         var fields = record(raw);
@@ -1152,6 +1288,8 @@ public final class StockItemData {
             case StockItemAttributes.Modifiers modifiers -> modifiers.saved();
             case StockItemAttributes.Animation animation -> animation.saved();
             case StockItemSign sign -> sign.saved();
+            case StockItemEffectsData.Consumable consume -> consume.saved();
+            case StockItemEffectsData.Protection protection -> protection.saved();
             case StockBookCodec.StyledBook book -> {
                 var fields = new HashMap<String,Tag>();
                 fields.put("title", savedBookText(book.title()));
@@ -1405,6 +1543,8 @@ public final class StockItemData {
             case StockItemContents.Recipes recipes -> { return hashMetadata(recipes.saved()); }
             case StockItemContents.Loot loot -> { return hashMetadata(loot.saved()); }
             case StockItemAttributes.Animation animation -> { return hashMetadata(animation.saved()); }
+            case StockItemEffectsData.Consumable consume -> { return hashEffectData(consume.saved()); }
+            case StockItemEffectsData.Protection protection -> { return hashEffectData(protection.saved()); }
             case StockItemSign sign -> {
                 var fields = new ArrayList<HashEntry>();
                 fields.add(new HashEntry(hashString("messages"), hashPassiveList(sign.messages())));
