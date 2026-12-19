@@ -72,6 +72,17 @@ final class WorldTimeFiles {
             global.verify();
             for(var image:borders.values()) image.verify();
         }
+
+        private StockSources withStages(List<Stage> stages)throws IOException {
+            var expected=new java.util.HashMap<Path,Image>();
+            for(var stage:stages)expected.put(stage.target(),stage.image());
+            var next=new Sources(expected.getOrDefault(global.level.path(),global.level),
+                    expected.getOrDefault(global.backup.path(),global.backup),
+                    expected.getOrDefault(global.clocks.path(),global.clocks));
+            var nextBorders=new LinkedHashMap<String,Image>();
+            borders.forEach((name,image)->nextBorders.put(name,expected.getOrDefault(image.path(),image)));
+            return new StockSources(next,nextBorders);
+        }
     }
 
     /** Decode the captured bytes so a later write can retain fields unknown to this server. */
@@ -115,7 +126,7 @@ final class WorldTimeFiles {
     }
 
     /** Publish one completed stock owner snapshot after all sources and encodings are checked. */
-    static void writeStock(StockSources source,long gameTime,WorldClockBanks clocks,long lastPlayed,String difficulty,
+    static StockSources writeStock(StockSources source,long gameTime,WorldClockBanks clocks,long lastPlayed,String difficulty,
                            Runnable begins,Witness witness)throws IOException {
         source.verify();
         var levelDoc=document(source.global.level);
@@ -157,9 +168,11 @@ final class WorldTimeFiles {
                 var updated=replace(root,"data",replace(data,"calcite:world_settings",replace(settings,"clocks",bank)));
                 staged.add(Stage.gzip(image.path,encode(doc.name(),updated)));
             }
+            var expected=source.withStages(staged);
             source.verify();
             begins.run();
             for(var stage:staged)stage.publish(witness);
+            return expected;
         }finally {
             IOException failure=null;
             for(var stage:staged)try{stage.close();}catch(IOException ex){if(failure==null)failure=ex;else failure.addSuppressed(ex);}
@@ -207,6 +220,12 @@ final class WorldTimeFiles {
     private record Stage(Path temporary, Path target) implements AutoCloseable {
         static Stage copy(Path target, byte[] bytes) throws IOException { return stage(target, bytes, false); }
         static Stage gzip(Path target, byte[] bytes) throws IOException { return stage(target, bytes, true); }
+
+        Image image()throws IOException {
+            var staged=Image.capture(temporary);
+            if(staged.bytes()==null)throw new IOException("staged time save is missing");
+            return new Image(target,staged.bytes(),staged.digest());
+        }
 
         private static Stage stage(Path target, byte[] bytes, boolean gzip) throws IOException {
             var tmp = Files.createTempFile(target.getParent(), ".calcite-time-", ".pending");

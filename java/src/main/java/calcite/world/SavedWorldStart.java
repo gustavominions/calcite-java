@@ -491,31 +491,40 @@ public final class SavedWorldStart implements AutoCloseable {
         return stockClockSave;
     }
 
-    /** One-shot publication of a drained stock owner's complete clock state. */
+    /** Publication of the stock owner's metadata snapshots and one final drained snapshot. */
     public final class StockClockSave {
         private final StockClockStart start;
-        private final WorldTimeFiles.StockSources sources;
+        private WorldTimeFiles.StockSources sources;
+        private String persistedDifficulty;
         private boolean used;
         private StockClockSave(StockClockStart start,WorldTimeFiles.StockSources sources){
-            this.start=start;this.sources=sources;
+            this.start=start;this.sources=sources;this.persistedDifficulty=start.metadata().difficulty().name();
         }
         public StockClockStart start(){return start;}
         public void flush(long gameTime,WorldClockBanks clocks,long lastPlayed)throws IOException {
             flush(gameTime,clocks,lastPlayed,null);
         }
         public void flush(long gameTime,WorldClockBanks clocks,long lastPlayed,PlayJoinPackets.Difficulty difficulty)throws IOException {
+            publish(gameTime,clocks,lastPlayed,difficulty,true);
+        }
+        public void checkpoint(long gameTime,WorldClockBanks clocks,long lastPlayed,PlayJoinPackets.Difficulty difficulty)throws IOException{
+            publish(gameTime,clocks,lastPlayed,difficulty,false);
+        }
+        private void publish(long gameTime,WorldClockBanks clocks,long lastPlayed,PlayJoinPackets.Difficulty difficulty,
+                             boolean drained)throws IOException {
             synchronized(SavedWorldStart.this){
                 active();requireKnownSave();
                 if(used)throw new IOException("stock clock save already used");
                 if(!start.clocks().overrides().keySet().equals(clocks.overrides().keySet()))
                     throw new IOException("stock clock override ownership changed");
-                used=true;
+                if(drained)used=true;
                 var publication=new SavePublication();
                 try{
-                    String changed=difficulty==null||difficulty.name().equalsIgnoreCase(start.metadata().difficulty().name())
+                    String changed=difficulty==null||difficulty.name().equalsIgnoreCase(persistedDifficulty)
                             ?null:difficulty.name().toLowerCase(Locale.ROOT);
-                    WorldTimeFiles.writeStock(sources,gameTime,clocks,lastPlayed,changed,
+                    sources=WorldTimeFiles.writeStock(sources,gameTime,clocks,lastPlayed,changed,
                             ()->publication.part=SaveWriteUncertain.Part.WORLD_TIME,ignored->{});
+                    if(changed!=null)persistedDifficulty=changed;
                 }catch(IOException|RuntimeException failure){
                     if(publication.part==null)throw failure;
                     var uncertain=new SaveWriteUncertain(publication.part,failure);

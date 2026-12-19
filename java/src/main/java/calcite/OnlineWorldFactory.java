@@ -125,6 +125,7 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
             throw failure;
         }
         return new PreparedCohortService.TicketedWorld() {
+            private final StockMetadataCheckpoint metadataCheckpoint=new StockMetadataCheckpoint();
             public TicketedStockLevel level() { return world.level(); }
             public TicketedStockLevel level(String dimension) { return world.level(dimension); }
             public PlayLevelInfoPackets.Time time(PinnedVanillaRegistrySnapshot registry, String dimension,
@@ -166,6 +167,11 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
             public java.util.Optional<calcite.runtime.StockBlockLoot> blockLoot() {return java.util.Optional.of(blockLoot);}
             public java.util.Optional<calcite.runtime.StockMiningTools> miningTools() {return java.util.Optional.of(miningTools);}
             public void tick() throws IOException { world.tick(); }
+            public void completedTick(float rate,boolean sprinting)throws IOException {
+                if(metadataCheckpoint.due(rate,sprinting))
+                    clockSave.checkpoint(world.gameTime(),world.clocks(),Instant.now().toEpochMilli(),
+                            world.difficulty().orElseThrow().difficulty());
+            }
             public void close() throws IOException {
                 long time = world.gameTime();
                 var clocks = world.clocks();
