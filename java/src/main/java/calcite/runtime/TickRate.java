@@ -11,6 +11,7 @@ public final class TickRate {
     private long nanos = 50_000_000;
     private boolean frozen, frozenBefore, runs = true;
     private int toRun;
+    private long freezeRevision;
     private long sprintLeft, sprintGiven, sprintBegan, sprintSpent, generation;
 
     public synchronized void setRate(float value) {
@@ -22,7 +23,8 @@ public final class TickRate {
     public synchronized float rate() { return rate; }
     public synchronized long nanos() { return nanos; }
     public synchronized float millisPerTick() { return (float)nanos / 1_000_000f; }
-    public synchronized void setFrozen(boolean value) { frozen = value; }
+    public synchronized void setFrozen(boolean value) { frozen = value; freezeRevision++; }
+    public synchronized long freezeRevision(){return freezeRevision;}
     public synchronized boolean frozen() { return frozen; }
     public synchronized boolean runs() { return runs; }
     public synchronized void tick() {

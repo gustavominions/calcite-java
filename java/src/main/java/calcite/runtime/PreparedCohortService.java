@@ -240,6 +240,7 @@ public final class PreparedCohortService {
         var acceptFailure=new AtomicReference<IOException>();
         var tickFailure=new AtomicReference<IOException>();
         var loop=new AtomicReference<TickLoop>();
+        var freezeSent=new java.util.concurrent.atomic.AtomicLong(policy.rate().freezeRevision());
         var exits=new ArrayList<Exit>();
         var tracking=new PreparedPeerTracking();
         var plates=new LivePressurePlates();
@@ -484,6 +485,13 @@ public final class PreparedCohortService {
                         }
                         var difficulty=ticketed.getNow(null).drainDifficultyUpdate();
                         if(difficulty.isPresent())for(var owner:live)owner.sendPeer(List.of(difficulty.orElseThrow()));
+                    }
+                    long freezeRevision=policy.rate().freezeRevision();
+                    if(freezeSent.getAndSet(freezeRevision)!=freezeRevision){
+                        var rate=policy.rate().snapshot();
+                        var state=List.of(calcite.wire.PlayLevelInfoPackets.writeTickingState(
+                                new calcite.wire.PlayLevelInfoPackets.TickingState(rate.rate(),rate.frozen())));
+                        for(var owner:live)owner.sendPeer(state);
                     }
                     tracking.update(live);
                     var players=new ArrayList<Player>();

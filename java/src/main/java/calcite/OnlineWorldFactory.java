@@ -44,9 +44,12 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
     private final calcite.runtime.StockSpawnSettings spawnSettings;
     private final calcite.runtime.StockMiningTools miningTools;
     private final BiConsumer<String, LiveChunkEditor.Edit> publish;
+    private final java.util.function.BooleanSupplier runsNormally;
 
-    OnlineWorldFactory(Path assets, PinnedVanillaRegistrySnapshot wireRegistry, BiConsumer<String, LiveChunkEditor.Edit> publish) throws IOException {
-        this.publish = publish;
+    OnlineWorldFactory(Path assets,PinnedVanillaRegistrySnapshot wireRegistry,BiConsumer<String,LiveChunkEditor.Edit> publish,
+                       java.util.function.BooleanSupplier runsNormally)throws IOException {
+        this.publish=publish;
+        this.runsNormally=java.util.Objects.requireNonNull(runsNormally);
         surfaces = SurfaceAssets.open(assets.resolve("surface.json.gz"));
         carvers = CarverAssets.open(assets.resolve("carvers.json.gz"));
         facts = assets.resolve("features.gz");
@@ -113,7 +116,7 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
                         !dimension.equals("minecraft:the_nether"), false, RandomGenerator.getDefault(), effects,
                         edit -> publish.accept(dimension, edit));
             }, 2, 2, Math.max(1, Math.min(4, Runtime.getRuntime().availableProcessors())), 8,
-                    () -> true, time -> {}));
+                    runsNormally, time -> {}));
         }
         var world = new TicketedStockWorld.MultiDimension(save, List.copyOf(specs));
         try{world.restoreSavedTickets(save);}

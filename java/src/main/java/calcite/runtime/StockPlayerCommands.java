@@ -19,6 +19,22 @@ public final class StockPlayerCommands {
                 throw new IllegalArgumentException("invalid difficulty");
         }
     }
+    /** Narrow CAL-360 operator control; all other tick commands keep their existing behavior. */
+    public static Optional<List<byte[]>> tickFreeze(String command,int permission,boolean feedback,TickRate rate)throws IOException {
+        if(permission<3||permission>4)return Optional.empty();
+        boolean freeze;
+        if(command.equals("tick freeze"))freeze=true;
+        else if(command.equals("tick unfreeze"))freeze=false;
+        else return Optional.empty();
+        var reply=feedback?List.of(new PlayChatPresentation.SystemMessage(new TranslatableText(
+                freeze?"commands.tick.status.frozen":"commands.tick.status.running").toNbt(),false).encode()):List.<byte[]>of();
+        if(freeze){
+            if(rate.sprinting())rate.finishSprint();
+            rate.stopStepping();
+        }
+        rate.setFrozen(freeze);
+        return Optional.of(reply);
+    }
     public record TimeEdit(boolean add,int amount) {}
     public static Optional<calcite.wire.PlayJoinPackets.Difficulty> difficultyEdit(String command,int permission) {
         if(permission<2||permission>4||!command.startsWith("difficulty "))return Optional.empty();

@@ -117,6 +117,22 @@ public final class StockCommandTree {
         return new CommandTreePacket.Tree(nodes,base.root());
     }
 
+    /** Expose only the two tick mode handlers installed by the online world owner. */
+    public static CommandTreePacket.Tree withTickFreeze(CommandTreePacket.Tree stock,int permissionLevel){
+        if(permissionLevel<3||permissionLevel>4)return stock;
+        var nodes=new ArrayList<>(stock.nodes());
+        var root=nodes.get(stock.root());
+        var children=new ArrayList<>(root.children());
+        int tick=nodes.size();children.add(tick);
+        nodes.add(new CommandTreePacket.Node(new CommandTreePacket.Literal("tick"),false,true,
+                List.of(tick+1,tick+2),OptionalInt.empty()));
+        for(String child:List.of("unfreeze","freeze"))
+            nodes.add(new CommandTreePacket.Node(new CommandTreePacket.Literal(child),true,false,List.of(),OptionalInt.empty()));
+        nodes.set(stock.root(),new CommandTreePacket.Node(root.kind(),root.executable(),root.restricted(),
+                children,root.redirect()));
+        return new CommandTreePacket.Tree(nodes,stock.root());
+    }
+
     /** Bare help lines for the native ordinary tree. No command input, routing or execution. */
     public static List<String> ordinaryHelp(int permissionLevel) {
         requireOrdinaryPermission(permissionLevel);

@@ -195,8 +195,8 @@ final class OnlineServer {
                 PinnedStockStonecutter.load(opts.assets.resolve("stonecutter.tsv")));
         var catalog = PinnedStockRecipeBook.load(opts.assets.resolve("recipe-book.tsv"));
         var publications = new LiveBlockPublications();
-        var factory = new OnlineWorldFactory(opts.assets, registry, (dimension, edit) -> publications.sink(dimension).accept(edit));
         var rate = new TickRate();
+        var factory = new OnlineWorldFactory(opts.assets, registry, (dimension, edit) -> publications.sink(dimension).accept(edit),rate::runs);
         var count = new AtomicInteger();
         var commandFeedback = new AtomicBoolean(true);
         var commandWorld = new java.util.concurrent.atomic.AtomicReference<StockPlayerCommands.World>();
@@ -219,6 +219,10 @@ final class OnlineServer {
                         liveWorld.set(world);
                     }
                     public int operatorLevel(UUID id) { return opts.operators.getOrDefault(id,0); }
+                    public calcite.wire.CommandTreePacket.Tree commandTree(PreparedCohortService.Player player,
+                            calcite.wire.CommandTreePacket.Tree stock){
+                        return calcite.command.StockCommandTree.withTickFreeze(stock,operatorLevel(player.id()));
+                    }
                     public void beforeTick(long tick) {
                         plugins.dispatch(event("tick_start", Map.of("tick", number(tick))));
                         plugins.advanceTick(tick);
@@ -244,6 +248,8 @@ final class OnlineServer {
                             List<PreparedCohortService.Player> players,PreparedCohortService.CommandAccess access) throws IOException {
                         var world=java.util.Objects.requireNonNull(liveWorld.get(),"world not opened");
                         int permission=operatorLevel(player.id());
+                        var freeze=StockPlayerCommands.tickFreeze(command,permission,commandFeedback.get(),rate);
+                        if(freeze.isPresent())return freeze;
                         var give=StockGiveCommand.execute(command,permission,commandFeedback.get(),player,players,access);
                         if(give.isPresent())return give;
                         var difficulty=world.difficulty().orElseThrow(()->new IOException("difficulty unavailable"));
