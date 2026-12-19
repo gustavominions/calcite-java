@@ -29,6 +29,7 @@ final class FeatureRegion {
         OutOfRegion() { super("Exception generating new chunk"); }
     }
     record Pos(int x,int y,int z) {
+        @Override public int hashCode() { return (y+z*31)*31+x; }
         Pos move(int a,int b,int c) { return new Pos(x+a,y+b,z+c); }
     }
     record Poi(Pos pos,int before,int after) {}

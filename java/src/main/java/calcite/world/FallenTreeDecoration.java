@@ -9,9 +9,6 @@ import java.util.Set;
 
 /** Stump, supported ground-level bole, and the stock vine and mushroom decorators. */
 final class FallenTreeDecoration {
-    private record Order(Pos pos) {
-        @Override public int hashCode() { return (pos.y()+pos.z()*31)*31+pos.x(); }
-    }
     private static final int[] SIDES={2,5,3,4};
     private final FeatureProviders.Provider trunk;
     private final CarverProviders.IntDraw length;
@@ -46,12 +43,12 @@ final class FallenTreeDecoration {
             else if(++gap>2) return true;
         }
         at=start;
-        var logs=new HashSet<Order>();
+        var logs=new HashSet<Pos>();
         for(int i=0;i<n;i++,at=NetherDecoration.moved(at,vector)) {
             log(world,random,at,d>=4?"x":"z");
-            logs.add(new Order(at));
+            logs.add(at);
         }
-        var ordered=logs.stream().map(Order::pos).toList();
+        var ordered=List.copyOf(logs);
         decorate(fallen,world,random,ordered);
         return true;
     }
@@ -87,7 +84,7 @@ final class FallenTreeDecoration {
         return List.copyOf(choices);
     }
     private void decorate(List<Map<?,?>> list,FeatureRegion world,WorldgenRandom random,List<Pos> logs) {
-        var leaves=new HashSet<Pos>();var decorations=new HashSet<Pos>();
+        List<Pos> leaves=List.of();var decorations=new HashSet<Pos>();
         for(var m:list) {
             String kind=ClimateRouter.qualified(SurfaceAssets.text(m.get("type")));
             if(kind.equals("minecraft:beehive"))

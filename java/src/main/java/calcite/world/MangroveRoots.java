@@ -2,7 +2,6 @@ package calcite.world;
 
 import calcite.world.FeatureRegion.Pos;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -55,12 +54,12 @@ final class MangroveRoots {
         }
         return true;
     }
-    private static void put(FeatureRegion w,WorldgenRandom r,FeatureProviders.Provider provider,Pos p,List<Pos> blocks) {
+    private static void put(FeatureRegion w,WorldgenRandom r,FeatureProviders.Provider provider,Pos p,Set<Pos> blocks) {
         int before=w.state(p),s=provider.get(w,r,p);
         int water=FeatureFacts.property(s,"waterlogged",Boolean.toString(w.facts().fluid(before)==1));
         blocks.add(p);w.set(p,water<0?s:water,19);
     }
-    boolean place(FeatureRegion w,WorldgenRandom r,Pos origin,Pos trunk,Set<String> replaceable,List<Pos> blocks) {
+    boolean place(FeatureRegion w,WorldgenRandom r,Pos origin,Pos trunk,Set<String> replaceable,Set<Pos> blocks) {
         for(int y=origin.y();y<trunk.y();y++)if(!can(w,new Pos(origin.x(),y,origin.z()),replaceable))return false;
         var positions=new ArrayList<Pos>();
         positions.add(trunk.move(0,-1,0));
@@ -80,7 +79,6 @@ final class MangroveRoots {
             if(above!=null&&r.nextFloat()<aboveChance&&ChunkProperties.vanilla26_4_1().air(w.state(top)))
                 put(w,r,above,top,blocks);
         }
-        blocks.sort(Comparator.comparingInt(Pos::y));
         return true;
     }
 }

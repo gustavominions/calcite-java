@@ -11,6 +11,7 @@ import java.util.Set;
 /** Straight and branching fancy trunks, blob/bush/fancy canopies, and optional bee-nest slice of detached tree placement. */
 final class TreeDecoration {
     private static final int FLAGS=19;
+    private static final String[] FACE={"down","up","north","south","west","east"};
     private static final ChunkProperties PROPERTIES=ChunkProperties.vanilla26_4_1();
     private final FeatureProviders.Provider trunk,soil,leaf;
     private final FeaturePredicates predicates;
@@ -94,12 +95,13 @@ final class TreeDecoration {
                 ||Math.max(p.y(),trunkOrigin.y())+wanted+1>world.level().topExclusive()) return false;
         int fit=free(world,trunkOrigin,wanted);
         if(fit<wanted&&fit<clipped) return false;
-        var rootBlocks=new ArrayList<Pos>();
+        var rootBlocks=new HashSet<Pos>();
         if(roots!=null&&!roots.place(world,random,p,trunkOrigin,replaces,rootBlocks))return false;
         p=trunkOrigin;
-        var trunks=new ArrayList<Pos>(); var leaves=new HashSet<Pos>(); var decorations=new HashSet<Pos>();
+        var trunks=new HashSet<Pos>(); var leaves=new HashSet<Pos>(); var decorations=new HashSet<Pos>();
         var ground=p.move(0,-1,0);
-        set(world,trunks,ground,soil.get(world,random,ground));
+        if(!trunkType.equals("minecraft:bending_trunk_placer")&&!trunkType.equals("minecraft:upwards_branching_trunk_placer"))
+            set(world,trunks,ground,soil.get(world,random,ground));
         boolean giant=trunkType.equals("minecraft:giant_trunk_placer")||trunkType.equals("minecraft:mega_jungle_trunk_placer")
                 ||trunkType.equals("minecraft:dark_oak_trunk_placer");
         if(giant)for(int[] at:new int[][]{{1,0},{0,1},{1,1}}) {
@@ -143,15 +145,22 @@ final class TreeDecoration {
             }
         }
         if(trunks.isEmpty()&&leaves.isEmpty()) return false;
-        trunks.sort(Comparator.comparingInt(Pos::y));
-        for(var decorator:decorators) {
-            if(kind(decorator).equals("minecraft:beehive"))
-                beehive(world,random,TreeDecorators.chance(decorator,"probability"),trunks,leaves,decorations);
-            else TreeDecorators.place(decorator,providers,facts,world,random,trunks,leaves,rootBlocks,decorations);
+        if(!decorators.isEmpty()) {
+            List<Pos> logs=byHeight(trunks),foliage=byHeight(leaves),roots=byHeight(rootBlocks);
+            for(var decorator:decorators) {
+                if(kind(decorator).equals("minecraft:beehive"))
+                    beehive(world,random,TreeDecorators.chance(decorator,"probability"),logs,foliage,decorations);
+                else TreeDecorators.place(decorator,providers,facts,world,random,logs,foliage,roots,decorations);
+            }
         }
-        decorations.addAll(rootBlocks);
-        finish(world,trunks,leaves,decorations);
+        finish(world,trunks,leaves,rootBlocks,decorations);
         return true;
+    }
+
+    private static List<Pos> byHeight(Set<Pos> positions) {
+        var sorted=new ArrayList<>(positions);
+        sorted.sort(Comparator.comparingInt(Pos::y));
+        return sorted;
     }
 
     private void canopyRow(FeatureRegion world,WorldgenRandom random,Pos anchor,Set<Pos> leaves,int row,int y) {
@@ -174,12 +183,13 @@ final class TreeDecoration {
         }
     }
 
-    private void leafAt(FeatureRegion w,WorldgenRandom r,Pos p,Set<Pos> leaves) {
+    private boolean leafAt(FeatureRegion w,WorldgenRandom r,Pos p,Set<Pos> leaves) {
         int old=w.state(p);
-        if(value(old,"persistent","true")||!valid(old))return;
+        if(value(old,"persistent","true")||!valid(old))return false;
         int result=leaf.get(w,r,p);
         int wet=FeatureFacts.property(result,"waterlogged",w.facts().fluid(old)==1&&w.facts().fluidSource(old)?"true":"false");
         set(w,leaves,p,wet>=0?wet:result);
+        return true;
     }
     private void specialRow(FeatureRegion w,WorldgenRandom r,Pos p,Set<Pos> leaves,int radius,int y,boolean twice) {
         int extra=twice?1:0;
@@ -289,7 +299,7 @@ final class TreeDecoration {
     }
     private boolean extension(FeatureRegion w,WorldgenRandom r,Pos center,Pos p,float chance,Set<Pos> leaves) {
         if(Math.abs(center.x()-p.x())+Math.abs(center.y()-1-p.y())+Math.abs(center.z()-p.z())>=7||r.nextFloat()>chance)return false;
-        int before=leaves.size();leafAt(w,r,p,leaves);return leaves.size()!=before;
+        return leafAt(w,r,p,leaves);
     }
     private static int rhombusCut(int x,int z,int radius,boolean partial,boolean flip) {
         boolean small=flip?(x>0&&z>0||z<0&&x<0):(x>0&&z<0||z>0&&x<0);
@@ -332,11 +342,11 @@ final class TreeDecoration {
     private static int draw(Map<?,?> m,String key,int min,int max,WorldgenRandom r) {
         return CarverProviders.integer(m.get(key),min,max).sample().draw(r);
     }
-    private boolean log(FeatureRegion w,WorldgenRandom r,Pos p,List<Pos> trunks,String axis) {
+    private boolean log(FeatureRegion w,WorldgenRandom r,Pos p,Set<Pos> trunks,String axis) {
         if(!validTrunk(w.state(p)))return false;
         putLog(w,r,p,trunks,axis);return true;
     }
-    private List<Crown> otherTrunk(FeatureRegion w,WorldgenRandom r,Pos p,int h,List<Pos> trunks) {
+    private List<Crown> otherTrunk(FeatureRegion w,WorldgenRandom r,Pos p,int h,Set<Pos> trunks) {
         var out=new ArrayList<Crown>();
         if(trunkType.equals("minecraft:giant_trunk_placer")||trunkType.equals("minecraft:mega_jungle_trunk_placer")) {
             for(int y=0;y<h;y++) {
@@ -350,7 +360,7 @@ final class TreeDecoration {
                     float angle=r.nextFloat()*6.2831855f;
                     int x=0,z=0;
                     for(int b=0;b<5;b++) {
-                        x=(int)(1.5f+(float)Math.cos(angle)*b);z=(int)(1.5f+(float)Math.sin(angle)*b);
+                        x=(int)(1.5f+CarvingGeometry.cos(angle)*b);z=(int)(1.5f+CarvingGeometry.sin(angle)*b);
                         log(w,r,p.move(x,branch-3+b/2,z),trunks,null);
                     }
                     out.add(new Crown(p.move(x,branch,z),-2));
@@ -374,6 +384,7 @@ final class TreeDecoration {
             }
         } else if(trunkType.equals("minecraft:bending_trunk_placer")) {
             int d=HORIZONTAL[r.nextInt(4)],min=num(trunkConfig,"min_height_for_leaves",1,Integer.MAX_VALUE,1);
+            Pos ground=p.move(0,-1,0);set(w,trunks,ground,soil.get(w,r,ground));
             Pos q=p;int y=p.y();
             for(int i=0;i<h;i++,y++) {
                 if(i+1>=h-1+r.nextInt(2))q=step(q,d,1);
@@ -435,7 +446,7 @@ final class TreeDecoration {
         }
         return out;
     }
-    private Crown cherryBranch(FeatureRegion w,WorldgenRandom r,Pos p,int h,int start,int d,boolean continues,List<Pos> logs) {
+    private Crown cherryBranch(FeatureRegion w,WorldgenRandom r,Pos p,int h,int start,int d,boolean continues,Set<Pos> logs) {
         int end=h-1+draw(trunkConfig,"branch_end_offset_from_top",-16,16,r);
         boolean away=continues||end<start;
         int distance=draw(trunkConfig,"branch_horizontal_length",2,16,r)+(away?1:0);
@@ -453,7 +464,7 @@ final class TreeDecoration {
     }
     private static boolean leavesBlock(FeatureRegion w,int s){return w.facts().shape(s).equals("LeavesBlock");}
 
-    private List<Crown> fork(FeatureRegion world,WorldgenRandom random,Pos origin,int height,List<Pos> trunks) {
+    private List<Crown> fork(FeatureRegion world,WorldgenRandom random,Pos origin,int height,Set<Pos> trunks) {
         var crowns=new ArrayList<Crown>();
         int lean=HORIZONTAL[random.nextInt(4)],leanHeight=height-random.nextInt(4)-1,bends=3-random.nextInt(3);
         int[] step=NetherDecoration.SIDES[lean];
@@ -484,7 +495,7 @@ final class TreeDecoration {
         return crowns;
     }
 
-    private List<Pos> fancy(FeatureRegion world,WorldgenRandom random,Pos p,int clipped,List<Pos> trunks) {
+    private List<Pos> fancy(FeatureRegion world,WorldgenRandom random,Pos p,int clipped,Set<Pos> trunks) {
         int computed=clipped+2,trunkHeight=(int)Math.floor((double)computed*.618),trunkTop=p.y()+trunkHeight;
         double ratio=(double)computed/13.0;
         int clusters=Math.min(1,(int)Math.floor(1.382+ratio*ratio));
@@ -517,7 +528,7 @@ final class TreeDecoration {
         return finished;
     }
 
-    private boolean limb(FeatureRegion world,WorldgenRandom random,Pos a,Pos end,List<Pos> trunks,boolean place) {
+    private boolean limb(FeatureRegion world,WorldgenRandom random,Pos a,Pos end,Set<Pos> trunks,boolean place) {
         if(!place&&a.equals(end)) return true;
         int dx=end.x()-a.x(),dy=end.y()-a.y(),dz=end.z()-a.z();
         int steps=Math.max(Math.abs(dx),Math.max(Math.abs(dy),Math.abs(dz)));
@@ -544,12 +555,11 @@ final class TreeDecoration {
         return (float)Math.sqrt(radius*radius-adjacent*adjacent)*.5f;
     }
 
-    private void putLog(FeatureRegion world,WorldgenRandom random,Pos at,List<Pos> positions,String axis) {
+    private void putLog(FeatureRegion world,WorldgenRandom random,Pos at,Set<Pos> positions,String axis) {
         if(!validTrunk(world.state(at))) return;
         int result=trunk.get(world,random,at);
         int change=axis==null?-1:FeatureFacts.property(result,"axis",axis);
-        if(!positions.contains(at)) set(world,positions,at,change<0?result:change);
-        else world.set(at,change<0?result:change,FLAGS);
+        set(world,positions,at,change<0?result:change);
     }
 
     private int free(FeatureRegion world,Pos p,int height) {
@@ -563,11 +573,11 @@ final class TreeDecoration {
         return height;
     }
 
-    static void beehive(FeatureRegion world,WorldgenRandom random,float chance,List<Pos> trunks,Set<Pos> leaves,Set<Pos> decorated) {
+    static void beehive(FeatureRegion world,WorldgenRandom random,float chance,List<Pos> trunks,List<Pos> leaves,Set<Pos> decorated) {
         if(trunks.isEmpty()||random.nextFloat()>=chance) return;
         int base=trunks.getFirst().y(),height=leaves.isEmpty()
             ?Math.min(base+1+random.nextInt(3),trunks.getLast().y())
-            :Math.max(leaves.stream().mapToInt(Pos::y).min().orElseThrow()-1,base+1);
+            :Math.max(leaves.getFirst().y()-1,base+1);
         var possible=new ArrayList<Pos>();
         for(var log:trunks) if(log.y()==height) {
             possible.add(log.move(1,0,0)); possible.add(log.move(0,0,1)); possible.add(log.move(-1,0,0));
@@ -585,13 +595,13 @@ final class TreeDecoration {
         }
     }
 
-    private void finish(FeatureRegion world,List<Pos> roots,Set<Pos> leaves,Set<Pos> decorations) {
-        var shape=new HashSet<>(roots); shape.addAll(decorations);
+    private void finish(FeatureRegion world,Set<Pos> trunks,Set<Pos> leaves,Set<Pos> roots,Set<Pos> decorations) {
+        var shape=new HashSet<>(trunks); shape.addAll(roots); shape.addAll(decorations);
         var extent=new HashSet<>(shape); extent.addAll(leaves);
         int minX=extent.stream().mapToInt(Pos::x).min().orElseThrow(),maxX=extent.stream().mapToInt(Pos::x).max().orElseThrow(),
             minY=extent.stream().mapToInt(Pos::y).min().orElseThrow(),maxY=extent.stream().mapToInt(Pos::y).max().orElseThrow(),
             minZ=extent.stream().mapToInt(Pos::z).min().orElseThrow(),maxZ=extent.stream().mapToInt(Pos::z).max().orElseThrow();
-        List<Pos> current=roots;
+        List<Pos> current=new ArrayList<>(trunks);
         for(int distance=1;distance<7&&!current.isEmpty();distance++) {
             var next=new ArrayList<Pos>();
             for(int i=current.size()-1;i>=0;i--) for(var d:NetherDecoration.SIDES) {
@@ -652,6 +662,55 @@ final class TreeDecoration {
             case "SnowyBlock" -> direction==1
                     ?FeatureFacts.property(state,"snowy",snow.contains(FeatureFacts.block(neighbor))?"true":"false"):state;
             case "VegetationBlock","SnowLayerBlock","CarpetBlock" -> predicates.survives(world,p,state)?state:FeatureRegion.AIR;
+            case "DoublePlantBlock","PitcherCropBlock" -> {
+                boolean paired=!facts.shape(state).equals("PitcherCropBlock")||value(state,"age","3")||value(state,"age","4");
+                boolean lower=!value(state,"half","upper");
+                if(paired&&direction<2&&lower==(direction==1)
+                        &&(!sameBlock(state,neighbor)||value(neighbor,"half","upper")!=lower))
+                    yield FeatureRegion.AIR;
+                yield predicates.survives(world,p,state)?state:FeatureRegion.AIR;
+            }
+            case "ShelfMushroomBlock" -> value(state,"facing",FACE[direction^1])&&!predicates.survives(world,p,state)?FeatureRegion.AIR:state;
+            case "HugeMushroomBlock" -> sameBlock(state,neighbor)?FeatureFacts.property(state,FACE[direction],"false"):state;
+            case "CocoaBlock" -> value(state,"facing",FACE[direction])&&!predicates.survives(world,p,state)?FeatureRegion.AIR:state;
+            case "BaseTorchBlock" -> direction==0&&!predicates.survives(world,p,state)?FeatureRegion.AIR:state;
+            case "MangrovePropaguleBlock" -> {
+                tickWater(world,p,state);
+                yield predicates.survives(world,p,state)?state:FeatureRegion.AIR;
+            }
+            case "SeagrassBlock" -> {
+                if(!predicates.survives(world,p,state)) yield FeatureRegion.AIR;
+                world.schedule(true,1,p,0);
+                yield state;
+            }
+            case "HangingMossBlock" -> {
+                if(!predicates.survives(world,p,state)) world.schedule(false,FeatureFacts.blockId(state),p,0);
+                yield FeatureFacts.property(state,"tip",Boolean.toString(!sameBlock(state,world.state(p.move(0,-1,0)))));
+            }
+            case "FallingBlock","BrushableBlock" -> {
+                world.schedule(false,FeatureFacts.blockId(state),p,0);
+                yield state;
+            }
+            case "PathBlock","SugarCaneBlock","BambooStalkBlock" -> {
+                String shape=facts.shape(state);
+                if((!shape.equals("PathBlock")||direction==1)&&!predicates.survives(world,p,state))
+                    world.schedule(false,FeatureFacts.blockId(state),p,0);
+                if(shape.equals("BambooStalkBlock")&&direction==1&&sameBlock(state,neighbor)
+                        &&value(state,"age","0")&&value(neighbor,"age","1"))
+                    yield FeatureFacts.property(state,"age","1");
+                yield state;
+            }
+            case "MangroveRootsBlock","SlabBlock","ChainBlock","TrapDoorBlock","BaseRailBlock","EnderChestBlock",
+                    "BarrierBlock","CandleBlock","ConduitBlock","CopperGolemStatueBlock","DecoratedPotBlock",
+                    "DriedGhastBlock","HeavyCoreBlock","LightBlock","LightningRodBlock","SculkSensorBlock",
+                    "SculkShriekerBlock","ShelfBlock","SignBlock","WaterloggedTransparentBlock" -> {
+                tickWater(world,p,state);
+                yield state;
+            }
+            case "CampfireBlock" -> {
+                tickWater(world,p,state);
+                yield direction==0?FeatureFacts.property(state,"signal_fire",Boolean.toString(FeatureFacts.block(neighbor).equals("minecraft:hay_block"))):state;
+            }
             case "LiquidBlock" -> {
                 if(facts.fluidSource(state)||facts.fluidSource(neighbor)) world.schedule(true,facts.fluid(state),p,0);
                 if(direction==0&&facts.fluid(state)==1&&facts.fluidSource(state)&&facts.fluidAmount(state)==8) {
@@ -664,6 +723,13 @@ final class TreeDecoration {
             }
             default -> throw new UnsupportedOperationException("tree neighbor shape not yet ported: "+facts.shape(state));
         };
+    }
+
+    private static boolean sameBlock(int state,int other) {
+        return FeatureFacts.blockId(state)==FeatureFacts.blockId(other);
+    }
+    private static void tickWater(FeatureRegion world,Pos p,int state) {
+        if(value(state,"waterlogged","true")) world.schedule(true,1,p,0);
     }
 
     private int leafDistance(FeatureFacts facts,int state) {

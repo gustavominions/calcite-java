@@ -59,8 +59,7 @@ final class TreeDecorators {
         return result;
     }
     static void place(Map<?,?> m,FeatureProviders providers,FeatureFacts facts,FeatureRegion w,WorldgenRandom r,
-                      List<Pos> logs,Set<Pos> foliage,List<Pos> roots,Set<Pos> decorations) {
-        var leaves=new ArrayList<>(foliage);leaves.sort(Comparator.comparingInt(Pos::y));
+                      List<Pos> logs,List<Pos> leaves,List<Pos> roots,Set<Pos> decorations) {
         switch(kind(m)) {
             case "minecraft:leave_vine" -> {
                 float chance=chance(m,"probability");
