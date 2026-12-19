@@ -1,0 +1,213 @@
+package calcite.world;
+
+import calcite.wire.MinecraftProtocol;
+import calcite.wire.NbtCodec;
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.HexFormat;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.regex.Pattern;
+
+import static calcite.wire.NbtCodec.*;
+
+/** Detached stock format-2 replay plan for level, player, terrain and entity records. */
+final class RescueJournalPlan {
+    private static final int VERSION = MinecraftProtocol.DATA_VERSION;
+    private static final int FILE_RECORD = 1;
+    private static final Pattern LOG = Pattern.compile("(journal|entities-[a-z0-9_.:-]+)-([0-9]+)\\.bin");
+    private static final Pattern COMPONENT = Pattern.compile("[a-z0-9_.-]+");
+    private static final Pattern PLAYER = Pattern.compile("players/data/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\\.dat");
+    private static final Pattern COLUMN = Pattern.compile("c\\.(-?[0-9]+)\\.(-?[0-9]+)\\.chunk");
+
+    private RescueJournalPlan() {}
+
+    record FileWrite(String key, byte[] payload) {
+        FileWrite { payload = payload.clone(); }
+        @Override public byte[] payload() { return payload.clone(); }
+    }
+
+    record RegionEdit(ChunkPos position, byte[] payload) {
+        RegionEdit { payload = payload.clone(); }
+        @Override public byte[] payload() { return payload.clone(); }
+        boolean delete() { return payload.length == 0; }
+    }
+
+    record RegionWrites(String folder, boolean entities, List<RegionEdit> edits) {
+        RegionWrites { edits = List.copyOf(edits); }
+    }
+
+    record Plan(long tick, long batches, long tornBytes, List<FileWrite> files, List<RegionWrites> regions) {
+        Plan { files = List.copyOf(files); regions = List.copyOf(regions); }
+    }
+
+    private record Log(String name, String prefix, long number, byte[] bytes) {
+        boolean saver() { return prefix.equals("journal"); }
+    }
+
+    private enum Kind { LEVEL, PLAYER, TERRAIN, ENTITIES }
+    private record Target(Kind kind, UUID player, String folder, ChunkPos position) {}
+    private record Seen(Target target, long tick, byte[] payload) {}
+
+    /** Accepts canonical stock records only; no filesystem reads or replay. */
+    static Plan plan(String level, byte[] currentLevel, Map<String, byte[]> journals) throws IOException {
+        var logs = new ArrayList<Log>();
+        for (var entry : journals.entrySet()) {
+            var name = entry.getKey();
+            var id = LOG.matcher(name);
+            if (!id.matches() || name.startsWith("entities-poi-") || name.startsWith("entities-provider-")
+                    || name.startsWith("entities-sections-"))
+                throw new IOException("not an ordinary format-2 journal: " + name);
+            try { logs.add(new Log(name, id.group(1), Long.parseUnsignedLong(id.group(2)), entry.getValue())); }
+            catch (NumberFormatException bad) { throw new IOException("bad journal number: " + name, bad); }
+        }
+        logs.sort((a,b) -> {
+            int group = Boolean.compare(a.saver(),b.saver());
+            if (group != 0) return group;
+            int prefix = a.prefix.compareTo(b.prefix);
+            return prefix == 0 ? Long.compareUnsigned(a.number,b.number) : prefix;
+        });
+        var known = new HashSet<String>();
+        var latest = new LinkedHashMap<String,Seen>();
+        Log previous = null;
+        long tick = 0, batches = 0, torn = 0;
+        for (var log : logs) {
+            if (previous != null && previous.prefix.equals(log.prefix) && previous.number == log.number)
+                throw new IOException("duplicate journal ordinal: " + log.name);
+            previous = log;
+            var read = RescueJournalFrames.read(log.bytes);
+            if (read.problem() != null) throw new IOException(log.name + ": " + read.problem());
+            torn += read.torn();
+            var header = read.header();
+            if (header == null) continue;
+            if (!header.level().equals(level) || header.dataVersion() != VERSION)
+                throw new IOException(log.name + ": different level or data version");
+            if (!header.levelHash().isEmpty()) known.add(header.levelHash());
+            for (var batch : read.batches()) {
+                batches++;
+                if (Long.compareUnsigned(batch.tick(),tick) > 0) tick = batch.tick();
+                for (var record : batch.records()) {
+                    String key = record.key();
+                    try {
+                        if (record.kind() != FILE_RECORD) throw new IOException("non-file record past the header");
+                        Target target = target(key);
+                        byte[] payload = record.payload();
+                        validate(target,payload);
+                        if (target.kind == Kind.LEVEL) known.add(digest(payload));
+                        if (target.position == null && !log.saver())
+                            throw new IOException("an entity thread's log holds a file");
+                        Seen old = latest.get(key);
+                        if (old != null && target.position != null &&
+                                Long.compareUnsigned(old.tick,record.tick()) > 0) continue;
+                        latest.put(key,new Seen(target,record.tick(),payload));
+                    } catch (IOException problem) {
+                        throw new IOException(log.name + ": " + key + ": " + problem.getMessage(),problem);
+                    }
+                }
+            }
+        }
+        if (batches != 0 && (currentLevel == null || !known.contains(digest(currentLevel))))
+            throw new IOException("the current level.dat is not one the journal saw");
+        var files = new ArrayList<FileWrite>();
+        var grouped = new LinkedHashMap<String,List<RegionEdit>>();
+        for (var entry : latest.entrySet()) {
+            var value = entry.getValue();
+            var target = value.target;
+            if (target.position == null) files.add(new FileWrite(entry.getKey(),value.payload));
+            else if (target.kind == Kind.ENTITIES || value.payload.length != 0)
+                grouped.computeIfAbsent(target.folder, ignored -> new ArrayList<>())
+                        .add(new RegionEdit(target.position,value.payload));
+        }
+        var regions = grouped.entrySet().stream().map(row -> new RegionWrites(row.getKey(),
+                row.getKey().equals("entities") || row.getKey().endsWith("/entities"),row.getValue())).toList();
+        return new Plan(tick,batches,torn,files,regions);
+    }
+
+    private static Target target(String key) throws IOException {
+        if (!key.isEmpty() && key.length() <= 1024) {
+            var parts = key.split("/",-1);
+            for (var part : parts) {
+                if (!COMPONENT.matcher(part).matches() || part.equals(".") || part.equals(".."))
+                    throw new IOException("invalid journal key");
+            }
+            if (key.equals("level.dat")) return new Target(Kind.LEVEL,null,null,null);
+            var player = PLAYER.matcher(key);
+            if (player.matches()) return new Target(Kind.PLAYER,UUID.fromString(player.group(1)),null,null);
+            if (parts.length == 2 || (parts.length >= 5 && parts[0].equals("dimensions"))) {
+                String last = parts[parts.length - 1];
+                var column = COLUMN.matcher(last);
+                String dir = parts[parts.length - 2];
+                if (column.matches() && (dir.equals("region") || dir.equals("entities"))) {
+                    try {
+                        var pos = new ChunkPos(Integer.parseInt(column.group(1)),Integer.parseInt(column.group(2)));
+                        // The stock writer emits one spelling for each destination.
+                        if (last.equals("c." + pos.x() + "." + pos.z() + ".chunk"))
+                            return new Target(dir.equals("region") ? Kind.TERRAIN : Kind.ENTITIES,null,
+                                    key.substring(0,key.length() - last.length() - 1),pos);
+                    } catch (NumberFormatException bad) {
+                        throw new IOException("chunk position out of range",bad);
+                    }
+                }
+            }
+        }
+        throw new IOException("unsupported stock journal key");
+    }
+
+    private static void validate(Target target, byte[] bytes) throws IOException {
+        if (target.position != null && bytes.length == 0) return;
+        byte[] nbt;
+        if (target.position == null) {
+            nbt = AnvilCompression.GZIP.decompress(bytes);
+        } else {
+            if (bytes.length > 255 * AnvilRegionFile.SECTOR_BYTES)
+                throw new IOException("journal chunk exceeds inline region capacity");
+            if (bytes.length < 5 || ByteBuffer.wrap(bytes).getInt() != bytes.length - 4)
+                throw new IOException("invalid journal chunk buffer length");
+            // A record holds its own payload, not an external Anvil pointer.
+            nbt = AnvilCompression.fromId(Byte.toUnsignedInt(bytes[4]))
+                    .decompress(Arrays.copyOfRange(bytes,5,bytes.length));
+        }
+        if (!(NbtCodec.readNamed(nbt,DEFAULT_LIMITS).tag() instanceof CompoundTag root))
+            throw new IOException("journal NBT is not a compound");
+        var fields = root.children();
+        switch (target.kind) {
+            case LEVEL -> {
+                if (!(fields.get("Data") instanceof CompoundTag data) || !data.children().containsKey("LevelName"))
+                    throw new IOException("level is missing Data.LevelName");
+                fields = data.children();
+            }
+            case PLAYER -> {
+                var uuid = target.player;
+                long high = uuid.getMostSignificantBits(), low = uuid.getLeastSignificantBits();
+                if (!(fields.get("UUID") instanceof IntArrayTag id) || !Arrays.equals(id.value(),
+                        new int[] {(int)(high >>> 32),(int)high,(int)(low >>> 32),(int)low}))
+                    throw new IOException("player UUID does not match");
+            }
+            case TERRAIN -> {
+                if (!new IntTag(target.position.x()).equals(fields.get("xPos")) ||
+                        !new IntTag(target.position.z()).equals(fields.get("zPos")) ||
+                        !(fields.get("LastUpdate") instanceof LongTag))
+                    throw new IOException("terrain position or LastUpdate does not match");
+            }
+            case ENTITIES -> {
+                if (!(fields.get("Position") instanceof IntArrayTag at) ||
+                        !Arrays.equals(at.value(),new int[] {target.position.x(),target.position.z()}))
+                    throw new IOException("entity position does not match");
+            }
+        }
+        if (!new IntTag(VERSION).equals(fields.get("DataVersion")))
+            throw new IOException("record data version does not match");
+    }
+
+    private static String digest(byte[] data) {
+        try { return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(data)); }
+        catch (NoSuchAlgorithmException impossible) { throw new AssertionError(impossible); }
+    }
+}
