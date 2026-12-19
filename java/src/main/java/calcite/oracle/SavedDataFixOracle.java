@@ -100,11 +100,15 @@ final class SavedDataFixOracle {
     }
 
     static Input decode(Map<String, Object> input, List<byte[]> blobs) {
+        return decode(input,blobs,65_536);
+    }
+
+    static Input decode(Map<String, Object> input, List<byte[]> blobs,int maxChars) {
         if (!INPUT.containsAll(input.keySet()) || !input.containsKey("snbt"))
             throw new UnsupportedOperationException("outside the SNBT saved-data migration slice");
         if (!blobs.isEmpty()) throw new IllegalArgumentException("saved-data SNBT takes no blobs");
         if (!(input.get("snbt") instanceof String text)) throw new IllegalArgumentException("`snbt` must be a string");
-        if (text.length() > 65_536) throw new IllegalArgumentException("saved-data SNBT exceeds slice bounds");
+        if (text.length() > maxChars) throw new IllegalArgumentException("saved-data SNBT exceeds slice bounds");
 
         var parsed = CommandSnbtPrefix.read(text, 0)
                 .orElseThrow(() -> new IllegalArgumentException("`snbt` doesn't parse"));

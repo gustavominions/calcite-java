@@ -12,6 +12,8 @@ import java.util.Set;
 
 /** Detached historical terrain and entity-sidecar data fixes. */
 final class HistoricalTerrainDataFixOracle {
+    // Terrain sections pack thousands of numeric tags; keep the expanded budget terrain-only.
+    private static final int MAX_CHUNK_SNBT = 512 * 1024;
     private static final Set<String> INTERACTIVE = Set.of("clickEvent","hoverEvent","click_event","hover_event");
     private HistoricalTerrainDataFixOracle() {}
 
@@ -23,11 +25,12 @@ final class HistoricalTerrainDataFixOracle {
             throw outside();
         if (!terrain && (dimension != null || generator != null)) throw outside();
         try {
-            var decoded = SavedDataFixOracle.decode(decodedInput,blobs);
+            var decoded = terrain ? SavedDataFixOracle.decode(decodedInput,blobs,MAX_CHUNK_SNBT)
+                    : SavedDataFixOracle.decode(decodedInput,blobs);
             int version = !input.containsKey("version") && !decoded.root().children().containsKey("DataVersion")
                     ? -1 : decoded.version();
             int to = MinecraftProtocol.DATA_VERSION;
-            if (version < 1343 || version >= to) throw outside();
+            if ((!terrain && version < 1343) || version >= to) throw outside();
             CompoundTag original = decoded.root();
             if (interactive(original)) throw outside();
             CompoundTag updated;
@@ -37,7 +40,8 @@ final class HistoricalTerrainDataFixOracle {
                     if (!(owner.get("Level") instanceof CompoundTag level)) throw outside();
                     owner = level.children();
                 }
-                if (!supportedEntityList(owner.get(version < 2842 ? "Entities" : "entities"),version)) throw outside();
+                // Old Level entities are read or discarded as an entire list at the layout boundary.
+                if (version >= 2842 && !supportedEntityList(owner.get("entities"),version)) throw outside();
                 String realm = dimension == null ? "minecraft:overworld" : (String)dimension;
                 updated = HistoricalEraPipeline.chunkWithItems(original,version,to,realm,(String)generator).data();
             } else {

@@ -227,7 +227,10 @@ public final class HistoricalChunkPalette {
         if (!section.data || !(section.source instanceof CompoundTag source)) return section.source;
         var out = new LinkedHashMap<>(source.children());
         var palette = new ArrayList<Tag>();
-        for (int token : section.palette.keySet()) palette.add(state(t.flat(token)));
+        for (int token : section.palette.keySet()) {
+            String flat = t.flat(token);
+            palette.add(state(name(flat).equals("%%FILTER_ME%%") ? "minecraft:air" : flat));
+        }
         int bits = Math.max(4,32 - Integer.numberOfLeadingZeros(Math.max(0,palette.size() - 1)));
         long[] packed = new long[64 * bits];
         for (int i = 0; i < 4096; i++) {
