@@ -107,6 +107,7 @@ public final class LiveItemEntities {
     private LiveNaturalSpawning spawning;
     private java.util.function.Predicate<NaturalSpawn> naturalSpawnGate=ignored->true;
     private boolean failed, pendingTransfers;
+    private long soundSeeds;
 
     public LiveItemEntities(World world, ItemEntityAnvil storage, IntSupplier ids, Supplier<UUID> uuids) {
         this.world=Objects.requireNonNull(world); this.storage=Objects.requireNonNull(storage);
@@ -282,6 +283,26 @@ public final class LiveItemEntities {
         boolean fed=mobs.feed(target,stack.item(),player);
         if(fed)pendingTransfers=true;
         return fed;
+    }
+    record ResidentSound(Vec3 position,byte[] packet) {
+        boolean audible(Vec3 at){
+            double dx=at.x()-position.x(),dy=at.y()-position.y(),dz=at.z()-position.z();
+            return dx*dx+dy*dy+dz*dz<16*16;
+        }
+    }
+    ResidentSound dyeSheep(LiveResidentMobs.Target target,Stack stack)throws IOException{
+        check();
+        String name=StockItemData.name(stack.item());
+        if(!target.type().equals("minecraft:sheep")||!name.startsWith("minecraft:")||!name.endsWith("_dye"))return null;
+        var items=ScalarItemStacks.builtin();
+        if(!(items.effective(stack,Component.DYE) instanceof ScalarItemStacks.DyeColor dye))return null;
+        if(!mobs.dye(target,dye.ordinal()))return null;
+        pendingTransfers=true;
+        long seed=RegionCounters.mix(soundSeeds+=RegionCounters.GOLDEN);
+        var holder=new calcite.wire.PlaySoundPackets.Registered(items.stockBreakSoundId("minecraft:item.dye.use"));
+        var packet=new calcite.wire.PlaySoundPackets.FromEntity(holder,calcite.wire.PlaySoundPackets.Source.PLAYERS,
+                target.entity(),1,1,seed).encode();
+        return new ResidentSound(target.position(),packet);
     }
     /** Reserve ordinary drops and experience before applying a lethal resident strike. */
     Runnable prepareMobStrike(LiveResidentMobs.Target target,float damage,Vec3 source)throws IOException{

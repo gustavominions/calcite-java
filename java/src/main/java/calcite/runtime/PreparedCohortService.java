@@ -297,7 +297,15 @@ public final class PreparedCohortService {
                                                 player(source),resident.orElseThrow(),request))){
                                             if(request.kind()==calcite.wire.PlayPeerInteraction.Kind.ATTACK)
                                                 owner.attackResident(request.entity());
-                                            else owner.interactResident(request.entity(),request.hand());
+                                            else {
+                                                var sound=owner.interactResident(request.entity(),request.hand());
+                                                if(sound!=null)for(var listener:gates.snapshot()){
+                                                    if(listener.owner==null||listener.closed||listener.owner==owner)continue;
+                                                    var peer=listener.owner.peerState().orElse(null);
+                                                    if(peer!=null&&peer.dimension().equals(source.dimension())&&sound.audible(peer.motion().position()))
+                                                        listener.owner.sendPeer(List.of(sound.packet()));
+                                                }
+                                            }
                                         }
                                         return;
                                     }

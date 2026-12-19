@@ -3,10 +3,10 @@ package calcite.game;
 import calcite.wire.NbtCodec.*;
 
 /** The original entity NBT narrows integers and floors floating-point values. */
-final class EntityNumbers {
+public final class EntityNumbers {
     private EntityNumbers() {}
 
-    static int intOr(Tag tag, int fallback) {
+    public static int intOr(Tag tag, int fallback) {
         return switch (tag) {
             case ByteTag n -> n.value();
             case ShortTag n -> n.value();
@@ -22,7 +22,7 @@ final class EntityNumbers {
         return (short) narrow(tag, fallback, Short.MIN_VALUE, Short.MAX_VALUE);
     }
 
-    static byte byteOr(Tag tag, int fallback) {
+    public static byte byteOr(Tag tag, int fallback) {
         return (byte) narrow(tag, fallback, Byte.MIN_VALUE, Byte.MAX_VALUE);
     }
 

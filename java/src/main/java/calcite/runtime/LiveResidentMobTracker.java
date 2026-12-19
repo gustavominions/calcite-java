@@ -33,7 +33,8 @@ final class LiveResidentMobTracker {
                             new PlayEntityPackets.Angles(mob.yaw(),0,mob.yaw()),mob.ground())));
                 if(!old.velocity().equals(mob.velocity()))
                     out.add(PlayEntityPackets.write(new PlayEntityPackets.Velocity(mob.entity(),false,vec(mob.velocity()))));
-                if(old.baby()!=mob.baby()||old.health()!=mob.health()){
+                if(old.baby()!=mob.baby()||old.health()!=mob.health()||old.ageLocked()!=mob.ageLocked()
+                        ||old.sheared()!=mob.sheared()||old.color()!=mob.color()){
                     out.add(metadata(mob));
                 }
                 if(old.health()!=mob.health()){
@@ -54,9 +55,14 @@ final class LiveResidentMobTracker {
     private byte[] metadata(LiveResidentMobs.View mob)throws IOException{
         var fields=new ArrayList<PlayEntityMetadata.Field>();
         fields.add(new PlayEntityMetadata.Field(9,new PlayEntityMetadata.Decimal(mob.health())));
-        if(!mob.type().equals("minecraft:zombie")&&!mob.type().equals("minecraft:blaze"))
+        if(!mob.type().equals("minecraft:zombie")&&!mob.type().equals("minecraft:blaze")){
             fields.add(new PlayEntityMetadata.Field(16,new PlayEntityMetadata.Flag(mob.baby())));
-        if(mob.type().equals("minecraft:sheep"))fields.add(new PlayEntityMetadata.Field(17,new PlayEntityMetadata.Tiny((byte)mob.color())));
+            fields.add(new PlayEntityMetadata.Field(17,new PlayEntityMetadata.Flag(mob.ageLocked())));
+        }
+        if(mob.type().equals("minecraft:sheep")){
+            byte wool=(byte)(mob.color()|(mob.sheared()?16:0));
+            fields.add(new PlayEntityMetadata.Field(18,new PlayEntityMetadata.Tiny(wool)));
+        }
         return PlayEntityMetadata.write(new PlayEntityMetadata.Update(mob.entity(),fields));
     }
     private static PackedVelocity.Vec vec(Vec3 p){return new PackedVelocity.Vec(p.x(),p.y(),p.z());}

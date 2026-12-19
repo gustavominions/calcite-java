@@ -1021,24 +1021,26 @@ public final class PreparedWorldPlay implements AutoCloseable {
         hit.run();stockInventory.wearHeld(stockInventory.held(),1);
         play.emitPreparedPeer(List.of(stockInventory.contentPacket()));
     }
-    void interactResident(int entity,int hand)throws IOException {
+    LiveItemEntities.ResidentSound interactResident(int entity,int hand)throws IOException {
         bindOwner();
-        if(stockInventory==null||residentTarget(entity).isEmpty())return;
+        if(stockInventory==null||residentTarget(entity).isEmpty())return null;
         var motion=entry.motion().snapshot();
-        if(motion.profile().mode()==AuthoritativeMovement.Mode.SPECTATOR)return;
+        if(motion.profile().mode()==AuthoritativeMovement.Mode.SPECTATOR)return null;
         var inv=stockInventory.inventory();
         var off=calcite.game.PlayerInventory.Equipment.OFFHAND;
         var stack=hand==1?inv.worn(off):stockInventory.held();
-        if(stack==null)return;
+        if(stack==null)return null;
         var items=ticketWorld.liveItems(currentDimension(entry.join().dimension())).orElseThrow();
         var target=items.mobTarget(entity).orElseThrow();
-        if(!items.feedMob(target,stack,entry.join().player()))return;
+        var sound=items.dyeSheep(target,stack);
+        if(sound==null&&!items.feedMob(target,stack,entry.join().player()))return null;
         if(motion.profile().mode()!=AuthoritativeMovement.Mode.CREATIVE){
             if(hand==1)inv.setWorn(off,stack.count()==1?null:
                     new calcite.wire.ScalarItemStacks.Stack(stack.item(),stack.count()-1,stack.patch()));
             else if(!stockInventory.consumeHeld(stack))throw new IllegalStateException("held stack changed");
             play.emitPreparedPeer(List.of(stockInventory.contentPacket()));
         }
+        return sound;
     }
     Optional<byte[]> attackPlayer(PreparedWorldPlay target,calcite.wire.PlayPeerInteraction.Request request)throws IOException {
         bindOwner();

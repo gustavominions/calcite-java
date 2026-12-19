@@ -1,6 +1,7 @@
 package calcite.runtime;
 
 import calcite.game.Aabb;
+import calcite.game.EntityNumbers;
 import calcite.game.Vec3;
 import calcite.wire.NbtCodec.*;
 import calcite.world.ChunkPos;
@@ -19,7 +20,7 @@ final class LiveResidentMobs {
             "minecraft:zombie",new Type(.6,1.95,20,false),
             "minecraft:blaze",new Type(.6,1.8,20,true));
     record View(int entity,UUID uuid,String type,Vec3 position,Vec3 velocity,float yaw,boolean ground,
-                float health,int color,boolean baby,long hearts) {}
+                float health,int color,boolean sheared,boolean ageLocked,boolean baby,long hearts) {}
     record Hit(int entity,UUID uuid,double fraction) {}
     record Target(int entity,UUID uuid,String type,Vec3 position,Aabb box,float health,int color,boolean sheared,
                   boolean baby) {}
@@ -27,7 +28,7 @@ final class LiveResidentMobs {
     record Spawn(int entity,UUID uuid,String type,Vec3 position,float yaw,int color,boolean baby) {}
     private record Player(int entity,Vec3 position,Aabb box) {}
     private static final class Mob {
-        final int id;final UUID uuid;final String name;final Type type;final CompoundTag original;final int color;
+        final int id;final UUID uuid;final String name;final Type type;final CompoundTag original;int color;final boolean sheared,ageLocked;
         Vec3 pos,velocity;float yaw,health;boolean ground;int age,death,wander,noAction,lifeAge,love,mateTicks;
         long hearts;UUID mate,loveCause;
         double dx,dz;
@@ -37,6 +38,8 @@ final class LiveResidentMobs {
         Mob(int id,UUID uuid,String name,Type type,CompoundTag original,Vec3 pos,Vec3 velocity,float health,int color){
             this.id=id;this.uuid=uuid;this.name=name;this.type=type;this.original=original;
             this.pos=pos;this.velocity=velocity;this.health=health;this.color=color;
+            sheared=name.equals("minecraft:sheep")&&EntityNumbers.byteOr(original.children().get("Sheared"),0)!=0;
+            ageLocked=EntityNumbers.byteOr(original.children().get("AgeLocked"),0)!=0;
         }
         ChunkPos column(){return ChunkPos.containing(pos.x(),pos.z());}
         boolean hostile(){return name.equals("minecraft:zombie")||name.equals("minecraft:blaze");}
@@ -49,13 +52,16 @@ final class LiveResidentMobs {
                     ||f.containsKey("Leash")||f.containsKey("leash")||f.containsKey("Vehicle");
         }
         Aabb box(){double w=width()/2;return new Aabb(pos.x()-w,pos.y(),pos.z()-w,pos.x()+w,pos.y()+height(),pos.z()+w);}
-        View view(){return new View(id,uuid,name,pos,velocity,yaw,ground,health,color,baby(),hearts);}
+        View view(){return new View(id,uuid,name,pos,velocity,yaw,ground,health,color,sheared,ageLocked,baby(),hearts);}
         CompoundTag save(){
             var f=new LinkedHashMap<String,Tag>(original.children());
             f.put("Pos",vector(pos));f.put("Motion",vector(velocity));
             f.put("Rotation",new ListTag(5,List.of(new FloatTag(yaw),new FloatTag(0))));
             f.put("Health",new FloatTag(health));f.put("OnGround",new ByteTag((byte)(ground?1:0)));
             f.put("DeathTime",new ShortTag((short)death));
+            if(name.equals("minecraft:sheep")){
+                f.put("Sheared",new ByteTag((byte)(sheared?1:0)));f.put("Color",new ByteTag((byte)color));
+            }
             if(!hostile()){
                 f.put("Age",new IntTag(lifeAge));f.put("InLove",new IntTag(love));
                 if(loveCause!=null)f.put("LoveCause",LiveItemEntities.uuidTag(loveCause));
@@ -121,7 +127,8 @@ final class LiveResidentMobs {
         float health=f.get("Health") instanceof FloatTag n?n.value():type.health();
         if(!Float.isFinite(health)||health<=0)return false;
         int id=ids.getAsInt();if(id<0||mobs.containsKey(uuid))throw new IOException("duplicate resident mob");
-        int color=f.get("Color") instanceof ByteTag c?Byte.toUnsignedInt(c.value())&15:0;
+        int color=(byte)EntityNumbers.intOr(f.get("Color"),0);
+        if(color<0||color>=16)color=0;
         var mob=new Mob(id,uuid,name.value(),type,root,pos,vel,health,color);
         mob.lifeAge=f.get("Age") instanceof IntTag a?a.value():0;
         mob.love=f.get("InLove") instanceof IntTag l?Math.max(0,l.value()):0;
@@ -148,13 +155,19 @@ final class LiveResidentMobs {
         var mob=mobs.get(target.uuid());
         if(mob==null||mob.health<=0||mob.hostile()||!food(mob.name,item))return false;
         if(mob.baby()){
-            if(mob.original.children().get("AgeLocked") instanceof ByteTag lock&&lock.value()!=0)return false;
+            if(mob.ageLocked)return false;
             int seconds=Math.round((-mob.lifeAge/20)*.1f);
             mob.lifeAge=Math.min(0,mob.lifeAge+Math.max(0,seconds)*20);
         }else if(mob.lifeAge==0&&mob.love==0){
             mob.love=600;mob.loveCause=player;mob.hearts++;
         }else return false;
         dirty.add(mob.column());return true;
+    }
+    boolean dye(Target target,int color){
+        var mob=mobs.get(target.uuid());
+        if(mob==null||mob.id!=target.entity()||!mob.name.equals("minecraft:sheep")||mob.health<=0
+                ||mob.sheared||mob.color==color)return false;
+        mob.color=color;dirty.add(mob.column());return true;
     }
     private static boolean food(String type,int item){
         String name=calcite.world.StockItemData.name(item);
@@ -182,10 +195,8 @@ final class LiveResidentMobs {
                 mobs.remove(m.uuid);dirty.add(from);continue;
             }
             if(!m.hostile()){
-                if(!(m.original.children().get("AgeLocked") instanceof ByteTag lock&&lock.value()!=0)){
-                    if(m.lifeAge<0)m.lifeAge++;
-                    else if(m.lifeAge>0)m.lifeAge--;
-                }
+                if(m.lifeAge<0&&!m.ageLocked)m.lifeAge++;
+                else if(m.lifeAge>0)m.lifeAge--;
                 if(m.love>0&&--m.love==0){m.loveCause=null;clearMate(m);}
             }
             boolean pursuing=m.name.equals("minecraft:zombie")&&difficulty>0&&pursue(m);
@@ -369,7 +380,7 @@ final class LiveResidentMobs {
     Optional<Target> target(int id){
         for(var m:mobs.values())if(m.id==id&&m.health>0)
             return Optional.of(new Target(id,m.uuid,m.name,m.pos,m.box(),m.health,m.color,
-                    m.original.children().get("Sheared") instanceof ByteTag s&&s.value()!=0,m.baby()));
+                    m.sheared,m.baby()));
         return Optional.empty();
     }
     float damage(Target target,float amount,Vec3 source){
