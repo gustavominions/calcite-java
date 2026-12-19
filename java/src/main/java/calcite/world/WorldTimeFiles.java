@@ -6,6 +6,7 @@ import calcite.wire.NbtCodec.CompoundTag;
 import calcite.wire.NbtCodec.IntTag;
 import calcite.wire.NbtCodec.Tag;
 import java.io.IOException;
+import java.io.ByteArrayInputStream;
 import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
@@ -14,8 +15,11 @@ import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.LinkedHashMap;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.zip.GZIPInputStream;
 import java.util.zip.GZIPOutputStream;
 import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
 
@@ -61,6 +65,101 @@ final class WorldTimeFiles {
         }
     }
 
+    /** The dimension border files also contain Calcite's optional local clock banks. */
+    record StockSources(Sources global, Map<String,Image> borders) {
+        StockSources { borders=Map.copyOf(borders); }
+        void verify() throws IOException {
+            global.verify();
+            for(var image:borders.values()) image.verify();
+        }
+    }
+
+    /** Decode the captured bytes so a later write can retain fields unknown to this server. */
+    static NbtCodec.Named document(Image image) throws IOException {
+        if(image.bytes==null) throw new NoSuchFileException(image.path.toString());
+        byte[] bytes=image.bytes;
+        if(bytes.length>=2&&(bytes[0]&255)==31&&(bytes[1]&255)==139) {
+            try(var gzip=new GZIPInputStream(new ByteArrayInputStream(bytes))) {
+                bytes=gzip.readNBytes(NbtCodec.DEFAULT_LIMITS.bytes()+1);
+            }
+        }
+        if(bytes.length>NbtCodec.DEFAULT_LIMITS.bytes())throw new IOException("time save exceeds NBT byte budget");
+        var named=NbtCodec.readNamed(bytes,NbtCodec.DEFAULT_LIMITS);
+        if(!(named.tag() instanceof CompoundTag))throw new IOException("time save root must be a compound");
+        return named;
+    }
+
+    private static CompoundTag child(CompoundTag parent,String key)throws IOException {
+        if(parent.children().get(key) instanceof CompoundTag c)return c;
+        throw new IOException("missing time save compound "+key);
+    }
+
+    private static CompoundTag replace(CompoundTag parent,String key,Tag value) {
+        var fields=new LinkedHashMap<>(parent.children());
+        fields.put(key,value);
+        return new CompoundTag(fields);
+    }
+
+    private static CompoundTag clockPayload(CompoundTag old,SavedWorldClocks clocks) {
+        var fields=new LinkedHashMap<>(old.children());
+        clocks.pack().children().forEach((name,value)->{
+            var next=(CompoundTag)value;
+            if(fields.get(name) instanceof CompoundTag prior) {
+                var state=new LinkedHashMap<>(prior.children());
+                for(String key:List.of("total_ticks","partial_tick","rate","paused"))state.remove(key);
+                state.putAll(next.children());
+                fields.put(name,new CompoundTag(state));
+            }else fields.put(name,value);
+        });
+        return new CompoundTag(fields);
+    }
+
+    /** Publish one completed stock owner snapshot after all sources and encodings are checked. */
+    static void writeStock(StockSources source,long gameTime,WorldClockBanks clocks,long lastPlayed,
+                           Runnable begins,Witness witness)throws IOException {
+        source.verify();
+        var levelDoc=document(source.global.level);
+        var levelRoot=(CompoundTag)levelDoc.tag();
+        var levelFields=new LinkedHashMap<>(child(levelRoot,"Data").children());
+        levelFields.put("Time",new calcite.wire.NbtCodec.LongTag(gameTime));
+        levelFields.put("LastPlayed",new calcite.wire.NbtCodec.LongTag(lastPlayed));
+        var level=replace(levelRoot,"Data",new CompoundTag(levelFields));
+        var staged=new ArrayList<Stage>();
+        try {
+            staged.add(Stage.copy(source.global.backup.path,source.global.level.bytes));
+            staged.add(Stage.gzip(source.global.level.path,encode(levelDoc.name(),level)));
+            if(clocks.global().dirty()) {
+                CompoundTag envelope;
+                String name="";
+                if(source.global.clocks.bytes!=null) {
+                    var doc=document(source.global.clocks);
+                    envelope=(CompoundTag)doc.tag();name=doc.name();
+                }else envelope=new CompoundTag(Map.of("DataVersion",new IntTag(MinecraftProtocol.DATA_VERSION),"data",new CompoundTag(Map.of())));
+                var data=clockPayload(child(envelope,"data"),clocks.global());
+                staged.add(Stage.gzip(source.global.clocks.path,encode(name,replace(envelope,"data",data))));
+            }
+            for(var entry:clocks.overrides().entrySet()) {
+                if(!entry.getValue().dirty())continue;
+                var image=source.borders.get(entry.getKey());
+                if(image==null)throw new IOException("unknown saved clock override "+entry.getKey());
+                var doc=document(image);
+                var root=(CompoundTag)doc.tag();
+                var data=child(root,"data");
+                var settings=child(data,"calcite:world_settings");
+                var bank=clockPayload(child(settings,"clocks"),entry.getValue());
+                var updated=replace(root,"data",replace(data,"calcite:world_settings",replace(settings,"clocks",bank)));
+                staged.add(Stage.gzip(image.path,encode(doc.name(),updated)));
+            }
+            source.verify();
+            begins.run();
+            for(var stage:staged)stage.publish(witness);
+        }finally {
+            IOException failure=null;
+            for(var stage:staged)try{stage.close();}catch(IOException ex){if(failure==null)failure=ex;else failure.addSuppressed(ex);}
+            if(failure!=null)throw failure;
+        }
+    }
+
     static void write(Sources source, LevelData data, long lastPlayed, SavedWorldClocks clocks,
                       SavedWorldStart.BeforeWorldTimePublish before, Runnable begins, Witness witness) throws IOException {
         source.verify();
@@ -88,8 +187,13 @@ final class WorldTimeFiles {
     }
 
     private static byte[] encode(CompoundTag root) throws IOException {
-        var bytes = NbtCodec.writeNamed(new NbtCodec.Named("", root));
+        return encode("",root);
+    }
+
+    private static byte[] encode(String name,CompoundTag root)throws IOException {
+        var bytes = NbtCodec.writeNamed(new NbtCodec.Named(name, root));
         if (bytes.length > NbtCodec.DEFAULT_LIMITS.bytes()) throw new IOException("time save exceeds NBT byte budget");
+        NbtCodec.readNamed(bytes,NbtCodec.DEFAULT_LIMITS);
         return bytes;
     }
 

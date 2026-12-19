@@ -36,8 +36,22 @@ public final class EntityChunkData {
      */
     static Decoded readOracle(ChunkPos expected, CompoundTag root) {
         int version = ChunkSidecarNbt.version(root, -1);
-        if (version < 5023) throw new IllegalArgumentException("historical entity chunk migration is not implemented");
-        return decode(expected, root, version < MinecraftProtocol.DATA_VERSION);
+        if (version < 4769) throw new IllegalArgumentException("historical entity chunk migration is not implemented");
+        var upgraded=version<MinecraftProtocol.DATA_VERSION
+                ?HistoricalModernData.entityChunk(root,version,MinecraftProtocol.DATA_VERSION):root;
+        return decode(expected, upgraded, version < MinecraftProtocol.DATA_VERSION);
+    }
+
+    /** Explicit conversion for an owner that can preserve the original sidecar until publication. */
+    public static CompoundTag upgrade(CompoundTag root) {
+        int version=ChunkSidecarNbt.version(root,-1);
+        if(version==MinecraftProtocol.DATA_VERSION)return root;
+        if(version<4769||version>MinecraftProtocol.DATA_VERSION)
+            throw new IllegalArgumentException("unsupported entity chunk version "+version);
+        var fixed=HistoricalModernData.entityChunk(root,version,MinecraftProtocol.DATA_VERSION);
+        var fields=new java.util.LinkedHashMap<>(fixed.children());
+        fields.put("DataVersion",new IntTag(MinecraftProtocol.DATA_VERSION));
+        return new CompoundTag(fields);
     }
 
     private static Decoded decode(ChunkPos position, CompoundTag root, boolean normalizeLegacyLayout) {
@@ -101,10 +115,6 @@ public final class EntityChunkData {
         var fields = entity.children();
         var out = new HashMap<String,Tag>();
         fields.forEach(out::put);
-        if (fields.containsKey("equipment") || fields.containsKey("CustomName"))
-            throw new IllegalArgumentException("legacy entity equipment/text data fixes are not implemented");
-        if (fields.get("Item") instanceof CompoundTag stack && stack.children().containsKey("components"))
-            throw new IllegalArgumentException("legacy entity item's component data fixes are not implemented");
         if (fields.get("Passengers") instanceof ListTag list) {
             var riders = new ArrayList<Tag>();
             for (Tag item : ChunkSidecarNbt.elements(list)) {

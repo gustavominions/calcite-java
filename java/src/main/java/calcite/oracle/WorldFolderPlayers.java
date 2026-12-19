@@ -10,6 +10,7 @@ import calcite.world.HistoricalEquipmentFix;
 import calcite.world.HistoricalAttributeFix;
 import calcite.world.HistoricalItemAttributes;
 import calcite.world.HistoricalItemTooltips;
+import calcite.world.HistoricalModernData;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -94,6 +95,7 @@ final class WorldFolderPlayers {
 
     private Tag entity(Tag raw,int depth) {
         if(depth>16) throw unported("entity tree depth");
+        if(version>=4769)return HistoricalModernData.entity(raw,version,MinecraftProtocol.DATA_VERSION);
         if(!(raw instanceof CompoundTag entity)) return raw;
         var m=fresh(entity.children());
         String id=m.get("id") instanceof StringTag name?name.value():"";
@@ -150,6 +152,7 @@ final class WorldFolderPlayers {
 
     private Tag item(Tag raw,int depth) {
         if(depth>16) throw unported("item recursion");
+        if(version>=4769)return HistoricalModernData.item(raw,version,MinecraftProtocol.DATA_VERSION);
         if(!(raw instanceof CompoundTag stack) || stack.children().isEmpty()) return raw;
         if(version<3818) return WorldFolderLegacyItems.componentize(stack,version,depth);
         var map=fresh(stack.children());

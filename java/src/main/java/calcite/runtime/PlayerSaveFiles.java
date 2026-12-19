@@ -3,6 +3,7 @@ package calcite.runtime;
 import calcite.wire.MinecraftProtocol;
 import calcite.wire.NbtCodec;
 import calcite.wire.NbtCodec.*;
+import calcite.world.HistoricalModernData;
 import java.io.*;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
@@ -100,11 +101,56 @@ public final class PlayerSaveFiles {
         }
     }
 
+    /** A fully converted player document and the exact original compressed source. */
+    public static final class PreparedMigration {
+        private final UUID player;
+        private final byte[] source;
+        private final CompoundTag data;
+        private final PreparedSave replacement;
+        private PreparedMigration(UUID player,byte[] source,CompoundTag data,PreparedSave replacement){
+            this.player=player;this.source=source;this.data=data;this.replacement=replacement;
+        }
+        public CompoundTag data(){return data;}
+    }
+
+    /** Read and convert only the primary file. No files are changed by preparation. */
+    public synchronized PreparedMigration prepareMigration(UUID player)throws IOException {
+        var primary=file(player,".dat");
+        regularIfPresent(primary);
+        byte[] source=storedBytes(primary);
+        var document=decodeNamed(source);
+        var old=(CompoundTag)document.tag();
+        var n=SavedPlayerPosition.number(old.children().get("DataVersion"));
+        int version=n==null?-1:n.intValue();
+        if(version<4769||version>=VERSION)throw new VersionMismatch(version);
+        CompoundTag converted;
+        try {
+            var fields=new LinkedHashMap<>(HistoricalModernData.player(old,version,VERSION).children());
+            fields.put("DataVersion",new IntTag(VERSION));
+            converted=new CompoundTag(fields);
+        }catch(IllegalArgumentException invalid){throw new IOException("player data conversion failed",invalid);}
+        return new PreparedMigration(player,source,converted,prepare(player,converted,document.name()));
+    }
+
+    /** Publish under the world lease after admission checks. The previous file becomes .dat_old. */
+    public synchronized void publishMigration(PreparedMigration migration,Runnable begins)throws IOException {
+        ensureWritable();Objects.requireNonNull(migration);Objects.requireNonNull(begins);
+        regularIfPresent(file(migration.player,".dat"));
+        checkSaveTargets(migration.replacement);
+        if(!Arrays.equals(migration.source,storedBytes(file(migration.player,".dat"))))
+            throw new IOException("player source changed before migration publication");
+        begins.run();
+        publish(migration.replacement);
+    }
+
     /** Validate and encode the exact snapshot before a coupled caller begins any disk writes. */
     public static PreparedSave prepare(UUID player,CompoundTag data)throws IOException {
+        return prepare(player,data,"");
+    }
+    private static PreparedSave prepare(UUID player,CompoundTag data,String rootName)throws IOException {
         Objects.requireNonNull(player);
         requireVersion(Objects.requireNonNull(data));
-        byte[] compressed=gzip(data);
+        byte[] compressed=gzip(data,rootName);
         if(compressed.length>COMPRESSED_LIMIT)throw new IOException("compressed player save exceeds input limit");
         return new PreparedSave(player,compressed);
     }
@@ -162,15 +208,22 @@ public final class PlayerSaveFiles {
         if(version!=VERSION)throw new VersionMismatch(version);
     }
     private static CompoundTag read(Path f)throws IOException {
-        byte[] stored=storedBytes(f);
+        var c=decode(storedBytes(f));
+        requireVersion(c);return c;
+    }
+    private static CompoundTag decode(byte[] stored)throws IOException {
+        return (CompoundTag)decodeNamed(stored).tag();
+    }
+    private static Named decodeNamed(byte[] stored)throws IOException {
         byte[] raw;
         try(var in=new GZIPInputStream(new ByteArrayInputStream(stored))){
             raw=in.readNBytes(RAW_LIMIT+1);
         }
         if(raw.length>RAW_LIMIT)throw new IOException("player NBT exceeds decompression limits");
-        if(!(NbtCodec.readNamed(raw,NbtCodec.DEFAULT_LIMITS).tag() instanceof CompoundTag c))
+        var named=NbtCodec.readNamed(raw,NbtCodec.DEFAULT_LIMITS);
+        if(!(named.tag() instanceof CompoundTag))
             throw new IOException("player save must be a named-root compound");
-        requireVersion(c);return c;
+        return named;
     }
     private static byte[] storedBytes(Path f)throws IOException{
         try(var in=Files.newInputStream(f,NOFOLLOW_LINKS)){
@@ -179,8 +232,8 @@ public final class PlayerSaveFiles {
             return bytes;
         }
     }
-    private static byte[] gzip(CompoundTag c)throws IOException {
-        byte[] raw=NbtCodec.writeNamed(new Named("",c));
+    private static byte[] gzip(CompoundTag c,String rootName)throws IOException {
+        byte[] raw=NbtCodec.writeNamed(new Named(rootName,c));
         if(raw.length>RAW_LIMIT)throw new IOException("player NBT exceeds serialization limit");
         // Refuse our own writes if their NBT encoding would not load through the bounded read path.
         NbtCodec.readNamed(raw,NbtCodec.DEFAULT_LIMITS);
