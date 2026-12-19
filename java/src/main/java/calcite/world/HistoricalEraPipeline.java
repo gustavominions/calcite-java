@@ -29,6 +29,12 @@ public final class HistoricalEraPipeline {
 
     /** Includes typed passengers and spawner entities. */
     public static Tag entity(Tag input,int from,int to) {
+        if (from < HistoricalEarlyData.LAST) {
+            if (to < from || to > HistoricalEarlyData.LAST)
+                throw new IllegalArgumentException("outside the early entity field stages");
+            if (to <= HistoricalEarlyData.FIRST) return input;
+            return HistoricalEarlyData.entity(input,Math.max(from,HistoricalEarlyData.FIRST),to,0);
+        }
         if (to > 3825) {
             if (to < from || from < 1343) throw new IllegalArgumentException("outside the selected entity stages");
             Tag result = from < 3825 ? entity(input,from,3825) : input;
@@ -222,6 +228,13 @@ public final class HistoricalEraPipeline {
 
     /** Partial terrain stage. Chunk layout and other chunk fields remain untouched. */
     static Stage chunkFields(CompoundTag root,int from,int to) {
+        if (from < HistoricalEarlyData.LAST) {
+            if (to < from || to > HistoricalEarlyData.LAST)
+                throw new IllegalArgumentException("outside the early chunk field stages");
+            var fixed = to <= HistoricalEarlyData.FIRST ? root
+                    : HistoricalEarlyData.chunk(root,Math.max(from,HistoricalEarlyData.FIRST),to);
+            return new Stage(fixed,from,to);
+        }
         range(from,to);
         var fields = new LinkedHashMap<>(root.children());
         if (fields.get("Level") instanceof CompoundTag level) {

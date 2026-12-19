@@ -1,0 +1,288 @@
+package calcite.world;
+
+// Entity and block entity fields from pinned Calcite datafix/early.calx (MIT).
+// Copyright (c) 2026 Aaen Studios. See META-INF/LICENSE-CALCITE.txt.
+
+import calcite.wire.NbtCodec.*;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+final class HistoricalEarlyData {
+    static final int FIRST = 99;
+    static final int LAST = 1343;
+    private static final int RIDERS = 135;
+    private static final CompoundTag EMPTY = new CompoundTag(Map.of());
+    private static final int[][] FACING = {{0,1},{-1,0},{0,-1},{1,0}};
+
+    private HistoricalEarlyData() {}
+
+    static CompoundTag chunk(CompoundTag root,int from,int to) {
+        if (!(root.children().get("Level") instanceof CompoundTag level)) return root;
+        var out = new LinkedHashMap<>(level.children());
+        if (out.get("Entities") instanceof ListTag list
+                && ChunkSidecarNbt.elements(list).stream().allMatch(v -> readsEntity(v,from)))
+            out.put("Entities",entityList(list,from,to,0));
+        if (out.get("TileEntities") instanceof ListTag list)
+            out.put("TileEntities",mapList(list,v -> block(v,from,to,0)));
+        CompoundTag changed = update(level,out);
+        if (changed == level) return root;
+        var fields = new LinkedHashMap<>(root.children());
+        fields.put("Level",changed);
+        return new CompoundTag(fields);
+    }
+
+    static boolean readsEntity(Tag raw,int from) {
+        if (!(raw instanceof CompoundTag c) || c.children().containsKey("calcite:unread")
+                || !(c.children().get("id") instanceof StringTag id)) return false;
+        return HistoricalFlattenedEntities.known(from < 705 ? id.value() : qualify(id.value()),from);
+    }
+
+    private static Tag entityList(ListTag list,int from,int to,int depth) {
+        return mapList(list,v -> entity(v,from,to,depth));
+    }
+
+    static Tag entity(Tag raw,int from,int to,int depth) {
+        if (depth > 64) throw new IllegalArgumentException("historical entity tree exceeds depth budget");
+        if (from == to || !readsEntity(raw,from)) return raw;
+        var original = (CompoundTag)raw;
+        if (from < RIDERS && to > RIDERS)
+            return entity(entity(original,from,RIDERS,depth),RIDERS,to,depth);
+        var out = new LinkedHashMap<>(original.children());
+        String id = text(out.get("id"));
+        if (from >= 705) {
+            id = qualify(id);
+            out.put("id",new StringTag(id));
+        }
+        var riding = from < RIDERS ? out.get("Riding") : null;
+        if (riding != null && readsEntity(riding,from))
+            out.put("Riding",entity(riding,from,to,depth + 1));
+        else if (from >= RIDERS && out.get("Passengers") instanceof ListTag list)
+            out.put("Passengers",entityList(list,from,to,depth + 1));
+        if (id.equals("MinecartSpawner") || id.equals("minecraft:spawner_minecart"))
+            spawner(out,from,to,depth);
+        if ((id.equals("FallingSand") || id.equals("minecraft:falling_block")) && out.containsKey("TileEntityData"))
+            out.put("TileEntityData",block(out.get("TileEntityData"),from,to,depth + 1));
+        entityFields(out,id,from,to);
+        if (from < RIDERS && to == RIDERS && readsEntity(riding,from)
+                && out.get("Riding") instanceof CompoundTag mount) {
+            out.put("Riding",riding);
+            return addPassenger(mount,new CompoundTag(out));
+        }
+        return update(original,out);
+    }
+
+    private static CompoundTag addPassenger(CompoundTag mount,CompoundTag passenger) {
+        var out = new LinkedHashMap<>(mount.children());
+        if (out.get("Passengers") instanceof ListTag list) {
+            var children = ChunkSidecarNbt.elements(list);
+            if (!children.isEmpty() && children.getFirst() instanceof CompoundTag first)
+                passenger = addPassenger(first,passenger);
+        }
+        out.put("Passengers",new ListTag(10,List.of(passenger)));
+        return new CompoundTag(out);
+    }
+
+    private static void entityFields(Map<String,Tag> out,String id,int from,int to) {
+        if (crosses(from,to,1000)) {
+            equipment(out);
+            var chances = ChunkSidecarNbt.elements(out.remove("DropChances"));
+            if (chances != null) {
+                out.putIfAbsent("HandDropChances",new ListTag(5,List.of(chance(chances,0),new FloatTag(0))));
+                out.putIfAbsent("ArmorDropChances",new ListTag(5,
+                        List.of(chance(chances,1),chance(chances,2),chance(chances,3),chance(chances,4))));
+            }
+        }
+        if (crosses(from,to,1010) && id.equals("Villager")) out.put("CanPickUpLoot",new ByteTag((byte)1));
+        if (crosses(from,to,1070) && id.equals("Minecart")) {
+            id = switch (integer(out.remove("Type"))) {
+                case 1 -> "MinecartChest";
+                case 2 -> "MinecartFurnace";
+                default -> "MinecartRideable";
+            };
+            out.put("id",new StringTag(id));
+        }
+        if (crosses(from,to,1080) && out.get("UUID") instanceof StringTag value) {
+            UUID uuid = UUID.fromString(value.value());
+            out.remove("UUID");
+            out.put("UUIDMost",new LongTag(uuid.getMostSignificantBits()));
+            out.put("UUIDLeast",new LongTag(uuid.getLeastSignificantBits()));
+        }
+        if (crosses(from,to,1090)) {
+            if (number(out.get("HealF")) != null) out.put("Health",new FloatTag(floatValue(out.remove("HealF"))));
+            else if (number(out.get("Health")) != null) out.put("Health",new FloatTag(floatValue(out.get("Health"))));
+        }
+        if (crosses(from,to,1100) && id.equals("EntityHorse")
+                && !(out.get("SaddleItem") instanceof CompoundTag) && flag(out.get("Saddle"))) {
+            out.remove("Saddle");
+            out.put("SaddleItem",new CompoundTag(Map.of("id",new StringTag("minecraft:saddle"),
+                    "Count",new ByteTag((byte)1),"Damage",new ShortTag((short)0))));
+        }
+        if (crosses(from,to,1110) && (id.equals("Painting") || id.equals("ItemFrame")))
+            facing(out,id.equals("ItemFrame"));
+        if (crosses(from,to,1130)) {
+            if (zeroList(out.get("HandDropChances"),2)) out.remove("HandDropChances");
+            if (zeroList(out.get("ArmorDropChances"),4)) out.remove("ArmorDropChances");
+        }
+        if (crosses(from,to,1430) && id.equals("TippedArrow")) {
+            id = "Arrow";
+            out.put("id",new StringTag(id));
+        }
+        if (crosses(from,to,1470) && id.equals("ArmorStand") && flag(out.get("Silent")) && !flag(out.get("Marker")))
+            out.remove("Silent");
+        if (crosses(from,to,5020) && id.equals("Zombie") && flag(out.get("IsVillager"))) {
+            int profession = integer(out.get("VillagerProfession"));
+            out.putIfAbsent("ZombieType",new IntTag(profession >= 0 && profession <= 4 ? profession + 1 : 0));
+            out.remove("IsVillager");
+        }
+        if (crosses(from,to,7000) && id.equals("Guardian") && flag(out.get("Elder"))) id = "ElderGuardian";
+        if (crosses(from,to,7010) && id.equals("Skeleton")) {
+            int type = integer(out.get("SkeletonType"));
+            if (type == 1) id = "WitherSkeleton";
+            else if (type == 2) id = "Stray";
+        }
+        if (crosses(from,to,7020) && id.equals("Zombie")) {
+            int type = integer(out.remove("ZombieType"));
+            if (type >= 1 && type <= 5) {
+                id = "ZombieVillager";
+                out.put("Profession",new IntTag(type - 1));
+            } else if (type == 6) id = "Husk";
+        }
+        if (crosses(from,to,7030) && id.equals("EntityHorse"))
+            id = switch (integer(out.remove("Type"))) {
+                case 1 -> "Donkey";
+                case 2 -> "Mule";
+                case 3 -> "ZombieHorse";
+                case 4 -> "SkeletonHorse";
+                default -> "Horse";
+            };
+        if (crosses(from,to,7050)) id = HistoricalEarlyTables.ENTITIES.getOrDefault(id,id);
+        out.put("id",new StringTag(id));
+        if (crosses(from,to,8081) && id.equals("minecraft:shulker")) out.putIfAbsent("Color",new ByteTag((byte)10));
+    }
+
+    private static Tag block(Tag raw,int from,int to,int depth) {
+        if (depth > 64) throw new IllegalArgumentException("historical block entity tree exceeds depth budget");
+        if (!(raw instanceof CompoundTag block) || block.children().containsKey("calcite:unread")
+                || !(block.children().get("id") instanceof StringTag old)) return raw;
+        String id = old.value();
+        if (from < 704) {
+            if (!HistoricalEarlyTables.BLOCKS.containsKey(id)) return raw;
+        } else {
+            id = qualify(id);
+            if (!HistoricalEarlyTables.BLOCKS.containsValue(id)
+                    && !(id.equals("minecraft:shulker_box") && from >= 808)
+                    && !(id.equals("minecraft:bed") && from >= 1125)) return raw;
+        }
+        var out = new LinkedHashMap<>(block.children());
+        HistoricalLenientText.sign(out,from,to);
+        if (id.equals("MobSpawner") || id.equals("minecraft:mob_spawner"))
+            spawner(out,from,to,depth);
+        if ((id.equals("FlowerPot") || id.equals("minecraft:flower_pot")) && out.get("Item") instanceof StringTag item) {
+            String name = qualify(item.value());
+            if (crosses(from,to,5020) && name.equals("minecraft:cooked_fished")) name = "minecraft:cooked_fish";
+            if (crosses(from,to,8200) && name.equals("minecraft:totem")) name = "minecraft:totem_of_undying";
+            out.put("Item",new StringTag(name));
+        }
+        if (crosses(from,to,7040)) id = HistoricalEarlyTables.BLOCKS.getOrDefault(id,id);
+        out.put("id",new StringTag(id));
+        if (crosses(from,to,8130) && id.equals("minecraft:shulker_box")) out.remove("Color");
+        return update(block,out);
+    }
+
+    private static void spawner(Map<String,Tag> out,int from,int to,int depth) {
+        if (to < 106) return;
+        if (from < 106) {
+            if (out.get("EntityId") instanceof StringTag name
+                    && (!out.containsKey("SpawnData") || out.get("SpawnData") instanceof CompoundTag)) {
+                var data = out.get("SpawnData") instanceof CompoundTag existing
+                        ? new LinkedHashMap<>(existing.children()) : new LinkedHashMap<String,Tag>();
+                data.put("id",new StringTag(name.value().isEmpty() ? "Pig" : name.value()));
+                out.put("SpawnData",new CompoundTag(data));
+                out.remove("EntityId");
+            }
+            var entries = ChunkSidecarNbt.elements(out.get("SpawnPotentials"));
+            if (entries != null) out.put("SpawnPotentials",ChunkSidecarNbt.mixedList(entries.stream().map(v -> {
+                if (!(v instanceof CompoundTag entry) || !(entry.children().get("Type") instanceof StringTag name)) return v;
+                var fields = new LinkedHashMap<>(entry.children());
+                var data = fields.remove("Properties") instanceof CompoundTag existing
+                        ? new LinkedHashMap<>(existing.children()) : new LinkedHashMap<String,Tag>();
+                data.put("id",name);
+                fields.remove("Type");
+                fields.put("Entity",new CompoundTag(data));
+                return (Tag)new CompoundTag(fields);
+            }).toList()));
+            from = 106;
+        }
+        int origin = from;
+        if (out.containsKey("SpawnData")) out.put("SpawnData",entity(out.get("SpawnData"),origin,to,depth + 1));
+        if (out.get("SpawnPotentials") instanceof ListTag list && ChunkSidecarNbt.elements(list).stream()
+                .allMatch(v -> v instanceof CompoundTag entry && readsEntity(entry.children().get("Entity"),origin))) {
+            out.put("SpawnPotentials",mapList(list,v -> {
+                var entry = (CompoundTag)v;
+                var fields = new LinkedHashMap<>(entry.children());
+                fields.put("Entity",entity(fields.get("Entity"),origin,to,depth + 1));
+                return update(entry,fields);
+            }));
+        }
+    }
+
+    private static void equipment(Map<String,Tag> m) {
+        if (!(m.get("Equipment") instanceof ListTag list)) return;
+        var items = ChunkSidecarNbt.elements(list);
+        if (items.isEmpty() || !items.stream().allMatch(v -> v instanceof CompoundTag)) return;
+        m.put("HandItems",new ListTag(10,List.of(items.getFirst(),EMPTY)));
+        if (items.size() > 1) {
+            var armor = new ArrayList<Tag>(4);
+            for (int i = 1; i <= 4; i++) armor.add(i < items.size() ? items.get(i) : EMPTY);
+            m.put("ArmorItems",new ListTag(10,armor));
+        }
+    }
+
+    private static void facing(Map<String,Tag> out,boolean frame) {
+        if (number(out.get("Facing")) != null) return;
+        int direction;
+        if (number(out.get("Direction")) != null) {
+            direction = (byte)integer(out.remove("Direction")) % FACING.length;
+            var step = FACING[direction];
+            out.put("TileX",new IntTag(integer(out.get("TileX")) + step[0]));
+            out.put("TileY",new IntTag(integer(out.get("TileY"))));
+            out.put("TileZ",new IntTag(integer(out.get("TileZ")) + step[1]));
+            if (frame && number(out.get("ItemRotation")) != null)
+                out.put("ItemRotation",new ByteTag((byte)((byte)integer(out.get("ItemRotation")) * 2)));
+        } else direction = (byte)integer(out.remove("Dir")) % FACING.length;
+        out.put("Facing",new ByteTag((byte)direction));
+    }
+
+    private static FloatTag chance(List<Tag> list,int index) {
+        return new FloatTag(index < list.size() ? floatValue(list.get(index)) : 0);
+    }
+    private static boolean zeroList(Tag raw,int count) {
+        var values = ChunkSidecarNbt.elements(raw);
+        return values != null && values.size() == count
+                && values.stream().allMatch(v -> number(v) != null && floatValue(v) == 0);
+    }
+    private static Tag mapList(ListTag list,java.util.function.UnaryOperator<Tag> fix) {
+        var elements = ChunkSidecarNbt.elements(list);
+        var changed = elements.stream().map(fix).toList();
+        return changed.equals(elements) ? list : ChunkSidecarNbt.mixedList(changed);
+    }
+    private static CompoundTag update(CompoundTag original,Map<String,Tag> fields) {
+        return fields.equals(original.children()) ? original : new CompoundTag(fields);
+    }
+    private static boolean crosses(int from,int to,int key) { return from * 10 < key && to * 10 >= key; }
+    private static String text(Tag raw) { return raw instanceof StringTag name ? name.value() : ""; }
+    private static String qualify(String id) {
+        return id.startsWith(":") ? "minecraft" + id : id.indexOf(':') < 0 ? "minecraft:" + id : id;
+    }
+    private static Number number(Tag raw) { return ChunkSidecarNbt.number(raw); }
+    private static int integer(Tag raw) { Number n = number(raw); return n == null ? 0 : n.intValue(); }
+    private static boolean flag(Tag raw) { Number n = number(raw); return n != null && n.doubleValue() != 0; }
+    private static float floatValue(Tag raw) {
+        Number n = number(raw);
+        float value = n == null ? 0 : n.floatValue();
+        return value == 0 ? 0 : value;
+    }
+}

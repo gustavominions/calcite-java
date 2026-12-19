@@ -66,6 +66,7 @@ public final class ChunkNbtDocument {
     /**
      * Apply selected historical entity and block-entity fields. This leaves the chunk layout,
      * terrain and DataVersion unchanged and does not produce a fully upgraded chunk.
+     * Saves older than 1343 can use the selected early fields through 1343.
      */
     public HistoricalFields historicalFieldsThrough(int throughVersion) {
         int version = ChunkSidecarNbt.version(root,-1);
