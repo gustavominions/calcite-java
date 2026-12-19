@@ -25,6 +25,7 @@ import calcite.wire.StockItemContents;
 import calcite.wire.StockItemAttributes;
 import calcite.wire.StockItemSign;
 import calcite.wire.StockItemEffectsData;
+import calcite.wire.StockItemUseData;
 import calcite.wire.StockBookCodec;
 import calcite.wire.ScalarItemStacks.*;
 import java.math.BigDecimal;
@@ -368,6 +369,11 @@ public final class StockItemData {
                     typed = StockItemTuning.DamageType.parse(name);
                     if (typed == null) why = "Failed to get element " + whole(name) + " from registry minecraft:damage_type";
                 }
+            } else if (type.useData()) {
+                var use = readUseData(type, value, nbt);
+                if (use == null) return Read.unsupported("item use metadata outside the passive stock subset");
+                typed = use.value();
+                why = use.error();
             } else if (type.effectsData()) {
                 var effects = readEffectData(type, value, nbt);
                 if (effects == null) return Read.unsupported("effect data outside the passive stock component subset");
@@ -482,7 +488,7 @@ public final class StockItemData {
     }
 
     private static boolean oracleOnly(Component type) {
-        return type.variant() != null || type.inertMetadata() || type.brewData() || type.tuning() || type.utility() || type.ornament() || type.stockContents() || type.attributeData() || type.signText() || type.effectsData() || type == Component.CUSTOM_MODEL_DATA
+        return type.variant() != null || type.inertMetadata() || type.brewData() || type.tuning() || type.utility() || type.ornament() || type.stockContents() || type.attributeData() || type.signText() || type.effectsData() || type.useData() || type == Component.CUSTOM_MODEL_DATA
                 || type == Component.NOTE_BLOCK_SOUND || type == Component.TOOLTIP_STYLE;
     }
 
@@ -555,6 +561,114 @@ public final class StockItemData {
     }
 
     private record Utility(Value value, String error) {}
+
+    private static Utility readUseData(Component type, Object raw, boolean nbt) {
+        var map = record(raw);
+        if (map == null) return null;
+        try {
+            return switch (type) {
+                case USE_COOLDOWN -> {
+                    if (!map.containsKey("seconds") || !map.keySet().stream().allMatch(Set.of("seconds","cooldown_group")::contains)) yield null;
+                    Float seconds = effectFloat(map, "seconds", nbt, 0F);
+                    String group = map.containsKey("cooldown_group") ? documentId(map.get("cooldown_group")) : null;
+                    yield seconds == null || map.containsKey("cooldown_group") && group == null ? null
+                            : new Utility(new StockItemUseData.Cooldown(seconds, group), null);
+                }
+                case WEAPON -> {
+                    if (!map.keySet().stream().allMatch(Set.of("item_damage_per_attack","disable_blocking_for_seconds")::contains)) yield null;
+                    Object damageRaw = map.get("item_damage_per_attack");
+                    Integer damage = damageRaw == null ? (map.containsKey("item_damage_per_attack") ? null : 1) : intValue(damageRaw, nbt);
+                    Float disable = effectFloat(map, "disable_blocking_for_seconds", nbt, 0F);
+                    yield damage == null || disable == null ? null : new Utility(new StockItemUseData.Weapon(damage,disable), null);
+                }
+                case ATTACK_RANGE -> {
+                    var keys = List.of("min_reach", "max_reach", "min_creative_reach", "max_creative_reach", "hitbox_margin", "mob_factor");
+                    if (!keys.containsAll(map.keySet())) yield null;
+                    var fallback = new float[]{0F,3F,0F,5F,0.3F,1F};
+                    var limits = new float[]{64F,64F,64F,64F,1F,2F};
+                    var fields = new float[6];
+                    String error = null;
+                    for (int i = 0; i < fields.length; i++) {
+                        String key = keys.get(i);
+                        Float value = effectFloat(map, key, nbt, fallback[i]);
+                        if (value == null) {
+                            error = StockItemText.prepend(error, numberError(map.get(key), nbt));
+                            continue;
+                        }
+                        float max = limits[i];
+                        if (!(value >= 0 && value <= max)) {
+                            String why = i == 5 ? "Value " + value + " outside of range [0.0:" + max + "]"
+                                    : "Value must be within range [0.0;" + max + "]: " + value;
+                            error = StockItemText.prepend(error, why);
+                        } else fields[i] = value;
+                    }
+                    yield error != null ? new Utility(null, error) : new Utility(new StockItemUseData.Range(
+                            fields[0],fields[1],fields[2],fields[3],fields[4],fields[5]), null);
+                }
+                case ENCHANTABLE, VILLAGER_FOOD -> {
+                    String key = type == Component.ENCHANTABLE ? "value" : "nutrition";
+                    Object value = map.get(key);
+                    if (!map.keySet().equals(Set.of(key)) || value == null) yield null;
+                    Integer n = intValue(value, nbt);
+                    yield n == null ? null : n < 1 ? new Utility(null,"Value must be positive: " + n)
+                            : new Utility(type == Component.ENCHANTABLE ? new StockItemUseData.Enchantable(n)
+                            : new StockItemUseData.VillagerFood(n), null);
+                }
+                case DAMAGE_RESISTANT, REPAIRABLE -> {
+                    boolean repair = type == Component.REPAIRABLE;
+                    String key = repair ? "items" : "types";
+                    if (!map.keySet().equals(Set.of(key))) yield null;
+                    var registry = repair ? StockItemUseData.Registry.ITEMS : StockItemUseData.Registry.DAMAGE;
+                    var refs = useReferences(map.get(key), nbt, registry);
+                    yield refs == null ? null : new Utility(repair ? new StockItemUseData.Repairable(refs)
+                            : new StockItemUseData.Resistant(refs), null);
+                }
+                case PIERCING_WEAPON -> {
+                    if (!map.keySet().stream().allMatch(Set.of("deals_knockback","dismounts","sound","hit_sound")::contains)) yield null;
+                    Boolean knockback = booleanField(map,"deals_knockback",nbt,true);
+                    Boolean dismount = booleanField(map,"dismounts",nbt,false);
+                    String sound = stockEffectsSound(map.get("sound")), hit = stockEffectsSound(map.get("hit_sound"));
+                    if (knockback == null || dismount == null || map.containsKey("sound") && sound == null
+                            || map.containsKey("hit_sound") && hit == null) yield null;
+                    yield new Utility(new StockItemUseData.Piercing(knockback,dismount,sound,hit), null);
+                }
+                default -> null;
+            };
+        } catch (IllegalArgumentException outside) { return null; }
+    }
+
+    private static String documentId(Object value) {
+        String key = string(value);
+        String id = key == null ? null : BlockEntitySaveOracle.parseId(key).id();
+        return id != null && ScalarItemStacks.stockModelId(id) ? id : null;
+    }
+
+    private static StockItemUseData.References useReferences(Object raw, boolean nbt, StockItemUseData.Registry registry) {
+        String one = string(raw);
+        if (one != null && one.startsWith("#")) {
+            var id = BlockEntitySaveOracle.parseId(one.substring(1)).id();
+            return id == null ? null : new StockItemUseData.References(registry, id, List.of());
+        }
+        List<?> list = one == null ? StockItemText.elements(raw,nbt) : List.of(raw);
+        if (list == null || list.size() > 32) return null;
+        var names = new ArrayList<String>(list.size());
+        for (Object element : list) {
+            String name = documentId(element);
+            if (name == null || StockItemUseData.referenceId(REGISTRY, registry, name) < 0) return null;
+            names.add(name);
+        }
+        return new StockItemUseData.References(registry, null, names);
+    }
+
+    private static int hashUseData(StockItemUseData.Descriptor descriptor) {
+        var fields = new ArrayList<HashEntry>();
+        descriptor.saved().children().forEach((key, val) -> {
+            int hash = descriptor instanceof StockItemUseData.Piercing && val instanceof ByteTag b
+                    ? hash(new FlagValue(b.value() != 0)) : hashMetadata(val);
+            fields.add(new HashEntry(hashString(key),hash));
+        });
+        return hashMap(fields);
+    }
 
     private static final Set<String> EFFECT_FLAGS = Set.of("has_consume_particles", "directional_particles", "ambient",
             "show_particles", "show_icon");
@@ -1290,6 +1404,7 @@ public final class StockItemData {
             case StockItemSign sign -> sign.saved();
             case StockItemEffectsData.Consumable consume -> consume.saved();
             case StockItemEffectsData.Protection protection -> protection.saved();
+            case StockItemUseData.Descriptor use -> use.saved();
             case StockBookCodec.StyledBook book -> {
                 var fields = new HashMap<String,Tag>();
                 fields.put("title", savedBookText(book.title()));
@@ -1545,6 +1660,7 @@ public final class StockItemData {
             case StockItemAttributes.Animation animation -> { return hashMetadata(animation.saved()); }
             case StockItemEffectsData.Consumable consume -> { return hashEffectData(consume.saved()); }
             case StockItemEffectsData.Protection protection -> { return hashEffectData(protection.saved()); }
+            case StockItemUseData.Descriptor use -> { return hashUseData(use); }
             case StockItemSign sign -> {
                 var fields = new ArrayList<HashEntry>();
                 fields.add(new HashEntry(hashString("messages"), hashPassiveList(sign.messages())));

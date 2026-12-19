@@ -99,7 +99,10 @@ public final class ScalarItemStacks {
         ATTRIBUTE_MODIFIERS("attribute_modifiers", true), ATTACK_ANIMATION("attack_animation", true),
         INTERACT_ANIMATION("interact_animation", true),
         SIGN_TEXT_FRONT("sign_text_front", true), SIGN_TEXT_BACK("sign_text_back", true),
-        CONSUMABLE("consumable", true), DEATH_PROTECTION("death_protection", true);
+        CONSUMABLE("consumable", true), DEATH_PROTECTION("death_protection", true),
+        USE_COOLDOWN("use_cooldown", true), DAMAGE_RESISTANT("damage_resistant", true), WEAPON("weapon", true),
+        ATTACK_RANGE("attack_range", true), ENCHANTABLE("enchantable", true), REPAIRABLE("repairable", true),
+        PIERCING_WEAPON("piercing_weapon", true), VILLAGER_FOOD("villager_food", true);
 
         private final String key;
         private final boolean extendedOnly;
@@ -112,7 +115,7 @@ public final class ScalarItemStacks {
         public StockAnimalVariant variant() { return variant; }
         public String key() { return key; }
         public boolean enchantments() { return this == ENCHANTMENTS || this == STORED_ENCHANTMENTS; }
-        private boolean structured() { return enchantments() || this == BUNDLE_CONTENTS || this == CONTAINER || this == PROFILE || this == CUSTOM_NAME || this == LORE || this == FOOD || this == POTION_CONTENTS || this == BEES || this == WRITABLE_BOOK || this == WRITTEN_BOOK || presentation() || this == MAP_ID || this == FIREWORK_EXPLOSION || this == FIREWORKS || variant != null || modelData() || inertMetadata() || brewData() || tuning() || utility() || ornament() || stockContents() || attributeData() || signText() || effectsData(); }
+        private boolean structured() { return enchantments() || this == BUNDLE_CONTENTS || this == CONTAINER || this == PROFILE || this == CUSTOM_NAME || this == LORE || this == FOOD || this == POTION_CONTENTS || this == BEES || this == WRITABLE_BOOK || this == WRITTEN_BOOK || presentation() || this == MAP_ID || this == FIREWORK_EXPLOSION || this == FIREWORKS || variant != null || modelData() || inertMetadata() || brewData() || tuning() || utility() || ornament() || stockContents() || attributeData() || signText() || effectsData() || useData(); }
         public boolean brewData() {
             return this == POTION_DURATION_SCALE || this == SUSPICIOUS_STEW_EFFECTS || this == OMINOUS_BOTTLE_AMPLIFIER;
         }
@@ -136,6 +139,10 @@ public final class ScalarItemStacks {
         }
         public boolean signText() { return this == SIGN_TEXT_FRONT || this == SIGN_TEXT_BACK; }
         public boolean effectsData() { return this == CONSUMABLE || this == DEATH_PROTECTION; }
+        public boolean useData() {
+            return this == USE_COOLDOWN || this == DAMAGE_RESISTANT || this == WEAPON || this == ATTACK_RANGE
+                    || this == ENCHANTABLE || this == REPAIRABLE || this == PIERCING_WEAPON || this == VILLAGER_FOOD;
+        }
         private boolean modelData() { return this == CUSTOM_MODEL_DATA || this == TOOLTIP_STYLE || this == NOTE_BLOCK_SOUND; }
         public boolean inertMetadata() { return this == CUSTOM_DATA || this == BUCKET_ENTITY_DATA || this == BLOCK_STATE; }
         private boolean presentation() { return this == ITEM_NAME || this == ITEM_MODEL || this == RARITY || this == BREAK_SOUND
@@ -151,7 +158,7 @@ public final class ScalarItemStacks {
         }
     }
 
-    public sealed interface Value permits NumberValue, FlagValue, UnitValue, EnchantmentValue, StockItemEnchantments.Levels, BundleValue, ContainerValue, DisplayProfile, ItemLiteral, ItemLore, StockItemLabel, StockItemLabel.Lore, FoodValue, PotionValue, HiveOccupants, WritableBook, WrittenBook, ItemName, ItemModel, ItemRarity, BreakSound, DyeColor, DyedColor, FireworkExplosion, Fireworks, StockAnimalVariant.Choice, StockModelData, PresentationId, StockItemMetadata, StockItemMetadata.Properties, StewEffects, DurationScale, StockItemTuning.DamageType, StockItemTuning.Charge, StockItemTuning.UseEffects, StockItemUtility.Lodestone, StockItemUtility.Tooltip, StockItemUtility.DebugProperties, StockItemOrnaments.Entry, StockItemOrnaments.Trim, StockItemOrnaments.Banner, StockItemOrnaments.MapMarks, StockItemContents.Template, StockItemContents.Projectiles, StockItemContents.Pot, StockItemContents.Recipes, StockItemContents.Loot, StockItemAttributes.Modifiers, StockItemAttributes.Animation, StockItemSign, StockBookCodec.StyledBook, StockItemEffectsData.Consumable, StockItemEffectsData.Protection {}
+    public sealed interface Value permits NumberValue, FlagValue, UnitValue, EnchantmentValue, StockItemEnchantments.Levels, BundleValue, ContainerValue, DisplayProfile, ItemLiteral, ItemLore, StockItemLabel, StockItemLabel.Lore, FoodValue, PotionValue, HiveOccupants, WritableBook, WrittenBook, ItemName, ItemModel, ItemRarity, BreakSound, DyeColor, DyedColor, FireworkExplosion, Fireworks, StockAnimalVariant.Choice, StockModelData, PresentationId, StockItemMetadata, StockItemMetadata.Properties, StewEffects, DurationScale, StockItemTuning.DamageType, StockItemTuning.Charge, StockItemTuning.UseEffects, StockItemUtility.Lodestone, StockItemUtility.Tooltip, StockItemUtility.DebugProperties, StockItemOrnaments.Entry, StockItemOrnaments.Trim, StockItemOrnaments.Banner, StockItemOrnaments.MapMarks, StockItemContents.Template, StockItemContents.Projectiles, StockItemContents.Pot, StockItemContents.Recipes, StockItemContents.Loot, StockItemAttributes.Modifiers, StockItemAttributes.Animation, StockItemSign, StockBookCodec.StyledBook, StockItemEffectsData.Consumable, StockItemEffectsData.Protection, StockItemUseData.Descriptor {}
     public enum FireworkShape { SMALL_BALL, LARGE_BALL, STAR, CREEPER, BURST;
         public String saved() { return name().toLowerCase(Locale.ROOT); }
         public static FireworkShape named(String name) {
@@ -396,6 +403,11 @@ public final class ScalarItemStacks {
     public int itemCount() { return items.length; }
     public int componentCount() { return componentsById.length; }
     public int componentId(Component component) { return componentIds.get(component); }
+    int stockItemId(String name) {
+        for (int i = 0; i < items.length; i++) if (items[i].key().equals(name)) return i;
+        return -1;
+    }
+
     public ItemFacts item(int networkId) {
         if (networkId < 0 || networkId >= items.length) throw new IllegalArgumentException("unknown item ID");
         return items[networkId];
@@ -638,6 +650,8 @@ public final class ScalarItemStacks {
             case SIGN_TEXT_FRONT, SIGN_TEXT_BACK -> StockItemSign.read(r);
             case CONSUMABLE -> StockItemEffectsData.Consumable.read(this, r);
             case DEATH_PROTECTION -> StockItemEffectsData.Protection.read(this, r);
+            case USE_COOLDOWN, DAMAGE_RESISTANT, WEAPON, ATTACK_RANGE, ENCHANTABLE, REPAIRABLE, PIERCING_WEAPON, VILLAGER_FOOD
+                    -> StockItemUseData.read(this, r, key);
             case GLINT_OVERRIDE -> new FlagValue(r.bool());
             case FOOD -> new FoodValue(r.varInt(), r.f32(), r.bool());
             case POTION_CONTENTS -> readPotion(r, view == View.STOCK_MODELS);
@@ -1005,6 +1019,7 @@ public final class ScalarItemStacks {
             case StockItemSign sign -> sign.write(w);
             case StockItemEffectsData.Consumable consumable -> consumable.write(this, w);
             case StockItemEffectsData.Protection protection -> protection.write(this, w);
+            case StockItemUseData.Descriptor descriptor -> descriptor.write(this, w);
             case StockBookCodec.StyledBook book -> StockBookCodec.writeProjectedWritten(w, book);
             case StewEffects stew -> {
                 w.varInt(stew.effects().size());
@@ -1106,6 +1121,14 @@ public final class ScalarItemStacks {
             case SIGN_TEXT_FRONT, SIGN_TEXT_BACK -> v instanceof StockItemSign;
             case CONSUMABLE -> v instanceof StockItemEffectsData.Consumable;
             case DEATH_PROTECTION -> v instanceof StockItemEffectsData.Protection;
+            case USE_COOLDOWN -> v instanceof StockItemUseData.Cooldown;
+            case DAMAGE_RESISTANT -> v instanceof StockItemUseData.Resistant;
+            case WEAPON -> v instanceof StockItemUseData.Weapon;
+            case ATTACK_RANGE -> v instanceof StockItemUseData.Range;
+            case ENCHANTABLE -> v instanceof StockItemUseData.Enchantable;
+            case REPAIRABLE -> v instanceof StockItemUseData.Repairable;
+            case PIERCING_WEAPON -> v instanceof StockItemUseData.Piercing;
+            case VILLAGER_FOOD -> v instanceof StockItemUseData.VillagerFood;
             case GLINT_OVERRIDE -> v instanceof FlagValue;
             case ENCHANTMENTS, STORED_ENCHANTMENTS -> v instanceof StockItemEnchantments.Levels levels && levels.entries().size() > 1 || v instanceof EnchantmentValue e
                     && (e.empty() || e.index() >= 0 && e.index() < StockEnchantmentRegistry.builtin().size()
@@ -1185,7 +1208,7 @@ public final class ScalarItemStacks {
     }
 
     private static boolean allowed(Component c, View view) {
-        if (c.modelData() || c.inertMetadata() || c.brewData() || c.tuning() || c.utility() || c.ornament() || c.stockContents() || c.attributeData() || c.signText() || c.effectsData()) return view == View.STOCK_MODELS;
+        if (c.modelData() || c.inertMetadata() || c.brewData() || c.tuning() || c.utility() || c.ornament() || c.stockContents() || c.attributeData() || c.signText() || c.effectsData() || c.useData()) return view == View.STOCK_MODELS;
         if (view == View.STOCK_MODELS) view = View.STOCK_VARIANTS;
         if (c.variant() != null) return view == View.STOCK_VARIANTS;
         if (view == View.STOCK_VARIANTS) view = View.STOCK_MAP;
@@ -1314,6 +1337,7 @@ public final class ScalarItemStacks {
                 defaults.put(Component.TOOLTIP_DISPLAY, StockItemUtility.Tooltip.DEFAULT);
                 addOrnamentDefaults(i, key, defaults);
                 addContentsDefaults(key, defaults);
+                StockItemUseData.addDefaults(i, defaults);
                 var consumable = StockItemEffectsData.defaultConsumable(i);
                 if (consumable != null) defaults.put(Component.CONSUMABLE, consumable);
                 var protection = StockItemEffectsData.defaultProtection(i);
@@ -1457,7 +1481,7 @@ public final class ScalarItemStacks {
             for (var key : List.of(Component.ITEM_NAME, Component.ITEM_MODEL, Component.RARITY, Component.BREAK_SOUND,
                     Component.DYE, Component.DYED_COLOR, Component.BASE_COLOR, Component.MAP_ID))
                 readComponent(in, key, typeCount, byId, ids);
-            for (var key : Component.values()) if (key.variant() != null || key.modelData() || key.brewData() || key.tuning() || key.utility() || key.ornament() || key.stockContents() || key.attributeData() || key.signText() || key.effectsData()) readComponent(in, key, typeCount, byId, ids);
+            for (var key : Component.values()) if (key.variant() != null || key.modelData() || key.brewData() || key.tuning() || key.utility() || key.ornament() || key.stockContents() || key.attributeData() || key.signText() || key.effectsData() || key.useData()) readComponent(in, key, typeCount, byId, ids);
             var sounds = new ArrayList<String>(soundCount);
             var soundIds = new LinkedHashMap<String,Integer>();
             for (int i = 0; i < soundCount; i++) {

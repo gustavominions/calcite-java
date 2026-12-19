@@ -71,6 +71,14 @@ C	119	minecraft:sign_text_front
 C	120	minecraft:sign_text_back
 C	24	minecraft:consumable
 C	36	minecraft:death_protection
+C	26	minecraft:use_cooldown
+C	27	minecraft:damage_resistant
+C	29	minecraft:weapon
+C	30	minecraft:attack_range
+C	31	minecraft:enchantable
+C	33	minecraft:repairable
+C	38	minecraft:piercing_weapon
+C	44	minecraft:villager_food
 S	0	minecraft:entity.allay.ambient_with_item
 S	1	minecraft:entity.allay.ambient_without_item
 S	2	minecraft:entity.allay.death
