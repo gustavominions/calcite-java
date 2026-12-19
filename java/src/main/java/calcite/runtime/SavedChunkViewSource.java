@@ -65,7 +65,7 @@ public final class SavedChunkViewSource implements PlayerChunkView.Chunks, AutoC
     @Override public Optional<ChunkPacket> ready(ChunkPos c){
         owner();
         if(!eligible(c))return Optional.empty();
-        if(frontier!=null)return frontier.ready(c);
+        if(frontier!=null)return frontier.ready(c).map(packet->projection==null?packet:projection.apply(packet));
         var original=ready.get(c);
         return Optional.ofNullable(original==null||projection==null?original:projection.apply(original));
     }

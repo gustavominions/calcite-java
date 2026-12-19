@@ -5,9 +5,14 @@ import calcite.world.FreshStockLighting;
 import calcite.world.SavedChunkTicks;
 import calcite.world.SavedWorldStart;
 import calcite.world.StockWorldGeneration;
+import calcite.world.WorldClockBanks;
 import calcite.game.AuthoritativeMovement;
 import java.io.IOException;
 import java.util.Objects;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -49,27 +54,45 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
     private final ExecutorService workers;
     private final TicketedStockLevel level;
     private final TicketedStockSimulation simulation;
-    private final boolean advanceTime;
+    private final Timeline timeline;
     private boolean closed;
 
     public TicketedStockWorld(SavedWorldStart world, Spec spec) throws IOException {
-        this(world,spec,false);
+        this(world,spec,new Timeline(world),false);
     }
 
-    private TicketedStockWorld(SavedWorldStart world,Spec spec,boolean standalone) throws IOException {
+    private static final class Timeline {
+        final SavedWorldStart.StockClockStart start;
+        volatile long gameTime;
+        WorldClockBanks clocks;
+        Timeline(SavedWorldStart world)throws IOException {
+            start=world.stockClockStart();gameTime=start.metadata().time();clocks=start.clocks();
+        }
+        void advance(boolean normal,LongConsumer functions){
+            clocks=clocks.tick(normal,start.advanceTime());
+            if(normal)functions.accept(++gameTime);
+        }
+        calcite.wire.PlayLevelInfoPackets.Time time(calcite.wire.PinnedVanillaRegistrySnapshot registry,String dimension)
+                throws IOException {
+            var named=clocks.effective(dimension).clocks().stream().map(c->new PinnedJoinWire.NamedClock(
+                    c.name(),c.totalTicks(),c.partialTick(),start.advanceTime()&&!c.paused()?c.rate():0)).toList();
+            return PinnedJoinWire.time(registry,gameTime,named);
+        }
+    }
+
+    private TicketedStockWorld(SavedWorldStart world,Spec spec,Timeline timeline,boolean standalone) throws IOException {
         this.spec = Objects.requireNonNull(spec);
-        // The prepared cohort binds every player to its one level. Other dimensions use the
-        // separately owned interface below until the cohort can route players by dimension.
+        this.timeline=timeline;
         if(!standalone&&!spec.dimension().equals("minecraft:overworld"))
-            throw new IOException("prepared cohort requires the Overworld; use openDimension for a separate owner");
-        var clock = world.localClockStart();
-        advanceTime = clock.advanceTime();
+            throw new IOException("use MultiDimension or openDimension for another dimension");
+        var clock = timeline.start;
         var storage = world.openStockChunkStorage(spec.dimension(), spec.settings(), spec.ticks(), FreshStockLighting::project);
         workers = Executors.newFixedThreadPool(spec.workers(), Thread.ofPlatform().name("calcite-stock-worker-", 0).factory());
         try {
             level = new TicketedStockLevel(spec.view(), spec.simulation(), storage, spec.generation(), workers,
-                    spec.sky(), spec.ticks(), this::gameTime);
-            simulation = new TicketedStockSimulation(level, clock.metadata(), clock.clocks(), spec.hooks().open(this));
+                    spec.sky(), spec.ticks(), this::gameTime,spec.dimension());
+            simulation = new TicketedStockSimulation(level, clock.metadata(), clock.clocks().global(),
+                    spec.hooks().open(this),()->timeline.gameTime);
         } catch (IOException | RuntimeException failure) {
             workers.shutdown();
             throw failure;
@@ -82,7 +105,9 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
      */
     public static final class Dimension implements AutoCloseable {
         private final TicketedStockWorld world;
-        private Dimension(SavedWorldStart save,Spec spec)throws IOException { world=new TicketedStockWorld(save,spec,true); }
+        private Dimension(SavedWorldStart save,Spec spec)throws IOException {
+            world=new TicketedStockWorld(save,spec,new Timeline(save),true);
+        }
         public String name() { return world.spec.dimension(); }
         public SavedChunkViewSource chunks() { return world.level.view(); }
         public TicketedStockSimulation simulation() { return world.simulation(); }
@@ -111,11 +136,79 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
     private long gameTime() { return simulation == null ? 0 : simulation.gameTime(); }
     public String dimension() { check(); return spec.dimension(); }
     @Override public TicketedStockLevel level() { return level; }
+    @Override public calcite.wire.PlayLevelInfoPackets.Time time(calcite.wire.PinnedVanillaRegistrySnapshot registry,
+            String dimension,calcite.wire.PlayLevelInfoPackets.Time fallback)throws IOException {
+        check();return timeline.time(registry,dimension);
+    }
     public TicketedStockSimulation simulation() { check(); return simulation; }
 
     @Override public void tick() throws IOException {
-        check();
-        simulation.tick(spec.runsNormally().getAsBoolean(), advanceTime, spec.workPerTick(), spec.dueFunctions());
+        check();boolean normal=spec.runsNormally().getAsBoolean();
+        timeline.advance(normal,spec.dueFunctions());
+        tickAt(normal);
+    }
+
+    private void tickAt(boolean normal)throws IOException {
+        simulation.tickAt(normal,timeline.gameTime,spec.workPerTick());
+    }
+
+    /** Own all dimension frontiers and advance the global time once per server tick. */
+    public static final class MultiDimension implements PreparedCohortService.TicketedWorld {
+        private final Thread owner=Thread.currentThread();
+        private final Timeline timeline;
+        private final Map<String,TicketedStockWorld> dimensions=new LinkedHashMap<>();
+        private boolean closed;
+
+        public MultiDimension(SavedWorldStart save,List<Spec> specs)throws IOException {
+            Objects.requireNonNull(save);Objects.requireNonNull(specs);
+            var ordered=new ArrayList<>(specs);
+            ordered.sort(java.util.Comparator.comparingInt(s->switch(s.dimension()){
+                case "minecraft:overworld" -> 0;
+                case "minecraft:the_nether" -> 1;
+                default -> 2;
+            }));
+            if(ordered.isEmpty()||!ordered.getFirst().dimension().equals("minecraft:overworld")||
+                    ordered.stream().map(Spec::dimension).distinct().count()!=ordered.size())
+                throw new IllegalArgumentException("dimensions require one Overworld and unique names");
+            timeline=new Timeline(save);
+            try {
+                for(var spec:ordered)dimensions.put(spec.dimension(),new TicketedStockWorld(save,spec,timeline,true));
+            }catch(IOException|RuntimeException failure){
+                for(var world:dimensions.values())try{world.close();}catch(IOException|RuntimeException close){failure.addSuppressed(close);}
+                throw failure;
+            }
+        }
+
+        @Override public TicketedStockLevel level(){return level("minecraft:overworld");}
+        @Override public TicketedStockLevel level(String dimension){return world(dimension).level;}
+        @Override public calcite.wire.PlayLevelInfoPackets.Time time(calcite.wire.PinnedVanillaRegistrySnapshot registry,
+                String dimension,calcite.wire.PlayLevelInfoPackets.Time fallback)throws IOException {
+            world(dimension);return timeline.time(registry,dimension);
+        }
+        public TicketedStockSimulation simulation(String dimension){return world(dimension).simulation;}
+        public long gameTime(){check();return timeline.gameTime;}
+        public WorldClockBanks clocks(){check();return timeline.clocks;}
+        private TicketedStockWorld world(String dimension){
+            check();var result=dimensions.get(Objects.requireNonNull(dimension));
+            if(result==null)throw new IllegalArgumentException("dimension is not open: "+dimension);
+            return result;
+        }
+        @Override public void tick()throws IOException {
+            check();
+            for(var world:dimensions.values())world.level.settleBetweenTicks();
+            var overworld=dimensions.get("minecraft:overworld");
+            boolean normal=overworld.spec.runsNormally().getAsBoolean();
+            timeline.advance(normal,overworld.spec.dueFunctions());
+            for(var world:dimensions.values())world.tickAt(normal&&(world==overworld||world.spec.runsNormally().getAsBoolean()));
+        }
+        private void check(){if(Thread.currentThread()!=owner||closed)throw new IllegalStateException("dimension owner scope");}
+        @Override public void close()throws IOException {
+            check();closed=true;IOException failure=null;
+            for(var world:new ArrayList<>(dimensions.values()).reversed()){
+                try{world.close();}catch(IOException error){if(failure==null)failure=error;else failure.addSuppressed(error);}
+            }
+            dimensions.clear();if(failure!=null)throw failure;
+        }
     }
 
     private void check() {

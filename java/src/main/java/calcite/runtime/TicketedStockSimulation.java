@@ -32,48 +32,70 @@ public final class TicketedStockSimulation implements AutoCloseable {
     private final ScheduledBlockTicks blocks=new ScheduledBlockTicks(),fluids=new ScheduledBlockTicks();
     private final PreparedTickChecks checks=new PreparedTickChecks(blocks,fluids);
     private final PreparedOverworldTick clock;
+    private final java.util.function.LongSupplier sharedTime;
     private final Set<ChunkPos> registered=new LinkedHashSet<>();
     private boolean closed;
 
     public TicketedStockSimulation(TicketedStockLevel level,LevelData metadata,SavedWorldClocks clocks,Hooks hooks){
+        this(level,metadata,clocks,hooks,null);
+    }
+    TicketedStockSimulation(TicketedStockLevel level,LevelData metadata,SavedWorldClocks clocks,Hooks hooks,
+                            java.util.function.LongSupplier sharedTime){
         this.level=Objects.requireNonNull(level);this.hooks=Objects.requireNonNull(hooks);
         clock=new PreparedOverworldTick(metadata,clocks,blocks,fluids);
+        this.sharedTime=sharedTime;
     }
-    public long gameTime(){check();return clock.gameTime();}
+    public long gameTime(){return sharedTime==null?clock.gameTime():sharedTime.getAsLong();}
     public boolean scheduleBlock(Tick tick){check();return blocks.schedule(tick);}
     public boolean scheduleFluid(Tick tick){check();return fluids.schedule(tick);}
+
+    /** Run dimension work against the shared world's already advanced game time. */
+    public void tickAt(boolean runsNormally,long gameTime,int newWorkBudget)throws IOException{
+        check();if(newWorkBudget<0)throw new IllegalArgumentException("negative chunk work budget");
+        tickWork(runsNormally,gameTime,newWorkBudget);
+    }
 
     /** Run once after the shared ticket graph settles and before connection ticks. */
     public void tick(boolean runsNormally,boolean advanceTime,int newWorkBudget,java.util.function.LongConsumer functions)throws IOException{
         check();if(newWorkBudget<0)throw new IllegalArgumentException("negative chunk work budget");
         clock.advanceClocks(runsNormally,advanceTime);
         clock.tickTime(runsNormally,functions);
+        tickWork(runsNormally,clock.gameTime(),newWorkBudget);
+    }
+
+    private void tickWork(boolean runsNormally,long gameTime,int newWorkBudget)throws IOException{
         var full=new LinkedHashSet<ChunkPos>();
         for(var at:level.fullDemand()){
             try{
                 if(level.startWork(at,newWorkBudget>0))newWorkBudget--;
-                if(level.full(at).isPresent())full.add(new ChunkPos(at.x(),at.z()));
+                if(level.available(at))full.add(new ChunkPos(at.x(),at.z()));
             }catch(IOException unavailable){hooks.unavailable(at,unavailable);}
         }
         for(var old:List.copyOf(registered))if(!full.contains(old))release(old);
         for(var at:full)if(!registered.contains(at))checks.note(at);
-        checks.check(clock.gameTime(),new PreparedTickChecks.Work(){
+        checks.check(gameTime,new PreparedTickChecks.Work(){
             public java.util.Optional<SavedChunkTicks.Queues> fullTicks(ChunkPos at){
                 return level.full(new calcite.world.ChunkPos(at.x(),at.z())).map(g->g.ticks());
             }
             public boolean sendable(ChunkPos at){return full.contains(at);}
-            public void registered(ChunkPos at){registered.add(at);}
+            public void registered(ChunkPos at){
+                level.pin(new calcite.world.ChunkPos(at.x(),at.z()));registered.add(at);
+            }
             public void beforeUnpack(ChunkPos at){hooks.beforeUnpack(at);}
         });
         var ticking=new HashSet<ChunkPos>();
         for(var at:full)if(level.ticking(new calcite.world.ChunkPos(at.x(),at.z())))ticking.add(at);
-        clock.runScheduled(runsNormally,()->ticking,hooks::block,hooks::fluid);
+        if(runsNormally){
+            blocks.collect(gameTime,65_536,ticking).forEach(hooks::block);
+            fluids.collect(gameTime,65_536,ticking).forEach(hooks::fluid);
+        }
     }
     private void release(ChunkPos at)throws IOException{
-        var b=blocks.save(at,clock.gameTime()).orElseThrow();
-        var f=fluids.save(at,clock.gameTime()).orElseThrow();
-        hooks.save(at,new SavedChunkTicks.Queues(b,f),clock.gameTime());
-        blocks.unload(at,clock.gameTime());fluids.unload(at,clock.gameTime());registered.remove(at);
+        var b=blocks.save(at,gameTime()).orElseThrow();
+        var f=fluids.save(at,gameTime()).orElseThrow();
+        hooks.save(at,new SavedChunkTicks.Queues(b,f),gameTime());
+        blocks.unload(at,gameTime());fluids.unload(at,gameTime());registered.remove(at);
+        level.unpin(new calcite.world.ChunkPos(at.x(),at.z()));
     }
     private void check(){if(Thread.currentThread()!=owner||closed)throw new IllegalStateException("simulation owner scope");}
     @Override public void close()throws IOException{

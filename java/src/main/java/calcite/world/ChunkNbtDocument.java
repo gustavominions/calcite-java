@@ -80,7 +80,7 @@ public final class ChunkNbtDocument {
     }
 
     /** Keeps the original root name when patching known fields. */
-    ChunkNbtDocument withTag(CompoundTag fields) { return new ChunkNbtDocument(name, fields); }
+    public ChunkNbtDocument withTag(CompoundTag fields) { return new ChunkNbtDocument(name, fields); }
 
     /** Replaces a unique matching section at its original position, or appends a new section. */
     public ChunkNbtDocument withSection(ChunkSectionNbt updated) {

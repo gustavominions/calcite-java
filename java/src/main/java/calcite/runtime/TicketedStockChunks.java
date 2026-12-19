@@ -6,6 +6,8 @@ import calcite.world.ChunkPos;
 import calcite.world.StockWorldGeneration;
 import calcite.world.FreshStockLighting;
 import calcite.world.SavedChunkTicks;
+import calcite.world.ChunkNbtDocument;
+import calcite.world.SavedChunkFeed;
 import java.io.IOException;
 import java.util.HashMap;
 import java.util.Map;
@@ -28,6 +30,11 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         /** Recheck absence and the permit under the storage lock; return the existing column if present. */
         Optional<FreshStockLighting.Full> publishIfAbsent(ChunkPos position,FreshStockLighting.Generated generated,
                                                           AtomicBoolean permitted)throws IOException;
+        /** Compare and persist an edited document under the same storage lease. */
+        default void save(ChunkPos position,ChunkNbtDocument expected,ChunkNbtDocument updated,
+                          AtomicBoolean permitted)throws IOException {
+            throw new IOException("stock chunk storage does not support edits");
+        }
     }
     @FunctionalInterface public interface Generate {
         StockWorldGeneration.Cohort begin(ChunkPos position)throws IOException;
@@ -37,6 +44,8 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         final AtomicBoolean permitted=new AtomicBoolean(true);
         Future<Optional<FreshStockLighting.Full>> job;
         FreshStockLighting.Full full;
+        SavedChunkFeed.LoadedChunk editable;
+        boolean pinned;
         IOException failure;
         Work(ChunkDistanceManager.Demand demand){this.demand=demand;}
     }
@@ -46,6 +55,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
     private final Generate generate;
     private final ExecutorService workers;
     private final boolean sky;
+    private final SavedChunkFeed.Dimension dimension;
     private final SavedChunkTicks tickCodec;
     private final LongSupplier gameTime;
     private final Map<ChunkPos,Work> work=new HashMap<>();
@@ -53,9 +63,16 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
 
     public TicketedStockChunks(ChunkDistanceManager tickets,Storage storage,Generate generate,
                                ExecutorService workers,boolean sky,SavedChunkTicks tickCodec,LongSupplier gameTime){
+        this(tickets,storage,generate,workers,sky,tickCodec,gameTime,
+                new SavedChunkFeed.Dimension(-64,24,sky));
+    }
+    TicketedStockChunks(ChunkDistanceManager tickets,Storage storage,Generate generate,
+                        ExecutorService workers,boolean sky,SavedChunkTicks tickCodec,LongSupplier gameTime,
+                        SavedChunkFeed.Dimension dimension){
         this.tickets=Objects.requireNonNull(tickets);this.storage=Objects.requireNonNull(storage);
         this.generate=Objects.requireNonNull(generate);this.workers=Objects.requireNonNull(workers);this.sky=sky;
         this.tickCodec=Objects.requireNonNull(tickCodec);this.gameTime=Objects.requireNonNull(gameTime);
+        this.dimension=Objects.requireNonNull(dimension);
     }
 
     /** Call after the ticket graph has published its current FULL demand. */
@@ -66,7 +83,10 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         check();
         var demand=tickets.fullDemand(position.pack()).orElse(null);
         var current=work.get(position);
-        if(current!=null&&!current.demand.equals(demand)){retire(position,current);current=null;}
+        if(current!=null&&!current.demand.equals(demand)){
+            if(current.pinned)return false;
+            retire(position,current);current=null;
+        }
         if(demand==null)return false;
         if(current!=null&&current.failure!=null)throw current.failure;
         if(current==null){
@@ -112,7 +132,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         check();
         for(var entry:java.util.List.copyOf(work.entrySet())) {
             var at=entry.getKey();var current=entry.getValue();
-            if(tickets.fullDemand(at.pack()).filter(current.demand::equals).isEmpty())retire(at,current);
+            if(!current.pinned&&tickets.fullDemand(at.pack()).filter(current.demand::equals).isEmpty())retire(at,current);
         }
     }
 
@@ -127,7 +147,55 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
     }
 
     public Optional<FreshStockLighting.Full> full(ChunkPos position){
-        return ready(position).isEmpty()?Optional.empty():Optional.of(work.get(position).full);
+        check();var current=work.get(position);
+        return current==null||current.full==null||(!current.pinned&&ready(position).isEmpty())
+                ?Optional.empty():Optional.of(current.full);
+    }
+
+    /** Mutable world data belongs to the tick owner and is retired with its ticket. */
+    Optional<SavedChunkFeed.LoadedChunk> editable(ChunkPos position)throws IOException {
+        check();
+        var current=work.get(position);
+        if(current==null||current.full==null||(!current.pinned&&
+                tickets.fullDemand(position.pack()).filter(current.demand::equals).isEmpty()))return Optional.empty();
+        if(current.editable==null){
+            var document=current.full.document();
+            if(document==null)throw new IOException("stock chunk has no source document");
+            current.editable=SavedChunkFeed.decodeStock(document,dimension);
+        }
+        return Optional.of(current.editable);
+    }
+
+    /** Publish an edited document and packet after the storage comparison succeeds. */
+    void save(ChunkPos position,FreshStockLighting.Full updated)throws IOException {
+        check();var current=work.get(position);
+        if(current==null||current.full==null||(!current.pinned&&
+                !current.demand.equals(tickets.fullDemand(position.pack()).orElse(null))))
+            throw new IOException("stock chunk is no longer held by its ticket");
+        var before=current.full.document();var after=updated.document();
+        if(before==null||after==null||!position.equals(updated.packet().position())||!position.equals(after.position()))
+            throw new IOException("edited stock chunk lacks a matching document");
+        SavedChunkFeed.LoadedChunk decoded=null;
+        if(current.editable!=null)decoded=SavedChunkFeed.decodeStock(after,dimension);
+        storage.save(position,before,after,current.permitted);
+        current.full=updated;
+        if(decoded!=null){
+            var prior=current.editable;
+            current.editable=new SavedChunkFeed.LoadedChunk(position,prior.world(),decoded.sky(),decoded.block(),
+                    decoded.projected(),decoded.entityPositions(),after,null);
+        }
+    }
+
+    void pin(ChunkPos position){
+        check();var current=work.get(position);
+        if(current==null||current.full==null||current.pinned)throw new IllegalStateException("stock chunk cannot be pinned");
+        current.pinned=true;
+    }
+    void unpin(ChunkPos position){
+        check();var current=work.get(position);
+        if(current==null||!current.pinned)throw new IllegalStateException("stock chunk is not pinned");
+        current.pinned=false;
+        if(tickets.fullDemand(position.pack()).filter(current.demand::equals).isEmpty())retire(position,current);
     }
 
     private void retire(ChunkPos position,Work current){

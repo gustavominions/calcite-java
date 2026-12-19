@@ -75,16 +75,21 @@ public final class SavedChunkFeed {
                 && blocks == vanilla.blockStates() && biomes == vanilla.biomes();
     }
 
-    record LoadedChunk(ChunkPos position, WorldChunk world, List<NibbleLayer> sky, List<NibbleLayer> block,
+    public record LoadedChunk(ChunkPos position, WorldChunk world, List<NibbleLayer> sky, List<NibbleLayer> block,
                        List<ChunkPacket.BlockEntity> projected, Set<BlockPos> entityPositions,
                        ChunkNbtDocument originalDocument, String sourceDigest) {
-        LoadedChunk {
+        public LoadedChunk {
             sky = Collections.unmodifiableList(new ArrayList<>(sky)); // null marks absent light
             block = Collections.unmodifiableList(new ArrayList<>(block));
             projected = List.copyOf(projected);
             entityPositions = Set.copyOf(entityPositions);
         }
-        ChunkPacket packet() { return ChunkPacket.fromWorld(position, world, ChunkPacket.Light.fromLayers(sky, block), projected); }
+        public ChunkPacket packet() { return ChunkPacket.fromWorld(position, world, ChunkPacket.Light.fromLayers(sky, block), projected); }
+    }
+
+    /** Decode a stock document into a mutable, owner-confined column. */
+    public static LoadedChunk decodeStock(ChunkNbtDocument document,Dimension dimension)throws IOException {
+        return vanilla(Path.of("."),dimension,FreshStockLighting::project).decode(document,null);
     }
 
     Optional<LoadedChunk> readLoaded(ChunkPos position) throws IOException {

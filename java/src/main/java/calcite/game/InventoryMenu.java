@@ -108,6 +108,7 @@ public final class InventoryMenu<S> {
     private final List<Remote<S>> remote = new ArrayList<>(Collections.nCopies(SIZE, null));
     private final List<S> last = new ArrayList<>(Collections.nCopies(SIZE, null));
     private final QuickCraft<S> quickCraft = new QuickCraft<>();
+    private PlayerCrafting<S> crafting;
     private Remote<S> remoteCursor;
     private int state;
     private boolean suppressed, synced;
@@ -132,6 +133,12 @@ public final class InventoryMenu<S> {
     }
 
     public World<S> world() { return world; }
+    /** Bind the admitted recipe manager before the first inventory synchronization. */
+    public void installCrafting(PlayerCrafting.Stacks<S> stacks, List<PlayerCrafting.Recipe<S>> recipes) {
+        if (synced || crafting != null) throw new IllegalStateException("crafting must be bound before inventory sync");
+        crafting = new PlayerCrafting<>(world, stacks, recipes);
+        crafting.refresh();
+    }
     public int state() { return state; }
     public boolean remoteSuppressed() { return suppressed; }
     QuickCraft.State quickCraftSnapshot() { return quickCraft.snapshot(); }
@@ -221,6 +228,7 @@ public final class InventoryMenu<S> {
     /** Inventory's broadcastChanges: listener, repair for every changed slot, then cursor repair. */
     public void broadcast() {
         if (!world.ready()) return;
+        if (crafting != null) crafting.refresh();
         for (int n = 0; n < SIZE; n++) {
             S current = world.slot(n);
             listen(n, current);
@@ -238,6 +246,7 @@ public final class InventoryMenu<S> {
     }
 
     public void sendAll() {
+        if (crafting != null) crafting.refresh();
         int next = nextState();
         List<S> contents = contents();
         S carried = world.carried();
@@ -282,6 +291,9 @@ public final class InventoryMenu<S> {
     }
 
     private ActionOutcome doClick(Header h) {
+        if (crafting != null && h.slot() == 0
+                && (h.input() == Input.PICKUP || h.input() == Input.QUICK_MOVE))
+            return crafting.take(h.input(), h.button());
         if (h.input() == Input.QUICK_CRAFT) {
             return quickCraft.click(world, h.slot(), h.button(), (slot, button) ->
                     doClick(new Header(h.container(), h.state(), (short) slot, (byte) button, Input.PICKUP.ordinal())));

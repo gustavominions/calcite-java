@@ -1,0 +1,166 @@
+package calcite.game;
+
+import calcite.game.InventoryMenu.ActionOutcome;
+import calcite.game.InventoryMenu.World;
+import calcite.wire.PlayContainerPackets.Input;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Objects;
+import java.util.function.Predicate;
+
+/** Ordinary two-by-two player crafting. Recipe order is the loaded recipe manager's order. */
+public final class PlayerCrafting<S> {
+    public record Ingredient<S>(Predicate<S> accepts) {
+        public static <S> Ingredient<S> empty() { return new Ingredient<>(null); }
+        public boolean matches(S stack) { return accepts == null ? stack == null : stack != null && accepts.test(stack); }
+    }
+    public record Recipe<S>(int width, int height, List<Ingredient<S>> ingredients, boolean shapeless, S result) {
+        public Recipe {
+            ingredients = List.copyOf(ingredients);
+            Objects.requireNonNull(result);
+            if (width < 1 || width > 2 || height < 1 || height > 2 || ingredients.size() != width * height
+                    || ingredients.stream().allMatch(i -> i.accepts() == null))
+                throw new IllegalArgumentException("invalid player crafting recipe");
+            if (shapeless && ingredients.stream().anyMatch(i -> i.accepts() == null))
+                throw new IllegalArgumentException("shapeless recipes cannot contain empty ingredients");
+        }
+    }
+    /** Registry-owned stack operations and the crafting remainder of one consumed item. */
+    public interface Stacks<S> {
+        S remainder(S stack);
+        boolean enabled(Recipe<S> recipe);
+    }
+    private final World<S> world;
+    private final Stacks<S> stacks;
+    private final List<Recipe<S>> recipes;
+
+    public PlayerCrafting(World<S> world, Stacks<S> stacks, List<Recipe<S>> recipes) {
+        this.world = Objects.requireNonNull(world);
+        this.stacks = Objects.requireNonNull(stacks);
+        this.recipes = List.copyOf(recipes);
+    }
+
+    private record Match<S>(Recipe<S> recipe, boolean[] used) {}
+
+    private Match<S> match(List<S> slots) {
+        for (var recipe : recipes) {
+            if (!stacks.enabled(recipe)) continue;
+            if (recipe.shapeless()) {
+                boolean[] used = new boolean[4];
+                int present = 0;
+                for (int n = 1; n <= 4; n++) if (slots.get(n) != null) present++;
+                if (present == recipe.ingredients().size() && assign(recipe, slots, 0, used))
+                    return new Match<>(recipe, used);
+            } else {
+                for (int y = 0; y <= 2 - recipe.height(); y++) for (int x = 0; x <= 2 - recipe.width(); x++)
+                    for (boolean mirror : new boolean[]{false, true}) {
+                        boolean[] used = new boolean[4];
+                        boolean ok = true;
+                        for (int gy = 0; gy < 2 && ok; gy++) for (int gx = 0; gx < 2; gx++) {
+                            int rx = gx - x, ry = gy - y, slot = gy * 2 + gx;
+                            Ingredient<S> ingredient = rx >= 0 && rx < recipe.width() && ry >= 0 && ry < recipe.height()
+                                    ? recipe.ingredients().get(ry * recipe.width() + (mirror ? recipe.width() - 1 - rx : rx))
+                                    : Ingredient.empty();
+                            if (!ingredient.matches(slots.get(slot + 1))) { ok = false; break; }
+                            used[slot] = ingredient.accepts() != null;
+                        }
+                        if (ok) return new Match<>(recipe, used);
+                    }
+            }
+        }
+        return null;
+    }
+    private boolean assign(Recipe<S> recipe, List<S> slots, int index, boolean[] used) {
+        if (index == recipe.ingredients().size()) return true;
+        var ingredient = recipe.ingredients().get(index);
+        for (int i = 0; i < 4; i++) {
+            if (used[i] || !ingredient.matches(slots.get(i + 1))) continue;
+            used[i] = true;
+            if (assign(recipe, slots, index + 1, used)) return true;
+            used[i] = false;
+        }
+        return false;
+    }
+    private List<S> snapshot() {
+        var slots = new ArrayList<S>(PlayerInventory.MENU_SLOTS);
+        for (int i = 0; i < PlayerInventory.MENU_SLOTS; i++) slots.add(world.slot(i));
+        return slots;
+    }
+    /** Recompute the result after any grid edit and before broadcasting menu contents. */
+    public void refresh() {
+        var found = match(snapshot());
+        S result = found == null ? null : found.recipe().result();
+        if (!world.sameStack(world.slot(0), result)) {
+            world.setSlot(0, result);
+            world.changed(0);
+        }
+    }
+    private S size(S stack, int count) { return count <= 0 ? null : world.withCount(stack, count); }
+    private int count(S stack) { return stack == null ? 0 : world.count(stack); }
+
+    /**
+     * Take a complete result and consume one item per matched cell. Shift-click repeats while
+     * space remains. Each iteration plans the full mutation before changing live slots.
+     */
+    public ActionOutcome take(Input input, int button) {
+        if ((input != Input.PICKUP && input != Input.QUICK_MOVE) || (button != 0 && button != 1))
+            return ActionOutcome.UNSUPPORTED;
+        for (int iteration = 0; iteration < 64; iteration++) {
+            var next = snapshot();
+            var match = match(next);
+            if (match == null || !world.mayPickup(0)) break;
+            S result = match.recipe().result(), cursor = world.carried();
+            if (input == Input.PICKUP) {
+                if (cursor != null && !world.sameComponents(cursor, result)) break;
+                if ((long)count(cursor) + count(result) > world.itemMaximum(result)) break;
+                cursor = size(result, count(cursor) + count(result));
+            } else if (!insert(next, result)) break;
+            boolean fits = true;
+            for (int i = 0; i < 4; i++) if (match.used()[i]) {
+                int n = i + 1;
+                S before = next.get(n), remainder = stacks.remainder(before);
+                next.set(n, size(before, count(before) - 1));
+                if (remainder != null) {
+                    S left = next.get(n);
+                    if (left == null && world.mayPlace(n, remainder)) next.set(n, remainder);
+                    else if (left != null && world.sameComponents(left, remainder)
+                            && count(left) + count(remainder) <= Math.min(world.itemMaximum(left), world.slotMaximum(n, left)))
+                        next.set(n, size(left, count(left) + count(remainder)));
+                    else if (!insert(next, remainder)) { fits = false; break; }
+                }
+            }
+            if (!fits) break;
+            for (int n = 1; n < PlayerInventory.MENU_SLOTS; n++) {
+                if (!world.sameStack(world.slot(n), next.get(n))) {
+                    world.setSlot(n, next.get(n));
+                    world.changed(n);
+                }
+            }
+            if (!world.sameStack(world.carried(), cursor)) world.setCarried(cursor);
+            refresh();
+            if (input == Input.PICKUP) break;
+        }
+        return ActionOutcome.DONE;
+    }
+    /** Insert into ordinary inventory only. A failed plan leaves the supplied snapshot unchanged. */
+    private boolean insert(List<S> slots, S stack) {
+        var planned = new ArrayList<>(slots);
+        int left = count(stack);
+        for (int pass = 0; pass < 2; pass++) for (int n = 9; n <= 44 && left > 0; n++) {
+            S current = planned.get(n);
+            if (pass == 0 && (current == null || !world.sameComponents(current, stack))) continue;
+            if (pass == 1 && current != null) continue;
+            if (!world.mayPlace(n, stack)) continue;
+            int room = Math.min(world.itemMaximum(stack), world.slotMaximum(n, stack)) - count(current);
+            int moved = Math.min(left, Math.max(0, room));
+            if (moved > 0) {
+                planned.set(n, size(current == null ? stack : current, count(current) + moved));
+                left -= moved;
+            }
+        }
+        if (left != 0) return false;
+        for (int n = 9; n <= 44; n++) slots.set(n, planned.get(n));
+        return true;
+    }
+}

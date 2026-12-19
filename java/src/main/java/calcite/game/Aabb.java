@@ -49,11 +49,11 @@ public record Aabb(double minX, double minY, double minZ, double maxX, double ma
                 x > 0 ? maxX + x : maxX, y > 0 ? maxY + y : maxY, z > 0 ? maxZ + z : maxZ);
     }
 
-    double lo(int axis) {
+    public double lo(int axis) {
         return switch (axis) { case 0 -> minX; case 1 -> minY; case 2 -> minZ; default -> throw new IllegalArgumentException("axis"); };
     }
 
-    double hi(int axis) {
+    public double hi(int axis) {
         return switch (axis) { case 0 -> maxX; case 1 -> maxY; case 2 -> maxZ; default -> throw new IllegalArgumentException("axis"); };
     }
 }

@@ -11,8 +11,9 @@ import calcite.wire.NbtCodec.*;
 public final class FreshStockLighting {
     private FreshStockLighting(){}
 
-    public record Full(ChunkPacket packet,SavedChunkTicks.Queues ticks) {
+    public record Full(ChunkPacket packet,SavedChunkTicks.Queues ticks,ChunkNbtDocument document) {
         public Full {Objects.requireNonNull(packet);Objects.requireNonNull(ticks);}
+        public Full(ChunkPacket packet,SavedChunkTicks.Queues ticks){this(packet,ticks,null);}
     }
     public record Generated(Full full,ChunkNbtDocument document) {
         public Generated {Objects.requireNonNull(full);Objects.requireNonNull(document);}

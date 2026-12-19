@@ -4,6 +4,12 @@ import calcite.game.AuthoritativeMovement;
 import calcite.game.ChunkDistanceManager;
 import calcite.world.ChunkPos;
 import calcite.world.SavedChunkTicks;
+import calcite.world.SavedChunkFeed;
+import calcite.world.FreshStockLighting;
+import calcite.game.BlockPos;
+import java.io.IOException;
+import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
@@ -22,9 +28,31 @@ public final class TicketedStockLevel implements AutoCloseable {
     public TicketedStockLevel(int view,int simulation,TicketedStockChunks.Storage storage,
             TicketedStockChunks.Generate generation,ExecutorService workers,boolean sky,
             SavedChunkTicks ticks,LongSupplier gameTime){
+        this(view,simulation,storage,generation,workers,sky,ticks,gameTime,"minecraft:overworld");
+    }
+    TicketedStockLevel(int view,int simulation,TicketedStockChunks.Storage storage,
+            TicketedStockChunks.Generate generation,ExecutorService workers,boolean sky,
+            SavedChunkTicks ticks,LongSupplier gameTime,String dimension){
         if(view<1||view>8||simulation<1||simulation>8)throw new IllegalArgumentException("unsupported ticket range");
         graph.viewDistance(view);graph.simulationDistance(simulation);
-        chunks=new TicketedStockChunks(graph,storage,generation,workers,sky,ticks,gameTime);
+        var bounds=dimension.equals("minecraft:overworld")?new SavedChunkFeed.Dimension(-64,24,sky)
+                :new SavedChunkFeed.Dimension(0,16,sky);
+        chunks=new TicketedStockChunks(graph,storage,generation,workers,sky,ticks,gameTime,bounds);
+    }
+
+    /** Mutable, ticket-owned column. Call only on the world owner thread. */
+    public Optional<SavedChunkFeed.LoadedChunk> editable(ChunkPos at)throws IOException{check();return chunks.editable(at);}
+    public void save(ChunkPos at,FreshStockLighting.Full updated)throws IOException{check();chunks.save(at,updated);}
+    public OptionalInt block(BlockPos at){
+        check();Objects.requireNonNull(at);
+        var pos=new ChunkPos(at.x()>>4,at.z()>>4);
+        try{
+            var loaded=chunks.editable(pos);
+            if(loaded.isEmpty())return OptionalInt.empty();
+            var world=loaded.orElseThrow().world();
+            if(at.y()<world.minY()||at.y()>=world.maxYExclusive())return OptionalInt.empty();
+            return OptionalInt.of(world.block(at.x()&15,at.y(),at.z()&15));
+        }catch(IOException invalid){throw new IllegalStateException("could not decode held stock chunk",invalid);}
     }
 
     public SavedChunkViewSource view(){check();return SavedChunkViewSource.ticketed(chunks);}
@@ -33,7 +61,10 @@ public final class TicketedStockLevel implements AutoCloseable {
         check();return graph.activeChunks().stream().filter(k->graph.fullDemand(k).isPresent()).map(ChunkPos::unpack).toList();
     }
     boolean ticking(ChunkPos at){check();return graph.tickingDemand(at.pack()).isPresent()&&chunks.full(at).isPresent();}
-    java.util.Optional<calcite.world.FreshStockLighting.Full> full(ChunkPos at){check();return chunks.full(at);}
+    public java.util.Optional<calcite.world.FreshStockLighting.Full> full(ChunkPos at){check();return chunks.full(at);}
+    boolean available(ChunkPos at){check();return chunks.ready(at).isPresent();}
+    void pin(ChunkPos at){check();chunks.pin(at);}
+    void unpin(ChunkPos at){check();chunks.unpin(at);}
     boolean startWork(ChunkPos at,boolean start)throws java.io.IOException{check();return chunks.advance(at,start);}
 
     void enter(int entity,AuthoritativeMovement.Snapshot player){
