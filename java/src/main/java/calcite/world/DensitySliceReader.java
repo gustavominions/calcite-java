@@ -16,6 +16,7 @@ final class DensitySliceReader {
     private final StockDensityAssets assets;
     private final int minY,height,sea;
     private final Map<String,DirectDensitySlice.Root> named=new HashMap<>();
+    private final Map<Object,DirectDensitySlice.Root> cachedInputs=new HashMap<>();
     private final HashSet<String> visiting=new HashSet<>();
     private DirectDensitySlice.Root endIslands;
     private int nodes;
@@ -170,11 +171,7 @@ final class DensitySliceReader {
                 case "pow": return power(node);
                 case "range_choice", "interval_select": return selector(node);
                 case "ceil", "floor", "round", "truncate": return rounding(node);
-                case "cache": {
-                    var child = input(node.get("input"), depth + 1);
-                    if (!cached) return child;
-                    return DensityExtended.cache(child);
-                }
+                case "cache": return cache(node.get("input"),depth+1);
                 case "domain_warp": return DensityExtended.warp(input(node.get("input"), depth + 1),
                         input(node.containsKey("offset_x") ? node.get("offset_x") : 0L, depth + 1),
                         input(node.containsKey("offset_y") ? node.get("offset_y") : 0L, depth + 1),
@@ -204,6 +201,16 @@ final class DensitySliceReader {
             }
             default -> unary(node, depth);
         };
+    }
+
+    private DirectDensitySlice.Root cache(Object raw,int depth) {
+        if(!cached) return input(raw,depth);
+        // The seeded compiler prepares a cache once per input, including equal inline subgraphs.
+        var prepared=cachedInputs.get(raw);
+        if(prepared!=null) return prepared;
+        prepared=DensityExtended.cache(input(raw,depth));
+        cachedInputs.put(raw,prepared);
+        return prepared;
     }
 
     private DirectDensitySlice.Root named(String id,int depth) {

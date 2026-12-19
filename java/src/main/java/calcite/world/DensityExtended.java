@@ -62,6 +62,7 @@ final class DensityExtended {
             }
 
             @Override public void beginVolume(TerrainNoise.Volume next) {
+                if(next.equals(volume)) return;
                 volume = next;
                 values = new float[next.size()];
                 child.sampler().beginVolume(next);
