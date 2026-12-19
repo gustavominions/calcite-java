@@ -96,6 +96,7 @@ public final class PlacedFeatureSliceTest {
         decorate.put("ops",List.of(List.of("structured",0L,0L),List.of("decorate",1L,0L)));
         assert !PlacedFeatureSlice.supportsDecoration(decorate,true);
         retainedQuartsUsePreviousBlockBiomes();
+        endSpikesHaveTheirOwnBoundedPort();
         if (args.length==1) {
             var fixtures=(Map<?,?>)JsonReader.parseFrame(Files.readString(Path.of(args[0])));
             var selected=new HashSet<>();
@@ -133,6 +134,31 @@ public final class PlacedFeatureSliceTest {
         assert differs:"must sample the retained biome, not just reread the old quart";
         var unretained=first.at(0,1,0);
         assert second.at(0,1,0).equals(unretained);
+    }
+
+    private static void endSpikesHaveTheirOwnBoundedPort() {
+        var input=input("end_spike");
+        input.put("settings","minecraft:end");
+        input.put("level",List.of(0L,256L));
+        input.put("source",Map.of("type","minecraft:fixed","biome","minecraft:the_end"));
+        input.put("feature",Map.of("feature","minecraft:end_spike","placement",List.of()));
+        var visits=java.util.stream.LongStream.range(-6,6)
+                .mapToObj(cx->List.of("place",cx,0L,cx*16,72L,0L,"-3")).toList();
+        input.put("ops",visits);
+        assert PlacedFeatureSlice.supportsEndSpikes(input);
+        input.put("ops",java.util.stream.Stream.concat(visits.stream(),visits.stream().limit(1)).toList());
+        assert !PlacedFeatureSlice.supportsEndSpikes(input);
+        input.put("ops",visits.subList(4,6));
+        var tower=new LinkedHashMap<String,Object>(Map.of("centerX",-17L,"centerZ",2L,"radius",4L,
+                "height",85L,"guarded",true));
+        input.put("feature",Map.of("feature",Map.of("type","minecraft:end_spike","spikes",List.of(tower),
+                "crystal_beam_target",List.of(1L,128L,9L),"crystal_invulnerable",true),"placement",List.of()));
+        assert PlacedFeatureSlice.supportsEndSpikes(input);
+        tower.put("radius",9L);
+        assert !PlacedFeatureSlice.supportsEndSpikes(input);
+        tower.put("radius",4L);
+        input.put("ops",List.of(List.of("place",-2L,0L,1L,64L,2L,"0")));
+        assert !PlacedFeatureSlice.supportsEndSpikes(input);
     }
 
     private static Map<String,Object> input(String name) {

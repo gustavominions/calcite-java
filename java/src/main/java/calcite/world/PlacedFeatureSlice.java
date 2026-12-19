@@ -21,6 +21,8 @@ public final class PlacedFeatureSlice {
     private static final Set<String> DECORATION_FIELDS=Set.of("seed","settings","level","source","ops");
     private static final Set<String> OPTIONAL_DECORATION_FIELDS=Set.of("shared","final");
     private static final Set<String> INLINE_FIELDS=Set.of("type","to_place","schedule_tick");
+    private static final Set<String> END_SPIKE_FIELDS=Set.of("type","spikes","crystal_invulnerable","crystal_beam_target");
+    private static final Set<String> END_SPIKE_ENTRY_FIELDS=Set.of("centerX","centerZ","radius","height","guarded");
     private static final Set<String> PROVIDERS=Set.of("minecraft:simple","minecraft:weighted","minecraft:rotated",
             "minecraft:randomized_int","minecraft:noise","minecraft:noise_threshold","minecraft:dual_noise",
             "minecraft:random_block","minecraft:copy_properties","minecraft:rule_based");
@@ -90,7 +92,11 @@ public final class PlacedFeatureSlice {
     }
 
     private static boolean placeOps(Object rawOps,int minY,int topY) {
-        if (!(rawOps instanceof List<?> ops) || ops.isEmpty() || ops.size()>4) return false;
+        return placeOps(rawOps,minY,topY,4);
+    }
+
+    private static boolean placeOps(Object rawOps,int minY,int topY,int maxOps) {
+        if (!(rawOps instanceof List<?> ops) || ops.isEmpty() || ops.size()>maxOps) return false;
         for (Object raw:ops) {
             if (!(raw instanceof List<?> op) || op.size()!=7 || !"place".equals(op.getFirst())
                     || !coordinate(op.get(1)) || !coordinate(op.get(2))
@@ -102,6 +108,34 @@ public final class PlacedFeatureSlice {
                     || y<minY || y>=topY) return false;
         }
         return true;
+    }
+
+    static boolean supportsEndSpikes(Map<?,?> input) {
+        if(!input.keySet().equals(FIELDS)||!"minecraft:end".equals(input.get("settings"))
+                ||!List.of(0L,256L).equals(input.get("level"))||!fixedSource(input.get("source"))
+                ||!(input.get("feature") instanceof Map<?,?> placed)||!placed.keySet().equals(Set.of("feature","placement"))
+                ||!List.of().equals(placed.get("placement"))||!placeOps(input.get("ops"),0,256,12))return false;
+        Object raw=placed.get("feature");
+        if("minecraft:end_spike".equals(raw))return true;
+        if(!(raw instanceof Map<?,?> configured)||!END_SPIKE_FIELDS.containsAll(configured.keySet())
+                ||!"minecraft:end_spike".equals(configured.get("type"))
+                ||!(configured.get("spikes") instanceof List<?> spikes)||spikes.size()>16
+                ||configured.containsKey("crystal_invulnerable")&&!(configured.get("crystal_invulnerable") instanceof Boolean))
+            return false;
+        if(configured.containsKey("crystal_beam_target")&&(!(configured.get("crystal_beam_target") instanceof List<?> target)
+                ||target.size()!=3||!target.stream().allMatch(PlacedFeatureSlice::coordinate)))return false;
+        for(Object spike:spikes) {
+            if(!(spike instanceof Map<?,?> fields)||!END_SPIKE_ENTRY_FIELDS.containsAll(fields.keySet())
+                    ||!optionalRange(fields,"centerX",-29_999_984,29_999_984)
+                    ||!optionalRange(fields,"centerZ",-29_999_984,29_999_984)
+                    ||!optionalRange(fields,"radius",0,8)||!optionalRange(fields,"height",0,254)
+                    ||fields.containsKey("guarded")&&!(fields.get("guarded") instanceof Boolean))return false;
+        }
+        return true;
+    }
+
+    private static boolean optionalRange(Map<?,?> fields,String key,int min,int max) {
+        return !fields.containsKey(key)||fields.get(key) instanceof Long n&&n>=min&&n<=max;
     }
 
     boolean supportsStockDirect(Map<?,?> input) {
@@ -245,7 +279,7 @@ public final class PlacedFeatureSlice {
     public TerrainOracle.Result run(Map<?,?> input, List<byte[]> blobs) throws IOException {
         boolean decoration=supportsDecoration(input,definitions!=null&&pools!=null&&bundle!=null);
         if (!blobs.isEmpty()) throw new IllegalArgumentException("features takes no blobs");
-        if (!supports(input)&&!supportsStockDirect(input)&&!decoration) {
+        if (!supports(input)&&!supportsStockDirect(input)&&!supportsEndSpikes(input)&&!decoration) {
             var unread=unreadExplicit(input);
             if(unread!=null)return unread;
             throw new UnsupportedOperationException("outside the detached stock feature placement slice");
