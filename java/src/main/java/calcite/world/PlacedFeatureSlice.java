@@ -12,7 +12,8 @@ public final class PlacedFeatureSlice {
             "minecraft:forest_rock", "minecraft:huge_brown_mushroom",
             "minecraft:huge_red_mushroom", "minecraft:mushroom_island_vegetation",
             "minecraft:bamboo_no_podzol", "minecraft:bamboo_some_podzol",
-            "minecraft:lake_lava", "minecraft:amethyst_geode", "minecraft:underwater_magma");
+            "minecraft:lake_lava", "minecraft:amethyst_geode", "minecraft:underwater_magma",
+            "minecraft:disk_clay", "minecraft:disk_grass", "minecraft:disk_gravel", "minecraft:disk_sand");
     private static final Map<String,?> FULL_HEIGHT=Map.of("type","minecraft:height_range","height",Map.of(
             "type","minecraft:uniform","min_inclusive",Map.of("above_bottom",0L),
             "max_inclusive",Map.of("below_top",0L)));
@@ -64,6 +65,8 @@ public final class PlacedFeatureSlice {
         return switch(name) {
             case "minecraft:amethyst_geode", "minecraft:underwater_magma" -> FULL_HEIGHT.equals(steps.get(2));
             case "minecraft:bamboo_some_podzol", "minecraft:lake_lava" -> heightmap("WORLD_SURFACE_WG").equals(steps.get(2));
+            case "minecraft:disk_clay", "minecraft:disk_grass", "minecraft:disk_gravel", "minecraft:disk_sand" ->
+                    heightmap("OCEAN_FLOOR_WG").equals(steps.get(2));
             default -> heightmap("MOTION_BLOCKING").equals(steps.get(2));
         };
     }

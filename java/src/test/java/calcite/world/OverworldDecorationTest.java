@@ -102,6 +102,25 @@ public final class OverworldDecorationTest {
                      "placement":[]},
                      "ops":[["place",0,0,7,327,7,"81251"]]}
                 ""","7bb6c8feb080270c82e0b7478391aa4115f90b0abc61da5f0e419ce58e7e1dea");
+        // the dirt floor forces replacements; the stone layer lets them mark above.
+        run(surface,carvers,facts,disk(""),"e6b9785d5c7b482d989ec2b3538422a778d5deabd7a2fed43026ebc535ae3118");
+        run(surface,carvers,facts,disk("""
+                ,{"feature":"minecraft:disk_clay","placement":[]}
+                """),"0d9b5762931abcbccbdca1329db4e53b79310ac8677434bc8cd3fa4c40285b78");
+    }
+
+    private static String disk(String placed) {
+        return """
+                {"seed":"1837523","settings":"minecraft:end","level":[320,16],
+                 "source":{"type":"minecraft:fixed","biome":"minecraft:the_end"},
+                 "feature":{"feature":{"type":"minecraft:sequence","features":[
+                     {"feature":{"type":"minecraft:fill_layer","height":0,"state":"minecraft:dirt"},
+                      "placement":[{"type":"minecraft:fixed_placement","positions":[[0,320,0]]}]},
+                     {"feature":{"type":"minecraft:fill_layer","height":1,"state":"minecraft:stone"},
+                      "placement":[{"type":"minecraft:fixed_placement","positions":[[0,320,0]]}]}%s
+                 ]},"placement":[]},
+                 "ops":[["place",0,0,8,321,8,"81251"]]}
+                """.formatted(placed);
     }
 
     private static void run(SurfaceAssets surface,CarverAssets carvers,Path facts,String input,String expected) throws Exception {

@@ -15,6 +15,9 @@ public final class PlacedFeatureSliceTest {
             Map.of("type","minecraft:in_square"),
             Map.of("type","minecraft:heightmap","heightmap","MOTION_BLOCKING"));
 
+    private static final List<?> DISK_STEPS = List.of(
+            STEPS.get(0), STEPS.get(1), Map.of("type","minecraft:heightmap","heightmap","OCEAN_FLOOR_WG"));
+
     private static final Map<String,?> RANGE=Map.of("type","minecraft:height_range","height",Map.of(
             "type","minecraft:uniform","min_inclusive",Map.of("above_bottom",0L),
             "max_inclusive",Map.of("below_top",0L)));
@@ -49,6 +52,15 @@ public final class PlacedFeatureSliceTest {
                             "min_inclusive",Map.of("absolute",0L),"max_inclusive",Map.of("below_top",0L))))));
             assert !PlacedFeatureSlice.supports(placed);
         }
+        for (String name:List.of("disk_clay","disk_grass","disk_gravel","disk_sand")) {
+            var disk=input(name);
+            assert !PlacedFeatureSlice.supports(disk);
+            disk.put("feature",Map.of("feature","minecraft:"+name,"placement",DISK_STEPS));
+            assert PlacedFeatureSlice.supports(disk):name;
+            disk.put("feature",Map.of("feature","minecraft:"+name,"placement",List.of(
+                    DISK_STEPS.get(0),DISK_STEPS.get(1),Map.of("type","minecraft:heightmap","heightmap","OCEAN_FLOOR"))));
+            assert !PlacedFeatureSlice.supports(disk);
+        }
         assert !PlacedFeatureSlice.supports(Map.of());
         var input=input("forest_rock");
         input.put("ops",List.of(List.of("decorate",0L,0L)));
@@ -79,7 +91,8 @@ public final class PlacedFeatureSliceTest {
             assert selected.equals(Set.of("feature-forest_rock","feature-huge_brown_mushroom",
                     "feature-huge_red_mushroom","feature-mushroom_island_vegetation",
                     "feature-bamboo_no_podzol","feature-bamboo_some_podzol",
-                    "feature-amethyst_geode","feature-lake_lava","feature-underwater_magma")):selected;
+                    "feature-amethyst_geode","feature-lake_lava","feature-underwater_magma",
+                    "feature-disk_clay","feature-disk_grass","feature-disk_gravel","feature-disk_sand")):selected;
         }
         System.out.println("Detached feature selection: named placements only, no decoration, mixed or shared cases");
     }
