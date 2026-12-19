@@ -10,6 +10,7 @@ import java.util.Set;
 /** Stock template edge traversal and construction block shape updates. */
 final class StockTemplateJoins {
     private static final int[] UPDATE_ORDER={4,5,2,3,0,1};
+    private static final int[] WALL_SIDES={2,5,3,4};
     private static final Comparator<Pos> X=Comparator.comparingInt(Pos::x);
     private static final Comparator<Pos> Y=Comparator.comparingInt(Pos::y);
     private static final Comparator<Pos> Z=Comparator.comparingInt(Pos::z);
@@ -21,14 +22,14 @@ final class StockTemplateJoins {
     private final int flags;
     private final List<Pos> positions=new ArrayList<>();
     private final Set<Pos> occupied=new HashSet<>();
-    private final Set<String> fences,wooden,walls,copper,shulkers;
+    private final Set<String> fences,wooden,walls,copper,shulkers,wallPosts;
 
     StockTemplateJoins(FeatureRegion world,int flags) {
         this.world=world; this.facts=world.facts(); this.flags=flags&~1;
         var level=world.level();
         predicates=new FeaturePredicates(facts,new CarverProviders.Bounds(level.minY(),level.height(),world.seaLevel()));
         fences=tag("fences");wooden=tag("wooden_fences");walls=tag("walls");
-        copper=tag("copper_chests");shulkers=tag("shulker_boxes");
+        copper=tag("copper_chests");shulkers=tag("shulker_boxes");wallPosts=tag("wall_post_override");
     }
 
     private Set<String> tag(String tag) {
@@ -73,7 +74,7 @@ final class StockTemplateJoins {
 
     private static boolean handled(String shape) {
         return switch(shape) {
-            case "StairBlock","IronBarsBlock","FenceBlock","FenceGateBlock","ChestBlock","DoorBlock","AbstractBedBlock",
+            case "StairBlock","IronBarsBlock","FenceBlock","FenceGateBlock","ChestBlock","WallBlock","DoorBlock","AbstractBedBlock",
                     "BaseTorchBlock","WallTorchBlock","RedstoneWallTorchBlock","TripWireHookBlock","PistonHeadBlock",
                     "WallBannerBlock","LadderBlock","StandingSignBlock","CeilingHangingSignBlock","WallSignBlock",
                     "WallHangingSignBlock","LanternBlock","FlowerPotBlock","BannerBlock","BasePressurePlateBlock",
@@ -105,6 +106,7 @@ final class StockTemplateJoins {
             case "FenceGateBlock" -> direction<2||alongX(clockwise(facing(state)))!=alongX(direction)?state
                     :bool(state,"in_wall",walls.contains(FeatureFacts.block(neighbor))
                             ||walls.contains(FeatureFacts.block(world.state(step(pos,direction^1)))));
+            case "WallBlock" -> wall(pos,state,direction,neighbor);
             case "ChestBlock" -> {
                 tickWater(pos,state);
                 yield direction<2?state:chest(state,direction,neighbor);
@@ -166,6 +168,34 @@ final class StockTemplateJoins {
 
     private void tickWater(Pos pos,int state) {
         if(is(state,"waterlogged","true")) world.schedule(true,1,pos,0);
+    }
+
+    private int wall(Pos pos,int state,int direction,int neighbor) {
+        tickWater(pos,state);
+        if(direction==0) return state;
+        Pos abovePos=step(pos,1);
+        int above=direction==1?neighbor:world.state(abovePos);
+        int cover=StockWallCover.mask(facts,above,abovePos);
+        int result=state;
+        for(int i=0;i<WALL_SIDES.length;i++) {
+            int side=WALL_SIDES[i];
+            String key=FeaturePredicates.direction(side);
+            boolean joined=side==direction
+                    ?walls.contains(FeatureFacts.block(neighbor))||connectsSolid(neighbor,direction^1)
+                        ||facts.shape(neighbor).equals("IronBarsBlock")||gateAcross(neighbor,direction)
+                    :!is(state,key,"none");
+            result=FeatureFacts.property(result,key,!joined?"none":(cover&(2<<i))!=0?"tall":"low");
+        }
+        boolean north=is(result,"north","none"),south=is(result,"south","none");
+        boolean east=is(result,"east","none"),west=is(result,"west","none");
+        boolean post=facts.shape(above).equals("WallBlock")&&is(above,"up","true")
+                ||north&&south&&east&&west||north!=south||east!=west;
+        if(!post) {
+            boolean tall=is(result,"north","tall")&&is(result,"south","tall")
+                    ||is(result,"east","tall")&&is(result,"west","tall");
+            post=!tall&&(wallPosts.contains(FeatureFacts.block(above))||(cover&1)!=0);
+        }
+        return bool(result,"up",post);
     }
 
     private boolean connectsSolid(int state,int face) {
