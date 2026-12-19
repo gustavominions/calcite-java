@@ -223,11 +223,33 @@ public final class PlacedFeatureSlice {
         return raw instanceof Long n&&n>=-1_874_990&&n<=1_874_989;
     }
 
+    private TerrainOracle.Result unreadExplicit(Map<?,?> input) {
+        if(!input.keySet().equals(FIELDS)||!fixedSource(input.get("source"))
+                ||!"minecraft:overworld".equals(input.get("settings"))||!List.of(-64L,384L).equals(input.get("level"))
+                ||!placeOps(input.get("ops"),-64,320))return null;
+        Object raw=input.get("feature");
+        if(!(raw instanceof String)&&(!(raw instanceof Map<?,?> placed)||!placed.keySet().equals(Set.of("feature","placement"))
+                ||!(placed.get("placement") instanceof List<?> steps)||steps.size()>8))return null;
+        Long.parseLong(SurfaceAssets.text(input.get("seed")));
+        try { ClimateBiomeSource.read(input.get("source")); }
+        catch(IllegalArgumentException bad) { return new TerrainOracle.Result(Map.of("invalid","source"),List.of()); }
+        try {
+            var settings=surface.readSettings("minecraft:overworld");
+            new PlacedBlockFeature(raw,facts,new CarverProviders.Bounds(-64,384,settings.sea()));
+        } catch(IllegalArgumentException bad) {
+            return new TerrainOracle.Result(Map.of("invalid","feature"),List.of());
+        }
+        return null;
+    }
+
     public TerrainOracle.Result run(Map<?,?> input, List<byte[]> blobs) throws IOException {
         boolean decoration=supportsDecoration(input,definitions!=null&&pools!=null&&bundle!=null);
-        if (!supports(input)&&!supportsStockDirect(input)&&!decoration)
-            throw new UnsupportedOperationException("outside the detached stock feature placement slice");
         if (!blobs.isEmpty()) throw new IllegalArgumentException("features takes no blobs");
+        if (!supports(input)&&!supportsStockDirect(input)&&!decoration) {
+            var unread=unreadExplicit(input);
+            if(unread!=null)return unread;
+            throw new UnsupportedOperationException("outside the detached stock feature placement slice");
+        }
         if(decoration&&definitions!=null&&pools!=null&&bundle!=null&&structures==null)
             structures=new StockWorldGeneration.Structures(definitions,pools,StockStructureTemplates.open(bundle));
         return PlacedFeatureOracle.run(input,surface,carvers,facts,decoration?structures:null);

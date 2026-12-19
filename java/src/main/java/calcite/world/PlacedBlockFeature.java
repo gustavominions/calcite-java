@@ -274,7 +274,7 @@ final class PlacedBlockFeature {
                     throw new IllegalStateException("weighted placed feature escaped its range");
                 };
             }
-            default -> throw new UnsupportedOperationException("configured feature not yet ported: "+m.get("type"));
+            default -> throw new IllegalArgumentException("unknown configured feature type: "+m.get("type"));
         };
     }
 
@@ -654,7 +654,7 @@ final class PlacedBlockFeature {
                         -w.height(WorldChunk.Heightmap.OCEAN_FLOOR,p.x(),p.z())<=max) y.visit(p); };
             }
             case "minecraft:biome" -> (w,r,p,y)->{ if(w.allowsBiome(p)) y.visit(p); };
-            default -> throw new UnsupportedOperationException("feature placement modifier not yet ported: "+type);
+            default -> throw new IllegalArgumentException("unknown feature placement modifier: "+type);
         };
     }
 
