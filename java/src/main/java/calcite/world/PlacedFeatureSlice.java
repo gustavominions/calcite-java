@@ -27,6 +27,17 @@ public final class PlacedFeatureSlice {
             "minecraft:noise_based_count","minecraft:noise_threshold_count",
             "minecraft:cuboid","minecraft:surface_relative_threshold_filter","minecraft:surface_water_depth_filter",
             "minecraft:biome");
+    private static final Set<String> STOCK_DIRECT_TYPES=Set.of(
+            "minecraft:ore","minecraft:scattered_ore","minecraft:replace_single_block","minecraft:spring_feature",
+            "minecraft:blue_ice","minecraft:spike","minecraft:iceberg","minecraft:vines","minecraft:block_pile",
+            "minecraft:multiface_growth","minecraft:block_column","minecraft:freeze_top_layer",
+            "minecraft:delta_feature","minecraft:netherrack_replace_blobs","minecraft:stepped_column_cluster",
+            "minecraft:random_neighbor_spread","minecraft:huge_fungus",
+            "minecraft:end_island","minecraft:chorus_plant","minecraft:end_gateway","minecraft:end_podium",
+            "minecraft:end_platform","minecraft:void_start_platform","minecraft:monster_room",
+            "minecraft:speleothem","minecraft:speleothem_cluster","minecraft:large_speleothem",
+            "minecraft:sculk_patch","minecraft:crevasse","minecraft:single_block_pillar",
+            "minecraft:projected_random_patchy_square","minecraft:fallen_tree","minecraft:tree","minecraft:simple_block");
     private final SurfaceAssets surface;
     private final CarverAssets carvers;
     private final FeatureFacts facts;
@@ -45,16 +56,23 @@ public final class PlacedFeatureSlice {
     static boolean supports(Map<?,?> input) {
         if (!input.keySet().equals(FIELDS) || !"minecraft:overworld".equals(input.get("settings"))
                 || !List.of(-64L,384L).equals(input.get("level"))) return false;
-        if (!(input.get("source") instanceof Map<?,?> source) || source.size()!=2
-                || !"minecraft:fixed".equals(source.get("type")) || !(source.get("biome") instanceof String))
-            return false;
+        if (!fixedSource(input.get("source"))) return false;
         if (!(input.get("feature") instanceof Map<?,?> feature) || feature.size()!=2
                 || !(feature.get("placement") instanceof List<?> placement)) return false;
         var configured=feature.get("feature");
         if(configured instanceof String name){
             if(!NAMES.contains(name)||!placement(name,placement))return false;
         }else if(!inlineSimple(configured,placement))return false;
-        if (!(input.get("ops") instanceof List<?> ops) || ops.isEmpty() || ops.size()>4) return false;
+        return placeOps(input.get("ops"),-64,320);
+    }
+
+    private static boolean fixedSource(Object raw) {
+        return raw instanceof Map<?,?> source && source.size()==2
+                && "minecraft:fixed".equals(source.get("type")) && source.get("biome") instanceof String;
+    }
+
+    private static boolean placeOps(Object rawOps,int minY,int topY) {
+        if (!(rawOps instanceof List<?> ops) || ops.isEmpty() || ops.size()>4) return false;
         for (Object raw:ops) {
             if (!(raw instanceof List<?> op) || op.size()!=7 || !"place".equals(op.getFirst())
                     || !coordinate(op.get(1)) || !coordinate(op.get(2))
@@ -63,9 +81,38 @@ public final class PlacedFeatureSlice {
             long x=(Long)op.get(3),y=(Long)op.get(4),z=(Long)op.get(5);
             if (Math.floorDiv(x,16)!=(Long)op.get(1) || Math.floorDiv(z,16)!=(Long)op.get(2)
                     || x<-30_000_000 || x>30_000_000 || z<-30_000_000 || z>30_000_000
-                    || y<-64 || y>=320) return false;
+                    || y<minY || y>=topY) return false;
         }
         return true;
+    }
+
+    boolean supportsStockDirect(Map<?,?> input) {
+        if(!input.keySet().equals(FIELDS)||!fixedSource(input.get("source"))
+                ||!(input.get("feature") instanceof Map<?,?> feature)||feature.size()!=2
+                ||!(feature.get("feature") instanceof String name)||!name.startsWith("minecraft:")
+                ||!(feature.get("placement") instanceof List<?> steps)||!stockDirectSteps(steps))return false;
+        if(!(input.get("settings") instanceof String settings))return false;
+        boolean overworld=settings.equals("minecraft:overworld");
+        if(!overworld&&!settings.equals("minecraft:nether")&&!settings.equals("minecraft:end"))return false;
+        int minY=overworld?-64:0, height=overworld?384:256;
+        if(!List.of((long)minY,(long)height).equals(input.get("level"))
+                ||!placeOps(input.get("ops"),minY,minY+height))return false;
+        try {
+            var definition=SurfaceAssets.map(facts.definition("feature",name));
+            return STOCK_DIRECT_TYPES.contains(definition.get("type"));
+        } catch(IllegalArgumentException unknown) {
+            return false;
+        }
+    }
+
+    private static boolean stockDirectSteps(List<?> steps) {
+        if(steps.isEmpty())return true;
+        if(!(steps.size()==3&&steps.getFirst() instanceof Map<?,?> count&&count.size()==2
+                &&"minecraft:count".equals(count.get("type"))&&count.get("count") instanceof Long n&&n>=0&&n<=16
+                &&Map.of("type","minecraft:in_square").equals(steps.get(1))))return false;
+        Object height=steps.get(2);
+        return FULL_HEIGHT.equals(height)||heightmap("WORLD_SURFACE_WG").equals(height)
+                ||heightmap("OCEAN_FLOOR_WG").equals(height)||heightmap("MOTION_BLOCKING").equals(height);
     }
 
     private static boolean inlineSimple(Object configured,List<?> steps){
@@ -122,7 +169,7 @@ public final class PlacedFeatureSlice {
     }
 
     public TerrainOracle.Result run(Map<?,?> input, List<byte[]> blobs) throws IOException {
-        if (!supports(input))
+        if (!supports(input)&&!supportsStockDirect(input))
             throw new UnsupportedOperationException("outside the detached stock feature placement slice");
         if (!blobs.isEmpty()) throw new IllegalArgumentException("features takes no blobs");
         return PlacedFeatureOracle.run(input,surface,carvers,facts);
