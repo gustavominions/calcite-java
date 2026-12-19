@@ -72,3 +72,33 @@ also match `java/tools/native/void_world.calx` byte for byte after gzip
 decompression (the gzip streams themselves differ). For regeneration,
 compile the helper at `src/void_world.calx` with the pinned native checkout,
 then run it in a disposable directory with the same local server bundle.
+
+## Owner-requested missing Void frontier
+
+An explicitly locked, noneditable `SavedWorldStart` can open a
+`VoidChunkFrontier` on its owner thread. The lease checks the exact stock
+Void generator settings and seed. The caller issues a full-chunk request,
+stages it, and commits only if the demand still belongs to the holder.
+Canceling or replacing the request discards the staged result without writing
+anything. Existing valid FULL columns are returned as existing, not rewritten.
+A damaged region or record, orphan stream, partial or edited neighbor, or
+entity/POI sidecar for the new center is not treated as absent.
+
+The target must adjoin at least one existing canonical FULL Void column.
+Only its 3×3 is used: present neighbors must retain their canonical blocks
+and biome palettes, missing ones contribute detached canonical terrain, and
+none of them are written. The owner rechecks the original slots and sidecars
+before committing exactly one previously unused Anvil slot; an uncertain
+write fences the lease. The result is about storage, not a grant to send the
+chunk, advance its ticks, or enter gameplay. The existing packet reader
+continues to read chunks only; the launcher and gameplay owners do not
+request frontier generation.
+
+`VoidChunkFrontierTest` saves the cross-region column (-1, 0) beside
+(0, 0) and matches the native NBT and reopened chunk packet digests.
+It also checks cancel/reissue, changed slots, edited neighbors,
+bad records, and orphaned streams. The native `void_lit` witness sees
+nine initialized columns and no lit center on canceled demand, then only
+the center lights when requested again. It distinguishes a newly lit
+packet from one constructed after reopening its stored chunk, because the
+empty-light masks available to the live engine aren't saved in Anvil.

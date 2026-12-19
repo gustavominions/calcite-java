@@ -30,6 +30,10 @@ final class VoidWorldSettings {
 
     private VoidWorldSettings() {}
 
+    static boolean matches(CompoundTag data, long seed) {
+        return settings(seed).children().get("data").equals(data);
+    }
+
     static void writeNew(Path world, long seed) throws IOException {
         var root = world.toAbsolutePath().normalize();
         for (var component = root; component != null; component = component.getParent()) requireDirectory(component);

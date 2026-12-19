@@ -63,6 +63,7 @@ public final class SavedWorldStart implements AutoCloseable {
     private final boolean reducedDebug, immediateRespawn, limitedCrafting, keepInventory;
     private volatile boolean closed;
     private volatile SaveWriteUncertain uncertainSave;
+    private VoidChunkFrontier voidFrontier;
 
     /** A save reached publication, so the disk may contain only some of its changes. */
     public static final class SaveWriteUncertain extends IOException {
@@ -168,6 +169,43 @@ public final class SavedWorldStart implements AutoCloseable {
     }
 
     public LevelData metadata(){return level;}
+
+    /** Opt in to one owner-bound frontier on a locked, stock Void save; no listener or generation yet. */
+    public synchronized VoidChunkFrontier openVoidFrontier(VoidChunkGeneration generation)throws IOException{
+        active();
+        requireKnownSave();
+        if(lock.isShared()||editableContinuity||voidFrontier!=null)
+            throw new IOException("Void frontier requires its own exclusive noneditable saved-world owner");
+        if(!level.spawn().dimension().equals(OVERWORLD))
+            throw new IOException("Void frontier requires an Overworld spawn");
+        verifyVoidFrontierSettings(Objects.requireNonNull(generation));
+        voidFrontier=new VoidChunkFrontier(this,generation);
+        return voidFrontier;
+    }
+
+    record VoidFrontierPaths(Path region,Path entities,Path poi) {}
+    VoidFrontierPaths voidFrontierPaths(VoidChunkFrontier frontier,VoidChunkGeneration generation)throws IOException{
+        active();
+        requireKnownSave();
+        if(frontier!=voidFrontier)throw new IOException("Void frontier belongs to a different save owner");
+        verifyVoidFrontierSettings(generation);
+        var folder=dimensionPath(OVERWORLD);
+        return new VoidFrontierPaths(directory(folder+"/region",true),
+                directory(folder+"/entities",false),directory(folder+"/poi",false));
+    }
+
+    private void verifyVoidFrontierSettings(VoidChunkGeneration generation)throws IOException{
+        var storage=directory("data/minecraft",true);
+        var saved=readData(storage.resolve("world_gen_settings.dat"),true);
+        if(!generation.matchesSettings(saved))
+            throw new IOException("Void frontier requires the exact stock Void generator settings and seed");
+    }
+
+    SaveWriteUncertain fenceVoidFrontier(Throwable cause){
+        var fenced=new SaveWriteUncertain(SaveWriteUncertain.Part.TERRAIN,cause);
+        uncertainSave=fenced;
+        return fenced;
+    }
     public List<Realm> realms(){return realms;}
     public List<PinnedJoinWire.NamedClock> clocks(){return clocks;}
     /** Frozen saved rule for the prepared player's command-success feedback. */

@@ -7,12 +7,13 @@ import pack.vanilla.{vanilla_jar}
 import rig.registries.{load_vanilla}
 import server.play.{block_states}
 import server.log.{Entry}
-import server.chunk_jobs.{ChunkContext, saved_bytes}
+import server.chunk_jobs.{ChunkContext, Loaded, prepare, saved_bytes}
 import server.light_service.{LightAsk, LightBody, LightService}
+import server.sending.{encode_chunk_packet}
 import std.bytes.{hex}
 import nbt.tag.{Tag}
-import storage.region.{Compression}
-import storage.regions.{read_root}
+import storage.region.{Compression, External, Stored}
+import storage.regions.{ChunkRead, read_root}
 import world.flat.{FlatChunk}
 import world.light.{LightStates, SkySources}
 import world.pos.{ChunkPos}
@@ -75,11 +76,18 @@ pub fn main() {
                         sky: [], block: [], lighted: false })
                 }
             }
+            // Initialization alone cannot light a frontier whose holder has withdrawn its demand.
             asks.push_last(LightAsk.Full { k: pos.pack(), full: true })
+            asks.push_last(LightAsk.Full { k: pos.pack(), full: false })
             let n = asks.len()
-            let done = service.step(mut asks, n)!
-            if done.initialized.len() != 9 or done.lit != [pos.pack()] {
-                panic("unexpected lighting lifecycle for {x}, {z}: {done.initialized.len()}, {done.lit}")
+            let init = service.step(mut asks, n)!
+            if init.initialized.len() != 9 or not init.lit.is_empty() {
+                panic("canceled holder lit {x}, {z}: {init.initialized.len()}, {init.lit}")
+            }
+            asks.push_last(LightAsk.Full { k: pos.pack(), full: true })
+            let done = service.step(mut asks, 1)!
+            if not done.initialized.is_empty() or done.lit != [pos.pack()] {
+                panic("unexpected frontier lighting for {x}, {z}: {done.initialized.len()}, {done.lit}")
             }
             asks.push_last(LightAsk.Save(pos.pack()))
             let saves = service.step(mut asks, 1)!.saves
@@ -87,12 +95,18 @@ pub fn main() {
             if not saved.on or saved.light == none {
                 panic("the original did not save light at {x}, {z}")
             }
+            let packet = encode_chunk_packet(pos, full, saved.light.copy()!, [], none)
             let encoded = saved_bytes(context, pos, full, rest, saved.light, saved.on, 0, 0, false, none)!
             var raw = List<u8>()
             for i in 5..encoded.len() {
                 raw.push(encoded[i])
             }
-            println("{seed} {x} {z} {hex(sha256(raw))}")
+            let length = i64.wrap((encoded.len() + 4095) / 4096 * 4096)
+            let input = ChunkRead.Stored(Stored { sectors: encoded, length: length, external: External.None })
+            var lines = List<Entry>()
+            let Loaded.Saved(reopened) = prepare(pos, input, context, states, mut lines) else panic("failed to reopen saved frontier")
+            let saved_packet = encode_chunk_packet(pos, reopened.chunk.value, reopened.saved_light(), [], none)
+            println("{seed} {x} {z} {hex(sha256(raw))} {hex(sha256(packet))} {hex(sha256(saved_packet))}")
         }
     }
 }

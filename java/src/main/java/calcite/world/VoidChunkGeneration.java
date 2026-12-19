@@ -44,6 +44,8 @@ public final class VoidChunkGeneration {
         VoidWorldSettings.writeNew(world, seed);
     }
 
+    boolean matchesSettings(CompoundTag data) { return VoidWorldSettings.matches(data, seed); }
+
     /** Append one fresh chunk to a region whose writable handle the caller owns exclusively. */
     public void saveNew(ChunkPos pos, AnvilRegionFile region, int timestamp) throws IOException {
         requireEmptySlot(pos, region);
@@ -76,13 +78,13 @@ public final class VoidChunkGeneration {
         }
     }
 
-    private static void requireBounds(ChunkPos pos, int margin) {
+    static void requireBounds(ChunkPos pos, int margin) {
         if (pos.x() < -LIMIT + margin || pos.x() >= LIMIT - margin
                 || pos.z() < -LIMIT + margin || pos.z() >= LIMIT - margin)
             throw new IllegalArgumentException("chunk neighborhood outside world bounds");
     }
 
-    private ChunkNbtDocument park(ChunkPos pos) {
+    ChunkNbtDocument park(ChunkPos pos) {
         requireBounds(pos, 0);
         var source = ClimateBiomeSource.read(Map.of("type", "minecraft:fixed", "biome", VOID));
         var router = new ClimateRouter("minecraft:overworld", seed);
