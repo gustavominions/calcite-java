@@ -71,11 +71,21 @@ public final class ScalarItemStacks {
         }
     }
 
-    public sealed interface Value permits NumberValue, FlagValue, UnitValue, EnchantmentValue, BundleValue, ContainerValue, DisplayProfile, ItemLiteral, ItemLore, FoodValue, PotionValue, HiveOccupants, WritableBook, WrittenBook, ItemName, ItemModel, ItemRarity, BreakSound, DyeColor, DyedColor {}
+    public sealed interface Value permits NumberValue, FlagValue, UnitValue, EnchantmentValue, StockItemEnchantments.Levels, BundleValue, ContainerValue, DisplayProfile, ItemLiteral, ItemLore, FoodValue, PotionValue, HiveOccupants, WritableBook, WrittenBook, ItemName, ItemModel, ItemRarity, BreakSound, DyeColor, DyedColor {}
     /** The stock projection supports empty or a single stock entry; larger maps remain unsupported. */
     public record EnchantmentValue(int index, int level) implements Value {
         public static final EnchantmentValue EMPTY = new EnchantmentValue(-1, 0);
         public boolean empty() { return equals(EMPTY); }
+    }
+
+    /** Keep the original scalar representation for empty and single-entry maps. */
+    public static Value enchantments(StockItemEnchantments.Levels levels) {
+        if (levels.entries().isEmpty()) return EnchantmentValue.EMPTY;
+        if (levels.entries().size() == 1) {
+            var entry = levels.entries().entrySet().iterator().next();
+            return new EnchantmentValue(entry.getKey(), entry.getValue());
+        }
+        return levels;
     }
     public record BundleValue(List<Stack> contents) implements Value {
         public static final BundleValue EMPTY = new BundleValue(List.of());
@@ -430,8 +440,7 @@ public final class ScalarItemStacks {
                     throw new ProtocolException("break sound is not a named stock registry entry");
                 yield new BreakSound(holder - 1);
             }
-            case ENCHANTMENTS, STORED_ENCHANTMENTS -> r.count(1) == 0
-                    ? EnchantmentValue.EMPTY : new EnchantmentValue(r.varInt(), r.varInt());
+            case ENCHANTMENTS, STORED_ENCHANTMENTS -> enchantments(StockItemEnchantments.readWire(r));
             case BUNDLE_CONTENTS -> {
                 int count = r.count(BUNDLE_ENTRIES);
                 var contents = new ArrayList<Stack>(count);
@@ -669,6 +678,7 @@ public final class ScalarItemStacks {
                 if (enchantment.empty()) w.varInt(0);
                 else w.varInt(1).varInt(enchantment.index()).varInt(enchantment.level());
             }
+            case StockItemEnchantments.Levels levels -> StockItemEnchantments.writeWire(w, levels);
             case BundleValue bundle -> {
                 w.varInt(bundle.contents().size());
                 for (Stack template : bundle.contents()) writeStack(w, template, false, view, budget, depth + 1, true);
@@ -707,7 +717,7 @@ public final class ScalarItemStacks {
             case MAP_ID -> v instanceof NumberValue;
             case UNBREAKABLE, WAXED -> v == UnitValue.INSTANCE;
             case GLINT_OVERRIDE -> v instanceof FlagValue;
-            case ENCHANTMENTS, STORED_ENCHANTMENTS -> v instanceof EnchantmentValue e
+            case ENCHANTMENTS, STORED_ENCHANTMENTS -> v instanceof StockItemEnchantments.Levels levels && levels.entries().size() > 1 || v instanceof EnchantmentValue e
                     && (e.empty() || e.index() >= 0 && e.index() < StockEnchantmentRegistry.builtin().size()
                             && e.level() >= 1 && e.level() <= 255);
             case BUNDLE_CONTENTS -> v instanceof BundleValue;

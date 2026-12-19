@@ -85,6 +85,8 @@ public final class InventoryMenu<S> {
         default void suppressClickError(Header h, Predictions known) {}
         default void inventoryChanged(int n, S stack) {}
         default ActionOutcome specialClick(Header h) { return ActionOutcome.UNSUPPORTED; }
+        /** Optional item behavior override. Null continues with ordinary pickup. */
+        default ActionOutcome pickupOverride(int slot, boolean primary) { return null; }
         default void otherContainer(Header h, Predictions p) {}
         default void broadcastOpenContainer() {}
         default void closeInventory() {}
@@ -300,6 +302,8 @@ public final class InventoryMenu<S> {
         }
         if (h.input() != Input.PICKUP) return world.specialClick(h);
         if (h.button() != 0 && h.button() != 1) return ActionOutcome.DONE;
+        ActionOutcome override = world.pickupOverride(h.slot(), h.button() == 0);
+        if (override != null) return override;
         if (!world.ordinaryPickup(h.slot())) return world.specialClick(h);
         pickup(h.slot(), h.button() == 0);
         return ActionOutcome.DONE;

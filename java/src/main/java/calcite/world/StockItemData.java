@@ -10,6 +10,7 @@ import calcite.wire.PlayContainerPackets.HashedStack;
 import calcite.wire.ProtocolException;
 import calcite.wire.ScalarItemStacks;
 import calcite.wire.StockEnchantmentRegistry;
+import calcite.wire.StockItemEnchantments;
 import calcite.wire.ScalarItemStacks.*;
 import java.math.BigDecimal;
 import java.util.ArrayList;
@@ -182,10 +183,9 @@ public final class StockItemData {
                 typed = new BundleValue(contents);
             } else if (type.enchantments()) {
                 Map<?, ?> entries = value instanceof CompoundTag tag ? tag.children() : value instanceof Map<?, ?> m ? m : null;
-                if (entries == null || entries.size() > 1) return Read.unsupported("only empty or single stock enchantment maps are projected");
-                if (entries.isEmpty()) typed = EnchantmentValue.EMPTY;
-                else {
-                    var entryPair = entries.entrySet().iterator().next();
+                if (entries == null || entries.size() > ENCHANTMENTS.size()) return Read.unsupported("stock enchantment map outside bounds");
+                var levels = new LinkedHashMap<Integer, Integer>();
+                for (var entryPair : entries.entrySet()) {
                     if (!(entryPair.getKey() instanceof String keyText)) return Read.unsupported("invalid stock enchantment key");
                     String keyName = whole(keyText);
                     int index = ENCHANTMENTS.index(keyName);
@@ -193,8 +193,9 @@ public final class StockItemData {
                     if (index < 0 || level == null || level < 1 || level > 255) {
                         return Read.unsupported("unrecognized stock enchantment or level");
                     }
-                    typed = new EnchantmentValue(index, level);
+                    levels.put(index, level);
                 }
+                typed = ScalarItemStacks.enchantments(new StockItemEnchantments.Levels(levels));
             } else if (type == Component.ITEM_NAME) {
                 typed = readItemName(value);
                 if (typed == null) return Read.unsupported("only stock plain names and translation keys are projected");
@@ -326,6 +327,7 @@ public final class StockItemData {
                     case UnitValue ignored -> emptyCompound();
                     case EnchantmentValue enchantment -> enchantment.empty() ? emptyCompound()
                             : new CompoundTag(Map.of(ENCHANTMENTS.name(enchantment.index()), new IntTag(enchantment.level())));
+                    case StockItemEnchantments.Levels levels -> StockItemEnchantments.saved(levels);
                     case BundleValue bundle -> {
                         var entries = new ArrayList<Tag>(bundle.contents().size());
                         for (Stack child : bundle.contents()) entries.add(saved(child, true));
@@ -474,6 +476,7 @@ public final class StockItemData {
                 }
                 h.update(3);
             }
+            case StockItemEnchantments.Levels levels -> { return StockItemEnchantments.hash(levels); }
             case BundleValue bundle -> {
                 h.update(4); // HashOps list start/end; entries are template codec hashes in order
                 for (Stack stack : bundle.contents()) littleInt(h, hashTemplate(stack));
