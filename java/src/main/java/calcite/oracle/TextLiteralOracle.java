@@ -38,6 +38,8 @@ final class TextLiteralOracle {
     private static final Set<String> PROFILE_KEYS = Set.of("name", "id");
     private static final Set<String> SIMPLE_FIELDS = Set.of("type","text","translate","fallback","with","keybind");
     private static final Set<String> COMPLEX_KINDS = Set.of("score","selector","nbt","object");
+    private static final Set<String> NBT_FIELDS = Set.of("type","nbt","source","entity","block","storage",
+            "interpret","plain","separator");
 
     private TextLiteralOracle() {}
 
@@ -66,7 +68,7 @@ final class TextLiteralOracle {
                 if(error!=null) return new Result(Map.of("error",error),List.of());
                 var simple=simpleJsonContents(value);
                 if(simple.error()!=null) return new Result(Map.of("error",simple.error()),List.of());
-                value=simple.value();
+                value=canonicalNbtOptions(simple.value());
             } else {
                 try { value=JsonReader.parseComponent(json); }
                 catch(IllegalArgumentException syntax) { throw outside(); }
@@ -130,8 +132,22 @@ final class TextLiteralOracle {
         if(!(value instanceof Map<?,?> map)) return null;
         if(map.get("selector") instanceof String selector&&Set.of("type","selector","separator").containsAll(map.keySet()))
             return selectorProblem(map,selector,language);
-        if(map.get("nbt") instanceof String path&&Set.of("type","nbt","source","entity","block","storage").containsAll(map.keySet()))
+        if(map.get("nbt") instanceof String path&&NBT_FIELDS.containsAll(map.keySet()))
             return nbtProblem(map,path,language);
+        if("object".equals(map.get("type"))&&Set.of("type","object","fallback").containsAll(map.keySet())
+                &&(map.get("fallback")==null||map.get("fallback") instanceof String)) {
+            var kind=map.get("object");
+            String problem=switch(kind) {
+                case null -> "No matching codec found";
+                case String s -> switch(s) {
+                    case "atlas" -> missingJsonField(map,"sprite");
+                    case "player" -> missingJsonField(map,"player");
+                    default -> "Unknown element id: "+s;
+                };
+                default -> "Not a string: "+displayJsonPrimitive(kind);
+            };
+            return jsonMapProblem(map,problem);
+        }
         return null;
     }
 
@@ -155,16 +171,44 @@ final class TextLiteralOracle {
     private static String nbtProblem(Map<?,?> map,String path, Map<String,String> language) {
         boolean explicit="nbt".equals(map.get("type"));
         if(!explicit&&map.containsKey("type")) return null;
-        var source=map.get("source");
-        var keys=SOURCES.stream().filter(map::containsKey).toList();
-        if(keys.size()!=1||source!=null&&!source.equals(keys.getFirst())) return null;
-        String kind=keys.getFirst();
-        if(!(map.get(kind) instanceof String reference)) return null;
-        String sourceProblem=passiveSyntaxProblem(kind,reference,language);
+        String sourceProblem;
+        switch(map.get("source")) {
+            case null -> {
+                var keys=SOURCES.stream().filter(map::containsKey).toList();
+                if(keys.size()>1) return null;
+                if(keys.isEmpty()||!(map.get(keys.getFirst()) instanceof String reference))
+                    sourceProblem="No matching codec found";
+                else sourceProblem=passiveSyntaxProblem(keys.getFirst(),reference,language)==null?null:"No matching codec found";
+            }
+            case String kind -> {
+                if(!SOURCES.contains(kind)) sourceProblem="Unknown element id: "+kind;
+                else if(map.get(kind) instanceof String reference) sourceProblem=passiveSyntaxProblem(kind,reference,language);
+                else if(map.get(kind)==null) sourceProblem=missingJsonField(map,kind);
+                else sourceProblem="Not a string: "+displayJsonPrimitive(map.get(kind));
+            }
+            default -> sourceProblem="Not a string: "+displayJsonPrimitive(map.get("source"));
+        }
         String pathProblem=passiveSyntaxProblem("nbt",path,language);
-        if(sourceProblem!=null&&pathProblem!=null) return null;
-        String problem=pathProblem!=null?pathProblem:sourceProblem==null?null:source==null?"No matching codec found":sourceProblem;
+        String problem=sourceProblem==null?pathProblem:pathProblem==null?sourceProblem:sourceProblem+"; "+pathProblem;
+        if(problem==null&&Boolean.TRUE.equals(map.get("interpret"))&&Boolean.TRUE.equals(map.get("plain")))
+            problem="'interpret' and 'plain' flags can't be both on";
         return problem==null?null:jsonMapProblem(map,explicit?problem:"No matching codec found");
+    }
+
+    private static Object canonicalNbtOptions(Object value) {
+        if(!(value instanceof Map<?,?> map)||!(map.get("nbt") instanceof String)||!NBT_FIELDS.containsAll(map.keySet())
+                ||map.get("type")!=null&&!"nbt".equals(map.get("type"))) return value;
+        var copy=new LinkedHashMap<>(map);
+        for(String flag:List.of("plain","interpret")) if(!(map.get(flag) instanceof Boolean)) copy.remove(flag);
+        var separator=map.get("separator");
+        if(separator==null||separator instanceof NumberToken||separator instanceof Boolean) copy.remove("separator");
+        if(copy.get("source")==null) copy.remove("source");
+        if(copy.get("type")==null) copy.remove("type");
+        return copy;
+    }
+
+    private static String missingJsonField(Map<?,?> map,String field) {
+        return "No key "+field+" in MapLike["+displayJsonPrimitive(map)+"]";
     }
 
     private static String passiveSyntaxProblem(String kind,String pattern,Map<String,String> language) {
@@ -199,7 +243,7 @@ final class TextLiteralOracle {
             String field=named.equals("translatable")?"translate":named;
             if(!(map.get(field) instanceof String)) {
                 String problem=map.get(field)!=null?"Not a string: "+displayJsonPrimitive(map.get(field))
-                        :"No key "+field+" in MapLike["+displayJsonPrimitive(map)+"]";
+                        :missingJsonField(map,field);
                 return new SimpleContents(null,jsonMapProblem(map,problem));
             }
             if(field.equals("translate")&&map.get("with")!=null&&!(map.get("with") instanceof List<?>))
