@@ -2,6 +2,7 @@ package calcite.world;
 
 import calcite.wire.NbtCodec.CompoundTag;
 import calcite.wire.NbtCodec.StringTag;
+import calcite.wire.NbtCodec.Tag;
 import calcite.wire.ScalarItemStacks.BookText;
 import calcite.wire.ScalarItemStacks.Value;
 import calcite.wire.ScalarItemStacks.WritableBook;
@@ -55,6 +56,46 @@ final class StockBooks {
         }
         if (error != null) return Parsed.bad(error);
         return new Parsed(new WrittenBook(title.value(),author,generation,pages.values(),resolved),null);
+    }
+
+    static Parsed readStyled(Object value, boolean nbt) {
+        var fields = record(value);
+        if (fields == null || !fields.containsKey("title") || !fields.containsKey("author")
+                || !fields.keySet().stream().allMatch(List.of("title","author","generation","resolved","pages")::contains)) return null;
+        var title = filterable(fields.get("title"), nbt, StockBookCodec.TITLE, false);
+        var author = string(fields.get("author"));
+        Object gen = fields.get("generation");
+        var generation = gen == null ? Integer.valueOf(0) : StockItemData.intValue(gen, nbt);
+        if (title == null || title.error() != null || author == null || generation == null || generation < 0 || generation > 3
+                || !StockBookCodec.paired(author) || author.length() > StockBookCodec.TEXT) return null;
+        Boolean resolved = StockItemData.booleanField(fields, "resolved", nbt, false);
+        if (resolved == null) return null;
+        List<?> rawPages = fields.containsKey("pages") ? StockItemText.elements(fields.get("pages"), nbt) : List.of();
+        if (rawPages == null || rawPages.size() > StockBookCodec.PAGES) return null;
+        var pages = new ArrayList<StockBookCodec.Page>(rawPages.size());
+        for (Object raw : rawPages) {
+            var filter = record(raw);
+            if (filter != null && filter.containsKey("raw")) {
+                if (filter.size() > (filter.containsKey("filtered") ? 2 : 1)) return null;
+                Tag visible = passive(filter.get("raw"), nbt);
+                Tag filtered = filter.containsKey("filtered") ? passive(filter.get("filtered"), nbt) : null;
+                if (visible == null || filter.containsKey("filtered") && filtered == null) return null;
+                pages.add(new StockBookCodec.Page(visible, filtered));
+            } else {
+                Tag page = passive(raw, nbt);
+                if (page == null) return null;
+                pages.add(new StockBookCodec.Page(page, null));
+            }
+        }
+        try { return new Parsed(new StockBookCodec.StyledBook(title.value(), author, generation, pages, resolved), null); }
+        catch (IllegalArgumentException outside) { return null; }
+    }
+
+    private static Tag passive(Object raw, boolean nbt) {
+        var plain = contents(raw, true);
+        if (plain != null && bounds(plain, StockBookCodec.TEXT, true) == null) return new StringTag(plain);
+        var label = StockItemData.passiveLabel(raw, nbt);
+        return label == null ? null : label.saved();
     }
 
     private static Pages pages(Object raw, boolean nbt, boolean written) {

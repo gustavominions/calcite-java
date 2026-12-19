@@ -17,7 +17,7 @@ import java.util.TreeMap;
 
 /** Opt-in stock scalar subset of published items v1. Unsupported cases are not successful results. */
 public final class ItemsStockOracle {
-    private static final int TEXT_LIMIT = 64 << 10, STOCK_WIRE_LIMIT = 512;
+    private static final int TEXT_LIMIT = 64 << 10, STOCK_WIRE_LIMIT = 64 << 10;
     private static final ScalarItemStacks REGISTRY = ScalarItemStacks.builtin();
     private static final Map<Integer, String> NAMES = names();
 

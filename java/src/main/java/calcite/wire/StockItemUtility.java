@@ -20,7 +20,7 @@ public final class StockItemUtility {
     private StockItemUtility() {}
 
     public static final int MAX_ENTRIES = 64;
-    private static final Limits DEBUG_READ = new Limits(1, MAX_ENTRIES, 12 << 10, 1);
+    private static final Limits DEBUG_READ = new Limits(1, MAX_ENTRIES + 1, 12 << 10, MAX_ENTRIES);
 
     public record Target(String dimension, BlockPos position) {
         public Target {

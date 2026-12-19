@@ -23,6 +23,8 @@ import calcite.wire.StockItemOrnaments;
 import calcite.wire.StockItemOrnaments.Registry;
 import calcite.wire.StockItemContents;
 import calcite.wire.StockItemAttributes;
+import calcite.wire.StockItemSign;
+import calcite.wire.StockBookCodec;
 import calcite.wire.ScalarItemStacks.*;
 import java.math.BigDecimal;
 import java.util.ArrayList;
@@ -365,6 +367,11 @@ public final class StockItemData {
                     typed = StockItemTuning.DamageType.parse(name);
                     if (typed == null) why = "Failed to get element " + whole(name) + " from registry minecraft:damage_type";
                 }
+            } else if (type.signText()) {
+                var sign = readSign(value, nbt);
+                if (sign == null) return Read.unsupported("sign side outside the passive stock text subset");
+                typed = sign.value();
+                why = sign.error();
             } else if (type.attributeData()) {
                 var attributes = readAttributes(type, value, nbt);
                 if (attributes == null) return Read.unsupported("attribute data outside the passive stock component subset");
@@ -399,7 +406,8 @@ public final class StockItemData {
                 typed = new BreakSound(id);
             } else if (type == Component.WRITABLE_BOOK || type == Component.WRITTEN_BOOK) {
                 var book = StockBooks.read(value, nbt, type == Component.WRITTEN_BOOK);
-                if (book == null) return Read.unsupported("only plain stock book title and pages are projected");
+                if (book == null && tree.extended && type == Component.WRITTEN_BOOK) book = StockBooks.readStyled(value, nbt);
+                if (book == null) return Read.unsupported("book outside the passive stock text subset");
                 typed = book.book();
                 why = book.error();
             } else if (type == Component.BEES) {
@@ -468,7 +476,7 @@ public final class StockItemData {
     }
 
     private static boolean oracleOnly(Component type) {
-        return type.variant() != null || type.inertMetadata() || type.brewData() || type.tuning() || type.utility() || type.ornament() || type.stockContents() || type.attributeData() || type == Component.CUSTOM_MODEL_DATA
+        return type.variant() != null || type.inertMetadata() || type.brewData() || type.tuning() || type.utility() || type.ornament() || type.stockContents() || type.attributeData() || type.signText() || type == Component.CUSTOM_MODEL_DATA
                 || type == Component.NOTE_BLOCK_SOUND || type == Component.TOOLTIP_STYLE;
     }
 
@@ -542,6 +550,45 @@ public final class StockItemData {
 
     private record Utility(Value value, String error) {}
 
+    private static Utility readSign(Object raw, boolean nbt) {
+        var fields = record(raw);
+        if (fields == null || !fields.keySet().stream().allMatch(Set.of("messages","filtered_messages","color","has_glowing_text")::contains))
+            return null;
+        Object value = fields.get("messages");
+        if (!fields.containsKey("messages")) return new Utility(null, "No key messages in MapLike[" + display(raw,nbt) + "]");
+        List<?> messages = StockItemText.elements(value, nbt);
+        if (messages == null) return new Utility(null, StockItemText.notList(value, nbt));
+        if (messages.size() != StockItemSign.LINES)
+            return new Utility(null, "List is too " + (messages.size() < 4 ? "short" : "long") + ": "
+                    + messages.size() + ", expected range [4-4]");
+        var lines = signLines(messages, nbt);
+        if (lines == null) return null;
+        List<StockItemLabel> filteredLines = null;
+        if (fields.containsKey("filtered_messages")) {
+            var filtered = StockItemText.elements(fields.get("filtered_messages"), nbt);
+            if (filtered != null && filtered.size() == StockItemSign.LINES) {
+                filteredLines = signLines(filtered, nbt);
+                if (filteredLines == null) return null;
+            }
+        }
+        String color = fields.containsKey("color") ? string(fields.get("color")) : "black";
+        if (color == null) return null;
+        DyeColor dye = DyeColor.fromSaved(color);
+        if (dye == null) return new Utility(null,"Unknown element name: " + color);
+        Boolean glow = booleanField(fields, "has_glowing_text", nbt, false);
+        return glow == null ? null : new Utility(new StockItemSign(lines,filteredLines,dye,glow), null);
+    }
+
+    private static List<StockItemLabel> signLines(List<?> lines, boolean nbt) {
+        var parsed = new ArrayList<StockItemLabel>(StockItemSign.LINES);
+        for (Object line : lines) {
+            var label = passiveLabel(line, nbt);
+            if (label == null) return null;
+            parsed.add(label);
+        }
+        return parsed;
+    }
+
     private static Utility readAttributes(Component type, Object raw, boolean nbt) {
         if (type != Component.ATTRIBUTE_MODIFIERS) {
             var fields = record(raw);
@@ -596,7 +643,7 @@ public final class StockItemData {
         return errors == null ? new Utility(new StockItemAttributes.Modifiers(modifiers), null) : new Utility(null, errors);
     }
 
-    private static StockItemLabel passiveLabel(Object value, boolean nbt) {
+    static StockItemLabel passiveLabel(Object value, boolean nbt) {
         if (value == null) return null;
         var literal = StockItemText.read(value, nbt);
         if (literal != null && literal.error() == null) return new StockItemLabel(literal.text().saved());
@@ -1104,6 +1151,16 @@ public final class StockItemData {
             case StockItemContents.Loot loot -> loot.saved();
             case StockItemAttributes.Modifiers modifiers -> modifiers.saved();
             case StockItemAttributes.Animation animation -> animation.saved();
+            case StockItemSign sign -> sign.saved();
+            case StockBookCodec.StyledBook book -> {
+                var fields = new HashMap<String,Tag>();
+                fields.put("title", savedBookText(book.title()));
+                fields.put("author", new StringTag(book.author()));
+                if (book.generation() != 0) fields.put("generation", new IntTag(book.generation()));
+                if (!book.pages().isEmpty()) fields.put("pages", new ListTag(10, book.pages().stream().map(p -> (Tag)savedStyledPage(p)).toList()));
+                if (book.resolved()) fields.put("resolved", new ByteTag((byte)1));
+                yield new CompoundTag(fields);
+            }
             case StockItemTuning.Charge charge -> new FloatTag(charge.value());
             case StockItemTuning.DamageType type -> new StringTag(type.name());
             case StockItemTuning.UseEffects use -> {
@@ -1348,6 +1405,34 @@ public final class StockItemData {
             case StockItemContents.Recipes recipes -> { return hashMetadata(recipes.saved()); }
             case StockItemContents.Loot loot -> { return hashMetadata(loot.saved()); }
             case StockItemAttributes.Animation animation -> { return hashMetadata(animation.saved()); }
+            case StockItemSign sign -> {
+                var fields = new ArrayList<HashEntry>();
+                fields.add(new HashEntry(hashString("messages"), hashPassiveList(sign.messages())));
+                if (sign.filtered() != null) fields.add(new HashEntry(hashString("filtered_messages"), hashPassiveList(sign.filtered())));
+                fields.add(new HashEntry(hashString("color"), hashString(sign.color().saved())));
+                fields.add(new HashEntry(hashString("has_glowing_text"), hash(new FlagValue(sign.glowing()))));
+                return hashMap(fields);
+            }
+            case StockBookCodec.StyledBook book -> {
+                var fields = new ArrayList<HashEntry>();
+                fields.add(new HashEntry(hashString("title"), hashBookText(book.title())));
+                fields.add(new HashEntry(hashString("author"), hashString(book.author())));
+                if (book.generation() != 0) fields.add(new HashEntry(hashString("generation"), hash(new NumberValue(book.generation()))));
+                if (!book.pages().isEmpty()) {
+                    var list = new CRC32C();
+                    list.update(4);
+                    for (var page : book.pages()) {
+                        var parts = new ArrayList<HashEntry>();
+                        parts.add(new HashEntry(hashString("raw"), hashLabel(page.raw())));
+                        if (page.filtered() != null) parts.add(new HashEntry(hashString("filtered"), hashLabel(page.filtered())));
+                        littleInt(list, hashMap(parts));
+                    }
+                    list.update(5);
+                    fields.add(new HashEntry(hashString("pages"), (int)list.getValue()));
+                }
+                if (book.resolved()) fields.add(new HashEntry(hashString("resolved"), hash(new FlagValue(true))));
+                return hashMap(fields);
+            }
             case StockItemAttributes.Modifiers modifiers -> {
                 h.update(4);
                 for (var modifier : modifiers.entries()) littleInt(h, hashModifier(modifier));
@@ -1470,6 +1555,21 @@ public final class StockItemData {
     }
 
     private static void metadataLong(CRC32C h,long x) { littleInt(h,(int)x);littleInt(h,(int)(x>>>32)); }
+
+    private static CompoundTag savedStyledPage(StockBookCodec.Page page) {
+        var fields = new HashMap<String,Tag>();
+        fields.put("raw", page.raw());
+        if (page.filtered() != null) fields.put("filtered", page.filtered());
+        return new CompoundTag(fields);
+    }
+
+    private static int hashPassiveList(List<StockItemLabel> values) {
+        var list = new CRC32C();
+        list.update(4);
+        for (var text : values) littleInt(list, hashLabel(text.saved()));
+        list.update(5);
+        return (int)list.getValue();
+    }
 
     private static CompoundTag savedBookText(BookText text) {
         var fields = new HashMap<String,Tag>();
@@ -1737,7 +1837,7 @@ public final class StockItemData {
         return icon == null ? null : new Details(duration, amplifier & 255, ambient, particles, icon);
     }
 
-    private static Boolean booleanField(Map<?,?> fields, String key, boolean nbt, boolean fallback) {
+    static Boolean booleanField(Map<?,?> fields, String key, boolean nbt, boolean fallback) {
         if (!fields.containsKey(key)) return fallback;
         Object raw = fields.get(key);
         if (!nbt) return raw instanceof Boolean b ? b : null;

@@ -3,6 +3,9 @@ package calcite.wire;
 import calcite.wire.ScalarItemStacks.BookText;
 import calcite.wire.ScalarItemStacks.WritableBook;
 import calcite.wire.ScalarItemStacks.WrittenBook;
+import calcite.wire.ScalarItemStacks.Value;
+import calcite.wire.NbtCodec.*;
+import java.util.Objects;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
@@ -11,8 +14,77 @@ import java.util.List;
 public final class StockBookCodec {
     public static final int PAGES = 100, TITLE = 32, WRITABLE_PAGE = 1024, TEXT = 32767;
     private static final NbtCodec.Limits PLAIN_PAGE = new NbtCodec.Limits(1, 1, 65538, 1);
+    private static final NbtCodec.Limits PASSIVE_PAGE = new NbtCodec.Limits(14, 384, 65538, 64);
 
     private StockBookCodec() {}
+
+    public record Page(Tag raw, Tag filtered) {
+        public Page {
+            raw = passivePage(raw);
+            if (filtered != null) filtered = passivePage(filtered);
+        }
+    }
+    public record StyledBook(BookText title, String author, int generation, List<Page> pages, boolean resolved) implements Value {
+        public StyledBook {
+            Objects.requireNonNull(title);
+            Objects.requireNonNull(author);
+            pages = List.copyOf(pages);
+            if (!valid(title, TITLE, false) || !validString(author, TEXT, false)
+                    || generation < 0 || generation > 3 || pages.size() > PAGES)
+                throw new IllegalArgumentException("passive written book metadata outside bounds");
+        }
+    }
+    private static Tag passivePage(Tag tag) {
+        if (tag instanceof StringTag plain && validString(plain.value(), TEXT, true)) return plain;
+        return new StockItemLabel(tag).saved();
+    }
+
+    static Value readProjectedWritten(PacketReader r) throws ProtocolException {
+        var title = readString(r, TITLE);
+        String author = r.string(TEXT);
+        int generation = r.varInt();
+        int count = r.count(PAGES);
+        var projected = new ArrayList<Page>(count);
+        var plain = new ArrayList<BookText>(count);
+        for (int i = 0; i < count; i++) {
+            var raw = readProjectedPage(r);
+            var filtered = r.bool() ? readProjectedPage(r) : null;
+            projected.add(new Page(raw, filtered));
+            if (raw instanceof StringTag text && (filtered == null || filtered instanceof StringTag)) {
+                plain.add(new BookText(text.value(), filtered == null ? null : ((StringTag) filtered).value()));
+            }
+        }
+        boolean resolved = r.bool();
+        if (plain.size() == count) return new WrittenBook(title, author, generation, plain, resolved);
+        if (generation < 0 || generation > 3) throw new ProtocolException("stock book generation outside bounds");
+        return new StyledBook(title, author, generation, projected, resolved);
+    }
+
+    private static Tag readProjectedPage(PacketReader r) throws ProtocolException {
+        try {
+            var raw = NbtCodec.readNetwork(r, PASSIVE_PAGE);
+            if (raw instanceof StringTag text && validString(text.value(), TEXT, true)) return text;
+            var result = StockItemLabel.project(raw);
+            if (result != null && result.error() == null && result.tag() != null) return passivePage(result.tag());
+        } catch (IOException | IllegalArgumentException outside) { }
+        throw new ProtocolException("written page outside the passive stock text subset");
+    }
+
+    static void writeProjectedWritten(PacketWriter w, StyledBook book) throws ProtocolException {
+        writeString(w, book.title(), TITLE);
+        w.string(book.author(), TEXT).varInt(book.generation()).varInt(book.pages().size());
+        for (var page : book.pages()) {
+            writeProjectedPage(w, page.raw());
+            w.bool(page.filtered() != null);
+            if (page.filtered() != null) writeProjectedPage(w, page.filtered());
+        }
+        w.bool(book.resolved());
+    }
+
+    private static void writeProjectedPage(PacketWriter w, Tag page) throws ProtocolException {
+        try { w.raw(NbtCodec.writeNetwork(page)); }
+        catch (IOException outside) { throw new ProtocolException("cannot write passive stock book page"); }
+    }
 
     static WritableBook readWritable(PacketReader r) throws ProtocolException {
         return new WritableBook(readPages(r, false));
