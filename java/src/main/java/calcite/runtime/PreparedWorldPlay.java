@@ -370,7 +370,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
             orbTracker=new LiveOrbTracker(StatisticRegistry.VANILLA_26_4_1.entityTypeId("minecraft:experience_orb"));
             fireworkTracker=new LiveFireworkTracker(StatisticRegistry.VANILLA_26_4_1.entityTypeId("minecraft:firework_rocket"));
             snowballTracker=new LiveSnowballTracker(StatisticRegistry.VANILLA_26_4_1.entityTypeId("minecraft:snowball"));
-            residentMobTracker=new LiveResidentMobTracker();
+            residentMobTracker=new LiveResidentMobTracker(ticketRegistries);
             vitals = new StockPlayVitals(joined.savedData(),new LivePlayerEnvironment.Rules(
                     prepared.environmentalDamage("drowning_damage"),prepared.environmentalDamage("fire_damage"),
                     prepared.environmentalDamage("fall_damage")));

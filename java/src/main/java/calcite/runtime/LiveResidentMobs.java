@@ -26,7 +26,37 @@ final class LiveResidentMobs {
     record View(int entity,UUID uuid,String type,Vec3 position,Vec3 velocity,float yaw,boolean ground,
                 float health,int color,boolean sheared,boolean ageLocked,boolean baby,long hearts,long grazing,
                 long growthSequence,List<AnimalGrowth.Particle> growthParticles,
-                long eggSequence,LiveItemEntities.ResidentSound eggSound) {}
+                long eggSequence,LiveItemEntities.ResidentSound eggSound,Appearance appearance) {}
+    record Appearance(String family,String variant,String sound) {
+        static Appearance load(String species,Map<String,Tag> fields){
+            String extraSound=switch(species){
+                case "minecraft:chicken" -> "minecraft:picky";
+                case "minecraft:cow" -> "minecraft:moody";
+                case "minecraft:pig" -> "minecraft:mini";
+                default -> null;
+            };
+            if(extraSound==null)return null;
+            String variant=key(fields.get("variant"),"minecraft:temperate");
+            if(!variant.equals("minecraft:warm")&&!variant.equals("minecraft:cold"))variant="minecraft:temperate";
+            String family=species.substring("minecraft:".length());
+            String sound=key(fields.get("sound_variant"),"minecraft:classic");
+            if(!sound.equals(extraSound)&&!(family.equals("pig")&&sound.equals("minecraft:big")))sound="minecraft:classic";
+            return new Appearance(family,variant,sound);
+        }
+        private static String key(Tag tag,String fallback){
+            if(!(tag instanceof StringTag name)||name.value().isEmpty())return fallback;
+            String value=name.value();
+            return value.startsWith(":")?"minecraft"+value:value.contains(":")?value:"minecraft:"+value;
+        }
+        String egg(){
+            if(!family.equals("chicken"))return null;
+            return switch(variant){
+                case "minecraft:warm" -> "minecraft:brown_egg";
+                case "minecraft:cold" -> "minecraft:blue_egg";
+                default -> "minecraft:egg";
+            };
+        }
+    }
     record Hit(int entity,UUID uuid,double fraction) {}
     record Target(int entity,UUID uuid,String type,Vec3 position,Aabb box,float health,int color,boolean sheared,
                   boolean baby) {}
@@ -39,6 +69,7 @@ final class LiveResidentMobs {
         final AnimalGrowth growth;
         final Random growthRandom;
         final SheepGrazing grazing;
+        final Appearance appearance;
         final String chickenEgg;
         final boolean jockey,silent;
         WorldgenRandom.Legacy sheepRandom;
@@ -59,7 +90,8 @@ final class LiveResidentMobs {
             if(grazing!=null)sheepRandom=new WorldgenRandom.Legacy(uuid.getLeastSignificantBits());
             sheared=grazing!=null&&EntityNumbers.byteOr(original.children().get("Sheared"),0)!=0;
             var fields=original.children();
-            chickenEgg=name.equals("minecraft:chicken")?eggFor(fields.get("variant")):null;
+            appearance=Appearance.load(name,fields);
+            chickenEgg=appearance==null?null:appearance.egg();
             jockey=chickenEgg!=null&&EntityNumbers.byteOr(fields.get("IsChickenJockey"),0)!=0;
             silent=EntityNumbers.byteOr(fields.get("Silent"),0)!=0;
             if(chickenEgg!=null)eggTime=EntityNumbers.intOr(fields.get("EggLayTime"),6000+growthRandom.nextInt(6000));
@@ -77,7 +109,7 @@ final class LiveResidentMobs {
         }
         Aabb box(){double w=width()/2;return new Aabb(pos.x()-w,pos.y(),pos.z()-w,pos.x()+w,pos.y()+height(),pos.z()+w);}
         View view(){return new View(id,uuid,name,pos,velocity,yaw,ground,health,color,sheared,
-                growth!=null&&growth.locked(),baby(),hearts,grazes,growthSequence,growthParticles,eggSequence,eggSound);}
+                growth!=null&&growth.locked(),baby(),hearts,grazes,growthSequence,growthParticles,eggSequence,eggSound,appearance);}
         CompoundTag save(){
             var f=new LinkedHashMap<String,Tag>(original.children());
             f.put("Pos",vector(pos));f.put("Motion",vector(velocity));
@@ -88,19 +120,15 @@ final class LiveResidentMobs {
                 f.put("Sheared",new ByteTag((byte)(sheared?1:0)));f.put("Color",new ByteTag((byte)color));
             }
             if(growth!=null)growth.saveFields(f);
+            if(appearance!=null){
+                f.put("variant",new StringTag(appearance.variant()));
+                f.put("sound_variant",new StringTag(appearance.sound()));
+            }
             if(chickenEgg!=null){
                 f.put("IsChickenJockey",new ByteTag((byte)(jockey?1:0)));
                 f.put("EggLayTime",new IntTag(eggTime));
             }
             return new CompoundTag(f);
-        }
-        private static String eggFor(Tag variant){
-            String name=variant instanceof StringTag key?key.value():"minecraft:temperate";
-            return switch(name){
-                case "warm","minecraft:warm" -> "minecraft:brown_egg";
-                case "cold","minecraft:cold" -> "minecraft:blue_egg";
-                default -> "minecraft:egg";
-            };
         }
     }
     private final LiveItemEntities.World world;

@@ -2,6 +2,7 @@ package calcite.runtime;
 
 import calcite.game.Vec3;
 import calcite.wire.PackedVelocity;
+import calcite.wire.PinnedVanillaRegistrySnapshot;
 import calcite.wire.PlayEntityMetadata;
 import calcite.wire.PlayEntityPackets;
 import calcite.wire.PlayJoinBootstrap;
@@ -14,6 +15,8 @@ import java.util.function.Predicate;
 /** Tracks supported living residents only in columns sent to this viewer. */
 final class LiveResidentMobTracker {
     private final Map<UUID,LiveResidentMobs.View> known=new HashMap<>();
+    private final PinnedVanillaRegistrySnapshot registry;
+    LiveResidentMobTracker(PinnedVanillaRegistrySnapshot registry){this.registry=Objects.requireNonNull(registry);}
     void reset(){known.clear();}
     boolean knows(int entity){return known.values().stream().anyMatch(v->v.entity()==entity);}
     List<byte[]> refresh(List<LiveResidentMobs.View> mobs,Vec3 viewer,Predicate<ChunkPos> sent)throws IOException{
@@ -35,7 +38,8 @@ final class LiveResidentMobTracker {
                 if(!old.velocity().equals(mob.velocity()))
                     out.add(PlayEntityPackets.write(new PlayEntityPackets.Velocity(mob.entity(),false,vec(mob.velocity()))));
                 if(old.baby()!=mob.baby()||old.health()!=mob.health()||old.ageLocked()!=mob.ageLocked()
-                        ||old.sheared()!=mob.sheared()||old.color()!=mob.color()){
+                        ||old.sheared()!=mob.sheared()||old.color()!=mob.color()
+                        ||!Objects.equals(old.appearance(),mob.appearance())){
                     out.add(metadata(mob));
                 }
                 if(old.health()!=mob.health()){
@@ -78,6 +82,21 @@ final class LiveResidentMobTracker {
         if(mob.type().equals("minecraft:sheep")){
             byte wool=(byte)(mob.color()|(mob.sheared()?16:0));
             fields.add(new PlayEntityMetadata.Field(18,new PlayEntityMetadata.Tiny(wool)));
+        }
+        var appearance=mob.appearance();
+        if(appearance!=null){
+            int slot=appearance.family().equals("pig")?19:18;
+            int serializer=switch(appearance.family()){
+                case "cow" -> 23;
+                case "pig" -> 28;
+                case "chicken" -> 30;
+                default -> throw new IllegalStateException("unsupported farm appearance");
+            };
+            String registryName="minecraft:"+appearance.family();
+            registry.networkId(registryName+"_variant",appearance.variant()).ifPresent(id->
+                    fields.add(new PlayEntityMetadata.Field(slot,new PlayEntityMetadata.IntegerField(serializer,id))));
+            registry.networkId(registryName+"_sound_variant",appearance.sound()).ifPresent(id->
+                    fields.add(new PlayEntityMetadata.Field(slot+1,new PlayEntityMetadata.IntegerField(serializer+1,id))));
         }
         return PlayEntityMetadata.write(new PlayEntityMetadata.Update(mob.entity(),fields));
     }
