@@ -104,6 +104,21 @@ final class PlacedBlockFeature {
             case "minecraft:speleothem_cluster" -> new PointedCaveDecoration.Cluster(m,facts)::place;
             case "minecraft:vines" -> WorldIceAndVines::vine;
             case "minecraft:blue_ice" -> WorldIceAndVines::blueIce;
+            case "minecraft:spike" -> {
+                int state=SurfaceAssets.state(m.get("state"));
+                var on=predicates.read(m.get("can_place_on"));
+                var replace=predicates.read(m.get("can_replace"));
+                yield (w,r,p)->WorldIceAndVines.spike(w,r,p,state,on,replace);
+            }
+            case "minecraft:coral_tree","minecraft:coral_claw" -> {
+                var coral=new CoralDecoration(nested(m.get("feature"),nesting));
+                yield ClimateRouter.qualified(SurfaceAssets.text(m.get("type"))).equals("minecraft:coral_tree")
+                        ? coral::tree : coral::claw;
+            }
+            case "minecraft:iceberg" -> {
+                int state=SurfaceAssets.state(m.get("state"));
+                yield (w,r,p)->new IcebergDecoration(state).place(w,r,p);
+            }
             case "minecraft:monster_room" -> DungeonDecoration::place;
             case "minecraft:geode" -> new GeodeDecoration(m,providers,facts)::place;
             case "minecraft:lake" -> OverworldDecoration.Lake.read(m,providers,predicates)::place;

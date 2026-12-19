@@ -38,4 +38,40 @@ final class WorldIceAndVines {
         }
         return true;
     }
+    static boolean spike(FeatureRegion w,WorldgenRandom r,Pos p,int material,
+                         FeaturePredicates.Test on,FeaturePredicates.Test replace) {
+        int y=p.y();
+        while(air(w,new Pos(p.x(),y,p.z()))&&y>w.level().minY()+2)y--;
+        if(!on.at(w,new Pos(p.x(),y,p.z())))return false;
+        y+=r.nextInt(4);
+        int height=r.nextInt(4)+7,width=height/4+r.nextInt(2);
+        if(width>1&&r.nextInt(60)==0)y+=10+r.nextInt(30);
+        for(int dy=0;dy<height;dy++) {
+            float scale=(1f-(float)dy/height)*width;
+            int span=(int)Math.ceil(scale);
+            for(int dx=-span;dx<=span;dx++)for(int dz=-span;dz<=span;dz++) {
+                float ax=Math.abs(dx)-.25f,az=Math.abs(dz)-.25f;
+                if(!(dx==0&&dz==0)&&ax*ax+az*az>scale*scale)continue;
+                boolean edge=dx== -span||dx==span||dz== -span||dz==span;
+                if(edge&&r.nextFloat()>.75f)continue;
+                Pos at=new Pos(p.x()+dx,y+dy,p.z()+dz);
+                if(air(w,at)||replace.at(w,at))w.set(at,material,3);
+                if(dy!=0&&span>1) {
+                    Pos lower=new Pos(at.x(),y-dy,at.z());
+                    if(air(w,lower)||replace.at(w,lower))w.set(lower,material,3);
+                }
+            }
+        }
+        int pillar=Math.clamp(width-1,0,1);
+        for(int dx=-pillar;dx<=pillar;dx++)for(int dz=-pillar;dz<=pillar;dz++) {
+            int cy=y-1,run=Math.abs(dx)==1&&Math.abs(dz)==1?r.nextInt(5):50;
+            while(cy>50) {
+                Pos at=new Pos(p.x()+dx,cy,p.z()+dz);
+                if(!air(w,at)&&!replace.at(w,at)&&w.state(at)!=material)break;
+                w.set(at,material,3);cy--;
+                if(--run<=0) { cy-=r.nextInt(5)+1;run=r.nextInt(5); }
+            }
+        }
+        return true;
+    }
 }
