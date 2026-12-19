@@ -10,8 +10,9 @@ import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
-import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -26,16 +27,22 @@ public final class ItemEntityAnvil {
             entities = List.copyOf(entities);
         }
     }
+    private record Publication(byte[] payload,byte[] inlineClear) {}
+    private record Region(int x,int z) {}
     private final Path directory;
     public ItemEntityAnvil(Path directory) { this.directory = Objects.requireNonNull(directory).toAbsolutePath().normalize(); }
 
     public synchronized Snapshot read(ChunkPos pos) throws IOException {
         var bytes = bytes(pos);
-        if (bytes.isEmpty()) {
-            var root = EntityChunkData.writeCurrent(pos, List.of());
-            return new Snapshot(pos, Optional.empty(), root, List.of());
-        }
-        var named = NbtCodec.readNamed(bytes.orElseThrow(), NbtCodec.DEFAULT_LIMITS);
+        return bytes.isEmpty() ? absent(pos) : decode(pos,bytes.orElseThrow());
+    }
+
+    private static Snapshot absent(ChunkPos pos) {
+        return new Snapshot(pos,Optional.empty(),EntityChunkData.writeCurrent(pos,List.of()),List.of());
+    }
+
+    private static Snapshot decode(ChunkPos pos,byte[] bytes)throws IOException {
+        var named = NbtCodec.readNamed(bytes, NbtCodec.DEFAULT_LIMITS);
         if (!(named.tag() instanceof CompoundTag root)) throw new IOException("entity sidecar root is not a compound");
         try {
             var decoded = EntityChunkData.readCurrent(pos, root);
@@ -44,7 +51,7 @@ public final class ItemEntityAnvil {
                     || list.elements().size() != decoded.entities().size()
                     || (!list.elements().isEmpty() && list.elementType() != 10))
                 throw new IOException("unsafe entity sidecar at " + pos);
-            return new Snapshot(pos, Optional.of(SavedWorldWritePlan.digest(bytes.orElseThrow())), root, decoded.entities());
+            return new Snapshot(pos, Optional.of(SavedWorldWritePlan.digest(bytes)), root, decoded.entities());
         } catch (IllegalArgumentException invalid) { throw new IOException("unsupported entity sidecar at " + pos, invalid); }
     }
     /** Install generated entities only into an absent sidecar, preserving every existing section. */
@@ -65,6 +72,12 @@ public final class ItemEntityAnvil {
             return Optional.empty();
         }
     }
+
+    private byte[] clearWitness(AnvilRegionFile region,ChunkPos pos)throws IOException {
+        if(!Files.notExists(directory.resolve(pos.externalFilename()),LinkOption.NOFOLLOW_LINKS))
+            throw new IOException("entity slot clear refuses an external or orphan sidecar at "+pos);
+        return region.readInlineRecord(pos).orElseThrow(()->new IOException("entity slot disappeared before clear at "+pos));
+    }
     /**
      * Compare all inputs and prepare all compressed bodies before writing any member. A failed
      * multi-region write can be partial and must be treated as an uncertain world save.
@@ -74,51 +87,78 @@ public final class ItemEntityAnvil {
         if (!before.keySet().equals(entities.keySet())) throw new IllegalArgumentException("entity write keys differ");
         Objects.requireNonNull(beginWrite);
         var ordered = before.keySet().stream().sorted(Comparator.comparingInt(ChunkPos::x).thenComparingInt(ChunkPos::z)).toList();
-        var roots = new LinkedHashMap<ChunkPos,CompoundTag>();
-        var payloads = new HashMap<ChunkPos,byte[]>();
+        var result = new LinkedHashMap<ChunkPos,Snapshot>();
+        var edits = new LinkedHashMap<ChunkPos,Publication>();
+        var clearRegions = new HashSet<Region>();
         for (var pos : ordered) {
             var prior = before.get(pos);
             if (!pos.equals(prior.position()) || !read(pos).digest().equals(prior.digest()))
                 throw new IOException("entity sidecar changed before save at " + pos);
-            var fields = new LinkedHashMap<String,Tag>(prior.root().children());
             var rows = new ArrayList<Tag>(entities.get(pos));
-            fields.put("Entities", new ListTag(rows.isEmpty() ? 0 : 10, rows));
+            if(rows.isEmpty()){
+                // EntityStorage clears a known slot, but never materializes an already absent one.
+                var empty=absent(pos);
+                result.put(pos,empty);
+                if(prior.digest().isPresent()){
+                    try(var region=AnvilRegionFile.openReadOnly(directory,pos.regionX(),pos.regionZ())){
+                        if(!region.diagnostics().isEmpty())throw new IOException("unsafe entity region at "+pos);
+                        byte[] witness=clearWitness(region,pos);
+                        if(!region.read(pos).map(SavedWorldWritePlan::digest).equals(prior.digest()))
+                            throw new IOException("entity sidecar changed before clear at "+pos);
+                        edits.put(pos,new Publication(null,witness));
+                        clearRegions.add(new Region(pos.regionX(),pos.regionZ()));
+                    }
+                }
+                continue;
+            }
+            var fields = new LinkedHashMap<String,Tag>(prior.root().children());
+            fields.put("Entities", new ListTag(10, rows));
             var root = new CompoundTag(fields);
             byte[] body = NbtCodec.writeNamed(new NbtCodec.Named("", root));
-            NbtCodec.readNamed(body, NbtCodec.DEFAULT_LIMITS);
-            roots.put(pos, root);
-            payloads.put(pos, AnvilCompression.DEFLATE.compress(body));
+            var checked=decode(pos,body);
+            result.put(pos,checked);
+            edits.put(pos,new Publication(AnvilCompression.DEFLATE.compress(body),null));
         }
-        record Region(int x, int z) {}
         var regions = new LinkedHashMap<Region,AnvilRegionFile>();
         try {
-            for (var pos : ordered) {
+            for (var entry : edits.entrySet()) {
+                var pos=entry.getKey();
+                var edit=entry.getValue();
                 var key = new Region(pos.regionX(), pos.regionZ());
                 var region = regions.get(key);
                 if (region == null) {
-                    region = AnvilRegionFile.open(directory, key.x(), key.z(), true);
+                    region = clearRegions.contains(key) ? AnvilRegionFile.openForReplay(directory,key.x(),key.z(),false)
+                            : AnvilRegionFile.open(directory, key.x(), key.z(), true);
                     regions.put(key, region);
                     if (!region.diagnostics().isEmpty()) throw new IOException("unsafe writable entity region");
                 }
-                region.checkEncodedReplacePreflight(pos, payloads.get(pos).length, AnvilCompression.DEFLATE);
+                if(edit.inlineClear()!=null)region.checkReplacePreflight(pos);
+                else region.checkEncodedReplacePreflight(pos,edit.payload().length,AnvilCompression.DEFLATE);
             }
             // Recheck after obtaining the writable handles, before the first payload.
-            for (var pos : ordered) {
+            for (var entry : edits.entrySet()) {
+                var pos=entry.getKey();
+                var edit=entry.getValue();
                 var region = regions.get(new Region(pos.regionX(), pos.regionZ()));
                 var actual = region.read(pos).map(SavedWorldWritePlan::digest);
                 if (!actual.equals(before.get(pos).digest())) throw new IOException("entity region changed at " + pos);
+                if(edit.inlineClear()!=null&&!Arrays.equals(edit.inlineClear(),clearWitness(region,pos)))
+                    throw new IOException("inline entity slot changed before clear at "+pos);
             }
-            if (!ordered.isEmpty()) beginWrite.run();
-            for (var pos : ordered) regions.get(new Region(pos.regionX(), pos.regionZ()))
-                    .writePreflightCompressed(pos, payloads.get(pos), AnvilCompression.DEFLATE, timestamp);
+            if (!edits.isEmpty()) beginWrite.run();
+            for (var entry : edits.entrySet()) {
+                var pos=entry.getKey();
+                var edit=entry.getValue();
+                var region=regions.get(new Region(pos.regionX(),pos.regionZ()));
+                if(edit.inlineClear()!=null)region.clearInlinePreflight(pos,edit.inlineClear(),timestamp);
+                else region.writePreflightCompressed(pos,edit.payload(),AnvilCompression.DEFLATE,timestamp);
+            }
         } finally {
             IOException failure = null;
             for (var region : regions.values()) try { region.close(); }
             catch (IOException error) { if (failure == null) failure = error; else failure.addSuppressed(error); }
             if (failure != null) throw failure;
         }
-        var result = new LinkedHashMap<ChunkPos,Snapshot>();
-        for (var pos : ordered) result.put(pos, read(pos));
         return Map.copyOf(result);
     }
 }

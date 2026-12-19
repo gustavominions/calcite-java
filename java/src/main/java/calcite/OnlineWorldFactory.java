@@ -168,9 +168,11 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
             public java.util.Optional<calcite.runtime.StockMiningTools> miningTools() {return java.util.Optional.of(miningTools);}
             public void tick() throws IOException { world.tick(); }
             public void completedTick(float rate,boolean sprinting)throws IOException {
-                if(metadataCheckpoint.due(rate,sprinting))
+                if(metadataCheckpoint.due(rate,sprinting)){
+                    world.checkpointEntities();
                     clockSave.checkpoint(world.gameTime(),world.clocks(),Instant.now().toEpochMilli(),
                             world.difficulty().orElseThrow().difficulty());
+                }
             }
             public void close() throws IOException {
                 long time = world.gameTime();

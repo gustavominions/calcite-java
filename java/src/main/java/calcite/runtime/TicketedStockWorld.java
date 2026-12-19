@@ -325,6 +325,11 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             check();return world(dimension).liveItems(dimension);
         }
         public void flushItemTransfers(String dimension)throws IOException {world(dimension).flushItemTransfers();}
+        /** Save each owned dirty resident section before publishing a periodic level.dat snapshot. */
+        public void checkpointEntities()throws IOException {
+            check();
+            for(var world:dimensions.values())world.flushItems();
+        }
         public boolean displaceFluid(String dimension,calcite.game.BlockPos pos,int state,StockBlockLoot loot) {
             return world(dimension).displaceFluid(pos,state,loot);
         }

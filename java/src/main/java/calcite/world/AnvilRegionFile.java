@@ -342,6 +342,19 @@ public final class AnvilRegionFile implements AutoCloseable {
     }
 
     public synchronized void clear(ChunkPos pos, int timestamp) throws IOException {
+        clear(pos,timestamp,true);
+    }
+
+    /** The ordinary entity save has already verified an inline slot and does not remove a sidecar. */
+    synchronized void clearInlinePreflight(ChunkPos pos,byte[] expected,int timestamp)throws IOException {
+        if(!Files.notExists(regionDirectory.resolve(pos.externalFilename()),LinkOption.NOFOLLOW_LINKS))
+            throw new IOException("inline clear refuses an external or orphan chunk file at "+pos);
+        if(!Arrays.equals(expected,readInlineRecord(pos).orElse(null)))
+            throw new IOException("inline clear source changed at "+pos);
+        clear(pos,timestamp,false);
+    }
+
+    private void clear(ChunkPos pos,int timestamp,boolean removeExternal)throws IOException {
         ensureWritable();
         int slot = checkedSlot(pos);
         int old = locations[slot];
@@ -351,7 +364,7 @@ public final class AnvilRegionFile implements AutoCloseable {
             timestamps[slot] = timestamp;
             dirty = true;
             writeHeader();
-            Files.deleteIfExists(regionDirectory.resolve(pos.externalFilename()));
+            if(removeExternal)Files.deleteIfExists(regionDirectory.resolve(pos.externalFilename()));
             release(old);
         } catch (IOException failure) {
             failedWrite = true;
