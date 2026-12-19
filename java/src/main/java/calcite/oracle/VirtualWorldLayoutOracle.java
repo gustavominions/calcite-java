@@ -122,7 +122,7 @@ final class VirtualWorldLayoutOracle {
             return success(draft,finalLevel,lines);
         } catch (LayoutFailure | LegacyStructureFileFix.Failure failed) {
             return failure(original,lines,failed.getMessage());
-        } catch (EmbeddedLevelPlayerOracle.Failure failed) {
+        } catch (FileFixReadFailure failed) {
             lines.addAll(failed.lines());
             return failure(original,lines,failed.getMessage());
         } catch (LegacyBuffetOptions.MalformedOptions | LegacyFlatOptions.MalformedOptions failed) {

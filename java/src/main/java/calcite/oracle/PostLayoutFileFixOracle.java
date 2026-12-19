@@ -114,7 +114,7 @@ final class PostLayoutFileFixOracle {
             packed = LegacyLevelFileFixOracle.pack(fixture.files.get(backup ? BACKUP : LEVEL));
         } catch (LegacyBuffetOptions.MalformedOptions | LegacyFlatOptions.MalformedOptions rejected) {
             return failure(fixture,startup,List.of(),rejected.getMessage());
-        } catch (EmbeddedLevelPlayerOracle.Failure rejected) {
+        } catch (FileFixReadFailure rejected) {
             return failure(fixture,startup,rejected.lines(),rejected.getMessage());
         }
         var plan = packed.plan();

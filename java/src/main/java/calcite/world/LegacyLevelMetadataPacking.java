@@ -19,7 +19,7 @@ public final class LegacyLevelMetadataPacking {
     public static int version(CompoundTag levelFile) {
         if (levelFile.children().get("Data") instanceof CompoundTag data) {
             int version = ChunkSidecarNbt.version(data, -1);
-            if ((version >= 2230 && version < 2550) || (version >= 2730 && version < 4770)) return version;
+            if (version >= 2230 && version < 4770) return version;
             if (version >= 1519 && version < 2230 && data.children().get("generatorName") instanceof StringTag name
                     && name.value().equalsIgnoreCase("flat")) return version;
             if (version >= 1343 && version < 2230 && data.children().get("generatorName") instanceof StringTag name

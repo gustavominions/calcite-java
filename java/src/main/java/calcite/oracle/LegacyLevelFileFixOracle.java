@@ -6,6 +6,7 @@ import calcite.world.LegacyLevelMetadataPacking;
 import calcite.world.LegacyFlatOptions;
 import calcite.world.LegacyBuffetOptions;
 import calcite.world.HistoricalWorldgenSettings;
+import calcite.world.HistoricalItemText;
 import calcite.world.LegacyWorldgenSettings;
 import calcite.world.SplitLevelMetadataFileFix;
 
@@ -18,6 +19,8 @@ import java.util.Map;
 /** Adds the supported boss label and stock worldgen datafixes before the metadata split. */
 final class LegacyLevelFileFixOracle {
     private LegacyLevelFileFixOracle() {}
+    private static final String UNREADABLE_2550 =
+            "java.lang.RuntimeException: Could not read the new object in add types to WorldGenData";
 
     record Result(SplitLevelMetadataFileFix.Plan plan, List<String> diagnostics) {}
 
@@ -31,6 +34,8 @@ final class LegacyLevelFileFixOracle {
             data.put("CustomBossEvents", new CompoundTag(fixed));
         }
         var diagnostics = new ArrayList<String>();
+        var rawPlayer = data.get("Player");
+        var player = rawPlayer == null ? null : EmbeddedLevelPlayerOracle.extract(rawPlayer, diagnostics);
         String settings = data.containsKey("WorldGenSettings") ? "WorldGenSettings" : "world_gen_settings";
         if (from < 4541 && data.containsKey(settings)) {
             var raw = data.get(settings);
@@ -46,14 +51,37 @@ final class LegacyLevelFileFixOracle {
                     case "buffet" -> buffet(compound, from);
                     default -> LegacyWorldgenSettings.upgrade(compound, Math.max(1519, from));
                 });
-            } else if (raw instanceof CompoundTag compound) {
-                var errors = dimensionsReadError(compound);
-                if (!errors.isEmpty()) diagnostics.add("ERROR "+String.join("; ",errors));
-                data.put(settings, HistoricalWorldgenSettings.upgrade(compound, Math.max(2551, from), 4541));
-            } else diagnostics.add("ERROR Not a map: " + CommandSnbtPrefix.print(raw));
+            } else data.put(settings, settings(raw, from, diagnostics));
         }
         return new Result(SplitLevelMetadataFileFix.plan(new CompoundTag(Map.of("Data", new CompoundTag(data))), 0,
-                player -> EmbeddedLevelPlayerOracle.extract(player,diagnostics)), List.copyOf(diagnostics));
+                ignored -> player), List.copyOf(diagnostics));
+    }
+
+    private static Tag settings(Tag raw, int from, List<String> diagnostics) {
+        String read = switch (raw) {
+            case CompoundTag map -> {
+                var dimensions = map.children().get("dimensions");
+                if (dimensions == null) yield "No key dimensions in MapLike[" + CommandSnbtPrefix.print(map) + "]";
+                yield dimensions instanceof CompoundTag ? null : "Not a map: " + CommandSnbtPrefix.print(dimensions);
+            }
+            default -> "Not a map: " + CommandSnbtPrefix.print(raw);
+        };
+        if (read != null) {
+            diagnostics.add("ERROR " + read);
+            if (from == 2550) throw new FileFixReadFailure(UNREADABLE_2550, diagnostics);
+            return raw;
+        }
+        var map = (CompoundTag) raw;
+        var errors = dimensionsReadError(map);
+        if (from == 2550 && !errors.isEmpty()) diagnostics.add("ERROR " + String.join("; ", errors));
+        CompoundTag fixed;
+        try {
+            fixed = HistoricalWorldgenSettings.upgrade(map, from, 4541);
+        } catch (HistoricalWorldgenSettings.OldCustomWorld rejected) {
+            throw new FileFixReadFailure("net.minecraft.nbt.NbtFormatException: " + rejected.getMessage(), diagnostics);
+        }
+        if (from != 2550 && !errors.isEmpty()) diagnostics.add("ERROR " + String.join("; ", errors));
+        return fixed;
     }
 
     private static List<String> dimensionsReadError(CompoundTag settings) {
@@ -105,6 +133,8 @@ final class LegacyLevelFileFixOracle {
     private static Tag boss(Tag tag, int from) {
         if (!(tag instanceof CompoundTag boss) || !boss.children().containsKey("Name")) return tag;
         var name = boss.children().get("Name");
+        if (HistoricalItemText.rejectedPrimitive(name, from, 4772))
+            throw new FileFixReadFailure("net.minecraft.ReportedException: Reading type", List.of());
         if (!(name instanceof StringTag || from >= 4290 && (name instanceof CompoundTag || name instanceof ListTag)))
             throw new UnsupportedOperationException("outside the legacy literal boss label slice");
         var fields = new LinkedHashMap<>(boss.children());

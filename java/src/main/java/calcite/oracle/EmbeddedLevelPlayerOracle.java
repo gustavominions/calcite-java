@@ -19,14 +19,14 @@ final class EmbeddedLevelPlayerOracle {
             String snbt = CommandSnbtPrefix.print(raw);
             lines.add("ERROR Failed to parse either. First: Not a map: " + snbt + "; Second: Not a map: " + snbt);
             String kind = "net.minecraft.nbt." + raw.getClass().getSimpleName();
-            throw new Failure("java.lang.ClassCastException: class " + kind
+            throw new FileFixReadFailure("java.lang.ClassCastException: class " + kind
                     + " cannot be cast to class net.minecraft.nbt.CompoundTag (" + kind
                     + " and net.minecraft.nbt.CompoundTag are in unnamed module of loader 'app')",lines);
         }
         var upgraded = WorldFolderPlayers.upgrade(player,VERSION);
         upgraded.warnings().forEach(message -> lines.add("WARN " + message));
         if (upgraded.logged() != null) lines.add("ERROR " + upgraded.logged());
-        if (upgraded.thrown() != null) throw new Failure(upgraded.thrown(),lines);
+        if (upgraded.thrown() != null) throw new FileFixReadFailure(upgraded.thrown(),lines);
         var data = upgraded.data();
         Tag uuid = data.children().get("UUID");
         if (uuid != null) return new PlayerExtraction(uuid,Optional.empty());
@@ -35,12 +35,4 @@ final class EmbeddedLevelPlayerOracle {
         return new PlayerExtraction(new IntArrayTag(new int[4]),Optional.of(new CompoundTag(saved)));
     }
 
-    static final class Failure extends RuntimeException {
-        private final List<String> lines;
-        Failure(String message,List<String> lines) {
-            super(message);
-            this.lines=List.copyOf(lines);
-        }
-        List<String> lines() { return lines; }
-    }
 }
