@@ -60,7 +60,8 @@ public final class PlacedFeatureOracle {
                     if(shared) chunks.add(retained.computeIfAbsent(k,p->new FeatureRegion.Chunk(terrain.chunk(p.x(),p.z(),level))));
                     else chunks.add(new FeatureRegion.Chunk(terrainChunks.computeIfAbsent(k,p->terrain.chunk(p.x(),p.z(),level))));
                 }
-                var region=new FeatureRegion(cx,cz,facts,chunks,seed,biomes,surface,settings.sea(),settings.height());
+                var region=new FeatureRegion(cx,cz,facts,chunks,seed,biomes,surface,settings.sea(),settings.height())
+                        .withSkyLight(!settings.name().equals("minecraft:nether")&&!settings.name().equals("minecraft:end"));
                 if(place) {
                     if(placed==null) throw new IllegalStateException("no feature");
                     var center=new Pos(SurfaceAssets.i(op.get(3)),SurfaceAssets.i(op.get(4)),SurfaceAssets.i(op.get(5)));

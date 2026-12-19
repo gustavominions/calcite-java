@@ -135,7 +135,8 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
                 var neighbors=FeatureDependencyPlan.window(pos,1);
                 var local=neighbors.stream().map(chunks::get).toList();
                 var region=FeatureRegion.withRetainedBiomes(pos.x(),pos.z(),facts,local,seed,this::biome,
-                        surfaces,settings.sea(),settings.height());
+                        surfaces,settings.sea(),settings.height()).withSkyLight(!settings.name().equals("minecraft:nether")
+                                &&!settings.name().equals("minecraft:end"));
                 var placement=templates==null?null:structureCheck.placement(pos,templates,facts,region);
                 decorator.decorateRetained(region,pos.x(),pos.z(),seed,neighbors.stream().map(this::quart).toList(),
                         step->{ if(placement!=null) placement.step(step); });

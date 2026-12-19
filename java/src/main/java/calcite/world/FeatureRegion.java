@@ -47,6 +47,7 @@ final class FeatureRegion {
     private record StructureMobKey(long position,int type) {}
     private final Map<StructureMobKey,Integer> structureMobCounts=new HashMap<>();
     private final NoiseTerrain.Level level;
+    private boolean skyLight=true;
     private final int cx,cz;
     private final BiomeZoom zoom;
     @FunctionalInterface
@@ -188,6 +189,9 @@ final class FeatureRegion {
     }
 
     NoiseTerrain.Level level() { return level; }
+    FeatureRegion withSkyLight(boolean enabled) { skyLight=enabled;return this; }
+    // Fresh generation regions have no initialized light data yet.
+    int rawBrightness(Pos p) { return skyLight ? 15 : 0; }
     FeatureFacts facts() { return facts; }
     boolean cold(String biome,Pos at) { return SurfaceTemperatures.at(surface,biome,at.x,at.y,at.z,sea)<.15f; }
     long seed() { return seed; }

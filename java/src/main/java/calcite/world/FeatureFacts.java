@@ -129,6 +129,10 @@ final class FeatureFacts {
         return List.copyOf(canonical);
     }
 
+    boolean hasTag(String registry,String name) {
+        return SurfaceAssets.map(tags.get(registry)).containsKey(ClimateRouter.qualified(name));
+    }
+
     private static void descend(Map<?,?> table,Object holder,Set<String> stack,LinkedHashSet<String> out,int depth) {
         if(depth>64||out.size()>16384) throw new IllegalArgumentException("feature holder expansion budget");
         if(holder instanceof List<?> many) {

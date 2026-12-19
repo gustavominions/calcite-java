@@ -110,7 +110,8 @@ final class ExplicitFeatureCohort {
 
     private FeatureRegion region(ChunkPos pos) {
         var local = window(pos, 1).stream().map(terrain::get).toList();
-        return new FeatureRegion(pos.x(), pos.z(), facts, local, seed, biomes, surface, settings.sea(), settings.height());
+        return new FeatureRegion(pos.x(), pos.z(), facts, local, seed, biomes, surface, settings.sea(), settings.height())
+                .withSkyLight(!settings.name().equals("minecraft:nether")&&!settings.name().equals("minecraft:end"));
     }
 
     private static List<ChunkPos> window(ChunkPos center, int reach) {

@@ -13,6 +13,7 @@ final class FeaturePredicates {
     private static final Offset ZERO=new Offset(0,0,0);
     private static final String[] DIRECTIONS={"down","up","north","south","west","east"};
     private static final int[][] HORIZONTAL={{0,0,-1},{1,0,0},{0,0,1},{-1,0,0}};
+    private static final int[][] STEPS={{0,-1,0},{0,1,0},{0,0,-1},{0,0,1},{-1,0,0},{1,0,0}};
     private final FeatureFacts facts;
     private final CarverProviders.Bounds gen;
 
@@ -134,13 +135,128 @@ final class FeaturePredicates {
                 yield FeatureFacts.blockId(below)==FeatureFacts.blockId(state)
                         &&FeatureFacts.property(below,"bottom","true")==below;
             }
-            case "VegetationBlock" -> plantSoil(w,pos,state);
+            case "VegetationBlock","DryVegetationBlock","AzaleaBlock","NetherSproutsBlock","WitherRoseBlock",
+                    "SeagrassBlock","CactusFlowerBlock","NetherFungusBlock","NetherRootsBlock",
+                    "StemBlock","AttachedStemBlock","NetherWartBlock","LilyPadBlock" -> plantSoil(w,pos,state);
+            case "CropBlock" -> w.rawBrightness(pos)>=8&&plantSoil(w,pos,state);
+            case "PitcherCropBlock" -> (property(state,"half","upper")||w.rawBrightness(pos)>=8)&&doublePlant(w,pos,state);
             case "DoublePlantBlock" -> {
-                int below=w.state(pos.move(0,-1,0));
-                if(FeatureFacts.property(state,"half","upper")!=state) yield plantSoil(w,pos,state);
-                yield FeatureFacts.blockId(below)==FeatureFacts.blockId(state)&&FeatureFacts.property(below,"half","lower")==below;
+                yield doublePlant(w,pos,state);
             }
-            case "CandleBlock" -> facts.sturdyCenter(w.state(pos.move(0,-1,0)),1);
+            case "PathBlock" -> {
+                int above=w.state(pos.move(0,1,0));
+                yield !facts.solid(above)||facts.survive(above).equals("FenceGateBlock");
+            }
+            case "TallSeagrassBlock" -> FeatureFacts.property(state,"half","upper")==state
+                    ? lowerHalf(w,pos,state) : plantSoil(w,pos,state)&&facts.fluid(w.state(pos))==1&&facts.fluidAmount(w.state(pos))==8;
+            case "SmallDripleafBlock" -> FeatureFacts.property(state,"half","upper")==state
+                    ? lowerHalf(w,pos,state) : plantSoil(w,pos,state);
+            case "MangrovePropaguleBlock" -> FeatureFacts.property(state,"hanging","true")==state
+                    ? member(w.state(pos.move(0,1,0)),"minecraft:supports_hanging_mangrove_propagule") : plantSoil(w,pos,state);
+            case "SeaPickleBlock" -> {
+                int below=w.state(pos.move(0,-1,0));
+                yield facts.sturdy(below,1)||facts.collisionFace(below,1);
+            }
+            case "BubbleColumnBlock" -> {
+                int below=w.state(pos.move(0,-1,0));
+                yield same(below,state)||member(below,"minecraft:enables_bubble_column_push_up")
+                        ||member(below,"minecraft:enables_bubble_column_drag_down");
+            }
+            case "BaseRailBlock","DiodeBlock" -> facts.sturdy(w.state(pos.move(0,-1,0)),1);
+            case "BasePressurePlateBlock" -> {
+                int below=w.state(pos.move(0,-1,0));
+                yield facts.sturdy(below,1)||center(below,1);
+            }
+            case "RedstoneWireBlock" -> {
+                int below=w.state(pos.move(0,-1,0));
+                yield facts.sturdy(below,1)||FeatureFacts.block(below).equals("minecraft:hopper");
+            }
+            case "BaseCoralPlantTypeBlock","LeafLitterBlock" -> facts.sturdy(w.state(pos.move(0,-1,0)),1);
+            case "BaseCoralWallFanBlock","AmethystClusterBlock","AbstractCrystalClusterBlock","ShelfMushroomBlock" -> {
+                int facing=facing(state),back=facing^1;
+                yield facts.sturdy(w.state(step(pos,back)),facing);
+            }
+            case "WallTorchBlock","LadderBlock","RedstoneWallTorchBlock","TripWireHookBlock" -> {
+                int facing=facing(state);
+                yield facing>=2&&facts.sturdy(w.state(step(pos,facing^1)),facing);
+            }
+            case "WallBannerBlock","WallSignBlock" -> facts.solid(w.state(step(pos,facing(state)^1)));
+            case "BannerBlock","CakeBlock","CandleCakeBlock","StandingSignBlock" -> facts.solid(w.state(pos.move(0,-1,0)));
+            case "CeilingHangingSignBlock" -> center(w.state(pos.move(0,1,0)),0);
+            case "BaseTorchBlock" -> center(w.state(pos.move(0,-1,0)),1);
+            case "HangingRootsBlock" -> facts.sturdy(w.state(pos.move(0,1,0)),0);
+            case "CarpetBlock" -> !ChunkProperties.vanilla26_4_1().air(w.state(pos.move(0,-1,0)));
+            case "HangingMossBlock" -> {
+                int above=w.state(pos.move(0,1,0));
+                yield same(above,state)||facts.sturdy(above,0)||facts.collisionFace(above,0);
+            }
+            case "DoorBlock" -> FeatureFacts.property(state,"half","upper")==state
+                    ? same(w.state(pos.move(0,-1,0)),state) : facts.sturdy(w.state(pos.move(0,-1,0)),1);
+            case "FrogspawnBlock" -> {
+                int below=w.state(pos.move(0,-1,0));
+                yield (facts.fluid(below)==1||member(below,"minecraft:supports_frogspawn"))&&facts.fluid(w.state(pos))==0;
+            }
+            case "FarmlandBlock" -> {
+                int above=w.state(pos.move(0,1,0));
+                yield !facts.solid(above)||member(above,"minecraft:maintains_farmland");
+            }
+            case "LanternBlock" -> {
+                int d=FeatureFacts.property(state,"hanging","true")==state?1:0;
+                yield center(w.state(step(pos,d)),d^1);
+            }
+            case "SporeBlossomBlock" -> center(w.state(pos.move(0,1,0)),0)&&facts.fluid(w.state(pos))!=1;
+            case "CocoaBlock" -> member(w.state(step(pos,facing(state))),"minecraft:supports_cocoa");
+            case "BigDripleafBlock" -> {
+                int below=w.state(pos.move(0,-1,0));
+                yield same(below,state)||FeatureFacts.block(below).equals("minecraft:big_dripleaf_stem")
+                        ||member(below,"minecraft:supports_big_dripleaf");
+            }
+            case "BigDripleafStemBlock" -> {
+                int below=w.state(pos.move(0,-1,0)),above=w.state(pos.move(0,1,0));
+                yield (same(below,state)||member(below,"minecraft:supports_big_dripleaf"))
+                        &&(same(above,state)||FeatureFacts.block(above).equals("minecraft:big_dripleaf"));
+            }
+            case "BambooSaplingBlock","BambooStalkBlock" -> member(w.state(pos.move(0,-1,0)),"minecraft:supports_bamboo");
+            case "ChorusFlowerBlock" -> chorusFlower(w,pos);
+            case "ChorusPlantBlock" -> chorusPlant(w,pos,state);
+            case "VineBlock" -> vine(w,pos,state);
+            case "MultifaceBlock" -> {
+                boolean any=false,valid=true;
+                for(int d=0;d<6;d++) if(property(state,DIRECTIONS[d],"true")) {
+                    any=true;
+                    if(!attaches(w,step(pos,d),d^1)) { valid=false;break; }
+                }
+                yield any&&valid;
+            }
+            case "GrowingPlantBlock" -> growing(w,pos,state);
+            case "SpeleothemBlock" -> {
+                int tip=direction(value(state,"vertical_direction")),back=tip^1;
+                int behind=w.state(step(pos,back));
+                yield facts.sturdy(behind,tip)||same(behind,state)
+                        &&value(behind,"vertical_direction").equals(direction(tip));
+            }
+            case "ScaffoldingBlock" -> scaffoldDistance(w,pos)<7;
+            case "FaceAttachedHorizontalDirectionalBlock" -> {
+                int toward=switch(value(state,"face")) {
+                    case "ceiling" -> 0; case "floor" -> 1; default -> facing(state);
+                };
+                yield faceAttached(w,pos,toward^1);
+            }
+            case "BellBlock" -> {
+                int toward=switch(value(state,"attachment")) {
+                    case "floor" -> 1; case "ceiling" -> 0; default -> facing(state)^1;
+                };
+                int d=toward^1;
+                yield d==1 ? center(w.state(step(pos,1)),0) : faceAttached(w,pos,d);
+            }
+            case "GrindstoneBlock" -> true;
+            case "PistonHeadBlock" -> {
+                int facing=facing(state),base=w.state(step(pos,facing^1));
+                String piston=property(state,"type","sticky")?"minecraft:sticky_piston":"minecraft:piston";
+                yield (FeatureFacts.block(base).equals(piston)&&property(base,"extended","true")
+                        ||FeatureFacts.block(base).equals("minecraft:moving_piston"))&&facing(base)==facing;
+            }
+            case "CandleBlock" -> center(w.state(pos.move(0,-1,0)),1);
             case "CactusBlock" -> {
                 for(var side:HORIZONTAL) {
                     int near=w.state(pos.move(side[0],0,side[2]));
@@ -179,19 +295,122 @@ final class FeaturePredicates {
         };
     }
 
+    private static Pos step(Pos p,int d) {
+        int[] v=STEPS[d];return p.move(v[0],v[1],v[2]);
+    }
+    private static boolean same(int a,int b) { return FeatureFacts.blockId(a)==FeatureFacts.blockId(b); }
+    private static boolean property(int state,String key,String value) { return FeatureFacts.property(state,key,value)==state; }
+    private static String value(int state,String key) {
+        var b=VanillaWorldRegistries.v26_4_1().blockAt(state);
+        int[] indices=b.indices(state-b.first());
+        for(int i=0;i<b.props().length;i++) {
+            var p=b.props()[i];if(p.name().equals(key)) return p.options()[indices[i]];
+        }
+        throw new IllegalArgumentException("missing block property "+key+" on "+b.name());
+    }
+    private static int facing(int state) { return direction(value(state,"facing")); }
+    private boolean center(int state,int face) {
+        return !(face==0&&member(state,"minecraft:unstable_bottom_center"))&&facts.sturdyCenter(state,face);
+    }
+    private boolean attaches(FeatureRegion w,Pos neighbor,int face) {
+        int s=w.state(neighbor);return facts.sturdy(s,face)||facts.collisionFace(s,face);
+    }
+    private boolean faceAttached(FeatureRegion w,Pos p,int d) { return facts.sturdy(w.state(step(p,d)),d^1); }
+    private boolean lowerHalf(FeatureRegion w,Pos pos,int state) {
+        int below=w.state(pos.move(0,-1,0));
+        return same(below,state)&&property(below,"half","lower");
+    }
+    private boolean doublePlant(FeatureRegion w,Pos pos,int state) {
+        return property(state,"half","upper") ? lowerHalf(w,pos,state) : plantSoil(w,pos,state);
+    }
+    private boolean chorusFlower(FeatureRegion w,Pos p) {
+        int below=w.state(step(p,0));
+        if(FeatureFacts.block(below).equals("minecraft:chorus_plant")||member(below,"minecraft:supports_chorus_flower")) return true;
+        var air=ChunkProperties.vanilla26_4_1();
+        if(!air.air(below)) return false;
+        boolean one=false;
+        for(var v:HORIZONTAL) {
+            int n=w.state(p.move(v[0],0,v[2]));
+            if(FeatureFacts.block(n).equals("minecraft:chorus_plant")) {
+                if(one)return false;one=true;
+            } else if(!air.air(n)) return false;
+        }
+        return one;
+    }
+    private boolean chorusPlant(FeatureRegion w,Pos p,int state) {
+        int below=w.state(step(p,0)),above=w.state(step(p,1));
+        var air=ChunkProperties.vanilla26_4_1();
+        boolean both=!air.air(above)&&!air.air(below);
+        for(var v:HORIZONTAL) {
+            Pos n=p.move(v[0],0,v[2]);
+            if(same(w.state(n),state)) {
+                if(both)return false;
+                int under=w.state(step(n,0));
+                if(same(under,state)||member(under,"minecraft:supports_chorus_plant")) return true;
+            }
+        }
+        return same(below,state)||member(below,"minecraft:supports_chorus_plant");
+    }
+    private boolean vine(FeatureRegion w,Pos p,int state) {
+        if(property(state,"up","true")&&attaches(w,step(p,1),0)) return true;
+        int above=w.state(step(p,1));
+        for(int d=2;d<6;d++) if(property(state,DIRECTIONS[d],"true")) {
+            if(attaches(w,step(p,d),d^1)||same(above,state)&&property(above,DIRECTIONS[d],"true")) return true;
+        }
+        return false;
+    }
+    private boolean growing(FeatureRegion w,Pos p,int state) {
+        String name=FeatureFacts.block(state).substring("minecraft:".length());
+        boolean up=name.startsWith("kelp")||name.startsWith("twisting_vines");
+        int grows=up?1:0;
+        int attached=w.state(step(p,grows^1));
+        if(name.startsWith("kelp")&&member(attached,"minecraft:cannot_support_kelp")) return false;
+        String base=name.endsWith("_plant")?name.substring(0,name.length()-6):name;
+        String support=FeatureFacts.block(attached);
+        return support.equals("minecraft:"+base)||support.equals("minecraft:"+base+"_plant")||facts.sturdy(attached,grows);
+    }
+    private int scaffoldDistance(FeatureRegion w,Pos p) {
+        int below=w.state(step(p,0)),distance=7;
+        if(FeatureFacts.block(below).equals("minecraft:scaffolding")) distance=integerProperty(below,"distance",7);
+        else if(facts.sturdy(below,1)) return 0;
+        for(var v:HORIZONTAL) {
+            int n=w.state(p.move(v[0],0,v[2]));
+            if(FeatureFacts.block(n).equals("minecraft:scaffolding")) distance=Math.min(distance,integerProperty(n,"distance",7)+1);
+        }
+        return distance;
+    }
+    private static int integerProperty(int state,String key,int fallback) {
+        try { return Integer.parseInt(value(state,key)); } catch(IllegalArgumentException absent) { return fallback; }
+    }
     private boolean plantSoil(FeatureRegion w,Pos at,int state) {
         int below=w.state(at.move(0,-1,0));
         return switch(facts.mayPlaceOn(state)) {
             case "VegetationBlock" -> member(below,"minecraft:supports_vegetation");
+            case "MushroomBlock" -> facts.solidRender(below);
             case "DryVegetationBlock" -> member(below,"minecraft:supports_dry_vegetation");
+            case "AzaleaBlock" -> member(below,"minecraft:supports_azalea");
             case "NetherSproutsBlock" -> member(below,"minecraft:supports_nether_sprouts");
-            case "NetherFungusBlock","NetherRootsBlock" -> member(below,"minecraft:supports_"+FeatureFacts.block(state).substring("minecraft:".length()));
+            case "WitherRoseBlock" -> member(below,"minecraft:supports_wither_rose");
+            case "SeagrassBlock","TallSeagrassBlock" -> facts.sturdy(below,1)&&!member(below,"minecraft:cannot_support_seagrass");
+            case "LilyPadBlock" -> (facts.fluid(below)==1&&facts.fluidAmount(below)==8||member(below,"minecraft:supports_lily_pad"))
+                    &&facts.fluid(w.state(at.move(0,1,0)))==0;
+            case "SmallDripleafBlock" -> member(below,"minecraft:supports_small_dripleaf")
+                    ||facts.fluid(w.state(at))==1&&facts.fluidAmount(w.state(at))==8&&member(below,"minecraft:supports_vegetation");
+            case "CactusFlowerBlock" -> member(below,"minecraft:support_override_cactus_flower")||facts.sturdyCenter(below,1);
+            case "MangrovePropaguleBlock" -> member(below,"minecraft:supports_mangrove_propagule");
+            case "CropBlock","PitcherCropBlock" -> member(below,"minecraft:supports_crops");
+            case "NetherWartBlock" -> member(below,"minecraft:supports_nether_wart");
+            case "NetherFungusBlock","NetherRootsBlock","StemBlock","AttachedStemBlock" -> {
+                String name=FeatureFacts.block(state).substring("minecraft:".length());
+                if(name.startsWith("attached_")) name=name.substring(9);
+                yield member(below,"minecraft:supports_"+name);
+            }
             default -> throw new UnsupportedOperationException("feature planting substrate not yet ported: "+facts.mayPlaceOn(state));
         };
     }
 
     private boolean member(int state,String tag) {
-        return facts.resolve("block","#"+tag).contains(FeatureFacts.block(state));
+        return facts.hasTag("block",tag)&&facts.resolve("block","#"+tag).contains(FeatureFacts.block(state));
     }
 
     static Offset vec(Object raw) {
