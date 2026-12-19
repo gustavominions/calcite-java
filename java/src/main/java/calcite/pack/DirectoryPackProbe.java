@@ -46,6 +46,7 @@ public final class DirectoryPackProbe {
 
     private record MetadataDocument(PackMetadata.Result decoded, Map<?, ?> fields) {}
     private record InvalidPath(String namespace, String path, boolean archive) {}
+    private record RegistrySource(String pack,byte[] bytes,int order) {}
 
     private record Found(String id, PackOrder.Source source, PackMetadata meta, PackResourceStacks.Pack<byte[]> resources,
                          List<PackOrder.Line> namespaceWarnings, List<InvalidPath> invalidPaths, Map<?, ?> fields) {
@@ -120,7 +121,7 @@ public final class DirectoryPackProbe {
         return run(input,blobs,null);
     }
 
-    /** Reuse the verified configuration registry export for unchanged stock network registries. */
+    /** Resolve stock network registries with a bounded slice of captured directory overrides. */
     public byte[] run(Map<String, Object> input,List<byte[]> blobs,RegistrySnapshotOracle registries)throws IOException {
         if (!(input.get("ops") instanceof List<?> ops) || ops.isEmpty() || ops.size() > 64)
             throw outside("operation list");
@@ -230,19 +231,10 @@ public final class DirectoryPackProbe {
                     }
                 }
                 case "load" -> {
-                    if(words.size()!=1||loaded||found==null||registries==null||!unchangedStock(found,selection))
-                        throw outside("registry load needs unchanged stock network entries");
+                    if(words.size()!=1||loaded||found==null||registries==null)
+                        throw outside("registry load needs the verified stock registry export");
                     loaded=true;
-                    lines(out,List.of());
-                    out.writeByte(1);
-                    for(var table:registries.knownRegistries()){
-                        text(out,table.name());
-                        out.writeInt(table.entries().size());
-                        for(var id:table.entries()){
-                            text(out,id);
-                            out.writeByte(0);
-                        }
-                    }
+                    loadRegistries(out,world,found,selection,registries);
                 }
                 default -> throw outside(name);
             }
@@ -252,14 +244,100 @@ public final class DirectoryPackProbe {
         return transcript.toByteArray();
     }
 
-    private boolean unchangedStock(List<Found> found,PackOrder.Selection selection){
-        int vanilla=0;
+    private void loadRegistries(DataOutputStream out,Snapshot world,List<Found> found,PackOrder.Selection selection,
+                                RegistrySnapshotOracle stock)throws IOException {
+        var files=new TreeMap<String,TreeMap<PackResourceStacks.Id,RegistrySource>>();
+        int vanilla=-1, order=0;
         for(int i:selection.order()){
             var pack=found.get(i);
-            if(pack.source()==PackOrder.Source.BUILT_IN&&pack.id().equals("vanilla"))vanilla++;
-            else if(pack.source()!=PackOrder.Source.FEATURE||changesSynced.contains(pack.id()))return false;
+            if(pack.source()==PackOrder.Source.BUILT_IN&&pack.id().equals("vanilla")){
+                if(vanilla>=0)throw outside("registry load needs one stock pack");
+                vanilla=order;
+            }else if(pack.source()==PackOrder.Source.WORLD){
+                registryFiles(world,pack,order,files);
+            }else if(pack.source()!=PackOrder.Source.FEATURE||changesSynced.contains(pack.id())){
+                throw outside("registry load with an unsupported selected pack");
+            }
+            order++;
         }
-        return vanilla==1;
+        if(vanilla<0)throw outside("registry load needs one stock pack");
+        var overrides=new LinkedHashMap<String,Map<PackResourceStacks.Id,byte[]>>();
+        var errors=new StringBuilder();
+        for(var group:files.entrySet()){
+            var decoded=new LinkedHashMap<PackResourceStacks.Id,byte[]>();
+            boolean heading=false;
+            for(var entry:group.getValue().entrySet()){
+                var source=entry.getValue();
+                var id=entry.getKey();
+                String element=id.namespace()+":"+id.path();
+                if(source.order()<vanilla&&stock.entryNames("minecraft:"+group.getKey()).contains(element))continue;
+                var result=OrdinaryRegistryCodec.read(group.getKey(),source.bytes());
+                if(result.error()==null){decoded.put(id,result.packet());continue;}
+                if(!heading){errors.append("> Errors in registry minecraft:").append(group.getKey()).append(":\n");heading=true;}
+                errors.append(">> Errors in element ").append(element).append(":\n")
+                        .append("java.lang.IllegalStateException: Failed to parse ").append(element)
+                        .append(" from pack ").append(source.pack()).append("\nCaused by: ").append(result.error()).append('\n');
+                if(errors.length()>MAX_TRANSCRIPT/2)throw outside("registry error transcript size");
+            }
+            overrides.put("minecraft:"+group.getKey(),decoded);
+        }
+        if(!errors.isEmpty()){
+            lines(out,List.of(new PackOrder.Line(PackOrder.Level.ERROR,"Registry loading errors:\n"+errors)));
+            out.writeByte(0);
+            return;
+        }
+        lines(out,List.of());
+        out.writeByte(1);
+        for(var table:stock.knownRegistries()){
+            text(out,table.name());
+            var custom=overrides.get(table.name());
+            if(custom==null||custom.isEmpty()){
+                out.writeInt(table.entries().size());
+                for(var id:table.entries()){text(out,id);out.writeByte(0);}
+                continue;
+            }
+            var entries=new TreeMap<PackResourceStacks.Id,byte[]>();
+            for(var id:table.entries()){
+                int colon=id.indexOf(':');
+                entries.put(new PackResourceStacks.Id(id.substring(0,colon),id.substring(colon+1)),null);
+            }
+            entries.putAll(custom);
+            out.writeInt(entries.size());
+            for(var entry:entries.entrySet()){
+                var id=entry.getKey();
+                text(out,id.namespace()+":"+id.path());
+                byte[] body=entry.getValue();
+                out.writeByte(body==null?0:1);
+                if(body!=null){out.writeInt(body.length);out.write(body);}
+            }
+        }
+    }
+
+    private static void registryFiles(Snapshot world,Found pack,int order,
+            Map<String,TreeMap<PackResourceStacks.Id,RegistrySource>> files){
+        String root=DATAPACKS+"/"+pack.id().substring("file/".length());
+        if(!Boolean.TRUE.equals(world.paths.get(root))||!world.links.isEmpty()||pack.fields().containsKey("filter")||
+                !pack.meta().overlays().isEmpty()||!pack.namespaceWarnings().isEmpty())
+            throw outside("ordinary directory registry load");
+        for(var entry:world.files.entrySet()){
+            String name=entry.getKey();
+            if(!name.startsWith(root+"/"))continue;
+            String file=name.substring(root.length()+1);
+            if(file.equals(META))continue;
+            if(!file.startsWith(DATA)||!file.endsWith(".json"))throw outside("ordinary registry resource");
+            int namespaceEnd=file.indexOf('/',DATA.length());
+            if(namespaceEnd<0)throw outside("missing registry namespace");
+            int groupEnd=file.indexOf('/',namespaceEnd+1);
+            if(groupEnd<0)throw outside("missing registry name");
+            String namespace=file.substring(DATA.length(),namespaceEnd);
+            String group=file.substring(namespaceEnd+1,groupEnd);
+            if(!OrdinaryRegistryCodec.supports(group)||groupEnd>=file.length()-5)throw outside("custom registry "+group);
+            String path=file.substring(groupEnd+1,file.length()-5);
+            if(!namespace.matches("[a-z0-9_.-]+")||!path.matches("[a-z0-9_./-]+"))
+                throw outside("invalid custom registry entry name");
+            files.computeIfAbsent(group,ignored->new TreeMap<>()).put(new PackResourceStacks.Id(namespace,path),
+                    new RegistrySource(pack.id(),entry.getValue(),order));
+        }
     }
 
     private static boolean syncedEntry(String file){
