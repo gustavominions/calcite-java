@@ -24,6 +24,7 @@ public final class HistoricalFlattenedEntities {
         final Map<String,Integer> blocks = new HashMap<>();
         final Map<String,String> motives = new HashMap<>();
         final Map<String,List<Integer>> spans = new HashMap<>();
+        final Map<String,List<Integer>> blockSpans = new HashMap<>();
         final Map<Integer,Map<String,String>> renames = new java.util.TreeMap<>();
         Tables() {
             try (var stream = HistoricalFlattenedEntities.class.getResourceAsStream("legacy-entity-1418.tsv")) {
@@ -35,10 +36,10 @@ public final class HistoricalFlattenedEntities {
                         String[] fields = line.split("\t",-1);
                         if (fields[0].equals("B")) blocks.put(fields[1],Integer.parseInt(fields[2]));
                         else if (fields[0].equals("M")) motives.put(fields[1],fields[2]);
-                        else if (fields[0].equals("E")) {
+                        else if (fields[0].equals("E") || fields[0].equals("T")) {
                             var span = new ArrayList<Integer>();
                             for (String n : fields[2].split(",")) span.add(Integer.parseInt(n.trim()));
-                            spans.put(fields[1],span);
+                            (fields[0].equals("E") ? spans : blockSpans).put(fields[1],span);
                         } else if (fields[0].equals("R"))
                             renames.computeIfAbsent(Integer.parseInt(fields[1]),k -> new HashMap<>()).put(fields[2],fields[3]);
                     }
@@ -53,7 +54,12 @@ public final class HistoricalFlattenedEntities {
     private static int number(Tag raw) { Number n = ChunkSidecarNbt.number(raw); return n == null ? 0 : n.intValue(); }
     private static String qualified(String s) { return s.startsWith(":") ? "minecraft" + s : s.indexOf(':') < 0 ? "minecraft:" + s : s; }
     static boolean known(String id,int from) {
-        List<Integer> span = Holder.TABLES.spans.get(id);
+        return knownAt(Holder.TABLES.spans.get(id),from);
+    }
+    static boolean knownBlock(String id,int from) {
+        return knownAt(Holder.TABLES.blockSpans.get(id),from);
+    }
+    private static boolean knownAt(List<Integer> span,int from) {
         if (span == null) return false;
         for (int i = 0; i < span.size(); i += 2)
             if (span.get(i) <= from * 10 && (i + 1 == span.size() || from * 10 < span.get(i + 1))) return true;

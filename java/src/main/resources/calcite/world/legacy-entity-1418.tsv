@@ -532,3 +532,81 @@ E	XPOrb	990, 7050
 E	Zombie	990, 7050
 E	ZombieHorse	7030, 7050
 E	ZombieVillager	7020, 7050
+# Block-entity schema spans from pinned Calcite datafix/typed_fields.calx
+T	Airportal	990, 7040
+T	Banner	990, 7040
+T	Beacon	990, 7040
+T	Cauldron	990, 7040
+T	Chest	990, 7040
+T	Comparator	990, 7040
+T	Control	990, 7040
+T	DLDetector	990, 7040
+T	DUMMY	14660
+T	Dropper	990, 7040
+T	EnchantTable	990, 7040
+T	EndGateway	990, 7040
+T	EnderChest	990, 7040
+T	FlowerPot	990, 7040
+T	Furnace	990, 7040
+T	Hopper	990, 7040
+T	MobSpawner	990, 7040
+T	Music	990, 7040
+T	Piston	990, 7040
+T	RecordPlayer	990, 7040
+T	Sign	990, 7040
+T	Skull	990, 7040
+T	Structure	990, 7040
+T	Trap	990, 7040
+T	minecraft:banner	7040
+T	minecraft:barrel	19060
+T	minecraft:beacon	7040
+T	minecraft:bed	11250, 48850
+T	minecraft:beehive	21000
+T	minecraft:bell	19060
+T	minecraft:blast_furnace	19060
+T	minecraft:brewing_stand	7040
+T	minecraft:brushable_block	34380
+T	minecraft:calibrated_sculk_sensor	34380
+T	minecraft:campfire	19200
+T	minecraft:chest	7040
+T	minecraft:chiseled_bookshelf	32040
+T	minecraft:command_block	7040
+T	minecraft:comparator	7040
+T	minecraft:conduit	14810
+T	minecraft:copper_golem_statue	45320
+T	minecraft:crafter	36820
+T	minecraft:creaking_heart	40710
+T	minecraft:daylight_detector	7040
+T	minecraft:decorated_pot	33270
+T	minecraft:dispenser	7040
+T	minecraft:dropper	7040
+T	minecraft:enchanting_table	7040
+T	minecraft:end_gateway	7040
+T	minecraft:end_portal	7040
+T	minecraft:ender_chest	7040
+T	minecraft:flower_pot	7040, 14515
+T	minecraft:furnace	7040
+T	minecraft:hanging_sign	32020
+T	minecraft:hopper	7040
+T	minecraft:jigsaw	19090
+T	minecraft:jukebox	7040
+T	minecraft:lectern	19060
+T	minecraft:mob_spawner	7040
+T	minecraft:noteblock	7040, 14515
+T	minecraft:piston	7040
+T	minecraft:potent_sulfur	48810
+T	minecraft:sculk_catalyst	30760
+T	minecraft:sculk_sensor	26840
+T	minecraft:sculk_shrieker	30780
+T	minecraft:shelf	45330
+T	minecraft:shulker_box	8080
+T	minecraft:sign	7040
+T	minecraft:skull	7040
+T	minecraft:smoker	19060
+T	minecraft:structure_block	7040
+T	minecraft:suspicious_sand	33270, 34380
+T	minecraft:test_block	43020
+T	minecraft:test_instance_block	43020
+T	minecraft:trapped_chest	14510
+T	minecraft:trial_spawner	36890
+T	minecraft:vault	38070

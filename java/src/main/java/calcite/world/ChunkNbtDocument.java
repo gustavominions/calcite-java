@@ -95,6 +95,13 @@ public final class ChunkNbtDocument {
         CompoundTag data = HistoricalChunkStages.upgrade(root,version,throughVersion,dimension,generator);
         return new HistoricalChunkFields(withTag(data),version,throughVersion);
     }
+    /** Apply the selected typed fields, items and chunk layout, retaining the original DataVersion. */
+    public HistoricalChunkFields historicalChunkWithItemsThrough(int throughVersion,String dimension,String generator) {
+        int version = ChunkSidecarNbt.version(root,-1);
+        var stage = HistoricalEraPipeline.chunkWithItems(root,version,throughVersion,dimension,generator);
+        return new HistoricalChunkFields(withTag(stage.data()),stage.sourceVersion(),stage.throughVersion());
+    }
+
     public byte[] bytes() throws IOException { return NbtCodec.writeNamed(new Named(name, root)); }
     public Optional<String> status() {
         return root.children().get("status") instanceof StringTag tag ? Optional.of(tag.value()) : Optional.empty();

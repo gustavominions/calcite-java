@@ -1,7 +1,9 @@
 package calcite.world;
 
+import calcite.wire.MinecraftProtocol;
 import calcite.wire.NbtCodec.*;
 import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.function.UnaryOperator;
 
 /**
@@ -14,6 +16,7 @@ public final class HistoricalEraPipeline {
     private static final int AQUATIC_END = 3209;
     private static final int EFFECTS_END = 3568;
     private static final int MOUNTS_END = 3814;
+    private static final int ROOT_CHUNK = 2842;
     private HistoricalEraPipeline() {}
 
     /**
@@ -64,7 +67,8 @@ public final class HistoricalEraPipeline {
 
     /** Upgrade an entity and its typed item stacks, retaining the enclosing version. */
     public static Tag entityWithItems(Tag input,int from,int to) {
-        if (from < 1343 || to < from) throw new IllegalArgumentException("outside typed entity stages");
+        typedRange(from,to);
+        if (from == to || !readsEntity(input,from)) return input;
         Tag result = from < 3819 ? HistoricalLegacyTrees.entity(input,from,Math.min(to,3819),0) : input;
         if (to <= 3819) return result;
         if (from < 4769) result = HistoricalTypedTrees.entity(result,Math.max(from,3819),Math.min(to,4769));
@@ -82,63 +86,91 @@ public final class HistoricalEraPipeline {
 
     /** Upgrade a block entity and its typed item and entity fields. */
     public static Tag blockWithItems(Tag input,int from,int to) {
-        if (from < 1343 || to < from) throw new IllegalArgumentException("outside typed block entity stages");
+        typedRange(from,to);
+        String id = typedId(input);
+        if (from == to || id == null || !HistoricalFlattenedEntities.knownBlock(id,from)) return input;
         Tag result = from < 3819 ? HistoricalLegacyTrees.block(input,from,Math.min(to,3819),0) : input;
         if (to <= 3819) return result;
         if (from < 4769) result = HistoricalTypedTrees.block(result,Math.max(from,3819),Math.min(to,4769));
         return to > 4769 ? HistoricalModernData.block(result,Math.max(from,4769),to) : result;
     }
 
-    /** Partial entity sidecar migration with items, retaining the source DataVersion. */
-    public static Stage entityChunkWithItems(CompoundTag root,int from,int to) {
-        if (from < 1343 || to < from) throw new IllegalArgumentException("outside typed entity stages");
-        var fields = new LinkedHashMap<>(root.children());
-        fields.putAll(entitySidecar(fields,from,to));
-        return new Stage(new CompoundTag(fields),from,to);
+    private static void typedRange(int from,int to) {
+        if (from < 1343 || to < from || to > MinecraftProtocol.DATA_VERSION)
+            throw new IllegalArgumentException("outside typed save field stages");
     }
 
-    private static java.util.Map<String,Tag> entitySidecar(java.util.Map<String,Tag> fields,int from,int to) {
-        var out = new LinkedHashMap<String,Tag>();
-        if (fields.get("Entities") instanceof ListTag entities) {
-            var values = ChunkSidecarNbt.elements(entities);
-            if (values.stream().allMatch(v -> readsEntity(v,from)))
-                out.put("Entities",ChunkSidecarNbt.mixedList(values.stream().map(v -> entityWithItems(v,from,to)).toList()));
-        }
-        return out;
+    /** Partial entity sidecar migration with items, retaining the source DataVersion. */
+    public static Stage entityChunkWithItems(CompoundTag root,int from,int to) {
+        typedRange(from,to);
+        if (from == to) return new Stage(root,from,to);
+        var fields = new LinkedHashMap<>(root.children());
+        updateEntities(fields,"Entities",from,to);
+        return new Stage(withFields(root,fields),from,to);
+    }
+
+    private static String typedId(Tag raw) {
+        if (!(raw instanceof CompoundTag c) || c.children().containsKey("calcite:unread")
+                || !(c.children().get("id") instanceof StringTag name)) return null;
+        String id = name.value();
+        if (id.equals("DUMMY")) return id;
+        if (id.startsWith(":")) return "minecraft" + id;
+        return id.indexOf(':') < 0 ? "minecraft:" + id : id;
     }
 
     private static boolean readsEntity(Tag raw,int from) {
-        if (from >= 3819) return HistoricalTypedTrees.readsEntity(raw);
-        if (!(raw instanceof CompoundTag c) || c.children().containsKey("calcite:unread")
-                || !(c.children().get("id") instanceof StringTag name)) return false;
-        String id = name.value();
-        if (id.startsWith(":")) id = "minecraft" + id;
-        else if (id.indexOf(':') < 0) id = "minecraft:" + id;
-        return HistoricalFlattenedEntities.known(id,from);
+        String id = typedId(raw);
+        return id != null && HistoricalFlattenedEntities.known(id,from);
+    }
+
+    private static CompoundTag withFields(CompoundTag old,Map<String,Tag> fields) {
+        return old.children().equals(fields) ? old : new CompoundTag(fields);
     }
 
     /** Apply selected chunk layout and typed trees while retaining the source DataVersion. */
     public static Stage chunkWithItems(CompoundTag root,int from,int to,String dimension,String generator) {
-        if (from < 1343 || to < from) throw new IllegalArgumentException("outside typed chunk stages");
-        CompoundTag layout = HistoricalChunkStages.upgrade(root,from,to,dimension,generator);
-        var fields = new LinkedHashMap<>(layout.children());
-        if (fields.get("Level") instanceof CompoundTag level) {
-            var body = new LinkedHashMap<>(level.children());
-            typedChunkFields(body,"Entities","TileEntities",from,to);
-            fields.put("Level",new CompoundTag(body));
-        } else typedChunkFields(fields,"entities","block_entities",from,to);
-        return new Stage(new CompoundTag(fields),from,to);
+        typedRange(from,to);
+        CompoundTag fixed = root;
+        int start = from;
+        if (from < ROOT_CHUNK && to >= ROOT_CHUNK) {
+            if (!(root.children().get("Level") instanceof CompoundTag)) return new Stage(root,from,to);
+            int oldLayout = ROOT_CHUNK - 1;
+            fixed = HistoricalChunkStages.upgrade(fixed,from,oldLayout,dimension,generator);
+            fixed = typedChunk(fixed,from,oldLayout,true);
+            fixed = HistoricalChunkStages.upgrade(fixed,oldLayout,ROOT_CHUNK,dimension,generator);
+            start = ROOT_CHUNK;
+        }
+        fixed = HistoricalChunkStages.upgrade(fixed,start,to,dimension,generator);
+        return new Stage(typedChunk(fixed,start,to,start < ROOT_CHUNK),from,to);
     }
 
-    private static void typedChunkFields(LinkedHashMap<String,Tag> fields,String entityKey,String blockKey,int from,int to) {
-        if (fields.get(entityKey) instanceof ListTag list) {
+    private static CompoundTag typedChunk(CompoundTag root,int from,int to,boolean legacy) {
+        if (from == to) return root;
+        var fields = new LinkedHashMap<>(root.children());
+        if (legacy) {
+            if (!(fields.get("Level") instanceof CompoundTag level)) return root;
+            var body = new LinkedHashMap<>(level.children());
+            typedChunkFields(body,"Entities","TileEntities",from,to);
+            fields.put("Level",withFields(level,body));
+        } else typedChunkFields(fields,"entities","block_entities",from,to);
+        return withFields(root,fields);
+    }
+
+    private static void updateEntities(Map<String,Tag> fields,String key,int from,int to) {
+        if (!(fields.get(key) instanceof ListTag list)) return;
+        var values = ChunkSidecarNbt.elements(list);
+        if (!values.stream().allMatch(v -> readsEntity(v,from))) return;
+        var fixed = values.stream().map(v -> entityWithItems(v,from,to)).toList();
+        if (!fixed.equals(values)) fields.put(key,ChunkSidecarNbt.mixedList(fixed));
+    }
+
+    private static void typedChunkFields(Map<String,Tag> fields,String entityKey,String blockKey,int from,int to) {
+        updateEntities(fields,entityKey,from,to);
+        if (fields.get(blockKey) instanceof ListTag list) {
             var values = ChunkSidecarNbt.elements(list);
-            if (values.stream().allMatch(v -> readsEntity(v,from)))
-                fields.put(entityKey,ChunkSidecarNbt.mixedList(values.stream().map(v -> entityWithItems(v,from,to)).toList()));
+            var fixed = values.stream().map(v -> blockWithItems(v,from,to)).toList();
+            if (!fixed.equals(values)) fields.put(blockKey,ChunkSidecarNbt.mixedList(fixed));
         }
-        if (fields.get(blockKey) instanceof ListTag list)
-            fields.put(blockKey,ChunkSidecarNbt.mixedList(ChunkSidecarNbt.elements(list).stream()
-                    .map(v -> blockWithItems(v,from,to)).toList()));
     }
 
     /** Applies the selected block fields and spawner entity stages. */
