@@ -408,12 +408,13 @@ public final class PreparedWorldPlay implements AutoCloseable {
         }
     }
 
-    /** Commit a drained pose on the caller's storage lane under the original world lease. */
+    /** Commit only after the peer's writer has drained, on the storage lane under the original world lease. */
     public void flush() throws IOException {
-        if (finalized.get() != null && !verifiedPlayDrained)
-            throw new IOException("verified Play did not finish draining its transport");
-        if (freshRecipes != null && !localPlayDrained)
-            throw new IOException("fresh recipe local Play did not finish draining its writer");
+        if (finalized.get() != null) {
+            if (!verifiedPlayDrained) throw new IOException("verified Play did not finish draining its transport");
+        } else if (!localPlayDrained) {
+            throw new IOException("local Play did not finish draining its writer");
+        }
         lease.flush();
     }
 

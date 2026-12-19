@@ -69,15 +69,18 @@ public final class PreparedWorldLifecycleTest {
     private static final Position MOVED = new Position(8.375, 64, 8.625);
     private static final Rotation LOOK = new Rotation(31, -9);
     private static final UUID PLAYER = new UUID(501, 819);
+    private static final String WRITER_FAILURE = "fixture writer failed after owner stop";
     private static final Result ADMITTED = new Result(new LoginPackets.Profile(PLAYER, "PreparedPlayer", List.of()),
             ConfigurationPackets.ClientInformation.defaults(), Optional.empty(), true);
 
     public static void main(String[] args) throws Exception {
         Path parent = Files.createTempDirectory("calcite-prepared-lifecycle");
         try {
-            cycle(Files.createDirectory(parent.resolve("pose")), false);
-            cycle(Files.createDirectory(parent.resolve("edit")), true);
-            System.out.println("Prepared world lifecycle: same 22-body join through move, place, debit and durable reopen");
+            cycle(Files.createDirectory(parent.resolve("pose")), false, false);
+            cycle(Files.createDirectory(parent.resolve("edit")), true, false);
+            cycle(Files.createDirectory(parent.resolve("pose-failed")), false, true);
+            cycle(Files.createDirectory(parent.resolve("edit-failed")), true, true);
+            System.out.println("Prepared world lifecycle: move, place, debit and reopen only after writer drain; pending and failed writers cannot save");
         } finally {
             try (var paths = Files.walk(parent)) {
                 for (var p : paths.sorted(Comparator.reverseOrder()).toList()) Files.delete(p);
@@ -85,7 +88,7 @@ public final class PreparedWorldLifecycleTest {
         }
     }
 
-    private static void cycle(Path root, boolean editable) throws Exception {
+    private static void cycle(Path root, boolean editable, boolean failWriter) throws Exception {
         var marker = new StringTag("retained");
         if (editable) PreparedWorldEditTest.seed(root, PLAYER);
         else {
@@ -102,7 +105,14 @@ public final class PreparedWorldLifecycleTest {
         byte[] original = Files.readAllBytes(player), levelBefore = Files.readAllBytes(level), regionBefore = Files.readAllBytes(region);
         if (!editable) cancelBeforeAcknowledgement(root);
         bytes(original, Files.readAllBytes(player));
-        byte[] column = playAndSave(root, player, original, editable);
+        byte[] column = playAndSave(root, player, original, editable, failWriter);
+        if (failWriter) {
+            bytes(original, Files.readAllBytes(player));
+            bytes(levelBefore, Files.readAllBytes(level));
+            bytes(regionBefore, Files.readAllBytes(region));
+            equal(false, Files.exists(players.resolve(PLAYER + ".dat_old")));
+            return;
+        }
         equal(false, Arrays.equals(original, Files.readAllBytes(player)));
         bytes(original, Files.readAllBytes(players.resolve(PLAYER + ".dat_old")));
         try (var world = SavedWorldStart.open(root)) {
@@ -140,6 +150,7 @@ public final class PreparedWorldLifecycleTest {
                      (connection, saved, joined, position) -> { throw new AssertionError("cancelled placement built a bootstrap"); }))
                      .get(10, TimeUnit.SECONDS)) {
             var channel = new Channel();
+            rejects(storage.submit(() -> { play.flush(); return null; }), "");
             var running = peer.submit(() -> { play.runLocal(channel); return null; });
             try {
                 configurationTicks(play, () -> channel.prepared.getCount() == 0);
@@ -161,7 +172,8 @@ public final class PreparedWorldLifecycleTest {
         }
     }
 
-    private static byte[] playAndSave(Path root, Path player, byte[] original, boolean editable) throws Exception {
+    private static byte[] playAndSave(Path root, Path player, byte[] original, boolean editable, boolean failWriter)
+            throws Exception {
         var allocations = new AtomicInteger();
         var column = new AtomicReference<byte[]>();
         String asset = System.getenv("CALCITE_TEST_REGISTRY_SNAPSHOT");
@@ -190,7 +202,7 @@ public final class PreparedWorldLifecycleTest {
                 }
                 var region = root.resolve("dimensions/minecraft/overworld/region/r.0.0.mca");
                 var savedRegion = Files.readAllBytes(region);
-                var channel = new Channel();
+                var channel = new Channel(editable ? "block_changed_ack" : "chunk_batch_finished", failWriter);
                 var running = peer.submit(() -> { play.runLocal(channel); return null; });
                 try {
                     configurationTicks(play, () -> channel.prepared.getCount() == 0);
@@ -236,10 +248,25 @@ public final class PreparedWorldLifecycleTest {
                     equal(PlayerPose.STANDING, last.profile().body().pose());
                     equal(new Vec3(MOVED.x(), MOVED.y(), MOVED.z()), last.position());
                     equal(new AuthoritativeMovement.Angles(LOOK.yaw(), LOOK.pitch()), last.facing());
+                    Channel.await(channel.writerBlocked);
+                    if (editable) {
+                        byte[] debit = PreparedWorldEditTest.nativeBody("consumed-slot");
+                        equal(true, channel.out.stream().anyMatch(body -> Arrays.equals(debit, body)));
+                    }
+                    play.close();
+                    rejects(storage.submit(() -> { play.flush(); return null; }), "did not finish draining");
+                    bytes(original, Files.readAllBytes(player));
+                    bytes(savedRegion, Files.readAllBytes(region));
                 } finally {
                     channel.ack.countDown();
                     channel.beginPlay.countDown();
+                    channel.writerRelease.countDown();
                     play.close();
+                }
+                if (failWriter) {
+                    rejects(running, WRITER_FAILURE);
+                    rejects(storage.submit(() -> { play.flush(); return null; }), "did not finish draining");
+                    return column.get();
                 }
                 running.get(10, TimeUnit.SECONDS);
                 checkPresentation(List.copyOf(channel.out), column.get(), editable);
@@ -342,7 +369,15 @@ public final class PreparedWorldLifecycleTest {
         private final CountDownLatch prepared = new CountDownLatch(1);
         private final CountDownLatch ack = new CountDownLatch(1);
         private final CountDownLatch beginPlay = new CountDownLatch(1);
+        private final CountDownLatch writerBlocked = new CountDownLatch(1), writerRelease = new CountDownLatch(1);
         private final AtomicReference<PlayJoinBootstrap.Bootstrap> bootstrap = new AtomicReference<>();
+        private final String blockOn;
+        private final boolean failWriter;
+        Channel() { this(null, false); }
+        Channel(String blockOn, boolean failWriter) {
+            this.blockOn = blockOn;
+            this.failWriter = failWriter;
+        }
         @Override public void acknowledgePreparedSpawn() throws IOException {
             prepared.countDown();
             await(ack);
@@ -370,7 +405,15 @@ public final class PreparedWorldLifecycleTest {
                 throw new IOException("fixture interrupted", e);
             }
         }
-        @Override public void send(byte[] body) { out.add(body); }
+        @Override public void send(byte[] body) throws IOException {
+            if (blockOn != null && blockOn.equals(PacketRegistry.name(MinecraftProtocol.State.PLAY,
+                    PacketRegistry.Direction.CLIENTBOUND, new PacketReader(body).varInt()))) {
+                writerBlocked.countDown();
+                await(writerRelease);
+                if (failWriter) throw new IOException(WRITER_FAILURE);
+            }
+            out.add(body);
+        }
         @Override public void stopReading() { script.add(EOF); }
         void reading() throws InterruptedException { equal(true, waiting.tryAcquire(5, TimeUnit.SECONDS)); }
         void offer(PlayMovementPackets.Inbound... packets) throws InterruptedException {
@@ -382,6 +425,15 @@ public final class PreparedWorldLifecycleTest {
         void keys(int flags) throws InterruptedException {
             script.add(PlayHeldInputPackets.write(new PlayHeldInputPackets.Input(flags)));
             reading();
+        }
+    }
+
+    private static void rejects(java.util.concurrent.Future<?> task, String message) throws Exception {
+        try {
+            task.get(10, TimeUnit.SECONDS);
+            throw new AssertionError("expected refusal: " + message);
+        } catch (ExecutionException failure) {
+            if (!(failure.getCause() instanceof IOException io) || !io.getMessage().contains(message)) throw failure;
         }
     }
 

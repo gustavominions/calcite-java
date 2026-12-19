@@ -23,8 +23,10 @@ or a required registry export. A cancelled local ACK allocates no entity and
 releases its claim. A successful ACK sends 22 join bodies before the prepared
 Overworld's first Anvil batch. The time, spawn and center bodies match
 `tools/reference/prepared_join_level_info_fixture.calx` from pinned Calcite.
-Movement runs on four fixed Play ticks. The owner drains
-before the storage lane writes.
+Movement runs on four fixed Play ticks. The local storage lane cannot flush
+while the writer is still draining or if it fails. The fixture holds the
+writer after both a pose change and an edit, then checks that either a
+clean drain permits a save or a writer failure leaves both files unchanged.
 Reopening restores the pose under a fresh entity ID and checks the preserved
 slot and unrelated player data, the old player backup, and unchanged level
 and terrain bytes.
