@@ -29,6 +29,8 @@ final class EnvironmentAssets {
     private static final String INNER_SHA = "806f583879ef42ce53b9f2bc27d4af5334168e1d1a6ce39112cfa5c9421aca5f";
     private static final String SERVER = "META-INF/versions/26.4.1/server-26.4.1.jar";
     private static final String DATA = "data/minecraft/";
+    private static final String GSON = "META-INF/libraries/com/google/code/gson/gson/2.15.0/gson-2.15.0.jar";
+    private static final String GSON_SHA = "96d3dd843dc2911de01cdabcd50064cb9e860353102a0a78c96fd833d396fc7d";
     private static final String LANG = "assets/minecraft/lang/";
     private static final Pattern NUMBER_FORMAT = Pattern.compile("%([0-9]+\\$)?[0-9.]*[df]");
     private static final Set<String> COMMAND_REGISTRIES = Set.of("worldgen/feature","worldgen/structure",
@@ -49,6 +51,7 @@ final class EnvironmentAssets {
 
     private Map<String, String> language;
     private StockDensityAssets stockDensity;
+    private BundledJsonTree componentJson;
 
     static EnvironmentAssets load(Path path) throws IOException {
         return load(path, false);
@@ -63,13 +66,13 @@ final class EnvironmentAssets {
         try (var input = Files.newInputStream(path)) { outer = input.readNBytes(BUNDLE_BYTES + 1); }
         if (outer.length != BUNDLE_BYTES || !BUNDLE_SHA.equals(sha(outer)))
             throw new IOException("environment bundle SHA-256 differs from pinned Mojang 26.4.1");
-        byte[] server = null;
+        byte[] server = null, gson = null;
         // Use the bytes that were verified, not a second filesystem read of a replaceable path.
         try (var zip = new ZipInputStream(new ByteArrayInputStream(outer))) {
             for (var entry = zip.getNextEntry(); entry != null; entry = zip.getNextEntry()) {
-                if (!entry.getName().equals(SERVER)) continue;
-                server = bounded(zip,MAX_INNER);
-                break;
+                if(entry.getName().equals(SERVER)) server=bounded(zip,MAX_INNER);
+                else if(language&&entry.getName().equals(GSON)) gson=bounded(zip,1<<20);
+                if(server!=null&&(!language||gson!=null)) break;
             }
         }
         if (server == null || !INNER_SHA.equals(sha(server))) throw new IOException("nested server JAR differs from pinned bundle");
@@ -100,7 +103,11 @@ final class EnvironmentAssets {
         }
         if (result.dimensions.size() != 4 || result.clocks.isEmpty() || result.timelines.isEmpty() || result.tags.isEmpty())
             throw new IOException("missing verified vanilla environment data");
-        if (language) result.language = readLanguage(english, deprecated);
+        if (language) {
+            result.language=readLanguage(english,deprecated);
+            if(gson==null||!GSON_SHA.equals(sha(gson))) throw new IOException("bundled Gson differs from pinned build");
+            result.componentJson=BundledJsonTree.open(gson);
+        }
         if(density) {
             if(functions.isEmpty()||routers.isEmpty()) throw new IOException("missing stock density resources");
             result.stockDensity=new StockDensityAssets(functions,routers);
@@ -111,6 +118,7 @@ final class EnvironmentAssets {
 
     Map<String, String> language() { return language; }
     StockDensityAssets stockDensity() { return stockDensity; }
+    BundledJsonTree componentJson() { return componentJson; }
 
     private static String utf8(InputStream input, int limit) throws IOException {
         return StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bounded(input, limit))).toString();

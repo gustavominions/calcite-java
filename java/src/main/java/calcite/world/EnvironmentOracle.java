@@ -28,6 +28,8 @@ public final class EnvironmentOracle {
 
     public StockDensityAssets stockDensity() { return assets.stockDensity(); }
 
+    public BundledJsonTree componentJson() { return assets.componentJson(); }
+
     public Map<String, String> language() {
         return assets.language();
     }

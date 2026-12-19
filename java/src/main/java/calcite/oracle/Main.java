@@ -347,7 +347,8 @@ public final class Main {
                 case "text" -> {
                     try {
                         if (!literalText) throw new UnsupportedOperationException("text requires --text-literal-slice");
-                        var result = TextLiteralOracle.run(input, f.blobs, environment == null ? null : environment.language());
+                        var result = TextLiteralOracle.run(input,f.blobs,environment==null?null:environment.language(),
+                                environment==null?null:environment.componentJson());
                         h.put("output", result.output());
                         yield new Frame(h, result.blobs());
                     } catch (UnsupportedOperationException unsupported) {

@@ -6,6 +6,7 @@ import calcite.data.JsonReader.NumberToken;
 import calcite.wire.NbtCodec;
 import calcite.wire.NbtCodec.*;
 import calcite.world.CommandSnbtPrefix;
+import calcite.world.BundledJsonTree;
 
 import java.io.IOException;
 import java.math.BigDecimal;
@@ -40,12 +41,27 @@ final class TextLiteralOracle {
     }
 
     static Result run(Map<String, Object> input, List<byte[]> blobs, Map<String, String> language) throws IOException {
+        return run(input,blobs,language,null);
+    }
+
+    static Result run(Map<String,Object> input,List<byte[]> blobs,Map<String,String> language,BundledJsonTree reader) throws IOException {
         if (!blobs.isEmpty()) throw new IllegalArgumentException("text takes no blobs");
         if (input.size() != 1) throw outside();
         Tag tag;
         if (input.get("json") instanceof String json && json.length() <= 16_384) {
-            try { tag = fromJson(JsonReader.parseComponent(json), 0); }
-            catch (IllegalArgumentException syntax) { throw outside(); }
+            Object value;
+            if(reader!=null) {
+                var parsed=reader.read(json);
+                if(parsed.syntaxError()!=null)
+                    return new Result(Map.of("exception","JsonSyntaxException","error",parsed.syntaxError()),List.of());
+                value=parsed.value();
+                String error=primitiveProblem(value);
+                if(error!=null) return new Result(Map.of("error",error),List.of());
+            } else {
+                try { value=JsonReader.parseComponent(json); }
+                catch(IllegalArgumentException syntax) { throw outside(); }
+            }
+            tag=fromJson(value,0);
         } else if (input.get("snbt") instanceof String snbt && snbt.length() <= 16_384) {
             var read = CommandSnbtPrefix.read(snbt, 0).orElseThrow(TextLiteralOracle::outside);
             if (read.value() == null || !snbt.substring(read.end()).chars().allMatch(c -> " \t\r\n".indexOf(c) >= 0))
@@ -69,7 +85,38 @@ final class TextLiteralOracle {
         return new UnsupportedOperationException("outside the detached text slice");
     }
 
+    private static String primitiveProblem(Object value) {
+        if(value==null||value instanceof Boolean||value instanceof NumberToken) {
+            return jsonComponentError(displayJsonPrimitive(value),"Not a json array: "+displayJsonPrimitive(value));
+        }
+        if(!(value instanceof List<?> list)) return null;
+        if(list.isEmpty()) return jsonComponentError("[]","List must have contents");
+        if(list.stream().anyMatch(v->v instanceof Map<?,?>||v instanceof List<?>)) return null;
+        var rejected=new ArrayList<String>();
+        for(int i=list.size()-1;i>=0;i--) {
+            String problem=primitiveProblem(list.get(i));
+            if(problem!=null) rejected.add(problem);
+        }
+        if(rejected.isEmpty()) return null;
+        String errors=String.join("; ",rejected);
+        return rejected.size()==list.size()?jsonComponentError(displayJsonPrimitive(list),errors+"; List must have contents"):errors;
+    }
+
+    private static String jsonComponentError(String view,String listError) {
+        String prefix="Failed to parse either. First: ";
+        return prefix+prefix+"Not a string: "+view+"; Second: "+listError+"; Second: Not a JSON object: "+view;
+    }
+
+    private static String displayJsonPrimitive(Object value) {
+        if(value instanceof NumberToken n)return n.text();
+        if(value instanceof List<?> list)
+            return "["+String.join(",",list.stream().map(TextLiteralOracle::displayJsonPrimitive).toList())+"]";
+        if(value instanceof String s)return Json.stringifyStableComponent(s);
+        return String.valueOf(value);
+    }
+
     private static Tag fromJson(Object value, int depth) {
+        while(value instanceof List<?> singleton&&singleton.size()==1) value=singleton.getFirst();
         if (depth > MAX_DEPTH) throw outside();
         if (value instanceof String s) return new StringTag(s);
         if (value instanceof Boolean b) return new ByteTag((byte) (b ? 1 : 0));
@@ -80,6 +127,10 @@ final class TextLiteralOracle {
             map.forEach((key, item) -> fields.put((String) key, switch ((String) key) {
                 case "player" -> profileFromJson(item);
                 case "score" -> scoreFromJson(item);
+                case "extra" -> {
+                    if(!(item instanceof List<?> extra)) throw outside();
+                    yield BlockSavedText.list(extra.stream().map(child->fromJson(child,depth+2)).toList());
+                }
                 case "with" -> {
                     if(!(item instanceof List<?> args)||args.stream().anyMatch(Boolean.class::isInstance))throw outside();
                     yield BlockSavedText.list(args.stream().map(arg->arg instanceof NumberToken n?narrowNumber(n.text())
