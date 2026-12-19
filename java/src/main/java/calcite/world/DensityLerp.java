@@ -16,6 +16,12 @@ final class DensityLerp {
                 return lerp(a, first.sampler().sample(x, y, z), second.sampler().sample(x, y, z));
             }
 
+            @Override public void beginVolume(TerrainNoise.Volume volume) {
+                alpha.sampler().beginVolume(volume);
+                first.sampler().beginVolume(volume);
+                second.sampler().beginVolume(volume);
+            }
+
             @Override public float inVolume(int x, int y, int z) {
                 float a = alpha.sampler().inVolume(x, y, z);
                 if (a == 0f) return first.sampler().inVolume(x, y, z);

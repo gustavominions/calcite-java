@@ -131,26 +131,120 @@ final class DensityExtended {
             range=modifyRange(range,ax);
             range=modifyRange(range,ay);
         }
-        return new DirectDensitySlice.Root(child.axes(), range, (x,y,z) -> {
-            int rx=Math.floorMod(x,ax.cell), ry=Math.floorMod(y,ay.cell), rz=Math.floorMod(z,az.cell);
-            if (rx==0 && ry==0 && rz==0 && ax.mode.vertex && ay.mode.vertex && az.mode.vertex)
-                return child.sampler().sample(x,y,z);
-            float[] wx=ax.mode.weights((float)rx/ax.cell), wy=ay.mode.weights((float)ry/ay.cell),
+        return new DirectDensitySlice.Root(child.axes(),range,new UpscaleSampler(child.sampler(),ax,ay,az));
+    }
+
+    private record AxisPlan(Mode mode,int cell,int stride,int firstSample,int samples,int sampleStep) {
+        static AxisPlan read(Axis axis,int min,int size,int step) {
+            int outputStep=size==1?axis.cell:step;
+            int max=min+(size-1)*outputStep;
+            if(outputStep%axis.cell==0&&Math.floorMod(min,axis.cell)==0&&axis.mode.vertex)
+                return new AxisPlan(Mode.NEAREST,1,outputStep,min,size,outputStep);
+            if(axis.cell%outputStep!=0) return null;
+            int first=Math.floorDiv(min,axis.cell),last=Math.floorDiv(max,axis.cell);
+            if(size!=1&&(first*axis.cell-min)%outputStep!=0) return null;
+            int start=first-axis.mode.before;
+            int trim=axis.mode.vertex&&Math.floorMod(max,axis.cell)==0?1:0;
+            int end=last+Math.max(axis.mode.count-axis.mode.before-1-trim,0);
+            return new AxisPlan(axis.mode,axis.cell,size==1?1:outputStep,start*axis.cell,end-start+1,axis.cell);
+        }
+
+        int index(int block,int at) {
+            if(cell==1&&sampleStep!=1) return (block-firstSample)/sampleStep;
+            int first=Math.floorDiv(block,cell)*cell-mode.before*cell;
+            return Math.min((first-firstSample)/sampleStep+at,samples-1);
+        }
+
+        int residue(int block) { return Math.floorMod(block,cell)/stride; }
+        int cellSteps() { return Math.max(1,cell/stride); }
+        float[] weights(int block) {return mode.weights((float)residue(block)/cellSteps());}
+    }
+
+    private static final class UpscaleSampler implements DirectDensitySlice.Sampler {
+        final DirectDensitySlice.Sampler child;
+        final Axis ax,ay,az;
+        AxisPlan px,py,pz;
+        TerrainNoise.Volume output;
+        float[] cells;
+
+        UpscaleSampler(DirectDensitySlice.Sampler child,Axis ax,Axis ay,Axis az) {
+            this.child=child;this.ax=ax;this.ay=ay;this.az=az;
+        }
+
+        @Override public float sample(int x,int y,int z) {
+            int rx=Math.floorMod(x,ax.cell),ry=Math.floorMod(y,ay.cell),rz=Math.floorMod(z,az.cell);
+            if(rx==0&&ry==0&&rz==0&&ax.mode.vertex&&ay.mode.vertex&&az.mode.vertex)
+                return child.sample(x,y,z);
+            float[] wx=ax.mode.weights((float)rx/ax.cell),wy=ay.mode.weights((float)ry/ay.cell),
                     wz=az.mode.weights((float)rz/az.cell);
-            int bx=x-rx-ax.mode.before*ax.cell, by=y-ry-ay.mode.before*ay.cell, bz=z-rz-az.mode.before*az.cell;
+            int bx=x-rx-ax.mode.before*ax.cell,by=y-ry-ay.mode.before*ay.cell,bz=z-rz-az.mode.before*az.cell;
             float[] alongY=new float[wy.length];
-            for (int j=0;j<wy.length;j++) {
+            for(int j=0;j<wy.length;j++) {
                 float[] alongZ=new float[wz.length];
-                for (int k=0;k<wz.length;k++) {
+                for(int k=0;k<wz.length;k++) {
                     float[] alongX=new float[wx.length];
-                    for (int i=0;i<wx.length;i++)
-                        alongX[i]=child.sampler().sample(bx+i*ax.cell,by+j*ay.cell,bz+k*az.cell);
+                    for(int i=0;i<wx.length;i++) alongX[i]=child.sample(bx+i*ax.cell,by+j*ay.cell,bz+k*az.cell);
                     alongZ[k]=dot(wx,alongX);
                 }
                 alongY[j]=dot(wz,alongZ);
             }
             return dot(wy,alongY);
-        });
+        }
+
+        @Override public void beginVolume(TerrainNoise.Volume volume) {
+            output=null;cells=null;
+            px=AxisPlan.read(ax,volume.x(),volume.width(),volume.stepX());
+            py=AxisPlan.read(ay,volume.y(),volume.height(),volume.stepY());
+            pz=AxisPlan.read(az,volume.z(),volume.depth(),volume.stepZ());
+            if(px==null||py==null||pz==null) {
+                // Upscale the dense span and take only the requested coordinates.
+                px=AxisPlan.read(ax,volume.x(),span(volume.width(),volume.stepX()),1);
+                py=AxisPlan.read(ay,volume.y(),span(volume.height(),volume.stepY()),1);
+                pz=AxisPlan.read(az,volume.z(),span(volume.depth(),volume.stepZ()),1);
+            }
+            var samples=new TerrainNoise.Volume(px.samples,py.samples,pz.samples,px.firstSample,py.firstSample,pz.firstSample,
+                    px.sampleStep,py.sampleStep,pz.sampleStep);
+            child.beginVolume(samples);
+            cells=new float[samples.size()];
+            int at=0;
+            for(int z=0;z<samples.depth();z++) for(int x=0;x<samples.width();x++) for(int y=0;y<samples.height();y++)
+                cells[at++]=child.inVolume(samples.x()+x*samples.stepX(),samples.y()+y*samples.stepY(),samples.z()+z*samples.stepZ());
+            output=volume;
+        }
+
+        @Override public float inVolume(int x,int y,int z) {
+            if(output==null||!inside(x,output.x(),output.width(),output.stepX())
+                    ||!inside(y,output.y(),output.height(),output.stepY())||!inside(z,output.z(),output.depth(),output.stepZ()))
+                return sample(x,y,z);
+            float[] wx=px.weights(x),wy=py.weights(y),wz=pz.weights(z);
+            float[] alongY=new float[wy.length];
+            for(int j=0;j<wy.length;j++) {
+                int sy=py.index(y,j);
+                float[] alongZ=new float[wz.length];
+                for(int k=0;k<wz.length;k++) {
+                    int sz=pz.index(z,k);
+                    float[] alongX=new float[wx.length];
+                    for(int i=0;i<wx.length;i++) alongX[i]=cells[(sz*px.samples+px.index(x,i))*py.samples+sy];
+                    alongZ[k]=dot(wx,alongX);
+                }
+                alongY[j]=pz.mode==Mode.LINEAR&&py.mode==Mode.NEAREST
+                        ?linearFill(alongZ,pz,z):dot(wz,alongZ);
+            }
+            return py.mode==Mode.LINEAR?linearFill(alongY,py,y):dot(wy,alongY);
+        }
+
+        private static int span(int size,int step) { return Math.addExact(Math.multiplyExact(size-1,step),1); }
+
+        private static boolean inside(int at,int min,int count,int step) {
+            long d=(long)at-min;
+            return d>=0&&d%step==0&&d/step<count;
+        }
+
+        private static float linearFill(float[] line,AxisPlan plan,int at) {
+            // Bulk upscaling increments from the first sample; point sampling uses the two weights.
+            float delta=(line[1]-line[0])*(1f/plan.cellSteps());
+            return line[0]+delta*(float)plan.residue(at);
+        }
     }
 
     private static TerrainNoise.Range modifyRange(TerrainNoise.Range range,Axis axis) {

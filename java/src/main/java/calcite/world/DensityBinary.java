@@ -45,6 +45,11 @@ enum DensityBinary {
                 return combine(a, r.sampler().sample(x, y, z), false);
             }
 
+            @Override public void beginVolume(TerrainNoise.Volume volume) {
+                l.sampler().beginVolume(volume);
+                if(r.sampler()!=l.sampler()) r.sampler().beginVolume(volume);
+            }
+
             @Override public float inVolume(int x, int y, int z) {
                 return combine(l.sampler().inVolume(x, y, z), r.sampler().inVolume(x, y, z), true);
             }
@@ -56,6 +61,8 @@ enum DensityBinary {
             @Override public float sample(int x, int y, int z) {
                 return constantResult(child.sample(x, y, z), constant, false);
             }
+
+            @Override public void beginVolume(TerrainNoise.Volume volume) { child.beginVolume(volume); }
 
             @Override public float inVolume(int x, int y, int z) {
                 return constantResult(child.inVolume(x, y, z), constant, true);
@@ -121,6 +128,8 @@ enum DensityBinary {
             @Override public float sample(int x, int y, int z) {
                 return clamped(child.sampler().sample(x, y, z), min, max);
             }
+
+            @Override public void beginVolume(TerrainNoise.Volume volume) { child.sampler().beginVolume(volume); }
 
             @Override public float inVolume(int x, int y, int z) {
                 return clamped(child.sampler().inVolume(x, y, z), min, max);

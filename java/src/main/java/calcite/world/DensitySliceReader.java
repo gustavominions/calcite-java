@@ -136,6 +136,7 @@ final class DensitySliceReader {
         var child = input(node.get("input"), depth + 1);
         return new DirectDensitySlice.Root(child.axes(), operation.range(child.range()), new DirectDensitySlice.Sampler() {
             @Override public float sample(int x, int y, int z) { return operation.sample(child.sampler().sample(x, y, z)); }
+            @Override public void beginVolume(TerrainNoise.Volume volume) { child.sampler().beginVolume(volume); }
             @Override public float inVolume(int x, int y, int z) { return operation.sample(child.sampler().inVolume(x, y, z)); }
         });
     }
