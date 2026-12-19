@@ -24,9 +24,15 @@ public final class HistoricalStructureData {
         var m = new LinkedHashMap<>(root.children());
         if (m.get("blocks") instanceof ListTag blocks)
             m.put("blocks",map(blocks,entry -> entry(entry,v -> {
-                if (from < HistoricalEarlyData.LAST)
-                    throw new UnsupportedOperationException("early typed template block entities are not admitted here");
-                return HistoricalEraPipeline.blockWithItems(v,from,to);
+                if (from >= HistoricalEarlyData.LAST) return HistoricalEraPipeline.blockWithItems(v,from,to);
+                if (!HistoricalEarlyData.readsBlock(v,from)) return v;
+                int middle = Math.min(to,HistoricalEarlyData.LAST);
+                Tag changed;
+                try { changed = HistoricalEarlyData.block(v,from,middle,0); }
+                catch (HistoricalEarlyData.RecordFailure failure) {
+                    throw new UnloadableTemplate(failure.getMessage());
+                }
+                return middle == to ? changed : HistoricalEraPipeline.blockWithItems(changed,middle,to);
             },from,to,true)));
         if (m.get("entities") instanceof ListTag entities)
             m.put("entities",map(entities,entry -> entry(entry,v -> {
@@ -55,6 +61,16 @@ public final class HistoricalStructureData {
         return m.equals(root.children()) ? root : new CompoundTag(m);
     }
 
+    public static boolean supportedEarlyBlock(Tag tag,int from) {
+        if (from >= HistoricalEarlyData.LAST
+                || !(tag instanceof CompoundTag record) || record.children().containsKey("calcite:unread")
+                || !(record.children().get("id") instanceof StringTag name)) return false;
+        String id = name.value();
+        String qualified = id.startsWith(":") ? "minecraft"+id : id.indexOf(':') < 0 ? "minecraft:"+id : id;
+        return HistoricalEarlyData.readsBlock(tag,from) || HistoricalEarlyTables.BLOCKS.containsKey(id)
+                || HistoricalFlattenedEntities.knownBlock(qualified,HistoricalEarlyData.LAST);
+    }
+
     public static boolean readsEarlyEntity(Tag tag,int from) {
         return from < HistoricalEarlyData.LAST && HistoricalEarlyData.readsEntity(tag,from);
     }
@@ -75,7 +91,8 @@ public final class HistoricalStructureData {
         Tag nbt = entry.children().get("nbt");
         Tag migrated = fix.apply(nbt);
         boolean removed = false;
-        if (block && migrated instanceof CompoundTag typed && typed.children().get("id") instanceof StringTag id) {
+        if (block && (from >= HistoricalEarlyData.LAST || HistoricalEarlyData.readsBlock(nbt,from))
+                && migrated instanceof CompoundTag typed && typed.children().get("id") instanceof StringTag id) {
             String name = id.value();
             if (name.startsWith("minecraft:")) name = name.substring("minecraft:".length());
             else if (name.startsWith(":")) name = name.substring(1);

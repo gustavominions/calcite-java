@@ -45,8 +45,12 @@ final class HistoricalSignFix {
                 var text = new LinkedHashMap<>(c.children());
                 for (String key : List.of("messages","filtered_messages")) {
                     if (!(text.get(key) instanceof ListTag lines)) continue;
+                    var values = ChunkSidecarNbt.elements(lines);
+                    // 4290 only reads a whole list of strings. Leave mixed lists to later text-field fixes.
+                    int start = crosses(from,to,4290) && values.stream().anyMatch(v -> !(v instanceof StringTag))
+                            ? 4290 : from;
                     var converted = new ArrayList<Tag>();
-                    for (Tag line : ChunkSidecarNbt.elements(lines)) converted.add(HistoricalItemText.text(line,from,to));
+                    for (Tag line : values) converted.add(HistoricalItemText.text(line,start,to));
                     text.put(key,ChunkSidecarNbt.mixedList(converted));
                 }
                 fields.put(side,new CompoundTag(text));

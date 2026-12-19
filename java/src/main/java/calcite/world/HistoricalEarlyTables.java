@@ -7,6 +7,30 @@ import java.util.Map;
 
 final class HistoricalEarlyTables {
     private HistoricalEarlyTables() {}
+    private static final String[] POTIONS = {
+            "water","regeneration","swiftness","fire_resistance","poison","healing","night_vision","",
+            "weakness","strength","slowness","leaping","harming","water_breathing","invisibility","",
+            "awkward","regeneration","swiftness","fire_resistance","poison","healing","night_vision","",
+            "weakness","strength","slowness","leaping","harming","water_breathing","invisibility","",
+            "thick","strong_regeneration","strong_swiftness","fire_resistance","strong_poison","strong_healing","night_vision","",
+            "weakness","strong_strength","slowness","strong_leaping","strong_harming","water_breathing","invisibility","",
+            "","strong_regeneration","strong_swiftness","fire_resistance","strong_poison","strong_healing","night_vision","",
+            "weakness","strong_strength","slowness","strong_leaping","strong_harming","water_breathing","invisibility","",
+            "mundane","long_regeneration","long_swiftness","long_fire_resistance","long_poison","healing","long_night_vision","",
+            "long_weakness","long_strength","long_slowness","long_leaping","harming","long_water_breathing","long_invisibility","",
+            "awkward","long_regeneration","long_swiftness","long_fire_resistance","long_poison","healing","long_night_vision","",
+            "long_weakness","long_strength","long_slowness","long_leaping","harming","long_water_breathing","long_invisibility","",
+            "thick","regeneration","swiftness","long_fire_resistance","poison","strong_healing","long_night_vision","",
+            "long_weakness","strength","long_slowness","leaping","strong_harming","long_water_breathing","long_invisibility","",
+            "","regeneration","swiftness","long_fire_resistance","poison","strong_healing","long_night_vision","",
+            "long_weakness","strength","long_slowness","leaping","strong_harming","long_water_breathing","long_invisibility","",
+    };
+
+    static String potion(int damage) {
+        String name = POTIONS[damage & 127];
+        return name.isEmpty() ? "minecraft:water" : "minecraft:" + name;
+    }
+
     static final Map<String,String> ENTITIES = Map.ofEntries(
             Map.entry("AreaEffectCloud","minecraft:area_effect_cloud"),
             Map.entry("ArmorStand","minecraft:armor_stand"),

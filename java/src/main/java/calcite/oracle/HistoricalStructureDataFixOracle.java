@@ -36,7 +36,7 @@ final class HistoricalStructureDataFixOracle {
                     throw outside();
                 last = Math.max(last,state.value());
                 if (row.children().containsKey("nbt")) {
-                    if (from < 1343 || !(row.children().get("nbt") instanceof CompoundTag typed)
+                    if (!(row.children().get("nbt") instanceof CompoundTag typed)
                             || !supportedBlock(typed,from)) throw outside();
                     nbt = true;
                 }
@@ -75,6 +75,10 @@ final class HistoricalStructureDataFixOracle {
 
     private static boolean supportedBlock(CompoundTag block,int from) {
         String kind = id(block);
+        if (from < 1343) {
+            return HistoricalStructureData.supportedEarlyBlock(block,from)
+                    && ordinaryItems(block,from) && simpleEarlyTags(block);
+        }
         if (kind.isEmpty()) return block.children().keySet().equals(Set.of("CustomName"))
                 && block.children().get("CustomName") instanceof StringTag;
         if (kind.indexOf(':') >= 0 || UNPORTABLE_BLOCKS.contains(kind)) return false;
@@ -133,11 +137,16 @@ final class HistoricalStructureDataFixOracle {
         if (raw instanceof CompoundTag c) {
             if (c.children().containsKey("tag")) {
                 if (!(c.children().get("id") instanceof StringTag item)
-                        || !Set.of("shulker_box","minecraft:shulker_box").contains(item.value())
-                        || !(c.children().get("tag") instanceof CompoundTag tag)
-                        || !tag.children().keySet().equals(Set.of("BlockEntityTag"))
-                        || !(tag.children().get("BlockEntityTag") instanceof CompoundTag box)
-                        || !box.children().keySet().equals(Set.of("Color"))) return false;
+                        || !(c.children().get("tag") instanceof CompoundTag tag)) return false;
+                if (!tag.children().isEmpty()) {
+                    String kind = item.value().startsWith("minecraft:") ? item.value().substring(10) : item.value();
+                    boolean potion = Set.of("potion","splash_potion","lingering_potion","tipped_arrow").contains(kind)
+                            && tag.children().keySet().equals(Set.of("Potion"));
+                    boolean shulker = kind.equals("shulker_box") && tag.children().keySet().equals(Set.of("BlockEntityTag"))
+                            && tag.children().get("BlockEntityTag") instanceof CompoundTag box
+                            && box.children().keySet().equals(Set.of("Color"));
+                    if (!potion && !shulker) return false;
+                }
             }
             return c.children().values().stream().allMatch(HistoricalStructureDataFixOracle::simpleEarlyTags);
         }

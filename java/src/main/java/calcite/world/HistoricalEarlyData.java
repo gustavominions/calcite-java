@@ -182,21 +182,27 @@ final class HistoricalEarlyData {
         if (crosses(from,to,8081) && id.equals("minecraft:shulker")) out.putIfAbsent("Color",new ByteTag((byte)10));
     }
 
-    private static Tag block(Tag raw,int from,int to,int depth) {
+    static boolean readsBlock(Tag raw,int from) {
+        if (!(raw instanceof CompoundTag record) || record.children().containsKey("calcite:unread")
+                || !(record.children().get("id") instanceof StringTag name)) return false;
+        return HistoricalFlattenedEntities.knownBlock(from < 704 ? name.value() : qualify(name.value()),from);
+    }
+
+    private static final Set<String> INVENTORIES = Set.of("minecraft:furnace","minecraft:chest",
+            "minecraft:trapped_chest","minecraft:dispenser","minecraft:dropper","minecraft:brewing_stand",
+            "minecraft:hopper","minecraft:shulker_box");
+
+    static Tag block(Tag raw,int from,int to,int depth) {
         if (depth > 64) throw new IllegalArgumentException("historical block entity tree exceeds depth budget");
-        if (!(raw instanceof CompoundTag block) || block.children().containsKey("calcite:unread")
-                || !(block.children().get("id") instanceof StringTag old)) return raw;
-        String id = old.value();
-        if (from < 704) {
-            if (!HistoricalEarlyTables.BLOCKS.containsKey(id)) return raw;
-        } else {
-            id = qualify(id);
-            if (!HistoricalEarlyTables.BLOCKS.containsValue(id)
-                    && !(id.equals("minecraft:shulker_box") && from >= 808)
-                    && !(id.equals("minecraft:bed") && from >= 1125)) return raw;
-        }
+        if (!readsBlock(raw,from)) return raw;
+        CompoundTag block = (CompoundTag)raw;
+        String id = text(block.children().get("id"));
+        if (from >= 704) id = qualify(id);
+        String kind = HistoricalEarlyTables.BLOCKS.getOrDefault(id,id);
         var out = new LinkedHashMap<>(block.children());
         HistoricalLenientText.sign(out,from,to);
+        if (INVENTORIES.contains(kind)) stacks(out,"Items",from,to);
+        if (kind.equals("minecraft:jukebox")) stack(out,"RecordItem",from,to);
         if (id.equals("MobSpawner") || id.equals("minecraft:mob_spawner"))
             spawner(out,from,to,depth);
         if ((id.equals("FlowerPot") || id.equals("minecraft:flower_pot")) && out.get("Item") instanceof StringTag item) {
@@ -249,7 +255,8 @@ final class HistoricalEarlyData {
     }
 
     private static void stacks(Map<String,Tag> owner,String key,int from,int to) {
-        if (owner.get(key) instanceof ListTag list)
+        if (owner.get(key) instanceof ListTag list
+                && ChunkSidecarNbt.elements(list).stream().allMatch(v -> v instanceof CompoundTag))
             owner.put(key,mapList(list,v -> item(v,from,to)));
     }
 
@@ -265,6 +272,25 @@ final class HistoricalEarlyData {
         if (id instanceof StringTag text) name = qualify(text.value());
         else if (crosses(from,to,1020) && number(id) != null) name = HistoricalLegacyItemFormat.earlyItemName(integer(id));
         else return raw;
+        if (crosses(from,to,1020) && name.equals("minecraft:potion") && out.get("tag") instanceof CompoundTag tag) {
+            int damage = (short)integer(out.get("Damage"));
+            var contents = new LinkedHashMap<>(tag.children());
+            if (!(contents.get("Potion") instanceof StringTag)) {
+                contents.put("Potion",new StringTag(HistoricalEarlyTables.potion(damage)));
+                if ((damage & 16384) != 0) name = "minecraft:splash_potion";
+                out.put("tag",new CompoundTag(contents));
+            }
+            if (damage != 0) out.put("Damage",new ShortTag((short)0));
+        }
+        HistoricalLenientText.book(out,name,from,to);
+        if (crosses(from,to,8060) && Set.of("minecraft:potion","minecraft:splash_potion",
+                "minecraft:lingering_potion","minecraft:tipped_arrow").contains(name)
+                && (!out.containsKey("tag") || out.get("tag") instanceof CompoundTag)) {
+            var tag = out.get("tag") instanceof CompoundTag compound
+                    ? new LinkedHashMap<>(compound.children()) : new LinkedHashMap<String,Tag>();
+            if (!(tag.get("Potion") instanceof StringTag)) tag.put("Potion",new StringTag("minecraft:water"));
+            out.put("tag",new CompoundTag(tag));
+        }
         if (crosses(from,to,5020) && name.equals("minecraft:cooked_fished")) name = "minecraft:cooked_fish";
         if (crosses(from,to,8200) && name.equals("minecraft:totem")) name = "minecraft:totem_of_undying";
         if (crosses(from,to,11250) && name.equals("minecraft:bed") && integer(out.get("Damage")) == 0)
