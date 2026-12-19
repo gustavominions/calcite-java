@@ -25,6 +25,10 @@ public final class HistoricalChunkStages {
 
     /** Applies chunk rules from 5006 onward to the requested target version. */
     public static CompoundTag upgrade(CompoundTag root, int from, int to, String dimension) {
+        if (from >= 1624 && from < 2832 && to < 2832)
+            return HistoricalLegacyChunkLevels.upgrade(root,from,to);
+        if (from >= 2832 && from < 2843 && to <= 2843)
+            return HistoricalLegacyChunkLevels.upgradeLayout(root,from,to);
         if (from < 4996) throw new IllegalArgumentException("chunk predates the modern chunk-stage slice");
         var fields = new LinkedHashMap<>(root.children());
         if (crosses(from,to,5006)) sections(fields, section -> {
