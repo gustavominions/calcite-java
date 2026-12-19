@@ -9,6 +9,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Selected 1904–2537 entity, player, block-entity and item-tag rules.
@@ -52,7 +53,8 @@ public final class HistoricalVillageEraFix {
         if (!(input instanceof CompoundTag entity) || !(entity.children().get("id") instanceof StringTag rawId))
             return input;
         String kind = id(rawId.value());
-        if (!HistoricalEntityIds.ALL.contains(kind)) return input;
+        if (!HistoricalEntityIds.ALL.contains(kind) && !(Set.of("minecraft:potion","minecraft:illager_beast",
+                "minecraft:zombie_pigman").contains(kind) && HistoricalFlattenedEntities.known(kind,from))) return input;
         var fields = new LinkedHashMap<>(entity.children());
 
         if (crosses(from, to, 1904) && kind.equals("minecraft:ocelot")) {
@@ -89,6 +91,14 @@ public final class HistoricalVillageEraFix {
             var b = new LinkedHashMap<>(brain.children());
             b.put("memories", new CompoundTag(wrapped));
             fields.put("Brain", new CompoundTag(b));
+        }
+        if (crosses(from,to,1928) && kind.equals("minecraft:illager_beast")) {
+            kind = "minecraft:ravager";
+            fields.put("id",new StringTag(kind));
+        }
+        if (crosses(from,to,2509) && kind.equals("minecraft:zombie_pigman")) {
+            kind = "minecraft:zombified_piglin";
+            fields.put("id",new StringTag(kind));
         }
         CompoundTag fixed = HistoricalEntityUuids.entity(new CompoundTag(fields), kind, from, to);
         fixed = HistoricalAttributeFix.upgrade(fixed, kind, from, to);

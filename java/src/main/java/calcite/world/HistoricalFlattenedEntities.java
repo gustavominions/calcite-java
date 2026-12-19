@@ -53,6 +53,7 @@ public final class HistoricalFlattenedEntities {
     private static String text(Tag raw) { return raw instanceof StringTag s ? s.value() : ""; }
     private static int number(Tag raw) { Number n = ChunkSidecarNbt.number(raw); return n == null ? 0 : n.intValue(); }
     private static String qualified(String s) { return s.startsWith(":") ? "minecraft" + s : s.indexOf(':') < 0 ? "minecraft:" + s : s; }
+    static boolean registered(String id) { return Holder.TABLES.spans.containsKey(id); }
     static boolean known(String id,int from) {
         return knownAt(Holder.TABLES.spans.get(id),from);
     }

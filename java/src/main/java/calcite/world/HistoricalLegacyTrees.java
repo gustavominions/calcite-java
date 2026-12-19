@@ -86,7 +86,16 @@ final class HistoricalLegacyTrees {
         if (CARRIED.contains(kind) || kind.endsWith("_chest_boat") || kind.endsWith("_chest_raft")) field(m,"Items",stacks);
         if (TRADERS.contains(kind)) field(m,"Offers",v -> compound(v,o -> {
             field(o,"Recipes",r -> list(r,t -> compound(t,trade -> {
-                for (String side : Set.of("buy","buyB","sell")) field(trade,side,stack);
+                for (String side : Set.of("buy","buyB","sell")) field(trade,side,oldStack -> {
+                    Tag item = stack.apply(oldStack);
+                    if (crosses(from,to,14517) && item instanceof CompoundTag pumpkin
+                            && new StringTag("minecraft:carved_pumpkin").equals(pumpkin.children().get("id"))) {
+                        var fields = new LinkedHashMap<>(pumpkin.children());
+                        fields.put("id",new StringTag("minecraft:pumpkin"));
+                        return new CompoundTag(fields);
+                    }
+                    return item;
+                });
                 return trade;
             })));
             return o;

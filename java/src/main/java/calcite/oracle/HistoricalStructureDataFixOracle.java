@@ -5,6 +5,7 @@ import calcite.wire.MinecraftProtocol;
 import calcite.wire.NbtCodec.*;
 import calcite.world.CommandSnbtPrefix;
 import calcite.world.HistoricalBlockState;
+import calcite.world.HistoricalEraPipeline;
 import calcite.world.HistoricalItemText;
 import calcite.world.HistoricalStructureData;
 
@@ -180,11 +181,25 @@ final class HistoricalStructureDataFixOracle {
                     && entity.children().keySet().stream().noneMatch(EARLY_REMAINDERS::contains)
                     && simpleEarlyTags(entity);
         }
-        if (!HistoricalTerrainDataFixOracle.supportedEntity(raw,from) || !(raw instanceof CompoundTag entity)) return false;
+        if (!(raw instanceof CompoundTag entity)) return false;
+        if (!HistoricalEraPipeline.readsEntity(raw,from))
+            return HistoricalStructureData.stockChoice(raw);
+        if (!HistoricalTerrainDataFixOracle.supportedEntity(raw,from) && !ordinaryStableGear(entity)) return false;
         String kind = id(entity);
         if (kind.equals("spawner_minecart") && from < 2831) return false;
         if (kind.equals("frog") && from < 3087 && entity.children().get("Variant") instanceof IntTag n)
             return n.value() >= 0 && n.value() <= 2;
+        return true;
+    }
+
+    private static boolean ordinaryStableGear(CompoundTag entity) {
+        if (!HistoricalStructureData.stableGear(entity) || entity.children().containsKey("Riding")
+                || entity.children().containsKey("Passengers")) return false;
+        for (String key : List.of("ArmorItems","HandItems")) {
+            Tag slots = entity.children().get(key);
+            if (slots != null && (!(slots instanceof ListTag list)
+                    || !list.elements().stream().allMatch(v -> v instanceof CompoundTag))) return false;
+        }
         return true;
     }
 

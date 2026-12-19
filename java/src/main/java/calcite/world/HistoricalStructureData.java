@@ -37,7 +37,15 @@ public final class HistoricalStructureData {
             },from,to,true)));
         if (m.get("entities") instanceof ListTag entities)
             m.put("entities",map(entities,entry -> entry(entry,v -> {
-                if (from >= HistoricalEarlyData.LAST) return HistoricalEraPipeline.entityWithItems(v,from,to);
+                if (from >= HistoricalEarlyData.LAST) {
+                    Tag migrated = HistoricalEraPipeline.entityWithItems(v,from,to);
+                    if (from >= 4301 || to < 4301 || !(v instanceof CompoundTag old)
+                            || !(migrated instanceof CompoundTag current) || !stableGear(old)) return migrated;
+                    var fields = new LinkedHashMap<>(current.children());
+                    for (String key : List.of("HandItems","ArmorItems")) if (old.children().containsKey(key))
+                        fields.put(key,old.children().get(key));
+                    return new CompoundTag(fields);
+                }
                 if (unreadEarlyEntity(v,from)) return v;
                 int middle=Math.min(to,HistoricalEarlyData.LAST);
                 Tag changed;
@@ -95,6 +103,19 @@ public final class HistoricalStructureData {
     private static Tag block(Tag raw,int from,int to) {
         try { return HistoricalEraPipeline.blockWithItems(raw,from,to); }
         catch (HistoricalSignFix.UnreadableSign failure) { throw new UnloadableTemplate(failure.getMessage()); }
+    }
+
+    public static boolean stockChoice(Tag tag) {
+        if (!(tag instanceof CompoundTag record) || record.children().containsKey("calcite:unread")
+                || !(record.children().get("id") instanceof StringTag name)) return false;
+        String id = name.value();
+        return HistoricalFlattenedEntities.registered(id.startsWith(":") ? "minecraft"+id
+                : id.indexOf(':') >= 0 ? id : "minecraft:"+id);
+    }
+
+    public static boolean stableGear(Tag tag) {
+        return tag instanceof CompoundTag record && record.children().get("id") instanceof StringTag name
+                && List.of("minecraft:zombie","minecraft:zombie_pigman","minecraft:zombified_piglin").contains(name.value());
     }
 
     public static boolean supportsPigEquipment(Tag tag,int from) {
