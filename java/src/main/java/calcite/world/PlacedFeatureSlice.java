@@ -18,6 +18,8 @@ public final class PlacedFeatureSlice {
             "type","minecraft:uniform","min_inclusive",Map.of("above_bottom",0L),
             "max_inclusive",Map.of("below_top",0L)));
     private static final Set<String> FIELDS = Set.of("seed","settings","level","source","feature","ops");
+    private static final Set<String> DECORATION_FIELDS=Set.of("seed","settings","level","source","ops");
+    private static final Set<String> OPTIONAL_DECORATION_FIELDS=Set.of("shared","final");
     private static final Set<String> INLINE_FIELDS=Set.of("type","to_place","schedule_tick");
     private static final Set<String> PROVIDERS=Set.of("minecraft:simple","minecraft:weighted","minecraft:rotated",
             "minecraft:randomized_int","minecraft:noise","minecraft:noise_threshold","minecraft:dual_noise",
@@ -41,16 +43,29 @@ public final class PlacedFeatureSlice {
     private final SurfaceAssets surface;
     private final CarverAssets carvers;
     private final FeatureFacts facts;
+    private final StructureAssets definitions;
+    private final JigsawPools pools;
+    private final Path bundle;
+    private StockWorldGeneration.Structures structures;
 
-    private PlacedFeatureSlice(SurfaceAssets surface, CarverAssets carvers, FeatureFacts facts) {
+    private PlacedFeatureSlice(SurfaceAssets surface,CarverAssets carvers,FeatureFacts facts,
+                               StructureAssets definitions,JigsawPools pools,Path bundle) {
         this.surface=surface;
         this.carvers=carvers;
         this.facts=facts;
+        this.definitions=definitions;
+        this.pools=pools;
+        this.bundle=bundle;
     }
 
     public static PlacedFeatureSlice open(SurfaceAssets surface, CarverAssets carvers, Path facts)
             throws IOException {
-        return new PlacedFeatureSlice(surface,carvers,FeatureFacts.open(facts));
+        return open(surface,carvers,facts,null,null,null);
+    }
+
+    public static PlacedFeatureSlice open(SurfaceAssets surface,CarverAssets carvers,Path facts,
+                                         StructureAssets definitions,JigsawPools pools,Path bundle) throws IOException {
+        return new PlacedFeatureSlice(surface,carvers,FeatureFacts.open(facts),definitions,pools,bundle);
     }
 
     static boolean supports(Map<?,?> input) {
@@ -168,10 +183,47 @@ public final class PlacedFeatureSlice {
         return value instanceof Long n && n>=Integer.MIN_VALUE && n<=Integer.MAX_VALUE;
     }
 
+    static boolean supportsDecoration(Map<?,?> input,boolean haveStructures) {
+        if(!input.keySet().containsAll(DECORATION_FIELDS)
+                ||input.keySet().stream().anyMatch(key->!DECORATION_FIELDS.contains(key)&&!OPTIONAL_DECORATION_FIELDS.contains(key)))
+            return false;
+        if(input.containsKey("final")&&!(input.get("final") instanceof Boolean)
+                ||input.containsKey("shared")&&!(input.get("shared") instanceof Boolean))return false;
+        boolean shared=Boolean.TRUE.equals(input.get("shared"));
+        if(Boolean.TRUE.equals(input.get("final"))&&!shared)return false;
+        if(!(input.get("settings") instanceof String settings))return false;
+        boolean overworld=settings.equals("minecraft:overworld");
+        if(!overworld&&!settings.equals("minecraft:nether")&&!settings.equals("minecraft:end"))return false;
+        if(!(overworld?List.of(-64L,384L):List.of(0L,256L)).equals(input.get("level")))return false;
+        if(!(input.get("ops") instanceof List<?> ops)||ops.isEmpty()||ops.size()>9)return false;
+        if(!(ops.getFirst() instanceof List<?> first)||first.size()!=3)return false;
+        Object kind=first.getFirst();
+        boolean structured="structured".equals(kind);
+        if(structured?!haveStructures:!"decorate".equals(kind))return false;
+        if(!fixedSource(input.get("source"))) {
+            if(!(input.get("source") instanceof Map<?,?> source))return false;
+            String type=settings.equals("minecraft:end")?"minecraft:the_end":"minecraft:multi_noise";
+            if(!type.equals(source.get("type")))return false;
+            if(settings.equals("minecraft:end")?source.size()!=1:source.size()!=2||!settings.equals(source.get("preset")))return false;
+        }
+        for(Object raw:ops) {
+            if(!(raw instanceof List<?> op)||op.size()!=3||!kind.equals(op.getFirst())
+                    ||!safeChunk(op.get(1))||!safeChunk(op.get(2)))return false;
+        }
+        return true;
+    }
+
+    private static boolean safeChunk(Object raw) {
+        return raw instanceof Long n&&n>=-1_874_990&&n<=1_874_989;
+    }
+
     public TerrainOracle.Result run(Map<?,?> input, List<byte[]> blobs) throws IOException {
-        if (!supports(input)&&!supportsStockDirect(input))
+        boolean decoration=supportsDecoration(input,definitions!=null&&pools!=null&&bundle!=null);
+        if (!supports(input)&&!supportsStockDirect(input)&&!decoration)
             throw new UnsupportedOperationException("outside the detached stock feature placement slice");
         if (!blobs.isEmpty()) throw new IllegalArgumentException("features takes no blobs");
-        return PlacedFeatureOracle.run(input,surface,carvers,facts);
+        if(decoration&&definitions!=null&&pools!=null&&bundle!=null&&structures==null)
+            structures=new StockWorldGeneration.Structures(definitions,pools,StockStructureTemplates.open(bundle));
+        return PlacedFeatureOracle.run(input,surface,carvers,facts,decoration?structures:null);
     }
 }

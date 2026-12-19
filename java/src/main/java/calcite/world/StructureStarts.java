@@ -63,6 +63,7 @@ final class StructureStarts {
     private final Set<String> possibleBiomes;
     private final ClimateBiomeSource.Resolver biomes;
     private final Map<ChunkPos,List<Start>> starts=new HashMap<>();
+    private final StructureStarts pristine;
 
     StructureStarts(SurfaceAssets surfaces,StructureAssets assets,StructurePlacements placement,long seed,String settings,
                     NoiseTerrain.Level level,ClimateBiomeSource source) {
@@ -81,6 +82,7 @@ final class StructureStarts {
         terrain=new NoiseTerrain(settings,seed);
         flatColumn=null;
         biomes=source.resolver(new ClimateRouter(settings,seed));
+        pristine=null;
     }
 
     /** Flat generation uses its own constant base column and fixed biome for structure decisions. */
@@ -91,6 +93,18 @@ final class StructureStarts {
         sea=-63;noiseBottom=level.minY();gen=new CarverProviders.Bounds(level.minY(),level.height(),sea);
         terrain=null;flatColumn=flat.column(level,true);
         biomes=source.resolver(new ClimateRouter("minecraft:overworld",seed));
+        pristine=null;
+    }
+
+    private StructureStarts(StructureStarts base) {
+        assets=base.assets; surfaces=base.surfaces; placement=base.placement; jigsawPools=base.jigsawPools;
+        seed=base.seed; level=base.level; sea=base.sea; noiseBottom=base.noiseBottom; gen=base.gen;
+        terrain=base.terrain; flatColumn=base.flatColumn; possibleBiomes=base.possibleBiomes;
+        biomes=base.biomes; pristine=base;
+    }
+
+    StructureStarts placementView() {
+        return new StructureStarts(this);
     }
     private NoiseTerrain.Column column(int x,int z) {
         return flatColumn==null?terrain.column(x,z,level):flatColumn;
@@ -111,7 +125,7 @@ final class StructureStarts {
     }
 
     List<Start> startsAt(int cx,int cz) {
-        return starts.computeIfAbsent(new ChunkPos(cx,cz),p->build(p.x(),p.z()));
+        return starts.computeIfAbsent(new ChunkPos(cx,cz),p->pristine==null?build(p.x(),p.z()):pristine.startsAt(p.x(),p.z()));
     }
 
     /** Retain post-processing changes to a piece's saved bounds and flags. */

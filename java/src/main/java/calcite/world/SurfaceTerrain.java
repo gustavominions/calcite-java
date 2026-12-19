@@ -63,6 +63,7 @@ public final class SurfaceTerrain {
     }
 
     record CarvePlan(CarvingGeometry.Mask mask,Set<Integer> protectedStates) {}
+    @FunctionalInterface interface QuartLookup { String at(int x,int y,int z); }
 
     public NoiseTerrain.Chunk chunk(int cx,int cz,NoiseTerrain.Level level) {
         return chunk(cx,cz,level,null);
@@ -78,6 +79,11 @@ public final class SurfaceTerrain {
 
     NoiseTerrain.Chunk chunk(int cx,int cz,NoiseTerrain.Level level,NoiseTerrain.Level biomeLevel,
                              Supplier<CarvePlan> carve,NoiseTerrain.DensityAdjustment adjustment) {
+        return chunk(cx,cz,level,biomeLevel,carve,adjustment,climate::biomeAtQuart);
+    }
+
+    NoiseTerrain.Chunk chunk(int cx,int cz,NoiseTerrain.Level level,NoiseTerrain.Level biomeLevel,
+                             Supplier<CarvePlan> carve,NoiseTerrain.DensityAdjustment adjustment,QuartLookup quartLookup) {
         SurfaceBiomeEdge.verify(climate,cx,cz,biomeLevel);
         var from=terrain.chunk(cx,cz,level,adjustment);
         int lo=Math.max(level.minY(),settings.minY());
@@ -102,7 +108,7 @@ public final class SurfaceTerrain {
         Map<BiomeZoom.Quart,String> biomes=new HashMap<>();
         // As the original material run does, read block biomes through the quart zoom.
         var context=density.context();
-        var c=new Cursor(context,biomes,biomeLevel.minY()>>2,(biomeLevel.topExclusive()-1)>>2);
+        var c=new Cursor(context,biomes,biomeLevel.minY()>>2,(biomeLevel.topExclusive()-1)>>2,quartLookup);
         int[] ceiling=new int[hi-lo];
         for(int x=0;x<16;x++) for(int z=0;z<16;z++) {
             int at=(z<<4)|x, bx=(cx<<4)+x, bz=(cz<<4)+z;
@@ -242,11 +248,14 @@ public final class SurfaceTerrain {
         final ClimateRouter.Context densityScratch;
         final Map<BiomeZoom.Quart,String> biomeCache;
         final int lowQuart,highQuart;
+        final QuartLookup quartLookup;
         final Map<TerrainNoise,Double> noise2=new HashMap<>();
         int x,y,z,above,below,water,surfaceDepth,minSurface;
         boolean steep;
-        Cursor(ClimateRouter.Context densityScratch,Map<BiomeZoom.Quart,String> biomes,int lowQuart,int highQuart) {
+        Cursor(ClimateRouter.Context densityScratch,Map<BiomeZoom.Quart,String> biomes,int lowQuart,int highQuart,
+               QuartLookup quartLookup) {
             this.densityScratch=densityScratch; this.biomeCache=biomes; this.lowQuart=lowQuart; this.highQuart=highQuart;
+            this.quartLookup=quartLookup;
         }
         void reset(int x,int z,int slopeX,int slopeZ) {
             this.x=x; this.z=z; steep=slopeX<=-4||slopeZ>=4;
@@ -261,7 +270,7 @@ public final class SurfaceTerrain {
             BiomeZoom.Quart corner=zoom.corner(x,y,z);
             // Persisted noise biome palettes clamp Y to the neighbor chunk's vertical range.
             var key=new BiomeZoom.Quart(corner.x(),Math.clamp(corner.y(),lowQuart,highQuart),corner.z());
-            return biomeCache.computeIfAbsent(key,k->climate.biomeAtQuart(k.x(),k.y(),k.z()));
+            return biomeCache.computeIfAbsent(key,k->quartLookup.at(k.x(),k.y(),k.z()));
         }
         int preliminary() {
             if(minSurface==Integer.MIN_VALUE) minSurface=(int)Math.floor(density.preliminaryForTerrain(densityScratch,x,z))+surfaceDepth-8;

@@ -22,6 +22,11 @@ public final class PlacedFeatureOracle {
 
     static TerrainOracle.Result run(Map<?,?> input,SurfaceAssets surface,CarverAssets carvers,
                                     FeatureFacts facts) throws IOException {
+        return run(input,surface,carvers,facts,null);
+    }
+
+    static TerrainOracle.Result run(Map<?,?> input,SurfaceAssets surface,CarverAssets carvers,FeatureFacts facts,
+                                    StockWorldGeneration.Structures assets) throws IOException {
         long seed=Long.parseLong(SurfaceAssets.text(input.get("seed")));
         String name=SurfaceAssets.text(input.get("settings"));
         var shape=ClimateRouter.list(input.get("level"));
@@ -31,19 +36,25 @@ public final class PlacedFeatureOracle {
         boolean shared=flag(input,"shared"),finalOnly=flag(input,"final");
         if(finalOnly&&!shared) throw new IllegalArgumentException("`final` needs `shared`");
         var operations=ClimateRouter.list(input.get("ops"));
-        if(operations.size()>64||(long)operations.size()*9*256*level.height()>4_194_304L)
+        if(operations.size()>64||(long)operations.size()*9*256*level.height()>8_388_608L)
             throw new IllegalArgumentException("feature region block budget exceeded");
         ClimateBiomeSource source;
         try { source=ClimateBiomeSource.read(input.get("source")); }
         catch(IllegalArgumentException bad) { return invalid("source"); }
-        if(shared&&source.possibleBiomes().size()!=1)
-            throw new UnsupportedOperationException("retained noise-biome fallback is not yet ported for mixed shared regions");
-        var placed=input.containsKey("feature")?new PlacedBlockFeature(input.get("feature"),facts,generation):null;
+        boolean structured=operations.stream().anyMatch(o->o instanceof List<?> list&&!list.isEmpty()
+                &&"structured".equals(list.getFirst()));
+        if(structured&&assets==null)throw new UnsupportedOperationException("structured decoration requires stock templates");
+        var structuredTerrain=structured?FreshWorldTerrain.withStructures(name,seed,level,source,surface,carvers,
+                assets.assets(),assets.pools()):null;
+        var templates=assets==null?null:assets.templates();
+        var placed=input.containsKey("feature")?new PlacedBlockFeature(input.get("feature"),facts,generation,templates):null;
         var terrain=new CarverTerrain(surface,carvers,name,seed,source,null,null);
         var router=new ClimateRouter(name,seed);
         var biomes=source.resolver(router);
+        var retainedBiomes=shared&&source.possibleBiomes().size()!=1?new DetachedFeatureBiomes(biomes,level,seed):null;
         var bytes=new ByteArrayOutputStream();
         var terrainChunks=new HashMap<ChunkPos,NoiseTerrain.Chunk>();
+        var beardedChunks=new HashMap<ChunkPos,NoiseTerrain.Chunk>();
         var retained=new HashMap<ChunkPos,FeatureRegion.Chunk>();
         var changes=new ArrayList<FeatureRegion.Poi>();
         try(var out=new DataOutputStream(bytes)) {
@@ -51,30 +62,51 @@ public final class PlacedFeatureOracle {
             for(var raw:operations) {
                 var op=ClimateRouter.list(raw);
                 boolean place=op.size()==7&&"place".equals(op.getFirst());
-                if(!place&&!(op.size()==3&&"decorate".equals(op.getFirst())))
-                    throw new UnsupportedOperationException("structured feature generation is not yet ported");
+                boolean withStructures=op.size()==3&&"structured".equals(op.getFirst());
+                if(!place&&!withStructures&&!(op.size()==3&&"decorate".equals(op.getFirst())))
+                    throw new UnsupportedOperationException("unknown feature operation");
                 int cx=SurfaceAssets.i(op.get(1)),cz=SurfaceAssets.i(op.get(2));
+                var centerChunk=new ChunkPos(cx,cz);
+                var biomeView=retainedBiomes==null?null:retainedBiomes.capture(centerChunk);
+                SurfaceTerrain.QuartLookup quartLookup=biomeView==null?null:biomeView::at;
                 var chunks=new ArrayList<FeatureRegion.Chunk>();
+                java.util.function.Function<ChunkPos,NoiseTerrain.Chunk> generate=withStructures
+                        ?p->structuredTerrain.decorationTerrain(p,quartLookup)
+                        :quartLookup==null?p->terrain.chunk(p.x(),p.z(),level)
+                        :p->terrain.decorationChunk(p.x(),p.z(),level,null,quartLookup);
+                var base=withStructures?beardedChunks:terrainChunks;
                 for(int dz=-1;dz<=1;dz++) for(int dx=-1;dx<=1;dx++) {
                     var k=new ChunkPos(cx+dx,cz+dz);
-                    if(shared) chunks.add(retained.computeIfAbsent(k,p->new FeatureRegion.Chunk(terrain.chunk(p.x(),p.z(),level))));
-                    else chunks.add(new FeatureRegion.Chunk(terrainChunks.computeIfAbsent(k,p->terrain.chunk(p.x(),p.z(),level))));
+                    if(shared) chunks.add(retained.computeIfAbsent(k,p->{
+                        var chunk=new FeatureRegion.Chunk(generate.apply(p));
+                        if(retainedBiomes!=null)retainedBiomes.retain(p,biomeView);
+                        return chunk;
+                    }));
+                    else chunks.add(new FeatureRegion.Chunk(base.computeIfAbsent(k,generate)));
                 }
-                var region=new FeatureRegion(cx,cz,facts,chunks,seed,biomes,surface,settings.sea(),settings.height())
-                        .withSkyLight(!settings.name().equals("minecraft:nether")&&!settings.name().equals("minecraft:end"));
+                var region=(biomeView==null?new FeatureRegion(cx,cz,facts,chunks,seed,biomes,surface,settings.sea(),settings.height())
+                        :FeatureRegion.withRetainedBiomes(cx,cz,facts,chunks,seed,biomeView::at,surface,settings.sea(),settings.height()))
+                        .withSkyLight(!name.equals("minecraft:nether")&&!name.equals("minecraft:end"));
                 if(place) {
                     if(placed==null) throw new IllegalStateException("no feature");
                     var center=new Pos(SurfaceAssets.i(op.get(3)),SurfaceAssets.i(op.get(4)),SurfaceAssets.i(op.get(5)));
                     var rng=WorldgenRandom.xoroshiro(0L); rng.setSeed(Long.parseLong(SurfaceAssets.text(op.get(6))));
                     placed.place(region,rng,center);
                 } else {
-                    if(stock==null) stock=new StockDecorator(facts,source,router,generation);
-                    stock.decorate(region,cx,cz,seed);
+                    if(stock==null) stock=new StockDecorator(facts,source,router,generation,templates);
+                    try {
+                        var placement=withStructures?structuredTerrain.detachedPlacement(centerChunk,templates,facts,region):null;
+                        java.util.function.IntConsumer atStep=placement==null?step->{}:placement::step;
+                        if(biomeView==null)stock.decorate(region,cx,cz,seed,atStep);
+                        else stock.place(region,cx,cz,seed,biomeView.present(),atStep);
+                    } catch(FeatureRegion.OutOfRegion|IllegalStateException|IndexOutOfBoundsException failure) {
+                        return new TerrainOracle.Result(Map.of("exception","ReportedException","error","Biome decoration"),List.of());
+                    }
                 }
                 if(finalOnly) changes.addAll(region.poiChanges());
-                else region.emit(out);
+                else region.emit(out,withStructures);
             }
-            if(finalOnly) writeFinal(out,retained,changes);
+            if(finalOnly) writeFinal(out,retained,changes,structured);
         } catch(FeatureRegion.OutOfRegion bad) {
             return new TerrainOracle.Result(Map.of("exception","ReportedException","error",bad.getMessage()),List.of());
         } catch(IllegalStateException|IndexOutOfBoundsException bad) {
@@ -87,7 +119,8 @@ public final class PlacedFeatureOracle {
         return args.containsKey(name)&&SurfaceAssets.bool(args.get(name));
     }
 
-    private static void writeFinal(DataOutputStream out,Map<ChunkPos,FeatureRegion.Chunk> world,List<FeatureRegion.Poi> changes)
+    private static void writeFinal(DataOutputStream out,Map<ChunkPos,FeatureRegion.Chunk> world,List<FeatureRegion.Poi> changes,
+                                   boolean structured)
             throws IOException {
         var order=world.entrySet().stream().sorted(Map.Entry.comparingByKey(Comparator.comparingInt(ChunkPos::z)
                 .thenComparingInt(ChunkPos::x))).toList();
@@ -95,7 +128,7 @@ public final class PlacedFeatureOracle {
         for(var entry:order) {
             out.writeInt(entry.getKey().x());
             out.writeInt(entry.getKey().z());
-            entry.getValue().emit(out);
+            entry.getValue().emit(out,structured);
         }
         changes.sort(Comparator.comparingInt((FeatureRegion.Poi p)->p.pos().x()).thenComparingInt(p->p.pos().y())
                      .thenComparingInt(p->p.pos().z()).thenComparingInt(FeatureRegion.Poi::before).thenComparingInt(FeatureRegion.Poi::after));

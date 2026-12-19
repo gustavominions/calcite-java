@@ -42,6 +42,12 @@ public final class CarverTerrain {
         return chunk(cx,cz,level,level,false,adjustment);
     }
 
+    NoiseTerrain.Chunk decorationChunk(int cx,int cz,NoiseTerrain.Level level,NoiseTerrain.DensityAdjustment adjustment,
+                                       SurfaceTerrain.QuartLookup quartLookup) {
+        return surface.chunk(cx,cz,level,level,()->new SurfaceTerrain.CarvePlan(
+                CarvingGeometry.generate(seed,cx,cz,level,bounds,false,this::carvers),assets.uncarvable()),adjustment,quartLookup);
+    }
+
     public NoiseTerrain.Chunk retrogen(int cx,int cz,NoiseTerrain.Level level,ChunkRetrogen saved) {
         return saved.apply(level,chunk(cx,cz,BELOW_ZERO,level,true));
     }

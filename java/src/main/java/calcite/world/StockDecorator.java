@@ -29,6 +29,10 @@ final class StockDecorator {
     }
 
     void decorate(FeatureRegion region,int cx,int cz,long seed) {
+        decorate(region,cx,cz,seed,step->{});
+    }
+
+    void decorate(FeatureRegion region,int cx,int cz,long seed,java.util.function.IntConsumer structures) {
         var present=new HashSet<String>();
         for(int dz=-2;dz<=2;dz++) for(int dx=-2;dx<=2;dx++) {
             var key=new ChunkPos(cx+dx,cz+dz);
@@ -36,7 +40,7 @@ final class StockDecorator {
                     biomes.chunk(k,region.level().minY(),region.level().height())));
             if(dx>=-1&&dx<=1&&dz>=-1&&dz<=1) present.addAll(quarts);
         }
-        place(region,cx,cz,seed,present);
+        place(region,cx,cz,seed,present,structures);
     }
 
     void decorateRetained(FeatureRegion region,int cx,int cz,long seed,List<List<RuntimePalette>> quarts) {
@@ -60,12 +64,8 @@ final class StockDecorator {
         place(region,cx,cz,seed,present,structures);
     }
 
-    private void place(FeatureRegion region,int cx,int cz,long seed,Set<String> present) {
-        place(region,cx,cz,seed,present,step->{});
-    }
-
-    private void place(FeatureRegion region,int cx,int cz,long seed,Set<String> present,
-                       java.util.function.IntConsumer structures) {
+    void place(FeatureRegion region,int cx,int cz,long seed,Set<String> present,
+               java.util.function.IntConsumer structures) {
         var random=WorldgenRandom.xoroshiro(0L);
         var origin=new Pos(cx<<4,region.level().minY(),cz<<4);
         long decorationSeed=random.setDecorationSeed(seed,origin.x(),origin.z());

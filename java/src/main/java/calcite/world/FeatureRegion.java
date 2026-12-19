@@ -22,6 +22,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /** Mutable detached 3×3 worldgen write zone, with exact independent generation and final heightmaps. */
 final class FeatureRegion {
@@ -40,6 +41,12 @@ final class FeatureRegion {
     private static final ChunkProperties PROPERTIES=ChunkProperties.vanilla26_4_1();
     static final int AIR=SurfaceAssets.state("minecraft:air"),VOID=SurfaceAssets.state("minecraft:void_air");
     private static final int UPDATE_KNOWN_SHAPE=16;
+    private static final Set<String> WHOLE_STRUCTURED_ENTITIES=Set.of(
+            "minecraft:witch","minecraft:villager","minecraft:zombie_villager","minecraft:cow",
+            "minecraft:pig","minecraft:sheep","minecraft:chicken","minecraft:horse","minecraft:donkey",
+            "minecraft:chest_minecart","minecraft:item_frame","minecraft:elder_guardian","minecraft:evoker",
+            "minecraft:vindicator","minecraft:shulker","minecraft:iron_golem","minecraft:cat",
+            "minecraft:piglin","minecraft:piglin_brute","minecraft:hoglin","minecraft:allay");
     private final List<Chunk> chunks;
     private final FeatureFacts facts;
     private final SurfaceAssets surface;
@@ -126,7 +133,7 @@ final class FeatureRegion {
                 else prior[column]=measure(kind,column);
             }
         }
-        void emit(DataOutputStream out) throws IOException {
+        void emit(DataOutputStream out,boolean structured) throws IOException {
             int[] states=blocks.clone();
             for(int i=0;i<nonAir.length;i++) if(nonAir[i]==0) Arrays.fill(states,i*4096,(i+1)*4096,AIR);
             TerrainOracle.writeChunk(new NoiseTerrain.Chunk(level,states,baseFloor,baseSurface,post),out);
@@ -138,15 +145,28 @@ final class FeatureRegion {
             for(var row:entries) { writePos(out,row.getKey()); out.write(NbtCodec.writeNetwork(row.getValue().data)); }
             writeTicks(out,blocksScheduled); writeTicks(out,fluidsScheduled);
             out.writeInt(entities.size());
-            for(var row:entities) {
-                Tag result=row;
-                if(row instanceof CompoundTag compound&&compound.children().containsKey("UUID")) {
-                    var stable=new LinkedHashMap<>(compound.children());
-                    stable.put("UUID",new IntArrayTag(new int[4]));
-                    result=new CompoundTag(stable);
-                }
-                out.write(NbtCodec.writeNetwork(result));
+            for(var row:entities) out.write(NbtCodec.writeNetwork(probeEntity(row,structured)));
+        }
+        private static Tag probeEntity(Tag row,boolean structured) {
+            if(!(row instanceof CompoundTag compound))return row;
+            var fields=compound.children();
+            if(structured&&(!(fields.get("id") instanceof StringTag type)||!WHOLE_STRUCTURED_ENTITIES.contains(type.value()))) {
+                var reduced=new HashMap<String,Tag>();
+                for(String name:List.of("id","Pos","Rotation"))if(fields.containsKey(name))reduced.put(name,fields.get(name));
+                return new CompoundTag(reduced);
             }
+            if(!structured&&!fields.containsKey("UUID"))return row;
+            var stable=new LinkedHashMap<>(fields);
+            if(stable.containsKey("UUID"))stable.put("UUID",new IntArrayTag(new int[4]));
+            if(structured&&stable.get("attributes") instanceof ListTag attributes) {
+                var sorted=new ArrayList<>(attributes.elements());
+                sorted.sort(Comparator.comparing(Chunk::attributeId));
+                stable.put("attributes",new ListTag(attributes.elementType(),sorted));
+            }
+            return new CompoundTag(stable);
+        }
+        private static String attributeId(Tag tag) {
+            return tag instanceof CompoundTag compound&&compound.children().get("id") instanceof StringTag name?name.value():"";
         }
         private void writeTicks(DataOutputStream out,Map<TickKey,Tick> ticks) throws IOException {
             out.writeInt(ticks.size());
@@ -464,7 +484,11 @@ final class FeatureRegion {
     List<Poi> poiChanges() { return List.copyOf(poi); }
 
     void emit(DataOutputStream out) throws IOException {
-        for(var c:chunks) c.emit(out);
+        emit(out,false);
+    }
+
+    void emit(DataOutputStream out,boolean structured) throws IOException {
+        for(var c:chunks) c.emit(out,structured);
         out.writeInt(poi.size());
         for(var p:poi) { writePos(out,p.pos); out.writeInt(p.before); out.writeInt(p.after); }
     }

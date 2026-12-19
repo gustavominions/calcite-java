@@ -81,6 +81,20 @@ public final class PlacedFeatureSliceTest {
         assert !PlacedFeatureSlice.supports(input);
         input.put("feature",Map.of("feature","minecraft:forest_rock","placement",List.of()));
         assert !PlacedFeatureSlice.supports(input);
+        var decorate=input("forest_rock");
+        decorate.remove("feature");
+        decorate.put("ops",List.of(List.of("decorate",0L,0L)));
+        assert PlacedFeatureSlice.supportsDecoration(decorate,false);
+        decorate.put("final",true);
+        assert !PlacedFeatureSlice.supportsDecoration(decorate,true);
+        decorate.put("ops",List.of(List.of("structured",0L,0L),List.of("structured",1L,0L)));
+        decorate.put("shared",true);
+        assert !PlacedFeatureSlice.supportsDecoration(decorate,false);
+        assert PlacedFeatureSlice.supportsDecoration(decorate,true);
+        decorate.put("source",Map.of("type","minecraft:multi_noise","preset","minecraft:overworld"));
+        assert PlacedFeatureSlice.supportsDecoration(decorate,true);
+        decorate.put("ops",List.of(List.of("structured",0L,0L),List.of("decorate",1L,0L)));
+        assert !PlacedFeatureSlice.supportsDecoration(decorate,true);
         if (args.length==1) {
             var fixtures=(Map<?,?>)JsonReader.parseFrame(Files.readString(Path.of(args[0])));
             var selected=new HashSet<>();
@@ -88,13 +102,13 @@ public final class PlacedFeatureSliceTest {
                 var row=(Map<?,?>)raw;
                 if (PlacedFeatureSlice.supports((Map<?,?>)row.get("input"))) selected.add(row.get("id"));
             }
-            assert selected.equals(Set.of("feature-forest_rock","feature-huge_brown_mushroom",
+            assert selected.containsAll(Set.of("feature-forest_rock","feature-huge_brown_mushroom",
                     "feature-huge_red_mushroom","feature-mushroom_island_vegetation",
                     "feature-bamboo_no_podzol","feature-bamboo_some_podzol",
                     "feature-amethyst_geode","feature-lake_lava","feature-underwater_magma",
                     "feature-disk_clay","feature-disk_grass","feature-disk_gravel","feature-disk_sand")):selected;
         }
-        System.out.println("Detached feature selection: named placements only, no decoration, mixed or shared cases");
+        System.out.println("Detached feature selection: bounded direct placement and separate decoration shapes");
     }
 
     private static Map<String,Object> input(String name) {

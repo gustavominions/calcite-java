@@ -167,7 +167,9 @@ public final class Main {
         CarverAssets carvers = carverPath == null ? null : CarverAssets.open(carverPath);
         Structures structures = structurePath == null ? null
                 : new Structures(StructureAssets.open(structurePath),JigsawPools.openStock(vanillaBundle));
-        PlacedFeatureSlice features = featureFactsPath == null ? null : PlacedFeatureSlice.open(surface,carvers,featureFactsPath);
+        PlacedFeatureSlice features = featureFactsPath == null ? null
+                : PlacedFeatureSlice.open(surface,carvers,featureFactsPath,structures==null?null:structures.definitions(),
+                    structures==null?null:structures.pools(),vanillaBundle);
         run(new DataInputStream(new BufferedInputStream(System.in)),
                 new DataOutputStream(new BufferedOutputStream(System.out)), intrinsic, registry, environment, packs, stockItems, commandParse, surface, carvers, structures, blockEntity, worldFolder, features, literalText, directDensity, savedDataFix, unaryDensity, flatWorldgenFix, arithmeticDensity, structurePaletteFix, roundingDensity, powerDensity, progressFix, selectorDensity, legacyProgressFix, noiseDensity, scoreboardFix, blendedDensity, extendedDensity, legacyWorldgenFix, noiseWorldgenFix, mapDataFix, postLayoutFileFix, splitLevelFileFix, legacyLevelFileFix);
     }

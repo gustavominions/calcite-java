@@ -66,9 +66,7 @@ public final class FreshWorldTerrain {
 
     private Column generate(ChunkPos position,List<RuntimePalette> quarts) {
         StructureReferences refs=starts==null?null:new StructureReferences(assets,starts,position.x(),position.z());
-        var adjustment=refs==null?null:refs.adjustment();
-        var filled=terrain.chunk(position.x(),position.z(),level,
-                adjustment==null||adjustment.affected()==null?null:adjustment::value);
+        var filled=terrain(position,refs);
         var held=new LinkedHashMap<String,Tag>();
         if(starts!=null) for(var start:starts.startsAt(position.x(),position.z())) {
             var fields=new LinkedHashMap<String,Tag>(start.tag().children());
@@ -79,6 +77,20 @@ public final class FreshWorldTerrain {
         structures.put("starts",new CompoundTag(held));
         structures.put("References",refs==null?new CompoundTag(Map.of()):refs.saved());
         return new Column(position,filled,quarts,new CompoundTag(structures));
+    }
+
+    NoiseTerrain.Chunk decorationTerrain(ChunkPos position,SurfaceTerrain.QuartLookup quartLookup) {
+        requireBounds(position);
+        var adjustment=starts==null?null:new StructureReferences(assets,starts,position.x(),position.z()).adjustment();
+        NoiseTerrain.DensityAdjustment density=adjustment==null||adjustment.affected()==null?null:adjustment::value;
+        if(quartLookup==null)return terrain.chunk(position.x(),position.z(),level,density);
+        return terrain.decorationChunk(position.x(),position.z(),level,density,quartLookup);
+    }
+
+    private NoiseTerrain.Chunk terrain(ChunkPos position,StructureReferences refs) {
+        var adjustment=refs==null?null:refs.adjustment();
+        return terrain.chunk(position.x(),position.z(),level,
+                adjustment==null||adjustment.affected()==null?null:adjustment::value);
     }
 
     /** Whether this column needs structure placement or terrain adaptation in a fresh cohort. */
@@ -93,6 +105,12 @@ public final class FreshWorldTerrain {
         requireBounds(position);
         if(starts==null) throw new IllegalStateException("structure generation is disabled");
         return new StockStructurePlacement(assets,starts,templates,facts,region,position,seed);
+    }
+
+    StockStructurePlacement detachedPlacement(ChunkPos position,StockStructureTemplates templates,FeatureFacts facts,FeatureRegion region) {
+        requireBounds(position);
+        if(starts==null) throw new IllegalStateException("structure generation is disabled");
+        return new StockStructurePlacement(assets,starts.placementView(),templates,facts,region,position,seed);
     }
 
     CompoundTag savedStructures(ChunkPos position) {
