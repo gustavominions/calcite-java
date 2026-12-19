@@ -23,6 +23,9 @@ C	115	minecraft:cat/collar
 C	116	minecraft:sheep/color
 C	117	minecraft:shulker/color
 C	122	minecraft:cushion/color
+C	17	minecraft:custom_model_data
+C	35	minecraft:tooltip_style
+C	74	minecraft:note_block_sound
 S	0	minecraft:entity.allay.ambient_with_item
 S	1	minecraft:entity.allay.ambient_without_item
 S	2	minecraft:entity.allay.death

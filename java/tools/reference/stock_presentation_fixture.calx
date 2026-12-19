@@ -62,7 +62,8 @@ pub fn main() {
             "minecraft:tropical_fish/pattern_color", "minecraft:mooshroom/variant", "minecraft:rabbit/variant",
             "minecraft:horse/variant", "minecraft:llama/variant", "minecraft:axolotl/variant",
             "minecraft:cat/collar", "minecraft:sheep/color", "minecraft:shulker/color",
-            "minecraft:cushion/color"] {
+            "minecraft:cushion/color",
+            "minecraft:custom_model_data", "minecraft:tooltip_style", "minecraft:note_block_sound"] {
         let id = loaded.items.value.builtin_id("data_component_type", String(name)) else panic("missing component")
         println("C\t{id}\t{name}")
     }

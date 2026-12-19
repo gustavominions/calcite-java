@@ -9,6 +9,7 @@ import calcite.wire.PacketWriter;
 import calcite.wire.PlayContainerPackets.HashedStack;
 import calcite.wire.ProtocolException;
 import calcite.wire.ScalarItemStacks;
+import calcite.wire.StockModelData;
 import calcite.wire.StockAnimalVariant;
 import calcite.wire.StockEnchantmentRegistry;
 import calcite.wire.StockItemEnchantments;
@@ -64,9 +65,9 @@ public final class StockItemData {
     }
 
     private static final class StockTree {
-        private final boolean variants;
+        private final boolean extended;
         private int nodes;
-        StockTree(boolean variants) { this.variants = variants; }
+        StockTree(boolean extended) { this.extended = extended; }
         boolean take(int depth) {
             return depth <= ScalarItemStacks.BUNDLE_DEPTH && ++nodes <= ScalarItemStacks.STOCK_TREE_NODES;
         }
@@ -108,7 +109,7 @@ public final class StockItemData {
             if (!(e.getKey() instanceof String key)) return Read.unsupported("component map key");
             boolean remove = key.startsWith("!");
             Component type = COMPONENTS.get(whole(remove ? key.substring(1) : key));
-            if (type == null || !detached && detachedOnly(type) || !tree.variants && type.variant() != null)
+            if (type == null || !detached && detachedOnly(type) || !tree.extended && oracleOnly(type))
                 return Read.unsupported("stock item component is outside the scalar subset");
             if (!seen.add(type)) return Read.unsupported("ambiguous duplicate stock component");
             Object value = e.getValue();
@@ -229,6 +230,12 @@ public final class StockItemData {
                     typed = DyeColor.fromSaved(color);
                     if (typed == null) why = "Unknown element name: " + color;
                 }
+            } else if (type == Component.CUSTOM_MODEL_DATA) {
+                typed = readModelData(value, nbt);
+                if (typed == null) return Read.unsupported("malformed or oversized model data channel");
+            } else if (type == Component.TOOLTIP_STYLE || type == Component.NOTE_BLOCK_SOUND) {
+                typed = PresentationId.parse(string(value));
+                if (typed == null) return Read.unsupported("invalid stock presentation identifier");
             } else if (type.variant() != null) {
                 String variant = string(value);
                 if (variant == null) why = nbt ? "Not a string" : "Not a string: " + display(value, false);
@@ -289,8 +296,13 @@ public final class StockItemData {
         return diagnostic != null ? Read.invalid(diagnostic, true) : Read.ok(new Stack(item, count, changes));
     }
 
+    private static boolean oracleOnly(Component type) {
+        return type.variant() != null || type == Component.CUSTOM_MODEL_DATA
+                || type == Component.NOTE_BLOCK_SOUND || type == Component.TOOLTIP_STYLE;
+    }
+
     private static boolean detachedOnly(Component type) {
-        if (type.variant() != null) return true;
+        if (oracleOnly(type)) return true;
         return switch (type) {
             case FOOD, POTION_CONTENTS, BEES, WRITABLE_BOOK, WRITTEN_BOOK, ITEM_NAME, ITEM_MODEL, RARITY, BREAK_SOUND, DYE, DYED_COLOR, BASE_COLOR, MAP_ID, FIREWORK_EXPLOSION, FIREWORKS -> true;
             default -> false;
@@ -311,6 +323,50 @@ public final class StockItemData {
             rgb |= ((int) Math.floor(scaled) & 255) << (16 - i * 8);
         }
         return new DyedColor(rgb);
+    }
+
+    private static StockModelData readModelData(Object value, boolean nbt) {
+        var fields = record(value);
+        if (fields == null) return null;
+        var floats = new ArrayList<Float>();
+        var flags = new ArrayList<Boolean>();
+        var strings = new ArrayList<String>();
+        var colors = new ArrayList<Integer>();
+        for (String channel : List.of("floats", "flags", "strings", "colors")) {
+            if (!fields.containsKey(channel)) continue;
+            Object raw = fields.get(channel);
+            List<?> entries = raw instanceof Tag t ? ChunkSidecarNbt.elements(t) : raw instanceof List<?> list ? list : null;
+            if (entries == null || entries.size() > StockModelData.MAX_ENTRIES) return null;
+            for (Object entry : entries) {
+                if (entry == null) return null;
+                switch (channel) {
+                    case "floats" -> {
+                        Float f = floatValue(entry, nbt);
+                        if (f == null || !Float.isFinite(f)) return null;
+                        floats.add(f);
+                    }
+                    case "flags" -> {
+                        if (nbt) {
+                            var num = nbtNumber(entry);
+                            if (num == null) return null;
+                            flags.add(num != 0);
+                        } else if (entry instanceof Boolean b) flags.add(b);
+                        else return null;
+                    }
+                    case "strings" -> {
+                        String str = string(entry);
+                        if (str == null || str.length() > StockModelData.MAX_STRING) return null;
+                        strings.add(str);
+                    }
+                    case "colors" -> {
+                        var rgb = readDyedColor(entry, nbt);
+                        if (rgb == null) return null;
+                        colors.add(rgb.rgb());
+                    }
+                }
+            }
+        }
+        return new StockModelData(floats, flags, strings, colors);
     }
 
     private static ItemName readItemName(Object value) {
@@ -385,6 +441,15 @@ public final class StockItemData {
             case ItemName name -> name.saved();
             case ItemModel model -> new StringTag(model.id());
             case ItemRarity rarity -> new StringTag(rarity.saved());
+            case PresentationId key -> new StringTag(key.id());
+            case StockModelData model -> {
+                var fields = new HashMap<String,Tag>();
+                putModelList(fields, "floats", model.floats(), 5, FloatTag::new);
+                putModelList(fields, "flags", model.flags(), 1, b -> new ByteTag((byte)(b ? 1 : 0)));
+                putModelList(fields, "strings", model.strings(), 8, StringTag::new);
+                putModelList(fields, "colors", model.colors(), 3, IntTag::new);
+                yield new CompoundTag(fields);
+            }
             case StockAnimalVariant.Choice choice -> new StringTag(choice.saved());
             case DyeColor color -> new StringTag(color.saved());
             case DyedColor color -> new IntTag(color.rgb());
@@ -485,14 +550,14 @@ public final class StockItemData {
 
     static byte[] toClientboundStack(Stack stack, boolean detached) throws ProtocolException {
         var w = new PacketWriter();
-        (detached ? REGISTRY.stockVariantCodec() : REGISTRY.stockLiteralCodec()).write(w, stack);
+        (detached ? REGISTRY.stockModelCodec() : REGISTRY.stockLiteralCodec()).write(w, stack);
         return w.toByteArray();
     }
 
     public static Stack fromClientboundStack(PacketReader r) throws ProtocolException { return fromClientboundStack(r, false); }
 
     static Stack fromClientboundStack(PacketReader r, boolean detached) throws ProtocolException {
-        return (detached ? REGISTRY.stockVariantCodec() : REGISTRY.stockLiteralCodec()).read(r);
+        return (detached ? REGISTRY.stockModelCodec() : REGISTRY.stockLiteralCodec()).read(r);
     }
 
     private static Stack normalize(Stack raw, boolean detached) throws ProtocolException {
@@ -563,6 +628,18 @@ public final class StockItemData {
             }
             case ItemModel model -> { return hashString(model.id()); }
             case ItemRarity rarity -> { return hashString(rarity.saved()); }
+            case PresentationId key -> { return hashString(key.id()); }
+            case StockModelData model -> {
+                var fields = new ArrayList<HashEntry>();
+                hashModelChannel(fields, "floats", model.floats(), v -> {
+                    var bits = new CRC32C(); bits.update(10); littleInt(bits, Float.floatToRawIntBits(v));
+                    return (int)bits.getValue();
+                });
+                hashModelChannel(fields, "flags", model.flags(), v -> hash(new FlagValue(v)));
+                hashModelChannel(fields, "strings", model.strings(), StockItemData::hashString);
+                hashModelChannel(fields, "colors", model.colors(), v -> hash(new NumberValue(v)));
+                return hashMap(fields);
+            }
             case StockAnimalVariant.Choice choice -> { return hashString(choice.saved()); }
             case DyeColor color -> { return hashString(color.saved()); }
             case DyedColor color -> { return hash(new NumberValue(color.rgb())); }
@@ -664,6 +741,21 @@ public final class StockItemData {
         fields.put("raw", new StringTag(text.raw()));
         if (text.filtered() != null) fields.put("filtered", new StringTag(text.filtered()));
         return new CompoundTag(fields);
+    }
+
+    private static <T> void putModelList(Map<String,Tag> fields, String key, List<T> values, int type,
+                                         java.util.function.Function<T,Tag> encode) {
+        if (!values.isEmpty()) fields.put(key, new ListTag(type, values.stream().map(encode).toList()));
+    }
+
+    private static <T> void hashModelChannel(List<HashEntry> fields, String key, List<T> values,
+                                             java.util.function.ToIntFunction<T> encode) {
+        if (values.isEmpty()) return;
+        var list = new CRC32C();
+        list.update(4);
+        for (var value : values) littleInt(list, encode.applyAsInt(value));
+        list.update(5);
+        fields.add(new HashEntry(hashString(key), (int)list.getValue()));
     }
 
     private static ListTag savedPages(List<BookText> pages) {

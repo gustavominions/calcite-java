@@ -67,7 +67,8 @@ public final class ScalarItemStacks {
         CAT_COLLAR("cat/collar", StockAnimalVariant.DYE),
         SHEEP_COLOR("sheep/color", StockAnimalVariant.DYE),
         SHULKER_COLOR("shulker/color", StockAnimalVariant.DYE),
-        CUSHION_COLOR("cushion/color", StockAnimalVariant.DYE);
+        CUSHION_COLOR("cushion/color", StockAnimalVariant.DYE),
+        CUSTOM_MODEL_DATA("custom_model_data", true), TOOLTIP_STYLE("tooltip_style", true), NOTE_BLOCK_SOUND("note_block_sound", true);
 
         private final String key;
         private final boolean extendedOnly;
@@ -80,12 +81,13 @@ public final class ScalarItemStacks {
         public StockAnimalVariant variant() { return variant; }
         public String key() { return key; }
         public boolean enchantments() { return this == ENCHANTMENTS || this == STORED_ENCHANTMENTS; }
-        private boolean structured() { return enchantments() || this == BUNDLE_CONTENTS || this == CONTAINER || this == PROFILE || this == CUSTOM_NAME || this == LORE || this == FOOD || this == POTION_CONTENTS || this == BEES || this == WRITABLE_BOOK || this == WRITTEN_BOOK || presentation() || this == MAP_ID || this == FIREWORK_EXPLOSION || this == FIREWORKS || variant != null; }
+        private boolean structured() { return enchantments() || this == BUNDLE_CONTENTS || this == CONTAINER || this == PROFILE || this == CUSTOM_NAME || this == LORE || this == FOOD || this == POTION_CONTENTS || this == BEES || this == WRITABLE_BOOK || this == WRITTEN_BOOK || presentation() || this == MAP_ID || this == FIREWORK_EXPLOSION || this == FIREWORKS || variant != null || modelData(); }
+        private boolean modelData() { return this == CUSTOM_MODEL_DATA || this == TOOLTIP_STYLE || this == NOTE_BLOCK_SOUND; }
         private boolean presentation() { return this == ITEM_NAME || this == ITEM_MODEL || this == RARITY || this == BREAK_SOUND
                     || this == DYE || this == DYED_COLOR || this == BASE_COLOR; }
     }
 
-    private enum View { BASIC, SCALAR_LIMITS, STOCK_ENCHANTMENT, STOCK_BUNDLE, STOCK_CONTAINER, STOCK_DISPLAY, STOCK_LITERAL, STOCK_FOOD, STOCK_POTION, STOCK_LABEL, STOCK_HIVE, STOCK_BOOK, STOCK_PRESENTATION, STOCK_MAP, STOCK_VARIANTS }
+    private enum View { BASIC, SCALAR_LIMITS, STOCK_ENCHANTMENT, STOCK_BUNDLE, STOCK_CONTAINER, STOCK_DISPLAY, STOCK_LITERAL, STOCK_FOOD, STOCK_POTION, STOCK_LABEL, STOCK_HIVE, STOCK_BOOK, STOCK_PRESENTATION, STOCK_MAP, STOCK_VARIANTS, STOCK_MODELS }
 
     private static final class StockTree {
         private int nodes;
@@ -94,7 +96,7 @@ public final class ScalarItemStacks {
         }
     }
 
-    public sealed interface Value permits NumberValue, FlagValue, UnitValue, EnchantmentValue, StockItemEnchantments.Levels, BundleValue, ContainerValue, DisplayProfile, ItemLiteral, ItemLore, FoodValue, PotionValue, HiveOccupants, WritableBook, WrittenBook, ItemName, ItemModel, ItemRarity, BreakSound, DyeColor, DyedColor, FireworkExplosion, Fireworks, StockAnimalVariant.Choice {}
+    public sealed interface Value permits NumberValue, FlagValue, UnitValue, EnchantmentValue, StockItemEnchantments.Levels, BundleValue, ContainerValue, DisplayProfile, ItemLiteral, ItemLore, FoodValue, PotionValue, HiveOccupants, WritableBook, WrittenBook, ItemName, ItemModel, ItemRarity, BreakSound, DyeColor, DyedColor, FireworkExplosion, Fireworks, StockAnimalVariant.Choice, StockModelData, PresentationId {}
     public enum FireworkShape { SMALL_BALL, LARGE_BALL, STAR, CREEPER, BURST;
         public String saved() { return name().toLowerCase(Locale.ROOT); }
         public static FireworkShape named(String name) {
@@ -217,6 +219,18 @@ public final class ScalarItemStacks {
         public NbtCodec.Tag saved() {
             var value = new NbtCodec.StringTag(text);
             return translated ? new NbtCodec.CompoundTag(Map.of("translate", value)) : value;
+        }
+    }
+    public record PresentationId(String id) implements Value {
+        public PresentationId { Objects.requireNonNull(id); }
+        public static PresentationId parse(String text) {
+            if (text == null || text.length() > MODEL_UNITS) return null;
+            int split = text.indexOf(':');
+            String ns = split <= 0 ? "minecraft" : text.substring(0, split);
+            String path = text.substring(split + 1);
+            if (ns.equals("..") || !ns.matches("[a-z0-9_.-]+") || !path.matches("[a-z0-9_./-]+")
+                    || List.of(path.split("/",-1)).contains("..")) return null;
+            return new PresentationId(ns + ":" + path);
         }
     }
     public record ItemModel(String id) implements Value { public ItemModel { Objects.requireNonNull(id); } }
@@ -384,6 +398,8 @@ public final class ScalarItemStacks {
 
     public PlayContainerPackets.StackCodec<Stack> stockVariantCodec() { return slotCodec(View.STOCK_VARIANTS); }
 
+    public PlayContainerPackets.StackCodec<Stack> stockModelCodec() { return slotCodec(View.STOCK_MODELS); }
+
     private PlayContainerPackets.StackCodec<Stack> slotCodec(View view) {
         return new PlayContainerPackets.StackCodec<>() {
             @Override public Stack read(PacketReader reader) throws ProtocolException {
@@ -505,6 +521,12 @@ public final class ScalarItemStacks {
             case ITEM_NAME -> readItemName(r);
             case ITEM_MODEL -> new ItemModel(r.string(MODEL_UNITS));
             case RARITY -> ItemRarity.fromWire(r.varInt());
+            case TOOLTIP_STYLE, NOTE_BLOCK_SOUND -> {
+                var id = PresentationId.parse(r.string(MODEL_UNITS));
+                if (id == null) throw new ProtocolException("invalid stock presentation identifier");
+                yield id;
+            }
+            case CUSTOM_MODEL_DATA -> StockModelData.read(r);
             case DYE, BASE_COLOR -> DyeColor.fromWire(r.varInt());
             case WOLF_COLLAR, FOX_VARIANT, SALMON_SIZE, PARROT_VARIANT, TROPICAL_FISH_PATTERN,
                     TROPICAL_FISH_BASE_COLOR, TROPICAL_FISH_PATTERN_COLOR, MOOSHROOM_VARIANT, RABBIT_VARIANT,
@@ -773,6 +795,8 @@ public final class ScalarItemStacks {
                 try { w.raw(NbtCodec.writeNetwork(name.saved())); }
                 catch (IOException outsideStock) { throw new ProtocolException("cannot write stock item name"); }
             }
+            case StockModelData model -> model.write(w);
+            case PresentationId key -> w.string(key.id(), MODEL_UNITS);
             case StockAnimalVariant.Choice choice -> w.varInt(choice.wireId());
             case ItemModel model -> w.string(model.id(), MODEL_UNITS);
             case ItemRarity rarity -> w.varInt(rarity.ordinal());
@@ -847,6 +871,8 @@ public final class ScalarItemStacks {
             case ITEM_MODEL -> v instanceof ItemModel m && stockModelId(m.id());
             case RARITY -> v instanceof ItemRarity;
             case DYE, BASE_COLOR -> v instanceof DyeColor;
+            case TOOLTIP_STYLE, NOTE_BLOCK_SOUND -> v instanceof PresentationId id && id.equals(PresentationId.parse(id.id()));
+            case CUSTOM_MODEL_DATA -> v instanceof StockModelData;
             case WOLF_COLLAR, FOX_VARIANT, SALMON_SIZE, PARROT_VARIANT, TROPICAL_FISH_PATTERN,
                     TROPICAL_FISH_BASE_COLOR, TROPICAL_FISH_PATTERN_COLOR, MOOSHROOM_VARIANT, RABBIT_VARIANT,
                     HORSE_VARIANT, LLAMA_VARIANT, AXOLOTL_VARIANT, CAT_COLLAR, SHEEP_COLOR, SHULKER_COLOR, CUSHION_COLOR -> v instanceof StockAnimalVariant.Choice choice && choice.family() == type.variant();
@@ -886,10 +912,12 @@ public final class ScalarItemStacks {
     }
 
     private static boolean composedLabels(View view) {
-        return view == View.STOCK_LABEL || view == View.STOCK_HIVE || view == View.STOCK_BOOK || view == View.STOCK_PRESENTATION || view == View.STOCK_MAP || view == View.STOCK_VARIANTS;
+        return view == View.STOCK_LABEL || view == View.STOCK_HIVE || view == View.STOCK_BOOK || view == View.STOCK_PRESENTATION || view == View.STOCK_MAP || view == View.STOCK_VARIANTS || view == View.STOCK_MODELS;
     }
 
     private static boolean allowed(Component c, View view) {
+        if (c.modelData()) return view == View.STOCK_MODELS;
+        if (view == View.STOCK_MODELS) view = View.STOCK_VARIANTS;
         if (c.variant() != null) return view == View.STOCK_VARIANTS;
         if (view == View.STOCK_VARIANTS) view = View.STOCK_MAP;
         if (c == Component.MAP_ID || c == Component.FIREWORK_EXPLOSION || c == Component.FIREWORKS) return view == View.STOCK_MAP;
@@ -1067,7 +1095,7 @@ public final class ScalarItemStacks {
             for (var key : List.of(Component.ITEM_NAME, Component.ITEM_MODEL, Component.RARITY, Component.BREAK_SOUND,
                     Component.DYE, Component.DYED_COLOR, Component.BASE_COLOR, Component.MAP_ID))
                 readComponent(in, key, typeCount, byId, ids);
-            for (var key : Component.values()) if (key.variant() != null) readComponent(in, key, typeCount, byId, ids);
+            for (var key : Component.values()) if (key.variant() != null || key.modelData()) readComponent(in, key, typeCount, byId, ids);
             var sounds = new ArrayList<String>(soundCount);
             var soundIds = new LinkedHashMap<String,Integer>();
             for (int i = 0; i < soundCount; i++) {
