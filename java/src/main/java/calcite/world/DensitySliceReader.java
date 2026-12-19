@@ -12,6 +12,7 @@ final class DensitySliceReader {
     private final boolean legacy, arithmetic, cached, extended;
     private final Map<String,TerrainNoise> noises = new HashMap<>();
     private final Map<DensityNoise.Shift,DirectDensitySlice.Root> shiftAliases = new EnumMap<>(DensityNoise.Shift.class);
+    private DirectDensitySlice.Root endIslands;
     private int nodes;
 
     DensitySliceReader(Map<?,?> input, boolean arithmetic) {
@@ -134,6 +135,7 @@ final class DensitySliceReader {
         if (raw instanceof Number || raw instanceof Boolean) return literal(constant(raw));
         if (extended && raw instanceof String name) {
             if (name.equals("minecraft:zero") || name.equals("zero")) return literal(0);
+            if (name.equals("minecraft:end/islands") || name.equals("end/islands")) return endIslands();
             if (name.endsWith("/base_3d_noise")) return DensityBlendedSlice.root(name,seed,legacy);
             return stockShift(name);
         }
@@ -147,6 +149,7 @@ final class DensitySliceReader {
                 case "blend_alpha": return DensityMarkerSlice.sampleWithoutContext(5, new TerrainNoise.Range(0, 1), 1);
                 case "blend_offset": return DensityMarkerSlice.sampleWithoutContext(5,
                         new TerrainNoise.Range(Float.NEGATIVE_INFINITY, Float.POSITIVE_INFINITY), 0);
+                case "end_outer_islands": return endIslands();
                 case "noise": return normalNoise(node, depth + 1, true);
                 case "old_blended_noise": return DensityBlendedSlice.root(node,seed,legacy);
                 case "shift_a": return DensityNoise.shift(namedNoise(node), DensityNoise.Shift.A);
@@ -189,6 +192,11 @@ final class DensitySliceReader {
             }
             default -> unary(node, depth);
         };
+    }
+
+    private DirectDensitySlice.Root endIslands() {
+        if (endIslands==null) endIslands=DensityEndIslands.root(seed);
+        return endIslands;
     }
 
     private static DirectDensitySlice.Root distance(Map<?,?> node) {
