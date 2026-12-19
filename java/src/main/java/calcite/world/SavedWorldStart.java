@@ -22,6 +22,7 @@ import calcite.wire.LoginConfigurationSession.Result;
 import calcite.wire.NbtCodec.*;
 import java.io.IOException;
 import java.io.PushbackInputStream;
+import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
 import java.nio.channels.OverlappingFileLockException;
@@ -47,6 +48,7 @@ public final class SavedWorldStart implements AutoCloseable {
     private static final int WORLD_EDGE=29_999_984, MAX_SEARCH_RADIUS=16, MAX_PREPARED_WIRE_BYTES=32<<20;
     private static final List<String> VANILLA_DIMS=List.of(OVERWORLD,NETHER,END);
     private static final List<String> CLOCKS=List.of(OVERWORLD,END);
+    private static final byte[] LOCK_MARKER={(byte)0xe2,(byte)0x98,(byte)0x83};
     private final Path root;
     private final FileChannel lockFile;
     private final FileLock lock;
@@ -104,7 +106,7 @@ public final class SavedWorldStart implements AutoCloseable {
     private final AtomicReference<AnchorLease> netherAnchor=new AtomicReference<>(new AnchorLease(AnchorStage.FRESH,null));
     private record LoadedColumns(Map<ChunkPos,Column> columns,byte[] packetDigest,long wireBytes,OrdinaryOrbAnvil orb) {}
 
-    /** Explicit startup effects: an interoperable session.lock can be created; no saved data is rewritten. */
+    /** Explicit startup effects: the exclusive session.lock is marked; no saved data is rewritten. */
     public static SavedWorldStart open(Path path)throws IOException {
         return open(path,false,false);
     }
@@ -129,6 +131,7 @@ public final class SavedWorldStart implements AutoCloseable {
         OfflineWorldRecovery.requireFinishedCopy(root);
         var lockPath=root.resolve("session.lock");
         FileChannel channel;
+        boolean created=false;
         if(preflight){
             requireDirectory(root,true);
             try{
@@ -138,16 +141,51 @@ public final class SavedWorldStart implements AutoCloseable {
             }catch(NoSuchFileException missing){
                 throw new IOException("preflight requires an existing session.lock; no files are created",missing);
             }
-        }else channel=FileChannel.open(lockPath,StandardOpenOption.CREATE,StandardOpenOption.WRITE,NOFOLLOW_LINKS);
+        }else{
+            try{
+                channel=FileChannel.open(lockPath,StandardOpenOption.CREATE_NEW,StandardOpenOption.WRITE,NOFOLLOW_LINKS);
+                created=true;
+            }catch(FileAlreadyExistsException exists){
+                requireRegularLock(lockPath);
+                knownSingleLink(lockPath);
+                channel=FileChannel.open(lockPath,StandardOpenOption.WRITE,NOFOLLOW_LINKS);
+            }
+        }
         try {
             FileLock held;
             try { held=channel.tryLock(0,Long.MAX_VALUE,preflight); }
             catch(OverlappingFileLockException other) { throw new IOException("world session.lock is already held",other); }
             if(held==null)throw new IOException("world session.lock is already held");
+            if(!preflight)markExclusiveLock(lockPath,channel,created);
             return new SavedWorldStart(root,channel,held,poseContinuity,editableContinuity);
         } catch(IOException|RuntimeException failed) {
             try { channel.close(); } catch(IOException close) { failed.addSuppressed(close); }
             throw failed;
+        }
+    }
+
+    private static void requireRegularLock(Path path)throws IOException{
+        if(!Files.readAttributes(path,BasicFileAttributes.class,NOFOLLOW_LINKS).isRegularFile())
+            throw new IOException("world session.lock is not a regular file");
+    }
+
+    private static void markExclusiveLock(Path path,FileChannel channel,boolean created)throws IOException{
+        requireRegularLock(path);
+        // Do not write through a preexisting path when its link count is unavailable.
+        if(!knownSingleLink(path)&&!created)return;
+        var bytes=ByteBuffer.wrap(LOCK_MARKER);
+        while(bytes.hasRemaining())
+            if(channel.write(bytes,bytes.position())==0)throw new IOException("could not mark world session.lock");
+        channel.force(true);
+    }
+
+    private static boolean knownSingleLink(Path path)throws IOException{
+        try{
+            if(!Integer.valueOf(1).equals(Files.getAttribute(path,"unix:nlink",NOFOLLOW_LINKS)))
+                throw new IOException("world session.lock has more than one link");
+            return true;
+        }catch(UnsupportedOperationException|IllegalArgumentException unsupported){
+            return false;
         }
     }
 
