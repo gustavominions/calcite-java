@@ -6,12 +6,16 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import static calcite.wire.NbtCodec.*;
 
@@ -26,6 +30,10 @@ public final class StockRescueReplayTest {
         if (!Files.getFileStore(Path.of(System.getProperty("java.io.tmpdir"))).supportsFileAttributeView("unix")) {
             System.out.println("stock rescue replay fixture needs Unix link counts");
             System.exit(77);
+        }
+        if (args.length != 0) {
+            child(args);
+            return;
         }
         var fixture = fixtures();
         var journals = Map.of(SAVER, fixture.get(SAVER), THREAD, fixture.get(THREAD));
@@ -65,23 +73,7 @@ public final class StockRescueReplayTest {
                 require(locked.apply("world", journals, 57).equals(new StockRescueReplay.Applied(0, 1)),
                         "reopen rereads actual level and replays only outstanding region");
             }
-            same(fixture.get("player"), Files.readAllBytes(world.resolve(PLAYER)), "exact native player gzip");
-            same(fixture.get("level"), Files.readAllBytes(world.resolve("level.dat")), "exact native level gzip");
-            same(fixture.get("terrain-a"), readRecord(region, A), "exact native compressed terrain A");
-            same(fixture.get("terrain-c"), readRecord(region, C), "exact native compressed terrain C");
-            same(fixture.get("entity-e"), readRecord(world.resolve(ROOT + "entities"), E), "exact entity tie winner");
-            require(readRecord(world.resolve(ROOT + "entities"), F) == null, "entity deletion");
-            same(before.get(PLAYER + "_old"), Files.readAllBytes(world.resolve(PLAYER + "_old")),
-                    "native primary replay does not rotate player backup");
-            same(before.get("players/previous.dat"), Files.readAllBytes(world.resolve("players/previous.dat")),
-                    "unrelated player file");
-            same(before.get(ROOT + "region/r.0.0.mca"), Files.readAllBytes(filename(region, EMPTY_TERRAIN)),
-                    "entire empty-terrain region left untouched");
-            same(rawNeighbor, readRecord(region, NEIGHBOR), "same-region neighbor encoded bytes");
-            try (var file = AnvilRegionFile.openReadOnly(region, NEIGHBOR.regionX(), NEIGHBOR.regionZ())) {
-                same(terrain(NEIGHBOR), file.read(NEIGHBOR).orElseThrow(), "same-region neighbor contents");
-                require(file.timestamp(NEIGHBOR) == 21 && file.timestamp(C) == 57, "same-region neighbor timestamp");
-            }
+            verifyRecovered(world, fixture, before, rawNeighbor);
             var recovered = snapshot(world);
             try (var locked = StockRescueReplay.lockPrivateCopy(world)) {
                 require(locked.apply("world", journals, 99).equals(new StockRescueReplay.Applied(0, 0)),
@@ -103,11 +95,142 @@ public final class StockRescueReplayTest {
                         "same journal replays level, both region payloads and entity edits from base level");
             }
             same(fixture.get("terrain-a"), readRecord(fileCut.resolve(ROOT + "region"), A), "file-cut replay terrain");
-            System.out.println("StockRescueReplayTest: locked offline replay, native framed bytes, neighbor preservation and reopen after injected interruption");
+            verifyColdRestart(sandbox.resolve("killed-after-player"), fixture, PLAYER, 1, 4);
+            verifyColdRestart(sandbox.resolve("killed-after-level"), fixture, "level.dat", 0, 4);
+            verifyColdRestart(sandbox.resolve("killed-after-terrain"), fixture, ROOT + "region/r.1.0.mca", 0, 1);
+            System.out.println("StockRescueReplayTest: locked offline replay, native framed bytes, "
+                    + "neighbor preservation and restart after a killed JVM at three write boundaries");
         } finally {
             try (var files = Files.walk(sandbox)) {
                 for (var file : files.sorted(Comparator.reverseOrder()).toList()) Files.delete(file);
             }
+        }
+    }
+
+    private static void verifyColdRestart(Path run, Map<String, byte[]> fixture, String cutoff,
+                                          int filesLeft, int recordsLeft) throws Exception {
+        Path world = seed(run.resolve("world"), fixture);
+        var before = snapshot(world);
+        Path region = world.resolve(ROOT + "region");
+        byte[] rawNeighbor = readRecord(region, NEIGHBOR);
+        Path ready = run.resolve("ready");
+        Path cutLog = run.resolve("cut.log");
+        var cut = startChild(cutLog, "--pause-after-write", world.toString(), cutoff, ready.toString());
+        try {
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+            while (!Files.exists(ready) && cut.isAlive() && System.nanoTime() - deadline < 0) {
+                Thread.sleep(10);
+            }
+            require(Files.exists(ready) && cut.isAlive(),
+                    "replay did not reach " + cutoff + ": " + Files.readString(cutLog));
+            refuses("session.lock is already held", () -> StockRescueReplay.lockPrivateCopy(world).close());
+            cut.destroyForcibly();
+            require(cut.waitFor(10, TimeUnit.SECONDS) && cut.exitValue() != 0,
+                    "cut worker did not terminate abnormally at " + cutoff);
+        } finally {
+            reap(cut);
+        }
+
+        // The child is gone before inspecting its partial output or starting the replay.
+        var partial = snapshot(world);
+        var expected = new TreeMap<>(before);
+        expected.put(PLAYER, fixture.get("player"));
+        if (!cutoff.equals(PLAYER)) expected.put("level.dat", fixture.get("level"));
+        if (cutoff.equals(ROOT + "region/r.1.0.mca")) {
+            same(fixture.get("terrain-c"), readRecord(region, C), "cut worker wrote the first terrain record");
+            same(fixture.get("entity-e"), readRecord(world.resolve(ROOT + "entities"), E), "cut worker wrote the entity");
+            require(readRecord(world.resolve(ROOT + "entities"), F) == null, "cut worker cleared the entity");
+            expected.put(ROOT + "region/r.1.0.mca", partial.get(ROOT + "region/r.1.0.mca"));
+            expected.put(ROOT + "entities/r.0.0.mca", partial.get(ROOT + "entities/r.0.0.mca"));
+        }
+        sameTree(expected, partial, "partial state at " + cutoff);
+
+        replayInChild(run.resolve("replay.log"), world, 57, filesLeft, recordsLeft);
+        verifyRecovered(world, fixture, before, rawNeighbor);
+        var recovered = snapshot(world);
+        require(recovered.keySet().equals(before.keySet()), "replay kept the original file set");
+        same(before.get(SAVER), recovered.get(SAVER), "saver journal retained across process restart");
+        same(before.get(THREAD), recovered.get(THREAD), "thread journal retained across process restart");
+        replayInChild(run.resolve("repeat.log"), world, 99, 0, 0);
+        sameTree(recovered, snapshot(world), "repeat process did not republish completed records");
+    }
+
+    private static void replayInChild(Path log, Path world, int timestamp, int files, int records) throws Exception {
+        var replay = startChild(log, "--replay", world.toString(), Integer.toString(timestamp));
+        try {
+            require(replay.waitFor(20, TimeUnit.SECONDS), "replay worker timed out");
+            String output = Files.readString(log);
+            require(replay.exitValue() == 0, "replay worker failed: " + output);
+            require(output.strip().equals("applied " + files + " files and " + records + " records"),
+                    "unexpected replay worker result: " + output);
+        } finally {
+            reap(replay);
+        }
+    }
+
+    private static Process startChild(Path log, String... args) throws IOException {
+        var java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
+        var command = new ArrayList<>(List.of(java, "-ea", "-Xmx128m", "-cp",
+                System.getProperty("java.class.path"), StockRescueReplayTest.class.getName()));
+        command.addAll(Arrays.asList(args));
+        return new ProcessBuilder(command).redirectErrorStream(true).redirectOutput(log.toFile()).start();
+    }
+
+    private static void reap(Process child) throws InterruptedException {
+        if (child.isAlive()) {
+            child.destroyForcibly();
+            require(child.waitFor(10, TimeUnit.SECONDS), "replay worker did not exit");
+        }
+    }
+
+    private static void child(String[] args) throws Exception {
+        if (!(args.length == 4 && args[0].equals("--pause-after-write"))
+                && !(args.length == 3 && args[0].equals("--replay"))) {
+            throw new IllegalArgumentException("unknown replay fixture arguments");
+        }
+        Path world = Path.of(args[1]);
+        try (var locked = StockRescueReplay.lockPrivateCopy(world)) {
+            var journals = Map.of(SAVER, Files.readAllBytes(world.resolve(SAVER)),
+                    THREAD, Files.readAllBytes(world.resolve(THREAD)));
+            if (args[0].equals("--replay")) {
+                var applied = locked.apply("world", journals, Integer.parseInt(args[2]));
+                System.out.println("applied " + applied.files() + " files and " + applied.records() + " records");
+                return;
+            }
+            locked.apply("world", journals, 57, key -> {
+                if (!key.equals(args[2])) return;
+                Files.createFile(Path.of(args[3]));
+                try {
+                    new CountDownLatch(1).await(60, TimeUnit.SECONDS);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw new IOException("cut worker was interrupted without termination", interrupted);
+                }
+                throw new IOException("parent did not terminate cut worker");
+            });
+            throw new AssertionError("cutoff was never reached: " + args[2]);
+        }
+    }
+
+    private static void verifyRecovered(Path world, Map<String, byte[]> fixture, Map<String, byte[]> before,
+                                        byte[] rawNeighbor) throws IOException {
+        Path region = world.resolve(ROOT + "region");
+        same(fixture.get("player"), Files.readAllBytes(world.resolve(PLAYER)), "exact native player gzip");
+        same(fixture.get("level"), Files.readAllBytes(world.resolve("level.dat")), "exact native level gzip");
+        same(fixture.get("terrain-a"), readRecord(region, A), "exact native compressed terrain A");
+        same(fixture.get("terrain-c"), readRecord(region, C), "exact native compressed terrain C");
+        same(fixture.get("entity-e"), readRecord(world.resolve(ROOT + "entities"), E), "exact entity tie winner");
+        require(readRecord(world.resolve(ROOT + "entities"), F) == null, "entity deletion");
+        same(before.get(PLAYER + "_old"), Files.readAllBytes(world.resolve(PLAYER + "_old")),
+                "native primary replay does not rotate player backup");
+        same(before.get("players/previous.dat"), Files.readAllBytes(world.resolve("players/previous.dat")),
+                "unrelated player file");
+        same(before.get(ROOT + "region/r.0.0.mca"), Files.readAllBytes(filename(region, EMPTY_TERRAIN)),
+                "entire empty-terrain region left untouched");
+        same(rawNeighbor, readRecord(region, NEIGHBOR), "same-region neighbor encoded bytes");
+        try (var file = AnvilRegionFile.openReadOnly(region, NEIGHBOR.regionX(), NEIGHBOR.regionZ())) {
+            same(terrain(NEIGHBOR), file.read(NEIGHBOR).orElseThrow(), "same-region neighbor contents");
+            require(file.timestamp(NEIGHBOR) == 21 && file.timestamp(C) == 57, "same-region neighbor timestamp");
         }
     }
 

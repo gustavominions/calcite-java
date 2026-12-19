@@ -88,7 +88,11 @@ before publication.
 The replay writes exact journal file payloads before region edits, checks
 the result by reopening the affected records, and leaves the journal and
 `.dat_old` untouched. Tests interrupt after an actual player-file replacement
-and after an actual terrain write. A fresh lease can continue those cases
-using the original journals. This does not verify power-loss durability,
-whole-region binary identity, rollback, journal retirement, or recovery
-at server startup.
+and after an actual terrain write. In a separate test, a parent forcibly
+terminates the writer JVM while it still holds the lock, after either file
+replacement (player or level) or the first terrain write. A new JVM opens
+the copy, reads the unchanged journals from disk, and completes the pending
+edits. Another reopen with a different timestamp writes nothing. These
+controlled cutoffs do not verify interruption within an individual write,
+power-loss durability, whole-region binary identity, rollback, journal
+retirement, or recovery at server startup.
