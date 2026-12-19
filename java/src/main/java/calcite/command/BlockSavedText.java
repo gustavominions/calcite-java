@@ -394,11 +394,7 @@ public final class BlockSavedText {
         var r=new CommandReader(pattern,0);
         String prefix=key.equals("nbt")?"Invalid NBT path":key.equals("block")?"Invalid coordinates path":"Invalid selector component";
         try {
-            switch(key) {
-                case "nbt" -> CommandNbtPath.parse(r);
-                case "block" -> r.coordinates(3,true,true,"argument.pos3d.incomplete");
-                default -> CommandSelectors.parse(r,Grammar.VALUE.entities,true);
-            }
+            parseCompiled(key,r);
             if(!r.more()) return null;
             throw new UnsupportedOperationException("unported saved "+key+" trailing-data diagnostic");
         } catch(CommandReader.Syntax failed) {
@@ -410,6 +406,31 @@ public final class BlockSavedText {
             if(at>=0) message+=" at position "+at+": "+(at>10?"...":"")+pattern.substring(Math.max(0,at-10),at)+"<--[HERE]";
             return prefix+": "+pattern+": "+message;
         }
+    }
+
+    private static void parseCompiled(String key,CommandReader reader) {
+        switch(key) {
+            case "nbt" -> CommandNbtPath.parse(reader);
+            case "block" -> reader.coordinates(3,true,true,"argument.pos3d.incomplete");
+            default -> CommandSelectors.parse(reader,Grammar.VALUE.entities,true);
+        }
+    }
+
+    public static String selectorSyntaxProblem(String pattern,
+            java.util.function.BiFunction<String,List<Tag>,String> localize) {
+        var reader=new CommandReader(pattern,0);
+        String message;
+        try {
+            parseCompiled("selector",reader);
+            if(!reader.more()) return null;
+            String cursor=pattern.substring(0,reader.at)+"["+pattern.substring(reader.at)+"]";
+            message=localize.apply("command.trailing_data",List.of(new StringTag(cursor)));
+        } catch(CommandReader.Syntax failure) {
+            message=localize.apply(failure.key,failure.arguments);
+            int at=failure.at;
+            if(at>=0) message+=" at position "+at+": "+(at>10?"...":"")+pattern.substring(Math.max(0,at-10),at)+"<--[HERE]";
+        }
+        return "Invalid selector component: "+pattern+": "+message;
     }
     private static int integer(Tag tag) {
         return switch(tag) {

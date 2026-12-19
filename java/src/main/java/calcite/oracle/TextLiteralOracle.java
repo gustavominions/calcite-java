@@ -59,6 +59,7 @@ final class TextLiteralOracle {
                     return new Result(Map.of("exception","JsonSyntaxException","error",parsed.syntaxError()),List.of());
                 value=parsed.value();
                 String error=primitiveProblem(value);
+                if(error==null&&language!=null) error=selectorProblem(value,language);
                 if(error!=null) return new Result(Map.of("error",error),List.of());
             } else {
                 try { value=JsonReader.parseComponent(json); }
@@ -106,14 +107,38 @@ final class TextLiteralOracle {
     }
 
     private static String jsonComponentError(String view,String listError) {
+        return jsonComponentError(view,listError,"Not a JSON object: "+view);
+    }
+
+    private static String jsonComponentError(String view,String listError,String mapError) {
         String prefix="Failed to parse either. First: ";
-        return prefix+prefix+"Not a string: "+view+"; Second: "+listError+"; Second: Not a JSON object: "+view;
+        return prefix+prefix+"Not a string: "+view+"; Second: "+listError+"; Second: "+mapError;
+    }
+
+    private static String selectorProblem(Object value,Map<String,String> language) {
+        if(!(value instanceof Map<?,?> map)||!(map.get("selector") instanceof String selector)
+                ||!Set.of("type","selector","separator").containsAll(map.keySet())) return null;
+        boolean explicit="selector".equals(map.get("type"));
+        if(!explicit&&map.containsKey("type")) return null;
+        var problem=BlockSavedText.selectorSyntaxProblem(selector,(key,args)->{
+            var out=new StringBuilder();
+            appendTranslation(language.getOrDefault(key,key),args,out,language,Set.of());
+            return out.toString();
+        });
+        if(problem==null) return explicit&&map.containsKey("separator")?primitiveProblem(map.get("separator")):null;
+        String view=displayJsonPrimitive(value);
+        return jsonComponentError(view,"Not a json array: "+view,explicit?problem:"No matching codec found");
     }
 
     private static String displayJsonPrimitive(Object value) {
         if(value instanceof NumberToken n)return n.text();
         if(value instanceof List<?> list)
             return "["+String.join(",",list.stream().map(TextLiteralOracle::displayJsonPrimitive).toList())+"]";
+        if(value instanceof Map<?,?> map) {
+            var pairs=new ArrayList<String>();
+            map.forEach((key,item)->pairs.add(displayJsonPrimitive(key)+":"+displayJsonPrimitive(item)));
+            return "{"+String.join(",",pairs)+"}";
+        }
         if(value instanceof String s)return Json.stringifyStableComponent(s);
         return String.valueOf(value);
     }
