@@ -16,6 +16,7 @@ import calcite.wire.StockEnchantmentRegistry;
 import calcite.wire.StockItemEnchantments;
 import calcite.wire.StockPotionContents;
 import calcite.wire.StockItemLabel;
+import calcite.wire.StockItemMetadata;
 import calcite.wire.ScalarItemStacks.*;
 import java.math.BigDecimal;
 import java.util.ArrayList;
@@ -261,6 +262,25 @@ public final class StockItemData {
             } else if (type == Component.CUSTOM_MODEL_DATA) {
                 typed = readModelData(value, nbt);
                 if (typed == null) return Read.unsupported("malformed or oversized model data channel");
+            } else if (type == Component.CUSTOM_DATA || type == Component.BUCKET_ENTITY_DATA) {
+                typed = readMetadata(value,nbt);
+                if (typed==null) return Read.unsupported("stock item metadata outside the bounded compound subset");
+            } else if (type == Component.BLOCK_STATE) {
+                var fields=record(value);
+                if (fields==null) return Read.unsupported("stock item block properties require a string map");
+                var properties=new LinkedHashMap<String,String>();
+                for (var property:fields.entrySet()) {
+                    if (!(property.getKey() instanceof String name))
+                        return Read.unsupported("stock item block property key");
+                    String propertyValue=string(property.getValue());
+                    if (propertyValue==null) {
+                        String error=nbt?"Not a string":"Not a string: "+display(property.getValue(),false);
+                        why=StockItemText.prepend(why,error+" missed input: "
+                                +displayMap(Collections.singletonMap(name,property.getValue()),nbt));
+                    } else properties.put(name,propertyValue);
+                }
+                try { typed=new StockItemMetadata.Properties(properties); }
+                catch (IllegalArgumentException outside) { return Read.unsupported("stock item block properties outside bounds"); }
             } else if (type == Component.TOOLTIP_STYLE || type == Component.NOTE_BLOCK_SOUND) {
                 typed = PresentationId.parse(string(value));
                 if (typed == null) return Read.unsupported("invalid stock presentation identifier");
@@ -325,7 +345,7 @@ public final class StockItemData {
     }
 
     private static boolean oracleOnly(Component type) {
-        return type.variant() != null || type == Component.CUSTOM_MODEL_DATA
+        return type.variant() != null || type.inertMetadata() || type == Component.CUSTOM_MODEL_DATA
                 || type == Component.NOTE_BLOCK_SOUND || type == Component.TOOLTIP_STYLE;
     }
 
@@ -395,6 +415,51 @@ public final class StockItemData {
             }
         }
         return new StockModelData(floats, flags, strings, colors);
+    }
+
+    private static StockItemMetadata readMetadata(Object value,boolean nbt) {
+        try {
+            String snbt=string(value);
+            Tag data=snbt!=null?SnbtInspection.parse(snbt,true):nbt && value instanceof Tag tag?tag:metadataJson(value,0);
+            return data instanceof CompoundTag compound?new StockItemMetadata(compound):null;
+        } catch (IllegalArgumentException outside) { return null; }
+    }
+
+    private static Tag metadataJson(Object value,int depth) {
+        if (depth>8) return null;
+        if (value instanceof String text) return new StringTag(text);
+        if (value instanceof Boolean flag) return new ByteTag((byte)(flag?1:0));
+        if (value instanceof NumberToken number) {
+            var decimal=new BigDecimal(number.text());
+            try {
+                long n=decimal.longValueExact();
+                if (n>=Byte.MIN_VALUE&&n<=Byte.MAX_VALUE) return new ByteTag((byte)n);
+                if (n>=Short.MIN_VALUE&&n<=Short.MAX_VALUE) return new ShortTag((short)n);
+                if (n>=Integer.MIN_VALUE&&n<=Integer.MAX_VALUE) return new IntTag((int)n);
+                return new LongTag(n);
+            } catch (ArithmeticException nonIntegral) {
+                double d=decimal.doubleValue();
+                return (double)(float)d==d?new FloatTag((float)d):new DoubleTag(d);
+            }
+        }
+        if (value instanceof Map<?,?> map && map.size()<=StockItemMetadata.CHILDREN) {
+            var fields=new HashMap<String,Tag>();
+            for (var field:map.entrySet()) {
+                if (!(field.getKey() instanceof String key)) return null;
+                Tag child=metadataJson(field.getValue(),depth+1);if (child==null) return null;
+                fields.put(key,child);
+            }
+            return new CompoundTag(fields);
+        }
+        if (value instanceof List<?> list && list.size()<=StockItemMetadata.CHILDREN) {
+            var entries=new ArrayList<Tag>();
+            for (Object entry:list) {
+                Tag child=metadataJson(entry,depth+1);if (child==null) return null;
+                entries.add(child);
+            }
+            return BlockSavedText.list(entries);
+        }
+        return null;
     }
 
     private static ItemName readItemName(Object value) {
@@ -472,6 +537,8 @@ public final class StockItemData {
             case ItemModel model -> new StringTag(model.id());
             case ItemRarity rarity -> new StringTag(rarity.saved());
             case PresentationId key -> new StringTag(key.id());
+            case StockItemMetadata data -> data.saved();
+            case StockItemMetadata.Properties properties -> properties.saved();
             case StockModelData model -> {
                 var fields = new HashMap<String,Tag>();
                 putModelList(fields, "floats", model.floats(), 5, FloatTag::new);
@@ -659,6 +726,8 @@ public final class StockItemData {
             case ItemModel model -> { return hashString(model.id()); }
             case ItemRarity rarity -> { return hashString(rarity.saved()); }
             case PresentationId key -> { return hashString(key.id()); }
+            case StockItemMetadata data -> { return hashMetadata(data.saved()); }
+            case StockItemMetadata.Properties properties -> { return hashMetadata(properties.saved()); }
             case StockModelData model -> {
                 var fields = new ArrayList<HashEntry>();
                 hashModelChannel(fields, "floats", model.floats(), v -> {
@@ -785,6 +854,34 @@ public final class StockItemData {
             default -> throw new IllegalStateException("unprojected item label type");
         };
     }
+
+    private static int hashMetadata(Tag value) {
+        var h=new CRC32C();
+        switch(value) {
+            case End ignored -> h.update(1);
+            case ByteTag n -> {h.update(6);h.update(n.value());}
+            case ShortTag n -> {h.update(7);h.update(n.value()&255);h.update(n.value()>>>8&255);}
+            case IntTag n -> {h.update(8);littleInt(h,n.value());}
+            case LongTag n -> {h.update(9);metadataLong(h,n.value());}
+            case FloatTag n -> {h.update(10);littleInt(h,Float.floatToRawIntBits(n.value()));}
+            case DoubleTag n -> {h.update(11);metadataLong(h,Double.doubleToRawLongBits(n.value()));}
+            case ByteArrayTag n -> {h.update(14);h.update(n.value());h.update(15);}
+            case IntArrayTag n -> {h.update(16);for(int v:n.value())littleInt(h,v);h.update(17);}
+            case LongArrayTag n -> {h.update(18);for(long v:n.value())metadataLong(h,v);h.update(19);}
+            case StringTag text -> {return hashString(text.value());}
+            case ListTag list -> {
+                h.update(4);for(Tag child:list.elements())littleInt(h,hashMetadata(BlockSavedText.unwrap(child)));h.update(5);
+            }
+            case CompoundTag map -> {
+                var fields=new ArrayList<HashEntry>();
+                map.children().forEach((key,v)->fields.add(new HashEntry(hashString(key),hashMetadata(v))));
+                return hashMap(fields);
+            }
+        }
+        return (int)h.getValue();
+    }
+
+    private static void metadataLong(CRC32C h,long x) { littleInt(h,(int)x);littleInt(h,(int)(x>>>32)); }
 
     private static CompoundTag savedBookText(BookText text) {
         var fields = new HashMap<String,Tag>();

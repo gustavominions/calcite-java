@@ -68,7 +68,8 @@ public final class ScalarItemStacks {
         SHEEP_COLOR("sheep/color", StockAnimalVariant.DYE),
         SHULKER_COLOR("shulker/color", StockAnimalVariant.DYE),
         CUSHION_COLOR("cushion/color", StockAnimalVariant.DYE),
-        CUSTOM_MODEL_DATA("custom_model_data", true), TOOLTIP_STYLE("tooltip_style", true), NOTE_BLOCK_SOUND("note_block_sound", true);
+        CUSTOM_MODEL_DATA("custom_model_data", true), TOOLTIP_STYLE("tooltip_style", true), NOTE_BLOCK_SOUND("note_block_sound", true),
+        CUSTOM_DATA("custom_data", true), BUCKET_ENTITY_DATA("bucket_entity_data", true), BLOCK_STATE("block_state", true);
 
         private final String key;
         private final boolean extendedOnly;
@@ -81,8 +82,9 @@ public final class ScalarItemStacks {
         public StockAnimalVariant variant() { return variant; }
         public String key() { return key; }
         public boolean enchantments() { return this == ENCHANTMENTS || this == STORED_ENCHANTMENTS; }
-        private boolean structured() { return enchantments() || this == BUNDLE_CONTENTS || this == CONTAINER || this == PROFILE || this == CUSTOM_NAME || this == LORE || this == FOOD || this == POTION_CONTENTS || this == BEES || this == WRITABLE_BOOK || this == WRITTEN_BOOK || presentation() || this == MAP_ID || this == FIREWORK_EXPLOSION || this == FIREWORKS || variant != null || modelData(); }
+        private boolean structured() { return enchantments() || this == BUNDLE_CONTENTS || this == CONTAINER || this == PROFILE || this == CUSTOM_NAME || this == LORE || this == FOOD || this == POTION_CONTENTS || this == BEES || this == WRITABLE_BOOK || this == WRITTEN_BOOK || presentation() || this == MAP_ID || this == FIREWORK_EXPLOSION || this == FIREWORKS || variant != null || modelData() || inertMetadata(); }
         private boolean modelData() { return this == CUSTOM_MODEL_DATA || this == TOOLTIP_STYLE || this == NOTE_BLOCK_SOUND; }
+        public boolean inertMetadata() { return this == CUSTOM_DATA || this == BUCKET_ENTITY_DATA || this == BLOCK_STATE; }
         private boolean presentation() { return this == ITEM_NAME || this == ITEM_MODEL || this == RARITY || this == BREAK_SOUND
                     || this == DYE || this == DYED_COLOR || this == BASE_COLOR; }
     }
@@ -96,7 +98,7 @@ public final class ScalarItemStacks {
         }
     }
 
-    public sealed interface Value permits NumberValue, FlagValue, UnitValue, EnchantmentValue, StockItemEnchantments.Levels, BundleValue, ContainerValue, DisplayProfile, ItemLiteral, ItemLore, StockItemLabel, StockItemLabel.Lore, FoodValue, PotionValue, HiveOccupants, WritableBook, WrittenBook, ItemName, ItemModel, ItemRarity, BreakSound, DyeColor, DyedColor, FireworkExplosion, Fireworks, StockAnimalVariant.Choice, StockModelData, PresentationId {}
+    public sealed interface Value permits NumberValue, FlagValue, UnitValue, EnchantmentValue, StockItemEnchantments.Levels, BundleValue, ContainerValue, DisplayProfile, ItemLiteral, ItemLore, StockItemLabel, StockItemLabel.Lore, FoodValue, PotionValue, HiveOccupants, WritableBook, WrittenBook, ItemName, ItemModel, ItemRarity, BreakSound, DyeColor, DyedColor, FireworkExplosion, Fireworks, StockAnimalVariant.Choice, StockModelData, PresentationId, StockItemMetadata, StockItemMetadata.Properties {}
     public enum FireworkShape { SMALL_BALL, LARGE_BALL, STAR, CREEPER, BURST;
         public String saved() { return name().toLowerCase(Locale.ROOT); }
         public static FireworkShape named(String name) {
@@ -529,6 +531,8 @@ public final class ScalarItemStacks {
                 yield id;
             }
             case CUSTOM_MODEL_DATA -> StockModelData.read(r);
+            case CUSTOM_DATA, BUCKET_ENTITY_DATA -> StockItemMetadata.read(r);
+            case BLOCK_STATE -> StockItemMetadata.Properties.read(r);
             case DYE, BASE_COLOR -> DyeColor.fromWire(r.varInt());
             case WOLF_COLLAR, FOX_VARIANT, SALMON_SIZE, PARROT_VARIANT, TROPICAL_FISH_PATTERN,
                     TROPICAL_FISH_BASE_COLOR, TROPICAL_FISH_PATTERN_COLOR, MOOSHROOM_VARIANT, RABBIT_VARIANT,
@@ -804,6 +808,8 @@ public final class ScalarItemStacks {
                 catch (IOException outsideStock) { throw new ProtocolException("cannot write stock item name"); }
             }
             case StockModelData model -> model.write(w);
+            case StockItemMetadata data -> data.write(w);
+            case StockItemMetadata.Properties properties -> properties.write(w);
             case PresentationId key -> w.string(key.id(), MODEL_UNITS);
             case StockAnimalVariant.Choice choice -> w.varInt(choice.wireId());
             case ItemModel model -> w.string(model.id(), MODEL_UNITS);
@@ -887,6 +893,8 @@ public final class ScalarItemStacks {
             case DYE, BASE_COLOR -> v instanceof DyeColor;
             case TOOLTIP_STYLE, NOTE_BLOCK_SOUND -> v instanceof PresentationId id && id.equals(PresentationId.parse(id.id()));
             case CUSTOM_MODEL_DATA -> v instanceof StockModelData;
+            case CUSTOM_DATA, BUCKET_ENTITY_DATA -> v instanceof StockItemMetadata;
+            case BLOCK_STATE -> v instanceof StockItemMetadata.Properties;
             case WOLF_COLLAR, FOX_VARIANT, SALMON_SIZE, PARROT_VARIANT, TROPICAL_FISH_PATTERN,
                     TROPICAL_FISH_BASE_COLOR, TROPICAL_FISH_PATTERN_COLOR, MOOSHROOM_VARIANT, RABBIT_VARIANT,
                     HORSE_VARIANT, LLAMA_VARIANT, AXOLOTL_VARIANT, CAT_COLLAR, SHEEP_COLOR, SHULKER_COLOR, CUSHION_COLOR -> v instanceof StockAnimalVariant.Choice choice && choice.family() == type.variant();
@@ -930,7 +938,7 @@ public final class ScalarItemStacks {
     }
 
     private static boolean allowed(Component c, View view) {
-        if (c.modelData()) return view == View.STOCK_MODELS;
+        if (c.modelData() || c.inertMetadata()) return view == View.STOCK_MODELS;
         if (view == View.STOCK_MODELS) view = View.STOCK_VARIANTS;
         if (c.variant() != null) return view == View.STOCK_VARIANTS;
         if (view == View.STOCK_VARIANTS) view = View.STOCK_MAP;
@@ -974,6 +982,11 @@ public final class ScalarItemStacks {
             java.util.Arrays.fill(hasStackDefault, true);
             var waxed = new boolean[count];
             readExtendedDefaults(typeCount, byId, ids, hasStackDefault, waxed);
+            for (var entry : Map.of(Component.CUSTOM_DATA,0,Component.BUCKET_ENTITY_DATA,62,Component.BLOCK_STATE,79).entrySet()) {
+                require(byId[entry.getValue()] == null, "unique stock metadata component ID");
+                byId[entry.getValue()] = entry.getKey();
+                ids.put(entry.getKey(),entry.getValue());
+            }
             for (var entry : Map.of(Component.FIREWORK_EXPLOSION, 71, Component.FIREWORKS, 72).entrySet()) {
                 require(byId[entry.getValue()] == null, "unique stock firework component ID");
                 byId[entry.getValue()] = entry.getKey();
@@ -1038,6 +1051,17 @@ public final class ScalarItemStacks {
                 defaults.put(Component.BREAK_SOUND, style.sound());
                 // the pinned prototypes give each of the sixteen dye items its own color
                 var key = row[2];
+                // pinned item_patches: filled mob buckets and the stock block property overrides
+                if (i >= 1159 && i <= 1165)
+                    defaults.put(Component.BUCKET_ENTITY_DATA, new StockItemMetadata(new NbtCodec.CompoundTag(Map.of())));
+                Map<String,String> blockProperties = switch(i) {
+                    case 595 -> Map.of("level","15");
+                    case 1022 -> Map.of("mode","start");
+                    case 1557,1558 -> Map.of("honey_level","0");
+                    case 1673,1674,1675,1676,1677,1678,1679,1680 -> Map.of("copper_golem_pose","standing");
+                    default -> Map.of();
+                };
+                if (!blockProperties.isEmpty()) defaults.put(Component.BLOCK_STATE,new StockItemMetadata.Properties(blockProperties));
                 if (key.startsWith("minecraft:") && key.endsWith("_dye")) {
                     var dye = DyeColor.fromSaved(key.substring(10, key.length() - 4));
                     require(dye != null, "typed stock dye prototype");
