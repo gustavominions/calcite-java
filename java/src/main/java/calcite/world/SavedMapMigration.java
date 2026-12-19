@@ -28,7 +28,7 @@ public final class SavedMapMigration {
 
     private static CompoundTag upgrade(CompoundTag root, int version, int to, UnaryOperator<Tag> label) {
         int from = Math.max(1343, version);
-        if (from >= 4292 || !(root.children().get("data") instanceof CompoundTag data)) return root;
+        if (from >= Math.min(to, 5125) || !(root.children().get("data") instanceof CompoundTag data)) return root;
         var fields = new LinkedHashMap<>(data.children());
         Number dimension = from < 2537 && to >= 2537 ? ChunkSidecarNbt.number(fields.get("dimension")) : null;
         if (dimension != null) {
@@ -45,9 +45,10 @@ public final class SavedMapMigration {
             fields.computeIfPresent("frames", (key, tag) -> map(tag, SavedMapMigration::frameFields));
             fields.computeIfPresent("banners", (key, tag) -> map(tag, SavedMapMigration::bannerFields));
         }
-        if (from < 4292 && to >= 4290 && compoundList(fields.get("banners"))) fields.computeIfPresent("banners", (key, tag) -> map(tag, banner -> {
+        if (to >= 4290 && compoundList(fields.get("banners"))) fields.computeIfPresent("banners", (key, tag) -> map(tag, banner -> {
             var marker = new LinkedHashMap<>(((CompoundTag)banner).children());
             marker.computeIfPresent("name", (name, text) -> label.apply(text));
+            marker.computeIfPresent("Name", (name, text) -> label.apply(text));
             return new CompoundTag(marker);
         }));
         if (fields.equals(data.children())) return root;

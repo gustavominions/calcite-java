@@ -8,7 +8,13 @@ public final class SavedBossEventsMigration {
     private SavedBossEventsMigration() {}
 
     public static CompoundTag upgrade(CompoundTag root, int from, int to) {
-        if (from >= 4292 || !(root.children().get("data") instanceof CompoundTag events)) return root;
+        if (from >= Math.min(to, 5125) || !(root.children().get("data") instanceof CompoundTag events)) return root;
+        var fields = new LinkedHashMap<>(root.children());
+        fields.put("data", upgradeEvents(events, from, to));
+        return new CompoundTag(fields);
+    }
+
+    static CompoundTag upgradeEvents(CompoundTag events, int from, int to) {
         var updated = new LinkedHashMap<String, Tag>();
         events.children().forEach((key, event) -> {
             if (event instanceof CompoundTag boss && boss.children().containsKey("Name")) {
@@ -17,8 +23,6 @@ public final class SavedBossEventsMigration {
                 updated.put(key, new CompoundTag(fields));
             } else updated.put(key, event);
         });
-        var fields = new LinkedHashMap<>(root.children());
-        fields.put("data", new CompoundTag(updated));
-        return new CompoundTag(fields);
+        return new CompoundTag(updated);
     }
 }

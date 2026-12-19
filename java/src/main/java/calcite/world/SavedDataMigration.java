@@ -13,7 +13,7 @@ import java.util.Set;
 public final class SavedDataMigration {
     private static final Map<String,Integer> LAST_FIX=Map.of("raids",4309,"forced_chunks",4309,
             "random_sequences",3565,"world_border",4657,"map_index",1925,"world_gen_settings",4541,
-            "map_data",4292,"custom_boss_events",4292,"scoreboard",5125);
+            "map_data",5125,"custom_boss_events",5125,"scoreboard",5125);
     private static final Set<String> PLAIN_KINDS=Set.of("command_storage", "ender_dragon_fight", "game_rules",
             "scheduled_events", "stopwatches", "wandering_trader", "weather", "world_clocks");
     private static final Set<String> PLAIN_PATHS=Set.of("custom_boss_events", "ender_dragon_fight", "game_rules",

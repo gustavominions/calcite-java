@@ -52,25 +52,11 @@ public final class LegacyLevelMetadataPacking {
         if (from < LAST_BOSS_TEXT_FIX)
             throw new UnsupportedOperationException("outside the modern level metadata tail");
         if (from >= SAVED_DATA_PREPARATION) return input;
-        if (input.children().get("CustomBossEvents") instanceof CompoundTag events)
-            for (Tag value : events.children().values())
-                if (value instanceof CompoundTag boss && hasItemHover(boss.children().get("Name")))
-                    throw new UnsupportedOperationException("boss label item migrations are not ported");
         var level = packFields(input, from);
+        if (input.children().get("CustomBossEvents") instanceof CompoundTag events)
+            level.put("CustomBossEvents", SavedBossEventsMigration.upgradeEvents(events, from, SAVED_DATA_PREPARATION));
         SplitLevelMetadataFileFix.prepare(level);
         return new CompoundTag(level);
-    }
-
-    private static boolean hasItemHover(Tag name) {
-        if (name instanceof ListTag list) return list.elements().stream().anyMatch(LegacyLevelMetadataPacking::hasItemHover);
-        if (!(name instanceof CompoundTag label)) return false;
-        var fields = label.children();
-        if (fields.get("hover_event") instanceof CompoundTag hover) {
-            var action = hover.children().get("action");
-            if (new StringTag("show_item").equals(action)) return true;
-            if (new StringTag("show_text").equals(action) && hasItemHover(hover.children().get("value"))) return true;
-        }
-        return hasItemHover(fields.get("extra")) || hasItemHover(fields.get("separator"));
     }
 
     private static Map<String, Tag> packFields(CompoundTag input, int from) {
