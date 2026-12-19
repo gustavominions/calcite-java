@@ -264,8 +264,13 @@ public final class Main {
                             var decoded = SavedDataFixOracle.decode(input, f.blobs);
                             if (legacyWorldgenFix && decoded.version() < 2550)
                                 h.put("output", LegacyWorldgenDataFixOracle.run(decoded));
-                            else if (noiseWorldgenFix && NoiseWorldgenDataFixOracle.noiseOnly(decoded.root()))
-                                h.put("output", NoiseWorldgenDataFixOracle.run(decoded));
+                            else if (noiseWorldgenFix && decoded.version() >= 2550) {
+                                try { h.put("output", NoiseWorldgenDataFixOracle.run(decoded)); }
+                                catch (UnsupportedOperationException unsupported) {
+                                    if (!flatWorldgenFix || NoiseWorldgenDataFixOracle.noiseOnly(decoded.root())) throw unsupported;
+                                    h.put("output", FlatWorldgenDataFixOracle.run(decoded));
+                                }
+                            }
                             else if (flatWorldgenFix)
                                 h.put("output", FlatWorldgenDataFixOracle.run(decoded));
                             else throw new UnsupportedOperationException("outside the enabled worldgen slices");

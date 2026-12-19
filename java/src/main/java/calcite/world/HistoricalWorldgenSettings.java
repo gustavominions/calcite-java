@@ -5,6 +5,7 @@ package calcite.world;
 
 import calcite.wire.NbtCodec.*;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
@@ -17,6 +18,36 @@ public final class HistoricalWorldgenSettings {
     private static final String HEIGHT = "has_increased_height_already";
     private static final Set<String> GENERATORS = Set.of("minecraft:debug","minecraft:flat","minecraft:noise");
     private HistoricalWorldgenSettings() {}
+
+    public static final class OldCustomWorld extends UnsupportedOperationException {
+        private OldCustomWorld() { super("Unable load old custom worlds."); }
+    }
+
+    private record Dimensions(Map<String,Tag> typed,Map<String,Tag> unread) {}
+
+    private static Map<String,Tag> merged(Dimensions dims) {
+        var out = new HashMap<String,Tag>();
+        out.putAll(dims.unread);
+        out.putAll(dims.typed);
+        return out;
+    }
+
+    private static Dimensions readDimensions(Map<String,Tag> raw) {
+        var given = new HashMap<String,Tag>();
+        raw.forEach(given::put);
+        var typed = new LinkedHashMap<String,Tag>();
+        var unread = new LinkedHashMap<String,Tag>();
+        boolean failed = false;
+        for (var row : given.entrySet()) {
+            if (reads(row.getValue())) {
+                if (!failed) typed.put(qualified(row.getKey()),row.getValue());
+            } else {
+                failed = true;
+                unread.put(row.getKey(),row.getValue());
+            }
+        }
+        return new Dimensions(typed,unread);
+    }
 
     private static String qualified(String s) {
         return s.indexOf(':') < 0 ? "minecraft:" + s : s.startsWith(":") ? "minecraft" + s : s;
@@ -142,41 +173,47 @@ public final class HistoricalWorldgenSettings {
 
     /** Preserve unread dimensions and apply only the requested version interval. */
     public static CompoundTag upgrade(CompoundTag root, int from, int to) {
-        if (from < 2551 || to < from || to > 4769) throw new IllegalArgumentException("outside worldgen field stages");
-        if (!(root.children().get("dimensions") instanceof CompoundTag dimensions)) return root;
+        if (from < 2550 || to < from || to > 4769) throw new IllegalArgumentException("outside worldgen field stages");
+        if (!(root.children().get("dimensions") instanceof CompoundTag dimensions)) {
+            if (from == 2550 && to >= 2551)
+                throw new UnsupportedOperationException("Could not read the new object in add types to WorldGenData");
+            return root;
+        }
         boolean active = false;
         for (int key : KEYS) if (from * 10 < key && key <= to * 10) active = true;
         if (!active) return root;
-        var dims = new LinkedHashMap<String,Tag>();
-        dimensions.children().forEach((name, value) -> {
-            if (reads(value)) dims.put(qualified(name), typed((CompoundTag)value, 0, from < 2832 ? 2551 : 2832));
-            else dims.put(name, value);
-        });
+        Dimensions dims = readDimensions(dimensions.children());
+        int schema = from < 2832 ? 2551 : 2832;
+        dims.typed.replaceAll((name,value) -> typed((CompoundTag)value,0,schema));
         CompoundTag result = root;
         for (int key : KEYS) {
             if (from * 10 >= key || key > to * 10) continue;
             if ((key == 26930 || key == 27070 || key == 28250) && !result.children().containsKey(HEIGHT))
                 result = put(result, HEIGHT, new ByteTag((byte)(key == 27070 ? 1 : 0)));
-            if (key == 25580 && dims.values().stream().noneMatch(HistoricalWorldgenSettings::reads)) {
+            if (key == 25580 && dims.typed.isEmpty()) {
                 Number seed = ChunkSidecarNbt.number(result.children().get("seed"));
-                dims.putAll(stockDimensions(seed == null ? 0 : seed.longValue()));
+                dims.typed.putAll(stockDimensions(seed == null ? 0 : seed.longValue()));
             }
             if (key == 28330 || key == 28520) {
-                for (Tag value : dims.values())
+                for (Tag value : merged(dims).values())
                     if (!(value instanceof CompoundTag c) || !(c.children().get("type") instanceof StringTag))
-                        throw new UnsupportedOperationException("Unable load old custom worlds.");
+                        throw new OldCustomWorld();
             }
             if (key == 28320) {
-                Tag dim = dims.get(OVERWORLD);
-                if (reads(dim)) dims.put(OVERWORLD, height((CompoundTag)dim, truth(result.children().get(HEIGHT), true)));
-                result = put(result, HEIGHT, null);
-                dims.replaceAll((name, value) -> reads(value) ? typed((CompoundTag)value, 0, 2832) : value);
-            } else if (key == 29670) dims.replaceAll((name, value) -> flattenDimension(value));
-            else if (key != 25580 && key != 26930 && key != 27070 && key != 28250 && key != 28330 && key != 28520) {
-                int schema = key < 28320 ? 2551 : 2832;
-                dims.replaceAll((name, value) -> reads(value) ? typed((CompoundTag)value, key, schema) : value);
+                Tag dim = dims.typed.get(OVERWORLD);
+                if (dim instanceof CompoundTag typedDim)
+                    dims.typed.put(OVERWORLD,height(typedDim,truth(result.children().get(HEIGHT),true)));
+                result = put(result,HEIGHT,null);
+                dims = readDimensions(merged(dims));
+                dims.typed.replaceAll((name,value) -> typed((CompoundTag)value,0,2832));
+            } else if (key == 29670) {
+                dims.typed.replaceAll((name,value) -> flattenDimension(value));
+                dims.unread.replaceAll((name,value) -> flattenDimension(value));
+            } else if (key != 25580 && key != 26930 && key != 27070 && key != 28250 && key != 28330 && key != 28520) {
+                int now = key < 28320 ? 2551 : 2832;
+                dims.typed.replaceAll((name,value) -> typed((CompoundTag)value,key,now));
             }
         }
-        return put(result, "dimensions", new CompoundTag(dims));
+        return put(result,"dimensions",new CompoundTag(merged(dims)));
     }
 }

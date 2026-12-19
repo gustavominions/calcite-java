@@ -48,15 +48,15 @@ final class NoiseWorldgenDataFixOracle {
     }
 
     static Map<String, Object> run(SavedDataFixOracle.Input input) {
+        if (input.version() < 2550 || input.version() >= 4541) throw outside();
         CompoundTag changed;
         try {
-            if (input.version() < 2551 || input.version() >= 4541) throw outside();
-            changed = HistoricalWorldgenSettings.upgrade(input.root(), input.version(), 4541);
-        } catch (UnsupportedOperationException unsupported) {
-            throw outside();
+            changed = HistoricalWorldgenSettings.upgrade(input.root(),input.version(),4541);
+        } catch (HistoricalWorldgenSettings.OldCustomWorld unsupported) {
+            return Map.of("loads",false);
         }
         if (changed.equals(input.root())) throw outside();
-        return Map.of("snbt", CommandSnbtPrefix.print(changed));
+        return Map.of("snbt",CommandSnbtPrefix.print(changed));
     }
 
     static CompoundTag upgrade(CompoundTag root, int from) {
