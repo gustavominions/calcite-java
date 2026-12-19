@@ -61,7 +61,7 @@ final class LiveResidentMobs {
     record Target(int entity,UUID uuid,String type,Vec3 position,Aabb box,float health,int color,boolean sheared,
                   boolean baby) {}
     record Attack(long serial,int attacker,UUID target,Vec3 position,float damage) {}
-    record Spawn(int entity,UUID uuid,String type,Vec3 position,float yaw,int color,boolean baby) {}
+    record Spawn(int entity,UUID uuid,String type,Vec3 position,float yaw,int color,boolean baby,String variant) {}
     private record Player(int entity,Vec3 position,Aabb box) {}
     private static final class Mob {
         final int id;final UUID uuid;final String name;final Type type;final CompoundTag original;
@@ -151,10 +151,13 @@ final class LiveResidentMobs {
         return reserve(name,pos,yaw,color,false);
     }
     Spawn reserve(String name,Vec3 pos,float yaw,int color,boolean baby)throws IOException{
+        return reserve(name,pos,yaw,color,baby,null);
+    }
+    private Spawn reserve(String name,Vec3 pos,float yaw,int color,boolean baby,String variant)throws IOException{
         if(type(name)==null)return null;
         UUID uuid=uuids.get();int id=ids.getAsInt();
         if(uuid==null||id<0||mobs.containsKey(uuid))throw new IOException("invalid spawned mob identity");
-        return new Spawn(id,uuid,name,pos,yaw,color,baby);
+        return new Spawn(id,uuid,name,pos,yaw,color,baby,variant);
     }
     boolean spawn(Spawn spawn){
         String name=spawn.type();Vec3 pos=spawn.position();float yaw=spawn.yaw();int color=spawn.color();
@@ -167,6 +170,7 @@ final class LiveResidentMobs {
         fields.put("Health",new FloatTag(type.health()));fields.put("PersistenceRequired",new ByteTag((byte)0));
         fields.put("OnGround",new ByteTag((byte)1));fields.put("Age",new IntTag(spawn.baby()?-24000:0));
         if(name.equals("minecraft:sheep"))fields.put("Color",new ByteTag((byte)color));
+        if(spawn.variant()!=null)fields.put("variant",new StringTag(spawn.variant()));
         var m=new Mob(id,uuid,name,type,new CompoundTag(fields),pos,new Vec3(0,0,0),type.health(),color);
         m.yaw=yaw;m.ground=true;
         mobs.put(uuid,m);dirty.add(m.column());return true;
@@ -367,9 +371,12 @@ final class LiveResidentMobs {
             mob.mate=other.uuid;
         }
         if(++mob.mateTicks>=30&&distance(mob.pos,other.pos)<3){
+            // Pick the parent's coat before the experience roll; the child keeps its default voice.
+            String variant=mob.appearance==null?null:
+                    (mob.growthRandom.nextBoolean()?mob.appearance:other.appearance).variant();
             int amount=world.mobDrops()?1+mob.growthRandom.nextInt(7):0;
             int color=mob.name.equals("minecraft:sheep")?offspringColor(mob.color,other.color):mob.color;
-            var child=reserve(mob.name,mob.pos,0,color,true);
+            var child=reserve(mob.name,mob.pos,0,color,true,variant);
             boolean accepted=child!=null&&breedingGate.test(new LiveItemEntities.NaturalSpawn(
                     child.entity(),child.uuid(),child.type(),child.position(),child.yaw(),mob.type.health(),true));
             if(accepted){
