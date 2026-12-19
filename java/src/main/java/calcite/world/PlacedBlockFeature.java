@@ -57,8 +57,11 @@ final class PlacedBlockFeature {
     }
 
     private Builder readFeature(Object raw,int nesting) {
+        if(raw instanceof String name&&ClimateRouter.qualified(name).equals("minecraft:bonus_chest"))
+            return PlacedBlockFeature::bonusChest;
         var m=SurfaceAssets.map(raw instanceof String name?facts.definition("feature",name):raw);
         return switch(ClimateRouter.qualified(SurfaceAssets.text(m.get("type")))) {
+            case "minecraft:bonus_chest" -> PlacedBlockFeature::bonusChest;
             case "minecraft:template" -> {
                 var feature=new TemplateDecoration(templates,facts);
                 yield (w,r,p)->feature.template(m,w,r,p);
@@ -277,6 +280,31 @@ final class PlacedBlockFeature {
 
     private static final ChunkProperties PROPERTIES=ChunkProperties.vanilla26_4_1();
     private static final int[][] OFFSETS={{0,-1,0},{0,1,0},{0,0,-1},{0,0,1},{-1,0,0},{1,0,0}};
+    private static boolean bonusChest(FeatureRegion w,WorldgenRandom r,Pos p) {
+        int[] xs=new int[16],zs=new int[16];
+        for(int i=0;i<16;i++) { xs[i]=((p.x()>>4)<<4)+i;zs[i]=((p.z()>>4)<<4)+i; }
+        shuffle(xs,r);shuffle(zs,r);
+        int chest=SurfaceAssets.state("minecraft:chest"),torch=SurfaceAssets.state("minecraft:torch");
+        var predicates=new FeaturePredicates(w.facts(),new CarverProviders.Bounds(w.level().minY(),w.level().height(),w.level().minY()));
+        for(int x:xs)for(int z:zs) {
+            int y=w.height(WorldChunk.Heightmap.MOTION_BLOCKING_NO_LEAVES,x,z);
+            Pos at=new Pos(x,y,z);
+            if(!PROPERTIES.air(w.state(at))&&!w.facts().collisionEmpty(w.state(at)))continue;
+            if(!w.set(at,chest,2))continue;
+            if(w.blockEntity(at,"minecraft:chest"))w.lootChest(at,"minecraft:chests/spawn_bonus_chest",r.nextLong());
+            for(int[] d:new int[][]{{0,-1},{1,0},{0,1},{-1,0}}) {
+                Pos next=at.move(d[0],0,d[1]);
+                if(predicates.survives(w,next,torch))w.set(next,torch,2);
+            }
+            return true;
+        }
+        return false;
+    }
+    private static void shuffle(int[] values,WorldgenRandom random) {
+        for(int n=values.length;n>1;n--) {
+            int j=random.nextInt(n),old=values[n-1];values[n-1]=values[j];values[j]=old;
+        }
+    }
 
     private static Builder blockBlob(int state,FeaturePredicates.Test canPlaceOn) {
         return (w,r,p)->{

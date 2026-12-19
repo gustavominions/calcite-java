@@ -168,6 +168,7 @@ final class HistoricalLegacyTrees {
     }
     private static CompoundTag flattenedBlock(CompoundTag c,int from,int to) {
         var m = new LinkedHashMap<>(c.children());
+        HistoricalLenientText.sign(m,from,to);
         String kind = id(m);
         if (crosses(from,to,14512) && kind.equals("minecraft:piston")) {
             int block = number(m.remove("blockId")), data = number(m.remove("blockData")) & 15;

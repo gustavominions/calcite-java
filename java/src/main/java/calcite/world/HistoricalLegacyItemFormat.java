@@ -119,6 +119,7 @@ final class HistoricalLegacyItemFormat {
         String id = str(m.get("id"));
         if (id.isEmpty()) return input;
         String name = qualified(id);
+        HistoricalLenientText.book(m,name,from,to);
         if (crosses(from,to,14513) && name.equals("minecraft:filled_map"))
             tagNumber(m,"map",num(m.get("Damage")));
         if (crosses(from,to,14514)) {
