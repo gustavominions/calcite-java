@@ -35,6 +35,7 @@ public final class DirectoryPackProbe {
     private static final String SERVER_SHA = "806f583879ef42ce53b9f2bc27d4af5334168e1d1a6ce39112cfa5c9421aca5f";
     private static final int BUNDLE_SIZE = 64_187_408, MAX_NESTED = 32 << 20, MAX_META = 64 << 10;
     private static final String DATAPACKS = "datapacks";
+    private static final String UNIVERSE = "<folder>";
     private static final int MAX_TRANSCRIPT = 4 << 20;
     private static final boolean WINDOWS = File.separatorChar == '\\';
     private final List<Found> builtins;
@@ -133,6 +134,24 @@ public final class DirectoryPackProbe {
                     }
                     out.writeInt(0);
                 }
+                case "link" -> {
+                    if (WINDOWS || found != null || words.size() != 3 || !(words.get(2) instanceof String target)
+                            || !target.startsWith(UNIVERSE)) throw outside("nonordinary virtual link");
+                    String location = path(words.get(1));
+                    var destination = path(target.substring(UNIVERSE.length()));
+                    world.link(location, destination);
+                    out.writeInt(0);
+                }
+                case "allow" -> {
+                    if (WINDOWS || found != null || words.size() != 2 || world.allow != null
+                            || !(words.get(1) instanceof Long offset) || offset < 0 || offset >= blobs.size())
+                        throw outside("virtual link allow list");
+                    var data = blobs.get(offset.intValue());
+                    captured += data.length;
+                    if (captured > 1 << 20 || data.length > MAX_META) throw outside("capture size");
+                    world.allow = allowPrefixes(data);
+                    out.writeInt(0);
+                }
                 case "pick" -> {
                     if (found != null || words.size() != 2 || !(words.get(1) instanceof Map<?, ?> setup))
                         throw outside("malformed or repeated pick");
@@ -217,8 +236,43 @@ public final class DirectoryPackProbe {
             var id = "file/" + name;
             var discovery = new ArrayList<PackOrder.Line>();
             byPath.add(discovery);
+            String content = path;
+            if (world.links.containsKey(content)) {
+                String destination = world.links.get(content);
+                if (!world.allowed(destination)) {
+                    refusal(discovery, content, List.of("world/" + content + "->" + destination));
+                    continue;
+                }
+                if (!destination.startsWith("world/") || !world.paths.containsKey(destination.substring(6))) {
+                    discovery.add(new PackOrder.Line(PackOrder.Level.WARN, "Failed to read properties of 'world/"
+                            + content + "', ignoring\njava.nio.file.NoSuchFileException: " + destination));
+                    continue;
+                }
+                path = destination.substring(6);
+                if (world.links.containsKey(path)) throw outside("chained virtual link");
+            }
             boolean directory = world.paths.get(path);
-            if (!directory && name.endsWith(".zip")) {
+            if (directory) {
+                var forbidden = new ArrayList<String>();
+                for (var link : world.links.entrySet()) {
+                    if (!link.getKey().startsWith(path + "/")) continue;
+                    if (!world.allowed(link.getValue())) forbidden.add("world/" + link.getKey() + "->" + link.getValue());
+                }
+                if (forbidden.size() > 1) throw outside("filesystem-dependent link validation order");
+                if (!forbidden.isEmpty()) {
+                    refusal(discovery, content, forbidden);
+                    continue;
+                }
+                for (var link : world.links.entrySet()) {
+                    if (!link.getKey().startsWith(path + "/")) continue;
+                    String relative = link.getKey().substring(path.length() + 1);
+                    if (!listedResource(relative) || relative.endsWith("/" + META)
+                            || (link.getValue().startsWith("world/")
+                                && !world.files.containsKey(link.getValue().substring(6))))
+                        throw outside("non-file link inside a pack");
+                }
+            }
+            if (!directory && path.endsWith(".zip")) {
                 var bytes = world.files.get(path);
                 var archive = readWorldZip(bytes);
                 if (archive == null) {
@@ -249,7 +303,7 @@ public final class DirectoryPackProbe {
                 continue;
             }
             if (!directory || !world.files.containsKey(path + "/" + META)) {
-                discovery.add(new PackOrder.Line(PackOrder.Level.INFO, "Found non-pack entry 'world/" + path + "', ignoring"));
+                discovery.add(new PackOrder.Line(PackOrder.Level.INFO, "Found non-pack entry 'world/" + content + "', ignoring"));
                 continue;
             }
             var document = metadata(id, world.files.get(path + "/" + META));
@@ -288,7 +342,7 @@ public final class DirectoryPackProbe {
         var paths = new ArrayList<>(world.paths.entrySet());
         if (WINDOWS) paths.sort((a, b) -> windowsPathOrder(a.getKey(), b.getKey()));
         for (var entry : paths) {
-            if (!entry.getKey().startsWith(prefix + DATA)) continue;
+            if (!entry.getKey().startsWith(prefix + DATA) || world.links.containsKey(entry.getKey())) continue;
             var relative = entry.getKey().substring(prefix.length());
             var afterData = relative.substring(DATA.length());
             int slash = afterData.indexOf('/');
@@ -330,6 +384,28 @@ public final class DirectoryPackProbe {
             else entries.add(new PackResourceStacks.Entry<>(new PackResourceStacks.Id(namespace, resourcePath), file.getValue()));
         }
         return entries;
+    }
+
+    private static void refusal(List<PackOrder.Line> logs, String content, List<String> pairs) {
+        logs.add(new PackOrder.Line(PackOrder.Level.WARN, "Ignoring potential pack entry: Failed to validate 'world/"
+                + content + "'. Found forbidden symlinks: " + String.join(", ", pairs)));
+    }
+
+    private static List<String> allowPrefixes(byte[] bytes) {
+        final String text;
+        try { text = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString(); }
+        catch (java.nio.charset.CharacterCodingException invalid) { throw outside("virtual link allow list encoding"); }
+        var prefixes = new ArrayList<String>();
+        for (String line : text.lines().toList()) {
+            if (line.isBlank() || line.startsWith("#")) continue;
+            if (line.startsWith("[prefix]")) line = line.substring(8);
+            if (!line.startsWith(UNIVERSE)) throw outside("virtual link needs a local literal prefix");
+            String prefix = line.substring(UNIVERSE.length());
+            if (!prefix.matches("[a-zA-Z0-9_./ -]*") || prefixes.size() >= 64)
+                throw outside("virtual link allow prefix");
+            prefixes.add(prefix);
+        }
+        return List.copyOf(prefixes);
     }
 
     private static PackOrder.BootOptions boot(Map<?, ?> setup) {
@@ -480,13 +556,28 @@ public final class DirectoryPackProbe {
             throw outside("nonstandard capture name");
         for (var component : path.split("/", -1))
             if (component.isEmpty() || component.equals(".") || component.equals("..")) throw outside("nonlocal capture name");
-        if (!path.equals(DATAPACKS) && !path.startsWith(DATAPACKS + "/")) throw outside("capture is not under datapacks");
+        if (WINDOWS && !path.equals(DATAPACKS) && !path.startsWith(DATAPACKS + "/"))
+            throw outside("capture is not under datapacks");
         return path;
     }
 
     private static final class Snapshot {
         final Map<String, Boolean> paths = new LinkedHashMap<>();
         final Map<String, byte[]> files = new LinkedHashMap<>();
+        final Map<String, String> links = new LinkedHashMap<>();
+        List<String> allow;
+
+        boolean allowed(String target) {
+            return allow != null && allow.stream().anyMatch(target::startsWith);
+        }
+
+        void link(String path, String target) {
+            if (!path.startsWith(DATAPACKS + "/") || paths.containsKey(path))
+                throw outside("link is not a new datapack entry");
+            directory(path.substring(0, path.lastIndexOf('/')));
+            paths.put(path, false);
+            links.put(path, target);
+        }
 
         void directory(String path) {
             int split = path.lastIndexOf('/');
@@ -497,7 +588,8 @@ public final class DirectoryPackProbe {
         void file(String path, byte[] blob) {
             int split = path.lastIndexOf('/');
             if (split >= 0) directory(path.substring(0, split));
-            if (Boolean.TRUE.equals(paths.putIfAbsent(path, false))) throw outside("file/directory conflict");
+            if (links.containsKey(path) || Boolean.TRUE.equals(paths.putIfAbsent(path, false)))
+                throw outside("file/directory conflict");
             files.put(path, blob);
         }
     }
