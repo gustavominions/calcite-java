@@ -11,12 +11,16 @@ import java.nio.file.InvalidPathException;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
+import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Optional;
 import java.util.regex.Pattern;
 
 import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
@@ -28,9 +32,11 @@ public final class OfflineWorldRecovery {
     private static final int MAX_JOURNALS = 1024;
     private static final Pattern JOURNAL = Pattern.compile("(?:journal|journal-deferred-.*|entities-.*)-[0-9]+\\.bin");
     private static final Pattern ATTEMPT = Pattern.compile("recovering-[0-9a-fA-F]{32}(?:\\.part)?");
+    private static final DateTimeFormatter ARCHIVE_DATE=DateTimeFormatter.ofPattern("uuuu-MM-dd_HH-mm-ss",java.util.Locale.ROOT);
     private static final String USAGE = """
             Usage: java -cp calcite-java.jar calcite.world.OfflineWorldRecovery SOURCE_WORLD JOURNAL_DIRECTORY NEW_WORLD [LEVEL]
                    java -cp calcite-java.jar calcite.world.OfflineWorldRecovery --preview SOURCE_WORLD JOURNAL_DIRECTORY [LEVEL]
+                   java -cp calcite-java.jar calcite.world.OfflineWorldRecovery --restore-level SOURCE_WORLD NEW_WORLD
             Stop the source server first. NEW_WORLD must not exist. LEVEL defaults to SOURCE_WORLD's directory name.
             """;
 
@@ -45,6 +51,14 @@ public final class OfflineWorldRecovery {
         if (args.length == 1 && args[0].equals("--help")) { out.print(USAGE); return 0; }
         if (args.length < 3 || args.length > 4) { err.print(USAGE); return 2; }
         try {
+            if (args[0].equals("--restore-level")) {
+                if (args.length!=3) { err.print(USAGE); return 2; }
+                Path source=Path.of(args[1]),copy=Path.of(args[2]);
+                var archived=restoreLevel(source,copy,LocalDateTime.now());
+                out.println("Restored level.dat from its previous save in "+copy.toAbsolutePath().normalize()+".");
+                archived.ifPresent(path -> out.println("Kept the corrupt primary at "+path+"."));
+                return 0;
+            }
             if (args[0].equals("--preview")) {
                 Path source = Path.of(args[1]).toAbsolutePath().normalize();
                 Path journal = Path.of(args[2]).toAbsolutePath().normalize();
@@ -123,6 +137,46 @@ public final class OfflineWorldRecovery {
                 return applied;
             } catch (IOException failure) {
                 throw new IOException("copy left incomplete at " + copy + ": " + failure.getMessage(), failure);
+            }
+        }
+    }
+
+    /**
+     * Run the vanilla previous-level fallback only in a new, private recovery copy.
+     * A readable incompatible current file, an invalid previous file or a contested source fails closed.
+     */
+    static Optional<Path> restoreLevel(Path source,Path copy,LocalDateTime now)throws IOException{
+        source=source.toAbsolutePath().normalize();
+        copy=copy.toAbsolutePath().normalize();
+        if(source.getParent()==null || copy.getParent()==null || overlap(source,copy))
+            throw new IOException("choose separate non-root source and destination worlds");
+        directories(source);
+        directories(copy.getParent());
+        if(attributes(copy)!=null)throw new IOException("destination already exists: "+copy);
+        var store=Files.getFileStore(copy.getParent());
+        if(!Files.getFileStore(source).supportsFileAttributeView("unix")
+                || !store.supportsFileAttributeView("posix") || !store.supportsFileAttributeView("unix"))
+            throw new IOException("offline recovery requires a POSIX filesystem");
+
+        try(var channel=openSourceLock(source);var held=readLock(channel)){
+            requireFinishedCopy(source);
+            LevelDatFile.previousRecoveryArchivesPrimary(source);
+            Files.createDirectory(copy,PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")));
+            var incomplete=copy.resolve(INCOMPLETE);
+            Files.createFile(incomplete);
+            try{
+                Files.createFile(copy.resolve("session.lock"));
+                copyWorld(source,copy,source.resolve("session.lock"));
+                Path primary=copy.resolve("level.dat"),previous=copy.resolve("level.dat_old"),archive=null;
+                if(LevelDatFile.previousRecoveryArchivesPrimary(copy)){
+                    archive=copy.resolve("level.dat_corrupted_"+ARCHIVE_DATE.format(now));
+                    Files.createLink(archive,primary); // Exclusive archive name, and no partial recopy.
+                }
+                Files.move(previous,primary,StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
+                Files.delete(incomplete);
+                return Optional.ofNullable(archive);
+            }catch(IOException failure){
+                throw new IOException("copy left incomplete at "+copy+": "+failure.getMessage(),failure);
             }
         }
     }
