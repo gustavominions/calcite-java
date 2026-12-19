@@ -75,39 +75,52 @@ public final class HistoricalBlockState {
 
     public static CompoundTag upgrade(CompoundTag state, int version) {
         if (version < FIRST_VERSION) throw new IllegalArgumentException("legacy block state predates this slice");
-        if (version >= LOWERCASE_FIELDS) return state;
+        return upgradeBetween(state,version*10,Integer.MAX_VALUE);
+    }
+
+    /** Apply only fixes in the requested version-key interval. */
+    static CompoundTag upgradeBetween(CompoundTag state,int after,int upto) {
+        if(after<FIRST_VERSION*10||upto<after)throw new IllegalArgumentException("invalid block state interval");
+        if(after>=LOWERCASE_FIELDS*10)return state;
         var fields = new LinkedHashMap<>(state.children());
         if (fields.get("Name") instanceof StringTag tag) {
             String name = tag.value();
-            if (fields.get("Properties") instanceof CompoundTag properties && version < 2531)
-                fields.put("Properties", olderProperties(name, properties, version));
-            if (version < 2679 && name.equals("minecraft:cauldron")) {
+            if (fields.get("Properties") instanceof CompoundTag properties && after < 25310)
+                fields.put("Properties", olderProperties(name, properties, after,upto));
+            if (within(after,upto,26790) && name.equals("minecraft:cauldron")) {
                 String level = fields.get("Properties") instanceof CompoundTag p ? text(p.children().get("level"), "0") : "0";
                 if (level.equals("0")) fields.remove("Properties");
                 else name = "minecraft:water_cauldron";
             }
-            name = renameBlock(name, version);
+            name = renameBlockBetween(name,after,upto);
             fields.put("Name", new StringTag(name));
             if (fields.get("Properties") instanceof CompoundTag properties) {
                 String stock = namespaced(name);
-                if (version < 4294 && stock.equals("minecraft:creaking_heart"))
+                if (within(after,upto,42940) && stock.equals("minecraft:creaking_heart"))
                     fields.put("Properties", renameProperty(properties, "active", "creaking_heart_state", true));
-                if (version < 4305 && stock.equals("minecraft:test_block"))
+                if (within(after,upto,43050) && stock.equals("minecraft:test_block"))
                     fields.put("Properties", renameProperty(properties, "test_block_mode", "mode", false));
             }
         }
-        rename(fields, "Name", "id");
-        rename(fields, "Properties", "properties");
+        if(within(after,upto,LOWERCASE_FIELDS*10)) {
+            rename(fields, "Name", "id");
+            rename(fields, "Properties", "properties");
+        }
         return new CompoundTag(fields);
     }
 
+    private static boolean within(int after,int upto,int key) { return after<key&&key<=upto; }
+
     public static String renameBlock(String id, int version) {
         if (version < FIRST_VERSION) throw new IllegalArgumentException("legacy block name predates this slice");
+        return renameBlockBetween(id,version*10,Integer.MAX_VALUE);
+    }
+    private static String renameBlockBetween(String id,int after,int upto) {
         String full = namespaced(id);
         if (!full.startsWith(STOCK)) return id;
         String base = full.substring(STOCK.length());
         String name = base;
-        for (var fix : NAMES) if (version < fix.version()) name = fix.names().getOrDefault(name, name);
+        for (var fix : NAMES) if (within(after,upto,fix.version()*10)) name = fix.names().getOrDefault(name, name);
         return name.equals(base) ? id : STOCK + name;
     }
 
@@ -121,15 +134,15 @@ public final class HistoricalBlockState {
         return renameBlock(state.substring(0, end), version) + state.substring(end);
     }
 
-    private static CompoundTag olderProperties(String name, CompoundTag properties, int version) {
+    private static CompoundTag olderProperties(String name, CompoundTag properties, int after,int upto) {
         var fields = new LinkedHashMap<>(properties.children());
-        if (version < 2503 && name.startsWith(STOCK) && WALLS.contains(name.substring(STOCK.length()))) {
+        if (within(after,upto,25030) && name.startsWith(STOCK) && WALLS.contains(name.substring(STOCK.length()))) {
             for (String side : SIDES) if (fields.get(side) instanceof StringTag value)
                 fields.put(side, new StringTag(value.value().equals("true") ? "low" : "none"));
-        } else if (version < 2518 && namespaced(name).equals("minecraft:jigsaw")) {
+        } else if (within(after,upto,25180) && namespaced(name).equals("minecraft:jigsaw")) {
             String facing = text(fields.remove("facing"), "north");
             fields.put("orientation", new StringTag(JIGSAW.getOrDefault(facing, facing)));
-        } else if (name.equals("minecraft:redstone_wire")) {
+        } else if (within(after,upto,25310) && name.equals("minecraft:redstone_wire")) {
             var sides = SIDES.stream().map(side -> text(fields.get(side), "none")).toList();
             boolean eastWest = !sides.get(0).equals("none") || !sides.get(1).equals("none");
             boolean northSouth = !sides.get(2).equals("none") || !sides.get(3).equals("none");

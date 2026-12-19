@@ -139,6 +139,8 @@ public final class HistoricalModernData {
         String kind=qualified(id.value());
         if(!HistoricalEntityIds.ALL.contains(kind))return raw;
         var m=new LinkedHashMap<>(HistoricalAttributeFix.upgrade(entity,kind,from,to).children());
+        if(kind.equals("minecraft:area_effect_cloud"))
+            HistoricalParticleFix.blockState(m,"custom_particle",from*10,to*10);
         HistoricalItemText.entityFields(m,kind,from,to);
         if(crosses(from,to,5016)&&kind.equals("minecraft:area_effect_cloud"))m.remove("calcite:untyped_custom_particle");
         if(kind.equals("minecraft:area_effect_cloud"))

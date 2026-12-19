@@ -63,6 +63,15 @@ final class HistoricalParticleFix {
     static void upgrade(Map<String,Tag> fields,int from,int to) {
         if(from*10<38184&&to*10>=38184&&fields.get("Particle") instanceof StringTag text)
             fields.put("Particle",unflatten(text.value()));
+        if(from*10>=38184||to*10>=38184)
+            blockState(fields,from>=4420?"custom_particle":"Particle",Math.max(from*10,38184),to*10);
+    }
+    static void blockState(Map<String,Tag> fields,String key,int after,int upto) {
+        if(after>upto||!(fields.get(key) instanceof CompoundTag particle))return;
+        if(!(particle.children().get("block_state") instanceof CompoundTag state))return;
+        var fixed=new LinkedHashMap<>(particle.children());
+        fixed.put("block_state",HistoricalBlockState.upgradeBetween(state,after,upto));
+        fields.put(key,new CompoundTag(fixed));
     }
     private static final class Reader {
         private final String text;
@@ -87,6 +96,21 @@ final class HistoricalParticleFix {
             return ChunkSidecarNbt.mixedList(values);
         }
         private String word() {
+            char quote=peek();
+            if(quote=='"'||quote=='\'') {
+                pos++;var result=new StringBuilder();
+                while(pos<text.length()) {
+                    char c=text.charAt(pos++);
+                    if(c==quote)return result.toString();
+                    if(c=='\\') {
+                        if(pos>=text.length())throw bad();
+                        c=text.charAt(pos++);
+                        if(c!=quote&&c!='\\')throw bad();
+                    }
+                    result.append(c);
+                }
+                throw bad();
+            }
             int start=pos;
             while(pos<text.length()&&("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-.+".indexOf(peek())>=0))pos++;
             if(start==pos)throw bad();

@@ -126,6 +126,8 @@ public final class HistoricalEntityFormatStages {
         if (crosses(from,to,4420) && kind.equals("minecraft:area_effect_cloud")
                 && m.get("Particle") instanceof CompoundTag particle)
             m.put("custom_particle",particle);
+        if(kind.equals("minecraft:area_effect_cloud")&&to*10>=38184)
+            HistoricalParticleFix.blockState(m,to>=4420?"custom_particle":"Particle",Math.max(from*10,38184),to*10);
         if (crosses(from,to,4424) && m.get("locator_bar_icon") instanceof CompoundTag icon) {
             var i = new LinkedHashMap<>(icon.children()); i.put("style",new StringTag("minecraft:default"));
             m.put("locator_bar_icon",new CompoundTag(i));
