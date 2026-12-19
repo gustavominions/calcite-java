@@ -1,5 +1,7 @@
 package calcite.plugin;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -27,6 +29,14 @@ public final class CalciteV1EndpointSession implements AutoCloseable {
         }
     }
 
+    /** Shared owner-thread services for explicitly bound global invocations. */
+    public record Services(CalciteV1PermissionService permissions, CalciteV1DataService data,
+                           CalciteV1GlobalTaskService tasks) {
+        public Services {
+            Objects.requireNonNull(permissions); Objects.requireNonNull(data); Objects.requireNonNull(tasks);
+        }
+    }
+
     /** The output is publishable data only; a negative status keeps logs but drops staged output. */
     public record Result(int status, byte[] output, List<CalciteV1Core.Log> logs) {
         public Result { output = output.clone(); logs = List.copyOf(logs); }
@@ -38,6 +48,7 @@ public final class CalciteV1EndpointSession implements AutoCloseable {
     private final long granted, features;
     private final CalciteV1EventRegistration.Binding registration;
     private final Hooks hooks;
+    private final Services services;
     private State state = State.NEW;
     private byte[] targets = EMPTY;
     private CalciteV1EventRegistration.Plan plan;
@@ -46,11 +57,17 @@ public final class CalciteV1EndpointSession implements AutoCloseable {
 
     public CalciteV1EndpointSession(String plugin, long granted, long features,
                                     CalciteV1EventRegistration.Binding registration, Hooks hooks) {
+        this(plugin,granted,features,registration,hooks,null);
+    }
+
+    public CalciteV1EndpointSession(String plugin, long granted, long features,
+                                    CalciteV1EventRegistration.Binding registration, Hooks hooks, Services services) {
         this.plugin = Objects.requireNonNull(plugin);
         this.granted = granted;
         this.features = features;
         this.registration = Objects.requireNonNull(registration);
         this.hooks = Objects.requireNonNull(hooks);
+        this.services = services;
     }
 
     public State state() { checkOwner(); return state; }
@@ -58,9 +75,13 @@ public final class CalciteV1EndpointSession implements AutoCloseable {
     public Optional<CalciteV1EventRegistration.Plan> registrations() { checkOwner(); return Optional.ofNullable(plan); }
 
     public Result load() {
+        return load(0);
+    }
+
+    public Result load(long tick) {
         require(State.NEW);
         var staged = new CalciteV1EventRegistration.Stage(plugin, registration);
-        Result result = run(Phase.LOAD, 0, 0, EMPTY, hooks.load(), staged);
+        Result result = run(Phase.LOAD, 0, 0, EMPTY, hooks.load(), staged, tick);
         if (result.status() >= 0) {
             plan = staged.plan();
             targets = result.output();
@@ -70,23 +91,32 @@ public final class CalciteV1EndpointSession implements AutoCloseable {
     }
 
     public Result call(int kind, long target, byte[] input) {
+        return call(kind,target,input,0);
+    }
+
+    public Result call(int kind, long target, byte[] input, long tick) {
         require(State.LOADED);
         if (input.length > MAX_INPUT) throw new IllegalArgumentException("fixture endpoint input too large");
-        return run(Phase.CALL, kind, target, input, hooks.call(), null);
+        return run(Phase.CALL, kind, target, input, hooks.call(), null, tick);
     }
 
     public Result unload() {
+        return unload(0);
+    }
+
+    public Result unload(long tick) {
         require(State.LOADED);
         try {
             return hooks.unload().isEmpty() ? new Result(CalciteV1.OK, EMPTY, List.of())
-                    : run(Phase.UNLOAD, 0, 0, EMPTY, hooks.unload().orElseThrow(), null);
+                    : run(Phase.UNLOAD, 0, 0, EMPTY, hooks.unload().orElseThrow(), null, tick);
         } finally {
             retire();
+            releaseServices();
         }
     }
 
     private Result run(Phase phase, int kind, long target, byte[] input, Hook hook,
-                       CalciteV1EventRegistration.Stage staged) {
+                       CalciteV1EventRegistration.Stage staged, long tick) {
         if (serial == 0xff_ffff) {
             retire();
             throw new IllegalStateException("fixture endpoint token budget exhausted");
@@ -94,16 +124,40 @@ public final class CalciteV1EndpointSession implements AutoCloseable {
         var token = CalciteV1.ContextToken.make(CalciteV1.Scope.GLOBAL, phase == Phase.LOAD, ++serial, 0);
         var invocation = new CalciteV1.Invocation(token, granted, features);
         inCall = true;
-        try (var core = new CalciteV1Core(invocation, plugin, input, targets, null, null, null, null, null,
-                false, null, staged)) {
+        try (var permissions = services == null ? null : services.permissions().begin(invocation, plugin);
+             var data = services == null ? null : openData(invocation,input);
+             var tasks = services == null ? null : services.tasks().begin(invocation,plugin,tick,input);
+             var core = CalciteV1Core.serviceLoan(invocation,plugin,input,targets,staged,
+                     permissions==null?null:permissions.records(),data==null?null:data.records(),
+                     tasks==null?null:tasks.records())) {
             int status = hook.invoke(new Invocation(phase, token, kind, target, input.length), core);
             if (phase == Phase.UNLOAD && status == CalciteV1.UNSUPPORTED) status = CalciteV1.OK;
-            return new Result(status, status >= 0 ? core.output() : EMPTY, core.logs());
+            var result=new Result(status,status>=0?core.output():EMPTY,core.logs());
+            if (status>=0 && services!=null) {
+                data.finish(true);
+                tasks.finish(true);
+                permissions.finish(true);
+            }
+            return result;
         } catch (RuntimeException | Error stopped) {
             retire();
+            releaseServices();
             throw stopped;
         } finally {
             inCall = false;
+        }
+    }
+
+    private CalciteV1DataService.Loan openData(CalciteV1.Invocation invocation,byte[] input) {
+        try { return services.data().begin(invocation,plugin,input); }
+        catch (IOException failure) { throw new UncheckedIOException(failure); }
+    }
+
+    private void releaseServices() {
+        if (services!=null) {
+            services.tasks().forgetPlugin(plugin);
+            services.permissions().forgetPlugin(plugin);
+            services.data().forgetPlugin(plugin);
         }
     }
 
@@ -127,5 +181,6 @@ public final class CalciteV1EndpointSession implements AutoCloseable {
         checkOwner();
         if (inCall) throw new IllegalStateException("cannot revoke from a running hook");
         retire();
+        releaseServices();
     }
 }

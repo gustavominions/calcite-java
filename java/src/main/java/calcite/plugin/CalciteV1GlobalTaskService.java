@@ -35,11 +35,12 @@ public final class CalciteV1GlobalTaskService {
     public static final class Loan implements AutoCloseable {
         private final CalciteV1GlobalTasks.Batch batch;
         private final CalciteV1Core core;
+        private final CalciteV1Core.TaskRecords records;
         private boolean live = true;
 
         private Loan(CalciteV1.Invocation invocation, String plugin, byte[] input, CalciteV1GlobalTasks.Batch batch) {
             this.batch = batch;
-            core = CalciteV1Core.taskLoan(invocation, plugin, input, new CalciteV1Core.TaskRecords() {
+            records = new CalciteV1Core.TaskRecords() {
                 @Override public CalciteV1Core.ScheduledTask schedule(int owner, long key, int delay, int period,
                         int callback, byte[] memory, long pointer, long length) {
                     if (owner != 0) return new CalciteV1Core.ScheduledTask(CalciteV1.UNSUPPORTED, 0);
@@ -58,7 +59,13 @@ public final class CalciteV1GlobalTaskService {
                     int result = batch.cancel(task.index());
                     return result == -9 ? -3 : result;
                 }
-            });
+            };
+            core = CalciteV1Core.taskLoan(invocation, plugin, input, records);
+        }
+
+        CalciteV1Core.TaskRecords records() {
+            if (!live) throw new IllegalStateException("task loan expired");
+            return records;
         }
 
         public int dispatch(int id, CalciteV1.ContextToken token, byte[] memory, long... args) {

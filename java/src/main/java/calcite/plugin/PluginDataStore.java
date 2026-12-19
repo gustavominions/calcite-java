@@ -93,6 +93,10 @@ final class PluginDataStore {
                 && key.owner() == owner && key.ownerId().equals(id));
     }
 
+    void forgetSessions() {
+        values.keySet().removeIf(key -> key.lifetime() == PluginDataKey.Lifetime.SESSION);
+    }
+
     void flush() throws IOException {
         if (!dirty) return;
         var saved = new TreeMap<PluginDataKey, byte[]>();

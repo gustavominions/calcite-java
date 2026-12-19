@@ -112,6 +112,16 @@ public final class CalciteV1Core implements AutoCloseable {
         return core;
     }
 
+    /** Bind services belonging to the same invocation and publish them at its boundary. */
+    static CalciteV1Core serviceLoan(CalciteV1.Invocation invocation, String pluginId, byte[] input, byte[] targets,
+            CalciteV1EventRegistration.Stage registration, PermissionRecords permissions,
+            SessionRecords data, TaskRecords tasks) {
+        var core = new CalciteV1Core(invocation, pluginId, input, targets, null, null, null, null,
+                null, false, null, registration, data, tasks, null);
+        core.permissionRecords = permissions;
+        return core;
+    }
+
     /** A sequence owned by the plugin host, reused across its invocations; seed as a 55-bit word. */
     public static final class ScratchSequence {
         private static final long MASK = 0x7f_ffff_ffff_ffffL;

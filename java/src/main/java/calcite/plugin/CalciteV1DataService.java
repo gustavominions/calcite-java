@@ -71,6 +71,13 @@ public final class CalciteV1DataService implements AutoCloseable {
         for (var store : stores.values()) store.forgetSession(PluginDataKey.Owner.WORLD, Objects.requireNonNull(world));
     }
 
+    /** Retire transient records for one unloaded plugin. Saved records remain flushable. */
+    public void forgetPlugin(String plugin) {
+        idle();
+        var store=stores.get(Objects.requireNonNull(plugin));
+        if (store!=null) store.forgetSessions();
+    }
+
     public void flush() throws IOException {
         idle();
         IOException failure = null;
@@ -102,6 +109,7 @@ public final class CalciteV1DataService implements AutoCloseable {
 
     public final class Loan implements AutoCloseable {
         private final CalciteV1Core core;
+        private final CalciteV1Core.SessionRecords records;
         private final PluginDataStore store;
         private final boolean global;
         private final Map<PluginDataKey, Optional<byte[]>> changes = new LinkedHashMap<>();
@@ -110,7 +118,7 @@ public final class CalciteV1DataService implements AutoCloseable {
         private Loan(CalciteV1.Invocation invocation, String plugin, byte[] input, PluginDataStore store) {
             this.store = store;
             global = invocation.token().scope() == CalciteV1.Scope.GLOBAL.code();
-            core = CalciteV1Core.dataLoan(invocation, plugin, input, new CalciteV1Core.SessionRecords() {
+            records = new CalciteV1Core.SessionRecords() {
                 @Override public CalciteV1Core.SessionRead read(long kind, long raw, long lifetime, String name) {
                     return Loan.this.read(kind, raw, lifetime, name);
                 }
@@ -120,8 +128,11 @@ public final class CalciteV1DataService implements AutoCloseable {
                 @Override public int remove(long kind, long raw, long lifetime, String name) {
                     return Loan.this.remove(kind, raw, lifetime, name);
                 }
-            });
+            };
+            core = CalciteV1Core.dataLoan(invocation, plugin, input, records);
         }
+
+        CalciteV1Core.SessionRecords records() { live(); return records; }
 
         private void live() {
             onOwner();

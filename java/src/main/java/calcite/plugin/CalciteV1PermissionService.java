@@ -60,17 +60,21 @@ public final class CalciteV1PermissionService {
     public final class Loan implements AutoCloseable {
         private final String plugin;
         private final CalciteV1Core core;
+        private final CalciteV1Core.PermissionRecords records;
         private PluginPermissions staged;
 
         private Loan(CalciteV1.Invocation invocation, String plugin) {
             this.plugin = plugin;
-            core = CalciteV1Core.permissionLoan(invocation, plugin, new CalciteV1Core.PermissionRecords() {
+            records = new CalciteV1Core.PermissionRecords() {
                 @Override public int register(String name, int level, boolean namespace) {
                     return Loan.this.register(name, level, namespace);
                 }
                 @Override public int check(long player, String node) { return Loan.this.check(player, node); }
-            });
+            };
+            core = CalciteV1Core.permissionLoan(invocation, plugin, records);
         }
+
+        CalciteV1Core.PermissionRecords records() { requireLive(); return records; }
 
         public int dispatch(int id, CalciteV1.ContextToken token, byte[] memory, long... args) {
             requireLive();
