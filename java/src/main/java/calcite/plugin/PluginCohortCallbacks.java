@@ -7,6 +7,7 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.List;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -20,14 +21,44 @@ import java.util.UUID;
 public final class PluginCohortCallbacks implements PreparedCohortService.AfterTick {
     private final PluginHost plugins;
     private final PreparedCohortService.AfterTick next;
+    private final Map<UUID, PreparedCohortService.Player> online = new LinkedHashMap<>();
 
     public PluginCohortCallbacks(PluginHost plugins, PreparedCohortService.AfterTick next) {
         this.plugins = Objects.requireNonNull(plugins);
         this.next = Objects.requireNonNull(next);
     }
 
+    @Override public void beforeTick(long tick) throws IOException {
+        plugins.advanceTick(tick);
+        next.beforeTick(tick);
+    }
+
     @Override public boolean continuePlaying(long tick, List<PreparedCohortService.Player> players) throws IOException {
+        var current = new LinkedHashMap<UUID, PreparedCohortService.Player>();
+        for (var player : players) current.put(player.id(), player);
+        for (var id : List.copyOf(online.keySet())) {
+            if (!current.containsKey(id)) {
+                online.remove(id);
+                presence("player_quit", id);
+            }
+        }
+        for (var player : current.values()) {
+            if (online.put(player.id(), player) == null) presence("player_join", player.id());
+        }
         return next.continuePlaying(tick, players);
+    }
+
+    @Override public void stopped() throws IOException {
+        for (var id : List.copyOf(online.keySet())) {
+            online.remove(id);
+            presence("player_quit", id);
+        }
+        next.stopped();
+    }
+
+    private void presence(String event, UUID id) {
+        plugins.dispatch(new PluginEvent(event, PluginEvent.Scope.REGION, false,
+                Map.of("player", uuid(id)), Set.of()));
     }
 
     @Override public void interacted(PreparedCohortService.Interaction interaction) throws IOException {

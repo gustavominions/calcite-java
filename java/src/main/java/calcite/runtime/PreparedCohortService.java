@@ -42,6 +42,8 @@ public final class PreparedCohortService {
     }
     @FunctionalInterface public interface AfterTick {
         boolean continuePlaying(long tick,List<Player> players)throws IOException;
+        default void beforeTick(long tick)throws IOException {}
+        default void stopped()throws IOException {}
         /** Runs on the world owner for a paired, in-range player interaction. */
         default void interacted(Interaction interaction)throws IOException {}
     }
@@ -189,6 +191,8 @@ public final class PreparedCohortService {
                 var current=loop.get();
                 try{
                     if(acceptFailure.get()!=null)throw acceptFailure.get();
+                    long number=current.completedTicks()+1;
+                    afterTick.beforeTick(number);
                     if(worldFactory!=null){
                         if(!ticketed.isDone()){
                             try{ticketed.complete(Objects.requireNonNull(worldFactory.open(world)));}
@@ -198,7 +202,6 @@ public final class PreparedCohortService {
                         shared.level().settleBetweenTicks();
                         shared.tick();
                     }
-                    long number=current.completedTicks()+1;
                     var live=new ArrayList<PreparedWorldPlay>();
                     for(var slot:gates.snapshot()){
                         if(slot.finished){
@@ -231,6 +234,9 @@ public final class PreparedCohortService {
                 var slots=gates.stop();
                 try{listener.stopAccepting();}catch(IOException failure){acceptFailure.compareAndSet(null,failure);}
                 for(var slot:slots)slot.closeOwner();
+                try{afterTick.stopped();}
+                catch(IOException|RuntimeException failure){tickFailure.compareAndSet(null,
+                        failure instanceof IOException io?io:new IOException("cohort stop callback failed",failure));}
                 if(worldFactory!=null){
                     if(!ticketed.isDone())ticketed.completeExceptionally(new IOException("cohort stopped before world initialization"));
                     if(!ticketed.isCompletedExceptionally()){

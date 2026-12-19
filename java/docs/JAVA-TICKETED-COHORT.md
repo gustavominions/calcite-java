@@ -15,3 +15,8 @@ cohort. This route does not yet provide a mutable shared block/entity world,
 complete gameplay hooks or generation in other dimensions. The local clock
 preview rejects unsupported saved schedules and realm clock overrides. No
 end-to-end replay has been run for this increment.
+
+`PluginCohortCallbacks` advances the Java SPI host before each turn and emits
+join and quit notifications as the active player set changes, including on
+shutdown. Entity interaction cancellation only suppresses the downstream
+callback. Full native and Wasm event routing remains incomplete.
