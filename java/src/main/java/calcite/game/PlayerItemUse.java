@@ -61,6 +61,7 @@ public final class PlayerItemUse<S> {
         default void giveOrDrop(S remainder) {}
         default void resyncInventory() {}
         default void cooldownStarted(String group, int ticks) {}
+        default void cooldownEnded(String group) {}
     }
 
     public enum Result { REJECTED, STARTED, TICKING, STOPPED, CANCELLED, CONSUMED }

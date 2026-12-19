@@ -65,6 +65,10 @@ final class PlayItemUseIngress {
     }
 
     /** This route owns the player's cooldown clock for the bound session. */
-    void tick() { check(); world.cooldowns().tick(); if (use.active()) use.tick(); }
+    void tick() {
+        check();
+        for(String group:world.cooldowns().tick())world.cooldownEnded(group);
+        if(use.active())use.tick();
+    }
     void close() { check(); use.stop(); attached = false; }
 }

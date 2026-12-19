@@ -1,0 +1,31 @@
+module item_cooldown_wire_fixture
+
+import protocol.play.{ClientboundCooldown}
+import protocol.state.{State}
+import protocol.wire.{Writer, write_packet}
+import resources.identifier.{Identifier}
+import world.cooldowns.{ItemCooldowns}
+
+fn emit(group: String, ticks: i32) {
+    var w=Writer.new()
+    write_packet(ClientboundCooldown{group:Identifier.parse(group)!,duration:ticks},State.Play,mut w)
+    if let problem=w.problem() { panic(problem) }
+    let digits:[rune;16]=['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f']
+    var line=String()
+    for b in w.into_bytes() {
+        line.push(digits[usize(b/16)])
+        line.push(digits[usize(b&15)])
+    }
+    println(line)
+}
+
+pub fn main() {
+    var clock=ItemCooldowns()
+    for (group, ticks) in [("minecraft:apple",2),("fixture:meal/red",2),("fixture:meal/blue",300)] {
+        clock.add(String(group),ticks)
+        emit(String(group),ticks)
+    }
+    for _ in 0..300 {
+        for group in clock.tick() { emit(group,0) }
+    }
+}

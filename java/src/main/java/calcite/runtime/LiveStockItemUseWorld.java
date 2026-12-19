@@ -2,6 +2,7 @@ package calcite.runtime;
 
 import calcite.game.*;
 import calcite.game.PlayerBlockUse.Hand;
+import calcite.wire.PlayItemUsePackets;
 import calcite.wire.PlaySoundPackets;
 import calcite.wire.ScalarItemStacks;
 import calcite.wire.ScalarItemStacks.Stack;
@@ -17,14 +18,14 @@ final class LiveStockItemUseWorld extends StockItemUseWorld {
     private final StockPlayVitals vitals;
     private final ItemCooldowns cooldowns = new ItemCooldowns();
     private final RandomGenerator random = RandomGenerator.getDefault();
-    private final Consumer<byte[]> soundOutput;
+    private final Consumer<byte[]> output;
     private final int entity;
     private StockCursorReturn.Plan remainderPlan;
 
-    LiveStockItemUseWorld(StockPlayInventoryOwner inventory, StockPlayVitals vitals, int entity, Consumer<byte[]> soundOutput) {
+    LiveStockItemUseWorld(StockPlayInventoryOwner inventory, StockPlayVitals vitals, int entity, Consumer<byte[]> output) {
         super(inventory.inventory(), inventory::selected);
-        this.inventory = inventory; this.vitals = vitals; this.entity = entity; this.soundOutput = soundOutput;
-        vitals.bindEffects(entity, soundOutput, inventory::equipment);
+        this.inventory = inventory; this.vitals = vitals; this.entity = entity; this.output = output;
+        vitals.bindEffects(entity, output, inventory::equipment);
     }
     @Override public PlayerItemUse.Consumable consumable(Stack stack) {
         var use = super.consumable(stack);
@@ -65,8 +66,14 @@ final class LiveStockItemUseWorld extends StockItemUseWorld {
         vitals.flushEffects();
     }
     @Override public void playSound(ConsumeEffects.Sound sound) {
-        try { LiveConsumableEffects.sound(entity, sound.name(), sound.range(), soundOutput); }
+        try { LiveConsumableEffects.sound(entity, sound.name(), sound.range(), output); }
         catch (ProtocolException failure) { throw new UncheckedIOException(failure); }
+    }
+    @Override public void cooldownStarted(String group,int ticks) { sendCooldown(group,ticks); }
+    @Override public void cooldownEnded(String group) { sendCooldown(group,0); }
+    private void sendCooldown(String group,int ticks) {
+        try { output.accept(PlayItemUsePackets.writeCooldown(group,ticks)); }
+        catch(ProtocolException failure){throw new UncheckedIOException(failure);}
     }
 
     @Override public boolean allowConsume(Hand hand, Stack stack) {
@@ -88,7 +95,7 @@ final class LiveStockItemUseWorld extends StockItemUseWorld {
         var sound = use.sound();
         var packet = new PlaySoundPackets.FromEntity(new PlaySoundPackets.Direct(sound.name(), Optional.ofNullable(sound.range())),
                 PlaySoundPackets.Source.PLAYERS, entity, 1, 1, random.nextLong());
-        try { soundOutput.accept(packet.encode()); }
+        try { output.accept(packet.encode()); }
         catch (ProtocolException failure) { throw new UncheckedIOException(failure); }
     }
 }
