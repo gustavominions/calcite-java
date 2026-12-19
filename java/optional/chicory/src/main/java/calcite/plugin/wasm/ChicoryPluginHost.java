@@ -1,6 +1,9 @@
 package calcite.plugin.wasm;
 
 import calcite.plugin.CalciteV1Catalog;
+import calcite.plugin.CalciteV1AdmissionView;
+import calcite.plugin.CalciteV1JoinQuit;
+import calcite.plugin.CalciteV1PlayerView;
 import calcite.plugin.CalciteV1Core;
 import calcite.plugin.CalciteV1EndpointSession;
 import calcite.plugin.CalciteV1EventRegistration;
@@ -31,7 +34,7 @@ public final class ChicoryPluginHost implements AutoCloseable {
         public Module {
             if (id == null || !id.matches("[a-z][a-z0-9_-]{0,63}") || id.equals("minecraft") || id.equals("calcite"))
                 throw new IllegalArgumentException("invalid plugin ID");
-            if (wasm.length > StraightLineProfile.MAX_MODULE_BYTES) throw new IllegalArgumentException("module byte limit");
+            if (wasm.length > GeneralWasmProfile.MAX_BYTES) throw new IllegalArgumentException("module byte limit");
             wasm = wasm.clone();
         }
         @Override public byte[] wasm() { return wasm.clone(); }
@@ -66,7 +69,7 @@ public final class ChicoryPluginHost implements AutoCloseable {
         busy = true;
         ChicoryEndpoint endpoint = null;
         try {
-            endpoint = new ChicoryEndpoint(module.id(), module.wasm(), module.granted(), module.features(),
+            endpoint = ChicoryEndpoint.general(module.id(), module.wasm(), module.granted(), module.features(),
                     new CalciteV1EventRegistration.Binding(nextSubscription, Map.of()), services);
             var result = endpoint.load(tick);
             now = tick;
@@ -137,6 +140,65 @@ public final class ChicoryPluginHost implements AutoCloseable {
             if (plugins.containsKey(route.plugin())) results.add(call(route.plugin(), EVENT, route.target(), frame, tick));
         }
         return List.copyOf(results);
+    }
+
+    /** Synchronous region decision, in the same priority and load order as global events. */
+    public boolean interactEntity(CalciteV1AdmissionView.Region region, CalciteV1PlayerView players,
+                                  long source, long target, int hand, long tick) {
+        idle();
+        if (!started || tick < now) throw new IllegalStateException("invalid interaction phase");
+        busy = true;
+        try {
+            now = tick;
+            var plans = plugins.values().stream().map(Loaded::plan).toList();
+            var routes = CalciteV1EventRegistration.activeBuiltIns(plans, Set.copyOf(plugins.keySet())).routes(13);
+            boolean cancelled = false;
+            for (var route : routes) {
+                var loaded = plugins.get(route.plugin());
+                if (loaded == null) continue;
+                int mask = loaded.plan().eventMasks().get(13L);
+                try {
+                    var result = loaded.endpoint().interactEntity(region, players, source, target, hand,
+                            route.priority(), mask, cancelled, tick);
+                    if (result.result().status() >= 0) cancelled = result.cancelled();
+                } catch (RuntimeException failure) {
+                    plugins.remove(route.plugin());
+                    try { loaded.endpoint().close(); } catch (RuntimeException closeFailure) { failure.addSuppressed(closeFailure); }
+                    System.err.println("plugin " + route.plugin() + " failed: " + failure);
+                }
+            }
+            return cancelled;
+        } finally { busy = false; }
+    }
+
+    /** Dispatch join or quit and return the last accepted announcement component. */
+    public java.util.Optional<calcite.wire.NbtCodec.Tag> joinQuit(CalciteV1AdmissionView.Region region,
+            CalciteV1PlayerView players, long subject, CalciteV1JoinQuit.Event event,
+            calcite.wire.NbtCodec.Tag message, long tick) {
+        idle();
+        if (!started || tick < now) throw new IllegalStateException("invalid presence phase");
+        busy = true;
+        try {
+            now = tick;
+            int eventId = event == CalciteV1JoinQuit.Event.JOIN ? 3 : 4;
+            var plans = plugins.values().stream().map(Loaded::plan).toList();
+            var routes = CalciteV1EventRegistration.activeBuiltIns(plans, Set.copyOf(plugins.keySet())).routes(eventId);
+            var current = message;
+            for (var route : routes) {
+                var loaded = plugins.get(route.plugin());
+                if (loaded == null) continue;
+                try {
+                    var result = loaded.endpoint().joinQuit(region, players, subject, event, route.priority(),
+                            loaded.plan().eventMasks().get((long)eventId), current, tick);
+                    if (result.result().status() >= 0 && result.changed()) current = result.message().orElse(null);
+                } catch (RuntimeException failure) {
+                    plugins.remove(route.plugin());
+                    try { loaded.endpoint().close(); } catch (RuntimeException closeFailure) { failure.addSuppressed(closeFailure); }
+                    System.err.println("plugin " + route.plugin() + " failed: " + failure);
+                }
+            }
+            return java.util.Optional.ofNullable(current);
+        } finally { busy = false; }
     }
 
     private Delivery call(String plugin, int kind, long target, byte[] frame, long tick) {

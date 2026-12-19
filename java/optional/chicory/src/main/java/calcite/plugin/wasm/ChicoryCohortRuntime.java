@@ -1,0 +1,157 @@
+package calcite.plugin.wasm;
+
+import calcite.plugin.*;
+import calcite.runtime.PreparedCohortService;
+import calcite.wire.NbtCodec;
+import java.io.IOException;
+import java.nio.file.Path;
+import java.util.*;
+
+/** Owner-thread adapter for an authenticated, single-owner cohort. Modules are operator-approved inputs. */
+public final class ChicoryCohortRuntime implements PreparedCohortService.AfterTick {
+    private final List<ChicoryPluginHost.Module> modules;
+    private final Path dataRoot;
+    private final PreparedCohortService.AfterTick next;
+    private final Map<UUID, Long> handles = new HashMap<>();
+    private final Map<String, Long> worlds = new LinkedHashMap<>();
+    private final Map<Long, UUID> identities = new HashMap<>();
+    private final Map<UUID, PreparedCohortService.Player> online = new LinkedHashMap<>();
+    private long nextPlayer = 1;
+    private ChicoryPluginHost host;
+    private CalciteV1DataService data;
+    private Thread owner;
+    private long tick;
+    private boolean stopped;
+
+    public ChicoryCohortRuntime(List<ChicoryPluginHost.Module> modules, Path dataRoot,
+                                PreparedCohortService.AfterTick next) {
+        this.modules = List.copyOf(modules);
+        this.dataRoot = Objects.requireNonNull(dataRoot);
+        this.next = Objects.requireNonNull(next);
+    }
+
+    private void init(long tick) throws IOException {
+        if (stopped) throw new IllegalStateException("plugin runtime stopped");
+        if (owner == null) owner = Thread.currentThread();
+        if (owner != Thread.currentThread()) throw new IllegalStateException("foreign plugin runtime owner");
+        if (host != null) return;
+        data = new CalciteV1DataService(dataRoot, new CalciteV1DataService.Owners() {
+            @Override public UUID player(long handle) { return identities.get(handle); }
+            @Override public String world(long handle) {
+                return worlds.entrySet().stream().filter(e -> e.getValue() == handle)
+                        .map(Map.Entry::getKey).findFirst().orElse(null);
+            }
+        });
+        var permissions = new CalciteV1PermissionService(handle -> {
+            UUID id = identities.get(handle);
+            return id == null ? null : new CalciteV1PermissionService.Subject(id, 0);
+        }, null);
+        var services = new CalciteV1EndpointSession.Services(permissions, data, new CalciteV1GlobalTaskService(65536));
+        host = new ChicoryPluginHost(services);
+        for (var module : modules) {
+            try {
+                var result = host.loadTrusted(module, tick);
+                if (result.status() < 0) System.err.println("plugin " + module.id() + " load failed: " + result.status());
+            } catch (RuntimeException failure) {
+                System.err.println("plugin " + module.id() + " rejected: " + failure);
+            }
+        }
+        host.start(tick);
+    }
+
+    @Override public void beforeTick(long tick) throws IOException {
+        init(tick);
+        this.tick = tick;
+        host.tick(tick, tick);
+        next.beforeTick(tick);
+    }
+
+    private long world(String name) {
+        return worlds.computeIfAbsent(name, ignored -> CalciteV1.Handle.make(3, worlds.size(), 1).raw());
+    }
+
+    private long handle(UUID id) {
+        return handles.computeIfAbsent(id, ignored -> {
+            if (nextPlayer > 0x7fff_ffffL) throw new IllegalStateException("player handles exhausted");
+            long h = CalciteV1.Handle.make(1, nextPlayer++, 1).raw();
+            identities.put(h, id);
+            return h;
+        });
+    }
+
+    private CalciteV1PlayerView view(Set<UUID> departing) {
+        var players = new ArrayList<CalciteV1PlayerView.Player>();
+        for (var p : online.values()) {
+            long h = handle(p.id());
+            var pos = p.motion().position();
+            var facing = p.motion().facing();
+            var identity = new CalciteV1PlayerView.Identity(h, p.name(), p.id());
+            players.add(new CalciteV1PlayerView.Player(identity, world(p.dimension()), pos.x(), pos.y(), pos.z(),
+                    0, 0, new CalciteV1PlayerView.WireName(new byte[0], 0), 0, 0,
+                    facing.yaw(), facing.pitch(), "", departing.contains(p.id())));
+        }
+        return new CalciteV1PlayerView(players, List.of(), null, List.of(), null, null);
+    }
+
+    private void presence(PreparedCohortService.Player p, boolean quit) {
+        var region = CalciteV1AdmissionView.Region.forOwner(0, world(p.dimension()));
+        var event = quit ? CalciteV1JoinQuit.Event.QUIT : CalciteV1JoinQuit.Event.JOIN;
+        host.joinQuit(region, view(quit ? Set.of(p.id()) : Set.of()), handle(p.id()), event, null, tick);
+    }
+
+    @Override public boolean continuePlaying(long tick, List<PreparedCohortService.Player> players) throws IOException {
+        init(tick);
+        var current = new LinkedHashMap<UUID, PreparedCohortService.Player>();
+        for (var p : players) current.put(p.id(), p);
+        for (var old : List.copyOf(online.values())) {
+            if (!current.containsKey(old.id())) {
+                presence(old, true);
+                online.remove(old.id());
+                Long h = handles.remove(old.id());
+                if (h != null) identities.remove(h);
+                data.forgetPlayer(old.id());
+            }
+        }
+        for (var p : current.values()) {
+            boolean joined = online.put(p.id(), p) == null;
+            if (joined) presence(p, false);
+        }
+        return next.continuePlaying(tick, players);
+    }
+
+    @Override public void interacted(PreparedCohortService.Interaction interaction) throws IOException {
+        if (host != null && interaction.request().kind() == calcite.wire.PlayPeerInteraction.Kind.INTERACT) {
+            var source = interaction.source();
+            var target = interaction.target();
+            if (online.containsKey(source.id()) && online.containsKey(target.id())
+                    && source.dimension().equals(target.dimension())) {
+                var region = CalciteV1AdmissionView.Region.forOwner(0, world(source.dimension()));
+                if (host.interactEntity(region, view(Set.of()), handle(source.id()), handle(target.id()),
+                        interaction.request().hand(), tick)) return;
+            }
+        }
+        next.interacted(interaction);
+    }
+
+    @Override public boolean allowPlayer(UUID id) { return next.allowPlayer(id); }
+    @Override public List<PreparedCohortService.Transfer> transfers(long tick,
+            List<PreparedCohortService.Player> players) throws IOException { return next.transfers(tick, players); }
+    @Override public void transferred(PreparedCohortService.TransferResult result) throws IOException { next.transferred(result); }
+    @Override public Optional<List<byte[]>> command(PreparedCohortService.Player player, String command) throws IOException {
+        return next.command(player, command);
+    }
+
+    @Override public void stopped() throws IOException {
+        if (stopped) return;
+        stopped = true;
+        try {
+            if (host != null) {
+                for (var p : List.copyOf(online.values())) presence(p, true);
+                host.stop(tick);
+            }
+        } finally {
+            try { if (data != null) data.close(); }
+            finally { next.stopped(); }
+        }
+    }
+}

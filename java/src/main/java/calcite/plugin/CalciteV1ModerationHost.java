@@ -73,6 +73,13 @@ public final class CalciteV1ModerationHost {
         return new PreparedCohortService.AfterTick() {
             @Override public void beforeTick(long tick) throws IOException { next.beforeTick(tick); }
             @Override public boolean allowPlayer(UUID id) { return !banned(id) && next.allowPlayer(id); }
+            @Override public java.util.Optional<java.util.List<byte[]>> command(PreparedCohortService.Player player,
+                    String command) throws IOException { return next.command(player, command); }
+            @Override public java.util.List<PreparedCohortService.Transfer> transfers(long tick,
+                    List<PreparedCohortService.Player> players) throws IOException { return next.transfers(tick, players); }
+            @Override public void transferred(PreparedCohortService.TransferResult result) throws IOException {
+                next.transferred(result);
+            }
             @Override public void interacted(PreparedCohortService.Interaction interaction) throws IOException {
                 next.interacted(interaction);
             }

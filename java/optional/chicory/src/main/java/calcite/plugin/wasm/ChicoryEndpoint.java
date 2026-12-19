@@ -1,6 +1,10 @@
 package calcite.plugin.wasm;
 
 import calcite.plugin.CalciteV1;
+import calcite.plugin.CalciteV1AdmissionView;
+import calcite.plugin.CalciteV1JoinQuit;
+import calcite.plugin.CalciteV1PlayerView;
+import calcite.wire.NbtCodec;
 import calcite.plugin.CalciteV1Catalog;
 import calcite.plugin.CalciteV1Core;
 import calcite.plugin.CalciteV1EndpointSession;
@@ -11,6 +15,7 @@ import com.dylibso.chicory.runtime.ByteArrayMemory;
 import com.dylibso.chicory.runtime.HostFunction;
 import com.dylibso.chicory.runtime.ImportValues;
 import com.dylibso.chicory.runtime.Instance;
+import com.dylibso.chicory.runtime.InterpreterMachine;
 import com.dylibso.chicory.wasm.Parser;
 import com.dylibso.chicory.wasm.types.FunctionType;
 import com.dylibso.chicory.wasm.types.MemoryLimits;
@@ -35,6 +40,8 @@ public final class ChicoryEndpoint implements AutoCloseable {
     private final CalciteV1EndpointSession session;
     // Scratch is reused. Only the validated guest range is transferred across the ABI.
     private final byte[] scratch = new byte[StraightLineProfile.PAGE];
+    private final boolean general;
+    private long fuel;
     private CalciteV1Core active;
     private CalciteV1.ContextToken token;
     private long serial;
@@ -48,26 +55,66 @@ public final class ChicoryEndpoint implements AutoCloseable {
     /** Bind trusted host services and explicit grants to actual guest lifecycle callbacks. */
     public ChicoryEndpoint(String id, byte[] bytes, long granted, long features,
                           CalciteV1EventRegistration.Binding registration, CalciteV1EndpointSession.Services services) {
+        this(id, bytes, granted, features, registration, services, false);
+    }
+
+    /** Load an operator-approved module using the metered interpreter. */
+    public static ChicoryEndpoint general(String id, byte[] bytes, long granted, long features,
+            CalciteV1EventRegistration.Binding registration, CalciteV1EndpointSession.Services services) {
+        return new ChicoryEndpoint(id, bytes, granted, features, registration, services, true);
+    }
+
+    private ChicoryEndpoint(String id, byte[] bytes, long granted, long features,
+            CalciteV1EventRegistration.Binding registration, CalciteV1EndpointSession.Services services, boolean general) {
+        this.general = general;
         this.id = Objects.requireNonNull(id);
         if (id.isEmpty() || id.length() > 64) throw new IllegalArgumentException("plugin identifier limit");
-        if (bytes.length > StraightLineProfile.MAX_MODULE_BYTES) throw new IllegalArgumentException("module byte limit");
+        if (bytes.length > (general ? GeneralWasmProfile.MAX_BYTES : StraightLineProfile.MAX_MODULE_BYTES)) throw new IllegalArgumentException("module byte limit");
         byte[] module = bytes.clone(); // validation and interpretation operate on the same snapshot
         if ((registration == null) != (services == null))
             throw new IllegalArgumentException("registration and services must be supplied together");
-        canUnload = StraightLineProfile.check(module, services != null);
+        canUnload = general ? GeneralWasmProfile.check(module) : StraightLineProfile.check(module, services != null);
         var imports = ImportValues.builder();
-        for (var h : StraightLineProfile.HOST) {
+        for (var h : general ? CalciteV1WasmImportContract.all() : StraightLineProfile.HOST) {
             var params = new ArrayList<ValType>();
-            for (char c : h.signature().parameters().toCharArray()) params.add(c == 'I' ? ValType.I64 : ValType.I32);
+            for (char c : h.signature().parameters().toCharArray()) params.add(switch (c) {
+                case 'I' -> ValType.I64; case 'f' -> ValType.F32; case 'F' -> ValType.F64; default -> ValType.I32;
+            });
             var type = FunctionType.of(params, List.of(ValType.I32));
             imports.addFunction(new HostFunction(CalciteV1Catalog.IMPORT_MODULE, h.name(), type,
                     (caller, args) -> new long[] {imported(caller, h.id(), args)}));
         }
-        instance = Instance.builder(Parser.parse(module))
-                .withStart(false).withMemoryFactory(ByteArrayMemory::new)
-                .withMemoryLimits(new MemoryLimits(1, 1)).withImportValues(imports.build()).build();
-        if (instance.memory().pages() != 1 || instance.memory().maximumPages() != 1)
+        var builder = Instance.builder(Parser.parse(module)).withStart(false)
+                .withImportValues(imports.build());
+        if (general) {
+            builder.withMachineFactory(InterpreterMachine::new)
+                    .withMemoryFactory(limits -> {
+                        if (limits.initialPages() > GeneralWasmProfile.MAX_PAGES || limits.shared())
+                            throw new IllegalArgumentException("unsupported memory limits");
+                        return new ByteArrayMemory(new MemoryLimits(limits.initialPages(),
+                                Math.min(limits.maximumPages(), GeneralWasmProfile.MAX_PAGES)));
+                    })
+                    .withUnsafeExecutionListener((instruction, stack) -> {
+                        if (--fuel < 0) throw new IllegalStateException("plugin instruction budget exceeded");
+                    });
+        } else {
+            builder.withMemoryFactory(ByteArrayMemory::new).withMemoryLimits(new MemoryLimits(1, 1));
+        }
+        instance = builder.build();
+        if (!general && (instance.memory().pages() != 1 || instance.memory().maximumPages() != 1))
             throw new IllegalStateException("incorrect engine page limit");
+        if (general) {
+            for (var expected : calcite.plugin.CalciteV1WasmExportPreview.expected()) {
+                if (!expected.required() && !canUnload) continue;
+                var actual = instance.exportType(expected.symbol());
+                var params = new ArrayList<ValType>();
+                for (char c : expected.signature().parameters().toCharArray())
+                    params.add(c == 'I' ? ValType.I64 : ValType.I32);
+                if (!actual.equals(FunctionType.of(params, List.of(ValType.I32))))
+                    throw new IllegalArgumentException("invalid export signature: " + expected.symbol());
+            }
+        }
+        fuel = GeneralWasmProfile.CALL_FUEL;
         int abi = (int) instance.export(StraightLineProfile.ABI).apply()[0];
         if (!new AbiMarker(abi).hasKnownMajor()) throw new IllegalArgumentException("unsupported ABI major");
         session = services == null ? null : new CalciteV1EndpointSession(id, granted, features, registration,
@@ -119,6 +166,23 @@ public final class ChicoryEndpoint implements AutoCloseable {
             if (session.state() != CalciteV1EndpointSession.State.CLOSED) session.close();
             throw failure;
         }
+    }
+
+    public CalciteV1EndpointSession.InteractionResult interactEntity(CalciteV1AdmissionView.Region region,
+            CalciteV1PlayerView players, long source, long target, int hand, CalciteV1JoinQuit.Priority priority,
+            int subscriptions, boolean cancelled, long tick) {
+        check(State.LOADED);
+        if (session == null) throw new IllegalStateException("no managed session");
+        return session.interactEntity(region, players, source, target, hand, priority, subscriptions, cancelled, tick);
+    }
+
+    public CalciteV1EndpointSession.JoinQuitResult joinQuit(CalciteV1AdmissionView.Region region,
+            CalciteV1PlayerView players, long subject, CalciteV1JoinQuit.Event event,
+            CalciteV1JoinQuit.Priority priority, int subscriptions, NbtCodec.Tag message, long tick) {
+        check(State.LOADED);
+        if (session == null) throw new IllegalStateException("no managed session");
+        return session.joinQuit(region, players, subject, event, priority, subscriptions, message,
+                CalciteV1JoinQuit.plainText(), tick);
     }
 
     private static Result result(CalciteV1EndpointSession.Result result) {
@@ -176,6 +240,7 @@ public final class ChicoryEndpoint implements AutoCloseable {
         if (Thread.currentThread() != owner || active != null) throw new IllegalStateException("guest re-entry");
         active = core;
         token = call.token();
+        fuel = GeneralWasmProfile.CALL_FUEL;
         try {
             long[] args = export.equals(StraightLineProfile.CALL)
                     ? new long[] {token.raw(), Integer.toUnsignedLong(call.kind()), call.target(), call.inputLength()}
@@ -187,11 +252,20 @@ public final class ChicoryEndpoint implements AutoCloseable {
     private int imported(Instance caller, int fid, long[] args) {
         if (Thread.currentThread() != owner || active == null || caller != instance || args[0] != token.raw())
             return CalciteV1.STALE_CONTEXT;
-        if (fid == 1) return 0; // no complete official feature, including "core", is implemented
+        if (fid == 1 && !general) return 0; // no complete official feature, including "core", is implemented
         var signature = CalciteV1WasmImportContract.byId(fid).orElseThrow();
         long[] flat = new long[args.length - 1];
         for (int i = 0; i < flat.length; i++) flat[i] = signature.argumentBits(i + 1, args[i + 1]);
 
+        if (general) {
+            // The ABI uses offsets into the guest's current linear memory. Snapshotting it also
+            // preserves overlapping input/output ranges and exact boundary checks in the core.
+            int size = Math.multiplyExact(caller.memory().pages(), GeneralWasmProfile.PAGE);
+            byte[] memory = caller.memory().readBytes(0, size);
+            int status = active.dispatch(fid, token, memory, flat);
+            caller.memory().write(0, memory, 0, memory.length);
+            return status;
+        }
         // Copy each input range before dispatch, including overlapping input/output ranges.
         switch (fid) {
             case 4 -> copyIn(caller, flat[1], flat[2]);

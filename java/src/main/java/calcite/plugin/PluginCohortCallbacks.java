@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
@@ -34,6 +35,19 @@ public final class PluginCohortCallbacks implements PreparedCohortService.AfterT
     }
 
     @Override public boolean allowPlayer(UUID id) { return next.allowPlayer(id); }
+
+    @Override public List<PreparedCohortService.Transfer> transfers(long tick,
+            List<PreparedCohortService.Player> players) throws IOException {
+        return next.transfers(tick, players);
+    }
+
+    @Override public void transferred(PreparedCohortService.TransferResult result) throws IOException {
+        next.transferred(result);
+    }
+
+    @Override public Optional<List<byte[]>> command(PreparedCohortService.Player player, String command) throws IOException {
+        return next.command(player, command);
+    }
 
     @Override public boolean continuePlaying(long tick, List<PreparedCohortService.Player> players) throws IOException {
         var current = new LinkedHashMap<UUID, PreparedCohortService.Player>();

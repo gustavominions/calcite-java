@@ -1,5 +1,7 @@
 package calcite.plugin;
 
+import calcite.runtime.RegionScheduler;
+import calcite.wire.NbtCodec;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.util.List;
@@ -130,6 +132,83 @@ public final class CalciteV1EndpointSession implements AutoCloseable {
         return run(Phase.CALL, kind, target, input, hooks.call(), null, tick);
     }
 
+    /** A single owner-region join or quit delivery. Edits publish only on successful return. */
+    public record JoinQuitResult(Result result, boolean changed, Optional<NbtCodec.Tag> message) {}
+
+    public JoinQuitResult joinQuit(RegionScheduler.Turn<?> turn, CalciteV1ChunkView.World world,
+            CalciteV1PlayerView directory, long subject, CalciteV1JoinQuit.Event event,
+            CalciteV1JoinQuit.Priority priority, int subscriptions, NbtCodec.Tag message,
+            CalciteV1JoinQuit.MessageCodec codec, long tick) {
+        var region = CalciteV1AdmissionView.Region.forTurn(turn, world);
+        return joinQuit(region, directory, subject, event, priority, subscriptions, message, codec, tick);
+    }
+
+    /** Single-owner servers can supply their settled region ownership directly. */
+    public JoinQuitResult joinQuit(CalciteV1AdmissionView.Region region,
+            CalciteV1PlayerView directory, long subject, CalciteV1JoinQuit.Event event,
+            CalciteV1JoinQuit.Priority priority, int subscriptions, NbtCodec.Tag message,
+            CalciteV1JoinQuit.MessageCodec codec, long tick) {
+        require(State.LOADED);
+        Objects.requireNonNull(region); Objects.requireNonNull(event); Objects.requireNonNull(priority);
+        var player = Objects.requireNonNull(directory).session(CalciteV1.Scope.REGION.code(), subject);
+        if (player == null || !region.owns(player) || player.departing() != (event == CalciteV1JoinQuit.Event.QUIT))
+            throw new IllegalArgumentException("join/quit subject is not owned by this region");
+        byte[] input = CalciteV1JoinQuit.input(subject, message);
+        var edits = new CalciteV1JoinQuit.EditState(subject, priority != CalciteV1JoinQuit.Priority.OBSERVE, codec, input);
+        var binding = new RegionBinding(directory, new CalciteV1AdmissionView(region, null), edits);
+        Result result = run(Phase.CALL, 0, CalciteV1JoinQuit.target(event, priority, subscriptions), input,
+                hooks.call(), null, tick, binding);
+        boolean changed = result.status() >= 0 && edits.touched();
+        return new JoinQuitResult(result, changed, Optional.ofNullable(changed ? edits.message() : message));
+    }
+
+    /** Dispatch a paired interaction before the server applies its effects. */
+    public InteractionResult interactEntity(CalciteV1AdmissionView.Region region, CalciteV1PlayerView directory,
+            long source, long targetPlayer, int hand, CalciteV1JoinQuit.Priority priority,
+            int subscriptions, boolean cancelled, long tick) {
+        require(State.LOADED);
+        if (hand < 0 || hand > 1 || source == targetPlayer) throw new IllegalArgumentException("invalid interaction");
+        var from = directory.session(CalciteV1.Scope.REGION.code(), source);
+        var to = directory.session(CalciteV1.Scope.REGION.code(), targetPlayer);
+        if (from == null || to == null || !region.owns(from) || !region.owns(to))
+            throw new IllegalArgumentException("interaction is outside the owning region");
+        var edits = new InteractionState(source, CalciteV1AdmissionView.kindOf(targetPlayer, 2), hand,
+                cancelled, priority != CalciteV1JoinQuit.Priority.OBSERVE);
+        long target = CalciteV1EventRegistration.target(13, priority, subscriptions);
+        var result = run(Phase.CALL, 0, target, edits.input(), hooks.call(), null, tick,
+                new RegionBinding(directory, new CalciteV1AdmissionView(region, null), edits));
+        return new InteractionResult(result, result.status() >= 0 ? edits.cancelled() != 0 : cancelled);
+    }
+
+    public record InteractionResult(Result result, boolean cancelled) {}
+
+    private static final class InteractionState implements CalciteV1Core.EventState {
+        private final byte[] input;
+        private final boolean mutable;
+        private boolean cancelled;
+        InteractionState(long player, long entity, int hand, boolean cancelled, boolean mutable) {
+            this.cancelled = cancelled; this.mutable = mutable;
+            var fields = new java.util.LinkedHashMap<String, NbtCodec.Tag>();
+            fields.put("player", new NbtCodec.LongTag(player));
+            fields.put("entity", new NbtCodec.LongTag(entity));
+            fields.put("hand", new NbtCodec.IntTag(hand));
+            try { input = NbtCodec.writeNetwork(new NbtCodec.CompoundTag(fields)); }
+            catch (IOException impossible) { throw new IllegalStateException(impossible); }
+        }
+        @Override public byte[] input() { return input; }
+        @Override public int cancel(boolean value) {
+            if (!mutable) return -10;
+            cancelled = value; return 0;
+        }
+        @Override public int cancelled() { return cancelled ? 1 : 0; }
+        @Override public int set(String name, byte[] memory, long ptr, long length) {
+            return name.equals("player") || name.equals("entity") || name.equals("hand") ? -10 : -9;
+        }
+    }
+
+    private record RegionBinding(CalciteV1PlayerView players, CalciteV1AdmissionView admission,
+                                 CalciteV1Core.EventState edits) {}
+
     public Result unload() {
         return unload(0);
     }
@@ -147,13 +226,19 @@ public final class CalciteV1EndpointSession implements AutoCloseable {
 
     private Result run(Phase phase, int kind, long target, byte[] input, Hook hook,
                        CalciteV1EventRegistration.Stage staged, long tick) {
+        return run(phase, kind, target, input, hook, staged, tick, null);
+    }
+
+    private Result run(Phase phase, int kind, long target, byte[] input, Hook hook,
+                       CalciteV1EventRegistration.Stage staged, long tick, RegionBinding region) {
         if (serial == 0xff_ffff) {
             retire();
             throw new IllegalStateException("fixture endpoint token budget exhausted");
         }
-        var token = CalciteV1.ContextToken.make(CalciteV1.Scope.GLOBAL, phase == Phase.LOAD, ++serial, 0);
+        var token = CalciteV1.ContextToken.make(region == null ? CalciteV1.Scope.GLOBAL : CalciteV1.Scope.REGION,
+                phase == Phase.LOAD, ++serial, 0);
         var invocation = new CalciteV1.Invocation(token, granted, features);
-        var worlds = services == null ? null : services.worldLifecycle();
+        var worlds = services == null || region != null ? null : services.worldLifecycle();
         inCall = true;
         try (var permissions = services == null ? null : services.permissions().begin(invocation, plugin);
              var data = services == null ? null : openData(invocation,input);
@@ -161,7 +246,9 @@ public final class CalciteV1EndpointSession implements AutoCloseable {
              var lifecycle = worlds == null ? null : CalciteV1WorldLifecycle.begin(worlds.snapshot(), invocation, plugin);
              var core = CalciteV1Core.serviceLoan(invocation,plugin,input,targets,staged,
                      permissions==null?null:permissions.records(),data==null?null:data.records(),
-                     tasks==null?null:tasks.records(), worlds==null?null:worlds.directory().get())) {
+                     tasks==null?null:tasks.records(), worlds==null?null:worlds.directory().get(),
+                     region==null?null:region.players(), region==null?null:region.admission(),
+                     region!=null, region==null?null:region.edits())) {
             if (lifecycle != null) core.bindWorldLifecycle(lifecycle);
             int status = hook.invoke(new Invocation(phase, token, kind, target, input.length), core);
             if (phase == Phase.UNLOAD && status == CalciteV1.UNSUPPORTED) status = CalciteV1.OK;

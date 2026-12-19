@@ -128,6 +128,9 @@ public final class CalciteV1JoinQuit {
 
         @Override public byte[] input() { return bytes; }
 
+        boolean touched() { return touched; }
+        NbtCodec.Tag message() { return message; }
+
         @Override public int set(String name, byte[] memory, long ptr, long length) {
             if (!"player".equals(name) && !"message".equals(name)) return NOT_FOUND;
             if (!mutable || !"message".equals(name)) return DENIED;

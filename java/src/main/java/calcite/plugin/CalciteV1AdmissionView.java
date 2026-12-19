@@ -41,6 +41,13 @@ public final class CalciteV1AdmissionView {
         private final long world;
         private Region(long region, long world) { this.region = region; this.world = world; }
 
+        /** For a trusted single-owner server whose world and region ownership are already settled. */
+        public static Region forOwner(long region, long world) {
+            if (!new CalciteV1.Handle(world).isKind(CalciteV1WorldView.WORLD_KIND))
+                throw new IllegalArgumentException("not a world handle");
+            return new Region(region, world);
+        }
+
         public static Region forTurn(RegionScheduler.Turn<?> turn, CalciteV1ChunkView.World world) {
             boolean ownsWorld = turn.layout().regions().stream().anyMatch(
                     r -> r.id() == turn.actor() && r.dim() == world.dimension());
