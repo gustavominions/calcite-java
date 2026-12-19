@@ -130,6 +130,10 @@ final class SavedNoticeItems {
             case "minecraft:tooltip_display" -> tooltipDisplay(value);
             case "minecraft:dye","minecraft:base_color" -> choice(value,DYES);
             case "minecraft:dyed_color" -> rgb(value);
+            case "minecraft:writable_book_content" -> SavedNoticeText.book(value,false);
+            case "minecraft:written_book_content" -> SavedNoticeText.book(value,true);
+            case "minecraft:sign_text_front","minecraft:sign_text_back" -> SavedNoticeText.sign(value);
+            case "minecraft:profile" -> SavedNoticeProfile.profile(value);
             default -> throw outside("unsupported passive component "+id);
         };
     }
@@ -140,7 +144,7 @@ final class SavedNoticeItems {
         var out=new HashMap<String,Tag>();
         var failures=new ArrayList<String>();
         put(out,failures,row,"can_sprint",SavedDimensions::flag,new ByteTag((byte)0));
-        put(out,failures,row,"interact_vibrations",SavedDimensions::flag,new ByteTag((byte)0));
+        put(out,failures,row,"interact_vibrations",SavedDimensions::flag,new ByteTag((byte)1));
         put(out,failures,row,"speed_multiplier",v->floatRange(v,0,1,false),new FloatTag(0.2f));
         return finish(out,failures);
     }
@@ -155,7 +159,7 @@ final class SavedNoticeItems {
             put(out,failures,row,name,v->floatRange(v,0,64,true),new FloatTag(defaults));
         }
         put(out,failures,row,"hitbox_margin",v->floatRange(v,0,1,true),new FloatTag(0.3f));
-        put(out,failures,row,"mob_factor",v->floatRange(v,0,2,true),new FloatTag(1.0f));
+        put(out,failures,row,"mob_factor",v->floatRange(v,0,2,false),new FloatTag(1.0f));
         return finish(out,failures);
     }
 
