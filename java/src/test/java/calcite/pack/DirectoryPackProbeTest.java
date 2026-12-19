@@ -12,6 +12,7 @@ import java.util.Map;
 
 public final class DirectoryPackProbeTest {
     private static final List<String> LIST = List.of("list", "dimension_type", ".json");
+    private static final List<String> WORLDGEN = List.of("list", "worldgen", ".json");
     private static final Map<String, Object> NEW = setup(List.of("vanilla"), List.of(""), true);
     private static final byte[] META = bytes("{\"pack\": {\"description\": \"a pack\", \"min_format\": 121, \"max_format\": 121}}");
 
@@ -37,12 +38,37 @@ public final class DirectoryPackProbeTest {
         hash(probe, "b4e587d088f3aa30bd9fc70a936a12e5aa0b8b2d9b2f0373e476962f2b22ca7b",
                 List.of(), List.of("dir", "datapacks/p/pack.mcmeta"), pick(NEW));
 
+        // A normal worldgen file from the higher pack masks the pinned stock file.
+        hash(probe, "f0a555ee4b28bd08df6dd74abe5482dc642914825980584c51f2ba25f4fd0d74",
+                List.of(META, bytes("typed worldgen text not interpreted")),
+                put("p/pack.mcmeta", 0), put("p/data/minecraft/worldgen/density_function/overworld/continents.json", 1),
+                pick(NEW), List.of("list", "worldgen", "continents.json"));
+        names(probe, "minecraft/dimension_type/Upper.json",
+                "6f5cacaf3f644ca9304841fba5feb5675e0d684f206e4d191372d8eb04e50f45");
+        names(probe, "minecraft/dimension_type/sp ace.json",
+                "0a6f4074efbe3a40d002774b131d0186e6cd851b96b3049c109ea344a6911e45");
+        names(probe, "Bad/dimension_type/x.json",
+                "fbf8672f8dab9eecd34fbe313d9360a0295088336fb424c36460e15cc0a12988");
+        names(probe, "sp ace/dimension_type/x.json",
+                "5051a1274f5a5d1faa8ce0c4fc4f8ec46cdc6cd375e5ed6609a3406af0930e8e");
+
         rejects(probe, List.of(META), put("../pack.mcmeta", 0), pick(NEW));
         rejects(probe, List.of(META), put("p.zip", 0), pick(NEW));
         rejects(probe, List.of(), List.of("link", "datapacks/p", "p"), pick(NEW));
         rejects(probe, List.of(), pick(NEW), List.of("load"));
-        rejects(probe, List.of(), pick(NEW), List.of("list", "worldgen", ".json"));
-        System.out.println("Directory packs: four pinned discovery, feature and listing transcripts; out-of-slice operations refused");
+        rejects(probe, List.of(), pick(NEW), List.of("list", "recipe", ".json"));
+        rejects(probe, List.of(), pick(NEW), WORLDGEN, WORLDGEN);
+        rejects(probe, List.of(META), put("bad name/pack.mcmeta", 0), pick(NEW));
+        rejects(probe, List.of(META, bytes("bad")), put("p/pack.mcmeta", 0),
+                put("p/data/Bad/dimension_type/x.json", 1), put("p/data/AlsoBad/dimension_type/y.json", 1),
+                pick(NEW), LIST);
+        System.out.println("Directory packs: nine pinned discovery, diagnostic and resource listing transcripts");
+    }
+
+    private static void names(DirectoryPackProbe probe, String bad, String digest) throws Exception {
+        hash(probe, digest, List.of(META, bytes("bad"), bytes("ok")),
+                put("p/pack.mcmeta", 0), put("p/data/" + bad, 1),
+                put("p/data/minecraft/dimension_type/ok.json", 2), pick(NEW), LIST, WORLDGEN);
     }
 
     private static Map<String,Object> setup(List<String> enabled, List<String> disabled, boolean init) {

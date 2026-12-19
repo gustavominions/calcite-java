@@ -22,7 +22,7 @@ public final class PackOrder {
         }
     }
 
-    public enum Level { INFO, WARN }
+    public enum Level { INFO, WARN, ERROR }
     public record Line(Level level, String message) {}
     public record Selection(List<Integer> order, List<String> enabled, List<String> disabled, int features,
                             List<Line> logs) {

@@ -18,12 +18,14 @@ import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.zip.ZipInputStream;
 
-/** The stock packs witness for plain captured directories and dimension-type listings. */
+/** The stock packs witness for plain captured directories and stock resource listings. */
 public final class DirectoryPackProbe {
-    private static final String DATA = "data/", GROUP = "dimension_type";
+    private static final String DATA = "data/";
+    private static final Set<String> GROUPS = Set.of("dimension_type", "worldgen");
     private static final String BUNDLED = "data/minecraft/datapacks/";
     private static final String META = "pack.mcmeta";
     private static final String NESTED = "META-INF/versions/26.4.1/server-26.4.1.jar";
@@ -31,9 +33,13 @@ public final class DirectoryPackProbe {
     private static final String SERVER_SHA = "806f583879ef42ce53b9f2bc27d4af5334168e1d1a6ce39112cfa5c9421aca5f";
     private static final int BUNDLE_SIZE = 64_187_408, MAX_NESTED = 32 << 20, MAX_META = 64 << 10;
     private static final String DATAPACKS = "datapacks";
+    private static final int MAX_TRANSCRIPT = 4 << 20;
     private final List<Found> builtins;
 
-    private record Found(String id, PackOrder.Source source, PackMetadata meta, PackResourceStacks.Pack<byte[]> resources) {
+    private record InvalidPath(String namespace, String path) {}
+
+    private record Found(String id, PackOrder.Source source, PackMetadata meta, PackResourceStacks.Pack<byte[]> resources,
+                         List<PackOrder.Line> namespaceWarnings, List<InvalidPath> invalidPaths) {
         PackOrder.Found descriptor() { return new PackOrder.Found(id, source, meta.features()); }
     }
 
@@ -66,18 +72,18 @@ public final class DirectoryPackProbe {
                     int slash = relative.indexOf('/');
                     if (slash < 0) continue;
                     var file = relative.substring(slash + 1);
-                    if (file.equals(META) || dimension(file))
+                    if (file.equals(META) || listedResource(file))
                         bundles.computeIfAbsent(relative.substring(0, slash), ignored -> new LinkedHashMap<>())
                                 .put(file, bounded(zip, MAX_META));
-                } else if (dimension(name)) normal.put(name, bounded(zip, MAX_META));
+                } else if (listedResource(name)) normal.put(name, bounded(zip, MAX_META));
             }
         }
-        if (normal.size() != 4 || bundles.size() != Integer.bitCount(PackFeatures.ALL) - 1)
+        if (normal.size() != 1_199 || bundles.size() != Integer.bitCount(PackFeatures.ALL) - 1)
             throw new IOException("pack witness JAR data does not have the pinned layout");
         var found = new ArrayList<Found>();
         found.add(new Found("vanilla", PackOrder.Source.BUILT_IN,
                 new PackMetadata("{\"translate\":\"dataPack.vanilla.description\"}",
-                        PackFormat.Compatibility.COMPATIBLE, 1, List.of()), resources(normal)));
+                        PackFormat.Compatibility.COMPATIBLE, 1, List.of()), resources(normal), List.of(), List.of()));
         for (var bundle : bundles.entrySet()) {
             var id = bundle.getKey();
             var raw = bundle.getValue().get(META);
@@ -85,7 +91,7 @@ public final class DirectoryPackProbe {
             var result = metadata(id, raw);
             if (!result.logs().isEmpty() || result.metadata().isEmpty())
                 throw new IOException("cannot decode pinned bundled pack " + id);
-            found.add(new Found(id, PackOrder.Source.FEATURE, result.metadata().orElseThrow(), resources(bundle.getValue())));
+            found.add(new Found(id, PackOrder.Source.FEATURE, result.metadata().orElseThrow(), resources(bundle.getValue()), List.of(), List.of()));
         }
         return new DirectoryPackProbe(found);
     }
@@ -100,6 +106,7 @@ public final class DirectoryPackProbe {
         var out = new DataOutputStream(transcript);
         List<Found> found = null;
         PackOrder.Selection selection = null;
+        boolean opened = false;
         for (Object op : ops) {
             if (!(op instanceof List<?> words) || words.isEmpty() || !(words.getFirst() instanceof String name))
                 throw outside("malformed operation");
@@ -140,15 +147,31 @@ public final class DirectoryPackProbe {
                     names(out, selection.features());
                 }
                 case "list" -> {
-                    if (found == null || words.size() != 3 || !GROUP.equals(words.get(1))
+                    if (found == null || words.size() != 3 || !(words.get(1) instanceof String group) || !GROUPS.contains(group)
                             || !(words.get(2) instanceof String suffix) || !suffix.matches("[.a-z]*"))
                         throw outside("unsupported resource listing");
                     var selected = new ArrayList<Found>();
                     for (int i : selection.order()) selected.add(found.get(i));
-                    var listed = PackResourceStacks.list(selected.stream().map(Found::resources).toList(), GROUP, suffix);
-                    out.writeInt(0);
+                    var logs = new ArrayList<PackOrder.Line>();
+                    if (!opened) {
+                        var warnings = selected.stream().flatMap(p -> p.namespaceWarnings().stream()).toList();
+                        // The native manager enumerates namespaces twice at open, not at every listing.
+                        logs.addAll(warnings);
+                        logs.addAll(warnings);
+                        opened = true;
+                    }
+                    var invalid = selected.stream().flatMap(p -> p.invalidPaths().stream())
+                            .filter(path -> path.path().startsWith(group + "/")).toList();
+                    if (invalid.size() > 1) throw outside("filesystem-dependent invalid resource order");
+                    for (var bad : invalid)
+                        logs.add(new PackOrder.Line(PackOrder.Level.ERROR,
+                                "Invalid path in pack: " + bad.namespace() + ":" + bad.path() + ", ignoring"));
+                    var listed = PackResourceStacks.list(selected.stream().map(Found::resources).toList(), group, suffix);
+                    lines(out, logs);
                     out.writeInt(listed.size());
                     for (var resource : listed) {
+                        if ((long) transcript.size() + resource.reference().length > MAX_TRANSCRIPT)
+                            throw outside("resource transcript size");
                         text(out, resource.id().namespace() + ":" + resource.id().path());
                         text(out, selected.get(resource.pack()).id);
                         out.writeInt(resource.reference().length);
@@ -159,6 +182,7 @@ public final class DirectoryPackProbe {
             }
         }
         if (found == null) throw outside("missing pick");
+        if (transcript.size() > MAX_TRANSCRIPT) throw outside("resource transcript size");
         return transcript.toByteArray();
     }
 
@@ -180,6 +204,8 @@ public final class DirectoryPackProbe {
             logs.addAll(decoded.logs());
             if (decoded.metadata().isEmpty()) continue;
             var views = new LinkedHashMap<String, byte[]>();
+            var warnings = new ArrayList<PackOrder.Line>();
+            var invalid = new ArrayList<InvalidPath>();
             var prefix = path + "/";
             if (world.files.containsKey(prefix + "data")) throw outside("data is not a directory");
             for (var entry : world.paths.entrySet()) {
@@ -188,14 +214,21 @@ public final class DirectoryPackProbe {
                 var afterData = relative.substring(DATA.length());
                 int slash = afterData.indexOf('/');
                 var namespace = slash == -1 ? afterData : afterData.substring(0, slash);
-                if (!namespace.matches("[a-z0-9_.-]+") || slash == -1 && !entry.getValue())
-                    throw outside("nonstandard resource namespace");
-                if (entry.getValue() || !dimension(relative)) continue;
-                if (!afterData.substring(slash + 1).matches("[a-z0-9_./-]+"))
-                    throw outside("nonstandard resource path");
-                views.put(relative, world.files.get(entry.getKey()));
+                if (slash == -1 && !entry.getValue()) throw outside("non-directory resource namespace");
+                if (!namespace.matches("[a-z0-9_.-]+")) {
+                    if (slash == -1) warnings.add(new PackOrder.Line(PackOrder.Level.WARN,
+                            "Non [a-z0-9_.-] character in namespace " + namespace
+                                    + " in pack directory world/" + prefix + "data, ignoring"));
+                    continue;
+                }
+                if (entry.getValue() || !listedResource(relative)) continue;
+                var resourcePath = afterData.substring(slash + 1);
+                if (!resourcePath.matches("[a-z0-9_./-]+")) invalid.add(new InvalidPath(namespace, resourcePath));
+                else views.put(relative, world.files.get(entry.getKey()));
             }
-            found.add(new Found(id, PackOrder.Source.WORLD, decoded.metadata().orElseThrow(), resources(views)));
+            if (warnings.size() > 1) throw outside("filesystem-dependent namespace warning order");
+            found.add(new Found(id, PackOrder.Source.WORLD, decoded.metadata().orElseThrow(), resources(views),
+                    List.copyOf(warnings), List.copyOf(invalid)));
         }
         // Diagnostic iteration may follow the filesystem's native directory enumeration.
         // Only admit multi-entry captures if discovery itself is silent.
@@ -235,17 +268,19 @@ public final class DirectoryPackProbe {
         return PackMetadata.decode(id, text);
     }
 
-    private static boolean dimension(String path) {
+    private static boolean listedResource(String path) {
         if (!path.startsWith(DATA)) return false;
         int slash = path.indexOf('/', DATA.length());
-        return slash >= 0 && path.startsWith(GROUP + "/", slash + 1);
+        if (slash < 0) return false;
+        for (var group : GROUPS) if (path.startsWith(group + "/", slash + 1)) return true;
+        return false;
     }
 
     private static PackResourceStacks.Pack<byte[]> resources(Map<String, byte[]> indexed) {
         var entries = new ArrayList<PackResourceStacks.Entry<byte[]>>();
         for (var file : indexed.entrySet()) {
             String path = file.getKey();
-            if (!dimension(path)) continue;
+            if (!listedResource(path)) continue;
             int slash = path.indexOf('/', DATA.length());
             entries.add(new PackResourceStacks.Entry<>(
                     new PackResourceStacks.Id(path.substring(DATA.length(), slash), path.substring(slash + 1)), file.getValue()));
@@ -264,11 +299,13 @@ public final class DirectoryPackProbe {
     }
 
     private static String path(Object raw) {
-        if (!(raw instanceof String path) || path.length() > 1024 || !path.matches("[a-zA-Z0-9_./-]+"))
+        if (!(raw instanceof String path) || path.length() > 1024 || !path.matches("[a-zA-Z0-9_./ -]+"))
             throw outside("nonstandard capture name");
         for (var component : path.split("/", -1))
             if (component.isEmpty() || component.equals(".") || component.equals("..")) throw outside("nonlocal capture name");
         if (!path.equals(DATAPACKS) && !path.startsWith(DATAPACKS + "/")) throw outside("capture is not under datapacks");
+        if (path.contains(" ") && !path.matches("datapacks/[a-zA-Z0-9_.-]+/data/.+"))
+            throw outside("space outside a resource name");
         return path;
     }
 
