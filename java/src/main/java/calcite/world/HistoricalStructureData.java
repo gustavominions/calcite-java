@@ -25,7 +25,7 @@ public final class HistoricalStructureData {
         var m = new LinkedHashMap<>(root.children());
         if (m.get("blocks") instanceof ListTag blocks)
             m.put("blocks",map(blocks,entry -> entry(entry,v -> {
-                if (from >= HistoricalEarlyData.LAST) return HistoricalEraPipeline.blockWithItems(v,from,to);
+                if (from >= HistoricalEarlyData.LAST) return block(v,from,to);
                 if (!HistoricalEarlyData.readsBlock(v,from)) return v;
                 int middle = Math.min(to,HistoricalEarlyData.LAST);
                 Tag changed;
@@ -33,7 +33,7 @@ public final class HistoricalStructureData {
                 catch (HistoricalEarlyData.RecordFailure failure) {
                     throw new UnloadableTemplate(failure.getMessage());
                 }
-                return middle == to ? changed : HistoricalEraPipeline.blockWithItems(changed,middle,to);
+                return middle == to ? changed : block(changed,middle,to);
             },from,to,true)));
         if (m.get("entities") instanceof ListTag entities)
             m.put("entities",map(entities,entry -> entry(entry,v -> {
@@ -90,6 +90,11 @@ public final class HistoricalStructureData {
                     throw new UnloadableTemplate("written book page does not read as a text component");
             }
         }
+    }
+
+    private static Tag block(Tag raw,int from,int to) {
+        try { return HistoricalEraPipeline.blockWithItems(raw,from,to); }
+        catch (HistoricalSignFix.UnreadableSign failure) { throw new UnloadableTemplate(failure.getMessage()); }
     }
 
     public static boolean supportsPigEquipment(Tag tag,int from) {

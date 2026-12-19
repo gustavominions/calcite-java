@@ -17,6 +17,10 @@ final class HistoricalSignFix {
 
     private HistoricalSignFix() { }
 
+    static final class UnreadableSign extends UnsupportedOperationException {
+        UnreadableSign() { super("sign line does not read as a text component"); }
+    }
+
     private static boolean crosses(int from,int to,int version) { return from < version && to >= version; }
 
     static CompoundTag upgrade(CompoundTag input,String id,int from,int to) {
@@ -50,7 +54,12 @@ final class HistoricalSignFix {
                     int start = crosses(from,to,4290) && values.stream().anyMatch(v -> !(v instanceof StringTag))
                             ? 4290 : from;
                     var converted = new ArrayList<Tag>();
-                    for (Tag line : values) converted.add(HistoricalItemText.text(line,start,to));
+                    for (Tag line : values) {
+                        boolean exact = crosses(start,to,4290) && line instanceof StringTag textLine
+                                && HistoricalItemText.passiveFlattened(textLine.value());
+                        if (HistoricalItemText.rejectedPrimitive(line,start,to,exact)) throw new UnreadableSign();
+                        converted.add(HistoricalItemText.text(line,start,to,exact));
+                    }
                     text.put(key,ChunkSidecarNbt.mixedList(converted));
                 }
                 fields.put(side,new CompoundTag(text));

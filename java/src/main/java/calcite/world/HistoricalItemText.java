@@ -10,6 +10,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /** Selected item text stages, including typed interaction events. */
 public final class HistoricalItemText {
@@ -49,11 +50,33 @@ public final class HistoricalItemText {
         throw new UnsupportedOperationException("unknown JSON text value");
     }
 
+    private static final Set<String> INTERACTION_KEYS = Set.of("clickEvent","hoverEvent","click_event","hover_event");
+
+    /** Only admit detached legacy text with no interaction fields, including lenient JSON spellings. */
+    public static boolean passiveFlattened(String raw) {
+        try { return passiveJson(HistoricalLenientText.parseExact(raw)); }
+        catch (IllegalArgumentException invalid) {
+            // An unreadable line stays opaque. Do not admit something that could be an old event.
+            return INTERACTION_KEYS.stream().noneMatch(raw::contains);
+        }
+    }
+
+    private static boolean passiveJson(Object node) {
+        if (node instanceof List<?> list) return list.stream().allMatch(HistoricalItemText::passiveJson);
+        if (!(node instanceof Map<?,?> map)) return true;
+        return map.keySet().stream().noneMatch(INTERACTION_KEYS::contains)
+                && map.values().stream().allMatch(HistoricalItemText::passiveJson);
+    }
+
     /** 4290 rejects flattened numeric and boolean text without evaluating text events. */
     public static boolean rejectedPrimitive(Tag raw,int from,int to) {
+        return rejectedPrimitive(raw,from,to,false);
+    }
+
+    static boolean rejectedPrimitive(Tag raw,int from,int to,boolean exact) {
         if (!crosses(from,to,4290) || !(raw instanceof StringTag text)) return false;
         try {
-            Object parsed = HistoricalLenientText.parse(text.value());
+            Object parsed = parsed(text.value(),exact);
             return parsed instanceof JsonReader.NumberToken || parsed instanceof Boolean;
         } catch (IllegalArgumentException invalidJson) {
             return false;
@@ -62,11 +85,19 @@ public final class HistoricalItemText {
 
     /** Upgrade one text value, retaining the source where JSON cannot be read. */
     public static Tag text(Tag raw,int from,int to) {
+        return text(raw,from,to,false);
+    }
+
+    private static Object parsed(String raw,boolean exact) {
+        return exact ? HistoricalLenientText.parseExact(raw) : HistoricalLenientText.parse(raw);
+    }
+
+    static Tag text(Tag raw,int from,int to,boolean exact) {
         if (to < 4290 || to == from) return raw;
         Tag result = raw;
         if (crosses(from,to,4290) && raw instanceof StringTag s) {
             Object parsed;
-            try { parsed = HistoricalLenientText.parse(s.value()); }
+            try { parsed = parsed(s.value(),exact); }
             catch (IllegalArgumentException invalid) { return raw; }
             Tag converted = json(parsed);
             if (converted == null) return raw;

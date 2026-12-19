@@ -11,7 +11,8 @@ import java.util.TreeMap;
 /** Historical Gson-compatible reader also used by file-layout progress documents. */
 public final class HistoricalLenientText {
     private HistoricalLenientText() {}
-    public static Object parse(String text) { return new Reader(text).read(); }
+    public static Object parse(String text) { return new Reader(text,false).read(); }
+    static Object parseExact(String text) { return new Reader(text,true).read(); }
     private static boolean crosses(int from,int to) { return from*10<1650&&to*10>=1650; }
 
     static void sign(Map<String,Tag> fields,int from,int to) {
@@ -35,7 +36,7 @@ public final class HistoricalLenientText {
         char first=s.charAt(0),last=s.charAt(s.length()-1);
         if(first=='"'&&last=='"'||first=='{'&&last=='}'||first=='['&&last==']') {
             try {
-                Object value=new Reader(s).read();
+                Object value=parse(s);
                 if(value instanceof String text)return HistoricalFlattenedEntities.textJson(text);
                 if(value instanceof NumberToken n)return HistoricalFlattenedEntities.textJson(n.text());
                 if(value instanceof Boolean b)return HistoricalFlattenedEntities.textJson(b.toString());
@@ -80,8 +81,13 @@ public final class HistoricalLenientText {
 
     private static final class Reader {
         private final String s;
+        private final boolean exact;
         private int p;
-        Reader(String s) { this.s=s; }
+        Reader(String s,boolean exact) {
+            this.s=s;
+            this.exact=exact;
+            this.p=exact && s.startsWith("\uFEFF") ? 1 : 0;
+        }
         private IllegalArgumentException bad() { return new Failure(null); }
         private String at(int offset,String path) {
             int line=1, start=0;
@@ -96,10 +102,11 @@ public final class HistoricalLenientText {
                     +at(p+1,"$")+"\nSee https://github.com/google/gson/blob/main/Troubleshooting.md#malformed-json");
         }
         private char peek() { return p<s.length()?s.charAt(p):'\0'; }
+        private static boolean whitespace(char c) { return c==' ' || c=='\t' || c=='\r' || c=='\n'; }
         private void space() {
             while(p<s.length()) {
                 char c=peek();
-                if(Character.isWhitespace(c)) { p++;continue; }
+                if(exact ? whitespace(c) : Character.isWhitespace(c)) { p++;continue; }
                 if(c=='#'||c=='/'&&p+1<s.length()&&s.charAt(p+1)=='/') {
                     while(p<s.length()&&peek()!='\n'&&peek()!='\r')p++;
                 } else if(c=='/'&&p+1<s.length()&&s.charAt(p+1)=='*') {
@@ -110,8 +117,18 @@ public final class HistoricalLenientText {
             }
         }
         Object read() {
-            space();Object result=value(0);
-            space();if(result!=null&&p!=s.length())throw trailing();
+            if (!exact) {
+                space(); Object result=value(0);
+                space(); if (result!=null && p!=s.length()) throw trailing();
+                return result;
+            }
+            space();
+            if (s.startsWith(")]}'\n",p)) { p+=5; space(); }
+            if (p==s.length()) return null;
+            Object result=value(0);
+            if (result==null) return null;
+            while (p<s.length() && whitespace(peek())) p++;
+            if (p!=s.length()) throw trailing();
             return result;
         }
         private Object value(int depth) {
@@ -179,8 +196,9 @@ public final class HistoricalLenientText {
                         catch(NumberFormatException e) { throw bad(); }
                         p+=4;
                     }
-                    case '\n' -> { }
-                    default -> out.append(c);
+                    case '"','\'','\\','/' -> out.append(c);
+                    case '\n' -> { if (exact) out.append(c); }
+                    default -> { if (exact) throw bad(); out.append(c); }
                 }
             }
             throw bad();

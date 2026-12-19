@@ -5,6 +5,7 @@ import calcite.wire.MinecraftProtocol;
 import calcite.wire.NbtCodec.*;
 import calcite.world.CommandSnbtPrefix;
 import calcite.world.HistoricalBlockState;
+import calcite.world.HistoricalItemText;
 import calcite.world.HistoricalStructureData;
 
 import java.util.List;
@@ -84,7 +85,8 @@ final class HistoricalStructureDataFixOracle {
         String kind = id(block);
         if (from < 1343) {
             return HistoricalStructureData.supportedEarlyBlock(block,from)
-                    && ordinaryItems(block,from) && simpleEarlyTags(block);
+                    && ordinaryItems(block,from) && simpleEarlyTags(block)
+                    && (!kind.equalsIgnoreCase("sign") || simpleSign(block,from));
         }
         if (kind.isEmpty()) return block.children().keySet().equals(Set.of("CustomName"))
                 && block.children().get("CustomName") instanceof StringTag;
@@ -133,11 +135,8 @@ final class HistoricalStructureDataFixOracle {
         if (line == null) return true;
         if (from >= 4290) return line instanceof StringTag || line instanceof CompoundTag c
                 && c.children().size() == 1 && c.children().get("text") instanceof StringTag;
-        if (!(line instanceof StringTag text)) return false;
-        try {
-            Object value = JsonReader.parseTree(text.value());
-            return value instanceof String || value instanceof Map<?,?> map && map.size() == 1 && map.get("text") instanceof String;
-        } catch (IllegalArgumentException malformed) { return false; }
+        if (line instanceof StringTag text) return HistoricalItemText.passiveFlattened(text.value());
+        return from < 1343 && !(line instanceof ListTag || line instanceof CompoundTag);
     }
 
     private static boolean simpleEarlyTags(Tag raw) {
