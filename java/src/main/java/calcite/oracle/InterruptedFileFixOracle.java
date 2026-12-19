@@ -137,7 +137,7 @@ final class InterruptedFileFixOracle {
         return Map.of("threw", problem, "lines", List.copyOf(lines), "tree", List.copyOf(before.values()));
     }
 
-    private static List<Map<String, Object>> chunks(Map<?, ?> row) {
+    static List<Map<String, Object>> chunks(Map<?, ?> row) {
         var byIndex = new TreeMap<Integer, Map<String, Object>>();
         if (row.keySet().equals(Set.of("path", "chunks")) && row.get("chunks") instanceof List<?> chunks && chunks.size() <= 64) {
             for (Object entry : chunks) {

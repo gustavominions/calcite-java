@@ -46,6 +46,10 @@ final class PostLayoutFileFixOracle {
         if (legacy && input.get("files") instanceof List<?> files && files.stream().anyMatch(
                 file -> file instanceof Map<?, ?> row && STALE_FILES.contains(String.valueOf(row.get("path")))))
             return stale(input, files, blobs);
+        if (legacy) {
+            try { return VirtualWorldLayoutOracle.run(input,blobs); }
+            catch (UnsupportedOperationException outside) { /* Keep the narrower independent migrations below. */ }
+        }
         return GeneratedStructureFileFixOracle.run(input, filtered -> metadata(filtered, blobs, postLayout, splitLevel, legacy));
     }
 
