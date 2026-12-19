@@ -18,6 +18,7 @@ import calcite.wire.StockPotionContents;
 import calcite.wire.StockItemLabel;
 import calcite.wire.StockItemMetadata;
 import calcite.wire.StockItemTuning;
+import calcite.wire.StockItemUtility;
 import calcite.wire.ScalarItemStacks.*;
 import java.math.BigDecimal;
 import java.util.ArrayList;
@@ -326,6 +327,11 @@ public final class StockItemData {
                     typed = StockItemTuning.DamageType.parse(name);
                     if (typed == null) why = "Failed to get element " + whole(name) + " from registry minecraft:damage_type";
                 }
+            } else if (type.utility()) {
+                var utility = readUtility(type, value, nbt);
+                if (utility == null) return Read.unsupported("utility data outside the bounded stock component subset");
+                typed = utility.value();
+                why = utility.error();
             } else if (type == Component.MAP_ID) {
                 Integer id = intValue(value, nbt);
                 if (id == null) why = nbt ? "Not a number" : "Not a number: " + display(value, false);
@@ -396,7 +402,7 @@ public final class StockItemData {
     }
 
     private static boolean oracleOnly(Component type) {
-        return type.variant() != null || type.inertMetadata() || type.brewData() || type.tuning() || type == Component.CUSTOM_MODEL_DATA
+        return type.variant() != null || type.inertMetadata() || type.brewData() || type.tuning() || type.utility() || type == Component.CUSTOM_MODEL_DATA
                 || type == Component.NOTE_BLOCK_SOUND || type == Component.TOOLTIP_STYLE;
     }
 
@@ -466,6 +472,90 @@ public final class StockItemData {
             }
         }
         return new StockModelData(floats, flags, strings, colors);
+    }
+
+    private record Utility(Value value, String error) {}
+
+    private static Utility readUtility(Component type, Object value, boolean nbt) {
+        var fields = record(value);
+        if (fields == null || fields.size() > StockItemUtility.MAX_ENTRIES) return null;
+        if (type == Component.DEBUG_STICK_STATE) {
+            var entries = new LinkedHashMap<String,String>();
+            String error = null;
+            for (var e : fields.entrySet()) {
+                if (!(e.getKey() instanceof String name) || !ScalarItemStacks.stockModelId(whole(name))) return null;
+                String id = whole(name);
+                String property = string(e.getValue());
+                int status = VanillaWorldRegistries.v26_4_1().blockPropertyStatus(id, property);
+                String why = null;
+                if (status < 0) {
+                    why = unknownRegistry("block", id);
+                    why += "; " + why;
+                } else if (property == null) why = nbt ? "Not a string" : "Not a string: " + display(e.getValue(), false);
+                else if (status == 0) why = "No property on " + id + " with name: " + property;
+                else entries.put(id, property);
+                if (why != null) {
+                    if (error != null) return null;
+                    String keyFrame = nbt ? "{\"" + name + "\":" + display(e.getValue(), true) + "}"
+                            : displayMap(Collections.singletonMap(name, e.getValue()), false);
+                    error = why + " missed input: " + keyFrame;
+                }
+            }
+            return error == null ? new Utility(new StockItemUtility.DebugProperties(entries), null) : new Utility(null, error);
+        }
+        if (type == Component.TOOLTIP_DISPLAY) {
+            if (!fields.keySet().stream().allMatch(Set.of("split_lines","hide_tooltip","hidden_components")::contains)) return null;
+            Boolean split = booleanField(fields,"split_lines",nbt,true);
+            Boolean hidden = booleanField(fields,"hide_tooltip",nbt,false);
+            if (split == null || hidden == null) return null;
+            var ids = new ArrayList<Integer>();
+            if (fields.containsKey("hidden_components")) {
+                Object raw = fields.get("hidden_components");
+                List<?> entries = raw instanceof ListTag list ? list.elements() : raw instanceof List<?> list ? list : null;
+                if (entries == null || entries.size() > StockItemUtility.MAX_ENTRIES) return null;
+                for (Object entry : entries) {
+                    String name = string(entry);
+                    if (name == null || !ScalarItemStacks.stockModelId(whole(name))) return null;
+                    int id = StockItemUtility.componentId(whole(name));
+                    if (id < 0) {
+                        if (entries.size() != 1) return null;
+                        return new Utility(null, unknownRegistry("data_component_type", whole(name)));
+                    }
+                    ids.add(id);
+                }
+            }
+            return new Utility(new StockItemUtility.Tooltip(split, hidden, ids), null);
+        }
+        if (!fields.keySet().stream().allMatch(Set.of("target","tracked")::contains)) return null;
+        Boolean tracked = booleanField(fields,"tracked",nbt,true);
+        if (tracked == null) return null;
+        StockItemUtility.Target target = null;
+        if (fields.containsKey("target")) {
+            var location = record(fields.get("target"));
+            if (location == null || !location.keySet().equals(Set.of("dimension","pos"))) return null;
+            String id = string(location.get("dimension"));
+            if (id == null || !ScalarItemStacks.stockModelId(whole(id))) return null;
+            Object raw = location.get("pos");
+            int[] pos;
+            if (raw instanceof IntArrayTag ints) pos = ints.value();
+            else if (raw instanceof ListTag || raw instanceof List<?>) {
+                List<?> values = raw instanceof ListTag list ? list.elements() : (List<?>)raw;
+                if (values.size() != 3) return new Utility(null,"Input is not a list of 3 ints");
+                pos = new int[3];
+                for (int i = 0; i < 3; i++) {
+                    var coordinate = values.get(i) == null ? null : intValue(values.get(i), nbt);
+                    if (coordinate == null) return null;
+                    pos[i] = coordinate;
+                }
+            } else return null;
+            if (pos.length != 3) return new Utility(null,"Input is not a list of 3 ints");
+            target = new StockItemUtility.Target(whole(id), new calcite.game.BlockPos(pos[0],pos[1],pos[2]));
+        }
+        return new Utility(new StockItemUtility.Lodestone(target,tracked),null);
+    }
+
+    private static String unknownRegistry(String registry,String id) {
+        return "Unknown registry key in ResourceKey[minecraft:root / minecraft:" + registry + "]: " + id;
     }
 
     private static StockItemMetadata readMetadata(Object value,boolean nbt) {
@@ -650,6 +740,9 @@ public final class StockItemData {
                 yield new CompoundTag(fields);
             }
             case DurationScale scale -> new FloatTag(scale.factor());
+            case StockItemUtility.Lodestone tracker -> tracker.saved();
+            case StockItemUtility.DebugProperties properties -> properties.saved();
+            case StockItemUtility.Tooltip tooltip -> tooltip.saved();
             case StockItemTuning.Charge charge -> new FloatTag(charge.value());
             case StockItemTuning.DamageType type -> new StringTag(type.name());
             case StockItemTuning.UseEffects use -> {
@@ -877,6 +970,21 @@ public final class StockItemData {
                 return hashMap(fields);
             }
             case DurationScale scale -> { return hashFloat(scale.factor()); }
+            case StockItemUtility.DebugProperties properties -> { return hashMetadata(properties.saved()); }
+            case StockItemUtility.Lodestone tracker -> {
+                var fields = new ArrayList<HashEntry>();
+                if (tracker.target() != null) fields.add(new HashEntry(hashString("target"), hashMetadata(tracker.target().saved())));
+                if (!tracker.tracked()) fields.add(new HashEntry(hashString("tracked"), hash(new FlagValue(false))));
+                return hashMap(fields);
+            }
+            case StockItemUtility.Tooltip tooltip -> {
+                var fields = new ArrayList<HashEntry>();
+                if (!tooltip.splitLines()) fields.add(new HashEntry(hashString("split_lines"), hash(new FlagValue(false))));
+                if (tooltip.hidden()) fields.add(new HashEntry(hashString("hide_tooltip"), hash(new FlagValue(true))));
+                if (!tooltip.hiddenComponents().isEmpty())
+                    fields.add(new HashEntry(hashString("hidden_components"), hashMetadata(tooltip.saved().children().get("hidden_components"))));
+                return hashMap(fields);
+            }
             case StockItemTuning.Charge charge -> { return hashFloat(charge.value()); }
             case StockItemTuning.DamageType type -> { return hashString(type.name()); }
             case StockItemTuning.UseEffects use -> {

@@ -88,7 +88,9 @@ public final class ScalarItemStacks {
         POTION_DURATION_SCALE("potion_duration_scale", true), SUSPICIOUS_STEW_EFFECTS("suspicious_stew_effects", true),
         OMINOUS_BOTTLE_AMPLIFIER("ominous_bottle_amplifier", true),
         USE_EFFECTS("use_effects", true), MINIMUM_ATTACK_CHARGE("minimum_attack_charge", true),
-        DAMAGE_TYPE("damage_type", true), GLIDER("glider", true), INTANGIBLE_PROJECTILE("intangible_projectile", true);
+        DAMAGE_TYPE("damage_type", true), GLIDER("glider", true), INTANGIBLE_PROJECTILE("intangible_projectile", true),
+        LODESTONE_TRACKER("lodestone_tracker", true), DEBUG_STICK_STATE("debug_stick_state", true),
+        TOOLTIP_DISPLAY("tooltip_display", true);
 
         private final String key;
         private final boolean extendedOnly;
@@ -101,13 +103,16 @@ public final class ScalarItemStacks {
         public StockAnimalVariant variant() { return variant; }
         public String key() { return key; }
         public boolean enchantments() { return this == ENCHANTMENTS || this == STORED_ENCHANTMENTS; }
-        private boolean structured() { return enchantments() || this == BUNDLE_CONTENTS || this == CONTAINER || this == PROFILE || this == CUSTOM_NAME || this == LORE || this == FOOD || this == POTION_CONTENTS || this == BEES || this == WRITABLE_BOOK || this == WRITTEN_BOOK || presentation() || this == MAP_ID || this == FIREWORK_EXPLOSION || this == FIREWORKS || variant != null || modelData() || inertMetadata() || brewData() || tuning(); }
+        private boolean structured() { return enchantments() || this == BUNDLE_CONTENTS || this == CONTAINER || this == PROFILE || this == CUSTOM_NAME || this == LORE || this == FOOD || this == POTION_CONTENTS || this == BEES || this == WRITABLE_BOOK || this == WRITTEN_BOOK || presentation() || this == MAP_ID || this == FIREWORK_EXPLOSION || this == FIREWORKS || variant != null || modelData() || inertMetadata() || brewData() || tuning() || utility(); }
         public boolean brewData() {
             return this == POTION_DURATION_SCALE || this == SUSPICIOUS_STEW_EFFECTS || this == OMINOUS_BOTTLE_AMPLIFIER;
         }
         public boolean tuning() {
             return this == USE_EFFECTS || this == MINIMUM_ATTACK_CHARGE || this == DAMAGE_TYPE
                     || this == GLIDER || this == INTANGIBLE_PROJECTILE;
+        }
+        public boolean utility() {
+            return this == LODESTONE_TRACKER || this == DEBUG_STICK_STATE || this == TOOLTIP_DISPLAY;
         }
         private boolean modelData() { return this == CUSTOM_MODEL_DATA || this == TOOLTIP_STYLE || this == NOTE_BLOCK_SOUND; }
         public boolean inertMetadata() { return this == CUSTOM_DATA || this == BUCKET_ENTITY_DATA || this == BLOCK_STATE; }
@@ -124,7 +129,7 @@ public final class ScalarItemStacks {
         }
     }
 
-    public sealed interface Value permits NumberValue, FlagValue, UnitValue, EnchantmentValue, StockItemEnchantments.Levels, BundleValue, ContainerValue, DisplayProfile, ItemLiteral, ItemLore, StockItemLabel, StockItemLabel.Lore, FoodValue, PotionValue, HiveOccupants, WritableBook, WrittenBook, ItemName, ItemModel, ItemRarity, BreakSound, DyeColor, DyedColor, FireworkExplosion, Fireworks, StockAnimalVariant.Choice, StockModelData, PresentationId, StockItemMetadata, StockItemMetadata.Properties, StewEffects, DurationScale, StockItemTuning.DamageType, StockItemTuning.Charge, StockItemTuning.UseEffects {}
+    public sealed interface Value permits NumberValue, FlagValue, UnitValue, EnchantmentValue, StockItemEnchantments.Levels, BundleValue, ContainerValue, DisplayProfile, ItemLiteral, ItemLore, StockItemLabel, StockItemLabel.Lore, FoodValue, PotionValue, HiveOccupants, WritableBook, WrittenBook, ItemName, ItemModel, ItemRarity, BreakSound, DyeColor, DyedColor, FireworkExplosion, Fireworks, StockAnimalVariant.Choice, StockModelData, PresentationId, StockItemMetadata, StockItemMetadata.Properties, StewEffects, DurationScale, StockItemTuning.DamageType, StockItemTuning.Charge, StockItemTuning.UseEffects, StockItemUtility.Lodestone, StockItemUtility.Tooltip, StockItemUtility.DebugProperties {}
     public enum FireworkShape { SMALL_BALL, LARGE_BALL, STAR, CREEPER, BURST;
         public String saved() { return name().toLowerCase(Locale.ROOT); }
         public static FireworkShape named(String name) {
@@ -570,6 +575,9 @@ public final class ScalarItemStacks {
             case USE_EFFECTS -> StockItemTuning.UseEffects.read(r);
             case MINIMUM_ATTACK_CHARGE -> StockItemTuning.Charge.read(r);
             case DAMAGE_TYPE -> StockItemTuning.DamageType.read(r);
+            case LODESTONE_TRACKER -> StockItemUtility.Lodestone.read(r);
+            case DEBUG_STICK_STATE -> StockItemUtility.DebugProperties.read(r);
+            case TOOLTIP_DISPLAY -> StockItemUtility.Tooltip.read(r);
             case GLINT_OVERRIDE -> new FlagValue(r.bool());
             case FOOD -> new FoodValue(r.varInt(), r.f32(), r.bool());
             case POTION_CONTENTS -> readPotion(r, view == View.STOCK_MODELS);
@@ -896,6 +904,9 @@ public final class ScalarItemStacks {
             case StockItemTuning.Charge charge -> w.f32(charge.value());
             case StockItemTuning.UseEffects use -> w.bool(use.sprint()).bool(use.vibrations()).f32(use.speed());
             case StockItemTuning.DamageType type -> w.varInt(type.id());
+            case StockItemUtility.Lodestone tracker -> tracker.write(w);
+            case StockItemUtility.DebugProperties properties -> properties.write(w);
+            case StockItemUtility.Tooltip tooltip -> tooltip.write(w);
             case StewEffects stew -> {
                 w.varInt(stew.effects().size());
                 for (var effect : stew.effects()) w.varInt(effect.kind().id()).varInt(effect.duration());
@@ -977,6 +988,9 @@ public final class ScalarItemStacks {
             case USE_EFFECTS -> v instanceof StockItemTuning.UseEffects;
             case MINIMUM_ATTACK_CHARGE -> v instanceof StockItemTuning.Charge;
             case DAMAGE_TYPE -> v instanceof StockItemTuning.DamageType;
+            case LODESTONE_TRACKER -> v instanceof StockItemUtility.Lodestone;
+            case DEBUG_STICK_STATE -> v instanceof StockItemUtility.DebugProperties;
+            case TOOLTIP_DISPLAY -> v instanceof StockItemUtility.Tooltip;
             case GLINT_OVERRIDE -> v instanceof FlagValue;
             case ENCHANTMENTS, STORED_ENCHANTMENTS -> v instanceof StockItemEnchantments.Levels levels && levels.entries().size() > 1 || v instanceof EnchantmentValue e
                     && (e.empty() || e.index() >= 0 && e.index() < StockEnchantmentRegistry.builtin().size()
@@ -1056,7 +1070,7 @@ public final class ScalarItemStacks {
     }
 
     private static boolean allowed(Component c, View view) {
-        if (c.modelData() || c.inertMetadata() || c.brewData() || c.tuning()) return view == View.STOCK_MODELS;
+        if (c.modelData() || c.inertMetadata() || c.brewData() || c.tuning() || c.utility()) return view == View.STOCK_MODELS;
         if (view == View.STOCK_MODELS) view = View.STOCK_VARIANTS;
         if (c.variant() != null) return view == View.STOCK_VARIANTS;
         if (view == View.STOCK_VARIANTS) view = View.STOCK_MAP;
@@ -1181,12 +1195,14 @@ public final class ScalarItemStacks {
                 };
                 if (!blockProperties.isEmpty()) defaults.put(Component.BLOCK_STATE,new StockItemMetadata.Properties(blockProperties));
                 defaults.put(Component.USE_EFFECTS, StockItemTuning.UseEffects.DEFAULT);
+                defaults.put(Component.TOOLTIP_DISPLAY, StockItemUtility.Tooltip.DEFAULT);
                 if (key.endsWith("_spear")) {
                     defaults.put(Component.USE_EFFECTS, new StockItemTuning.UseEffects(true, false, 1F));
                     defaults.put(Component.MINIMUM_ATTACK_CHARGE, new StockItemTuning.Charge(1F));
                     defaults.put(Component.DAMAGE_TYPE, StockItemTuning.DamageType.parse("spear"));
                 }
                 switch (key) {
+                    case "minecraft:debug_stick" -> defaults.put(Component.DEBUG_STICK_STATE, StockItemUtility.DebugProperties.EMPTY);
                     case "minecraft:elytra" -> defaults.put(Component.GLIDER, UnitValue.INSTANCE);
                     case "minecraft:lingering_potion" -> defaults.put(Component.POTION_DURATION_SCALE, new DurationScale(0.25F));
                     case "minecraft:tipped_arrow" -> defaults.put(Component.POTION_DURATION_SCALE, new DurationScale(0.125F));
@@ -1270,7 +1286,7 @@ public final class ScalarItemStacks {
             for (var key : List.of(Component.ITEM_NAME, Component.ITEM_MODEL, Component.RARITY, Component.BREAK_SOUND,
                     Component.DYE, Component.DYED_COLOR, Component.BASE_COLOR, Component.MAP_ID))
                 readComponent(in, key, typeCount, byId, ids);
-            for (var key : Component.values()) if (key.variant() != null || key.modelData() || key.brewData() || key.tuning()) readComponent(in, key, typeCount, byId, ids);
+            for (var key : Component.values()) if (key.variant() != null || key.modelData() || key.brewData() || key.tuning() || key.utility()) readComponent(in, key, typeCount, byId, ids);
             var sounds = new ArrayList<String>(soundCount);
             var soundIds = new LinkedHashMap<String,Integer>();
             for (int i = 0; i < soundCount; i++) {

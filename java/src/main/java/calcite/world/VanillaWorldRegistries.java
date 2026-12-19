@@ -105,6 +105,14 @@ public final class VanillaWorldRegistries {
         return b.first + offset;
     }
 
+    /** Returns -1 for an unknown block, 0 for an unknown property, or 1 for a stock match. */
+    public int blockPropertyStatus(String key, String property) {
+        var block = byName.get(key);
+        if (block == null) return -1;
+        for (var p : block.props) if (p.name.equals(property)) return 1;
+        return 0;
+    }
+
     public int blockTypeCount() { return blocks.length; }
     public String blockName(int type) { return blocks[Objects.checkIndex(type,blocks.length)].name; }
     public boolean hasBlockEntity(int state) { return BlockEntityStates.hasBlockEntity(state); }

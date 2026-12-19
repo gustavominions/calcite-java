@@ -49,6 +49,9 @@ C	7	minecraft:minimum_attack_charge
 C	8	minecraft:damage_type
 C	34	minecraft:glider
 C	22	minecraft:intangible_projectile
+C	70	minecraft:lodestone_tracker
+C	60	minecraft:debug_stick_state
+C	18	minecraft:tooltip_display
 S	0	minecraft:entity.allay.ambient_with_item
 S	1	minecraft:entity.allay.ambient_without_item
 S	2	minecraft:entity.allay.death
