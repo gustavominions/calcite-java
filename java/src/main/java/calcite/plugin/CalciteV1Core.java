@@ -6,6 +6,7 @@ import calcite.wire.NbtCodec;
 import calcite.wire.PacketReader;
 import calcite.wire.ScalarItemStacks;
 import calcite.wire.ScalarItemStacks.Component;
+import calcite.wire.StockItemEnchantments;
 import calcite.world.BlockStateSyntax;
 import calcite.world.ChunkPos;
 import calcite.world.StockItemData;
@@ -48,9 +49,11 @@ public final class CalciteV1Core implements AutoCloseable {
     private static final int ITEM_REGISTRY = 1;
     private static final int BLOCK_ENTITY_REGISTRY = 3;
     private static final int ITEM_COMPONENT_REGISTRY = 11;
-    private static final List<Component> SCALAR_ITEM_COMPONENTS = List.of(
+    private static final List<Component> INSPECTABLE_ITEM_COMPONENTS = List.of(
             Component.DAMAGE, Component.REPAIR_COST, Component.UNBREAKABLE, Component.GLINT_OVERRIDE,
-            Component.MAX_STACK_SIZE, Component.MAX_DAMAGE, Component.WAXED);
+            Component.MAX_STACK_SIZE, Component.MAX_DAMAGE, Component.WAXED,
+            Component.DYE, Component.DYED_COLOR, Component.BASE_COLOR, Component.MAP_ID, Component.RARITY,
+            Component.ITEM_MODEL, Component.BREAK_SOUND, Component.FOOD, Component.ENCHANTMENTS, Component.STORED_ENCHANTMENTS);
     private static final NbtCodec.Limits ITEM_PATCH_LIMIT = new NbtCodec.Limits(64, 65_536, 2_097_152, 1_048_576);
     private static final int TASK_KIND = 7;
     private static final int SCRATCH_KIND = 8;
@@ -882,7 +885,7 @@ public final class CalciteV1Core implements AutoCloseable {
         if (handle.generation() != ITEM_COMPONENT_REGISTRY + 1) return BAD_HANDLE;
         var items = ScalarItemStacks.builtin();
         if (handle.index() >= items.componentCount()) return BAD_HANDLE;
-        var component = scalarItemComponent(items, (int) handle.index());
+        var component = inspectableItemComponent(items, (int) handle.index());
         if (component == null) return CalciteV1.UNSUPPORTED;
         if (length == 0) return 0;
         if (length > ITEM_PATCH_LIMIT.bytes()) return BAD_LAYOUT;
@@ -900,7 +903,7 @@ public final class CalciteV1Core implements AutoCloseable {
         if (patch instanceof NbtCodec.CompoundTag map) {
             for (String key : map.children().keySet()) {
                 String name = key.startsWith("!") ? key.substring(1) : key;
-                if (scalarItemComponentId(items, registryKey(name)) < 0) return CalciteV1.UNSUPPORTED;
+                if (inspectableItemComponentId(items, registryKey(name)) < 0) return CalciteV1.UNSUPPORTED;
             }
         }
         var decoded = StockItemData.fromSavedPlay(root);
@@ -911,22 +914,20 @@ public final class CalciteV1Core implements AutoCloseable {
         }
         var value = items.effective(decoded.stack(), component);
         if (value == null) return 0;
-        final NbtCodec.Tag nbt;
-        if (value instanceof ScalarItemStacks.NumberValue n) nbt = new NbtCodec.IntTag(n.value());
-        else if (value instanceof ScalarItemStacks.FlagValue f) nbt = new NbtCodec.ByteTag((byte) (f.value() ? 1 : 0));
-        else if (value == ScalarItemStacks.UnitValue.INSTANCE) nbt = new NbtCodec.CompoundTag(Map.of());
-        else return INTERNAL;
-        try { return give(memory, out, capacity, NbtCodec.writeNetwork(nbt)); }
+        // The existing save projection does not promise native byte order for larger level maps.
+        if (value instanceof StockItemEnchantments.Levels levels && levels.entries().size() > 1)
+            return CalciteV1.UNSUPPORTED;
+        try { return give(memory, out, capacity, NbtCodec.writeNetwork(StockItemData.savedComponent(value))); }
         catch (IOException encoding) { return INTERNAL; }
     }
 
-    private static Component scalarItemComponent(ScalarItemStacks items, int id) {
-        for (var component : SCALAR_ITEM_COMPONENTS) if (items.componentId(component) == id) return component;
+    private static Component inspectableItemComponent(ScalarItemStacks items, int id) {
+        for (var component : INSPECTABLE_ITEM_COMPONENTS) if (items.componentId(component) == id) return component;
         return null;
     }
 
-    private static int scalarItemComponentId(ScalarItemStacks items, String name) {
-        for (var component : SCALAR_ITEM_COMPONENTS) if (component.key().equals(name)) return items.componentId(component);
+    private static int inspectableItemComponentId(ScalarItemStacks items, String name) {
+        for (var component : INSPECTABLE_ITEM_COMPONENTS) if (component.key().equals(name)) return items.componentId(component);
         return -1;
     }
 
@@ -955,7 +956,7 @@ public final class CalciteV1Core implements AutoCloseable {
         if (registry == BLOCK_ENTITY_REGISTRY) {
             id = VanillaWorldRegistries.v26_4_1().blockEntityType(name);
         } else if (registry == ITEM_COMPONENT_REGISTRY) {
-            id = scalarItemComponentId(ScalarItemStacks.builtin(), name);
+            id = inspectableItemComponentId(ScalarItemStacks.builtin(), name);
             if (id < 0) return CalciteV1.UNSUPPORTED;
         } else {
             var builtin = builtinRegistry((int) registry);
@@ -982,7 +983,7 @@ public final class CalciteV1Core implements AutoCloseable {
         } else if (registry == ITEM_COMPONENT_REGISTRY) {
             var items = ScalarItemStacks.builtin();
             if (id >= items.componentCount()) return BAD_HANDLE;
-            var component = scalarItemComponent(items, id);
+            var component = inspectableItemComponent(items, id);
             if (component == null) return CalciteV1.UNSUPPORTED;
             name = component.key();
         } else {

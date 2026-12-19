@@ -335,99 +335,104 @@ public final class StockItemData {
             var patch = new HashMap<String, Tag>();
             for (Change c : stack.patch()) {
                 if (c.value() == null) patch.put("!" + c.component().key(), emptyCompound());
-                else patch.put(c.component().key(), switch (c.value()) {
-                    case NumberValue n -> new IntTag(n.value());
-                    case FlagValue b -> new ByteTag((byte) (b.value() ? 1 : 0));
-                    case UnitValue ignored -> emptyCompound();
-                    case EnchantmentValue enchantment -> enchantment.empty() ? emptyCompound()
-                            : new CompoundTag(Map.of(ENCHANTMENTS.name(enchantment.index()), new IntTag(enchantment.level())));
-                    case StockItemEnchantments.Levels levels -> StockItemEnchantments.saved(levels);
-                    case BundleValue bundle -> {
-                        var entries = new ArrayList<Tag>(bundle.contents().size());
-                        for (Stack child : bundle.contents()) entries.add(saved(child, true));
-                        yield new ListTag(entries.isEmpty() ? 0 : 10, entries);
-                    }
-                    case ContainerValue container -> {
-                        var entries = new ArrayList<Tag>(container.occupied().size());
-                        for (var slot : container.occupied().entrySet()) {
-                            var record = new HashMap<String, Tag>();
-                            record.put("slot", new IntTag(slot.getKey()));
-                            record.put("item", saved(slot.getValue(), true));
-                            entries.add(new CompoundTag(record));
-                        }
-                        yield new ListTag(entries.isEmpty() ? 0 : 10, entries);
-                    }
-                    case ItemLiteral text -> text.saved();
-                    case ItemName name -> name.saved();
-                    case ItemModel model -> new StringTag(model.id());
-                    case ItemRarity rarity -> new StringTag(rarity.saved());
-                    case DyeColor color -> new StringTag(color.saved());
-                    case DyedColor color -> new IntTag(color.rgb());
-                    case BreakSound sound -> new StringTag(REGISTRY.stockBreakSoundName(sound.soundId()));
-                    case ItemLore lore -> {
-                        var entries = new ArrayList<Tag>(lore.lines().size());
-                        for (String line : lore.lines()) entries.add(new StringTag(line));
-                        yield new ListTag(entries.isEmpty() ? 0 : 8, entries);
-                    }
-                    case WritableBook book -> book.pages().isEmpty() ? emptyCompound()
-                            : new CompoundTag(Map.of("pages", savedPages(book.pages())));
-                    case WrittenBook book -> {
-                        var fields = new HashMap<String,Tag>();
-                        fields.put("title", savedBookText(book.title()));
-                        fields.put("author", new StringTag(book.author()));
-                        if (book.generation() != 0) fields.put("generation", new IntTag(book.generation()));
-                        if (!book.pages().isEmpty()) fields.put("pages", savedPages(book.pages()));
-                        if (book.resolved()) fields.put("resolved", new ByteTag((byte)1));
-                        yield new CompoundTag(fields);
-                    }
-                    case HiveOccupants hive -> {
-                        var bees = new ArrayList<Tag>();
-                        for (var bee : hive.bees()) {
-                            var fields = new LinkedHashMap<String,Tag>();
-                            fields.put("ticks_in_hive", new IntTag(bee.ticksInHive()));
-                            fields.put("entity_data", new CompoundTag(Map.of("id", new StringTag("minecraft:bee"))));
-                            fields.put("min_ticks_in_hive", new IntTag(bee.minTicksInHive()));
-                            bees.add(new CompoundTag(fields));
-                        }
-                        yield new ListTag(bees.isEmpty() ? 0 : 10, bees);
-                    }
-                    case FireworkExplosion explosion -> saveExplosion(explosion);
-                    case Fireworks fireworks -> {
-                        var fields = new LinkedHashMap<String,Tag>();
-                        if (fireworks.flight() != 0) fields.put("flight_duration", new ByteTag((byte)fireworks.flight()));
-                        if (!fireworks.explosions().isEmpty()) fields.put("explosions", new ListTag(10,
-                                fireworks.explosions().stream().map(e -> (Tag)saveExplosion(e)).toList()));
-                        yield new CompoundTag(fields);
-                    }
-                    case PotionValue potion -> {
-                        if (potion.effects().isEmpty()&&potion.potion()==null) yield emptyCompound();
-                        var fields=new LinkedHashMap<String,Tag>();
-                        if(potion.potion()!=null)fields.put("potion",new StringTag(potion.potion()));
-                        var effects = new ArrayList<Tag>();
-                        for (var effect : potion.effects()) {
-                            effects.add(new MobEffects.Active(effect.kind(), effect.current(), List.of()).saved());
-                        }
-                        if(!effects.isEmpty())fields.put("custom_effects",new ListTag(10,effects));
-                        yield new CompoundTag(fields);
-                    }
-                    case FoodValue food -> {
-                        var fields = new HashMap<String,Tag>();
-                        fields.put("nutrition", new IntTag(food.nutrition()));
-                        fields.put("saturation", new FloatTag(food.saturation() == 0F ? 0F : food.saturation()));
-                        if (food.canAlwaysEat()) fields.put("can_always_eat", new ByteTag((byte)1));
-                        yield new CompoundTag(fields);
-                    }
-                    case DisplayProfile profile -> {
-                        var fields = new HashMap<String, Tag>();
-                        if (profile.name() != null) fields.put("name", new StringTag(profile.name()));
-                        if (profile.id() != null) fields.put("id", new IntArrayTag(limbs(profile.id())));
-                        yield new CompoundTag(fields);
-                    }
-                });
+                else patch.put(c.component().key(), savedComponent(c.value()));
             }
             all.put("components", new CompoundTag(patch));
         }
         return new CompoundTag(all);
+    }
+
+    /** Encode a projected component exactly as it is written in a saved stack. */
+    public static Tag savedComponent(Value value) {
+        return switch (value) {
+            case NumberValue n -> new IntTag(n.value());
+            case FlagValue b -> new ByteTag((byte) (b.value() ? 1 : 0));
+            case UnitValue ignored -> emptyCompound();
+            case EnchantmentValue enchantment -> enchantment.empty() ? emptyCompound()
+                    : new CompoundTag(Map.of(ENCHANTMENTS.name(enchantment.index()), new IntTag(enchantment.level())));
+            case StockItemEnchantments.Levels levels -> StockItemEnchantments.saved(levels);
+            case BundleValue bundle -> {
+                var entries = new ArrayList<Tag>(bundle.contents().size());
+                for (Stack child : bundle.contents()) entries.add(saved(child, true));
+                yield new ListTag(entries.isEmpty() ? 0 : 10, entries);
+            }
+            case ContainerValue container -> {
+                var entries = new ArrayList<Tag>(container.occupied().size());
+                for (var slot : container.occupied().entrySet()) {
+                    var record = new HashMap<String, Tag>();
+                    record.put("slot", new IntTag(slot.getKey()));
+                    record.put("item", saved(slot.getValue(), true));
+                    entries.add(new CompoundTag(record));
+                }
+                yield new ListTag(entries.isEmpty() ? 0 : 10, entries);
+            }
+            case ItemLiteral text -> text.saved();
+            case ItemName name -> name.saved();
+            case ItemModel model -> new StringTag(model.id());
+            case ItemRarity rarity -> new StringTag(rarity.saved());
+            case DyeColor color -> new StringTag(color.saved());
+            case DyedColor color -> new IntTag(color.rgb());
+            case BreakSound sound -> new StringTag(REGISTRY.stockBreakSoundName(sound.soundId()));
+            case ItemLore lore -> {
+                var entries = new ArrayList<Tag>(lore.lines().size());
+                for (String line : lore.lines()) entries.add(new StringTag(line));
+                yield new ListTag(entries.isEmpty() ? 0 : 8, entries);
+            }
+            case WritableBook book -> book.pages().isEmpty() ? emptyCompound()
+                    : new CompoundTag(Map.of("pages", savedPages(book.pages())));
+            case WrittenBook book -> {
+                var fields = new HashMap<String,Tag>();
+                fields.put("title", savedBookText(book.title()));
+                fields.put("author", new StringTag(book.author()));
+                if (book.generation() != 0) fields.put("generation", new IntTag(book.generation()));
+                if (!book.pages().isEmpty()) fields.put("pages", savedPages(book.pages()));
+                if (book.resolved()) fields.put("resolved", new ByteTag((byte)1));
+                yield new CompoundTag(fields);
+            }
+            case HiveOccupants hive -> {
+                var bees = new ArrayList<Tag>();
+                for (var bee : hive.bees()) {
+                    var fields = new LinkedHashMap<String,Tag>();
+                    fields.put("ticks_in_hive", new IntTag(bee.ticksInHive()));
+                    fields.put("entity_data", new CompoundTag(Map.of("id", new StringTag("minecraft:bee"))));
+                    fields.put("min_ticks_in_hive", new IntTag(bee.minTicksInHive()));
+                    bees.add(new CompoundTag(fields));
+                }
+                yield new ListTag(bees.isEmpty() ? 0 : 10, bees);
+            }
+            case FireworkExplosion explosion -> saveExplosion(explosion);
+            case Fireworks fireworks -> {
+                var fields = new LinkedHashMap<String,Tag>();
+                if (fireworks.flight() != 0) fields.put("flight_duration", new ByteTag((byte)fireworks.flight()));
+                if (!fireworks.explosions().isEmpty()) fields.put("explosions", new ListTag(10,
+                        fireworks.explosions().stream().map(e -> (Tag)saveExplosion(e)).toList()));
+                yield new CompoundTag(fields);
+            }
+            case PotionValue potion -> {
+                if (potion.effects().isEmpty()&&potion.potion()==null) yield emptyCompound();
+                var fields=new LinkedHashMap<String,Tag>();
+                if(potion.potion()!=null)fields.put("potion",new StringTag(potion.potion()));
+                var effects = new ArrayList<Tag>();
+                for (var effect : potion.effects()) {
+                    effects.add(new MobEffects.Active(effect.kind(), effect.current(), List.of()).saved());
+                }
+                if(!effects.isEmpty())fields.put("custom_effects",new ListTag(10,effects));
+                yield new CompoundTag(fields);
+            }
+            case FoodValue food -> {
+                var fields = new HashMap<String,Tag>();
+                fields.put("nutrition", new IntTag(food.nutrition()));
+                fields.put("saturation", new FloatTag(food.saturation() == 0F ? 0F : food.saturation()));
+                if (food.canAlwaysEat()) fields.put("can_always_eat", new ByteTag((byte)1));
+                yield new CompoundTag(fields);
+            }
+            case DisplayProfile profile -> {
+                var fields = new HashMap<String, Tag>();
+                if (profile.name() != null) fields.put("name", new StringTag(profile.name()));
+                if (profile.id() != null) fields.put("id", new IntArrayTag(limbs(profile.id())));
+                yield new CompoundTag(fields);
+            }
+        };
     }
 
     /** HashOps.CRC32C for scalar values and registry-bound single stock enchantments. */
