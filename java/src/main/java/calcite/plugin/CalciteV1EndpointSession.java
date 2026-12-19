@@ -5,6 +5,8 @@ import java.io.UncheckedIOException;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
+import java.util.function.Supplier;
 
 /** In-memory global lifecycle for trusted hooks, not a runtime, loader or world binding. */
 public final class CalciteV1EndpointSession implements AutoCloseable {
@@ -29,9 +31,37 @@ public final class CalciteV1EndpointSession implements AutoCloseable {
         }
     }
 
+    /** Authoritative flags and unloads at the server's callback barrier. */
+    public record WorldAuthority(boolean anvilWorlds, boolean globalAuthority, Set<Long> stagedUnloads) {
+        public WorldAuthority { stagedUnloads = Set.copyOf(stagedUnloads); }
+    }
+
+    /** The server owns the registry, phase supplier and storage dispatcher. */
+    public record WorldLifecycleBinding(CalciteV1WorldLifecycleHost host, Supplier<WorldAuthority> authority,
+                                        Supplier<CalciteV1WorldView> directory) {
+        public WorldLifecycleBinding(CalciteV1WorldLifecycleHost host, Supplier<WorldAuthority> authority) {
+            this(host, authority, () -> null);
+        }
+        public WorldLifecycleBinding {
+            Objects.requireNonNull(host); Objects.requireNonNull(authority); Objects.requireNonNull(directory);
+        }
+        private CalciteV1WorldLifecycle.Snapshot snapshot() {
+            var flags = Objects.requireNonNull(authority.get());
+            return host.snapshot(flags.anvilWorlds(), flags.globalAuthority(), flags.stagedUnloads());
+        }
+        private boolean accept(CalciteV1WorldLifecycle.Batch batch) {
+            var flags = Objects.requireNonNull(authority.get());
+            return host.accept(batch, flags.anvilWorlds(), flags.globalAuthority(), flags.stagedUnloads());
+        }
+    }
+
     /** Shared owner-thread services for explicitly bound global invocations. */
     public record Services(CalciteV1PermissionService permissions, CalciteV1DataService data,
-                           CalciteV1GlobalTaskService tasks) {
+                           CalciteV1GlobalTaskService tasks, WorldLifecycleBinding worldLifecycle) {
+        public Services(CalciteV1PermissionService permissions, CalciteV1DataService data,
+                        CalciteV1GlobalTaskService tasks) {
+            this(permissions, data, tasks, null);
+        }
         public Services {
             Objects.requireNonNull(permissions); Objects.requireNonNull(data); Objects.requireNonNull(tasks);
         }
@@ -123,15 +153,23 @@ public final class CalciteV1EndpointSession implements AutoCloseable {
         }
         var token = CalciteV1.ContextToken.make(CalciteV1.Scope.GLOBAL, phase == Phase.LOAD, ++serial, 0);
         var invocation = new CalciteV1.Invocation(token, granted, features);
+        var worlds = services == null ? null : services.worldLifecycle();
         inCall = true;
         try (var permissions = services == null ? null : services.permissions().begin(invocation, plugin);
              var data = services == null ? null : openData(invocation,input);
              var tasks = services == null ? null : services.tasks().begin(invocation,plugin,tick,input);
+             var lifecycle = worlds == null ? null : CalciteV1WorldLifecycle.begin(worlds.snapshot(), invocation, plugin);
              var core = CalciteV1Core.serviceLoan(invocation,plugin,input,targets,staged,
                      permissions==null?null:permissions.records(),data==null?null:data.records(),
-                     tasks==null?null:tasks.records())) {
+                     tasks==null?null:tasks.records(), worlds==null?null:worlds.directory().get())) {
+            if (lifecycle != null) core.bindWorldLifecycle(lifecycle);
             int status = hook.invoke(new Invocation(phase, token, kind, target, input.length), core);
             if (phase == Phase.UNLOAD && status == CalciteV1.UNSUPPORTED) status = CalciteV1.OK;
+            if (lifecycle != null) {
+                var batch = lifecycle.finish(status >= 0);
+                if (status >= 0 && !batch.proposals().isEmpty() && !worlds.accept(batch))
+                    return new Result(-12, EMPTY, core.logs());
+            }
             var result=new Result(status,status>=0?core.output():EMPTY,core.logs());
             if (status>=0 && services!=null) {
                 data.finish(true);

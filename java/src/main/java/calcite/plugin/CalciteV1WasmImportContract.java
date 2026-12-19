@@ -78,6 +78,15 @@ public final class CalciteV1WasmImportContract {
             if (!f.resultType().isEmpty()) parameters.append(wire(f.resultType(), true));
             out.add(new Entry(f.id(), f.name(), parameters.toString()));
         }
+        // The separately pinned synced extension keeps the base generated catalog stable.
+        for (int id = out.size(); id < CalciteV1SyncedCatalog.FUNCTIONS.size(); id++) {
+            var f = CalciteV1SyncedCatalog.FUNCTIONS.get(id);
+            if (f.id() != out.size()) throw new IllegalStateException("non-dense synced ABI identifiers");
+            var parameters = new StringBuilder("I");
+            for (var p : f.parameters()) parameters.append(wire(p.type(), false));
+            if (!f.resultType().isEmpty()) parameters.append(wire(f.resultType(), true));
+            out.add(new Entry(f.id(), f.name(), parameters.toString()));
+        }
         return List.copyOf(out);
     }
 

@@ -134,7 +134,13 @@ public final class CalciteV1Core implements AutoCloseable {
     static CalciteV1Core serviceLoan(CalciteV1.Invocation invocation, String pluginId, byte[] input, byte[] targets,
             CalciteV1EventRegistration.Stage registration, PermissionRecords permissions,
             SessionRecords data, TaskRecords tasks) {
-        var core = new CalciteV1Core(invocation, pluginId, input, targets, null, null, null, null,
+        return serviceLoan(invocation, pluginId, input, targets, registration, permissions, data, tasks, null);
+    }
+
+    static CalciteV1Core serviceLoan(CalciteV1.Invocation invocation, String pluginId, byte[] input, byte[] targets,
+            CalciteV1EventRegistration.Stage registration, PermissionRecords permissions,
+            SessionRecords data, TaskRecords tasks, CalciteV1WorldView worlds) {
+        var core = new CalciteV1Core(invocation, pluginId, input, targets, null, null, worlds, null,
                 null, false, null, registration, data, tasks, null);
         core.permissionRecords = permissions;
         return core;
