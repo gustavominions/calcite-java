@@ -8,10 +8,16 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 public final class SavedDataMigration {
     private static final Map<String,Integer> LAST_FIX=Map.of("raids",4309,"forced_chunks",4309,
             "random_sequences",3565,"world_border",4657,"map_index",1925);
+    private static final Set<String> PLAIN_KINDS=Set.of("command_storage", "ender_dragon_fight", "game_rules",
+            "scheduled_events", "stopwatches", "wandering_trader", "weather", "world_clocks");
+    private static final Set<String> PLAIN_PATHS=Set.of("custom_boss_events", "ender_dragon_fight", "game_rules",
+            "raids", "random_sequences", "scheduled_events", "scoreboard", "stopwatches", "wandering_trader",
+            "weather", "world_border", "world_clocks", "world_gen_settings");
     private static final List<String> RAID_FIELDS=List.of(
             "Id","id","Started","started","Active","active","TicksActive","ticks_active",
             "BadOmenLevel","raid_omen_level","GroupsSpawned","groups_spawned","PreRaidTicks","cooldown_ticks",
@@ -29,14 +35,27 @@ public final class SavedDataMigration {
     }
 
     public static boolean supports(String kind) {
-        return LAST_FIX.containsKey(kind);
+        return LAST_FIX.containsKey(kind) || PLAIN_KINDS.contains(kind);
+    }
+
+    /** Selects the saved-data fixer for a namespaced storage path. A null result has no stock fixer. */
+    public static String kind(String namespace,String path) {
+        if (path.equals("command_storage")) return "command_storage";
+        if (!namespace.equals("minecraft")) return null;
+        if (path.equals("chunk_tickets")) return "forced_chunks";
+        if (path.equals("maps/last_id")) return "map_index";
+        if (path.startsWith("maps/")) return "map_data";
+        return PLAIN_PATHS.contains(path) ? path : null;
     }
 
     public static Result upgrade(String kind,CompoundTag root,int version,int to) {
         if(!supports(kind)) throw new UnsupportedOperationException("historical saved-data migration "+kind);
+        // These types have no saved-data fixes. Their payload and version are preserved.
+        if (PLAIN_KINDS.contains(kind)) return new Result(root,List.of());
         int from=Math.max(1343,version);
         if(version>=to||from>=LAST_FIX.get(kind)) return new Result(root,List.of());
-        if(kind.equals("map_index")) return new Result(new CompoundTag(Map.of("data",root)),List.of());
+        if(kind.equals("map_index")) return to >= 1925
+                ? new Result(new CompoundTag(Map.of("data",root)),List.of()) : new Result(root,List.of());
 
         Tag data=root.children().get("data");
         if(data==null) return new Result(root,List.of());

@@ -18,7 +18,6 @@ import java.util.Set;
 /** Replays detached level and saved-data migrations without reading or writing world files. */
 final class SavedDataFixOracle {
     private static final String PREFIX = "saved_data_";
-    private static final Set<String> KINDS = Set.of("raids", "forced_chunks", "random_sequences", "world_border", "map_index");
     private static final Set<String> INPUT = Set.of("type", "snbt", "version");
     record Input(CompoundTag root, int version) {}
 
@@ -52,7 +51,7 @@ final class SavedDataFixOracle {
                 throw new UnsupportedOperationException("no structure index migration in this slice");
             return Map.of("snbt", CommandSnbtPrefix.print(fixed));
         }
-        if (!type.startsWith(PREFIX) || !KINDS.contains(type.substring(PREFIX.length())))
+        if (!type.startsWith(PREFIX) || !SavedDataMigration.supports(type.substring(PREFIX.length())))
             throw new UnsupportedOperationException("outside the SNBT saved-data migration slice");
         var decoded = decode(input, blobs);
         var fixed = SavedDataMigration.upgrade(type.substring(PREFIX.length()), decoded.root(), decoded.version(), MinecraftProtocol.DATA_VERSION);
@@ -63,7 +62,7 @@ final class SavedDataFixOracle {
         // The detached literal label slice covers JSON unflattening and the next two
         // text-component migrations, but not typed items in hover events.
         int from = input.version();
-        if (from < 4289 || from >= 4292 || !(input.root().children().get("data") instanceof CompoundTag data))
+        if (from >= 4292 || !(input.root().children().get("data") instanceof CompoundTag data))
             throw new UnsupportedOperationException("outside the historical boss-event label slice");
         var events = new LinkedHashMap<>(data.children());
         events.replaceAll((name, record) -> {
