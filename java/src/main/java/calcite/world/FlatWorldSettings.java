@@ -109,6 +109,13 @@ public final class FlatWorldSettings {
         return List.copyOf(fills);
     }
 
+    NoiseTerrain.Column column(NoiseTerrain.Level level, boolean adjusted) {
+        var p=ChunkProperties.vanilla26_4_1();
+        return new FlatTerrain(level.minY(),level.height(),adjusted?adjustedLayers():layers,
+                s->p.height(s,MOTION_BLOCKING.mask()),s->p.height(s,OCEAN_FLOOR_WG.mask()),
+                s->p.height(s,WORLD_SURFACE_WG.mask())).column();
+    }
+
     public NoiseTerrain.Chunk terrain(NoiseTerrain.Level level, boolean adjusted) {
         var p=ChunkProperties.vanilla26_4_1();
         return new FlatTerrain(level.minY(),level.height(),adjusted?adjustedLayers():layers,

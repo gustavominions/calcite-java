@@ -319,7 +319,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         public TicketedStockSimulation simulation(String dimension){return world(dimension).simulation;}
         public long gameTime(){check();return timeline.gameTime;}
         public WorldClockBanks clocks(){check();return timeline.clocks;}
-        public calcite.wire.PlayJoinPackets.DifficultyChange difficulty(){check();return timeline.difficulty;}
+        @Override public java.util.Optional<calcite.wire.PlayJoinPackets.DifficultyChange> difficulty(){check();return java.util.Optional.of(timeline.difficulty);}
         public boolean changeDifficulty(calcite.wire.PlayJoinPackets.Difficulty value){check();return timeline.difficulty(value);}
         public java.util.Optional<byte[]> drainDifficultyUpdate(){check();return timeline.drainDifficulty();}
         public PreparedCohortService.TicketedWorld.ClockChange changeClock(String name,boolean add,int amount) {

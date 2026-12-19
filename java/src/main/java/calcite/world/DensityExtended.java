@@ -21,8 +21,8 @@ final class DensityExtended {
     static DirectDensitySlice.Root findTop(DirectDensitySlice.Root density, DirectDensitySlice.Root upper,
                                            int lower, int cell) {
         if (cell <= 0) throw new IllegalArgumentException("positive surface cell height required");
-        var u=upper.range();
-        TerrainNoise.Range range=u==null?null:new TerrainNoise.Range(lower,Math.max((float)lower,u.max()));
+        var upperRange=upper.range();
+        TerrainNoise.Range range=upperRange==null?null:new TerrainNoise.Range(lower,Math.max((float)lower,upperRange.max()));
         return new DirectDensitySlice.Root((density.axes()|upper.axes())&~2, range, (x, y, z) -> {
             float u = upper.sampler().sample(x, y, z);
             int top = (int) Math.floor((double) (u / (float) cell)) * cell;

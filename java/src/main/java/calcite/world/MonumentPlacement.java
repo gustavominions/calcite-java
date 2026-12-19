@@ -895,4 +895,5 @@ final class MonumentPlacement {
         elder(p, 11, 5, 13, random);
         }
     }
+}
 

@@ -281,7 +281,8 @@ final class OnlineServer {
         var book = PlayerRecipeBook.fromSaved(catalog.catalog(), data);
         if (book.isEmpty() && data.children().containsKey("recipeBook")) throw new ProtocolException("unsupported saved recipe book");
         var restored = book.orElseGet(() -> PlayerRecipeBook.fromDecoded(catalog.catalog(), List.of(), List.of(), settings));
-        var recipes = new PreparedJoinPresentation.Recipes(update.update(), restored.settings(), restored.snapshot());
+        var recipes = new PreparedJoinPresentation.Recipes(update.update(), restored.settings(),
+                calcite.wire.PlayRecipeBookPackets.packAdd(restored.snapshot()));
         var effects = PlayerEffectPresentation.capture(PlayerEffects.read(data), List.of(), false, false);
         return new PreparedJoinPresentation.OwnerView(new WireServer.Status(capacity, count, "Calcite Java"), permission, 2, 0,
                 rate.snapshot(), recipes, effects, new PreparedOverworldEnvironment.Levels(0, 0, 0, 0),

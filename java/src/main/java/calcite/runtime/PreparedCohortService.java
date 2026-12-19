@@ -401,7 +401,12 @@ public final class PreparedCohortService {
                                 slot.write=storage.submit(()->owner!=null&&owner.flushVerifiedPose(allowed));
                             }
                             if(slot.write.isDone()){
-                                collect(slot,exits);gates.remove(slot);permits.release();
+                                try{collect(slot,exits);}
+                                catch(InterruptedException interrupted){
+                                    Thread.currentThread().interrupt();
+                                    throw new IOException("cohort storage collection interrupted",interrupted);
+                                }
+                                gates.remove(slot);permits.release();
                             }
                         }else if(slot.owner!=null&&!slot.closed){
                             try{
@@ -417,9 +422,9 @@ public final class PreparedCohortService {
                     if(publications!=null){
                         var changes=publications.drain();
                         for(var owner:live){
-                            var packets=new ArrayList<byte[]>();
-                            for(var change:changes)if(owner.seesChunk(change.dimension(),change.column()))packets.add(change.body());
-                            if(!packets.isEmpty())owner.sendPeer(packets);
+                            var publishedPackets=new ArrayList<byte[]>();
+                            for(var change:changes)if(owner.seesChunk(change.dimension(),change.column()))publishedPackets.add(change.body());
+                            if(!publishedPackets.isEmpty())owner.sendPeer(publishedPackets);
                         }
                     }
                     if(worldFactory!=null) {

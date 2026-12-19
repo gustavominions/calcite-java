@@ -138,7 +138,7 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
                 return world.drainClockUpdates(registry);
             }
             public java.util.Optional<calcite.wire.PlayJoinPackets.DifficultyChange> difficulty() {
-                return java.util.Optional.of(world.difficulty());
+                return world.difficulty();
             }
             public boolean changeDifficulty(calcite.wire.PlayJoinPackets.Difficulty value) {
                 return world.changeDifficulty(value);
@@ -158,7 +158,7 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
             public void close() throws IOException {
                 long time = world.gameTime();
                 var clocks = world.clocks();
-                var difficulty=world.difficulty().difficulty();
+                var difficulty=world.difficulty().orElseThrow().difficulty();
                 world.close();
                 clockSave.flush(time, clocks, Instant.now().toEpochMilli(),difficulty);
             }

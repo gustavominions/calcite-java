@@ -106,7 +106,7 @@ public final class StockStructureTemplates {
                     int state=integer(data.get("state"));
                     if(pos.size()!=3||state<0||state>=states.size()) throw new IllegalArgumentException("invalid template block");
                     rows.add(new Block(integer(pos.get(0)),integer(pos.get(1)),integer(pos.get(2)),
-                            registry.decode(states.get(state)),data.get("nbt") instanceof CompoundTag nbt?nbt:null));
+                            registry.decode(states.get(state)),data.get("nbt") instanceof CompoundTag blockNbt?blockNbt:null));
                 }
                 rows.sort(Comparator.comparingInt(Block::y).thenComparingInt(Block::x).thenComparingInt(Block::z));
                 result.add(List.copyOf(rows));

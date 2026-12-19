@@ -134,7 +134,7 @@ public final class PlayEntityMetadata {
             fields.add(new Field(index,value));
         }
     }
-    private static EntityEffectParticles readEffectParticles(PacketReader r,int slot)throws ProtocolException {
+    private static Value readEffectParticles(PacketReader r,int slot)throws ProtocolException {
         effectSlot(slot);
         int count=r.count(64);
         if(count==0)return new EntityEffectParticles(OptionalInt.empty());

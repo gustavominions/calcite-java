@@ -2,7 +2,6 @@ package calcite.runtime;
 
 import calcite.game.AuthoritativeMovement;
 import calcite.game.CombatRules;
-import calcite.game.PlayMotionBinding;
 import calcite.game.Vec3;
 import calcite.wire.PackedVelocity;
 import calcite.wire.PinnedVanillaRegistrySnapshot;
@@ -15,7 +14,7 @@ import java.util.*;
 final class LiveMobDamage {
     private LiveItemEntities source;
     private long last;
-    List<byte[]> tick(LiveItemEntities items,PlayMotionBinding motion,StockPlayVitals vitals,
+    List<byte[]> tick(LiveItemEntities items,AuthoritativeMovement motion,StockPlayVitals vitals,
                       StockPlayInventoryOwner inventory,PinnedVanillaRegistrySnapshot registry,int entity,
                       int difficulty,boolean canDie)throws IOException{
         if(source!=items){
@@ -46,7 +45,9 @@ final class LiveMobDamage {
                         "minecraft:knockback_resistance",0),0,1);
                 var velocity=CombatRules.knockMotion(new CombatRules.Knock(CombatRules.Kind.HURT,.4,resistance,
                         new Vec3(dx,0,dz)),p.physics().velocity(),p.physics().onGround()).orElse(p.physics().velocity());
-                motion.velocity(velocity);
+                var old=p.physics();
+                motion.updatePhysics(new AuthoritativeMovement.Physics(old.position(),velocity,old.onGround(),
+                        old.horizontalCollision(),old.verticalCollision(),old.verticalBelow(),old.supportingBlock(),old.blockless()));
                 out.add(PlayEntityPackets.write(new PlayEntityPackets.Velocity(entity,false,
                         new PackedVelocity.Vec(velocity.x(),velocity.y(),velocity.z()))));
             }

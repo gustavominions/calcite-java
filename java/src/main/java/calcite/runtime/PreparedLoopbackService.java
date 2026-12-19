@@ -141,7 +141,7 @@ public final class PreparedLoopbackService {
                 awaitExchange(exchange,policy.drainTimeout());
                 var owner=gate.current();
                 if(owner==null)throw new IOException("loopback exchange completed without a prepared owner");
-                boolean saved=storageResult(storage.submit(owner::flushVerifiedPose));
+                boolean saved=storageResult(storage.submit((java.util.concurrent.Callable<Boolean>)owner::flushVerifiedPose));
                 return new Completion(ticks.completedTicks(),saved);
             }catch(IOException|InterruptedException|RuntimeException|Error failure){
                 if(!exchange.isDone()) {

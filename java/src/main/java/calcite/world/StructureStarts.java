@@ -89,7 +89,7 @@ final class StructureStarts {
         this.assets=assets;this.surfaces=surfaces;this.placement=placement;this.seed=seed;this.level=level;
         jigsawPools=pools;possibleBiomes=Set.copyOf(source.possibleBiomes());
         sea=-63;noiseBottom=level.minY();gen=new CarverProviders.Bounds(level.minY(),level.height(),sea);
-        terrain=null;flatColumn=flat.terrain(level,true).column();
+        terrain=null;flatColumn=flat.column(level,true);
         biomes=source.resolver(new ClimateRouter("minecraft:overworld",seed));
     }
     private NoiseTerrain.Column column(int x,int z) {

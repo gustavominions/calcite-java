@@ -296,8 +296,8 @@ public final class PreparedWorldPlay implements AutoCloseable {
         if(ticketWorld!=null) {
             var difficulty=ticketWorld.difficulty();
             if(difficulty.isPresent()) {
-                var p=bootstrap.prefix();
-                var prefix=new calcite.wire.PlayJoinPackets.Prefix(p.login(),difficulty.orElseThrow(),p.abilities(),p.heldSlot());
+                var oldPrefix=bootstrap.prefix();
+                var prefix=new calcite.wire.PlayJoinPackets.Prefix(oldPrefix.login(),difficulty.orElseThrow(),oldPrefix.abilities(),oldPrefix.heldSlot());
                 bootstrap=new PlayJoinBootstrap.Bootstrap(prefix,bootstrap.recipes(),bootstrap.permissions(),bootstrap.commands(),
                         bootstrap.bookSettings(),bootstrap.book(),bootstrap.position(),bootstrap.data());
             }
@@ -991,7 +991,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
 
     /** Apply a paired, authorized ordinary attack on the shared world owner. */
     private byte[] peerHurtAnimation;
-    Optional<UUID> residentTarget(int entity) {
+    Optional<UUID> residentTarget(int entity)throws IOException {
         bindOwner();
         if(ticketWorld==null||entry==null||residentMobTracker==null||!residentMobTracker.knows(entity))return Optional.empty();
         var items=ticketWorld.liveItems(currentDimension(entry.join().dimension())).orElse(null);

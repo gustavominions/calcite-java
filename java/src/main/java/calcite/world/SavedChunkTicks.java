@@ -47,6 +47,10 @@ public final class SavedChunkTicks {
     }
 
     /** Read current valid tick entries, without making the chunk tick or rebasing its delays. */
+    public Queues read(calcite.world.ChunkPos chunk, CompoundTag root) {
+        return read(new ChunkPos(chunk.x(),chunk.z()),root);
+    }
+
     public Queues read(ChunkPos chunk, CompoundTag root) {
         return new Queues(read(chunk, root.children().get("block_ticks"), blocks),
                 read(chunk, root.children().get("fluid_ticks"), fluids));

@@ -68,7 +68,7 @@ final class MineshaftPlacement {
     private boolean air(int s){return ChunkProperties.vanilla26_4_1().air(s);}
     private boolean replaceable(int s) {
         String n=FeatureFacts.block(s);
-        return air(s)||facts.liquid(s)!=0||n.equals("minecraft:glow_lichen")||n.equals("minecraft:seagrass")||n.equals("minecraft:tall_seagrass");
+        return air(s)||facts.liquid(s)||n.equals("minecraft:glow_lichen")||n.equals("minecraft:seagrass")||n.equals("minecraft:tall_seagrass");
     }
     private void put(int s,int x,int y,int z) {
         var p=pos(x,y,z);if(!inside(p))return;
@@ -102,11 +102,11 @@ final class MineshaftPlacement {
         int y0=Math.max(bounds.minY()-1,region.level().minY()+1),y1=Math.min(bounds.maxY()+1,region.level().topExclusive()-1);
         if(blocking.contains(region.biome(new FeatureRegion.Pos((x0+x1)/2,(y0+y1)/2,(z0+z1)/2))))return true;
         for(int x=x0;x<=x1;x++)for(int z=z0;z<=z1;z++)
-            if(facts.liquid(world(x,y0,z))!=0||facts.liquid(world(x,y1,z))!=0)return true;
+            if(facts.liquid(world(x,y0,z))||facts.liquid(world(x,y1,z)))return true;
         for(int x=x0;x<=x1;x++)for(int y=y0;y<=y1;y++)
-            if(facts.liquid(world(x,y,z0))!=0||facts.liquid(world(x,y,z1))!=0)return true;
+            if(facts.liquid(world(x,y,z0))||facts.liquid(world(x,y,z1)))return true;
         for(int z=z0;z<=z1;z++)for(int y=y0;y<=y1;y++)
-            if(facts.liquid(world(x0,y,z))!=0||facts.liquid(world(x1,y,z))!=0)return true;
+            if(facts.liquid(world(x0,y,z))||facts.liquid(world(x1,y,z)))return true;
         return false;
     }
     private int world(int x,int y,int z){return region.state(new FeatureRegion.Pos(x,y,z));}
