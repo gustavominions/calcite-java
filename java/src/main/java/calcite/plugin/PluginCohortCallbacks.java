@@ -33,6 +33,8 @@ public final class PluginCohortCallbacks implements PreparedCohortService.AfterT
         next.beforeTick(tick);
     }
 
+    @Override public boolean allowPlayer(UUID id) { return next.allowPlayer(id); }
+
     @Override public boolean continuePlaying(long tick, List<PreparedCohortService.Player> players) throws IOException {
         var current = new LinkedHashMap<UUID, PreparedCohortService.Player>();
         for (var player : players) current.put(player.id(), player);

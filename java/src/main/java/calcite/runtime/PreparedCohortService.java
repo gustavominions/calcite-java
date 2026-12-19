@@ -44,6 +44,7 @@ public final class PreparedCohortService {
         boolean continuePlaying(long tick,List<Player> players)throws IOException;
         default void beforeTick(long tick)throws IOException {}
         default void stopped()throws IOException {}
+        default boolean allowPlayer(UUID id){return true;}
         /** Runs on the world owner for a paired, in-range player interaction. */
         default void interacted(Interaction interaction)throws IOException {}
     }
@@ -215,7 +216,10 @@ public final class PreparedCohortService {
                                 collect(slot,exits);gates.remove(slot);permits.release();
                             }
                         }else if(slot.owner!=null&&!slot.closed){
-                            try{slot.owner.tick(TimeUnit.NANOSECONDS.toMillis(now));live.add(slot.owner);}
+                            try{
+                                if(!afterTick.allowPlayer(slot.owner.peerId())){slot.closeOwner();continue;}
+                                slot.owner.tick(TimeUnit.NANOSECONDS.toMillis(now));live.add(slot.owner);
+                            }
                             catch(RuntimeException failure){slot.failure=failure;slot.closeOwner();}
                         }
                     }

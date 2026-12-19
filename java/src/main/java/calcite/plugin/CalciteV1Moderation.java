@@ -123,6 +123,8 @@ public final class CalciteV1Moderation {
             long now = snapshot.nowMillis();
             if (expires != 0 && (expires <= now || expires < 0 || expires > LAST_EXPIRY)) return -1;
             if (active(id) != null) return -12;
+            if (!snapshot.bans().containsKey(id) && snapshot.bans().size() + snapshot.pending().size() + changes.size() >= MAX_BANS)
+                return -15;
             Long deadline = expires == 0 ? null : ((expires + 999) / 1000) * 1000;
             return stage(new Create(id, name, plugin, (now / 1000) * 1000, deadline,
                     reason.isEmpty() ? null : reason, expires != 0),
