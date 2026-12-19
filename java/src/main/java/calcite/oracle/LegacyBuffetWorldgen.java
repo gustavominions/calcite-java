@@ -15,7 +15,7 @@ import java.util.Set;
 
 import static calcite.oracle.FlatWorldgenDataFixOracle.with;
 
-/** Strict stock fixed/layered buffet settings, not the old lenient JSON grammar. */
+/** Typed buffet settings after the legacy options have been read. */
 final class LegacyBuffetWorldgen {
     private static final String OVERWORLD = "minecraft:overworld";
     private static final String FIXED = "minecraft:fixed";
@@ -58,18 +58,17 @@ final class LegacyBuffetWorldgen {
         var base = LegacyWorldgenSettings.upgrade(with(input, "generatorName", string("default")), from);
         var source = fields(options.get("biome_source"), Set.of("type", "options"));
         String type = options.containsKey("biome_source") ? text(source.get("type")) : FIXED;
-        var opts = fields(source.get("options"), Set.of("biomes"));
         CompoundTag biomes;
         if (type.equals(LAYERED) && !source.containsKey("options"))
             biomes = new CompoundTag(Map.of("type", string("minecraft:multi_noise"), "preset", string(OVERWORLD)));
         else if (type.equals(FIXED)) {
             String name = OCEAN;
-            if (opts.containsKey("biomes")) {
-                if (!(opts.get("biomes") instanceof ListTag list) || list.elements().size() > 16) throw outside();
-                for (Tag entry : list.elements()) biome(entry);
-                if (!list.elements().isEmpty()) name = biome(list.elements().getFirst());
-            }
+            if (source.get("options") instanceof CompoundTag opts && opts.children().get("biomes") instanceof ListTag list
+                    && !list.elements().isEmpty() && list.elements().getFirst() instanceof StringTag first) name = biome(first);
             biomes = new CompoundTag(Map.of("type", string(FIXED), "biome", string(name)));
+        } else if (type.equals("minecraft:checkerboard")) {
+            // The older options are the remainder beside the newer checkerboard fields.
+            biomes = new CompoundTag(source);
         } else throw outside();
         var noise = new CompoundTag(Map.of("type", string("minecraft:noise"), "settings", string(settings),
                 "seed", base.children().get("seed"), "biome_source", biomes));
