@@ -67,6 +67,9 @@ public final class PlayParticlePackets {
         public static Optional<Type> byKey(String key) {
             return Optional.ofNullable(TYPES_BY_KEY.get(key));
         }
+        public static Optional<Type> byId(int id) {
+            return id < 0 || id >= TYPES.length ? Optional.empty() : Optional.of(TYPES[id]);
+        }
     }
     private static final Type[] TYPES = Type.values();
     private static final java.util.Map<String, Type> TYPES_BY_KEY = java.util.Arrays.stream(TYPES)

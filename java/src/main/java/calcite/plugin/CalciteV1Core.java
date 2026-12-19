@@ -1,9 +1,11 @@
 package calcite.plugin;
 
+import calcite.game.MobEffects;
 import calcite.runtime.StatisticRegistry;
 import calcite.runtime.StatisticRegistry.Builtin;
 import calcite.wire.NbtCodec;
 import calcite.wire.PacketReader;
+import calcite.wire.PlayParticlePackets;
 import calcite.wire.ScalarItemStacks;
 import calcite.wire.ScalarItemStacks.Component;
 import calcite.wire.StockItemEnchantments;
@@ -48,6 +50,11 @@ public final class CalciteV1Core implements AutoCloseable {
     private static final int REGISTRY_COUNT = 25;
     private static final int ITEM_REGISTRY = 1;
     private static final int BLOCK_ENTITY_REGISTRY = 3;
+    private static final int FLUID_REGISTRY = 4;
+    private static final int SOUND_REGISTRY = 7;
+    private static final int PARTICLE_REGISTRY = 8;
+    private static final int EFFECT_REGISTRY = 9;
+    private static final List<String> STOCK_FLUIDS = List.of("minecraft:empty", "minecraft:water", "minecraft:lava");
     private static final int ITEM_COMPONENT_REGISTRY = 11;
     private static final List<Component> INSPECTABLE_ITEM_COMPONENTS = List.of(
             Component.DAMAGE, Component.REPAIR_COST, Component.UNBREAKABLE, Component.GLINT_OVERRIDE,
@@ -955,6 +962,14 @@ public final class CalciteV1Core implements AutoCloseable {
         int id;
         if (registry == BLOCK_ENTITY_REGISTRY) {
             id = VanillaWorldRegistries.v26_4_1().blockEntityType(name);
+        } else if (registry == FLUID_REGISTRY) {
+            id = STOCK_FLUIDS.indexOf(name);
+        } else if (registry == SOUND_REGISTRY) {
+            id = ScalarItemStacks.builtin().stockSoundId(name);
+        } else if (registry == PARTICLE_REGISTRY) {
+            id = PlayParticlePackets.Type.byKey(name).map(PlayParticlePackets.Type::ordinal).orElse(-1);
+        } else if (registry == EFFECT_REGISTRY) {
+            id = MobEffects.find(name).map(MobEffects.Kind::id).orElse(-1);
         } else if (registry == ITEM_COMPONENT_REGISTRY) {
             id = inspectableItemComponentId(ScalarItemStacks.builtin(), name);
             if (id < 0) return CalciteV1.UNSUPPORTED;
@@ -980,6 +995,15 @@ public final class CalciteV1Core implements AutoCloseable {
         if (registry == BLOCK_ENTITY_REGISTRY) {
             try { name = VanillaWorldRegistries.v26_4_1().blockEntityName(id); }
             catch (IndexOutOfBoundsException unknown) { return BAD_HANDLE; }
+        } else if (registry == FLUID_REGISTRY) {
+            name = id < STOCK_FLUIDS.size() ? STOCK_FLUIDS.get(id) : null;
+        } else if (registry == SOUND_REGISTRY) {
+            var items = ScalarItemStacks.builtin();
+            name = id < items.stockSoundCount() ? items.stockBreakSoundName(id) : null;
+        } else if (registry == PARTICLE_REGISTRY) {
+            name = PlayParticlePackets.Type.byId(id).map(PlayParticlePackets.Type::key).orElse(null);
+        } else if (registry == EFFECT_REGISTRY) {
+            name = id < MobEffects.REGISTRY.size() ? "minecraft:" + MobEffects.REGISTRY.get(id).path() : null;
         } else if (registry == ITEM_COMPONENT_REGISTRY) {
             var items = ScalarItemStacks.builtin();
             if (id >= items.componentCount()) return BAD_HANDLE;
