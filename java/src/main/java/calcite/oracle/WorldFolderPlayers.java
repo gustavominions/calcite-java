@@ -176,10 +176,12 @@ final class WorldFolderPlayers {
     }
 
     private Tag block(Tag raw,int depth) {
+        if(depth>16) throw unported("block entity recursion");
         if(!(raw instanceof CompoundTag block)) return raw;
         var fields=fresh(block.children());
         if(!(fields.get("id") instanceof StringTag id)) throw unported("untyped historical item block entity");
-        if(id.value().equals("minecraft:mob_spawner")) {
+        String kind=id.value();
+        if(kind.equals("minecraft:mob_spawner")) {
             if(fields.containsKey("SpawnData")) fields.put("SpawnData",spawn(fields.get("SpawnData"),depth+1));
             if(fields.containsKey("SpawnPotentials")) fields.put("SpawnPotentials",mapped(fields.get("SpawnPotentials"),v -> {
                 if(!(v instanceof CompoundTag r)) return v;
@@ -187,9 +189,18 @@ final class WorldFolderPlayers {
                 if(e.containsKey("data")) e.put("data",spawn(e.get("data"),depth+1));
                 return new CompoundTag(copy(e));
             }));
-        } else if(!Set.of("minecraft:chest","minecraft:shulker_box").contains(id.value()))
-            throw unported("historical typed item block entity "+id.value());
-        return new CompoundTag(writtenChoice(fields,List.of("components")));
+        } else if(Set.of("minecraft:chest","minecraft:trapped_chest","minecraft:shulker_box","minecraft:barrel",
+                "minecraft:furnace","minecraft:smoker","minecraft:blast_furnace","minecraft:hopper",
+                "minecraft:dispenser","minecraft:dropper","minecraft:brewing_stand","minecraft:campfire",
+                "minecraft:chiseled_bookshelf","minecraft:crafter","minecraft:shelf").contains(kind)) {
+            if(fields.containsKey("Items")) fields.put("Items",mapped(fields.get("Items"),v -> item(v,depth+1)));
+        } else if(kind.equals("minecraft:jukebox")) {
+            if(fields.containsKey("RecordItem")) fields.put("RecordItem",item(fields.get("RecordItem"),depth+1));
+        } else if(!Set.of("minecraft:sign","minecraft:hanging_sign","minecraft:beacon","minecraft:end_gateway",
+                "minecraft:brushable_block","minecraft:suspicious_sand").contains(kind))
+            throw unported("historical typed item block entity "+kind);
+        return HistoricalBlockEntities.upgrade(new CompoundTag(writtenChoice(fields,List.of("components"))),
+                kind,version,MinecraftProtocol.DATA_VERSION);
     }
 
     private Tag spawn(Tag raw,int depth) {
