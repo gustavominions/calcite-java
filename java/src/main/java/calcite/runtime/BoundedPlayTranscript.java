@@ -110,6 +110,16 @@ public final class BoundedPlayTranscript {
         private PlayClientOptions options;
         private PlayOptionsAudience.Member optionsMember;
         private PeerInput peerInput;
+        private PlayItemUseIngress itemUse;
+
+        /** Bind the admitted player's authoritative item world before Play begins. */
+        public Session withItemUse(calcite.game.PlayerItemUse.World<?> world) throws ProtocolException {
+            if (view.layout().isPresent() || itemUse != null || localEdit != null || respawn != null)
+                throw new ProtocolException("item use requires a fixed active Play owner");
+            itemUse = new PlayItemUseIngress(world, motion, digging);
+            itemUse.attach();
+            return this;
+        }
 
         @FunctionalInterface interface PeerInput {
             void receive(calcite.wire.PlayPeerInteraction.Request request)throws IOException;
@@ -257,7 +267,7 @@ public final class BoundedPlayTranscript {
 
         /** Reuse the same fixed editable owner for staged use or its single opted-in peer. */
         Session withPreparedLocalEdit(PreparedWorldEdit edit, boolean peerPlacement) throws ProtocolException {
-            if(view.layout().isPresent()||realm==null||localEdit!=null||vitals!=null||distance!=null||
+            if(view.layout().isPresent()||realm==null||localEdit!=null||itemUse!=null||vitals!=null||distance!=null||
                     optionsSetup!=null||inventory!=null||held!=null||digging!=null||orb!=null||respawn!=null)
                 throw new ProtocolException("prepared local editing requires a fixed headless session");
             edit.installProjection(realm,motion,saved);
@@ -314,7 +324,7 @@ public final class BoundedPlayTranscript {
             }
         }
         @Override public void close(){
-            try{if(optionsMember!=null)optionsMember.close();if(orb!=null)orb.close();saved.close();}
+            try{if(itemUse!=null)itemUse.close();if(optionsMember!=null)optionsMember.close();if(orb!=null)orb.close();saved.close();}
             finally{
                 try{if(distance!=null)distance.close();}
                 finally{if(anchorLive){respawn.target().drainAnchor();anchorLive=false;}}
@@ -609,6 +619,7 @@ public final class BoundedPlayTranscript {
             }
             var outputs=new TickOutput();s.motion.beginOwnerTick();
             if(s.digging!=null)s.digging.beginNetworkTick(outputs::add,s.view::sent);
+            if(s.itemUse!=null)s.itemUse.beginTick(outputs::add);
             if(s.localEdit!=null)s.localEdit.beginPlayback(outputs::add,s.view::sent);
             // Do not process any packet concurrently with the mutable gameplay or chunk view.
             for(int i=0;i<inboundCount;i++){
@@ -664,6 +675,8 @@ public final class BoundedPlayTranscript {
                 else if(PlayMotionBinding.supports(id))apply(e,s.motion.receive(packet),outputs);
                 else if(id==PlayPlayerAbilitiesRequest.ID&&s.motion.ownsFlightInput())apply(e,s.motion.receiveFlightRequest(packet),outputs);
                 else if(id==PlayHeldInputPackets.INPUT&&s.motion.ownsOnFootInput())apply(e,s.motion.receiveOnFootInput(packet),outputs);
+                else if(s.itemUse!=null&&id==calcite.wire.PlayItemUsePackets.ID)s.itemUse.receive(packet);
+                else if(s.itemUse!=null&&s.itemUse.release(id,packet)){}
                 else if(s.inventory!=null&&PlayInventoryIngress.supports(id))s.inventory.receive(id,packet,outputs::add);
                 else if(s.held!=null&&PlayHeldIngress.supports(id))s.held.receive(packet,outputs::add,e.viewer);
                 else if(s.digging!=null&&s.digging.supports(id))s.digging.receive(id,packet,outputs::add,s.view::sent);
@@ -676,6 +689,7 @@ public final class BoundedPlayTranscript {
                 else throw new ProtocolException("unsupported Play transcript packet "+id);
             }
             if(s.held!=null)s.held.tick();
+            if(s.itemUse!=null)s.itemUse.tick();
             if(s.digging!=null)s.digging.tickGameMode(outputs::add,s.view::sent);
             if(s.localEdit!=null)s.localEdit.applyStaged(outputs::add,s.view::sent);
             var end=s.motion.endOwnerTick(true);apply(e,end,outputs);

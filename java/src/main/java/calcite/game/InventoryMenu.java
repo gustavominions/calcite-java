@@ -4,6 +4,8 @@ import calcite.wire.PlayContainerPackets.HashedStack;
 import calcite.wire.PlayContainerPackets.Header;
 import calcite.wire.PlayContainerPackets.Input;
 import calcite.wire.PlayContainerPackets.Predictions;
+import calcite.wire.ScalarItemStacks;
+import calcite.wire.ScalarItemStacks.Stack;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -99,6 +101,10 @@ public final class InventoryMenu<S> {
     }
 
     private final World<S> world;
+    @FunctionalInterface private interface PickupOverride {
+        ActionOutcome apply(int slot, boolean primary);
+    }
+    private final PickupOverride pickupOverride;
     private final List<Remote<S>> remote = new ArrayList<>(Collections.nCopies(SIZE, null));
     private final List<S> last = new ArrayList<>(Collections.nCopies(SIZE, null));
     private final QuickCraft<S> quickCraft = new QuickCraft<>();
@@ -107,9 +113,22 @@ public final class InventoryMenu<S> {
     private boolean suppressed, synced;
 
     public InventoryMenu(World<S> world, int initialState) {
+        this(world, initialState, null);
+    }
+
+    private InventoryMenu(World<S> world, int initialState, PickupOverride pickupOverride) {
         this.world = Objects.requireNonNull(world);
+        this.pickupOverride = pickupOverride;
         if ((initialState & 32767) != initialState) throw new IllegalArgumentException("state must be 15 bits");
         state = initialState;
+    }
+
+    /** Creates a stock menu with bundle pickup behavior on the ordinary click path. */
+    public static InventoryMenu<Stack> stock(World<Stack> world, int initialState,
+                                              ScalarItemStacks items, BundleContents.Interaction selection) {
+        var bundles = new BundleContents(items);
+        Objects.requireNonNull(selection);
+        return new InventoryMenu<>(world, initialState, (slot, primary) -> bundles.pickup(world, selection, slot, primary));
     }
 
     public World<S> world() { return world; }
@@ -302,7 +321,8 @@ public final class InventoryMenu<S> {
         }
         if (h.input() != Input.PICKUP) return world.specialClick(h);
         if (h.button() != 0 && h.button() != 1) return ActionOutcome.DONE;
-        ActionOutcome override = world.pickupOverride(h.slot(), h.button() == 0);
+        ActionOutcome override = pickupOverride == null ? null : pickupOverride.apply(h.slot(), h.button() == 0);
+        if (override == null) override = world.pickupOverride(h.slot(), h.button() == 0);
         if (override != null) return override;
         if (!world.ordinaryPickup(h.slot())) return world.specialClick(h);
         pickup(h.slot(), h.button() == 0);

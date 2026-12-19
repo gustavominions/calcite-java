@@ -129,6 +129,14 @@ public final class AuthoritativeMovement {
         lastGood = physics.position();
     }
 
+    /** Apply the look carried by a use-item packet without changing position or velocity. */
+    public void useItemRotation(float yaw, float pitch) {
+        float y = facing.yaw(), x = facing.pitch();
+        if (Float.isFinite(yaw)) y = wrap(yaw) % 360F;
+        if (Float.isFinite(pitch)) x = clamp(wrap(pitch), -90F, 90F) % 360F;
+        facing = new Angles(y, x);
+    }
+
     /** Called after the player's tick; the loading timeout advances only if its own tick ran. */
     public Result endServerTick(boolean playerTickRan) {
         if (disconnected != null) return disconnected(disconnected);

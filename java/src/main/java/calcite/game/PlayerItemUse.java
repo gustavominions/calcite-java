@@ -1,0 +1,173 @@
+package calcite.game;
+
+import calcite.game.PlayerBlockUse.Hand;
+import calcite.wire.ScalarItemStacks.FoodValue;
+import java.util.List;
+import java.util.Objects;
+import java.util.random.RandomGenerator;
+
+/** Owner-thread consumable use, including held-stack changes, completion and cooldowns. */
+public final class PlayerItemUse<S> {
+    public record Cooldown(String group, float seconds) {}
+    public record Consumable(float seconds, boolean drinks, boolean particles, ConsumeEffects.Sound sound,
+                             FoodValue food, List<ConsumeEffects.Effect> effects, Cooldown cooldown) {
+        public Consumable {
+            if (!(seconds >= 0F) || !Float.isFinite(seconds)) throw new IllegalArgumentException("invalid use duration");
+            effects = List.copyOf(effects);
+        }
+        public int ticks() { return (int)(seconds * 20F); }
+        public boolean emits(int remaining) {
+            int ticks = ticks();
+            return ticks - remaining > (int)((float)ticks * .21875F) && remaining % 4 == 0;
+        }
+    }
+
+    public interface World<S> {
+        S held(Hand hand);
+        void setHeld(Hand hand, S stack);
+        boolean sameItem(S a, S b);
+        boolean sameStack(S a, S b);
+        int count(S stack);
+        S withCount(S stack, int count);
+        String itemId(S stack);
+        Consumable consumable(S stack);
+        PlayerStatus status();
+        PlayerEffects<S> effects();
+        PlayerEffects.State effectState();
+        ItemCooldowns cooldowns();
+        RandomGenerator random();
+        boolean spectator();
+        boolean invulnerable();
+        boolean infiniteMaterials();
+        default boolean enabled(S stack) { return true; }
+        /** Plugin cancellation and any replacement of the held stack are checked before consumption. */
+        default boolean allowConsume(Hand hand, S stack) { return true; }
+        default boolean livingFactsAvailable() { return true; }
+        default void started(Hand hand, S stack, int ticks) {}
+        default void stopped(Hand hand, S stack) {}
+        default void usingTick(Hand hand, S stack) {}
+        default void emit(Consumable consumable, int particles) {}
+        default void finishedAnimation() {}
+        default void used(S stack) {}
+        /** Potion, stew and other listeners, in their component iteration order. */
+        default void otherConsumeListeners(S stack) {}
+        default void instantEffect(MobEffects.Active effect, S source) {}
+        default void removeEffectTag(String tag) {}
+        default void teleport(float diameter, boolean directionalParticles) {}
+        default void playSound(ConsumeEffects.Sound sound) {}
+        default void gameEvent(boolean drink) {}
+        default S remainder(S original) { return null; }
+        /** Insert the remainder into inventory, dropping any excess using the owner’s normal path. */
+        default void giveOrDrop(S remainder) {}
+        default void resyncInventory() {}
+        default void cooldownStarted(String group, int ticks) {}
+    }
+
+    public enum Result { REJECTED, STARTED, TICKING, STOPPED, CANCELLED, CONSUMED }
+    private final World<S> world;
+    private Hand hand;
+    private S used;
+    private int remaining, duration;
+
+    public PlayerItemUse(World<S> world) { this.world = Objects.requireNonNull(world); }
+    public boolean active() { return hand != null; }
+    public int remaining() { return remaining; }
+    public int duration() { return duration; }
+    public Hand hand() { return hand; }
+
+    private String group(S stack, Consumable c) {
+        return c.cooldown() != null && c.cooldown().group() != null ? c.cooldown().group() : world.itemId(stack);
+    }
+
+    public Result start(Hand hand) {
+        Objects.requireNonNull(hand);
+        S stack = world.held(hand);
+        if (active() || world.spectator() || stack == null || !world.enabled(stack)) return Result.REJECTED;
+        Consumable c = world.consumable(stack);
+        if (c == null || world.cooldowns().isOnCooldown(group(stack, c))) return Result.REJECTED;
+        if (c.food() != null && !world.invulnerable() && !c.food().canAlwaysEat() && world.status().food() >= 20)
+            return Result.REJECTED;
+        this.hand = hand;
+        used = stack;
+        remaining = duration = c.ticks();
+        if (duration == 0) return finish();
+        world.started(hand, stack, duration);
+        return Result.STARTED;
+    }
+
+    public Result tick() {
+        if (!active()) return Result.STOPPED;
+        S held = world.held(hand);
+        if (held == null || !world.sameItem(held, used)) { stop(); return Result.STOPPED; }
+        used = held;
+        world.usingTick(hand, held);
+        Consumable c = world.consumable(held);
+        if (c != null && c.emits(remaining)) world.emit(c, 5);
+        if (--remaining == 0) return finish();
+        return Result.TICKING;
+    }
+
+    public void stop() {
+        if (!active()) return;
+        Hand previous = hand;
+        S stack = used;
+        boolean started = duration > 0;
+        hand = null; used = null; remaining = duration = 0;
+        if (started) world.stopped(previous, stack);
+    }
+
+    private Result finish() {
+        Hand usedHand = hand;
+        S stack = used;
+        boolean instant = duration == 0;
+        Consumable c = world.consumable(stack);
+        if (!world.sameStack(world.held(usedHand), stack)) { stop(); return Result.STOPPED; }
+        if (c == null || !world.livingFactsAvailable()) { stop(); return Result.STOPPED; }
+        if (!world.allowConsume(usedHand, stack) || !world.sameStack(world.held(usedHand), stack)) {
+            stop(); world.resyncInventory(); return Result.CANCELLED;
+        }
+        if (duration > 0) world.finishedAnimation();
+        world.emit(c, 16);
+        world.used(stack);
+        if (c.food() != null) {
+            FoodValue f = c.food();
+            world.status().addFood(f.nutrition(), f.saturation());
+        }
+        world.otherConsumeListeners(stack);
+        for (ConsumeEffects.Effect effect : c.effects()) apply(effect, stack);
+        world.gameEvent(c.drinks());
+        S left = stack;
+        if (!world.infiniteMaterials()) {
+            left = world.count(stack) <= 1 ? null : world.withCount(stack, world.count(stack) - 1);
+            S remainder = world.remainder(stack);
+            if (remainder != null) {
+                if (left == null) left = remainder;
+                else world.giveOrDrop(remainder);
+            }
+        }
+        if (c.cooldown() != null) {
+            String group = group(stack, c);
+            int ticks = ItemCooldowns.fromSeconds(c.cooldown().seconds());
+            world.cooldowns().add(group, ticks);
+            world.cooldownStarted(group, ticks);
+        }
+        world.setHeld(usedHand, left);
+        stop();
+        if (instant) world.resyncInventory();
+        return Result.CONSUMED;
+    }
+
+    private void apply(ConsumeEffects.Effect effect, S source) {
+        if (effect instanceof ConsumeEffects.Apply a) {
+            if (world.random().nextFloat() < a.probability()) for (var e : a.effects()) {
+                if (e.kind().instantaneous()) world.instantEffect(e.copy(), source);
+                else world.effects().add(e, source, world.effectState());
+            }
+        } else if (effect instanceof ConsumeEffects.Remove r) {
+            for (var kind : r.kinds()) world.effects().remove(kind, world.effectState());
+        } else if (effect instanceof ConsumeEffects.RemoveTag r) world.removeEffectTag(r.name());
+        else if (effect == ConsumeEffects.ClearAll.INSTANCE) world.effects().removeAll(world.effectState());
+        else if (effect instanceof ConsumeEffects.Teleport t) world.teleport(t.diameter(), t.directionalParticles());
+        else if (effect instanceof ConsumeEffects.Sound s) world.playSound(s);
+    }
+}

@@ -1,0 +1,67 @@
+package calcite.runtime;
+
+import calcite.game.PlayMotionBinding;
+import calcite.game.PlayerBlockUse.Hand;
+import calcite.game.PlayerItemUse;
+import calcite.wire.PlayBlockActionPackets;
+import calcite.wire.PlayItemUsePackets;
+import calcite.wire.ProtocolException;
+import java.util.Objects;
+import java.util.function.Consumer;
+
+/** One owner-thread use lifecycle. Prediction acknowledgements share the digging route when present. */
+final class PlayItemUseIngress {
+    private final Thread owner = Thread.currentThread();
+    private final PlayerItemUse<?> use;
+    private final PlayerItemUse.World<?> world;
+    private final PlayMotionBinding motion;
+    private final PlayDigIngress digging;
+    private int pending = -1;
+    private boolean attached;
+
+    PlayItemUseIngress(PlayerItemUse.World<?> world, PlayMotionBinding motion, PlayDigIngress digging) {
+        this.world = Objects.requireNonNull(world);
+        this.use = new PlayerItemUse<>(world);
+        this.motion = Objects.requireNonNull(motion);
+        this.digging = digging;
+    }
+
+    void attach() {
+        if (Thread.currentThread() != owner || attached) throw new IllegalStateException("item use owner already attached");
+        attached = true;
+    }
+
+    private void check() {
+        if (Thread.currentThread() != owner || !attached) throw new IllegalStateException("item use owner scope");
+    }
+
+    void beginTick(Consumer<byte[]> out) {
+        check();
+        if (pending >= 0) { out.accept(calcite.game.PlayDiggingBinding.ack(pending)); pending = -1; }
+    }
+
+    void receive(byte[] body) throws ProtocolException {
+        check();
+        var packet = PlayItemUsePackets.read(body);
+        if (!motion.snapshot().loaded() || packet.sequence() < 0) return;
+        if (digging != null) digging.acknowledgeUse(packet.sequence());
+        else pending = Math.max(pending, packet.sequence());
+        Hand hand = packet.hand() == 1 ? Hand.OFF : Hand.MAIN;
+        if (world.held(hand) == null) return;
+        motion.useItemRotation(packet.yaw(), packet.pitch());
+        use.start(hand);
+    }
+
+    boolean release(int id, byte[] body) throws ProtocolException {
+        check();
+        if (id != PlayBlockActionPackets.ACTION_PACKET_ID) return false;
+        int action = PlayBlockActionPackets.readAction(body).action();
+        if (action != 6 && action != 7) return false;
+        use.stop();
+        return true;
+    }
+
+    /** This route owns the player's cooldown clock for the bound session. */
+    void tick() { check(); world.cooldowns().tick(); if (use.active()) use.tick(); }
+    void close() { check(); use.stop(); attached = false; }
+}

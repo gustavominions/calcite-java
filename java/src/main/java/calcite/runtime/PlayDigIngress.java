@@ -119,6 +119,11 @@ public final class PlayDigIngress {
             }
         } finally{exit();}
     }
+    /** Share the connection's prediction accumulator with use-item input. */
+    void acknowledgeUse(int sequence) {
+        if (Thread.currentThread()!=owner || !attached || sequence<0) throw new IllegalStateException("invalid use acknowledgement");
+        pendingSequence=Math.max(pendingSequence,sequence);
+    }
     void receive(int id,byte[] p,Consumer<byte[]> out,Predicate<ChunkPos> known)throws ProtocolException{
         enter(out,known);
         try {

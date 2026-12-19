@@ -146,6 +146,7 @@ public final class PlayMotionBinding {
         return moved;
     }
     public AuthoritativeMovement.Snapshot snapshot() { return controller.snapshot(); }
+    public void useItemRotation(float yaw,float pitch) { controller.useItemRotation(yaw,pitch); }
 
     public static byte[] encodeTeleport(Teleport teleport) {
         var p = teleport.position();
