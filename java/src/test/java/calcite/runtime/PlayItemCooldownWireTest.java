@@ -8,7 +8,6 @@ import calcite.game.MovementCollisionWorld;
 import calcite.game.PlayMotionBinding;
 import calcite.game.Vec3;
 import calcite.wire.NbtCodec.CompoundTag;
-import calcite.wire.NbtCodec.IntTag;
 import calcite.wire.PacketReader;
 import calcite.wire.PacketWriter;
 import calcite.wire.PlayItemUsePackets;
@@ -36,7 +35,7 @@ public final class PlayItemCooldownWireTest {
                 new Cooldown("fixture:meal/blue",300),new Cooldown("minecraft:apple",0),
                 new Cooldown("fixture:meal/red",0),new Cooldown("fixture:meal/blue",0));
         equal(nativeBodies.size(),nativePackets.size());
-        var saved=new CompoundTag(Map.of("Fire",new IntTag(-20),"fall_distance",new IntTag(0),"FallDistance",new IntTag(0)));
+        var saved=new CompoundTag(Map.of());
         var inventory=new StockPlayInventoryOwner(saved,0,()->true);
         var vitals=new StockPlayVitals(saved);
         var sent=new ArrayList<byte[]>();

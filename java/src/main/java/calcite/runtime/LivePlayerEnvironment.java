@@ -36,7 +36,7 @@ final class LivePlayerEnvironment {
     private static double number(Tag tag,double fallback) {
         return switch(tag) {
             case ByteTag n -> n.value(); case ShortTag n -> n.value(); case IntTag n -> n.value();
-            case FloatTag n -> n.value(); case DoubleTag n -> n.value(); default -> fallback;
+            case FloatTag n -> n.value(); case DoubleTag n -> n.value(); case null, default -> fallback;
         };
     }
     private static Cell cell(int state) {
