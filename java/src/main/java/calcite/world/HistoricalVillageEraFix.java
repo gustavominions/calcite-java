@@ -201,6 +201,12 @@ public final class HistoricalVillageEraFix {
         if (crosses(from, to, 1914) && kind.equals("minecraft:chest")
                 && string(fields.get("LootTable"), "").equals("minecraft:chests/village_blacksmith"))
             fields.put("LootTable", new StringTag("minecraft:chests/village/village_weaponsmith"));
+        if (crosses(from,to,1953) && kind.equals("minecraft:banner")
+                && fields.get("CustomName") instanceof StringTag title) {
+            String renamed = title.value().replace("\"translate\":\"block.minecraft.illager_banner\"",
+                    "\"translate\":\"block.minecraft.ominous_banner\"");
+            if (!renamed.equals(title.value())) fields.put("CustomName",new StringTag(renamed));
+        }
         if (crosses(from, to, 2501) && List.of("minecraft:furnace","minecraft:blast_furnace","minecraft:smoker").contains(kind)) {
             int size = integer(fields.remove("RecipesUsedSize"), 0);
             if (size > 65536) throw new IllegalArgumentException("historical furnace recipe count exceeds budget");

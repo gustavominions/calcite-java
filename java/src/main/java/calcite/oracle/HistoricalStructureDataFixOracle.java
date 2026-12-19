@@ -13,7 +13,7 @@ import java.util.Set;
 
 /** Detached templates with ordinary typed block entity or entity data. */
 final class HistoricalStructureDataFixOracle {
-    private static final Set<String> UNPORTABLE_BLOCKS = Set.of("skull","beehive","decorated_pot","end_gateway");
+    private static final Set<String> UNPORTABLE_BLOCKS = Set.of("beehive","decorated_pot","end_gateway");
     private HistoricalStructureDataFixOracle() {}
 
     static Map<String,Object> run(Map<String,Object> input,List<byte[]> blobs) {
@@ -73,14 +73,26 @@ final class HistoricalStructureDataFixOracle {
         String kind = id(block);
         if (kind.isEmpty() || kind.indexOf(':') >= 0 || UNPORTABLE_BLOCKS.contains(kind)) return false;
         if (kind.equals("mob_spawner") && from < 2831) return false;
-        if ((kind.equals("chest") || kind.equals("trapped_chest")) && block.children().containsKey("Items"))
-            return false;
+        if ((kind.equals("chest") || kind.equals("trapped_chest")) && !ordinaryItems(block)) return false;
         if (kind.equals("sign") || kind.equals("hanging_sign")) return simpleSign(block,from);
         if (kind.equals("banner") && block.children().get("CustomName") instanceof StringTag name && from < 4290) {
             try { JsonReader.parseTree(name.value()); }
             catch (IllegalArgumentException invalid) { return false; }
         }
         return true;
+    }
+
+    private static boolean ordinaryItems(Tag raw) {
+        if (raw instanceof CompoundTag compound) {
+            var fields = compound.children();
+            if (fields.containsKey("Items") && (!(fields.get("Items") instanceof ListTag items)
+                    || !items.elements().stream().allMatch(v -> v instanceof CompoundTag c
+                    && !c.children().containsKey("")))) return false;
+            // Old item-tag rereads involving embedded entity choices require their own migration.
+            if (fields.containsKey("EntityTag")) return false;
+            return fields.values().stream().allMatch(HistoricalStructureDataFixOracle::ordinaryItems);
+        }
+        return !(raw instanceof ListTag list) || list.elements().stream().allMatch(HistoricalStructureDataFixOracle::ordinaryItems);
     }
 
     private static boolean simpleSign(CompoundTag sign,int from) {

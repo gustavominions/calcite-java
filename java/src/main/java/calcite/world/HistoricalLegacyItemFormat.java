@@ -190,8 +190,10 @@ final class HistoricalLegacyItemFormat {
             }
             m.put("tag",new CompoundTag(t));
         }
-        for (Rename r : Holder.DATA.renames) if (crosses(from,to,r.key()) && name.equals(r.from())) {
-            name = r.to(); m.put("id",new StringTag(name));
+        String renamed = renameTable(name,from*10,to*10,Holder.DATA.renames);
+        if (!renamed.equals(name)) {
+            name = renamed;
+            m.put("id",new StringTag(name));
         }
         if (crosses(from,to,27170) && name.equals("minecraft:azalea_leaves_flowers")) name = "minecraft:flowering_azalea_leaves";
         if (crosses(from,to,34380)) for (String s : Set.of("archer","prize","arms_up","skull"))

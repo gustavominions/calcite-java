@@ -128,6 +128,15 @@ public final class HistoricalBlockFormatFix {
         } else out.put("name",new StringTag(""));
         return new CompoundTag(out);
     }
+    static void skullOwner(Map<String,Tag> m) {
+        Tag owner = m.containsKey("SkullOwner") ? m.get("SkullOwner") : m.get("ExtraType");
+        if (owner != null) {
+            m.remove("SkullOwner");
+            m.remove("ExtraType");
+            m.put("profile",profile(owner));
+        }
+    }
+
     public static CompoundTag block(CompoundTag root,String blockId,int from,int to) {
         range(from,to);
         String kind = qualified(blockId);
@@ -139,12 +148,7 @@ public final class HistoricalBlockFormatFix {
             Tag old = m.remove("Patterns");
             m.put("patterns",old instanceof ListTag ? list(old,HistoricalBlockFormatFix::pattern) : new ListTag(0,List.of()));
         }
-        if (crosses(from,to,38200) && kind.equals("minecraft:skull")) {
-            Tag owner = m.containsKey("SkullOwner") ? m.get("SkullOwner") : m.get("ExtraType");
-            if (owner != null) {
-                m.remove("SkullOwner"); m.remove("ExtraType"); m.put("profile",profile(owner));
-            }
-        }
+        if (crosses(from,to,38200) && kind.equals("minecraft:skull")) skullOwner(m);
         if (kind.equals("minecraft:trial_spawner"))
             return HistoricalTrialSpawner.upgrade(new CompoundTag(m),from,to);
         return new CompoundTag(m);

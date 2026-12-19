@@ -152,6 +152,7 @@ public final class HistoricalTypedTrees {
         String kind = id(m);
         if (kind.equals("minecraft:trial_spawner") && from < 3825 && to > 3825)
             return block(block(raw,from,3825,depth + 1),3825,to,depth + 1);
+        if (crosses(from,to,3820) && kind.equals("minecraft:skull")) HistoricalBlockFormatFix.skullOwner(m);
         if (crosses(from,to,3825) && kind.equals("minecraft:banner") && m.get("CustomName") instanceof StringTag text) {
             try {
                 Object parsed = JsonReader.parseTree(text.value());
