@@ -57,6 +57,8 @@ public final class PreparedCohortService {
         default boolean allowPlayer(UUID id){return true;}
         /** Runs on the world owner for a paired, in-range player interaction. */
         default void interacted(Interaction interaction)throws IOException {}
+        /** Let cancellable plugin adapters settle the interaction before gameplay changes. */
+        default boolean allowInteraction(Interaction interaction)throws IOException { interacted(interaction);return true; }
         default List<Transfer> transfers(long tick,List<Player> players)throws IOException { return List.of(); }
         default void transferred(TransferResult result)throws IOException {}
         /** Execute an unsigned command for this verified player on the world owner. */
@@ -212,8 +214,15 @@ public final class PreparedCohortService {
                                         var target=other.owner.peerState().orElse(null);
                                         if(target==null||target.entity()!=request.entity()||
                                                 !target.dimension().equals(source.dimension()))continue;
-                                        if(inReach(source.motion(),target.motion()))
-                                            afterTick.interacted(new Interaction(player(source),player(target),request));
+                                        if(inReach(source.motion(),target.motion())){
+                                            var interaction=new Interaction(player(source),player(target),request);
+                                            if(afterTick.allowInteraction(interaction)&&owner.attackPlayer(other.owner,request)){
+                                                byte[] hurt=calcite.wire.PlayJoinBootstrap.writeEntityEvent(
+                                                        new calcite.wire.PlayJoinBootstrap.EntityEvent(target.entity(),(byte)2));
+                                                for(var viewer:gates.snapshot())if(viewer.owner!=null&&!viewer.closed&&
+                                                        viewer.owner.seesPeer(target))viewer.owner.sendPeer(List.of(hurt));
+                                            }
+                                        }
                                         return;
                                     }
                                 });

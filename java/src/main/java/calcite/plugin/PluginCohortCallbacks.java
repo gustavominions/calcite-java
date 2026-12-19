@@ -82,6 +82,9 @@ public final class PluginCohortCallbacks implements PreparedCohortService.AfterT
     @Override public void interacted(PreparedCohortService.Interaction interaction) throws IOException {
         if (!cancelled(interaction)) next.interacted(interaction);
     }
+    @Override public boolean allowInteraction(PreparedCohortService.Interaction interaction) throws IOException {
+        return !cancelled(interaction) && next.allowInteraction(interaction);
+    }
 
     /** Dispatch a use event. Attacks remain on the downstream path. */
     public boolean cancelled(PreparedCohortService.Interaction interaction) {

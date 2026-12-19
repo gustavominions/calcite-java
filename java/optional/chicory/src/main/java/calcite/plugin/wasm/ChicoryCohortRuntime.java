@@ -140,6 +140,20 @@ public final class ChicoryCohortRuntime implements PreparedCohortService.AfterTi
         next.interacted(interaction);
     }
 
+    @Override public boolean allowInteraction(PreparedCohortService.Interaction interaction) throws IOException {
+        if (host != null && interaction.request().kind() == calcite.wire.PlayPeerInteraction.Kind.INTERACT) {
+            var source = interaction.source();
+            var target = interaction.target();
+            if (online.containsKey(source.id()) && online.containsKey(target.id())
+                    && source.dimension().equals(target.dimension())) {
+                var region = CalciteV1AdmissionView.Region.forOwner(0, world(source.dimension()));
+                if (host.interactEntity(region, view(Set.of()), handle(source.id()), handle(target.id()),
+                        interaction.request().hand(), tick)) return false;
+            }
+        }
+        return next.allowInteraction(interaction);
+    }
+
     @Override public boolean allowPlayer(UUID id) { return next.allowPlayer(id); }
     @Override public List<PreparedCohortService.Transfer> transfers(long tick,
             List<PreparedCohortService.Player> players) throws IOException { return next.transfers(tick, players); }

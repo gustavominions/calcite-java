@@ -618,7 +618,9 @@ public final class SavedWorldStart implements AutoCloseable {
         }
     }
 
-    private record StockClose(PlayerInventory<Stack> inventory,Stack cursor,int selection) {}
+    private record StockClose(PlayerInventory<Stack> inventory,Stack cursor,int selection,CompoundTag vitals) {
+        StockClose(PlayerInventory<Stack> inventory,Stack cursor,int selection){this(inventory,cursor,selection,null);}
+    }
     @FunctionalInterface private interface RecipeClose {
         CompoundTag capture(Prepared prepared, Result authenticated)throws ProtocolException;
     }
@@ -708,6 +710,14 @@ public final class SavedWorldStart implements AutoCloseable {
             if(editing||selected<0||selected>=PlayerInventory.HOTBAR_SLOTS)
                 throw new IOException("invalid selected stock close");
             capture(authenticated,close,new StockClose(Objects.requireNonNull(authoritative),cursor,selected),null);
+        }
+
+        /** Freeze the live survival health with the same inventory and pose assignment. */
+        public void drainedLiveStock(Result authenticated,BoundedPlayTranscript.CloseInfo close,
+                PlayerInventory<Stack> authoritative,Stack cursor,int selected,calcite.runtime.StockPlayVitals vitals)throws IOException {
+            if(editing||selected<0||selected>=PlayerInventory.HOTBAR_SLOTS)throw new IOException("invalid live stock close");
+            capture(authenticated,close,new StockClose(Objects.requireNonNull(authoritative),cursor,selected,
+                    Objects.requireNonNull(vitals).snapshot()),null);
         }
 
         /** Explicit editable route: selection, stock, pose and owner terrain freeze together after drain. */
@@ -1431,6 +1441,7 @@ public final class SavedWorldStart implements AutoCloseable {
                         stock.cursor()!=null)
                     throw new IOException("saved stock requires unchanged survival realm and an empty cursor");
                 retained=StockPlayerSlots.write(data,stock.inventory(),selected);
+                if(stock.vitals()!=null)retained=calcite.runtime.StockPlayVitals.merge(retained,stock.vitals());
             }
             if(book!=null){
                 var fields=new LinkedHashMap<>(retained.children());

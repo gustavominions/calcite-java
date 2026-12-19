@@ -101,6 +101,9 @@ public final class PreparedWorldPlay implements AutoCloseable {
     private PreparedCohortService.TicketedWorld ticketWorld;
     private TicketedStockLevel ticketLevel;
     private StockPlayInventoryOwner stockInventory;
+    private StockPlayVitals vitals;
+    private LivePlayerCombat combat;
+    private PreparedWorldPlay combatTarget;
     private Predicate<calcite.game.Aabb> clearOfPlayers = box -> false;
     private MovementShapeCatalog ticketShapes;
     private PinnedVanillaRegistrySnapshot ticketRegistries;
@@ -235,7 +238,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
             @Override public BoundedPlayTranscript.Session open(Result source) throws IOException { return openPlay(source); }
             @Override public void closed(Result source, BoundedPlayTranscript.CloseInfo close) throws IOException {
                 try {
-                    if (stockInventory != null) stockInventory.drained(lease, source, close);
+                    if (stockInventory != null) stockInventory.drained(lease, source, close, vitals);
                     else if (savedRecipeBook != null) lease.drainedSavedRecipeBook(source, close, savedRecipeBook);
                     else if (entry.freshBook() != null) lease.drainedFreshRecipeBook(source, close, entry.freshBook());
                     else if (editable == null) lease.drained(source, close);
@@ -324,6 +327,9 @@ public final class PreparedWorldPlay implements AutoCloseable {
         if (ticketWorld != null) {
             stockInventory = new StockPlayInventoryOwner(joined.savedData(), joined.selectedSlot(),
                     () -> motion.snapshot().loaded() && motion.snapshot().profile().body().alive());
+            vitals = new StockPlayVitals(joined.savedData());
+            combat = new LivePlayerCombat(new Fighter(), id->combatTarget==null||combatTarget.entry.join().entityId()!=id
+                    ?Optional.empty():Optional.of(combatTarget.new Fighter()));
             stock = stockInventory.initialContent();
             var envelope = tail.inventory();
             if (envelope.container() != 0 || envelope.carried().count() != 0
@@ -546,6 +552,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
         if (localPresence != null) localPresence.rejectReentry();
         if (stopped) throw new IllegalStateException("headless owner stopped");
         spawn.tick();
+        if(combat!=null&&play.hasActivePreparedPlay()){combat.tick();vitals.tick();}
         play.tick(now);
         if (localPresence != null && play.hasActivePreparedPlay()) localPresence.joined(entry.motion().snapshot());
     }
@@ -679,6 +686,38 @@ public final class PreparedWorldPlay implements AutoCloseable {
     private static double borderEdge(double value){return Math.max(-30_000_000,Math.min(30_000_000,value));}
 
     UUID peerId(){return admitted.profile().id();}
+
+    /** Apply a paired, authorized empty-hand attack on the shared world owner. */
+    boolean attackPlayer(PreparedWorldPlay target,calcite.wire.PlayPeerInteraction.Request request)throws IOException {
+        bindOwner();
+        if(combat==null||target.combat==null||stockInventory.held()!=null||combatTarget!=null)return false;
+        combatTarget=target;
+        try{return combat.interact(request);}finally{combatTarget=null;}
+    }
+
+    private final class Fighter implements LivePlayerCombat.Fighter {
+        public int entity(){return entry.join().entityId();}
+        public AuthoritativeMovement.Snapshot motion(){return entry.motion().snapshot();}
+        public boolean alive(){return vitals!=null&&vitals.health()>0&&play.hasActivePreparedPlay();}
+        public boolean mayHarm(LivePlayerCombat.Fighter target){
+            return target instanceof PreparedWorldPlay.Fighter other&&other.ownerWorld()!=PreparedWorldPlay.this&&
+                    currentDimension(entry.join().dimension()).equals(other.ownerWorld().currentDimension(other.ownerWorld().entry.join().dimension()));
+        }
+        private PreparedWorldPlay ownerWorld(){return PreparedWorldPlay.this;}
+        public LivePlayerCombat.Attributes attackAttributes(){
+            var m=motion();var v=m.physics().velocity();
+            var conditions=new calcite.game.PlayerAttack.Conditions(true,m.physics().onGround(),0,false,false,false,
+                    m.profile().posture().riding(),false,false,v.x()*v.x()+v.z()*v.z(),0.1);
+            return new LivePlayerCombat.Attributes(4,1,0,0,new calcite.game.PlayerAttack.Range(0,3,0),conditions,
+                    m.profile().body().pose().eyeHeight(m.profile().body().scale()));
+        }
+        public calcite.game.PlayerHurt.Result hurt(float damage){
+            var result=vitals.hit(damage);
+            if(result.accepted())play.emitPreparedPeer(List.of(vitals.healthPacket()));
+            return result;
+        }
+        public void damaged(LivePlayerCombat.Fighter source,calcite.game.PlayerAttack.Swing swing,calcite.game.PlayerHurt.Result result){}
+    }
 
     private String currentDimension(String fallback){
         return play.currentSavedRealm().map(PlaySavedRealmTransfer.Anchor::dimension).orElse(fallback);

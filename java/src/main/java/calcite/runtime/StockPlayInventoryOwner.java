@@ -100,6 +100,12 @@ public final class StockPlayInventoryOwner {
         if (!returnTransient()) throw new IOException("inventory close cannot return all cursor and crafting stock");
         lease.drainedSelectedStock(source, close, inventory, cursor, selected);
     }
+    void drained(calcite.world.SavedWorldStart.PlayerSession lease,calcite.wire.LoginConfigurationSession.Result source,
+                 BoundedPlayTranscript.CloseInfo close,StockPlayVitals vitals)throws IOException {
+        check();
+        if(!returnTransient())throw new IOException("inventory close cannot return all cursor and crafting stock");
+        lease.drainedLiveStock(source,close,inventory,cursor,selected,vitals);
+    }
     private boolean returnTransient() throws ProtocolException {
         var copy = PlayerInventory.restore(inventory.snapshot(selected).items(), Map.<PlayerInventory.Equipment,Stack>of());
         var transientStacks = new ArrayList<Stack>();
