@@ -30,13 +30,17 @@ public final class PostLayoutWorldFileFix {
         int from = ChunkSidecarNbt.version(original, -1);
         if (from < 4772 || from >= 4899) throw outside();
         var gameRules = SavedGameRulesFileFix.plan(original, rules);
-        var updated = new LinkedHashMap<String, Tag>(original.children());
+        return new Plan(stampVersion(original, now), gameRules.replacement().or(() -> rules), gameRules.info());
+    }
+
+    public static CompoundTag stampVersion(CompoundTag level, long now) {
+        var updated = new LinkedHashMap<String, Tag>(level.children());
         updated.put("DataVersion", new IntTag(MinecraftProtocol.DATA_VERSION));
         updated.put("LastPlayed", new LongTag(now));
         updated.put("Version", new CompoundTag(Map.of("Name", new StringTag(MinecraftProtocol.VERSION_NAME),
                 "Id", new IntTag(MinecraftProtocol.DATA_VERSION), "Snapshot", new ByteTag((byte)0),
                 "Series", new StringTag("main"))));
-        return new Plan(new CompoundTag(updated), gameRules.replacement().or(() -> rules), gameRules.info());
+        return new CompoundTag(updated);
     }
 
     private static UnsupportedOperationException outside() {

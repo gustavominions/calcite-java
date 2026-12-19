@@ -26,7 +26,7 @@ final class PostLayoutFileFixOracle {
     private static final Set<String> POST_LAYOUT_FILES = Set.of(LEVEL, BACKUP, RULES);
     private static final Set<String> STALE_FILES = Set.of("filefix/cow/tmp_1", "filefix/new_world/level.dat");
     private static final Set<String> DIRS = Set.of("data", "data/minecraft");
-    private static final List<String> VIRTUAL_SWAP = List.of(
+    static final List<String> VIRTUAL_SWAP = List.of(
             "INFO File system capabilities: FileSystemCapabilities[atomicMove=true, hardLinks=true]",
             "INFO Applying file structure changes for world \"world\"",
             "INFO Moving new hardlinked world to top level",
@@ -39,6 +39,7 @@ final class PostLayoutFileFixOracle {
     private PostLayoutFileFixOracle() {}
 
     static Map<String, Object> run(Map<String, Object> input, List<byte[]> blobs, boolean postLayout, boolean splitLevel, boolean legacy) {
+        if (legacy && InterruptedFileFixOracle.marked(input)) return InterruptedFileFixOracle.run(input, blobs);
         if (legacy && input.get("files") instanceof List<?> files && files.stream().anyMatch(
                 file -> file instanceof Map<?, ?> row && STALE_FILES.contains(String.valueOf(row.get("path")))))
             return stale(input, files, blobs);

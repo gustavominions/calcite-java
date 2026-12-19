@@ -167,3 +167,20 @@ The legacy virtual profile also accepts a 4189 metadata-only world with
 exactly the two known stale scratch files under `filefix/`. It drops them
 from the modeled tree only, and refuses any resume marker, directory entries,
 or additional files in this scratch profile. No real file is removed.
+
+### Interrupted stock region layout
+
+With `--filefix-legacy-level-slice`, an interrupted layout can resume in
+the virtual Linux oracle. The input has an old primary level, a prepared
+new level, and stock Overworld moves in `filefix/upgrade_in_progress.json`.
+Existing staged region data wins; absent targets take the old region
+contents if the staged parent already exists. Without that parent, the
+oracle reports the abort and keeps the original level and regions. Strict
+JSON structural refusals preserve the staged tree. The returned level gets
+the current version stamp; the staged `level.dat` is shown as stored.
+
+Seven additional sealed cases match both axes (36 of 175 with all three
+profiles). This is not physical file migration or cold rescue-journal
+replay. Lenient or truncated marker syntax, non-stock paths, explicit
+empty folders, non-hardlink filesystems, and format/transport variants
+outside the typed or short-text region fixtures remain unsupported.
