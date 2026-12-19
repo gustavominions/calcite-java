@@ -25,6 +25,7 @@ class MergeInventoryTest(unittest.TestCase):
                 "replay_inputs": {"version": 1, "system": system, "java_tree_sha256": "a" * 64,
                                   "java_assets_sha256": dict.fromkeys(ASSETS)},
                 "native_local_game_data": {"present": False}, "native_build_receipt_verified": True,
+                "native_receipt_sha256": ("d" if system == "linux" else "e") * 64,
                 "native_binary_sha256": ("b" if system == "linux" else "c") * 64,
                 "java_adapter": {"adapter": "calcite-java", "game_version": VERSION, "probes": {"demo": 1}},
                 "native_adapter": {"adapter": "calcite", "game_version": VERSION, "probes": {"demo": 1}},
@@ -72,7 +73,9 @@ class MergeInventoryTest(unittest.TestCase):
         for flag in (LITERAL_TEXT, DIRECT_DENSITY, SAVED_DATAFIX, UNARY_DENSITY,
                      FLAT_WORLDGEN_DATAFIX, ARITHMETIC_DENSITY, ROUNDING_DENSITY, POWER_DENSITY,
                      SELECTOR_DENSITY, STRUCTURE_PALETTE_DATAFIX, PROGRESS_DATAFIX, LEGACY_PROGRESS_DATAFIX,
-                     SCOREBOARD_DATAFIX, LEGACY_WORLDGEN_DATAFIX, NOISE_WORLDGEN_DATAFIX, MAP_DATAFIX, POST_LAYOUT_FILEFIX):
+                     SCOREBOARD_DATAFIX, LEGACY_WORLDGEN_DATAFIX, NOISE_WORLDGEN_DATAFIX, MAP_DATAFIX, POST_LAYOUT_FILEFIX,
+                     "explicit_noise_density_slice", "explicit_blended_density_slice",
+                     "explicit_split_level_filefix_slice", "explicit_legacy_level_filefix_slice"):
             with self.subTest(flag=flag):
                 linux, windows = self.report("linux"), self.report("windows")
                 windows[flag] = False
@@ -80,6 +83,21 @@ class MergeInventoryTest(unittest.TestCase):
                 windows[flag] = True
                 with self.assertRaisesRegex(ValueError, "different Java bytes, assets or options"):
                     self.merged(linux, windows)
+
+    def test_native_shards_require_same_platform_binary_and_receipt(self):
+        linux = self.report("linux")
+        for key in ("native_binary_sha256", "native_receipt_sha256"):
+            other = dict(linux, **{key: "f" * 64})
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, "identical verified"):
+                self.merged(linux, other)
+
+        legacy = dict(linux)
+        del legacy["native_receipt_sha256"]
+        windows = self.report("windows")
+        self.assertTrue(self.merged(legacy, windows)["original_calcite"]["full_match"])
+        for pair in ((legacy, linux), (linux, legacy), (legacy, legacy)):
+            with self.assertRaisesRegex(ValueError, "identical verified"):
+                self.merged(*pair)
 
     def test_missing_or_duplicate_case_ids_cannot_be_inferred_as_matches(self):
         report = self.report("linux", {"portable": "mismatch"})

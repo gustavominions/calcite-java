@@ -88,16 +88,21 @@ def check_local_game_data(upstream, manifest):
     return {"present": True, "sha1": info["sha1"], "sha256": actual}
 
 
-def verify_native_receipt(path, native, manifest, binary_sha=None):
+def native_receipt_hash(path, native, manifest, binary_sha=None):
     if path is None:
-        return False
-    receipt = json.loads(path.read_text())
+        return None
+    raw = path.read_bytes()
+    receipt = json.loads(raw)
     require(receipt["source_commit"] == manifest["source_commit"], "native receipt source revision differs")
     require(receipt["calx_commit"] == manifest["calx_commit"], "native receipt compiler revision differs")
     require(receipt["binary_sha256"] == (binary_sha or sha(native.read_bytes())), "native receipt binary hash differs")
     require(receipt["target"] == "src/rig/adapter.calx" and receipt["release"] is True,
             "receipt is not for the release rig adapter")
-    return True
+    return sha(raw)
+
+
+def verify_native_receipt(path, native, manifest, binary_sha=None):
+    return native_receipt_hash(path, native, manifest, binary_sha) is not None
 
 
 def replay_inputs(args):
@@ -445,7 +450,8 @@ def main():
         require(not a.native_receipt or a.native_adapter, "a receipt requires a local native adapter")
         native_binary = a.native_adapter.resolve() if a.native_adapter else None
         native_hash = sha(native_binary.read_bytes()) if native_binary else None
-        native_verified = verify_native_receipt(a.native_receipt, native_binary, manifest, native_hash)
+        receipt_hash = native_receipt_hash(a.native_receipt, native_binary, manifest, native_hash)
+        native_verified = receipt_hash is not None
         local_game_data = check_local_game_data(upstream, manifest) if native_binary else None
         inputs = replay_inputs(a) if a.record_replay_inputs else None
         with ExitStack() as stack:
@@ -606,6 +612,10 @@ def main():
         if a.filefix_legacy_level_slice:
             result["explicit_legacy_level_filefix_slice"] = True
         if inputs is not None:
+            if native_verified:
+                require(native_receipt_hash(a.native_receipt, native_binary, manifest) == receipt_hash,
+                        "native receipt changed while the inventory was running")
+                result["native_receipt_sha256"] = receipt_hash
             result["replay_inputs"] = inputs
         a.report.write_text(json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8")
         for name, axis in result["axes"].items():

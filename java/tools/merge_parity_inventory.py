@@ -36,6 +36,8 @@ LEGACY_WORLDGEN_DATAFIX = "explicit_legacy_worldgen_datafix_slice"
 NOISE_WORLDGEN_DATAFIX = "explicit_noise_worldgen_datafix_slice"
 MAP_DATAFIX = "explicit_map_datafix_slice"
 POST_LAYOUT_FILEFIX = "explicit_post_layout_filefix_slice"
+ADDITIONAL_FLAGS = ("explicit_noise_density_slice", "explicit_blended_density_slice",
+                    "explicit_split_level_filefix_slice", "explicit_legacy_level_filefix_slice")
 ASSETS = {"registry_snapshot", "vanilla_bundle", "surface_assets", "carver_assets", "structure_assets", "feature_facts"}
 
 
@@ -70,6 +72,7 @@ def report_profile(report, reference):
     flags[NOISE_WORLDGEN_DATAFIX] = report.get(NOISE_WORLDGEN_DATAFIX, False)
     flags[MAP_DATAFIX] = report.get(MAP_DATAFIX, False)
     flags[POST_LAYOUT_FILEFIX] = report.get(POST_LAYOUT_FILEFIX, False)
+    flags.update((name, report.get(name, False)) for name in ADDITIONAL_FLAGS)
     require(all(type(flag) is bool for flag in flags.values()), "invalid replay flags")
     return system, (inputs["java_tree_sha256"], assets, flags,
                     report["native_local_game_data"])
@@ -124,12 +127,21 @@ def case_results(report, axis, expected, scopes, system):
 def merge(reports, reference, expected, scopes):
     profile = None
     seen = set()
+    native_profiles = {}
     evidence = {axis: defaultdict(set) for axis in AXES}
     for report in reports:
         system, current = report_profile(report, reference)
         require(profile is None or profile == current, "reports have different Java bytes, assets or options")
         profile = current
         seen.add(system)
+        if report["native_adapter"] is not None:
+            binary, receipt = report["native_binary_sha256"], report.get("native_receipt_sha256")
+            require(digest(binary) and (receipt is None or digest(receipt)), "invalid native fingerprint")
+            if system in native_profiles:
+                require(report["native_build_receipt_verified"] is True and receipt is not None
+                        and native_profiles[system] == (binary, receipt),
+                        "same-platform native reports need identical verified binaries and receipts")
+            native_profiles[system] = (binary, receipt) if report["native_build_receipt_verified"] is True else None
         for axis in AXES:
             for key, status in case_results(report, axis, expected, scopes, system):
                 evidence[axis][key, system].add(status)

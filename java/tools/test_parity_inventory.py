@@ -9,7 +9,7 @@ from unittest.mock import patch
 from contextlib import contextmanager
 
 sys.dont_write_bytecode = True
-from parity_inventory import Axis, ReplayAdapterBatches, SweepProgress, annotate_divergences, checked_file, sha, slice_match, sweep, verify_native_receipt
+from parity_inventory import Axis, ReplayAdapterBatches, SweepProgress, annotate_divergences, checked_file, native_receipt_hash, sha, slice_match, sweep, verify_native_receipt
 from score_oracle import digest
 from oracle_unordered import sorted_registry_contents
 from test_unordered_registry_nbt import compound, frame, entry, record
@@ -222,6 +222,8 @@ class InventoryTest(unittest.TestCase):
                 "target": "src/rig/adapter.calx", "binary_sha256": sha(b"actual")}))
             m = {"source_commit": "s", "calx_commit": "c"}
             self.assertTrue(verify_native_receipt(receipt, binpath, m))
+            self.assertEqual(native_receipt_hash(receipt, binpath, m), sha(receipt.read_bytes()))
+            self.assertIsNone(native_receipt_hash(None, binpath, m))
             binpath.write_bytes(b"replaced")
             with self.assertRaisesRegex(ValueError, "native receipt binary hash differs"):
                 verify_native_receipt(receipt, binpath, m)
