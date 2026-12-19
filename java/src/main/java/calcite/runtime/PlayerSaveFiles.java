@@ -9,6 +9,9 @@ import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.file.*;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.nio.file.attribute.FileTime;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
@@ -153,6 +156,135 @@ public final class PlayerSaveFiles {
         byte[] compressed=gzip(data,rootName);
         if(compressed.length>COMPRESSED_LIMIT)throw new IOException("compressed player save exceeds input limit");
         return new PreparedSave(player,compressed);
+    }
+
+    /** Immutable storage baseline. A live owner must hold its world lease and reserve this UUID. */
+    public static final class CheckpointSource {
+        private final Path folder;
+        private final UUID player;
+        private final String primary,previous,rootName;
+        private CheckpointSource(Path folder,UUID player,String primary,String previous,String rootName){
+            this.folder=folder;this.player=player;this.primary=primary;this.previous=previous;this.rootName=rootName;
+        }
+    }
+
+    /** Detached, already encoded metadata and its exact source images, with no authority to publish. */
+    public static final class PreparedCheckpoint {
+        private final CheckpointSource source;
+        private final PreparedSave save;
+        private PreparedCheckpoint(CheckpointSource source,PreparedSave save){this.source=source;this.save=save;}
+    }
+
+    public record CheckpointCapture(CheckpointSource source,Optional<CompoundTag> current) {}
+
+    /** Capture a fresh or current primary, never a recovered-only, corrupt or outdated player. */
+    public synchronized CheckpointCapture captureCheckpoint(UUID player)throws IOException{
+        requireCheckpointDirectory(false);
+        var current=checkpointImage(file(player,".dat"));
+        var older=checkpointImage(file(player,".dat_old"));
+        if(current==null){
+            if(older!=null)throw new IOException("checkpoint cannot replace a recovered player file");
+            return new CheckpointCapture(new CheckpointSource(folder,player,null,null,""),Optional.empty());
+        }
+        var named=decodeNamed(current.bytes());
+        var data=(CompoundTag)named.tag();
+        requireVersion(data);
+        requireCheckpointUuid(player,data);
+        return new CheckpointCapture(new CheckpointSource(folder,player,current.digest(),fingerprint(older),named.name()),Optional.of(data));
+    }
+
+    /** A pure encode from the authoritative owner's immutable snapshot. */
+    public static PreparedCheckpoint prepareCheckpoint(CheckpointSource source,CompoundTag data)throws IOException{
+        Objects.requireNonNull(source);
+        requireCheckpointUuid(source.player,Objects.requireNonNull(data));
+        return new PreparedCheckpoint(source,prepare(source.player,data,source.rootName));
+    }
+
+    /**
+     * Publish on the serialized storage lane while the same UUID is reserved. A caller must fence
+     * the lease if any operation fails after begins; primary and backup are not one atomic write.
+     */
+    public synchronized CheckpointSource publishCheckpoint(PreparedCheckpoint ready,Runnable begins)throws IOException{
+        ensureWritable();Objects.requireNonNull(ready);Objects.requireNonNull(begins);
+        var before=ready.source;
+        if(!folder.equals(before.folder))throw new IOException("checkpoint belongs to another player data folder");
+        requireCheckpointDirectory(true);
+        Path primary=file(before.player,".dat"),previous=file(before.player,".dat_old");
+        var current=checkpointImage(primary);
+        checkCheckpointSource(before,current,checkpointImage(previous));
+        try(var next=CheckpointStage.create(primary,ready.save.compressed,null);
+            var old=current==null?null:CheckpointStage.create(previous,current.bytes(),current.modified())){
+            requireCheckpointDirectory(true);
+            checkCheckpointSource(before,checkpointImage(primary),checkpointImage(previous));
+            begins.run();
+            if(old!=null)old.publish();
+            next.publish();
+            return new CheckpointSource(folder,before.player,fingerprint(ready.save.compressed),before.primary,before.rootName);
+        }
+    }
+
+    private void requireCheckpointDirectory(boolean existing)throws IOException{
+        for(Path at=folder;at!=null;at=at.getParent()){
+            try{
+                if(!Files.readAttributes(at,BasicFileAttributes.class,NOFOLLOW_LINKS).isDirectory())
+                    throw new IOException("player checkpoint requires a real directory: "+at.getFileName());
+            }catch(NoSuchFileException missing){
+                if(existing)throw missing;
+            }
+        }
+    }
+
+    private static void checkCheckpointSource(CheckpointSource before,CheckpointImage current,CheckpointImage previous)
+            throws IOException{
+        if(!Objects.equals(before.primary,fingerprint(current))||!Objects.equals(before.previous,fingerprint(previous)))
+            throw new IOException("player files changed before checkpoint publication");
+    }
+
+    private static void requireCheckpointUuid(UUID player,CompoundTag data)throws IOException{
+        var tag=data.children().get("UUID");
+        if(tag==null)return;
+        long high=player.getMostSignificantBits(),low=player.getLeastSignificantBits();
+        if(!(tag instanceof IntArrayTag uuid)||!Arrays.equals(uuid.value(),
+                new int[]{(int)(high>>>32),(int)high,(int)(low>>>32),(int)low}))
+            throw new IOException("player checkpoint UUID does not match its owner");
+    }
+
+    private record CheckpointImage(byte[] bytes,FileTime modified,String digest) {}
+
+    private static CheckpointImage checkpointImage(Path path)throws IOException{
+        BasicFileAttributes before;
+        try{before=Files.readAttributes(path,BasicFileAttributes.class,NOFOLLOW_LINKS);}
+        catch(NoSuchFileException absent){return null;}
+        if(!before.isRegularFile())throw new IOException("expected a regular player file: "+path.getFileName());
+        if(before.size()>COMPRESSED_LIMIT)throw new IOException("compressed player save exceeds input limit");
+        byte[] bytes=storedBytes(path);
+        var after=Files.readAttributes(path,BasicFileAttributes.class,NOFOLLOW_LINKS);
+        if(!after.isRegularFile()||before.size()!=bytes.length||after.size()!=bytes.length
+                ||!before.lastModifiedTime().equals(after.lastModifiedTime())||!Objects.equals(before.fileKey(),after.fileKey()))
+            throw new IOException("player file changed while capturing checkpoint");
+        return new CheckpointImage(bytes,after.lastModifiedTime(),fingerprint(bytes));
+    }
+
+    private static String fingerprint(CheckpointImage image){return image==null?null:image.digest();}
+    private static String fingerprint(byte[] bytes){
+        try{return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));}
+        catch(NoSuchAlgorithmException impossible){throw new AssertionError(impossible);}
+    }
+
+    private record CheckpointStage(Path target,Path temporary) implements AutoCloseable {
+        static CheckpointStage create(Path target,byte[] bytes,FileTime stamp)throws IOException{
+            var staged=new CheckpointStage(target,Files.createTempFile(target.getParent(),".calcite-player-",".pending"));
+            try{
+                putAndSync(staged.temporary,bytes);
+                if(stamp!=null)Files.setLastModifiedTime(staged.temporary,stamp);
+                return staged;
+            }catch(IOException|RuntimeException failure){
+                try{staged.close();}catch(IOException cleanup){failure.addSuppressed(cleanup);}
+                throw failure;
+            }
+        }
+        void publish()throws IOException{Files.move(temporary,target,ATOMIC_MOVE,REPLACE_EXISTING);}
+        public void close()throws IOException{Files.deleteIfExists(temporary);}
     }
 
     public synchronized void save(UUID player,CompoundTag data)throws IOException {
