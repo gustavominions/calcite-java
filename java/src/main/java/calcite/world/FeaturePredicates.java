@@ -165,7 +165,7 @@ final class FeaturePredicates {
             case "BaseRailBlock","DiodeBlock" -> facts.sturdy(w.state(pos.move(0,-1,0)),1);
             case "BasePressurePlateBlock" -> {
                 int below=w.state(pos.move(0,-1,0));
-                yield facts.sturdy(below,1)||center(below,1);
+                yield facts.sturdyRigid(below,1)||center(below,1);
             }
             case "RedstoneWireBlock" -> {
                 int below=w.state(pos.move(0,-1,0));
@@ -182,7 +182,7 @@ final class FeaturePredicates {
             }
             case "WallBannerBlock","WallSignBlock" -> facts.solid(w.state(step(pos,facing(state)^1)));
             case "BannerBlock","CakeBlock","CandleCakeBlock","StandingSignBlock" -> facts.solid(w.state(pos.move(0,-1,0)));
-            case "CeilingHangingSignBlock" -> center(w.state(pos.move(0,1,0)),0);
+            case "CeilingHangingSignBlock" -> facts.sturdyCenter(w.state(pos.move(0,1,0)),0);
             case "BaseTorchBlock" -> center(w.state(pos.move(0,-1,0)),1);
             case "HangingRootsBlock" -> facts.sturdy(w.state(pos.move(0,1,0)),0);
             case "CarpetBlock" -> !ChunkProperties.vanilla26_4_1().air(w.state(pos.move(0,-1,0)));

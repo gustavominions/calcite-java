@@ -7,7 +7,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
-/** Stock template edge traversal for stairs, fences, gates, panes and chest joins. */
+/** Stock template edge traversal and construction block shape updates. */
 final class StockTemplateJoins {
     private static final int[] UPDATE_ORDER={4,5,2,3,0,1};
     private static final Comparator<Pos> X=Comparator.comparingInt(Pos::x);
@@ -17,6 +17,7 @@ final class StockTemplateJoins {
             "minecraft:jack_o_lantern","minecraft:melon","minecraft:pumpkin");
     private final FeatureRegion world;
     private final FeatureFacts facts;
+    private final FeaturePredicates predicates;
     private final int flags;
     private final List<Pos> positions=new ArrayList<>();
     private final Set<Pos> occupied=new HashSet<>();
@@ -24,6 +25,8 @@ final class StockTemplateJoins {
 
     StockTemplateJoins(FeatureRegion world,int flags) {
         this.world=world; this.facts=world.facts(); this.flags=flags&~1;
+        var level=world.level();
+        predicates=new FeaturePredicates(facts,new CarverProviders.Bounds(level.minY(),level.height(),world.seaLevel()));
         fences=tag("fences");wooden=tag("wooden_fences");walls=tag("walls");
         copper=tag("copper_chests");shulkers=tag("shulker_boxes");
     }
@@ -70,7 +73,12 @@ final class StockTemplateJoins {
 
     private static boolean handled(String shape) {
         return switch(shape) {
-            case "StairBlock","IronBarsBlock","FenceBlock","FenceGateBlock","ChestBlock" -> true;
+            case "StairBlock","IronBarsBlock","FenceBlock","FenceGateBlock","ChestBlock","DoorBlock","AbstractBedBlock",
+                    "BaseTorchBlock","WallTorchBlock","RedstoneWallTorchBlock","TripWireHookBlock","PistonHeadBlock",
+                    "WallBannerBlock","LadderBlock","StandingSignBlock","CeilingHangingSignBlock","WallSignBlock",
+                    "WallHangingSignBlock","LanternBlock","FlowerPotBlock","BannerBlock","BasePressurePlateBlock",
+                    "CakeBlock","CandleCakeBlock","FaceAttachedHorizontalDirectionalBlock",
+                    "SlabBlock","ChainBlock","TrapDoorBlock","BaseRailBlock","EnderChestBlock","SignBlock" -> true;
             default -> false;
         };
     }
@@ -78,21 +86,86 @@ final class StockTemplateJoins {
     private int update(Pos pos,int state,int direction,int neighbor) {
         String shape=facts.shape(state);
         if(!handled(shape)) return state;
-        if(!shape.equals("FenceGateBlock")&&is(state,"waterlogged","true")) world.schedule(true,1,pos,0);
-        if(direction<2) return state;
         return switch(shape) {
-            case "StairBlock" -> FeatureFacts.property(state,"shape",stairs(pos,state));
-            case "IronBarsBlock" -> bool(state,FeaturePredicates.direction(direction),
-                    connectsSolid(neighbor,direction^1)||facts.shape(neighbor).equals("IronBarsBlock")
-                            ||walls.contains(FeatureFacts.block(neighbor)));
-            case "FenceBlock" -> bool(state,FeaturePredicates.direction(direction),
-                    connectsSolid(neighbor,direction^1)||sameFence(state,neighbor)||gateAcross(neighbor,direction));
-            case "FenceGateBlock" -> alongX(clockwise(facing(state)))!=alongX(direction)?state
+            case "StairBlock" -> {
+                tickWater(pos,state);
+                yield direction<2?state:FeatureFacts.property(state,"shape",stairs(pos,state));
+            }
+            case "IronBarsBlock" -> {
+                tickWater(pos,state);
+                yield direction<2?state:bool(state,FeaturePredicates.direction(direction),
+                        connectsSolid(neighbor,direction^1)||facts.shape(neighbor).equals("IronBarsBlock")
+                                ||walls.contains(FeatureFacts.block(neighbor)));
+            }
+            case "FenceBlock" -> {
+                tickWater(pos,state);
+                yield direction<2?state:bool(state,FeaturePredicates.direction(direction),
+                        connectsSolid(neighbor,direction^1)||sameFence(state,neighbor)||gateAcross(neighbor,direction));
+            }
+            case "FenceGateBlock" -> direction<2||alongX(clockwise(facing(state)))!=alongX(direction)?state
                     :bool(state,"in_wall",walls.contains(FeatureFacts.block(neighbor))
                             ||walls.contains(FeatureFacts.block(world.state(step(pos,direction^1)))));
-            case "ChestBlock" -> chest(state,direction,neighbor);
+            case "ChestBlock" -> {
+                tickWater(pos,state);
+                yield direction<2?state:chest(state,direction,neighbor);
+            }
+            case "DoorBlock" -> door(pos,state,direction,neighbor);
+            case "AbstractBedBlock" -> bed(state,direction,neighbor);
+            case "BaseTorchBlock","FlowerPotBlock","BannerBlock","BasePressurePlateBlock","CakeBlock","CandleCakeBlock" ->
+                    supported(pos,state,direction==0);
+            case "WallTorchBlock","RedstoneWallTorchBlock","TripWireHookBlock","WallBannerBlock" ->
+                    supported(pos,state,(direction^1)==facing(state));
+            case "PistonHeadBlock" -> supported(pos,state,is(state,"facing",FeaturePredicates.direction(direction^1)));
+            case "LadderBlock","StandingSignBlock","CeilingHangingSignBlock","WallSignBlock","WallHangingSignBlock" -> {
+                boolean toward=switch(shape) {
+                    case "StandingSignBlock" -> direction==0;
+                    case "CeilingHangingSignBlock" -> direction==1;
+                    case "WallHangingSignBlock" -> direction>=2&&alongX(direction)==alongX(clockwise(facing(state)));
+                    default -> (direction^1)==facing(state);
+                };
+                int result=supported(pos,state,toward);
+                if(result==state) tickWater(pos,state);
+                yield result;
+            }
+            case "LanternBlock" -> {
+                tickWater(pos,state);
+                yield supported(pos,state,direction==(is(state,"hanging","true")?1:0));
+            }
+            case "FaceAttachedHorizontalDirectionalBlock" -> {
+                int support=is(state,"face","ceiling")?1:is(state,"face","floor")?0:facing(state)^1;
+                yield supported(pos,state,direction==support);
+            }
+            case "SlabBlock","ChainBlock","TrapDoorBlock","BaseRailBlock","EnderChestBlock","SignBlock" -> {
+                tickWater(pos,state);
+                yield state;
+            }
             default -> state;
         };
+    }
+
+    private int supported(Pos pos,int state,boolean towardSupport) {
+        return towardSupport&&!predicates.survives(world,pos,state)?FeatureRegion.AIR:state;
+    }
+
+    private int door(Pos pos,int state,int direction,int neighbor) {
+        boolean lower=is(state,"half","lower");
+        if(direction>=2||lower!=(direction==1)) return supported(pos,state,lower&&direction==0);
+        if(facts.shape(neighbor).equals("DoorBlock")&&is(neighbor,"half","lower")!=lower)
+            return FeatureFacts.property(neighbor,"half",lower?"lower":"upper");
+        return FeatureRegion.AIR;
+    }
+
+    private static int bed(int state,int direction,int neighbor) {
+        boolean foot=is(state,"part","foot");
+        int toward=foot?facing(state):facing(state)^1;
+        if(toward!=direction) return state;
+        if(FeatureFacts.blockId(neighbor)==FeatureFacts.blockId(state)&&is(neighbor,"part","foot")!=foot)
+            return bool(state,"occupied",is(neighbor,"occupied","true"));
+        return FeatureRegion.AIR;
+    }
+
+    private void tickWater(Pos pos,int state) {
+        if(is(state,"waterlogged","true")) world.schedule(true,1,pos,0);
     }
 
     private boolean connectsSolid(int state,int face) {
