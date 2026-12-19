@@ -1,6 +1,7 @@
 package calcite.world;
 
 import java.nio.charset.StandardCharsets;
+import java.io.File;
 import java.nio.file.Path;
 import java.util.List;
 
@@ -36,6 +37,16 @@ public final class SymlinkAllowListTest {
         }
         for (String name : List.of("other-prefix", "save-a", "level-not-nbt")) {
             check(!valid.list().matches(Path.of(name)).allowed());
+        }
+        if (File.separatorChar == '\\') {
+            // Windows filesystem matchers fold case for glob/regex, while prefixes remain literal.
+            var prefix = load("[prefix]C:\\data");
+            check(prefix.list().matches(Path.of("C:\\data\\x")).allowed());
+            check(!prefix.list().matches(Path.of("C:\\DATA\\x")).allowed());
+            var regex = load("[regex]C:\\\\data\\\\.*");
+            check(regex.list().matches(Path.of("C:\\DATA\\x")).allowed());
+            var glob = load("[glob]C:/data/**");
+            check(glob.list().matches(Path.of("C:\\DATA\\x")).allowed());
         }
         System.out.println("Allowlist policy: exact lexical matching, malformed UTF-8 and invalid-rule fail-closed checks");
     }

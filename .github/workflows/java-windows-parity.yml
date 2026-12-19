@@ -1,0 +1,54 @@
+name: Java Windows parity
+
+on:
+  workflow_dispatch:
+    inputs:
+      reference:
+        description: Pinned native reference profile
+        type: choice
+        options:
+          - faf2c24c
+          - baseline
+        default: faf2c24c
+
+permissions:
+  contents: read
+
+jobs:
+  windows-specific-cases:
+    # Provision this runner with the pinned native adapter, checkout and official bundle.
+    runs-on: [self-hosted, Windows, X64, java-parity]
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile the checked-out Java revision
+        shell: pwsh
+        working-directory: java
+        run: |
+          mvn -B -DskipTests compile
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Replay Windows cases
+        shell: pwsh
+        env:
+          PARITY_REFERENCE: ${{ inputs.reference }}
+          PARITY_UPSTREAM: ${{ vars.PARITY_UPSTREAM }}
+          PARITY_NATIVE: ${{ vars.PARITY_NATIVE }}
+          PARITY_RECEIPT: ${{ vars.PARITY_RECEIPT }}
+          PARITY_BUNDLE: ${{ vars.PARITY_BUNDLE }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($name in @('PARITY_UPSTREAM', 'PARITY_NATIVE', 'PARITY_RECEIPT', 'PARITY_BUNDLE')) {
+            if (-not [Environment]::GetEnvironmentVariable($name)) { throw "Missing runner variable $name" }
+          }
+          python java/tools/windows_parity_gate.py --reference $env:PARITY_REFERENCE `
+            --upstream $env:PARITY_UPSTREAM --classes java/target/classes `
+            --native-adapter $env:PARITY_NATIVE --native-receipt $env:PARITY_RECEIPT `
+            --vanilla-bundle $env:PARITY_BUNDLE --report target/windows-parity.json
+          exit $LASTEXITCODE
+      - name: Preserve parity report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-parity-${{ inputs.reference }}
+          path: target/windows-parity.json
+          if-no-files-found: warn

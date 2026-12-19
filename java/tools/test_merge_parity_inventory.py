@@ -9,7 +9,7 @@ from unittest.mock import patch
 sys.dont_write_bytecode = True
 from merge_parity_inventory import (
     ARITHMETIC_DENSITY, ASSETS, AXES, DIRECT_DENSITY, FLAGS, FLAT_WORLDGEN_DATAFIX,
-    LEGACY_PROGRESS_DATAFIX, LEGACY_WORLDGEN_DATAFIX, LITERAL_TEXT, MAP_DATAFIX, NOISE_WORLDGEN_DATAFIX,
+    LEGACY_PROGRESS_DATAFIX, LEGACY_WORLDGEN_DATAFIX, LINUX_ONLY_FLAGS, LITERAL_TEXT, MAP_DATAFIX, NOISE_WORLDGEN_DATAFIX,
     POST_LAYOUT_FILEFIX, POWER_DENSITY, PROGRESS_DATAFIX, ROUNDING_DENSITY, SAVED_DATAFIX, SCOREBOARD_DATAFIX,
     SELECTOR_DENSITY, STRUCTURE_PALETTE_DATAFIX, SYSTEMS, UNARY_DENSITY, main, merge, single_platform_inventory,
 )
@@ -147,9 +147,8 @@ class MergeInventoryTest(unittest.TestCase):
         for flag in (LITERAL_TEXT, DIRECT_DENSITY, SAVED_DATAFIX, UNARY_DENSITY,
                      FLAT_WORLDGEN_DATAFIX, ARITHMETIC_DENSITY, ROUNDING_DENSITY, POWER_DENSITY,
                      SELECTOR_DENSITY, STRUCTURE_PALETTE_DATAFIX, PROGRESS_DATAFIX, LEGACY_PROGRESS_DATAFIX,
-                     SCOREBOARD_DATAFIX, LEGACY_WORLDGEN_DATAFIX, NOISE_WORLDGEN_DATAFIX, MAP_DATAFIX, POST_LAYOUT_FILEFIX,
+                     SCOREBOARD_DATAFIX, LEGACY_WORLDGEN_DATAFIX, NOISE_WORLDGEN_DATAFIX, MAP_DATAFIX,
                      "explicit_noise_density_slice", "explicit_blended_density_slice",
-                     "explicit_split_level_filefix_slice", "explicit_legacy_level_filefix_slice",
                      "explicit_directory_packs_slice"):
             with self.subTest(flag=flag):
                 linux, windows = self.report("linux"), self.report("windows")
@@ -157,6 +156,21 @@ class MergeInventoryTest(unittest.TestCase):
                 self.assertTrue(self.merged(linux, windows)["original_calcite"]["full_match"])
                 windows[flag] = True
                 with self.assertRaisesRegex(ValueError, "different Java bytes, assets or options"):
+                    self.merged(linux, windows)
+
+    def test_linux_only_options_are_recorded_and_cannot_be_enabled_on_windows(self):
+        for flag in LINUX_ONLY_FLAGS:
+            with self.subTest(flag=flag):
+                linux, windows = self.report("linux"), self.report("windows")
+                linux[flag] = True
+                result = merge([linux, windows], {}, self.probes, self.scopes)
+                self.assertTrue(result["axes"]["original_calcite"]["full_match"])
+                self.assertTrue(result["replay_inputs"]["options_by_system"]["linux"][flag])
+                self.assertFalse(result["replay_inputs"]["options_by_system"]["windows"][flag])
+                with self.assertRaisesRegex(ValueError, "different Java bytes, assets or options"):
+                    self.merged(linux, self.report("linux"))
+                windows[flag] = True
+                with self.assertRaisesRegex(ValueError, "Linux-only replay options"):
                     self.merged(linux, windows)
 
     def test_native_shards_require_same_platform_binary_and_receipt(self):

@@ -43,6 +43,8 @@ POST_LAYOUT_FILEFIX = "explicit_post_layout_filefix_slice"
 ADDITIONAL_FLAGS = ("explicit_noise_density_slice", "explicit_blended_density_slice",
                     "explicit_split_level_filefix_slice", "explicit_legacy_level_filefix_slice",
                     "explicit_directory_packs_slice")
+LINUX_ONLY_FLAGS = {"experimental_world_folder", POST_LAYOUT_FILEFIX,
+                    "explicit_split_level_filefix_slice", "explicit_legacy_level_filefix_slice"}
 ASSETS = {"registry_snapshot", "vanilla_bundle", "surface_assets", "carver_assets", "structure_assets", "feature_facts"}
 SESSION_BATCH_SIZE = "cases_per_adapter_session"
 
@@ -80,6 +82,8 @@ def report_profile(report, reference):
     flags[POST_LAYOUT_FILEFIX] = report.get(POST_LAYOUT_FILEFIX, False)
     flags.update((name, report.get(name, False)) for name in ADDITIONAL_FLAGS)
     require(all(type(flag) is bool for flag in flags.values()), "invalid replay flags")
+    require(system == "linux" or not any(flags[name] for name in LINUX_ONLY_FLAGS),
+            "Linux-only replay options cannot be enabled on Windows")
     return system, (inputs["java_tree_sha256"], assets, flags,
                     report["native_local_game_data"])
 
@@ -147,12 +151,18 @@ def merge(reports, reference, expected, scopes):
     profile = None
     seen = set()
     structures_session_sizes = set()
-    native_profiles, java_runtimes = {}, {}
+    native_profiles, java_runtimes, options_by_system = {}, {}, {}
     evidence = {axis: defaultdict(set) for axis in AXES}
     for report in reports:
         system, current = report_profile(report, reference)
-        require(profile is None or profile == current, "reports have different Java bytes, assets or options")
-        profile = current
+        java_tree, assets, flags, native_data = current
+        require(system not in options_by_system or options_by_system[system] == flags,
+                "reports have different Java bytes, assets or options")
+        options_by_system[system] = flags
+        comparable = (java_tree, assets, {key: value for key, value in flags.items()
+                                         if key not in LINUX_ONLY_FLAGS}, native_data)
+        require(profile is None or profile == comparable, "reports have different Java bytes, assets or options")
+        profile = comparable
         seen.add(system)
         selects_structures = SESSION_BATCH_PROBE in report["selected_probes"]
         batch_size = report.get(SESSION_BATCH_SIZE)
@@ -194,9 +204,11 @@ def merge(reports, reference, expected, scopes):
         totals = sum(per_probe.values(), Counter())
         results[axis] = {"totals": totals, "by_platform": per_system, "by_probe": dict(per_probe),
                          "full_match": totals.get("match", 0) == len(scopes)}
-    java_tree, assets, flags, native_data = profile
+    java_tree, assets, _, native_data = profile
+    flags = options_by_system.get("linux", options_by_system.get("windows"))
     inputs = {"java_tree_sha256": java_tree, "java_assets_sha256": assets,
-              "options": flags, "native_local_game_data": native_data, "java_runtime_by_system": java_runtimes}
+              "options": flags, "options_by_system": options_by_system,
+              "native_local_game_data": native_data, "java_runtime_by_system": java_runtimes}
     batch_size = next(iter(structures_session_sizes), None)
     if batch_size is not None:
         inputs[SESSION_BATCH_SIZE] = batch_size

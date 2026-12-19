@@ -5,6 +5,7 @@ import calcite.data.JsonReader;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
@@ -34,6 +35,7 @@ public final class DirectoryPackProbe {
     private static final int BUNDLE_SIZE = 64_187_408, MAX_NESTED = 32 << 20, MAX_META = 64 << 10;
     private static final String DATAPACKS = "datapacks";
     private static final int MAX_TRANSCRIPT = 4 << 20;
+    private static final boolean WINDOWS = File.separatorChar == '\\';
     private final List<Found> builtins;
 
     private record InvalidPath(String namespace, String path) {}
@@ -164,7 +166,7 @@ public final class DirectoryPackProbe {
                     }
                     var invalid = selected.stream().flatMap(p -> p.invalidPaths().stream())
                             .filter(path -> path.path().startsWith(group + "/")).toList();
-                    if (invalid.size() > 1) throw outside("filesystem-dependent invalid resource order");
+                    if (invalid.size() > 1 && !WINDOWS) throw outside("filesystem-dependent invalid resource order");
                     for (var bad : invalid)
                         logs.add(new PackOrder.Line(PackOrder.Level.ERROR,
                                 "Invalid path in pack: " + bad.namespace() + ":" + bad.path() + ", ignoring"));
@@ -191,13 +193,47 @@ public final class DirectoryPackProbe {
     private List<Found> discover(Snapshot world, List<PackOrder.Line> logs) {
         if (world.files.containsKey(DATAPACKS)) throw outside("datapacks is not a directory");
         var found = new ArrayList<>(builtins);
-        for (String path : world.paths.keySet()) {
+        var paths = new ArrayList<>(world.paths.keySet());
+        if (WINDOWS) paths.sort(DirectoryPackProbe::windowsPathOrder);
+        for (String path : paths) {
             if (!path.startsWith(DATAPACKS + "/")) continue;
             var name = path.substring(DATAPACKS.length() + 1);
             if (name.contains("/")) continue;
             var id = "file/" + name;
             boolean directory = world.paths.get(path);
-            if (!directory && name.endsWith(".zip")) throw outside("world ZIP");
+            if (!directory && name.endsWith(".zip")) {
+                if (!WINDOWS) throw outside("world ZIP");
+                var archive = readWorldZip(world.files.get(path));
+                if (archive == null) {
+                    logs.add(new PackOrder.Line(PackOrder.Level.ERROR, "Failed to open pack world/" + path
+                            + "\njava.util.zip.ZipException: zip END header not found"));
+                    logs.add(new PackOrder.Line(PackOrder.Level.WARN, "Missing metadata in pack " + id));
+                    continue;
+                }
+                var raw = archive.get(META);
+                var decoded = raw == null ? PackMetadata.decode(id, null) : metadata(id, raw);
+                logs.addAll(decoded.logs());
+                if (decoded.metadata().isEmpty()) continue;
+                var meta = decoded.metadata().orElseThrow();
+                var overlays = new LinkedHashMap<String, List<PackResourceStacks.Entry<byte[]>>>();
+                for (String overlay : meta.overlays()) {
+                    var entries = new ArrayList<PackResourceStacks.Entry<byte[]>>();
+                    String prefix = overlay + "/";
+                    for (var entry : archive.entrySet()) {
+                        if (entry.getKey().startsWith(prefix) && listedResource(entry.getKey().substring(prefix.length()))) {
+                            String relative = entry.getKey().substring(prefix.length());
+                            int slash = relative.indexOf('/', DATA.length());
+                            entries.add(new PackResourceStacks.Entry<>(new PackResourceStacks.Id(
+                                    relative.substring(DATA.length(), slash), relative.substring(slash + 1)), entry.getValue()));
+                        }
+                    }
+                    overlays.put(overlay, entries);
+                }
+                var entries = archiveEntries(archive);
+                found.add(new Found(id, PackOrder.Source.WORLD, meta,
+                        PackResourceStacks.index(meta, entries, overlays, List.of()), List.of(), List.of()));
+                continue;
+            }
             if (!directory || !world.files.containsKey(path + "/" + META)) {
                 logs.add(new PackOrder.Line(PackOrder.Level.INFO, "Found non-pack entry 'world/" + path + "', ignoring"));
                 continue;
@@ -217,13 +253,13 @@ public final class DirectoryPackProbe {
                 overlays.put(overlay, indexLayer(world, path + "/" + overlay + "/", warnings, invalid));
             }
             var base = indexLayer(world, path + "/", warnings, invalid);
-            if (warnings.size() > 1) throw outside("filesystem-dependent namespace warning order");
+            if (warnings.size() > 1 && !WINDOWS) throw outside("filesystem-dependent namespace warning order");
             found.add(new Found(id, PackOrder.Source.WORLD, meta, PackResourceStacks.index(meta, base, overlays, List.of()),
                     List.copyOf(warnings), List.copyOf(invalid)));
         }
         // Diagnostic iteration may follow the filesystem's native directory enumeration.
         // Only admit multi-entry captures if discovery itself is silent.
-        if (!logs.isEmpty() && world.paths.keySet().stream().filter(path -> path.startsWith(DATAPACKS + "/")
+        if (!WINDOWS && !logs.isEmpty() && world.paths.keySet().stream().filter(path -> path.startsWith(DATAPACKS + "/")
                 && !path.substring(DATAPACKS.length() + 1).contains("/")).count() > 1)
             throw outside("filesystem-dependent diagnostic order");
         found.sort(java.util.Comparator.comparing(Found::id));
@@ -234,7 +270,9 @@ public final class DirectoryPackProbe {
                 List<PackOrder.Line> warnings, List<InvalidPath> invalid) {
         if (world.files.containsKey(prefix + "data")) throw outside("data is not a directory");
         var entries = new ArrayList<PackResourceStacks.Entry<byte[]>>();
-        for (var entry : world.paths.entrySet()) {
+        var paths = new ArrayList<>(world.paths.entrySet());
+        if (WINDOWS) paths.sort((a, b) -> windowsPathOrder(a.getKey(), b.getKey()));
+        for (var entry : paths) {
             if (!entry.getKey().startsWith(prefix + DATA)) continue;
             var relative = entry.getKey().substring(prefix.length());
             var afterData = relative.substring(DATA.length());
@@ -294,6 +332,10 @@ public final class DirectoryPackProbe {
     }
 
     private static PackResourceStacks.Pack<byte[]> resources(Map<String, byte[]> indexed) {
+        return PackResourceStacks.index(archiveEntries(indexed), List.of(), List.of());
+    }
+
+    private static List<PackResourceStacks.Entry<byte[]>> archiveEntries(Map<String, byte[]> indexed) {
         var entries = new ArrayList<PackResourceStacks.Entry<byte[]>>();
         for (var file : indexed.entrySet()) {
             String path = file.getKey();
@@ -302,7 +344,45 @@ public final class DirectoryPackProbe {
             entries.add(new PackResourceStacks.Entry<>(
                     new PackResourceStacks.Id(path.substring(DATA.length(), slash), path.substring(slash + 1)), file.getValue()));
         }
-        return PackResourceStacks.index(entries, List.of(), List.of());
+        return entries;
+    }
+
+    // Compare each directory component as NTFS enumerates it, preserving the captured spelling.
+    private static int windowsPathOrder(String a, String b) {
+        String[] x = a.split("/", -1), y = b.split("/", -1);
+        for (int i = 0; i < Math.min(x.length, y.length); i++) {
+            int order = String.CASE_INSENSITIVE_ORDER.compare(x[i], y[i]);
+            if (order != 0) return order;
+        }
+        return Integer.compare(x.length, y.length);
+    }
+
+    // Read only bounded, in-memory archive entries. Captured names never reach the host filesystem.
+    private static Map<String, byte[]> readWorldZip(byte[] bytes) {
+        if (bytes == null || bytes.length > 1 << 20) throw outside("world ZIP size");
+        boolean end = false;
+        for (int i = bytes.length - 22; i >= Math.max(0, bytes.length - 65557); i--) {
+            if (bytes[i] == 0x50 && bytes[i + 1] == 0x4b && bytes[i + 2] == 5 && bytes[i + 3] == 6) {
+                end = true;
+                break;
+            }
+        }
+        if (!end) return null;
+        var entries = new LinkedHashMap<String, byte[]>();
+        int total = 0, count = 0;
+        try (var zip = new ZipInputStream(new ByteArrayInputStream(bytes))) {
+            for (var entry = zip.getNextEntry(); entry != null; entry = zip.getNextEntry()) {
+                if (++count > 1024) throw outside("world ZIP entry count");
+                if (entry.isDirectory()) continue;
+                byte[] content = zip.readNBytes(MAX_TRANSCRIPT - total + 1);
+                total += content.length;
+                if (total > MAX_TRANSCRIPT) throw outside("world ZIP expanded size");
+                entries.put(entry.getName(), content);
+            }
+        } catch (IOException invalid) {
+            throw outside("malformed world ZIP");
+        }
+        return entries;
     }
 
     private static List<String> stringList(Object value) {
@@ -321,7 +401,7 @@ public final class DirectoryPackProbe {
         for (var component : path.split("/", -1))
             if (component.isEmpty() || component.equals(".") || component.equals("..")) throw outside("nonlocal capture name");
         if (!path.equals(DATAPACKS) && !path.startsWith(DATAPACKS + "/")) throw outside("capture is not under datapacks");
-        if (path.contains(" ") && !path.matches("datapacks/[a-zA-Z0-9_.-]+/data/.+"))
+        if (!WINDOWS && path.contains(" ") && !path.matches("datapacks/[a-zA-Z0-9_.-]+/data/.+"))
             throw outside("space outside a resource name");
         return path;
     }
