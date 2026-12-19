@@ -14,7 +14,7 @@ final class TreeDecoration {
     private static final ChunkProperties PROPERTIES=ChunkProperties.vanilla26_4_1();
     private final FeatureProviders.Provider trunk,soil,leaf;
     private final FeaturePredicates predicates;
-    private final Set<String> replaces,logs,keepsLeaves;
+    private final Set<String> replaces,logs;
     private final Set<String> trunkThrough;
     private final int base,randA,randB,height,limit,upperLimit,lower,upper,middle,clipped;
     private final boolean bush,fancyCanopy,fancyTrunk,forking,acacia,spruce,pine,ignoreVines,three;
@@ -73,7 +73,6 @@ final class TreeDecoration {
         trunkThrough=trunkType.equals("minecraft:upwards_branching_trunk_placer")
                 ?Set.copyOf(facts.resolve("block",tr.get("can_grow_through"))):Set.of();
         logs=Set.copyOf(facts.resolve("block","#minecraft:logs"));
-        keepsLeaves=Set.copyOf(facts.resolve("block","#minecraft:prevents_nearby_leaf_decay"));
         var parsed=new ArrayList<Map<?,?>>();
         for(var item:ClimateRouter.list(raw.get("decorators"))) {
             var dec=SurfaceAssets.map(item);
@@ -605,7 +604,7 @@ final class TreeDecoration {
             for(int i=current.size()-1;i>=0;i--) for(var d:NetherDecoration.SIDES) {
                 var at=NetherDecoration.moved(current.get(i),d);
                 if(at.x()<minX||at.x()>maxX||at.y()<minY||at.y()>maxY||at.z()<minZ||at.z()>maxZ||shape.contains(at)) continue;
-                int s=world.state(at),prior=leafDistance(world.facts(),s);
+                int s=world.state(at),prior=world.facts().leafDistance(s);
                 if(prior==7&&!world.facts().shape(s).equals("LeavesBlock")) continue;
                 if(prior>=distance) {
                     int translated=FeatureFacts.property(s,"distance",Integer.toString(distance));
@@ -647,47 +646,14 @@ final class TreeDecoration {
         String shape=facts.shape(state);
         if(PlantNeighborTopology.handles(shape))return PlantNeighborTopology.update(shape,predicates,world,p,state,direction,neighbor);
         if(CaveNeighborTopology.handles(shape))return CaveNeighborTopology.update(shape,predicates,world,p,state,direction,neighbor);
+        if(CommonNeighborTopology.handles(shape))return CommonNeighborTopology.update(shape,predicates,world,p,state,direction,neighbor);
         return switch(shape) {
             case "BlockBehaviour" -> state;
-            case "BeehiveBlock" -> {
-                if(FeatureFacts.block(neighbor).equals("minecraft:fire")&&world.blockEntity(p,"minecraft:bee_nest"))
-                    throw new UnsupportedOperationException("fire against an occupied worldgen hive is not yet ported");
-                yield state;
-            }
-            case "LeavesBlock" -> {
-                if(value(state,"waterlogged","true")) world.schedule(true,1,p,0);
-                if(leafDistance(facts,state)!=leafDistance(facts,neighbor)+1)
-                    world.schedule(false,FeatureFacts.blockId(state),p,0);
-                yield state;
-            }
             case "BaseTorchBlock" -> direction==0&&!predicates.survives(world,p,state)?FeatureRegion.AIR:state;
-            case "MangroveRootsBlock","SlabBlock","ChainBlock","TrapDoorBlock","BaseRailBlock","EnderChestBlock",
-                    "BarrierBlock","CandleBlock","ConduitBlock","CopperGolemStatueBlock","DecoratedPotBlock",
-                    "DriedGhastBlock","HeavyCoreBlock","LightBlock","LightningRodBlock","SculkSensorBlock",
-                    "SculkShriekerBlock","ShelfBlock","SignBlock","WaterloggedTransparentBlock" -> {
-                tickWater(world,p,state);
-                yield state;
-            }
-            case "CampfireBlock" -> {
-                tickWater(world,p,state);
-                yield direction==0?FeatureFacts.property(state,"signal_fire",Boolean.toString(FeatureFacts.block(neighbor).equals("minecraft:hay_block"))):state;
-            }
-            default -> throw new UnsupportedOperationException("tree neighbor shape not yet ported: "+facts.shape(state));
+            default -> throw new UnsupportedOperationException("tree neighbor shape not yet ported: "+shape);
         };
     }
 
-    private static boolean sameBlock(int state,int other) {
-        return FeatureFacts.blockId(state)==FeatureFacts.blockId(other);
-    }
-    private static void tickWater(FeatureRegion world,Pos p,int state) {
-        if(value(state,"waterlogged","true")) world.schedule(true,1,p,0);
-    }
-
-    private int leafDistance(FeatureFacts facts,int state) {
-        if(keepsLeaves.contains(FeatureFacts.block(state))) return 0;
-        if(facts.shape(state).equals("LeavesBlock")) for(int d=1;d<7;d++) if(value(state,"distance",Integer.toString(d))) return d;
-        return 7;
-    }
     private boolean valid(int state) { return PROPERTIES.air(state)||replaces.contains(FeatureFacts.block(state)); }
     private boolean validTrunk(int state) { return valid(state)||trunkThrough.contains(FeatureFacts.block(state)); }
     private static boolean value(int state,String name,String value) { return FeatureFacts.property(state,name,value)==state; }

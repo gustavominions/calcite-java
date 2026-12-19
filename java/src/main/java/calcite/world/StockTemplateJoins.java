@@ -73,14 +73,13 @@ final class StockTemplateJoins {
     }
 
     private static boolean handled(String shape) {
-        return PlantNeighborTopology.handles(shape)||CaveNeighborTopology.handles(shape)||switch(shape) {
+        return PlantNeighborTopology.handles(shape)||CaveNeighborTopology.handles(shape)||CommonNeighborTopology.handles(shape)||switch(shape) {
             case "StairBlock","IronBarsBlock","FenceBlock","FenceGateBlock","ChestBlock","WallBlock","DoorBlock","AbstractBedBlock",
                     "BaseTorchBlock","WallTorchBlock","RedstoneWallTorchBlock","TripWireHookBlock","PistonHeadBlock",
                     "WallBannerBlock","LadderBlock","StandingSignBlock","CeilingHangingSignBlock","WallSignBlock",
                     "WallHangingSignBlock","LanternBlock","FlowerPotBlock","BannerBlock","BasePressurePlateBlock",
                     "CakeBlock","CandleCakeBlock","FaceAttachedHorizontalDirectionalBlock",
-                    "RedstoneWireBlock","TripWireBlock","ObserverBlock","ComparatorBlock",
-                    "SlabBlock","ChainBlock","TrapDoorBlock","BaseRailBlock","EnderChestBlock","SignBlock" -> true;
+                    "RedstoneWireBlock","TripWireBlock","ObserverBlock","ComparatorBlock" -> true;
             default -> false;
         };
     }
@@ -89,6 +88,7 @@ final class StockTemplateJoins {
         String shape=facts.shape(state);
         if(PlantNeighborTopology.handles(shape))return PlantNeighborTopology.update(shape,predicates,world,pos,state,direction,neighbor);
         if(CaveNeighborTopology.handles(shape))return CaveNeighborTopology.update(shape,predicates,world,pos,state,direction,neighbor);
+        if(CommonNeighborTopology.handles(shape))return CommonNeighborTopology.update(shape,predicates,world,pos,state,direction,neighbor);
         return switch(shape) {
             case "StairBlock" -> {
                 tickWater(pos,state);
@@ -140,10 +140,6 @@ final class StockTemplateJoins {
             case "FaceAttachedHorizontalDirectionalBlock" -> {
                 int support=is(state,"face","ceiling")?1:is(state,"face","floor")?0:facing(state)^1;
                 yield supported(pos,state,direction==support);
-            }
-            case "SlabBlock","ChainBlock","TrapDoorBlock","BaseRailBlock","EnderChestBlock","SignBlock" -> {
-                tickWater(pos,state);
-                yield state;
             }
             default -> state;
         };

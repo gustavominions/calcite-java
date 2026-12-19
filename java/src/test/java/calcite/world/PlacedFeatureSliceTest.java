@@ -119,6 +119,7 @@ public final class PlacedFeatureSliceTest {
             plantBodiesUseOneRegionRandom(facts);
             templateJoinsRunSharedPlantTopology(facts);
             caveJoinsKeepNativeThicknessAndTicks(facts);
+            commonStockEdgesKeepLeafFireAndHiveBehavior(facts);
         }
         System.out.println("Detached feature selection: bounded direct placement and separate decoration shapes");
     }
@@ -416,6 +417,64 @@ public final class PlacedFeatureSliceTest {
 
     private static int updateCave(FeaturePredicates predicates,FeatureRegion region,FeatureRegion.Pos pos,int state,int face,int neighbor) {
         return CaveNeighborTopology.update(region.facts().shape(state),predicates,region,pos,state,face,neighbor);
+    }
+
+    private static void commonStockEdgesKeepLeafFireAndHiveBehavior(FeatureFacts facts) {
+        var level=new NoiseTerrain.Level(0,16);
+        var terrain=new NoiseTerrain.Chunk(level,new int[4096],new int[256],new int[256],List.of(List.of()));
+        var chunks=java.util.stream.IntStream.range(0,9).mapToObj(i->new FeatureRegion.Chunk(terrain)).toList();
+        var world=new FeatureRegion(0,0,facts,chunks,93L,null,null,0,16);
+        var predicates=new FeaturePredicates(facts,new CarverProviders.Bounds(0,16,0));
+        int air=FeatureRegion.AIR,oak=SurfaceAssets.state("minecraft:oak_log");
+        var leafPos=new FeatureRegion.Pos(3,5,3);
+        int leaf=FeatureFacts.property(FeatureFacts.property(SurfaceAssets.state("minecraft:oak_leaves"),"distance","1"),
+                "waterlogged","true");
+        world.set(leafPos,leaf,19);
+        assert updateCommon(predicates,world,leafPos,leaf,5,oak)==leaf;
+        assert !world.hasBlockTick(FeatureFacts.blockId(leaf),leafPos);
+        assert chunks.get(4).fluidsScheduled.values().stream().anyMatch(t->t.pos().equals(leafPos));
+        assert updateCommon(predicates,world,leafPos,leaf,5,air)==leaf;
+        assert world.hasBlockTick(FeatureFacts.blockId(leaf),leafPos);
+
+        var firePos=new FeatureRegion.Pos(6,5,6);
+        int fire=FeatureFacts.property(SurfaceAssets.state("minecraft:fire"),"age","11");
+        var fuel=firePos.move(1,0,0);
+        world.set(firePos,fire,19);
+        world.set(fuel,oak,19);
+        assert updateCommon(predicates,world,firePos,fire,5,oak)==FeatureFacts.property(fire,"east","true");
+        int soulSand=SurfaceAssets.state("minecraft:soul_sand");
+        world.set(firePos.move(0,-1,0),soulSand,19);
+        assert updateCommon(predicates,world,firePos,fire,0,soulSand)==SurfaceAssets.state("minecraft:soul_fire");
+        world.set(fuel,air,19);
+        world.set(firePos.move(0,-1,0),air,19);
+        assert updateCommon(predicates,world,firePos,fire,0,air)==air;
+
+        var hivePos=new FeatureRegion.Pos(8,5,8);
+        int hive=SurfaceAssets.state("minecraft:bee_nest");
+        world.set(hivePos,hive,19);
+        assert updateCommon(predicates,world,hivePos,hive,5,fire)==hive;
+        world.bees(hivePos,new int[]{12});
+        assert updateCommon(predicates,world,hivePos,hive,5,air)==hive;
+        try {
+            updateCommon(predicates,world,hivePos,hive,5,fire);
+            throw new AssertionError("occupied fresh nest must retain the native fire failure");
+        } catch(FeatureRegion.OutOfRegion expected) {
+            assert expected.getMessage().equals("Exception generating new chunk");
+        }
+
+        var scaffoldPos=new FeatureRegion.Pos(11,5,11);
+        int scaffold=FeatureFacts.property(SurfaceAssets.state("minecraft:scaffolding"),"waterlogged","true");
+        world.set(scaffoldPos,scaffold,19);
+        var joins=new StockTemplateJoins(world,3);
+        joins.placed(scaffoldPos);
+        joins.finish();
+        assert world.state(scaffoldPos)==scaffold;
+        assert world.hasBlockTick(FeatureFacts.blockId(scaffold),scaffoldPos);
+        assert chunks.get(4).fluidsScheduled.values().stream().anyMatch(t->t.pos().equals(scaffoldPos)&&t.kind()==1);
+    }
+
+    private static int updateCommon(FeaturePredicates predicates,FeatureRegion region,FeatureRegion.Pos pos,int state,int face,int neighbor) {
+        return CommonNeighborTopology.update(region.facts().shape(state),predicates,region,pos,state,face,neighbor);
     }
 
     private static Map<String,Object> input(String name) {

@@ -371,7 +371,7 @@ final class FeaturePredicates {
         }
         return distance;
     }
-    private static int integerProperty(int state,String key,int fallback) {
+    static int integerProperty(int state,String key,int fallback) {
         try { return Integer.parseInt(value(state,key)); } catch(IllegalArgumentException absent) { return fallback; }
     }
     private boolean plantSoil(FeatureRegion w,Pos at,int state) {

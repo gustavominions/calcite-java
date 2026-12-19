@@ -312,6 +312,14 @@ final class FeatureRegion {
         return c!=null&&c.blockEntities.containsKey(p)&&FeatureFacts.block(state(p)).equals(block);
     }
 
+    boolean occupiedWorldgenHive(Pos p) {
+        var c=resolve(p.x,p.z);
+        if(c==null)return false;
+        var stored=c.blockEntities.get(p);
+        return stored!=null&&stored.real&&stored.data instanceof CompoundTag data
+                &&data.children().get("bees") instanceof ListTag bees&&!bees.elements().isEmpty();
+    }
+
     private void setBlockEntity(Pos p,String kind,HashMap<String,Tag> fields) {
         var c=resolve(p.x,p.z);
         if(c==null||!c.blockEntities.containsKey(p)) return;
