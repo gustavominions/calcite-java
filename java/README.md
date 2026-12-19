@@ -22,6 +22,15 @@ java -jar target/jdk-build/calcite-java.jar --help
 python3 tools/smoke_server.py target/jdk-build/calcite-java.jar
 ```
 
+The seven standalone recipe-export tests need local arguments supplied
+explicitly as described in [the pinned recipe book docs](docs/JAVA-PINNED-STOCK-RECIPE-BOOK.md).
+The default test runner reports them as skipped, not passed. It also
+reports whole-class skips when the local registry, feature, surface, carver
+or structure input required by a class was not configured. The pass total
+is a class count, not a count of fixture checks: some classes run baseline
+assertions while leaving optional asset replays out. The standalone runner
+reserves process exit code 77 for entirely skipped classes.
+
 The development server starts a 20 TPS tick loop and supports Minecraft
 server-list status and ping. **It refuses player login; it is not playable.**
 Its default bind is loopback. `--port 0` selects an available port and

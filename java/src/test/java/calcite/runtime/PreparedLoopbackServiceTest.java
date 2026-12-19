@@ -1,5 +1,6 @@
 package calcite.runtime;
 
+import calcite.test.StandaloneSkip;
 import calcite.game.PlayerEffects;
 import calcite.game.PlayerInventory;
 import calcite.game.Vec3;
@@ -67,7 +68,7 @@ public final class PreparedLoopbackServiceTest {
 
     public static void main(String[] args)throws Exception {
         String export=System.getenv("CALCITE_TEST_REGISTRY_SNAPSHOT");
-        if(export==null){System.out.println("Prepared loopback service needs the pinned local registry export");return;}
+        if(export==null){StandaloneSkip.missing("CALCITE_TEST_REGISTRY_SNAPSHOT");return;}
         var registry=PinnedVanillaRegistrySnapshot.load(Path.of(export));
         var root=Files.createTempDirectory("calcite-loopback-service");
         try {

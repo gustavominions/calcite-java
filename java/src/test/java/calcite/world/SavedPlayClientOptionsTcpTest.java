@@ -1,5 +1,6 @@
 package calcite.world;
 
+import calcite.test.StandaloneSkip;
 import calcite.game.AuthoritativeMovement;
 import calcite.game.PlayMotionBinding;
 import calcite.game.Vec3;
@@ -270,7 +271,7 @@ public final class SavedPlayClientOptionsTcpTest {
 
     public static void main(String[] args)throws Exception{
         String asset=System.getenv("CALCITE_TEST_REGISTRY_SNAPSHOT");
-        if(asset==null){System.out.println("Saved client-options TCP fixture skipped: requires verified local registry export");return;}
+        if(asset==null){StandaloneSkip.missing("CALCITE_TEST_REGISTRY_SNAPSHOT");return;}
         var registry=PinnedVanillaRegistrySnapshot.load(Path.of(asset));
         Path root=Files.createTempDirectory("calcite-saved-client-options");
         try{

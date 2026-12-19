@@ -1,5 +1,6 @@
 package calcite.world;
 
+import calcite.test.StandaloneSkip;
 import calcite.runtime.PlayerPlacement;
 import calcite.wire.ConfigurationPackets;
 import calcite.wire.LoginConfigurationSession.Result;
@@ -33,7 +34,7 @@ public final class VoidWorldRestartTest {
         String facts = System.getenv("CALCITE_TEST_FEATURE_FACTS");
         String surface = System.getenv("CALCITE_TEST_SURFACE_ASSETS");
         if (facts == null || surface == null) {
-            System.out.println("Void world restart skipped: requires pinned local feature and surface exports");
+            StandaloneSkip.missing("CALCITE_TEST_FEATURE_FACTS, CALCITE_TEST_SURFACE_ASSETS");
             return;
         }
         var root = Files.createTempDirectory("calcite-void-world");

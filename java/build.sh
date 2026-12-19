@@ -35,14 +35,22 @@ if [[ "$mode" == package ]]; then
   "$jar" --create --file "$out/calcite-java.jar" --main-class "${CALCITE_MAIN_CLASS:-calcite.ServerMain}" -C "$out/classes" .
   printf 'Jar: %s/calcite-java.jar\n' "$out"
 elif [[ "$mode" == test || "$mode" == tests-only ]]; then
-  n=0
+  passed=0
+  skipped=0
   while IFS= read -r -d '' file; do
     class="${file#"$out/test-classes/"}"
     class="${class%.class}"
     class="${class//\//.}"
-    "$java" -ea -cp "$out/classes:$out/test-classes" "$class"
-    ((n+=1))
+    if "$java" -ea -cp "$out/classes:$out/test-classes" "$class"; then
+      ((passed+=1))
+    else
+      status=$?
+      if ((status != 77)); then exit "$status"; fi
+      printf 'Skipped %s (missing optional inputs).\n' "$class"
+      ((skipped+=1))
+    fi
   done < <(find "$out/test-classes" -name '*Test.class' ! -name '*$*' -type f -print0 | LC_ALL=C sort -z)
-  if ((n == 0)); then echo 'No standalone tests found.' >&2; exit 2; fi
-  printf 'Passed %d standalone Java test classes.\n' "$n"
+  if ((passed + skipped == 0)); then echo 'No standalone tests found.' >&2; exit 2; fi
+  printf 'Passed %d standalone Java test classes.\n' "$passed"
+  printf 'Skipped %d standalone Java test classes.\n' "$skipped"
 fi

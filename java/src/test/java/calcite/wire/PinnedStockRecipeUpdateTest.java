@@ -1,5 +1,7 @@
 package calcite.wire;
 
+import calcite.test.StandaloneSkip;
+
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -8,7 +10,10 @@ import java.util.Objects;
 
 public final class PinnedStockRecipeUpdateTest {
     public static void main(String[] args) throws IOException {
-        if (args.length == 0) return; // The approved local exports intentionally are not bundled.
+        if (args.length == 0) {
+            StandaloneSkip.missing("local registry, recipe property and stonecutter exports");
+            return;
+        }
         if (args.length != 3 && args.length != 4) throw new IllegalArgumentException("need the three local exports");
         var registry = PinnedVanillaRegistrySnapshot.load(Path.of(args[0]));
         var properties = PinnedStockRecipeProperties.load(Path.of(args[1]), registry);

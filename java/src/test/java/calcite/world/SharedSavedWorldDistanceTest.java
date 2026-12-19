@@ -1,5 +1,6 @@
 package calcite.world;
 
+import calcite.test.StandaloneSkip;
 import calcite.game.ChunkDistanceManager.EntityReadiness;
 import calcite.game.Vec3;
 import calcite.game.PlayerPose;
@@ -179,7 +180,7 @@ public final class SharedSavedWorldDistanceTest {
 
     public static void main(String[] args)throws Exception{
         String file=System.getenv("CALCITE_TEST_REGISTRY_SNAPSHOT");
-        if(file==null){System.out.println("Shared saved distance loopback skipped: requires the pinned local registry export");return;}
+        if(file==null){StandaloneSkip.missing("CALCITE_TEST_REGISTRY_SNAPSHOT");return;}
         var registry=PinnedVanillaRegistrySnapshot.load(Path.of(file));
         var root=Files.createTempDirectory("calcite-shared-saved-distance-");
         try{

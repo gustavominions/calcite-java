@@ -1,5 +1,6 @@
 package calcite.world;
 
+import calcite.test.StandaloneSkip;
 import calcite.runtime.BoundedPlayTranscript;
 import calcite.runtime.PlayOptionsAudience;
 import calcite.runtime.PlaySignedChatAudience;
@@ -51,7 +52,7 @@ public final class SavedSignedChatTcpTest {
 
     public static void main(String[] args)throws Exception{
         String local=System.getenv("CALCITE_TEST_REGISTRY_SNAPSHOT");
-        if(local==null){System.out.println("Saved signed chat TCP fixture skipped: requires verified local registry export");return;}
+        if(local==null){StandaloneSkip.missing("CALCITE_TEST_REGISTRY_SNAPSHOT");return;}
         control=nativeControl();
         var registries=PinnedVanillaRegistrySnapshot.load(Path.of(local));
         var generator=KeyPairGenerator.getInstance("RSA");generator.initialize(2048);

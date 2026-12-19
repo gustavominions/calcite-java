@@ -1,5 +1,6 @@
 package calcite.wire;
 
+import calcite.test.StandaloneSkip;
 import calcite.world.StockItemData;
 
 import java.io.ByteArrayInputStream;
@@ -20,7 +21,10 @@ import static calcite.wire.PlayRecipeBookPackets.*;
 
 public final class PinnedStockShapedRecipeBookTest {
     public static void main(String[] args) throws IOException {
-        if (args.length == 0) return; // The approved local catalog export is not bundled.
+        if (args.length == 0) {
+            StandaloneSkip.missing("local shaped recipe catalog and native census exports");
+            return;
+        }
         if (args.length < 2 || args.length > 4)
             throw new IllegalArgumentException("need shaped export and native census; optionally registry and whole native packet");
         var registry = args.length >= 3 ? PinnedVanillaRegistrySnapshot.load(Path.of(args[2])) : null;

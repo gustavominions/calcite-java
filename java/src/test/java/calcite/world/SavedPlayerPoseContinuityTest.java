@@ -1,5 +1,6 @@
 package calcite.world;
 
+import calcite.test.StandaloneSkip;
 import calcite.game.AuthoritativeMovement;
 import calcite.game.Vec3;
 import calcite.runtime.*;
@@ -192,6 +193,10 @@ public final class SavedPlayerPoseContinuityTest {
     }
 
     public static void main(String[] args)throws Exception{
+        if (System.getenv("CALCITE_TEST_REGISTRY_SNAPSHOT") == null) {
+            StandaloneSkip.missing("CALCITE_TEST_REGISTRY_SNAPSHOT");
+            return;
+        }
         exercise(null);
     }
 

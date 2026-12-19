@@ -1,5 +1,7 @@
 package calcite.wire;
 
+import calcite.test.StandaloneSkip;
+
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -14,7 +16,10 @@ public final class PinnedStockRecipePropertiesTest {
         rejects("minecraft:invented\tsmelting\tminecraft:air\n".getBytes(StandardCharsets.US_ASCII), null,
                 "stock recipe properties export SHA-256 mismatch");
         rejects(new byte[64 * 1024 + 1], null, "stock recipe properties export exceeds 64 KiB");
-        if (args.length == 0) return; // These two exports are local assets, not bundled resources.
+        if (args.length == 0) {
+            StandaloneSkip.missing("local stock recipe property and registry exports");
+            return;
+        }
 
         var file = Path.of(args[0]);
         var registry = PinnedVanillaRegistrySnapshot.load(Path.of(args[1]));

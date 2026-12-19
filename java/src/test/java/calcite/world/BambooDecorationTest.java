@@ -1,5 +1,6 @@
 package calcite.world;
 
+import calcite.test.StandaloneSkip;
 import calcite.data.JsonReader;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
@@ -18,7 +19,7 @@ public final class BambooDecorationTest {
         String f=System.getenv("CALCITE_TEST_FEATURE_FACTS"),s=System.getenv("CALCITE_TEST_SURFACE_ASSETS"),
                 c=System.getenv("CALCITE_TEST_CARVER_ASSETS");
         if(f==null||s==null||c==null) {
-            System.out.println("Bamboo decoration skipped: requires pinned local feature, surface and carver exports");
+            StandaloneSkip.missing("CALCITE_TEST_FEATURE_FACTS, CALCITE_TEST_SURFACE_ASSETS, CALCITE_TEST_CARVER_ASSETS");
             return;
         }
         var surface=SurfaceAssets.open(Path.of(s));

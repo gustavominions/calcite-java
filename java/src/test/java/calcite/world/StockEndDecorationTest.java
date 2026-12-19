@@ -1,5 +1,6 @@
 package calcite.world;
 
+import calcite.test.StandaloneSkip;
 import calcite.game.ScheduledBlockTicks;
 import calcite.wire.NbtCodec.CompoundTag;
 import calcite.wire.NbtCodec.LongTag;
@@ -25,7 +26,7 @@ public final class StockEndDecorationTest {
         var carvers = System.getenv("CALCITE_TEST_CARVER_ASSETS");
         var structures = System.getenv("CALCITE_TEST_STRUCTURE_ASSETS");
         if (facts == null || surfaces == null || carvers == null || structures == null) {
-            System.out.println("Stock End decoration skipped: requires pinned feature, surface, carver and structure exports");
+            StandaloneSkip.missing("CALCITE_TEST_FEATURE_FACTS, CALCITE_TEST_SURFACE_ASSETS, CALCITE_TEST_CARVER_ASSETS, CALCITE_TEST_STRUCTURE_ASSETS");
             return;
         }
         var featureAssets = FeatureFacts.open(Path.of(facts));

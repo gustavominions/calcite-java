@@ -1,5 +1,6 @@
 package calcite.world;
 
+import calcite.test.StandaloneSkip;
 import calcite.wire.PinnedVanillaRegistrySnapshot;
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
@@ -15,7 +16,7 @@ public final class StockCursorCloseTcpTest {
     public static void main(String[] args) throws Exception {
         String path = System.getenv("CALCITE_TEST_REGISTRY_SNAPSHOT");
         if (path == null) {
-            System.out.println("Stock cursor-close TCP fixture skipped: official registry export not supplied.");
+            StandaloneSkip.missing("CALCITE_TEST_REGISTRY_SNAPSHOT");
             return;
         }
         var nativeBytes = new LinkedHashMap<String, byte[]>();

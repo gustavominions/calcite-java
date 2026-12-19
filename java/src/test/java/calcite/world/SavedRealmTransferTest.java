@@ -1,5 +1,6 @@
 package calcite.world;
 
+import calcite.test.StandaloneSkip;
 import calcite.game.AuthoritativeMovement;
 import calcite.game.PlayMotionBinding;
 import calcite.game.Vec3;
@@ -206,7 +207,7 @@ public final class SavedRealmTransferTest {
 
     public static void main(String[] args)throws Exception {
         String asset=System.getenv("CALCITE_TEST_REGISTRY_SNAPSHOT");
-        if(asset==null){System.out.println("Saved realm transfer skipped: requires the verified local registry export");return;}
+        if(asset==null){StandaloneSkip.missing("CALCITE_TEST_REGISTRY_SNAPSHOT");return;}
         var registry=PinnedVanillaRegistrySnapshot.load(Path.of(asset));
         Path path=Files.createTempDirectory("calcite-saved-realm");
         try{

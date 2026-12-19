@@ -1,5 +1,6 @@
 package calcite.world;
 
+import calcite.test.StandaloneSkip;
 import calcite.runtime.PlayerSaveFiles;
 import calcite.runtime.SavedPlayerPosition;
 import calcite.runtime.SavedPlayerPosition.Position;
@@ -15,7 +16,7 @@ import static calcite.world.SavedRealmTransferTest.*;
 public final class SavedRealmPosePersistenceTest {
     public static void main(String[] args)throws Exception{
         String asset=System.getenv("CALCITE_TEST_REGISTRY_SNAPSHOT");
-        if(asset==null){System.out.println("Saved realm pose persistence skipped: requires the verified local registry export");return;}
+        if(asset==null){StandaloneSkip.missing("CALCITE_TEST_REGISTRY_SNAPSHOT");return;}
         var registry=PinnedVanillaRegistrySnapshot.load(Path.of(asset));
         Path scene=Files.createTempDirectory("calcite-transfer-pose-");
         try{

@@ -1,5 +1,7 @@
 package calcite.wire;
 
+import calcite.test.StandaloneSkip;
+
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -21,7 +23,10 @@ public final class PinnedStockRecipeBookTest {
     private static final String STICK = "minecraft:stick", STONE = "minecraft:stone";
 
     public static void main(String[] args) throws IOException {
-        if (args.length == 0) return; // The reference exports are kept local.
+        if (args.length == 0) {
+            StandaloneSkip.missing("local stock recipe catalog, aggregate packet and saved-book exports");
+            return;
+        }
         if (args.length != 3) throw new IllegalArgumentException("need full catalog, whole body and saved snapshots");
         var path = Path.of(args[0]);
         var stock = PinnedStockRecipeBook.load(path);

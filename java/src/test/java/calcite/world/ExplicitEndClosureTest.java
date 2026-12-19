@@ -1,5 +1,6 @@
 package calcite.world;
 
+import calcite.test.StandaloneSkip;
 import calcite.game.ChunkDistanceManager;
 import calcite.game.LevelTickReadiness;
 import calcite.game.ScheduledBlockTicks;
@@ -33,7 +34,7 @@ public final class ExplicitEndClosureTest {
         String surfacesPath = System.getenv("CALCITE_TEST_SURFACE_ASSETS");
         String carversPath = System.getenv("CALCITE_TEST_CARVER_ASSETS");
         if (factsPath == null || surfacesPath == null || carversPath == null) {
-            System.out.println("Explicit End closure skipped: requires pinned feature, surface and carver exports");
+            StandaloneSkip.missing("CALCITE_TEST_FEATURE_FACTS, CALCITE_TEST_SURFACE_ASSETS, CALCITE_TEST_CARVER_ASSETS");
             return;
         }
         var facts = FeatureFacts.open(Path.of(factsPath));

@@ -1,5 +1,6 @@
 package calcite.world;
 
+import calcite.test.StandaloneSkip;
 import calcite.game.*;
 import calcite.game.PlayerBlockUse.Hand;
 import calcite.runtime.*;
@@ -225,7 +226,7 @@ public final class EditableStockSessionTest {
 
     public static void main(String[] args)throws Exception{
         String registry=System.getenv("CALCITE_TEST_REGISTRY_SNAPSHOT");
-        if(registry==null){System.out.println("Editable stock session skipped: needs local pinned registry snapshot");return;}
+        if(registry==null){StandaloneSkip.missing("CALCITE_TEST_REGISTRY_SNAPSHOT");return;}
         var stock=vectors("native");var calcite=vectors("calcite");
         for(String key:List.of("placed","support","consumed-slot","ack-23","stock-after"))exact(stock.get(key),calcite.get(key));
         var reg=PinnedVanillaRegistrySnapshot.load(Path.of(registry));

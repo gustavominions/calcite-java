@@ -1,5 +1,6 @@
 package calcite.runtime;
 
+import calcite.test.StandaloneSkip;
 import calcite.wire.NbtCodec;
 import calcite.wire.NbtCodec.*;
 import calcite.wire.PinnedStockRecipeProperties;
@@ -21,7 +22,10 @@ import java.util.Objects;
 
 public final class PreparedStockRecipesTest {
     public static void main(String[] args) throws IOException {
-        if (args.length == 0) return; // The approved local exports are not bundled.
+        if (args.length == 0) {
+            StandaloneSkip.missing("local registry, recipe property, stonecutter and native update exports");
+            return;
+        }
         if (args.length != 4) throw new IllegalArgumentException("need the registry, properties, cuts and native update");
         var registry = PinnedVanillaRegistrySnapshot.load(Path.of(args[0]));
         var properties = PinnedStockRecipeProperties.load(Path.of(args[1]), registry);

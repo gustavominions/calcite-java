@@ -1,5 +1,6 @@
 package calcite.world;
 
+import calcite.test.StandaloneSkip;
 import calcite.wire.NbtCodec.CompoundTag;
 import calcite.wire.NbtCodec.LongTag;
 import java.io.IOException;
@@ -21,7 +22,7 @@ public final class VoidChunkFinalizationTest {
         String facts = System.getenv("CALCITE_TEST_FEATURE_FACTS");
         String surface = System.getenv("CALCITE_TEST_SURFACE_ASSETS");
         if (facts == null || surface == null) {
-            System.out.println("Void chunk finalization skipped: requires pinned local feature and surface exports");
+            StandaloneSkip.missing("CALCITE_TEST_FEATURE_FACTS, CALCITE_TEST_SURFACE_ASSETS");
             return;
         }
         var fixtures = List.of(

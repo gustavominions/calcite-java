@@ -1,5 +1,6 @@
 package calcite.world;
 
+import calcite.test.StandaloneSkip;
 import calcite.wire.NbtCodec.LongArrayTag;
 import calcite.wire.NbtCodec.StringTag;
 import java.io.IOException;
@@ -20,7 +21,7 @@ public final class VoidChunkGenerationTest {
         String facts = System.getenv("CALCITE_TEST_FEATURE_FACTS");
         String surface = System.getenv("CALCITE_TEST_SURFACE_ASSETS");
         if (facts == null || surface == null) {
-            System.out.println("Void chunk generation skipped: requires pinned local feature and surface exports");
+            StandaloneSkip.missing("CALCITE_TEST_FEATURE_FACTS, CALCITE_TEST_SURFACE_ASSETS");
             return;
         }
         // sha256 of the original generator's parked_data/write_bytes; see tools/native/void_chunk.calx.

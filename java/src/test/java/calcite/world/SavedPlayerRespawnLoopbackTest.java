@@ -1,5 +1,6 @@
 package calcite.world;
 
+import calcite.test.StandaloneSkip;
 import calcite.game.*;
 import calcite.runtime.*;
 import calcite.runtime.SavedPlayerPosition.Position;
@@ -208,7 +209,7 @@ public final class SavedPlayerRespawnLoopbackTest {
 
     public static void main(String[] args)throws Exception{
         String asset=System.getenv("CALCITE_TEST_REGISTRY_SNAPSHOT");
-        if(asset==null){System.out.println("Saved respawn fixture skipped: requires pinned official local registries");return;}
+        if(asset==null){StandaloneSkip.missing("CALCITE_TEST_REGISTRY_SNAPSHOT");return;}
         var registry=PinnedVanillaRegistrySnapshot.load(Path.of(asset));
         fixture(registry,A,B,false,SpawnCase.NONE);
         System.out.println("Ordinary saved respawn: two real encrypted peers, owner gates dead survival state, unchanged principal/network ID, fresh saved target ACK and real Anvil, no writes");

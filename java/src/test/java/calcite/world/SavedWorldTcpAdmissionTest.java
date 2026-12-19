@@ -1,5 +1,6 @@
 package calcite.world;
 
+import calcite.test.StandaloneSkip;
 import calcite.game.Aabb;
 import calcite.game.AuthoritativeMovement;
 import calcite.game.BodyKinematics;
@@ -207,7 +208,7 @@ public final class SavedWorldTcpAdmissionTest {
     public static void main(String[] args)throws Exception{
         String export=System.getenv("CALCITE_TEST_REGISTRY_SNAPSHOT");
         if(export==null){
-            System.out.println("Saved-world TCP fixture skipped: requires the locally generated official registry export");
+            StandaloneSkip.missing("CALCITE_TEST_REGISTRY_SNAPSHOT");
             return;
         }
         var registry=PinnedVanillaRegistrySnapshot.load(Path.of(export));

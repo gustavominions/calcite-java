@@ -1,5 +1,6 @@
 package calcite.world;
 
+import calcite.test.StandaloneSkip;
 import calcite.wire.PinnedVanillaRegistrySnapshot;
 import java.nio.file.*;
 import java.util.*;
@@ -10,7 +11,7 @@ import static calcite.world.SavedWorldTcpAdmissionTest.checkSavedBytes;
 public final class SavedRealmDistanceTransferTest {
     public static void main(String[] args)throws Exception{
         String asset=System.getenv("CALCITE_TEST_REGISTRY_SNAPSHOT");
-        if(asset==null){System.out.println("Two-graph realm transfer skipped: requires the verified local pinned registry export");return;}
+        if(asset==null){StandaloneSkip.missing("CALCITE_TEST_REGISTRY_SNAPSHOT");return;}
         var registry=PinnedVanillaRegistrySnapshot.load(Path.of(asset));
         var path=Files.createTempDirectory("calcite-distance-realms-");
         try{

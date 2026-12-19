@@ -1,5 +1,6 @@
 package calcite.world;
 
+import calcite.test.StandaloneSkip;
 import calcite.world.ExplicitFeatureCohort.Pass;
 import calcite.world.FeatureRegion.Pos;
 
@@ -26,7 +27,7 @@ public final class ExplicitFeatureCohortTest {
         var surfacePath = System.getenv("CALCITE_TEST_SURFACE_ASSETS");
         var carverPath = System.getenv("CALCITE_TEST_CARVER_ASSETS");
         if (factsPath == null || surfacePath == null || carverPath == null) {
-            System.out.println("Explicit feature cohort skipped: requires pinned feature, surface and carver exports");
+            StandaloneSkip.missing("CALCITE_TEST_FEATURE_FACTS, CALCITE_TEST_SURFACE_ASSETS, CALCITE_TEST_CARVER_ASSETS");
             return;
         }
         var facts = FeatureFacts.open(Path.of(factsPath));

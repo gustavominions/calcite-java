@@ -1,5 +1,6 @@
 package calcite.world;
 
+import calcite.test.StandaloneSkip;
 import calcite.game.AuthoritativeMovement;
 import calcite.game.Vec3;
 import calcite.runtime.BoundedPlayTranscript;
@@ -38,7 +39,7 @@ public final class SavedFlightInputTcpTest {
 
     public static void main(String[] args)throws Exception{
         String snapshot=System.getenv("CALCITE_TEST_REGISTRY_SNAPSHOT");
-        if(snapshot==null){System.out.println("Saved flight TCP fixture skipped: requires verified local registry export");return;}
+        if(snapshot==null){StandaloneSkip.missing("CALCITE_TEST_REGISTRY_SNAPSHOT");return;}
         var registry=PinnedVanillaRegistrySnapshot.load(Path.of(snapshot));
         Path root=Files.createTempDirectory("calcite-saved-flight-input");
         try{

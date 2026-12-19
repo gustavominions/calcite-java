@@ -1,5 +1,6 @@
 package calcite.world;
 
+import calcite.test.StandaloneSkip;
 import calcite.game.Aabb;
 import calcite.game.AuthoritativeMovement;
 import calcite.game.BodyKinematics;
@@ -170,7 +171,7 @@ public final class SavedWorldStopRestartTest {
     public static void main(String[] args)throws Exception{
         String registryPath=System.getenv("CALCITE_TEST_REGISTRY_SNAPSHOT");
         if(registryPath==null){
-            System.out.println("Saved-world stop/restart fixture skipped: requires the local official registry export");
+            StandaloneSkip.missing("CALCITE_TEST_REGISTRY_SNAPSHOT");
             return;
         }
         Path export=args.length==2&&args[0].equals("--emit-regions")?Path.of(args[1]).toRealPath():null;

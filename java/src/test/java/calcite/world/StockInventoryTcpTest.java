@@ -1,5 +1,6 @@
 package calcite.world;
 
+import calcite.test.StandaloneSkip;
 import calcite.game.InventoryMenu;
 import calcite.game.PlayerInventory;
 import calcite.game.Vec3;
@@ -90,7 +91,7 @@ public final class StockInventoryTcpTest {
     public static void main(String[] args) throws Exception {
         String export = System.getenv("CALCITE_TEST_REGISTRY_SNAPSHOT");
         if (export == null) {
-            System.out.println("Stock inventory TCP fixture skipped: official registry export not supplied.");
+            StandaloneSkip.missing("CALCITE_TEST_REGISTRY_SNAPSHOT");
             return;
         }
         var registry = PinnedVanillaRegistrySnapshot.load(Path.of(export));

@@ -1,5 +1,6 @@
 package calcite.runtime;
 
+import calcite.test.StandaloneSkip;
 import calcite.game.PlayerEffects;
 import calcite.game.PlayerInventory;
 import calcite.wire.*;
@@ -33,7 +34,10 @@ public final class PreparedLearnedJoinRecipesTest {
             "update_recipes","entity_event","commands","recipe_book_settings","recipe_book_add","player_position","server_data");
 
     public static void main(String[] args) throws Exception {
-        if (args.length == 0) return; // The approved local exports are not bundled.
+        if (args.length == 0) {
+            StandaloneSkip.missing("local registry, recipe property, stonecutter, update, catalog and saved-book exports");
+            return;
+        }
         if (args.length != 6) throw new IllegalArgumentException("need registry, properties, cuts, update, catalog and saved witness");
         var registry = PinnedVanillaRegistrySnapshot.load(Path.of(args[0]));
         var properties = PinnedStockRecipeProperties.load(Path.of(args[1]),registry);

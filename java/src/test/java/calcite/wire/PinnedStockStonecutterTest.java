@@ -1,5 +1,7 @@
 package calcite.wire;
 
+import calcite.test.StandaloneSkip;
+
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -15,7 +17,10 @@ public final class PinnedStockStonecutterTest {
         rejects("minecraft:invented\tminecraft:stone\tminecraft:stone_slab\t2\n".getBytes(StandardCharsets.US_ASCII),
                 "stock stonecutter export SHA-256 mismatch");
         rejects(new byte[64 * 1024 + 1], "stock stonecutter export exceeds 64 KiB");
-        if (args.length == 0) return; // The local export is intentionally not checked in.
+        if (args.length == 0) {
+            StandaloneSkip.missing("local stock stonecutter export");
+            return;
+        }
         var source = Path.of(args[0]);
         var table = PinnedStockStonecutter.load(source);
         var rows = table.rows();
