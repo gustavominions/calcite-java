@@ -47,7 +47,7 @@ public final class HistoricalComponentItems {
     }
     private static boolean validJson(Tag raw) {
         if (!(raw instanceof StringTag s)) return false;
-        try { JsonReader.parseTree(s.value()); return true; }
+        try { JsonReader.parseDocument(s.value()); return true; }
         catch (IllegalArgumentException invalid) { return false; }
     }
     private static String quote(String text) {
@@ -328,6 +328,10 @@ public final class HistoricalComponentItems {
         if (!(raw instanceof CompoundTag block) || block.children().containsKey(HistoricalEarlyData.UNREAD_ITEM_BLOCK)) return raw;
         var fields = new LinkedHashMap<>(block.children());
         String inferred = itemBlockId(item);
+        if (inferred.isEmpty()) {
+            String legacy = HistoricalEquipmentReread.itemToBlock(item);
+            if (legacy != null) inferred = legacy;
+        }
         if (!inferred.isEmpty()) fields.put("id",new StringTag(inferred));
         return HistoricalLegacyTrees.block(new CompoundTag(fields),from,target,depth);
     }
@@ -472,23 +476,64 @@ public final class HistoricalComponentItems {
         return new CompoundTag(fields);
     }
 
+    // A partially readable predicate list keeps the readable names, but later schema
+    // renames do not visit that remainder. Restore it before item componentization.
+    private record PredicateRead(CompoundTag typed,Map<String,Tag> remainder) {
+        static PredicateRead read(CompoundTag stack,int from) {
+            if (from >= 3819 || !(stack.children().get("tag") instanceof CompoundTag payload))
+                return new PredicateRead(stack,Map.of());
+            var fields = new LinkedHashMap<>(payload.children());
+            var remainder = new LinkedHashMap<String,Tag>();
+            for (String key : List.of("CanDestroy","CanPlaceOn")) {
+                if (!(fields.get(key) instanceof ListTag list)) continue;
+                var raw = ChunkSidecarNbt.elements(list);
+                var names = new ArrayList<Tag>();
+                for (Tag value : raw) {
+                    if (value instanceof StringTag name)
+                        names.add(name.value().equals("DUMMY") ? name : new StringTag(qualified(name.value())));
+                    else if (from * 10 < 14514 && value instanceof IntTag) names.add(value);
+                }
+                if (names.size() != raw.size()) {
+                    fields.remove(key);
+                    remainder.put(key,ChunkSidecarNbt.mixedList(names));
+                }
+            }
+            return new PredicateRead(remainder.isEmpty() ? stack : withItemTag(stack,fields),remainder);
+        }
+
+        CompoundTag restore(CompoundTag stack) {
+            if (remainder.isEmpty()) return stack;
+            var tag = stack.children().get("tag") instanceof CompoundTag payload
+                    ? new LinkedHashMap<>(payload.children()) : new LinkedHashMap<String,Tag>();
+            tag.putAll(remainder);
+            return withItemTag(stack,tag);
+        }
+
+        private static CompoundTag withItemTag(CompoundTag stack,Map<String,Tag> tag) {
+            var fields = new LinkedHashMap<>(stack.children());
+            fields.put("tag",new CompoundTag(tag));
+            return new CompoundTag(fields);
+        }
+    }
+
     static CompoundTag selected(CompoundTag input,int from,int to,int depth) {
         if (depth > 64) throw new IllegalArgumentException("historical item tree exceeds depth budget");
         if (to == from) return input;
-        CompoundTag result = input;
+        PredicateRead predicates = PredicateRead.read(input,from);
+        CompoundTag result = predicates.typed();
         if (from < 1519) {
             int end = Math.min(to,1519);
             result = HistoricalLegacyItemFormat.upgrade(result,from,end);
             result = legacyChildren(result,from,end,depth);
-            if (to <= 1519) return result;
+            if (to <= 1519) return predicates.restore(result);
             from = 1519;
         }
         if (from < 3819) {
             // Bring the selected legacy fields to the componentization boundary first.
             if (from < 3814) result = HistoricalEraPipeline.item(result,from,Math.min(to,3814));
             result = legacyChildren(result,from,Math.min(to,3819),depth);
-            if (to < 3819) return result;
-            result = componentize(result);
+            if (to < 3819) return predicates.restore(result);
+            result = componentize(predicates.restore(result));
             from = 3819;
         }
         if (from >= 4769) {

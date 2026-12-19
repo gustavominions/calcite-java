@@ -118,8 +118,7 @@ final class HistoricalStructureDataFixOracle {
             if (fields.containsKey("Items") && (!(fields.get("Items") instanceof ListTag items)
                     || !itemBlock && !items.elements().stream().allMatch(v -> v instanceof CompoundTag c
                     && !c.children().containsKey("")))) return false;
-            if (fields.containsKey("EntityTag") && from >= 1458
-                    && (from < 1519 || !simpleItemEntity(fields.get("EntityTag"))))
+            if (fields.containsKey("EntityTag") && from >= 1458 && !simpleItemEntity(fields.get("EntityTag")))
                 return false;
             return fields.entrySet().stream().allMatch(e -> ordinaryItems(e.getValue(),from,e.getKey().equals("BlockEntityTag")));
         }

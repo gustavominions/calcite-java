@@ -129,9 +129,6 @@ final class HistoricalLegacyTrees {
         if (!(raw instanceof CompoundTag c) || c.children().containsKey("calcite:unread")) return raw;
         String kind = id(c.children());
         var m = new LinkedHashMap<>(c.children());
-        if (CONTAINERS.contains(kind) && m.get("Items") instanceof ListTag items
-                && ChunkSidecarNbt.elements(items).stream().allMatch(CompoundTag.class::isInstance))
-            m.put("Items",list(items,s -> item(s,from,to,depth)));
         if (kind.equals("minecraft:jukebox")) field(m,"RecordItem",v -> item(v,from,to,depth));
         if (kind.equals("minecraft:lectern")) field(m,"Book",v -> item(v,from,to,depth));
         if (kind.equals("minecraft:decorated_pot")) {
@@ -161,14 +158,27 @@ final class HistoricalLegacyTrees {
     }
     static Tag block(Tag raw,int from,int to,int depth) {
         budget(depth);
-        if (!(raw instanceof CompoundTag)) return raw;
+        if (!(raw instanceof CompoundTag owner)) return raw;
+        Tag items = CONTAINERS.contains(id(owner.children())) ? owner.children().get("Items") : null;
         Tag result = raw;
+        if (items != null) {
+            var fields = new LinkedHashMap<>(owner.children());
+            fields.remove("Items");
+            result = new CompoundTag(fields);
+        }
         int start = from;
         for (int boundary : BOUNDARIES) if (start < boundary && to > boundary) {
             result = blockStage(result,start,boundary,depth);
             start = boundary;
         }
-        return blockStage(result,start,to,depth);
+        result = blockStage(result,start,to,depth);
+        if (items == null) return result;
+        // The legacy item list is read once; unrelated fixes of the block do not reread it.
+        if (items instanceof ListTag typed && ChunkSidecarNbt.elements(typed).stream().allMatch(CompoundTag.class::isInstance))
+            items = list(typed,v -> item(v,from,to,depth));
+        var fields = new LinkedHashMap<>(((CompoundTag)result).children());
+        fields.put("Items",items);
+        return new CompoundTag(fields);
     }
     private static Tag blockStage(Tag raw,int from,int to,int depth) {
         if (!(blockItems(raw,from,to,depth) instanceof CompoundTag c)) return raw;
