@@ -3,6 +3,9 @@ package calcite.plugin.wasm;
 import calcite.plugin.CalciteV1;
 import calcite.plugin.CalciteV1Catalog;
 import calcite.plugin.CalciteV1Core;
+import calcite.plugin.CalciteV1EndpointSession;
+import calcite.plugin.CalciteV1EventRegistration;
+import calcite.plugin.CalciteV1WasmImportContract;
 import calcite.plugin.CalciteV1WasmExportPreview.AbiMarker;
 import com.dylibso.chicory.runtime.ByteArrayMemory;
 import com.dylibso.chicory.runtime.HostFunction;
@@ -14,17 +17,22 @@ import com.dylibso.chicory.wasm.types.MemoryLimits;
 import com.dylibso.chicory.wasm.types.ValType;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 
 /** Experimental single-threaded endpoint for the bounded straight-line profile; not a server loader. */
 public final class ChicoryEndpoint implements AutoCloseable {
-    public record Result(int status, byte[] output, List<CalciteV1Core.Log> logs) {}
+    public record Result(int status, byte[] output, List<CalciteV1Core.Log> logs) {
+        public Result { output = output.clone(); logs = List.copyOf(logs); }
+        @Override public byte[] output() { return output.clone(); }
+    }
     private enum State { NEW, LOADED, CLOSED }
     private static final byte[] EMPTY = new byte[0];
     private final Thread owner = Thread.currentThread();
     private final String id;
     private final Instance instance;
     private final boolean canUnload;
+    private final CalciteV1EndpointSession session;
     // Scratch is reused. Only the validated guest range is transferred across the ABI.
     private final byte[] scratch = new byte[StraightLineProfile.PAGE];
     private CalciteV1Core active;
@@ -34,11 +42,19 @@ public final class ChicoryEndpoint implements AutoCloseable {
     private byte[] targets = EMPTY;
 
     public ChicoryEndpoint(String id, byte[] bytes) {
+        this(id, bytes, 0, 1, null, null);
+    }
+
+    /** Bind trusted host services and explicit grants to actual guest lifecycle callbacks. */
+    public ChicoryEndpoint(String id, byte[] bytes, long granted, long features,
+                          CalciteV1EventRegistration.Binding registration, CalciteV1EndpointSession.Services services) {
         this.id = Objects.requireNonNull(id);
         if (id.isEmpty() || id.length() > 64) throw new IllegalArgumentException("plugin identifier limit");
         if (bytes.length > StraightLineProfile.MAX_MODULE_BYTES) throw new IllegalArgumentException("module byte limit");
         byte[] module = bytes.clone(); // validation and interpretation operate on the same snapshot
-        canUnload = StraightLineProfile.check(module);
+        if ((registration == null) != (services == null))
+            throw new IllegalArgumentException("registration and services must be supplied together");
+        canUnload = StraightLineProfile.check(module, services != null);
         var imports = ImportValues.builder();
         for (var h : StraightLineProfile.HOST) {
             var params = new ArrayList<ValType>();
@@ -54,9 +70,19 @@ public final class ChicoryEndpoint implements AutoCloseable {
             throw new IllegalStateException("incorrect engine page limit");
         int abi = (int) instance.export(StraightLineProfile.ABI).apply()[0];
         if (!new AbiMarker(abi).hasKnownMajor()) throw new IllegalArgumentException("unsupported ABI major");
+        session = services == null ? null : new CalciteV1EndpointSession(id, granted, features, registration,
+                new CalciteV1EndpointSession.Hooks(
+                    (call, core) -> guest(StraightLineProfile.LOAD, call, core),
+                    (call, core) -> guest(StraightLineProfile.CALL, call, core),
+                    canUnload ? java.util.Optional.of((call, core) -> guest(StraightLineProfile.UNLOAD, call, core))
+                              : java.util.Optional.empty()), services);
     }
 
     public Result load(byte[] input) {
+        if (session != null) {
+            if (Objects.requireNonNull(input).length != 0) throw new IllegalArgumentException("managed load has no input");
+            return load(0);
+        }
         check(State.NEW);
         var result = invoke(StraightLineProfile.LOAD, true, 0, 0, input);
         if (result.status() >= 0) {
@@ -66,18 +92,60 @@ public final class ChicoryEndpoint implements AutoCloseable {
         return result;
     }
 
+    public Result load(long tick) {
+        if (session == null) return load(EMPTY);
+        check(State.NEW);
+        try {
+            var result = session.load(tick);
+            state = result.status() >= 0 ? State.LOADED : State.CLOSED;
+            return result(result);
+        } catch (RuntimeException | Error failure) { state = State.CLOSED; throw failure; }
+    }
+
     public Result call(int kind, long target, byte[] input) {
+        if (session != null) return call(kind, target, input, 0);
         check(State.LOADED);
         return invoke(StraightLineProfile.CALL, false, kind, target, input);
     }
 
+    public Result call(int kind, long target, byte[] input, long tick) {
+        if (session == null) return call(kind, target, input);
+        check(State.LOADED);
+        if (Objects.requireNonNull(input).length > StraightLineProfile.PAGE)
+            throw new IllegalArgumentException("input exceeds one page");
+        try { return result(session.call(kind, target, input, tick)); }
+        catch (RuntimeException | Error failure) {
+            state = State.CLOSED;
+            if (session.state() != CalciteV1EndpointSession.State.CLOSED) session.close();
+            throw failure;
+        }
+    }
+
+    private static Result result(CalciteV1EndpointSession.Result result) {
+        return new Result(result.status(), result.output(), result.logs());
+    }
+
+    /** Committed load registrations for a service-bound endpoint. */
+    public java.util.Optional<CalciteV1EventRegistration.Plan> registrations() {
+        check(State.LOADED);
+        return session == null ? java.util.Optional.empty() : session.registrations();
+    }
+
     public Result unload() {
+        if (session != null) return unload(0);
         check(State.LOADED);
         try {
             if (!canUnload) return new Result(0, EMPTY, List.of());
             var result = invoke(StraightLineProfile.UNLOAD, false, 0, 0, EMPTY);
             return result.status() == CalciteV1.UNSUPPORTED ? new Result(0, result.output(), result.logs()) : result;
         } finally { targets = EMPTY; state = State.CLOSED; }
+    }
+
+    public Result unload(long tick) {
+        if (session == null) return unload();
+        check(State.LOADED);
+        try { return result(session.unload(tick)); }
+        finally { targets = EMPTY; state = State.CLOSED; }
     }
 
     private void check(State required) {
@@ -104,41 +172,69 @@ public final class ChicoryEndpoint implements AutoCloseable {
         } finally { active = null; token = null; }
     }
 
+    private int guest(String export, CalciteV1EndpointSession.Invocation call, CalciteV1Core core) {
+        if (Thread.currentThread() != owner || active != null) throw new IllegalStateException("guest re-entry");
+        active = core;
+        token = call.token();
+        try {
+            long[] args = export.equals(StraightLineProfile.CALL)
+                    ? new long[] {token.raw(), Integer.toUnsignedLong(call.kind()), call.target(), call.inputLength()}
+                    : new long[] {token.raw()};
+            return (int) instance.export(export).apply(args)[0];
+        } finally { active = null; token = null; }
+    }
+
     private int imported(Instance caller, int fid, long[] args) {
         if (Thread.currentThread() != owner || active == null || caller != instance || args[0] != token.raw())
             return CalciteV1.STALE_CONTEXT;
         if (fid == 1) return 0; // no complete official feature, including "core", is implemented
+        var signature = CalciteV1WasmImportContract.byId(fid).orElseThrow();
         long[] flat = new long[args.length - 1];
-        for (int i = 0; i < flat.length; i++) {
-            boolean wide = (fid == 8 && i < 2) || fid == 9;
-            flat[i] = wide ? args[i + 1] : Integer.toUnsignedLong((int) args[i + 1]);
-        }
-        long ptr = 0, size = 0;
-        if (fid == 0) { ptr = flat[0]; size = 4; }
-        else if (fid >= 3 && fid != 9) {
-            int idx = switch (fid) { case 4 -> 1; case 8 -> 3; default -> 0; };
-            ptr = flat[idx]; size = flat[idx + 1];
-        }
-        boolean fits = size == 0 || (size <= scratch.length && ptr <= scratch.length - size);
-        if (fits && size > 0 && (fid == 7 || fid == 4)) {
-            byte[] data = caller.memory().readBytes((int)ptr, (int)size);
-            System.arraycopy(data, 0, scratch, (int)ptr, (int)size);
+        for (int i = 0; i < flat.length; i++) flat[i] = signature.argumentBits(i + 1, args[i + 1]);
+
+        // Copy each input range before dispatch, including overlapping input/output ranges.
+        switch (fid) {
+            case 4 -> copyIn(caller, flat[1], flat[2]);
+            case 7, 83, 171 -> copyIn(caller, flat[0], flat[1]);
+            case 84 -> copyIn(caller, flat[1], flat[2]);
+            case 85, 86, 87 -> {
+                copyIn(caller, flat[3], flat[4]);
+                if (fid == 86) copyIn(caller, flat[5], flat[6]);
+            }
+            case 90 -> copyIn(caller, flat[5], flat[6]);
+            default -> { }
         }
         int status = active.dispatch(fid, token, scratch, flat);
-        if (fits && size > 0) {
-            int n = switch (fid) {
-                case 0 -> status == 0 ? 4 : 0;
-                case 3, 5, 6, 8, 135 -> status > 0 && status <= size ? status : 0;
-                default -> 0;
-            };
-            if (n > 0) caller.memory().write((int)ptr, scratch, (int)ptr, n);
+        switch (fid) {
+            case 0 -> { if (status == 0) copyOut(caller, flat[0], 4); }
+            case 74 -> { if (status == 0) copyOut(caller, flat[2], 8); }
+            case 90 -> { if (status == 0) copyOut(caller, flat[7], 8); }
+            case 3, 5, 6, 135 -> { if (status > 0 && status <= flat[1]) copyOut(caller, flat[0], status); }
+            case 8 -> { if (status > 0 && status <= flat[4]) copyOut(caller, flat[3], status); }
+            case 85 -> { if (status > 0 && status <= flat[6]) copyOut(caller, flat[5], status); }
+            default -> { }
         }
         return status;
+    }
+
+    private boolean range(long pointer, long length) {
+        return length > 0 && length <= scratch.length && pointer >= 0 && pointer <= scratch.length - length;
+    }
+
+    private void copyIn(Instance caller, long pointer, long length) {
+        if (!range(pointer, length)) return;
+        byte[] data = caller.memory().readBytes((int) pointer, (int) length);
+        System.arraycopy(data, 0, scratch, (int) pointer, (int) length);
+    }
+
+    private void copyOut(Instance caller, long pointer, long length) {
+        if (range(pointer, length)) caller.memory().write((int) pointer, scratch, (int) pointer, (int) length);
     }
 
     /** Discard without executing guest code. Call unload() explicitly for the optional callback. */
     @Override public void close() {
         if (Thread.currentThread() != owner || active != null) throw new IllegalStateException("endpoint is busy or foreign");
+        if (session != null && session.state() != CalciteV1EndpointSession.State.CLOSED) session.close();
         targets = EMPTY;
         state = State.CLOSED;
     }

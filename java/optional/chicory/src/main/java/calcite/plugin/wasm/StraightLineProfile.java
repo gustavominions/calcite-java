@@ -15,8 +15,10 @@ import java.util.Set;
  */
 final class StraightLineProfile {
     static final int MAX_MODULE_BYTES = 8192, MAX_OPS = 128, PAGE = 65536;
-    // This remains an explicit profile allowlist, not all imports known to the ABI.
-    private static final List<Integer> HOST_IDS = List.of(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 135);
+    private static final List<Integer> BASE_IDS = List.of(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 135);
+    // Additional imports require an explicitly bound endpoint session.
+    private static final List<Integer> SERVICE_IDS = List.of(74, 83, 84, 85, 86, 87, 90, 91, 171);
+    private static final List<Integer> HOST_IDS = java.util.stream.Stream.concat(BASE_IDS.stream(), SERVICE_IDS.stream()).toList();
     static final List<CalciteV1WasmImportContract.Entry> HOST = HOST_IDS.stream()
             .map(id -> CalciteV1WasmImportContract.byId(id).orElseThrow()).toList();
     static final String ABI = "calcite_v1_plugin_abi", LOAD = "calcite_v1_on_load",
@@ -28,7 +30,7 @@ final class StraightLineProfile {
         if (!ok) throw new IllegalArgumentException("Wasm profile: " + message);
     }
 
-    static boolean check(byte[] bytes) {
+    static boolean check(byte[] bytes, boolean services) {
         require(bytes.length <= MAX_MODULE_BYTES, "module byte limit");
         var file = new Cursor(bytes, 0, bytes.length);
         for (int x : new int[] {0, 97, 115, 109, 1, 0, 0, 0}) file.expect(x);
@@ -37,8 +39,8 @@ final class StraightLineProfile {
         var types = new ArrayList<String>();
         for (int i = 0; i < typeCount; i++) {
             ts.expect(0x60);
-            int arity = ts.u(6);
-            var args = new StringBuilder(6);
+            int arity = ts.u(services ? 9 : 6);
+            var args = new StringBuilder(arity);
             for (int j = 0; j < arity; j++) {
                 int t = ts.next();
                 require(t == 0x7e || t == 0x7f, "integer parameter required");
@@ -59,6 +61,7 @@ final class StraightLineProfile {
                 require(names.add(name), "duplicate import");
                 var host = HOST.stream().filter(h -> h.name().equals(name)).findFirst()
                         .orElseThrow(() -> new IllegalArgumentException("Wasm profile: unsupported import " + name));
+                require(BASE_IDS.contains(host.id()) || services, "unsupported import " + name);
                 im.expect(0);
                 require(types.get(im.u(typeCount - 1)).equals(host.signature().parameters()), "host signature");
             }

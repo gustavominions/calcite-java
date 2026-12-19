@@ -44,7 +44,21 @@ the callback after a detached owner transfer. It also cancels validated
 tasks before dispatch, with separate proposal, acceptance and barrier
 checks. The eleven-import endpoint still rejects that guest in preflight.
 
-The endpoint creates a global-scope token per invocation, grants no capabilities, and verifies the Java owner thread, live invocation, caller instance, and exact token at host-call entry. `has_feature` deliberately returns false even for “core”: a profile of 11/199 imports must not claim the complete core feature. Other flat integer calls delegate to the existing `CalciteV1Core`. Guest pointers use unsigned 32-bit semantics. Only requested ranges are copied; the staging page is reused.
+The default endpoint creates a global-scope token per invocation and grants no capabilities. It verifies the Java owner thread, live invocation, caller instance, and exact token at host-call entry. `has_feature` deliberately returns false even for “core”: the profile does not implement the complete feature. Flat integer calls delegate to `CalciteV1Core`. Guest pointers use unsigned 32-bit semantics. Only requested ranges are copied; the staging page is reused.
+
+## Explicit service binding
+
+The extended `ChicoryEndpoint` constructor accepts grants, feature gate bits, an event-registration binding and `CalciteV1EndpointSession.Services`. This binds actual Wasm load, call and unload exports to the host's staged services. Use `load(tick)`, `call(kind, target, input, tick)` and `unload(tick)` for the host tick. The caller owns the services and their lifetime. A successful callback publishes its staged changes; a negative return discards them. Guest traps close the endpoint.
+
+The additional allowlist contains event subscription (74), permission registration/check/namespace (83, 84, 171), data read/write/remove (85–87), and task schedule/cancel (90–91). Data requires the persistence grant. Event subscription requires the corresponding feature gate. The global task service supports global owners. The data service supports global, player and world owners when the host can resolve their handles. The endpoint does not dispatch events or due tasks automatically. The host must route the resulting registrations and task descriptions to `call`.
+
+This mode keeps the same straight-line instruction grammar and fixed memory page. It permits up to nine integer parameters and the explicitly listed imports. It remains an experimental endpoint with no general Wasm control flow, full feature advertisement, or production server loader.
+
+## Optional host lifecycle
+
+`ChicoryPluginHost` owns a load-ordered set of these bound endpoints. Supply trusted `Module` values to `loadTrusted`, then call `start`, `tick` and `stop` on the same owner thread. The host sends the server lifecycle and tick events, orders committed built-in subscriptions by priority and load order, and routes due global tasks to the originating guest. `Delivery` values expose callback status, output, logs and faults. `dispatchGlobal` also accepts a trusted NBT frame for a read-only, noncancellable global event.
+
+Use services dedicated to this host and its plugin IDs. The task queue is shared by the host's endpoints, and the host consumes its due entries. The caller owns and closes the data service after stopping the host. The host has no automatic server hookup, directory discovery, dependency resolver, regional event binding, editable event support or hot reload.
 
 ## Limits and deliberate differences
 

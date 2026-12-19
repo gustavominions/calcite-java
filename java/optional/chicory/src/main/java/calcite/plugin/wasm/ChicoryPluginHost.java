@@ -1,0 +1,196 @@
+package calcite.plugin.wasm;
+
+import calcite.plugin.CalciteV1Catalog;
+import calcite.plugin.CalciteV1Core;
+import calcite.plugin.CalciteV1EndpointSession;
+import calcite.plugin.CalciteV1EventRegistration;
+import calcite.wire.NbtCodec;
+
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+
+/**
+ * Explicit owner-thread host for operator-supplied, bounded Chicory modules. Routes global
+ * read-only built-ins and global tasks to the same endpoints that ran on_load.
+ */
+public final class ChicoryPluginHost implements AutoCloseable {
+    private static final int EVENT = 0, TASK = 2, TICK_START = 39, TICK_END = 40,
+            SERVER_STARTED = 42, SERVER_STOPPING = 43;
+    private static final byte[] EMPTY = new byte[0];
+
+    /** Grants and feature gates are authoritative operator inputs. */
+    public record Module(String id, byte[] wasm, long granted, long features) {
+        public Module {
+            if (id == null || !id.matches("[a-z][a-z0-9_-]{0,63}") || id.equals("minecraft") || id.equals("calcite"))
+                throw new IllegalArgumentException("invalid plugin ID");
+            if (wasm.length > StraightLineProfile.MAX_MODULE_BYTES) throw new IllegalArgumentException("module byte limit");
+            wasm = wasm.clone();
+        }
+        @Override public byte[] wasm() { return wasm.clone(); }
+    }
+
+    public record Delivery(String plugin, int kind, long target, int status, byte[] output,
+                           List<CalciteV1Core.Log> logs, Optional<String> fault) {
+        public Delivery {
+            output = output.clone(); logs = List.copyOf(logs); Objects.requireNonNull(fault);
+        }
+        @Override public byte[] output() { return output.clone(); }
+    }
+
+    private record Loaded(ChicoryEndpoint endpoint, CalciteV1EventRegistration.Plan plan) {}
+    private final Thread owner = Thread.currentThread();
+    private final CalciteV1EndpointSession.Services services;
+    private final Map<String, Loaded> plugins = new LinkedHashMap<>();
+    private long nextSubscription, now, lastTick = -1;
+    private boolean started, busy, closed;
+
+    /** The caller owns the services and must use them on this thread. */
+    public ChicoryPluginHost(CalciteV1EndpointSession.Services services) {
+        this.services = Objects.requireNonNull(services);
+    }
+
+    /** Load in caller-supplied order before start. Failed loads do not enter the route table. */
+    public Delivery loadTrusted(Module module, long tick) {
+        idle();
+        Objects.requireNonNull(module);
+        if (started || plugins.containsKey(module.id()) || tick < now)
+            throw new IllegalStateException("invalid load phase, duplicate plugin, or decreasing tick");
+        busy = true;
+        ChicoryEndpoint endpoint = null;
+        try {
+            endpoint = new ChicoryEndpoint(module.id(), module.wasm(), module.granted(), module.features(),
+                    new CalciteV1EventRegistration.Binding(nextSubscription, Map.of()), services);
+            var result = endpoint.load(tick);
+            now = tick;
+            if (result.status() >= 0) {
+                var plan = endpoint.registrations().orElseThrow();
+                nextSubscription = plan.nextSubscription();
+                plugins.put(module.id(), new Loaded(endpoint, plan));
+                endpoint = null;
+            }
+            return delivery(module.id(), -1, 0, result);
+        } finally {
+            try { if (endpoint != null) endpoint.close(); }
+            finally { busy = false; }
+        }
+    }
+
+    public List<Delivery> start(long tick) {
+        idle();
+        if (started || tick < now) throw new IllegalStateException("invalid start phase or decreasing tick");
+        busy = true;
+        try {
+            started = true; now = tick;
+            return dispatch(SERVER_STARTED, emptyFrame(), tick);
+        } finally { busy = false; }
+    }
+
+    /** Tick events use game time; scheduling uses the monotonic host tick. */
+    public List<Delivery> tick(long tick, long gameTime) {
+        idle();
+        if (!started || tick <= lastTick || tick < now) throw new IllegalStateException("invalid tick");
+        busy = true;
+        try {
+            now = lastTick = tick;
+            var deliveries = new ArrayList<Delivery>();
+            byte[] frame = tickFrame(gameTime);
+            deliveries.addAll(dispatch(TICK_START, frame, tick));
+            for (long id : services.tasks().ready(tick)) {
+                var due = services.tasks().takeDue(tick, id);
+                if (due.isEmpty()) continue;
+                var firing = due.get();
+                if (!plugins.containsKey(firing.plugin())) continue;
+                deliveries.add(call(firing.plugin(), TASK, Integer.toUnsignedLong(firing.callbackBits()), firing.captures(), tick));
+            }
+            deliveries.addAll(dispatch(TICK_END, frame, tick));
+            return List.copyOf(deliveries);
+        } finally { busy = false; }
+    }
+
+    /** Dispatch a trusted, pre-encoded NBT frame for a read-only global built-in. */
+    public List<Delivery> dispatchGlobal(int event, byte[] frame, long tick) {
+        idle();
+        if (!started || tick < now) throw new IllegalStateException("invalid dispatch phase or decreasing tick");
+        if (event < 0 || event >= CalciteV1Catalog.EVENTS.size()) throw new IllegalArgumentException("unknown event");
+        var type = CalciteV1Catalog.EVENTS.get(event);
+        if ((type.scopesMask() & 2) == 0 || type.cancellable() || type.fields().stream().anyMatch(CalciteV1Catalog.Field::mutable))
+            throw new IllegalArgumentException("event requires a different scope or editable event binding");
+        if (Objects.requireNonNull(frame).length > StraightLineProfile.PAGE) throw new IllegalArgumentException("input exceeds one page");
+        busy = true;
+        try { now = tick; return dispatch(event, frame.clone(), tick); }
+        finally { busy = false; }
+    }
+
+    private List<Delivery> dispatch(int event, byte[] frame, long tick) {
+        var plans = plugins.values().stream().map(Loaded::plan).toList();
+        var active = CalciteV1EventRegistration.activeBuiltIns(plans, Set.copyOf(plugins.keySet()));
+        var results = new ArrayList<Delivery>();
+        for (var route : active.routes(event)) {
+            if (plugins.containsKey(route.plugin())) results.add(call(route.plugin(), EVENT, route.target(), frame, tick));
+        }
+        return List.copyOf(results);
+    }
+
+    private Delivery call(String plugin, int kind, long target, byte[] frame, long tick) {
+        var loaded = plugins.get(plugin);
+        try { return delivery(plugin, kind, target, loaded.endpoint().call(kind, target, frame, tick)); }
+        catch (RuntimeException failure) {
+            plugins.remove(plugin);
+            try { loaded.endpoint().close(); }
+            catch (RuntimeException closeFailure) { failure.addSuppressed(closeFailure); }
+            return new Delivery(plugin, kind, target, -19, EMPTY, List.of(), Optional.of(failure.toString()));
+        }
+    }
+
+    /** Send server_stopping, then unload in reverse load order. */
+    public List<Delivery> stop(long tick) {
+        checkOwner();
+        if (closed) return List.of();
+        idle();
+        if (tick < now) throw new IllegalArgumentException("decreasing stop tick");
+        busy = true;
+        var results = new ArrayList<Delivery>();
+        try {
+            if (started) results.addAll(dispatch(SERVER_STOPPING, emptyFrame(), tick));
+            var order = new ArrayList<>(plugins.keySet());
+            Collections.reverse(order);
+            for (String id : order) {
+                var loaded = plugins.remove(id);
+                try { results.add(delivery(id, -1, 0, loaded.endpoint().unload(tick))); }
+                catch (RuntimeException failure) {
+                    results.add(new Delivery(id, -1, 0, -19, EMPTY, List.of(), Optional.of(failure.toString())));
+                } finally { loaded.endpoint().close(); }
+            }
+            return List.copyOf(results);
+        } finally { busy = false; closed = true; }
+    }
+
+    private static Delivery delivery(String plugin, int kind, long target, ChicoryEndpoint.Result result) {
+        return new Delivery(plugin, kind, target, result.status(), result.output(), result.logs(), Optional.empty());
+    }
+
+    private static byte[] emptyFrame() { return frame(Map.of()); }
+    private static byte[] tickFrame(long time) { return frame(Map.of("tick", new NbtCodec.LongTag(time))); }
+    private static byte[] frame(Map<String, NbtCodec.Tag> fields) {
+        try { return NbtCodec.writeNetwork(new NbtCodec.CompoundTag(fields)); }
+        catch (IOException e) { throw new UncheckedIOException(e); }
+    }
+
+    private void checkOwner() {
+        if (Thread.currentThread() != owner) throw new IllegalStateException("wrong plugin host owner");
+    }
+    private void idle() {
+        checkOwner();
+        if (closed || busy) throw new IllegalStateException("plugin host closed or re-entered");
+    }
+
+    @Override public void close() { stop(now); }
+}
