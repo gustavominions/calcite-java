@@ -191,6 +191,9 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
     @Override public PreparedCohortService.TicketedWorld.ClockChange changeClock(String name,boolean add,int amount) {
         check();return timeline.change(name,add,amount);
     }
+    @Override public java.util.Optional<byte[]> periodicTime(long serverTick)throws IOException {
+        check();return PlayWorldAgeSync.packet(serverTick,timeline.gameTime);
+    }
     @Override public Map<String,byte[]> drainClockUpdates(calcite.wire.PinnedVanillaRegistrySnapshot registry)throws IOException {
         check();return timeline.drain(registry,List.of(spec.dimension()));
     }
@@ -324,6 +327,9 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         public java.util.Optional<byte[]> drainDifficultyUpdate(){check();return timeline.drainDifficulty();}
         public PreparedCohortService.TicketedWorld.ClockChange changeClock(String name,boolean add,int amount) {
             check();return timeline.change(name,add,amount);
+        }
+        @Override public java.util.Optional<byte[]> periodicTime(long serverTick)throws IOException {
+            check();return PlayWorldAgeSync.packet(serverTick,timeline.gameTime);
         }
         public Map<String,byte[]> drainClockUpdates(calcite.wire.PinnedVanillaRegistrySnapshot registry)throws IOException {
             check();return timeline.drain(registry,dimensions.keySet());

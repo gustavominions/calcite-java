@@ -131,6 +131,8 @@ public final class PreparedCohortService {
         default ClockChange changeClock(String name,boolean add,int amount)throws IOException {
             throw new IOException("world clock writes are unavailable");
         }
+        /** Periodic age-only broadcast, captured before this tick's world simulation. */
+        default Optional<byte[]> periodicTime(long serverTick)throws IOException { return Optional.empty(); }
         /** Time packets for dimensions that share the changed global clock bank. */
         default java.util.Map<String,byte[]> drainClockUpdates(PinnedVanillaRegistrySnapshot registry)throws IOException {
             return java.util.Map.of();
@@ -371,9 +373,11 @@ public final class PreparedCohortService {
                         }
                     }
                     afterTick.beforeTick(number);
+                    Optional<byte[]> periodicTime=Optional.empty();
                     if(worldFactory!=null){
                         var shared=ticketed.getNow(null);
                         shared.level().settleBetweenTicks();
+                        periodicTime=shared.periodicTime(number);
                         shared.tick();
                     }
                     var live=new ArrayList<PreparedWorldPlay>();
@@ -434,6 +438,10 @@ public final class PreparedCohortService {
                             if(state!=null&&updates.containsKey(state.dimension()))
                                 owner.sendPeer(List.of(updates.get(state.dimension())));
                         }
+                        if(periodicTime.isPresent()){
+                            var clock=List.of(periodicTime.orElseThrow());
+                            for(var owner:live)owner.sendPeer(clock);
+                        }
                         var difficulty=ticketed.getNow(null).drainDifficultyUpdate();
                         if(difficulty.isPresent())for(var owner:live)owner.sendPeer(List.of(difficulty.orElseThrow()));
                     }
@@ -465,7 +473,13 @@ public final class PreparedCohortService {
                 }
             },ignored->{},()->{
                 var slots=gates.stop();
+                // A listener or stopping callback failure does not invalidate a healthy player's snapshot.
+                var failureBeforeStop=tickFailure.get();
+                boolean publishPlayers=failureBeforeStop==null||failureBeforeStop==acceptFailure.get();
                 try{listener.stopAccepting();}catch(IOException failure){acceptFailure.compareAndSet(null,failure);}
+                try{afterTick.stopped();}
+                catch(IOException|RuntimeException failure){tickFailure.compareAndSet(null,
+                        failure instanceof IOException io?io:new IOException("cohort stop callback failed",failure));}
                 for(var slot:slots){
                     if(slot.landing!=null){
                         slot.landing.cancel(false);
@@ -476,12 +490,16 @@ public final class PreparedCohortService {
                     }
                     slot.closeOwner();
                 }
-                try{afterTick.stopped();}
-                catch(IOException|RuntimeException failure){tickFailure.compareAndSet(null,
-                        failure instanceof IOException io?io:new IOException("cohort stop callback failed",failure));}
-                if(worldFactory!=null){
-                    if(!ticketed.isDone())ticketed.completeExceptionally(new IOException("cohort stopped before world initialization"));
-                    if(!ticketed.isCompletedExceptionally()){
+                if(worldFactory!=null&&!ticketed.isDone())
+                    ticketed.completeExceptionally(new IOException("cohort stopped before world initialization"));
+                try{
+                    drainPlayers(slots,storage,policy.drainTimeout(),exits,publishPlayers);
+                }catch(InterruptedException interrupted){
+                    Thread.currentThread().interrupt();
+                    tickFailure.compareAndSet(null,new IOException("cohort player drain interrupted",interrupted));
+                }catch(IOException failed){tickFailure.compareAndSet(null,failed);}
+                finally{
+                    if(worldFactory!=null&&!ticketed.isCompletedExceptionally()){
                         try{ticketed.getNow(null).close();}
                         catch(IOException|RuntimeException failure){tickFailure.compareAndSet(null,
                                 failure instanceof IOException io?io:new IOException("ticketed world close failed",failure));}
@@ -493,29 +511,44 @@ public final class PreparedCohortService {
                 if(tickFailure.get()!=null)throw tickFailure.get();
                 if(acceptFailure.get()!=null)throw acceptFailure.get();
                 accept.interrupt();accept.join();
-                long deadline=System.nanoTime()+policy.drainTimeout().toNanos();
-                for(var slot:gates.snapshot()){
-                    while(!slot.finished&&System.nanoTime()<deadline)Thread.sleep(1);
-                    if(!slot.finished){
-                        slot.failure=new IOException("cohort connection did not drain");
-                        slot.connection.close();
-                    }
-                }
-                for(var slot:gates.snapshot()){
-                    while(!slot.finished&&System.nanoTime()<deadline+TimeUnit.SECONDS.toNanos(5))Thread.sleep(1);
-                    if(!slot.finished)throw new IOException("cohort connection did not stop after close");
-                    if(slot.write==null){
-                        var owner=slot.owner;boolean allowed=slot.failure==null;
-                        slot.write=storage.submit(()->owner!=null&&owner.flushVerifiedPose(allowed));
-                    }
-                    collect(slot,exits);
-                }
                 return new Completion(ticks.completedTicks(),exits);
             }finally{
                 gates.stop();accept.interrupt();
                 try{listener.close();}finally{accept.join();}
             }
         }
+    }
+
+    /** Save each detached player in admission order before the shared world flush (CAL-1416). */
+    private static void drainPlayers(List<Slot> slots,ExecutorService storage,Duration timeout,List<Exit> exits,
+                                     boolean publishPlayers)
+            throws InterruptedException,IOException {
+        long deadline=System.nanoTime()+timeout.toNanos();
+        for(var slot:slots){
+            while(!slot.finished&&System.nanoTime()-deadline<0)Thread.sleep(1);
+            if(!slot.finished){
+                var timeoutFailure=new IOException("cohort connection did not drain");
+                slot.failure=timeoutFailure;
+                try{slot.connection.close();}
+                catch(IOException close){timeoutFailure.addSuppressed(close);}
+            }
+        }
+        long closedDeadline=deadline+TimeUnit.SECONDS.toNanos(5);
+        IOException unfinished=null;
+        for(var slot:slots){
+            while(!slot.finished&&System.nanoTime()-closedDeadline<0)Thread.sleep(1);
+            if(!slot.finished){
+                var failure=new IOException("cohort connection did not stop after close");
+                if(unfinished==null)unfinished=failure;else unfinished.addSuppressed(failure);
+                continue;
+            }
+            if(slot.write==null){
+                var owner=slot.owner;boolean allowed=publishPlayers&&slot.failure==null;
+                slot.write=storage.submit(()->owner!=null&&owner.flushVerifiedPose(allowed));
+            }
+            collect(slot,exits);
+        }
+        if(unfinished!=null)throw unfinished;
     }
 
     private static void collect(Slot slot,List<Exit> exits)throws InterruptedException {

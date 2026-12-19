@@ -134,6 +134,9 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
             public ClockChange changeClock(String name,boolean add,int amount) {
                 return world.changeClock(name,add,amount);
             }
+            public java.util.Optional<byte[]> periodicTime(long serverTick)throws IOException {
+                return world.periodicTime(serverTick);
+            }
             public java.util.Map<String,byte[]> drainClockUpdates(PinnedVanillaRegistrySnapshot registry)throws IOException {
                 return world.drainClockUpdates(registry);
             }
