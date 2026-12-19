@@ -2,10 +2,15 @@ package calcite.plugin;
 
 import calcite.runtime.StatisticRegistry;
 import calcite.runtime.StatisticRegistry.Builtin;
+import calcite.wire.NbtCodec;
+import calcite.wire.PacketReader;
+import calcite.wire.ScalarItemStacks;
 import calcite.world.BlockStateSyntax;
 import calcite.world.ChunkPos;
+import calcite.world.StockItemData;
 import calcite.world.VanillaWorldRegistries;
 
+import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.CharacterCodingException;
@@ -33,12 +38,15 @@ public final class CalciteV1Core implements AutoCloseable {
     private static final int BAD_UTF8 = -13;
     private static final int BAD_LAYOUT = -14;
     private static final int BUDGET_EXCEEDED = -15;
+    private static final int INTERNAL = -19;
     private static final int LOG_BYTES = 65_536;
     private static final int LOG_LINES = 128;
     private static final int INVENTORY_KIND = 5;
     private static final int REGISTRY_ENTRY_KIND = 6;
     private static final int REGISTRY_COUNT = 25;
+    private static final int ITEM_REGISTRY = 1;
     private static final int BLOCK_ENTITY_REGISTRY = 3;
+    private static final NbtCodec.Limits ITEM_PATCH_LIMIT = new NbtCodec.Limits(64, 65_536, 2_097_152, 1_048_576);
     private static final int TASK_KIND = 7;
     private static final int SCRATCH_KIND = 8;
     private static final int SCRATCH_BYTES = 8 * 1_048_576;
@@ -346,7 +354,7 @@ public final class CalciteV1Core implements AutoCloseable {
             case 0, 1, 2, 9, 29, 68, 75, 91, 199, 200, 201 -> 1;
             case 76 -> 0;
             case 8, 55, 59, 60, 62, 87, 109 -> 5;
-            case 61, 64 -> 6;
+            case 61, 64, 72 -> 6;
             case 65 -> 7;
             case 58 -> 4;
             case 85, 86, 202 -> 7;
@@ -396,6 +404,7 @@ public final class CalciteV1Core implements AutoCloseable {
             case 68 -> inventorySize(args[0]);
             case 69 -> inventoryGet(memory, args[0], (int) args[1], args[2], args[3]);
             case 70 -> inventorySet(memory, args[0], args[2], args[3]);
+            case 72 -> itemMake(memory, args[0], (int) args[1], args[2], args[3], args[4], args[5]);
             case 74 -> eventSubscribe(memory, args[0], args[1], args[2]);
             case 75 -> args[0] != 0 && args[0] != 1 ? BAD_ARGUMENT
                     : eventEdits != null ? eventEdits.cancel(args[0] == 1)
@@ -822,6 +831,41 @@ public final class CalciteV1Core implements AutoCloseable {
         if(loan==null)return STALE_HANDLE;
         if(admission==null||!admission.owns(loan))return CalciteV1AdmissionView.OUT_OF_REGION;
         return give(memory,ptr,capacity,loan.snapshot().bytes());
+    }
+
+    private int itemMake(byte[] memory, long raw, int count, long patchPtr, long patchLength,
+                         long out, long capacity) {
+        var handle = new CalciteV1.Handle(raw);
+        if (!handle.isKind(REGISTRY_ENTRY_KIND)) return BAD_HANDLE;
+        if (!fits(memory, patchPtr, patchLength) || !fits(memory, out, capacity)) return BAD_ARGUMENT;
+        if (handle.generation() != ITEM_REGISTRY + 1) return BAD_HANDLE;
+        var items = ScalarItemStacks.builtin();
+        if (handle.index() >= items.itemCount()) return BAD_HANDLE;
+        if (patchLength != 0) {
+            if (patchLength > ITEM_PATCH_LIMIT.bytes()) return BAD_LAYOUT;
+            final NbtCodec.Tag patch;
+            try {
+                var reader = new PacketReader(ByteBuffer.wrap(memory, (int) patchPtr, (int) patchLength));
+                patch = NbtCodec.readNetwork(reader, ITEM_PATCH_LIMIT);
+                reader.finish();
+            } catch (IOException malformed) {
+                return BAD_LAYOUT;
+            }
+            if (!(patch instanceof NbtCodec.CompoundTag compound)) return BAD_ARGUMENT;
+            // Only stock defaults are supported; never discard an input patch to make it fit.
+            if (!compound.children().isEmpty()) return CalciteV1.UNSUPPORTED;
+        }
+        int item = (int) handle.index();
+        if (item == 0 || count < 1 || count > 99) return BAD_ARGUMENT;
+        try {
+            var stack = new ScalarItemStacks.Stack(item, count, List.of());
+            if (items.scalarLimitError(stack) != null) return BAD_ARGUMENT;
+            var saved = StockItemData.toSaved(stack);
+            if (saved == null) return BAD_ARGUMENT;
+            return give(memory, out, capacity, NbtCodec.writeNetwork(saved));
+        } catch (IOException encoding) {
+            return INTERNAL;
+        }
     }
 
     private static Builtin builtinRegistry(int registry) {
