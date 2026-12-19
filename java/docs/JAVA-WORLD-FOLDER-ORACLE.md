@@ -124,8 +124,11 @@ Both the legacy and split profiles can extract a plain saved player.
 A typed UUID becomes `singleplayer_uuid`; a pre-2514 nonzero long
 pair first becomes four ints. Without a UUID, the virtual tree receives
 the nil player's typed scalar state, including the versioned fall
-distance and empty equipment defaults. Inventories, equipped items,
-entities and malformed player tags remain unimplemented.
+distance and empty equipment defaults. Stock inline respawn points
+and the later typed `respawn` position are normalized to the saved
+dimension, yaw and pitch at their original version boundaries. This
+adds no sealed fixture count. Inventories, equipped items, entities,
+custom respawn dimensions and malformed player tags remain unimplemented.
 
 The legacy profile also moves recognized top-level global saved data:
 maps (keeping leading zeros), the map counter, command storage,

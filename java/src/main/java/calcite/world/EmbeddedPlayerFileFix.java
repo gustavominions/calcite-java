@@ -27,7 +27,9 @@ final class EmbeddedPlayerFileFix {
             version = savedVersion.value();
         }
         for (var field : fields.entrySet())
-            if (!supported(field.getKey(), field.getValue())) throw outside();
+            if (!EmbeddedPlayerRespawn.field(field.getKey()) && !supported(field.getKey(), field.getValue()))
+                throw outside();
+        var respawn = EmbeddedPlayerRespawn.plan(fields, version);
 
         if (fields.containsKey("UUIDMost") || fields.containsKey("UUIDLeast")) {
             if (version >= 2514 || fields.containsKey("UUID")
@@ -40,6 +42,7 @@ final class EmbeddedPlayerFileFix {
         if (fields.keySet().stream().allMatch(key -> key.equals("DataVersion") || key.equals("id") || key.equals("equipment")))
             throw outside();
         var state = new HashMap<>(fields);
+        respawn.ifPresent(point -> EmbeddedPlayerRespawn.replace(state, point));
         if (version < 4303 && state.remove("FallDistance") instanceof FloatTag distance)
             state.put("fall_distance", new DoubleTag(distance.value()));
         if (version < 4312) state.put("equipment", new CompoundTag(Map.of()));
