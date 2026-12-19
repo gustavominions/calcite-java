@@ -61,7 +61,7 @@ final class HistoricalStructureDataFixOracle {
             CompoundTag fixed;
             try {
                 if (unsupportedChoice) {
-                    HistoricalStructureData.requireReadableEarlyItems(root,from,to);
+                    HistoricalStructureData.requireReadableEntities(root,from,to);
                     throw outside();
                 }
                 fixed = HistoricalStructureData.upgrade(root,from,to);
@@ -164,6 +164,7 @@ final class HistoricalStructureDataFixOracle {
     }
 
     private static boolean supportedEntity(Tag raw,int from) {
+        if (HistoricalStructureData.supportsPigEquipment(raw,from)) return true;
         if (from < 1343) {
             if (HistoricalStructureData.unreadEarlyEntity(raw,from)) return true;
             return HistoricalStructureData.readsEarlyEntity(raw,from) && raw instanceof CompoundTag entity

@@ -21,7 +21,7 @@ public final class HistoricalStructureData {
         if (from < HistoricalEarlyData.FIRST || to < from || to > MinecraftProtocol.DATA_VERSION)
             throw new IllegalArgumentException("outside the historical template schema range");
         if (from == to) return root;
-        requireReadableEarlyItems(root,from,to);
+        requireReadableEntities(root,from,to);
         var m = new LinkedHashMap<>(root.children());
         if (m.get("blocks") instanceof ListTag blocks)
             m.put("blocks",map(blocks,entry -> entry(entry,v -> {
@@ -47,7 +47,8 @@ public final class HistoricalStructureData {
                 }
                 if (middle==to) return changed;
                 changed=HistoricalEraPipeline.entityWithItems(changed,middle,to);
-                if (to<4301 || !(v instanceof CompoundTag old) || !(changed instanceof CompoundTag upgraded)) return changed;
+                if (to<4301 || HistoricalEquipmentReread.keepsMigratedSlots(changed,to)
+                        || !(v instanceof CompoundTag old) || !(changed instanceof CompoundTag upgraded)) return changed;
                 // The early schema read leaves the old equipment list in the choice remainder.
                 // The new equipment slots use the migrated stacks; the old named fields keep the read values.
                 var fields = new LinkedHashMap<>(upgraded.children());
@@ -62,13 +63,15 @@ public final class HistoricalStructureData {
         return m.equals(root.children()) ? root : new CompoundTag(m);
     }
 
-    /** Validate the owned item drop/frame fields even when a sibling choice has no Java reader. */
-    public static void requireReadableEarlyItems(CompoundTag root,int from,int to) {
-        if (from < HistoricalEarlyData.FIRST || from >= HistoricalEarlyData.LAST || to < 4290
-                || !(root.children().get("entities") instanceof ListTag entities)) return;
+    /** Validate the owned typed fields even when a sibling choice has no Java reader. */
+    public static void requireReadableEntities(CompoundTag root,int from,int to) {
+        if (from < HistoricalEarlyData.FIRST || !(root.children().get("entities") instanceof ListTag entities)) return;
         for (Tag raw : ChunkSidecarNbt.elements(entities)) {
-            if (!(raw instanceof CompoundTag entry) || !(entry.children().get("nbt") instanceof CompoundTag entity)
-                    || !HistoricalEarlyData.readsEntity(entity,from)
+            if (!(raw instanceof CompoundTag entry) || !(entry.children().get("nbt") instanceof CompoundTag entity))
+                continue;
+            if (HistoricalEquipmentReread.failsEmptyName(entity,from,to))
+                throw new UnloadableTemplate("empty entity name reread cannot write a nameable item block entity");
+            if (from >= HistoricalEarlyData.LAST || to < 4290 || !HistoricalEarlyData.readsEntity(entity,from)
                     || !(entity.children().get("id") instanceof StringTag kind)
                     || !List.of("Item","ItemFrame","item","item_frame",":item",":item_frame",
                             "minecraft:item","minecraft:item_frame").contains(kind.value())
@@ -87,6 +90,10 @@ public final class HistoricalStructureData {
                     throw new UnloadableTemplate("written book page does not read as a text component");
             }
         }
+    }
+
+    public static boolean supportsPigEquipment(Tag tag,int from) {
+        return HistoricalEquipmentReread.supportsPig(tag,from);
     }
 
     public static boolean supportedEarlyBlock(Tag tag,int from) {
