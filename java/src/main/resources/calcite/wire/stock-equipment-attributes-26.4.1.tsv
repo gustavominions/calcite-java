@@ -1,0 +1,269 @@
+# calcite 26.4.1 item defaults: equipment and attribute modifiers
+E	447	head	"-"
+A	447	head	minecraft:waypoint_transmit_range	add_multiplied_total	-1.0	minecraft:waypoint_transmit_range_hide
+E	597	body	["minecraft:llama","minecraft:trader_llama"]
+E	598	body	["minecraft:llama","minecraft:trader_llama"]
+E	599	body	["minecraft:llama","minecraft:trader_llama"]
+E	600	body	["minecraft:llama","minecraft:trader_llama"]
+E	601	body	["minecraft:llama","minecraft:trader_llama"]
+E	602	body	["minecraft:llama","minecraft:trader_llama"]
+E	603	body	["minecraft:llama","minecraft:trader_llama"]
+E	604	body	["minecraft:llama","minecraft:trader_llama"]
+E	605	body	["minecraft:llama","minecraft:trader_llama"]
+E	606	body	["minecraft:llama","minecraft:trader_llama"]
+E	607	body	["minecraft:llama","minecraft:trader_llama"]
+E	608	body	["minecraft:llama","minecraft:trader_llama"]
+E	609	body	["minecraft:llama","minecraft:trader_llama"]
+E	610	body	["minecraft:llama","minecraft:trader_llama"]
+E	611	body	["minecraft:llama","minecraft:trader_llama"]
+E	612	body	["minecraft:llama","minecraft:trader_llama"]
+E	972	saddle	"#minecraft:can_equip_saddle"
+E	973	body	"#minecraft:can_equip_harness"
+E	974	body	"#minecraft:can_equip_harness"
+E	975	body	"#minecraft:can_equip_harness"
+E	976	body	"#minecraft:can_equip_harness"
+E	977	body	"#minecraft:can_equip_harness"
+E	978	body	"#minecraft:can_equip_harness"
+E	979	body	"#minecraft:can_equip_harness"
+E	980	body	"#minecraft:can_equip_harness"
+E	981	body	"#minecraft:can_equip_harness"
+E	982	body	"#minecraft:can_equip_harness"
+E	983	body	"#minecraft:can_equip_harness"
+E	984	body	"#minecraft:can_equip_harness"
+E	985	body	"#minecraft:can_equip_harness"
+E	986	body	"#minecraft:can_equip_harness"
+E	987	body	"#minecraft:can_equip_harness"
+E	988	body	"#minecraft:can_equip_harness"
+E	997	chest	"-"
+E	1024	head	"-"
+A	1024	head	minecraft:armor	add_value	2.0	minecraft:armor.helmet
+A	1024	head	minecraft:armor_toughness	add_value	0.0	minecraft:armor.helmet
+E	1027	body	"minecraft:wolf"
+A	1027	body	minecraft:armor	add_value	11.0	minecraft:armor.body
+A	1027	body	minecraft:armor_toughness	add_value	0.0	minecraft:armor.body
+A	1048	mainhand	minecraft:attack_damage	add_value	3.0	minecraft:base_attack_damage
+A	1048	mainhand	minecraft:attack_speed	add_value	-2.4000000953674316	minecraft:base_attack_speed
+A	1049	mainhand	minecraft:attack_damage	add_value	1.5	minecraft:base_attack_damage
+A	1049	mainhand	minecraft:attack_speed	add_value	-3.0	minecraft:base_attack_speed
+A	1050	mainhand	minecraft:attack_damage	add_value	1.0	minecraft:base_attack_damage
+A	1050	mainhand	minecraft:attack_speed	add_value	-2.799999952316284	minecraft:base_attack_speed
+A	1051	mainhand	minecraft:attack_damage	add_value	6.0	minecraft:base_attack_damage
+A	1051	mainhand	minecraft:attack_speed	add_value	-3.200000047683716	minecraft:base_attack_speed
+A	1052	mainhand	minecraft:attack_damage	add_value	0.0	minecraft:base_attack_damage
+A	1052	mainhand	minecraft:attack_speed	add_value	-3.0	minecraft:base_attack_speed
+A	1053	mainhand	minecraft:attack_damage	add_value	4.0	minecraft:base_attack_damage
+A	1053	mainhand	minecraft:attack_speed	add_value	-2.4000000953674316	minecraft:base_attack_speed
+A	1054	mainhand	minecraft:attack_damage	add_value	2.5	minecraft:base_attack_damage
+A	1054	mainhand	minecraft:attack_speed	add_value	-3.0	minecraft:base_attack_speed
+A	1055	mainhand	minecraft:attack_damage	add_value	2.0	minecraft:base_attack_damage
+A	1055	mainhand	minecraft:attack_speed	add_value	-2.799999952316284	minecraft:base_attack_speed
+A	1056	mainhand	minecraft:attack_damage	add_value	8.0	minecraft:base_attack_damage
+A	1056	mainhand	minecraft:attack_speed	add_value	-3.200000047683716	minecraft:base_attack_speed
+A	1057	mainhand	minecraft:attack_damage	add_value	0.0	minecraft:base_attack_damage
+A	1057	mainhand	minecraft:attack_speed	add_value	-2.0	minecraft:base_attack_speed
+A	1058	mainhand	minecraft:attack_damage	add_value	4.0	minecraft:base_attack_damage
+A	1058	mainhand	minecraft:attack_speed	add_value	-2.4000000953674316	minecraft:base_attack_speed
+A	1059	mainhand	minecraft:attack_damage	add_value	2.5	minecraft:base_attack_damage
+A	1059	mainhand	minecraft:attack_speed	add_value	-3.0	minecraft:base_attack_speed
+A	1060	mainhand	minecraft:attack_damage	add_value	2.0	minecraft:base_attack_damage
+A	1060	mainhand	minecraft:attack_speed	add_value	-2.799999952316284	minecraft:base_attack_speed
+A	1061	mainhand	minecraft:attack_damage	add_value	8.0	minecraft:base_attack_damage
+A	1061	mainhand	minecraft:attack_speed	add_value	-3.200000047683716	minecraft:base_attack_speed
+A	1062	mainhand	minecraft:attack_damage	add_value	0.0	minecraft:base_attack_damage
+A	1062	mainhand	minecraft:attack_speed	add_value	-2.0	minecraft:base_attack_speed
+A	1063	mainhand	minecraft:attack_damage	add_value	3.0	minecraft:base_attack_damage
+A	1063	mainhand	minecraft:attack_speed	add_value	-2.4000000953674316	minecraft:base_attack_speed
+A	1064	mainhand	minecraft:attack_damage	add_value	1.5	minecraft:base_attack_damage
+A	1064	mainhand	minecraft:attack_speed	add_value	-3.0	minecraft:base_attack_speed
+A	1065	mainhand	minecraft:attack_damage	add_value	1.0	minecraft:base_attack_damage
+A	1065	mainhand	minecraft:attack_speed	add_value	-2.799999952316284	minecraft:base_attack_speed
+A	1066	mainhand	minecraft:attack_damage	add_value	6.0	minecraft:base_attack_damage
+A	1066	mainhand	minecraft:attack_speed	add_value	-3.0	minecraft:base_attack_speed
+A	1067	mainhand	minecraft:attack_damage	add_value	0.0	minecraft:base_attack_damage
+A	1067	mainhand	minecraft:attack_speed	add_value	-3.0	minecraft:base_attack_speed
+A	1068	mainhand	minecraft:attack_damage	add_value	5.0	minecraft:base_attack_damage
+A	1068	mainhand	minecraft:attack_speed	add_value	-2.4000000953674316	minecraft:base_attack_speed
+A	1069	mainhand	minecraft:attack_damage	add_value	3.5	minecraft:base_attack_damage
+A	1069	mainhand	minecraft:attack_speed	add_value	-3.0	minecraft:base_attack_speed
+A	1070	mainhand	minecraft:attack_damage	add_value	3.0	minecraft:base_attack_damage
+A	1070	mainhand	minecraft:attack_speed	add_value	-2.799999952316284	minecraft:base_attack_speed
+A	1071	mainhand	minecraft:attack_damage	add_value	8.0	minecraft:base_attack_damage
+A	1071	mainhand	minecraft:attack_speed	add_value	-3.0999999046325684	minecraft:base_attack_speed
+A	1072	mainhand	minecraft:attack_damage	add_value	0.0	minecraft:base_attack_damage
+A	1072	mainhand	minecraft:attack_speed	add_value	-1.0	minecraft:base_attack_speed
+A	1073	mainhand	minecraft:attack_damage	add_value	6.0	minecraft:base_attack_damage
+A	1073	mainhand	minecraft:attack_speed	add_value	-2.4000000953674316	minecraft:base_attack_speed
+A	1074	mainhand	minecraft:attack_damage	add_value	4.5	minecraft:base_attack_damage
+A	1074	mainhand	minecraft:attack_speed	add_value	-3.0	minecraft:base_attack_speed
+A	1075	mainhand	minecraft:attack_damage	add_value	4.0	minecraft:base_attack_damage
+A	1075	mainhand	minecraft:attack_speed	add_value	-2.799999952316284	minecraft:base_attack_speed
+A	1076	mainhand	minecraft:attack_damage	add_value	8.0	minecraft:base_attack_damage
+A	1076	mainhand	minecraft:attack_speed	add_value	-3.0	minecraft:base_attack_speed
+A	1077	mainhand	minecraft:attack_damage	add_value	0.0	minecraft:base_attack_damage
+A	1077	mainhand	minecraft:attack_speed	add_value	0.0	minecraft:base_attack_speed
+A	1078	mainhand	minecraft:attack_damage	add_value	7.0	minecraft:base_attack_damage
+A	1078	mainhand	minecraft:attack_speed	add_value	-2.4000000953674316	minecraft:base_attack_speed
+A	1079	mainhand	minecraft:attack_damage	add_value	5.5	minecraft:base_attack_damage
+A	1079	mainhand	minecraft:attack_speed	add_value	-3.0	minecraft:base_attack_speed
+A	1080	mainhand	minecraft:attack_damage	add_value	5.0	minecraft:base_attack_damage
+A	1080	mainhand	minecraft:attack_speed	add_value	-2.799999952316284	minecraft:base_attack_speed
+A	1081	mainhand	minecraft:attack_damage	add_value	9.0	minecraft:base_attack_damage
+A	1081	mainhand	minecraft:attack_speed	add_value	-3.0	minecraft:base_attack_speed
+A	1082	mainhand	minecraft:attack_damage	add_value	0.0	minecraft:base_attack_damage
+A	1082	mainhand	minecraft:attack_speed	add_value	0.0	minecraft:base_attack_speed
+E	1091	head	"-"
+A	1091	head	minecraft:armor	add_value	1.0	minecraft:armor.helmet
+A	1091	head	minecraft:armor_toughness	add_value	0.0	minecraft:armor.helmet
+E	1092	chest	"-"
+A	1092	chest	minecraft:armor	add_value	3.0	minecraft:armor.chestplate
+A	1092	chest	minecraft:armor_toughness	add_value	0.0	minecraft:armor.chestplate
+E	1093	legs	"-"
+A	1093	legs	minecraft:armor	add_value	2.0	minecraft:armor.leggings
+A	1093	legs	minecraft:armor_toughness	add_value	0.0	minecraft:armor.leggings
+E	1094	feet	"-"
+A	1094	feet	minecraft:armor	add_value	1.0	minecraft:armor.boots
+A	1094	feet	minecraft:armor_toughness	add_value	0.0	minecraft:armor.boots
+E	1095	head	"-"
+A	1095	head	minecraft:armor	add_value	2.0	minecraft:armor.helmet
+A	1095	head	minecraft:armor_toughness	add_value	0.0	minecraft:armor.helmet
+E	1096	chest	"-"
+A	1096	chest	minecraft:armor	add_value	4.0	minecraft:armor.chestplate
+A	1096	chest	minecraft:armor_toughness	add_value	0.0	minecraft:armor.chestplate
+E	1097	legs	"-"
+A	1097	legs	minecraft:armor	add_value	3.0	minecraft:armor.leggings
+A	1097	legs	minecraft:armor_toughness	add_value	0.0	minecraft:armor.leggings
+E	1098	feet	"-"
+A	1098	feet	minecraft:armor	add_value	1.0	minecraft:armor.boots
+A	1098	feet	minecraft:armor_toughness	add_value	0.0	minecraft:armor.boots
+E	1099	head	"-"
+A	1099	head	minecraft:armor	add_value	2.0	minecraft:armor.helmet
+A	1099	head	minecraft:armor_toughness	add_value	0.0	minecraft:armor.helmet
+E	1100	chest	"-"
+A	1100	chest	minecraft:armor	add_value	5.0	minecraft:armor.chestplate
+A	1100	chest	minecraft:armor_toughness	add_value	0.0	minecraft:armor.chestplate
+E	1101	legs	"-"
+A	1101	legs	minecraft:armor	add_value	4.0	minecraft:armor.leggings
+A	1101	legs	minecraft:armor_toughness	add_value	0.0	minecraft:armor.leggings
+E	1102	feet	"-"
+A	1102	feet	minecraft:armor	add_value	1.0	minecraft:armor.boots
+A	1102	feet	minecraft:armor_toughness	add_value	0.0	minecraft:armor.boots
+E	1103	head	"-"
+A	1103	head	minecraft:armor	add_value	2.0	minecraft:armor.helmet
+A	1103	head	minecraft:armor_toughness	add_value	0.0	minecraft:armor.helmet
+E	1104	chest	"-"
+A	1104	chest	minecraft:armor	add_value	6.0	minecraft:armor.chestplate
+A	1104	chest	minecraft:armor_toughness	add_value	0.0	minecraft:armor.chestplate
+E	1105	legs	"-"
+A	1105	legs	minecraft:armor	add_value	5.0	minecraft:armor.leggings
+A	1105	legs	minecraft:armor_toughness	add_value	0.0	minecraft:armor.leggings
+E	1106	feet	"-"
+A	1106	feet	minecraft:armor	add_value	2.0	minecraft:armor.boots
+A	1106	feet	minecraft:armor_toughness	add_value	0.0	minecraft:armor.boots
+E	1107	head	"-"
+A	1107	head	minecraft:armor	add_value	3.0	minecraft:armor.helmet
+A	1107	head	minecraft:armor_toughness	add_value	2.0	minecraft:armor.helmet
+E	1108	chest	"-"
+A	1108	chest	minecraft:armor	add_value	8.0	minecraft:armor.chestplate
+A	1108	chest	minecraft:armor_toughness	add_value	2.0	minecraft:armor.chestplate
+E	1109	legs	"-"
+A	1109	legs	minecraft:armor	add_value	6.0	minecraft:armor.leggings
+A	1109	legs	minecraft:armor_toughness	add_value	2.0	minecraft:armor.leggings
+E	1110	feet	"-"
+A	1110	feet	minecraft:armor	add_value	3.0	minecraft:armor.boots
+A	1110	feet	minecraft:armor_toughness	add_value	2.0	minecraft:armor.boots
+E	1111	head	"-"
+A	1111	head	minecraft:armor	add_value	2.0	minecraft:armor.helmet
+A	1111	head	minecraft:armor_toughness	add_value	0.0	minecraft:armor.helmet
+E	1112	chest	"-"
+A	1112	chest	minecraft:armor	add_value	5.0	minecraft:armor.chestplate
+A	1112	chest	minecraft:armor_toughness	add_value	0.0	minecraft:armor.chestplate
+E	1113	legs	"-"
+A	1113	legs	minecraft:armor	add_value	3.0	minecraft:armor.leggings
+A	1113	legs	minecraft:armor_toughness	add_value	0.0	minecraft:armor.leggings
+E	1114	feet	"-"
+A	1114	feet	minecraft:armor	add_value	1.0	minecraft:armor.boots
+A	1114	feet	minecraft:armor_toughness	add_value	0.0	minecraft:armor.boots
+E	1115	head	"-"
+A	1115	head	minecraft:armor	add_value	3.0	minecraft:armor.helmet
+A	1115	head	minecraft:armor_toughness	add_value	3.0	minecraft:armor.helmet
+A	1115	head	minecraft:knockback_resistance	add_value	0.10000000149011612	minecraft:armor.helmet
+E	1116	chest	"-"
+A	1116	chest	minecraft:armor	add_value	8.0	minecraft:armor.chestplate
+A	1116	chest	minecraft:armor_toughness	add_value	3.0	minecraft:armor.chestplate
+A	1116	chest	minecraft:knockback_resistance	add_value	0.10000000149011612	minecraft:armor.chestplate
+E	1117	legs	"-"
+A	1117	legs	minecraft:armor	add_value	6.0	minecraft:armor.leggings
+A	1117	legs	minecraft:armor_toughness	add_value	3.0	minecraft:armor.leggings
+A	1117	legs	minecraft:knockback_resistance	add_value	0.10000000149011612	minecraft:armor.leggings
+E	1118	feet	"-"
+A	1118	feet	minecraft:armor	add_value	3.0	minecraft:armor.boots
+A	1118	feet	minecraft:armor_toughness	add_value	3.0	minecraft:armor.boots
+A	1118	feet	minecraft:knockback_resistance	add_value	0.10000000149011612	minecraft:armor.boots
+A	1399	mainhand	minecraft:attack_damage	add_value	5.0	minecraft:base_attack_damage
+A	1399	mainhand	minecraft:attack_speed	add_value	-3.4000000953674316	minecraft:base_attack_speed
+E	1409	head	"-"
+A	1409	head	minecraft:waypoint_transmit_range	add_multiplied_total	-1.0	minecraft:waypoint_transmit_range_hide
+E	1410	head	"-"
+A	1410	head	minecraft:waypoint_transmit_range	add_multiplied_total	-1.0	minecraft:waypoint_transmit_range_hide
+E	1411	head	"-"
+A	1411	head	minecraft:waypoint_transmit_range	add_multiplied_total	-1.0	minecraft:waypoint_transmit_range_hide
+E	1412	head	"-"
+A	1412	head	minecraft:waypoint_transmit_range	add_multiplied_total	-1.0	minecraft:waypoint_transmit_range_hide
+E	1413	head	"-"
+A	1413	head	minecraft:waypoint_transmit_range	add_multiplied_total	-1.0	minecraft:waypoint_transmit_range_hide
+E	1414	head	"-"
+A	1414	head	minecraft:waypoint_transmit_range	add_multiplied_total	-1.0	minecraft:waypoint_transmit_range_hide
+E	1415	head	"-"
+A	1415	head	minecraft:waypoint_transmit_range	add_multiplied_total	-1.0	minecraft:waypoint_transmit_range_hide
+E	1431	body	"#minecraft:can_wear_horse_armor"
+A	1431	body	minecraft:armor	add_value	4.0	minecraft:armor.body
+A	1431	body	minecraft:armor_toughness	add_value	0.0	minecraft:armor.body
+E	1432	body	"#minecraft:can_wear_horse_armor"
+A	1432	body	minecraft:armor	add_value	5.0	minecraft:armor.body
+A	1432	body	minecraft:armor_toughness	add_value	0.0	minecraft:armor.body
+E	1433	body	"#minecraft:can_wear_horse_armor"
+A	1433	body	minecraft:armor	add_value	7.0	minecraft:armor.body
+A	1433	body	minecraft:armor_toughness	add_value	0.0	minecraft:armor.body
+E	1434	body	"#minecraft:can_wear_horse_armor"
+A	1434	body	minecraft:armor	add_value	11.0	minecraft:armor.body
+A	1434	body	minecraft:armor_toughness	add_value	2.0	minecraft:armor.body
+E	1435	body	"#minecraft:can_wear_horse_armor"
+A	1435	body	minecraft:armor	add_value	19.0	minecraft:armor.body
+A	1435	body	minecraft:armor_toughness	add_value	3.0	minecraft:armor.body
+A	1435	body	minecraft:knockback_resistance	add_value	0.10000000149011612	minecraft:armor.body
+E	1436	body	"#minecraft:can_wear_horse_armor"
+A	1436	body	minecraft:armor	add_value	3.0	minecraft:armor.body
+A	1436	body	minecraft:armor_toughness	add_value	0.0	minecraft:armor.body
+E	1471	offhand	"-"
+A	1472	mainhand	minecraft:attack_damage	add_value	0.0	minecraft:base_attack_damage
+A	1472	mainhand	minecraft:attack_speed	add_value	-2.4615384340286255	minecraft:base_attack_speed
+A	1473	mainhand	minecraft:attack_damage	add_value	1.0	minecraft:base_attack_damage
+A	1473	mainhand	minecraft:attack_speed	add_value	-2.666666626930237	minecraft:base_attack_speed
+A	1474	mainhand	minecraft:attack_damage	add_value	1.0	minecraft:base_attack_damage
+A	1474	mainhand	minecraft:attack_speed	add_value	-2.8235294818878174	minecraft:base_attack_speed
+A	1475	mainhand	minecraft:attack_damage	add_value	2.0	minecraft:base_attack_damage
+A	1475	mainhand	minecraft:attack_speed	add_value	-2.9473683834075928	minecraft:base_attack_speed
+A	1476	mainhand	minecraft:attack_damage	add_value	0.0	minecraft:base_attack_damage
+A	1476	mainhand	minecraft:attack_speed	add_value	-2.9473683834075928	minecraft:base_attack_speed
+A	1477	mainhand	minecraft:attack_damage	add_value	3.0	minecraft:base_attack_damage
+A	1477	mainhand	minecraft:attack_speed	add_value	-3.0476189851760864	minecraft:base_attack_speed
+A	1478	mainhand	minecraft:attack_damage	add_value	4.0	minecraft:base_attack_damage
+A	1478	mainhand	minecraft:attack_speed	add_value	-3.13043475151062	minecraft:base_attack_speed
+A	1509	mainhand	minecraft:attack_damage	add_value	8.0	minecraft:base_attack_damage
+A	1509	mainhand	minecraft:attack_speed	add_value	-2.9000000953674316	minecraft:base_attack_speed
+E	1511	body	"#minecraft:can_wear_nautilus_armor"
+A	1511	body	minecraft:armor	add_value	5.0	minecraft:armor.body
+A	1511	body	minecraft:armor_toughness	add_value	0.0	minecraft:armor.body
+E	1512	body	"#minecraft:can_wear_nautilus_armor"
+A	1512	body	minecraft:armor	add_value	7.0	minecraft:armor.body
+A	1512	body	minecraft:armor_toughness	add_value	0.0	minecraft:armor.body
+E	1513	body	"#minecraft:can_wear_nautilus_armor"
+A	1513	body	minecraft:armor	add_value	11.0	minecraft:armor.body
+A	1513	body	minecraft:armor_toughness	add_value	2.0	minecraft:armor.body
+E	1514	body	"#minecraft:can_wear_nautilus_armor"
+A	1514	body	minecraft:armor	add_value	19.0	minecraft:armor.body
+A	1514	body	minecraft:armor_toughness	add_value	3.0	minecraft:armor.body
+A	1514	body	minecraft:knockback_resistance	add_value	0.10000000149011612	minecraft:armor.body
+E	1515	body	"#minecraft:can_wear_nautilus_armor"
+A	1515	body	minecraft:armor	add_value	4.0	minecraft:armor.body
+A	1515	body	minecraft:armor_toughness	add_value	0.0	minecraft:armor.body

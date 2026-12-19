@@ -76,10 +76,40 @@ public final class StockPlayInventoryOwner {
         }
         return Map.copyOf(out);
     }
-    boolean armored() {
+    private static final List<PlayerInventory.Equipment> ARMOR = List.of(PlayerInventory.Equipment.HEAD,
+            PlayerInventory.Equipment.CHEST, PlayerInventory.Equipment.LEGS, PlayerInventory.Equipment.FEET);
+
+    boolean plainArmor() {
         check();
-        return inventory.worn(PlayerInventory.Equipment.HEAD) != null || inventory.worn(PlayerInventory.Equipment.CHEST) != null
-                || inventory.worn(PlayerInventory.Equipment.LEGS) != null || inventory.worn(PlayerInventory.Equipment.FEET) != null;
+        for (var slot : ARMOR) if (StockEquipmentSlots.enchanted(inventory.worn(slot))) return false;
+        return true;
+    }
+
+    /** Wear is applied before reading armor attributes, including when a piece breaks. */
+    float armorDamage(float damage, boolean commit) {
+        check();
+        var worn = new java.util.EnumMap<PlayerInventory.Equipment, Stack>(PlayerInventory.Equipment.class);
+        worn.putAll(equipment());
+        int wear = Math.max(1, (int)(damage / 4));
+        for (var slot : ARMOR) {
+            Stack stack = worn.get(slot);
+            if (stack == null || items.effective(stack, Component.UNBREAKABLE) != null
+                    || !(items.effective(stack, Component.MAX_DAMAGE) instanceof NumberValue max)) continue;
+            int old = items.effective(stack, Component.DAMAGE) instanceof NumberValue n ? n.value() : 0;
+            long next = (long)old + wear;
+            Stack changed = null;
+            if (next < max.value()) {
+                var patch = new java.util.LinkedHashMap<Component, ScalarItemStacks.Change>();
+                for (var change : stack.patch()) patch.put(change.component(), change);
+                patch.put(Component.DAMAGE, new ScalarItemStacks.Change(Component.DAMAGE, new NumberValue((int)next)));
+                changed = new Stack(stack.item(), stack.count(), List.copyOf(patch.values()));
+                worn.put(slot, changed);
+            } else worn.remove(slot);
+            if (commit) inventory.setWorn(slot, changed);
+        }
+        float armor = (float)Math.floor(Math.clamp(StockEquipmentSlots.attribute(worn, "minecraft:armor", 0), 0, 30));
+        float toughness = (float)Math.clamp(StockEquipmentSlots.attribute(worn, "minecraft:armor_toughness", 0), 0, 20);
+        return calcite.game.CombatRules.afterArmor(damage, armor, toughness);
     }
     /** Consume exactly the stack observed by an accepted ordinary placement. */
     public boolean consumeHeld(Stack observed) {

@@ -705,10 +705,11 @@ public final class PreparedWorldPlay implements AutoCloseable {
 
     UUID peerId(){return admitted.profile().id();}
 
-    /** Apply a paired, authorized empty-hand attack on the shared world owner. */
+    /** Apply a paired, authorized ordinary attack on the shared world owner. */
     boolean attackPlayer(PreparedWorldPlay target,calcite.wire.PlayPeerInteraction.Request request)throws IOException {
         bindOwner();
-        if(combat==null||target.combat==null||stockInventory.held()!=null||target.stockInventory.armored()||combatTarget!=null)return false;
+        if(combat==null||target.combat==null||stockInventory==null||target.stockInventory==null
+                ||!StockEquipmentSlots.simpleAttack(stockInventory.held())||!target.stockInventory.plainArmor()||combatTarget!=null)return false;
         combatTarget=target;
         try{return combat.interact(request);}finally{combatTarget=null;}
     }
@@ -725,12 +726,15 @@ public final class PreparedWorldPlay implements AutoCloseable {
         public LivePlayerCombat.Attributes attackAttributes(){
             var m=motion();var v=m.physics().velocity();
             var conditions=new calcite.game.PlayerAttack.Conditions(true,m.physics().onGround(),0,false,false,false,
-                    m.profile().posture().riding(),false,false,v.x()*v.x()+v.z()*v.z(),0.1);
-            return new LivePlayerCombat.Attributes(4,1,0,0,new calcite.game.PlayerAttack.Range(0,3,0),conditions,
+                    m.profile().posture().riding(),false,StockEquipmentSlots.sword(stockInventory.held()),v.x()*v.x()+v.z()*v.z(),0.1);
+            var equipment=stockInventory.equipment();
+            double speed=Math.clamp(StockEquipmentSlots.attribute(equipment,"minecraft:attack_speed",4),0.01,1024);
+            float damage=(float)Math.clamp(StockEquipmentSlots.attribute(equipment,"minecraft:attack_damage",1),0,2048);
+            return new LivePlayerCombat.Attributes(speed,damage,0,0,new calcite.game.PlayerAttack.Range(0,3,0),conditions,
                     m.profile().body().pose().eyeHeight(m.profile().body().scale()));
         }
         public calcite.game.PlayerHurt.Result hurt(float damage){
-            var result=vitals.hit(damage);
+            var result=vitals.hit(damage,stockInventory);
             if(result.accepted())play.emitPreparedPeer(List.of(vitals.healthPacket()));
             return result;
         }

@@ -1,6 +1,7 @@
 package calcite.runtime;
 
 import calcite.game.PlayerInventory.Equipment;
+import calcite.data.JsonReader;
 import calcite.wire.ScalarItemStacks;
 import calcite.wire.ScalarItemStacks.Component;
 import calcite.wire.ScalarItemStacks.EnchantmentValue;
@@ -8,21 +9,26 @@ import calcite.wire.ScalarItemStacks.Stack;
 import calcite.wire.StockEnchantmentRegistry;
 import calcite.wire.StockItemEnchantments;
 import calcite.world.StockItemData;
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
 
 /** Ordinary stock equipment slots for the player inventory menu. */
 final class StockEquipmentSlots {
     private StockEquipmentSlots() {}
+    private record Modifier(String slot, String type, String operation, double amount, String id) {}
+    private record Facts(Map<Integer,Equipment> slots, Map<Integer,List<Modifier>> modifiers) {}
+    private static final Facts FACTS = load();
 
     static Equipment preferred(Stack stack) {
-        if (stack == null) return Equipment.MAINHAND;
-        String name = StockItemData.name(stack.item());
-        if (name.endsWith("_helmet") || name.endsWith("_head") || name.endsWith("_skull") || name.equals("minecraft:carved_pumpkin"))
-            return Equipment.HEAD;
-        if (name.endsWith("_chestplate") || name.equals("minecraft:elytra")) return Equipment.CHEST;
-        if (name.endsWith("_leggings")) return Equipment.LEGS;
-        if (name.endsWith("_boots")) return Equipment.FEET;
-        if (name.equals("minecraft:shield")) return Equipment.OFFHAND;
-        return Equipment.MAINHAND;
+        return stack == null ? Equipment.MAINHAND : FACTS.slots().getOrDefault(stack.item(), Equipment.MAINHAND);
     }
 
     static Equipment armorSlot(int menuSlot) {
@@ -38,5 +44,69 @@ final class StockEquipmentSlots {
         var value = ScalarItemStacks.builtin().effective(stack, Component.ENCHANTMENTS);
         return value instanceof EnchantmentValue one && one.index() == curse
                 || value instanceof StockItemEnchantments.Levels levels && levels.entries().containsKey(curse);
+    }
+
+    static boolean enchanted(Stack stack) {
+        if (stack == null) return false;
+        var value = ScalarItemStacks.builtin().effective(stack, Component.ENCHANTMENTS);
+        return value instanceof EnchantmentValue one && !one.empty()
+                || value instanceof StockItemEnchantments.Levels levels && !levels.entries().isEmpty();
+    }
+
+    /** Ordinary melee tools have no special attack behavior beyond their attributes. */
+    static boolean simpleAttack(Stack stack) {
+        if (stack == null) return true;
+        if (enchanted(stack)) return false;
+        String key = StockItemData.name(stack.item());
+        return key.endsWith("_sword") || key.endsWith("_axe") || key.endsWith("_pickaxe")
+                || key.endsWith("_shovel") || key.endsWith("_hoe");
+    }
+
+    static boolean sword(Stack stack) {
+        return stack != null && StockItemData.name(stack.item()).endsWith("_sword");
+    }
+
+    /** Apply the stock modifiers for the actual occupied slots in attribute operation order. */
+    static double attribute(Map<Equipment,Stack> equipment, String type, double base) {
+        var modifiers = new LinkedHashMap<String,Modifier>();
+        for (var slot : Equipment.values()) {
+            Stack stack = equipment.get(slot);
+            if (stack == null) continue;
+            for (var modifier : FACTS.modifiers().getOrDefault(stack.item(), List.of()))
+                if (modifier.type().equals(type) && matches(modifier.slot(), slot)) modifiers.putIfAbsent(modifier.id(), modifier);
+        }
+        double added = base;
+        for (var m : modifiers.values()) if (m.operation().equals("add_value")) added += m.amount();
+        double value = added;
+        for (var m : modifiers.values()) if (m.operation().equals("add_multiplied_base")) value += added * m.amount();
+        for (var m : modifiers.values()) if (m.operation().equals("add_multiplied_total")) value *= 1 + m.amount();
+        return value;
+    }
+    private static boolean matches(String name, Equipment slot) {
+        return name.equals("any") || name.equals(slot.saveKey())
+                || name.equals("hand") && (slot == Equipment.MAINHAND || slot == Equipment.OFFHAND)
+                || name.equals("armor") && (slot == Equipment.HEAD || slot == Equipment.CHEST || slot == Equipment.LEGS || slot == Equipment.FEET);
+    }
+    private static Facts load() {
+        String path = "/calcite/wire/stock-equipment-attributes-26.4.1.tsv";
+        var slots = new HashMap<Integer,Equipment>();
+        var modifiers = new HashMap<Integer,List<Modifier>>();
+        try (var in = new BufferedReader(new InputStreamReader(Objects.requireNonNull(StockEquipmentSlots.class.getResourceAsStream(path)), StandardCharsets.UTF_8))) {
+            for (String line; (line = in.readLine()) != null;) {
+                if (line.startsWith("#")) continue;
+                String[] f = line.split("\t", -1);
+                int item = Integer.parseInt(f[1]);
+                if (f[0].equals("E") && f.length == 4) {
+                    Object allowed = JsonReader.parseTree(f[3]);
+                    if (!(allowed.equals("-") || allowed.equals("minecraft:player") || allowed instanceof List<?> list && list.contains("minecraft:player"))) continue;
+                    try { slots.put(item, Equipment.valueOf(f[2].toUpperCase(Locale.ROOT))); }
+                    catch (IllegalArgumentException unsupportedSlot) { /* stock non-player slot */ }
+                } else if (f[0].equals("A") && f.length == 7) {
+                    modifiers.computeIfAbsent(item, ignored -> new ArrayList<>()).add(new Modifier(f[2], f[3], f[4], Double.parseDouble(f[5]), f[6]));
+                } else throw new IllegalStateException("invalid stock equipment row");
+            }
+        } catch (java.io.IOException failure) { throw new IllegalStateException("stock equipment defaults", failure); }
+        modifiers.replaceAll((id, list) -> List.copyOf(list));
+        return new Facts(Map.copyOf(slots), Map.copyOf(modifiers));
     }
 }

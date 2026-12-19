@@ -26,12 +26,13 @@ public final class StockPlayVitals {
     }
     public void tick(){check();hurt.tick();}
     public float health(){check();return status.health();}
-    /** Apply an unarmored hit only when this owner can retain the result safely. */
-    public PlayerHurt.Result hit(float damage){
+    /** Apply a plain survival hit only when this owner can retain the result safely. */
+    public PlayerHurt.Result hit(float damage, StockPlayInventoryOwner inventory){
         check();
-        if(!Float.isFinite(damage)||damage<=0||damage>=status.health()+status.absorption())
+        if(!Float.isFinite(damage)||damage<=0||!inventory.plainArmor()
+                ||inventory.armorDamage(damage,false)>=status.health()+status.absorption())
             return new PlayerHurt.Result(CombatRules.Hit.IGNORE,0,0,false);
-        return hurt.apply(damage,false,Float.MAX_VALUE,0.1F,amount->amount);
+        return hurt.apply(damage,false,Float.MAX_VALUE,0.1F,amount->inventory.armorDamage(amount,true));
     }
     public byte[] healthPacket(){check();return PlayRespawnPackets.writeHealth(new PlayRespawnPackets.Health(
             status.health(),status.food(),status.saturation()));}
