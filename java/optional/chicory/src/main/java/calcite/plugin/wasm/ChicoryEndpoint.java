@@ -312,7 +312,7 @@ public final class ChicoryEndpoint implements AutoCloseable {
         // Copy each input range before dispatch, including overlapping input/output ranges.
         switch (fid) {
             case 4, 18 -> copyIn(caller, flat[1], flat[2]);
-            case 21, 51 -> copyIn(caller, flat[0], flat[1]);
+            case 21, 51, 73 -> copyIn(caller, flat[0], flat[1]);
             case 72 -> copyIn(caller, flat[2], flat[3]);
             case 7, 83, 171 -> copyIn(caller, flat[0], flat[1]);
             case 84 -> copyIn(caller, flat[1], flat[2]);
@@ -328,6 +328,7 @@ public final class ChicoryEndpoint implements AutoCloseable {
             case 0 -> { if (status == 0) copyOut(caller, flat[0], 4); }
             case 18 -> { if (status == 0) copyOut(caller, flat[3], 8); }
             case 72 -> { if (status > 0 && status <= flat[5]) copyOut(caller, flat[4], status); }
+            case 73 -> { if (status > 0 && status <= flat[4]) copyOut(caller, flat[3], status); }
             case 74 -> { if (status == 0) copyOut(caller, flat[2], 8); }
             case 21, 51, 170 -> { if (status == 0) copyOut(caller, flat[flat.length - 1], fid == 51 ? 8 : 4); }
             case 19, 22, 52 -> { if (status > 0 && status <= flat[2]) copyOut(caller, flat[1], status); }
