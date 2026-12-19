@@ -136,8 +136,10 @@ reference checkout needs the verified local server bundle as described above.
 ### Saved-data migration slice
 
 `--datafix-saved-slice` enables detached `datafix` v2 for SNBT compounds in
-five already ported saved-data types. It preserves the payload's `DataVersion`
-and applies the historical rules using that version or an explicit override.
+five already ported saved-data types and the level metadata tail from 4292.
+It preserves the payload's `DataVersion` and applies the historical rules using
+that version or an explicit override. The level slice prepares metadata through
+4771; it does not extract sidecars or migrate items in boss labels.
 Neither adapter needs a game bundle for these requests.
 
 ```sh
@@ -146,13 +148,11 @@ python3 tools/parity_inventory.py --upstream "$PINNED_UPSTREAM" \
   --datafix-saved-slice --probe datafix --gate observe --report target/datafix-slice.json
 ```
 
-All 40 accepted cases match both references: 14 forced-chunk ticket cases,
-11 raids, 7 borders, 5 random-sequence files and 3 map indexes. Of those,
-21 change the canonical SNBT and 19 test cases where nothing changes.
-The other 1,661 remain unimplemented. The largest missing families are
-structure templates (661), world-generation settings (288), and terrain
-chunks (229). This excludes compressed binary input, file-layout fixes,
-and any live world migration.
+All 56 accepted cases match both references: 14 forced-chunk ticket cases,
+11 raids, 7 borders, 5 random-sequence files, 3 map indexes and 16 level
+metadata cases. The other 1,645 remain outside this slice. This excludes
+compressed binary input, pre-4292 level data, file-layout changes and any
+live world migration.
 
 ### Historical flat Overworld settings slice
 

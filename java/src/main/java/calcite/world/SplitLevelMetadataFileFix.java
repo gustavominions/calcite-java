@@ -68,7 +68,7 @@ public final class SplitLevelMetadataFileFix {
         return new Plan(stamped.level(), saved, stamped.info());
     }
 
-    private static void prepare(Map<String, Tag> level) {
+    static void prepare(Map<String, Tag> level) {
         int difficulty = intOr(level.remove("Difficulty"), 2);
         level.put("difficulty_settings", new CompoundTag(Map.of(
                 "difficulty", new StringTag(DIFFICULTIES.get(difficulty >= 0 && difficulty < DIFFICULTIES.size() ? difficulty : 2)),

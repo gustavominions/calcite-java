@@ -3,13 +3,14 @@ package calcite.oracle;
 import calcite.wire.MinecraftProtocol;
 import calcite.wire.NbtCodec.CompoundTag;
 import calcite.world.CommandSnbtPrefix;
+import calcite.world.LegacyLevelMetadataPacking;
 import calcite.world.SavedDataMigration;
 
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-/** Replays the five historical saved-data migrations, without reading or writing world files. */
+/** Replays detached level and saved-data migrations without reading or writing world files. */
 final class SavedDataFixOracle {
     private static final String PREFIX = "saved_data_";
     private static final Set<String> KINDS = Set.of("raids", "forced_chunks", "random_sequences", "world_border", "map_index");
@@ -19,8 +20,14 @@ final class SavedDataFixOracle {
     private SavedDataFixOracle() {}
 
     static Map<String, Object> run(Map<String, Object> input, List<byte[]> blobs) {
-        if (!(input.get("type") instanceof String type) || !type.startsWith(PREFIX)
-                || !KINDS.contains(type.substring(PREFIX.length())))
+        if (!(input.get("type") instanceof String type))
+            throw new UnsupportedOperationException("outside the SNBT saved-data migration slice");
+        if (type.equals("level")) {
+            var decoded = decode(input, blobs);
+            var fixed = LegacyLevelMetadataPacking.upgradeLevelTail(decoded.root(), decoded.version());
+            return Map.of("snbt", CommandSnbtPrefix.print(fixed));
+        }
+        if (!type.startsWith(PREFIX) || !KINDS.contains(type.substring(PREFIX.length())))
             throw new UnsupportedOperationException("outside the SNBT saved-data migration slice");
         var decoded = decode(input, blobs);
         var fixed = SavedDataMigration.upgrade(type.substring(PREFIX.length()), decoded.root(), decoded.version(), MinecraftProtocol.DATA_VERSION);

@@ -11,6 +11,9 @@ import java.util.Map;
 
 /** Packs supported old level scalars into their 4770 fields before the saved-data split. */
 public final class LegacyLevelMetadataPacking {
+    private static final int LAST_BOSS_TEXT_FIX = 4292;
+    private static final int SAVED_DATA_PREPARATION = 4771;
+
     private LegacyLevelMetadataPacking() {}
 
     public static int version(CompoundTag levelFile) {
@@ -37,7 +40,39 @@ public final class LegacyLevelMetadataPacking {
     /** Leaves boss labels, world generation data and embedded players to their own typed fixers. */
     public static CompoundTag pack(CompoundTag levelFile) {
         int from = version(levelFile);
-        var level = new HashMap<>(((CompoundTag)levelFile.children().get("Data")).children());
+        var level = packFields((CompoundTag)levelFile.children().get("Data"), from);
+        level.put("DataVersion", new IntTag(4770));
+        return new CompoundTag(Map.of("Data", new CompoundTag(level)));
+    }
+
+    /** Upgrades level data after the boss text fixes without moving out any saved data. */
+    public static CompoundTag upgradeLevelTail(CompoundTag input, int from) {
+        if (from < LAST_BOSS_TEXT_FIX)
+            throw new UnsupportedOperationException("outside the modern level metadata tail");
+        if (from >= SAVED_DATA_PREPARATION) return input;
+        if (input.children().get("CustomBossEvents") instanceof CompoundTag events)
+            for (Tag value : events.children().values())
+                if (value instanceof CompoundTag boss && hasItemHover(boss.children().get("Name")))
+                    throw new UnsupportedOperationException("boss label item migrations are not ported");
+        var level = packFields(input, from);
+        SplitLevelMetadataFileFix.prepare(level);
+        return new CompoundTag(level);
+    }
+
+    private static boolean hasItemHover(Tag name) {
+        if (name instanceof ListTag list) return list.elements().stream().anyMatch(LegacyLevelMetadataPacking::hasItemHover);
+        if (!(name instanceof CompoundTag label)) return false;
+        var fields = label.children();
+        if (fields.get("hover_event") instanceof CompoundTag hover) {
+            var action = hover.children().get("action");
+            if (new StringTag("show_item").equals(action)) return true;
+            if (new StringTag("show_text").equals(action) && hasItemHover(hover.children().get("value"))) return true;
+        }
+        return hasItemHover(fields.get("extra")) || hasItemHover(fields.get("separator"));
+    }
+
+    private static Map<String, Tag> packFields(CompoundTag input, int from) {
+        var level = new HashMap<>(input.children());
         if (from < 2550) LegacyLevelUuids.stockDimensions(level, from < 2514);
         if (from < 2514) LegacyLevelUuids.upgrade(level);
         if (from < 2538) hoistGeneration(level);
@@ -59,8 +94,7 @@ public final class LegacyLevelMetadataPacking {
             var clock = new CompoundTag(Map.of("total_ticks", new LongTag(dayTime), "paused", new ByteTag((byte)0)));
             level.put("world_clocks", new CompoundTag(Map.of("minecraft:overworld", clock)));
         }
-        level.put("DataVersion", new IntTag(4770));
-        return new CompoundTag(Map.of("Data", new CompoundTag(level)));
+        return level;
     }
 
     private static void hoistGeneration(Map<String, Tag> level) {
