@@ -100,6 +100,8 @@ final class PlacedBlockFeature {
             }
             case "minecraft:root_system" -> new RootSystemDecoration(m,facts,providers,predicates,
                     nested(m.get("feature"),nesting))::place;
+            case "minecraft:speleothem" -> new PointedCaveDecoration(m,facts)::place;
+            case "minecraft:speleothem_cluster" -> new PointedCaveDecoration.Cluster(m,facts)::place;
             case "minecraft:vines" -> WorldIceAndVines::vine;
             case "minecraft:blue_ice" -> WorldIceAndVines::blueIce;
             case "minecraft:monster_room" -> DungeonDecoration::place;
