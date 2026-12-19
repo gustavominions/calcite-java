@@ -98,6 +98,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
     private PreparedLocalPresence localPresence; // Configured only before local admission.
     private PeerInput peerInput;
     private java.util.function.BiConsumer<PeerState,byte[]> peerSwing;
+    private java.util.function.BiConsumer<PeerState,byte[]> peerSound;
     private PeerCommand peerCommand;
     private BlockPlacementHandler blockPlacement;
     private BlockBreakHandler blockBreak;
@@ -784,9 +785,14 @@ public final class PreparedWorldPlay implements AutoCloseable {
         if(peerSwing!=null)peerState().ifPresent(state->peerSwing.accept(state,body));
     }
 
-    void sendPeerSwing(byte[] body){
+    void sendTransientPeer(byte[] body){
         bindOwner();
         play.swingViewer().ifPresent(viewer->viewer.offer(body));
+    }
+
+    void withCohortSound(java.util.function.BiConsumer<PeerState,byte[]> sound){
+        if(peerUsed.get()||peerSound!=null)throw new IllegalStateException("sound output already bound");
+        peerSound=Objects.requireNonNull(sound);
     }
 
     void withCohortCollision(Predicate<calcite.game.Aabb> clear) {
@@ -1158,11 +1164,15 @@ public final class PreparedWorldPlay implements AutoCloseable {
         }
         public void swung(LivePlayerCombat.Fighter target,calcite.game.PlayerAttack.Swing swing)throws ProtocolException {
             String sound=swing.critical()?"crit":swing.strength()>0.9F?"strong":"weak";
-            var event=new calcite.wire.PlaySoundPackets.FromEntity(
-                    new calcite.wire.PlaySoundPackets.Direct("minecraft:entity.player.attack."+sound,Optional.empty()),
-                    calcite.wire.PlaySoundPackets.Source.PLAYERS,entity(),1,1,
+            var at=motion().position();
+            int id=calcite.wire.ScalarItemStacks.builtin().stockSoundId("minecraft:entity.player.attack."+sound);
+            var event=new calcite.wire.PlaySoundPackets.At(new calcite.wire.PlaySoundPackets.Registered(id),
+                    calcite.wire.PlaySoundPackets.Source.PLAYERS,
+                    calcite.wire.PlaySoundPackets.Position.fromBlocks(at.x(),at.y(),at.z()),1,1,
                     java.util.concurrent.ThreadLocalRandom.current().nextLong());
-            play.emitPreparedPeer(List.of(event.encode()));
+            byte[] body=event.encode();
+            sendTransientPeer(body);
+            if(peerSound!=null)peerState().ifPresent(state->peerSound.accept(state,body));
             if(motion().profile().mode()==AuthoritativeMovement.Mode.CREATIVE)return;
             Stack held=stockInventory.held();
             if(held!=null)stockInventory.wearHeld(held,StockEquipmentSlots.sword(held)?1:2);

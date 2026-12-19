@@ -390,7 +390,7 @@ public final class BoundedPlayTranscript {
             if(Thread.currentThread()!=owner)return;
             var exchange=lease.get();
             if(exchange==null||!exchange.canTrack())return;
-            // A saturated remote viewer does not disconnect or block the sender. Only this animation can be dropped.
+            // A saturated recipient drops only this transient packet.
             try{exchange.emit(List.of(body));}catch(IOException saturated){/* transient output only */}
         }
     }

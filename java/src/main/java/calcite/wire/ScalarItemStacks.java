@@ -278,7 +278,8 @@ public final class ScalarItemStacks {
         static final ScalarItemStacks INSTANCE = load();
     }
 
-    public int stockBreakSoundId(String name) { return presentation.ids().getOrDefault(name, -1); }
+    public int stockSoundId(String name) { return presentation.ids().getOrDefault(name, -1); }
+    public int stockBreakSoundId(String name) { return stockSoundId(name); }
     public String stockBreakSoundName(int id) { return presentation.sounds().get(id); }
 
     public int itemCount() { return items.length; }
