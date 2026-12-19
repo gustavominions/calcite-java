@@ -15,6 +15,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -35,6 +36,8 @@ final class TextLiteralOracle {
             "score", "selector", "separator", "nbt", "interpret", "plain", "source", "entity", "block", "storage",
             "fallback", "extra", "color", "shadow_color", "bold", "italic", "underlined", "strikethrough", "obfuscated", "insertion", "font");
     private static final Set<String> PROFILE_KEYS = Set.of("name", "id");
+    private static final Set<String> SIMPLE_FIELDS = Set.of("type","text","translate","fallback","with","keybind");
+    private static final Set<String> COMPLEX_KINDS = Set.of("score","selector","nbt","object");
 
     private TextLiteralOracle() {}
 
@@ -61,6 +64,9 @@ final class TextLiteralOracle {
                 String error=primitiveProblem(value);
                 if(error==null&&language!=null) error=contextSyntaxProblem(value,language);
                 if(error!=null) return new Result(Map.of("error",error),List.of());
+                var simple=simpleJsonContents(value);
+                if(simple.error()!=null) return new Result(Map.of("error",simple.error()),List.of());
+                value=simple.value();
             } else {
                 try { value=JsonReader.parseComponent(json); }
                 catch(IllegalArgumentException syntax) { throw outside(); }
@@ -71,6 +77,11 @@ final class TextLiteralOracle {
             if (read.value() == null || !snbt.substring(read.end()).chars().allMatch(c -> " \t\r\n".indexOf(c) >= 0))
                 throw outside();
             tag = read.value();
+            if(numeric(tag)||tag instanceof CompoundTag map&&map.children().get("type") instanceof StringTag type
+                    && Set.of("type","text").containsAll(map.children().keySet())&&!knownKind(type.value())) {
+                var invalid=BlockSavedText.read(tag);
+                if(invalid.tag()==null&&invalid.error()!=null) return new Result(Map.of("error",invalid.error()),List.of());
+            }
         } else throw outside();
 
         boolean validOnly = check(tag, 0, language != null);
@@ -167,6 +178,61 @@ final class TextLiteralOracle {
     private static String jsonMapProblem(Map<?,?> map,String problem) {
         String view=displayJsonPrimitive(map);
         return jsonComponentError(view,"Not a json array: "+view,problem);
+    }
+
+    private record SimpleContents(Object value,String error) {}
+
+    private static boolean knownKind(String name) {
+        return name.equals("text")||name.equals("keybind")||name.equals("translatable")||COMPLEX_KINDS.contains(name);
+    }
+
+    private static SimpleContents simpleJsonContents(Object value) {
+        if(!(value instanceof Map<?,?> map)) return new SimpleContents(value,null);
+        if(unknownComponentFields(map)) return new SimpleContents(null,jsonMapProblem(map,"No matching codec found"));
+        if(!SIMPLE_FIELDS.containsAll(map.keySet())) return new SimpleContents(value,null);
+        Object type=map.get("type");
+        if(type!=null) {
+            if(!(type instanceof String named))
+                return new SimpleContents(null,jsonMapProblem(map,"Not a string: "+displayJsonPrimitive(type)));
+            if(COMPLEX_KINDS.contains(named)) return new SimpleContents(value,null);
+            if(!knownKind(named)) return new SimpleContents(null,jsonMapProblem(map,"Unknown element id: "+named));
+            String field=named.equals("translatable")?"translate":named;
+            if(!(map.get(field) instanceof String)) {
+                String problem=map.get(field)!=null?"Not a string: "+displayJsonPrimitive(map.get(field))
+                        :"No key "+field+" in MapLike["+displayJsonPrimitive(map)+"]";
+                return new SimpleContents(null,jsonMapProblem(map,problem));
+            }
+            if(field.equals("translate")&&map.get("with")!=null&&!(map.get("with") instanceof List<?>))
+                return new SimpleContents(null,"Not a json array: "+displayJsonPrimitive(map.get("with")));
+            return new SimpleContents(simpleBody(map,field),null);
+        }
+        for(String field:List.of("text","translate","keybind")) {
+            if(!(map.get(field) instanceof String)) continue;
+            if(field.equals("translate")&&map.get("with")!=null) {
+                if(!(map.get("with") instanceof List<?> list)) continue;
+                if(list.stream().anyMatch(argument->argument instanceof Map<?,?> object&&unknownComponentFields(object)))
+                    continue;
+                if(list.stream().anyMatch(argument->!(argument instanceof String||argument instanceof Boolean||argument instanceof NumberToken)))
+                    return new SimpleContents(value,null);
+            }
+            return new SimpleContents(simpleBody(map,field),null);
+        }
+        return new SimpleContents(null,jsonMapProblem(map,"No matching codec found"));
+    }
+
+    private static boolean unknownComponentFields(Map<?,?> map) {
+        return map.keySet().stream().noneMatch(key->KEYS.contains(key)||"click_event".equals(key)||"hover_event".equals(key))
+                &&map.values().stream().noneMatch(value->value instanceof Map<?,?>||value instanceof List<?>);
+    }
+
+    private static Map<String,Object> simpleBody(Map<?,?> raw,String field) {
+        var result=new LinkedHashMap<String,Object>();
+        result.put(field,raw.get(field));
+        if(field.equals("translate")) {
+            if(raw.get("fallback") instanceof String fallback) result.put("fallback",fallback);
+            if(raw.get("with")!=null) result.put("with",raw.get("with"));
+        }
+        return result;
     }
 
     private static String displayJsonPrimitive(Object value) {
