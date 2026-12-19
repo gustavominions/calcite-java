@@ -1,5 +1,6 @@
 package calcite.wire;
 
+import calcite.world.BlockPos;
 import calcite.world.ChunkPos;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -10,15 +11,24 @@ import static calcite.wire.PacketRegistry.Direction.CLIENTBOUND;
 import static calcite.wire.PacketRegistry.Direction.SERVERBOUND;
 import static calcite.wire.PlayPacketSupport.*;
 
-/** Chunk-stream markers, distances and biome-only refreshes. */
+/** Chunk-stream markers, distances, and client-side world presentation. */
 public final class PlayWorldPackets {
     private static final int START = id(CLIENTBOUND,"chunk_batch_start"), END = id(CLIENTBOUND,"chunk_batch_finished");
     private static final int ACK = id(SERVERBOUND,"chunk_batch_received");
     private static final int CENTER = id(CLIENTBOUND,"set_chunk_cache_center"), RADIUS = id(CLIENTBOUND,"set_chunk_cache_radius");
     private static final int SIMULATION = id(CLIENTBOUND,"set_simulation_distance");
     private static final int BIOMES = id(CLIENTBOUND,"chunks_biomes");
+    private static final int FORGET = id(CLIENTBOUND,"forget_level_chunk");
+    private static final int TRANSIENT = id(CLIENTBOUND,"add_transient_block");
     private PlayWorldPackets() {}
     public record ChunkCenter(int x, int z) {}
+    /** A temporary rendered block, not a change to the saved chunk. */
+    public record TransientBlock(BlockPos position,int stateId) {
+        public TransientBlock {
+            Objects.requireNonNull(position);
+            if(stateId<0)throw new IllegalArgumentException("negative transient block state ID");
+        }
+    }
     public record BiomeData(ChunkPos position, byte[] sections) {
         public BiomeData {
             Objects.requireNonNull(position);
@@ -66,6 +76,26 @@ public final class PlayWorldPackets {
     }
     public static ChunkCenter readChunkCenter(byte[] p) throws ProtocolException {
         var r = expect(p,CENTER); var v = new ChunkCenter(r.varInt(),r.varInt()); r.finish(); return v;
+    }
+    public static byte[] writeForgetChunk(ChunkPos pos) {
+        return new PacketWriter(9).varInt(FORGET).i64(pos.pack()).toByteArray();
+    }
+    public static ChunkPos readForgetChunk(byte[] body)throws ProtocolException {
+        var r=expect(body,FORGET);
+        var pos=ChunkPos.unpack(r.i64());
+        r.finish();
+        return pos;
+    }
+    public static byte[] writeTransientBlock(TransientBlock block) {
+        return new PacketWriter(14).varInt(TRANSIENT).i64(block.position().pack()).varInt(block.stateId()).toByteArray();
+    }
+    public static TransientBlock readTransientBlock(byte[] body)throws ProtocolException {
+        var r=expect(body,TRANSIENT);
+        var pos=BlockPos.unpack(r.i64());
+        int state=r.varInt();
+        if(state<0)throw new ProtocolException("negative transient block state ID");
+        r.finish();
+        return new TransientBlock(pos,state);
     }
     public static byte[] writeChunkRadius(int radius) { return number(RADIUS,radius); }
     public static int readChunkRadius(byte[] p) throws ProtocolException { return number(p,RADIUS); }

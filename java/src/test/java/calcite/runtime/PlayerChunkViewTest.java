@@ -46,6 +46,9 @@ public final class PlayerChunkViewTest {
         var delta=sender.track(new PlayerChunkView.View(east,3),true);
         eq(delta.newCenter(),Optional.of(east));eq(delta.forgotten().size(),9);
         eq(PlayWorldPackets.readChunkCenter(delta.packets().getFirst()),new PlayWorldPackets.ChunkCenter(1,0));
+        var forgotten=delta.packets();
+        eq(forgotten.size(),1+delta.forgotten().size());
+        for(int i=1;i<forgotten.size();i++)eq(PlayWorldPackets.readForgetChunk(forgotten.get(i)),delta.forgotten().get(i-1));
         var got=chunks(sender.next(east,false));eq(got.size(),9);require(got.stream().allMatch(c->c.x()==5));
         var again=new ChunkPos(2,1);
         require(sender.sent(again));sender.readyAgain(again);sender.readyAgain(new ChunkPos(-6,0));

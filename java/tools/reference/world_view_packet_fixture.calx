@@ -1,0 +1,35 @@
+/// Vanilla-width client view packets sent by the level and chunk owners.
+module world_view_packet_fixture
+
+import protocol.play.{ClientboundAddTransientBlock, ClientboundForgetLevelChunk}
+import protocol.state.{State}
+import protocol.wire.{Writer, write_packet}
+import world.pos.{BlockPos, ChunkPos}
+
+fn emit(w: own Writer) {
+    if let problem=w.problem() { panic(problem) }
+    let digits:[rune;16]=['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f']
+    var line=String()
+    for b in w.into_bytes() {
+        line.push(digits[usize(b/16)])
+        line.push(digits[usize(b&15)])
+    }
+    println(line)
+}
+
+pub fn main() {
+    for (pos, state) in [
+        (BlockPos{x:0,y:63,z:0},1),
+        (BlockPos{x:-11,y:-64,z:4105},65536),
+        (BlockPos{x:33554431,y:-2048,z:-33554432},200000),
+    ] {
+        var w=Writer.new()
+        write_packet(ClientboundAddTransientBlock{pos:pos,state:state},State.Play,mut w)
+        emit(w)
+    }
+    for pos in [ChunkPos{x:0,z:0},ChunkPos{x:-6432,z:1973},ChunkPos{x:2147483647,z:-2147483648}] {
+        var w=Writer.new()
+        write_packet(ClientboundForgetLevelChunk{pos:pos},State.Play,mut w)
+        emit(w)
+    }
+}

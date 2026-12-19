@@ -1,8 +1,5 @@
 package calcite.runtime;
 
-import calcite.wire.MinecraftProtocol;
-import calcite.wire.PacketRegistry;
-import calcite.wire.PacketWriter;
 import calcite.wire.PlayWorldPackets;
 import calcite.world.ChunkPacket;
 import calcite.world.ChunkPos;
@@ -15,7 +12,6 @@ import java.util.*;
  */
 public final class PlayerChunkView {
     public static final int VANILLA_MAX_VIEW=32, MAX_CHUNKS_PER_TICK=256, DEFAULT_BYTES_PER_TICK=16<<20;
-    private static final int FORGET=PacketRegistry.id(MinecraftProtocol.State.PLAY,PacketRegistry.Direction.CLIENTBOUND,"forget_level_chunk");
     private static final Comparator<Ranked> BY_DISTANCE=Comparator.comparingInt(Ranked::distance);
     public record Rate(int cap,float multiplier,float boost,int maxBatches) {
         public Rate {
@@ -61,7 +57,7 @@ public final class PlayerChunkView {
         public List<byte[]> packets(){
             var out=new ArrayList<byte[]>();
             newCenter.ifPresent(c->out.add(PlayWorldPackets.writeChunkCenter(new PlayWorldPackets.ChunkCenter(c.x(),c.z()))));
-            for(var c:forgotten)out.add(new PacketWriter(9).varInt(FORGET).i64(c.pack()).toByteArray());
+            for(var c:forgotten)out.add(PlayWorldPackets.writeForgetChunk(c));
             return List.copyOf(out);
         }
     }
