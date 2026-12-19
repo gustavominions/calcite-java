@@ -93,6 +93,8 @@ final class TextLiteralOracle {
             tag = read.value();
             String styleError=simpleSnbtStyleProblem(tag);
             if(styleError!=null) return new Result(Map.of("error",styleError),List.of());
+            String argumentError=snbtTranslationProblem(tag);
+            if(argumentError!=null) return new Result(Map.of("error",argumentError),List.of());
             if(numeric(tag)||tag instanceof CompoundTag map&&map.children().get("type") instanceof StringTag type
                     && Set.of("type","text").containsAll(map.children().keySet())&&!knownKind(type.value())) {
                 var invalid=BlockSavedText.read(tag);
@@ -150,6 +152,16 @@ final class TextLiteralOracle {
             return nbtProblem(map,path,language);
         if("score".equals(map.get("type"))&&Set.of("type","score").containsAll(map.keySet()))
             return scoreProblem(map);
+        if("object".equals(map.get("type"))&&"player".equals(map.get("object"))&&map.get("player") instanceof String name
+                &&Set.of("type","object","player").containsAll(map.keySet())) {
+            String problem=BlockSavedText.nameProblem(name);
+            if(problem!=null) return jsonMapProblem(map,either("Not a JSON object: "+displayJsonPrimitive(name),problem));
+        }
+        if("object".equals(map.get("type"))&&map.get("sprite") instanceof String sprite
+                &&Set.of("type","sprite").containsAll(map.keySet())) {
+            var tag=new CompoundTag(Map.of("type",new StringTag("object"),"sprite",new StringTag(sprite)));
+            if(BlockSavedText.read(tag).tag()==null) return jsonMapProblem(map,"No matching codec found");
+        }
         if("object".equals(map.get("type"))&&Set.of("type","object","fallback").containsAll(map.keySet())
                 &&(map.get("fallback")==null||map.get("fallback") instanceof String)) {
             var kind=map.get("object");
@@ -165,6 +177,52 @@ final class TextLiteralOracle {
             return jsonMapProblem(map,problem);
         }
         return null;
+    }
+
+    private static String either(String left,String right) {
+        return "Failed to parse either. First: "+left+"; Second: "+right;
+    }
+
+    private static String snbtTranslationProblem(Tag tag) {
+        if(!(tag instanceof CompoundTag map)||!Set.of("type","translate","with").containsAll(map.children().keySet())
+                ||!(map.children().get("translate") instanceof StringTag)||!(map.children().get("with") instanceof ListTag args))
+            return null;
+        var type=map.children().get("type");
+        if(type!=null&&!new StringTag("translatable").equals(type)) return null;
+        var errors=new ArrayList<String>();
+        for(int i=args.elements().size()-1;i>=0;i--) {
+            var argument=BlockSavedText.unwrap(args.elements().get(i));
+            if(argument instanceof StringTag||numeric(argument)) continue;
+            String problem=null;
+            if(argument instanceof CompoundTag compound&&unknownComponentFields(compound.children())
+                    &&compound.children().values().stream().allMatch(child->child instanceof StringTag||numeric(child)))
+                problem=BlockSavedText.read(argument).error();
+            else if(argument instanceof ByteArrayTag||argument instanceof IntArrayTag||argument instanceof LongArrayTag)
+                problem=snbtNumericArrayProblem(argument);
+            if(problem==null) return null;
+            errors.add(either("This value needs to be parsed as component",problem));
+        }
+        if(errors.isEmpty()) return null;
+        if(type!=null) return String.join("; ",errors);
+        return either(either("Not a string","Not a list: "+CommandSnbtPrefix.print(tag)),"No matching codec found");
+    }
+
+    private static String snbtNumericArrayProblem(Tag array) {
+        List<Tag> values=switch(array) {
+            case ByteArrayTag b -> {
+                var items=new ArrayList<Tag>();
+                for(byte value:b.value()) items.add(new ByteTag(value));
+                yield items;
+            }
+            case IntArrayTag i -> Arrays.stream(i.value()).<Tag>mapToObj(IntTag::new).toList();
+            case LongArrayTag l -> Arrays.stream(l.value()).<Tag>mapToObj(LongTag::new).toList();
+            default -> throw new AssertionError(array);
+        };
+        if(values.size()>256) return null;
+        var errors=new ArrayList<String>();
+        for(int i=values.size()-1;i>=0;i--) errors.add(BlockSavedText.read(values.get(i)).error());
+        errors.add("List must have contents");
+        return either(either("Not a string",String.join("; ",errors)),"Not a map: "+CommandSnbtPrefix.print(array));
     }
 
     private static String scoreProblem(Map<?,?> map) {

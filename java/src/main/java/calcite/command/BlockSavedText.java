@@ -253,7 +253,7 @@ public final class BlockSavedText {
         }
         return new Projection(new CompoundTag(result),null);
     }
-    private static String nameProblem(String name) {
+    public static String nameProblem(String name) {
         if(name.length()>16) return "String \""+name+"\" is too long: "+name.length()+", expected range [0-16]";
         return name.chars().allMatch(c -> c>32 && c<127) ? null : "Player name contained disallowed characters: '"+name+"'";
     }
