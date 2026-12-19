@@ -1,6 +1,7 @@
 # Parity status
 
-The target is the pinned original Calcite at `2246d8100a78d9ab7784a3907e5d95fb0e051c80`.
+The default original Calcite reference is `2246d8100a78d9ab7784a3907e5d95fb0e051c80`.
+The separately pinned synced reference is `faf2c24c2dcfba01d0c4c6195a942c7e0902e8f1`.
 Functional equivalence comes first. Performance is a later, separately measured target.
 
 ## What the percentage means
@@ -8,6 +9,38 @@ Functional equivalence comes first. Performance is a later, separately measured 
 Use the percentage of the published, sealed cases that match the **original Calcite
 adapter**, including its platform-specific cases in the total. The optional
 inputs are supplied explicitly and never shipped in the JAR.
+
+### Full Linux replay at `42ae7411` (synced reference)
+
+The sealed 26.4.1 strict-math inventory covers all 40 probes on Linux
+at Java revision `42ae741125379fc7d5e439de82a5fdfe55347f87`. The
+original axis used the verified `faf2c24c2dcfba01d0c4c6195a942c7e0902e8f1`
+native build. The Vanilla axis uses published hashes, not a fresh
+Vanilla process. This is a snapshot, not a measurement of the current tip.
+
+| Result | Original Calcite (synced) | Published Vanilla |
+| --- | ---: | ---: |
+| Exact matches | **81,861 / 85,976 (95.2138%)** | 81,857 / 85,976 |
+| Java unimplemented | 3,730 | 3,730 |
+| Windows cases not run on Linux | 385 | 385 |
+| Mismatches | 0 | 4 |
+
+Ten disjoint Linux shards were merged using the same probe manifest,
+reference identity, Java build, flags and assets. The merged JSON
+SHA-256 is `ec2a77ea15478af684688421717b074b64c6b46d1430a8569c2a917ed4113b04`.
+The run supplied registry, official bundle, surface, carver, structure
+and feature-facts inputs. It enabled command syntax, stock items,
+block entity, world folder, stock features, literal text, directory
+packs; direct/unary/arithmetic/rounding/power/selector/noise/blended
+density; saved/flat-worldgen/structure-palette/progress/legacy-progress/
+scoreboard/legacy-worldgen/noise-worldgen/map-data datafix; and
+post-layout/split-level/legacy-level filefix. The four recorded Vanilla
+differences remain the documented deep SNBT cases.
+
+Without the 74,813 command syntax cases, **7,048 / 11,163 (63.14%)**
+match original Calcite. Neither percentage measures playable
+server completeness. Neither full reference axis is complete. Keep
+this synced report separate from the prior baseline below.
 
 ### Full Linux replay at `41f8fb72`
 
