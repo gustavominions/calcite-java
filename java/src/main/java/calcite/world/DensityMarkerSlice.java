@@ -36,7 +36,7 @@ public final class DensityMarkerSlice {
         return sampleWithoutContext(7, UNBOUNDED, 0f);
     }
 
-    private static DirectDensitySlice.Root sampleWithoutContext(int axes, TerrainNoise.Range range, float fallback) {
+    static DirectDensitySlice.Root sampleWithoutContext(int axes, TerrainNoise.Range range, float fallback) {
         // Report the marker's full range and domain even when its no-context value is uniform.
         return new DirectDensitySlice.Root(axes, range, (x, y, z) -> fallback);
     }

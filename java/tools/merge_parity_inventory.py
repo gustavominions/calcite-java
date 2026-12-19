@@ -40,7 +40,7 @@ LEGACY_WORLDGEN_DATAFIX = "explicit_legacy_worldgen_datafix_slice"
 NOISE_WORLDGEN_DATAFIX = "explicit_noise_worldgen_datafix_slice"
 MAP_DATAFIX = "explicit_map_datafix_slice"
 POST_LAYOUT_FILEFIX = "explicit_post_layout_filefix_slice"
-ADDITIONAL_FLAGS = ("explicit_noise_density_slice", "explicit_blended_density_slice",
+ADDITIONAL_FLAGS = ("explicit_extended_density_slice", "explicit_noise_density_slice", "explicit_blended_density_slice",
                     "explicit_split_level_filefix_slice", "explicit_legacy_level_filefix_slice",
                     "explicit_directory_packs_slice")
 LINUX_ONLY_FLAGS = {"experimental_world_folder", POST_LAYOUT_FILEFIX,

@@ -9,18 +9,27 @@ import java.util.Map;
 /** The shared stock inputs of the bounded density slices. */
 final class DensitySliceReader {
     private final long seed;
-    private final boolean legacy, arithmetic, cached;
+    private final boolean legacy, arithmetic, cached, extended;
     private final Map<String,TerrainNoise> noises = new HashMap<>();
     private final Map<DensityNoise.Shift,DirectDensitySlice.Root> shiftAliases = new EnumMap<>(DensityNoise.Shift.class);
     private int nodes;
 
     DensitySliceReader(Map<?,?> input, boolean arithmetic) {
+        this(input, arithmetic, false);
+    }
+
+    DensitySliceReader(Map<?,?> input, boolean arithmetic, boolean extended) {
         if (!(input.get("seed") instanceof String seedText) || !(input.get("legacy_random") instanceof Boolean legacyRandom))
             throw new IllegalArgumentException("expected density seed and options");
         seed = Long.parseLong(seedText);
         legacy = legacyRandom;
         this.arithmetic = arithmetic;
+        this.extended = extended;
         cached = Boolean.TRUE.equals(input.get("cached"));
+    }
+
+    DirectDensitySlice.Root extendedRoot(Object raw) {
+        return input(raw, 0);
     }
 
     DirectDensitySlice.Root root(Map<?,?> node) {
@@ -123,7 +132,47 @@ final class DensitySliceReader {
     private DirectDensitySlice.Root input(Object raw, int depth) {
         if (depth > 17 || ++nodes > 2048) throw new IllegalArgumentException("density expression exceeds limits");
         if (raw instanceof Number || raw instanceof Boolean) return literal(constant(raw));
+        if (extended && raw instanceof String name) {
+            if (name.equals("minecraft:zero") || name.equals("zero")) return literal(0);
+            if (name.endsWith("/base_3d_noise")) return DensityBlendedSlice.root(name,seed,legacy);
+            return stockShift(name);
+        }
         if (!(raw instanceof Map<?,?> node)) throw new UnsupportedOperationException("density references are not supported");
+        if (extended) {
+            switch (kind(node)) {
+                case "blend_density": {
+                    var child = input(node.get("input"), depth + 1);
+                    return child;
+                }
+                case "blend_alpha": return DensityMarkerSlice.sampleWithoutContext(5, new TerrainNoise.Range(0, 1), 1);
+                case "blend_offset": return DensityMarkerSlice.sampleWithoutContext(5,
+                        new TerrainNoise.Range(Float.NEGATIVE_INFINITY, Float.POSITIVE_INFINITY), 0);
+                case "noise": return normalNoise(node, depth + 1, true);
+                case "old_blended_noise": return DensityBlendedSlice.root(node,seed,legacy);
+                case "shift_a": return DensityNoise.shift(namedNoise(node), DensityNoise.Shift.A);
+                case "shift_b": return DensityNoise.shift(namedNoise(node), DensityNoise.Shift.B);
+                case "shift": return DensityNoise.shift(namedNoise(node), DensityNoise.Shift.XYZ);
+                case "pow": return power(node);
+                case "range_choice", "interval_select": return selector(node);
+                case "ceil", "floor", "round", "truncate": return rounding(node);
+                case "cache": {
+                    var child = input(node.get("input"), depth + 1);
+                    if (!cached) return child;
+                    return DensityExtended.cache(child);
+                }
+                case "domain_warp": return DensityExtended.warp(input(node.get("input"), depth + 1),
+                        input(node.containsKey("offset_x") ? node.get("offset_x") : 0L, depth + 1),
+                        input(node.containsKey("offset_y") ? node.get("offset_y") : 0L, depth + 1),
+                        input(node.containsKey("offset_z") ? node.get("offset_z") : 0L, depth + 1), node.containsKey("offset_y"));
+                case "find_top_surface": return DensityExtended.findTop(input(node.get("density"), depth + 1),
+                        input(node.get("upper_bound"), depth + 1), DirectDensitySlice.integer(node.get("lower_bound")),
+                        DirectDensitySlice.integer(node.get("cell_height")));
+                case "upscale": return DensityExtended.upscale(input(node.get("input"), depth + 1), node);
+                case "spline": return DensitySpline.read(node.get("spline"), rawValue -> input(rawValue, depth + 1));
+                case "slice": return axisSlice(node, depth);
+                default: break;
+            }
+        }
         return switch (kind(node)) {
             case "constant" -> literal(constant(node));
             case "gradient" -> {
@@ -207,6 +256,8 @@ final class DensitySliceReader {
 
     private DensityNoise.Offset shift(Map<?,?> node, String field, int depth, boolean dynamic) {
         Object raw = node.containsKey(field) ? node.get(field) : 0L;
+        if (extended && (raw instanceof String || raw instanceof Map<?,?> sub && !kind(sub).equals("constant")))
+            return new DensityNoise.Offset(input(raw, depth + 1), false);
         if (dynamic && raw instanceof String name)
             return new DensityNoise.Offset(stockShift(name), false);
         if (dynamic && raw instanceof Map<?,?> sub && !kind(sub).equals("constant"))

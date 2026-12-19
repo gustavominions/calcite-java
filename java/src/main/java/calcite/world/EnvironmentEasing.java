@@ -127,7 +127,7 @@ final class EnvironmentEasing {
         float value=Table.SINE[(int)(long)(Math.abs(angle)*SIN_SCALE+0.5)&65535];
         return angle>=0.0 ? value : -value;
     }
-    private static float cos(double angle) {
+    static float cos(double angle) {
         return Table.SINE[(int)(long)(Math.abs(angle)*SIN_SCALE+16384.0+0.5)&65535];
     }
     private static final class Table {

@@ -1,0 +1,177 @@
+package calcite.world;
+
+import java.util.Map;
+
+/** Detached density transforms without a world blender or structure context. */
+final class DensityExtended {
+    private DensityExtended() {}
+
+    static DirectDensitySlice.Root warp(DirectDensitySlice.Root value, DirectDensitySlice.Root dx,
+                                        DirectDensitySlice.Root dy, DirectDensitySlice.Root dz, boolean hasY) {
+        boolean flat = !hasY && (value.axes() & 2) == 0;
+        int axes = value.axes() | dx.axes() | dy.axes() | dz.axes();
+        return new DirectDensitySlice.Root(axes, value.range(), (x, y, z) -> {
+            int a = (int) dx.sampler().sample(x, y, z);
+            int b = (int) dy.sampler().sample(x, y, z);
+            int c = (int) dz.sampler().sample(x, y, z);
+            return value.sampler().sample(x + a, flat ? 0 : y + b, z + c);
+        });
+    }
+
+    static DirectDensitySlice.Root findTop(DirectDensitySlice.Root density, DirectDensitySlice.Root upper,
+                                           int lower, int cell) {
+        if (cell <= 0) throw new IllegalArgumentException("positive surface cell height required");
+        var u=upper.range();
+        TerrainNoise.Range range=u==null?null:new TerrainNoise.Range(lower,Math.max((float)lower,u.max()));
+        return new DirectDensitySlice.Root((density.axes()|upper.axes())&~2, range, (x, y, z) -> {
+            float u = upper.sampler().sample(x, y, z);
+            int top = (int) Math.floor((double) (u / (float) cell)) * cell;
+            if (top <= lower) return lower;
+            long steps = ((long) top - lower) / cell + 1;
+            if (steps > 2_000_000) throw new IllegalArgumentException("surface search exceeds limit");
+            for (long at = top; at >= lower; at -= cell)
+                if (density.sampler().sample(x, (int) at, z) > 0) return (float) at;
+            return lower;
+        });
+    }
+
+    static DirectDensitySlice.Root cache(DirectDensitySlice.Root child) {
+        return new DirectDensitySlice.Root(child.axes(), child.range(), new DirectDensitySlice.Sampler() {
+            private long key;
+            private float held = Float.NaN;
+            private TerrainNoise.Volume volume;
+            private float[] values;
+
+            private int index(int x, int y, int z) {
+                if (volume == null) return -1;
+                long dx = (long) x - volume.x(), dy = (long) y - volume.y(), dz = (long) z - volume.z();
+                if (dx < 0 || dy < 0 || dz < 0 || dx % volume.stepX() != 0
+                        || dy % volume.stepY() != 0 || dz % volume.stepZ() != 0) return -1;
+                dx /= volume.stepX(); dy /= volume.stepY(); dz /= volume.stepZ();
+                if (dx >= volume.width() || dy >= volume.height() || dz >= volume.depth()) return -1;
+                return (int) ((dz * volume.width() + dx) * volume.height() + dy);
+            }
+
+            @Override public float sample(int x, int y, int z) {
+                long k = ((long) x & 0x3ffffffL) << 38 | ((long) z & 0x3ffffffL) << 12 | (y & 0xfffL);
+                if (key == k && !Float.isNaN(held)) return held;
+                int i = index(x, y, z);
+                if (i >= 0) return values[i];
+                key = k;
+                return held = child.sampler().sample(x, y, z);
+            }
+
+            @Override public void beginVolume(TerrainNoise.Volume next) {
+                volume = next;
+                values = new float[next.size()];
+                child.sampler().beginVolume(next);
+                int i = 0;
+                for (int z = 0; z < next.depth(); z++) for (int x = 0; x < next.width(); x++)
+                    for (int y = 0; y < next.height(); y++)
+                        values[i++] = child.sampler().inVolume(next.x() + x * next.stepX(),
+                                next.y() + y * next.stepY(), next.z() + z * next.stepZ());
+            }
+
+            @Override public float inVolume(int x, int y, int z) {
+                int i = index(x, y, z);
+                return i >= 0 ? values[i] : sample(x, y, z);
+            }
+        });
+    }
+
+    private enum Mode {
+        NEAREST(1, 0, true), LINEAR(2, 0, true), COSINE(2, 0, true),
+        CUBIC(4, 1, true), BSPLINE(4, 1, false);
+        final int count, before;
+        final boolean vertex;
+        Mode(int count, int before, boolean vertex) { this.count=count; this.before=before; this.vertex=vertex; }
+        float[] weights(float a) {
+            float a2=a*a, a3=a*a*a;
+            return switch (this) {
+                case NEAREST -> new float[]{1};
+                case LINEAR -> new float[]{1-a,a};
+                case COSINE -> {
+                    float t=-(EnvironmentEasing.cos(3.1415927f*a)-1f)/2f;
+                    yield new float[]{1-t,t};
+                }
+                case CUBIC -> new float[]{-0.5f*a3+a2-0.5f*a,1.5f*a3-2.5f*a2+1,
+                        -1.5f*a3+2*a2+0.5f*a,0.5f*a3-0.5f*a2};
+                case BSPLINE -> {
+                    float om=1-a;
+                    yield new float[]{om*om*om/6,(3*a3-6*a2+4)/6,(-3*a3+3*a2+3*a+1)/6,a3/6};
+                }
+            };
+        }
+    }
+
+    private record Axis(Mode mode, int cell) {
+        static Axis read(Object raw) {
+            if (!(raw instanceof Map<?,?> m) || !(m.get("mode") instanceof String name))
+                throw new IllegalArgumentException("expected density upscale axis");
+            Mode mode = switch (name) {
+                case "nearest_neighbor" -> Mode.NEAREST;
+                case "interpolate_linear" -> Mode.LINEAR;
+                case "interpolate_cosine" -> Mode.COSINE;
+                case "interpolate_cubic" -> Mode.CUBIC;
+                case "b_spline_cubic" -> Mode.BSPLINE;
+                default -> throw new UnsupportedOperationException("unknown upscale mode");
+            };
+            int size=DirectDensitySlice.integer(m.get("cell_size"));
+            if (size < 1 || size > 1024) throw new IllegalArgumentException("invalid upscale cell");
+            return new Axis(mode,size);
+        }
+    }
+
+    static DirectDensitySlice.Root upscale(DirectDensitySlice.Root child, Map<?,?> node) {
+        Axis ax=Axis.read(node.get("x")), ay=Axis.read(node.get("y")), az=Axis.read(node.get("z"));
+        boolean nearest=ax.mode==Mode.NEAREST && ay.mode==Mode.NEAREST && az.mode==Mode.NEAREST;
+        var range=child.range();
+        if (!nearest) {
+            range=modifyRange(range,az);
+            range=modifyRange(range,ax);
+            range=modifyRange(range,ay);
+        }
+        return new DirectDensitySlice.Root(child.axes(), range, (x,y,z) -> {
+            int rx=Math.floorMod(x,ax.cell), ry=Math.floorMod(y,ay.cell), rz=Math.floorMod(z,az.cell);
+            if (rx==0 && ry==0 && rz==0 && ax.mode.vertex && ay.mode.vertex && az.mode.vertex)
+                return child.sampler().sample(x,y,z);
+            float[] wx=ax.mode.weights((float)rx/ax.cell), wy=ay.mode.weights((float)ry/ay.cell),
+                    wz=az.mode.weights((float)rz/az.cell);
+            int bx=x-rx-ax.mode.before*ax.cell, by=y-ry-ay.mode.before*ay.cell, bz=z-rz-az.mode.before*az.cell;
+            float[] alongY=new float[wy.length];
+            for (int j=0;j<wy.length;j++) {
+                float[] alongZ=new float[wz.length];
+                for (int k=0;k<wz.length;k++) {
+                    float[] alongX=new float[wx.length];
+                    for (int i=0;i<wx.length;i++)
+                        alongX[i]=child.sampler().sample(bx+i*ax.cell,by+j*ay.cell,bz+k*az.cell);
+                    alongZ[k]=dot(wx,alongX);
+                }
+                alongY[j]=dot(wz,alongZ);
+            }
+            return dot(wy,alongY);
+        });
+    }
+
+    private static TerrainNoise.Range modifyRange(TerrainNoise.Range range,Axis axis) {
+        if (range==null) return null;
+        float lo=Float.POSITIVE_INFINITY,hi=Float.NEGATIVE_INFINITY;
+        for (int i=0;i<axis.cell;i++) {
+            var weights=axis.mode.weights((float)i/axis.cell);
+            TerrainNoise.Range sum=new TerrainNoise.Range(0,0);
+            for (float weight:weights) {
+                var term=DensityBinary.MUL.range(new TerrainNoise.Range(weight,weight),range);
+                sum=DensityBinary.ADD.range(sum,term);
+            }
+            if (sum!=null) {lo=Math.min(lo,sum.min());hi=Math.max(hi,sum.max());}
+        }
+        return hi<lo?null:DensityUnary.bounds(lo,hi);
+    }
+
+    private static float dot(float[] w,float[] values) {
+        if (w.length==1) return values[0];
+        float sum=w[0]*values[0]+w[1]*values[1];
+        for (int i=2;i<w.length;i++) sum+=w[i]*values[i];
+        return sum;
+    }
+}

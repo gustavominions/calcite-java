@@ -13,14 +13,16 @@ public final class DensityBlendedSlice {
         if (!(input.get("seed") instanceof String seed) || !(input.get("legacy_random") instanceof Boolean legacy))
             throw new IllegalArgumentException("expected density seed and options");
         long state = Long.parseLong(seed);
-        var result = DirectDensitySlice.runRoots(input, blobs, "old blended noise", node -> {
-            var parameters = read(node);
-            WorldgenRandomBits random = legacy ? new WorldgenRandom.Legacy(state)
-                    : new WorldgenRandom.Xoroshiro(state).forkPositional().fromHashOf("minecraft:terrain");
-            var noise = new DensityBlended(random, parameters);
-            return new DirectDensitySlice.Root(7, noise.range(), noise);
-        });
+        var result = DirectDensitySlice.runRoots(input, blobs, "old blended noise", node -> root(node, state, legacy));
         return new Result(result.output(), result.blobs());
+    }
+
+    static DirectDensitySlice.Root root(Object node,long state,boolean legacy) {
+        var parameters=read(node);
+        WorldgenRandomBits random=legacy?new WorldgenRandom.Legacy(state)
+                :new WorldgenRandom.Xoroshiro(state).forkPositional().fromHashOf("minecraft:terrain");
+        var noise=new DensityBlended(random,parameters);
+        return new DirectDensitySlice.Root(7,noise.range(),noise);
     }
 
     private static DensityBlended.Parameters read(Object value) {

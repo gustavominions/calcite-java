@@ -384,6 +384,7 @@ def main():
     parser.add_argument("--density-power-slice", action="store_true", help="Opt in to detached stock power density replay")
     parser.add_argument("--density-selector-slice", action="store_true", help="Opt in to detached stock range and interval selectors")
     parser.add_argument("--density-noise-slice", action="store_true", help="Opt in to detached named density noise and shifts")
+    parser.add_argument("--density-extended-slice", action="store_true", help="Opt in to composed detached density transforms")
     parser.add_argument("--density-blended-slice", action="store_true", help="Opt in to detached old blended terrain density")
     parser.add_argument("--datafix-saved-slice", action="store_true", help="Opt in to detached saved-data migration replay")
     parser.add_argument("--datafix-flat-worldgen-slice", action="store_true", help="Opt in to detached historical flat Overworld settings replay")
@@ -478,6 +479,8 @@ def main():
                 java_command.append("--density-selector-slice")
             if a.density_noise_slice:
                 java_command.append("--density-noise-slice")
+            if a.density_extended_slice:
+                java_command.append("--density-extended-slice")
             if a.density_blended_slice:
                 java_command.append("--density-blended-slice")
             if a.datafix_saved_slice:
@@ -586,6 +589,8 @@ def main():
             result["explicit_selector_density_slice"] = True
         if a.density_noise_slice:
             result["explicit_noise_density_slice"] = True
+        if a.density_extended_slice:
+            result["explicit_extended_density_slice"] = True
         if a.density_blended_slice:
             result["explicit_blended_density_slice"] = True
         if a.datafix_saved_slice:
