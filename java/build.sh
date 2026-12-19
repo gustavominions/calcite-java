@@ -11,18 +11,24 @@ mode=${1:-test}
 case "$mode" in build|test|package|tests-only) ;; *) echo 'Usage: ./build.sh [build|test|package|tests-only]' >&2; exit 2;; esac
 if [[ "$mode" == tests-only ]]; then
   out=${2:-target}
+  work=$(mktemp -d)
 else
   out=${CALCITE_BUILD_DIR:-target/jdk-build}
   mkdir -p "$out"
   work=$(mktemp -d "$out/.compile.XXXXXX")
-  trap 'rm -rf -- "$work"' EXIT
+fi
+trap 'rm -rf -- "$work"' EXIT
+
+if [[ "$mode" != tests-only ]]; then
   mkdir -p "$work/classes" "$work/test-classes"
-  mapfile -d '' main < <(find src/main/java -name '*.java' -type f -print0 | LC_ALL=C sort -z)
+  find src/main/java -name '*.java' -type f -print0 | LC_ALL=C sort -z > "$work/sources"
+  mapfile -d '' main < "$work/sources"
   (("${#main[@]}")) || { echo 'No Java sources found.' >&2; exit 2; }
   "$javac" --release 21 -encoding UTF-8 -d "$work/classes" "${main[@]}"
   [[ ! -d src/main/resources ]] || cp -r src/main/resources/. "$work/classes"
   if [[ "$mode" == test && -d src/test/java ]]; then
-    mapfile -d '' test < <(find src/test/java -name '*.java' -type f -print0 | LC_ALL=C sort -z)
+    find src/test/java -name '*.java' -type f -print0 | LC_ALL=C sort -z > "$work/sources"
+    mapfile -d '' test < "$work/sources"
     if (("${#test[@]}")); then
       "$javac" --release 21 -encoding UTF-8 -cp "$work/classes" -d "$work/test-classes" "${test[@]}"
     fi
@@ -37,6 +43,8 @@ if [[ "$mode" == package ]]; then
 elif [[ "$mode" == test || "$mode" == tests-only ]]; then
   passed=0
   skipped=0
+  find "$out/test-classes" -name '*Test.class' ! -name '*$*' -type f -print0 \
+    | LC_ALL=C sort -z > "$work/tests"
   while IFS= read -r -d '' file; do
     class="${file#"$out/test-classes/"}"
     class="${class%.class}"
@@ -49,7 +57,7 @@ elif [[ "$mode" == test || "$mode" == tests-only ]]; then
       printf 'Skipped %s (missing optional inputs).\n' "$class"
       ((skipped+=1))
     fi
-  done < <(find "$out/test-classes" -name '*Test.class' ! -name '*$*' -type f -print0 | LC_ALL=C sort -z)
+  done < "$work/tests"
   if ((passed + skipped == 0)); then echo 'No standalone tests found.' >&2; exit 2; fi
   printf 'Passed %d standalone Java test classes.\n' "$passed"
   printf 'Skipped %d standalone Java test classes.\n' "$skipped"

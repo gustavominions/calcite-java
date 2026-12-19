@@ -326,7 +326,7 @@ def sweep(upstream, expected, selected, jp, j_hello, native, n_hello, selected_n
         show_progress = progress is not None and probe in selected
         if show_progress:
             progress.start(probe, len(baseline["hashes"]))
-        cases = read_sealed_cases(upstream, probe, fixture_files) if probe in selected and is_java else {}
+        cases = read_sealed_cases(upstream, probe, fixture_files) if probe in selected else {}
         for complete, (ident, expected_digest) in enumerate(baseline["hashes"].items()):
             if show_progress:
                 progress.between_cases(complete)
@@ -337,15 +337,15 @@ def sweep(upstream, expected, selected, jp, j_hello, native, n_hello, selected_n
             if probe not in selected:
                 both("not_selected")
                 continue
-            if not is_java:
-                both("java_unimplemented")
-                continue
             if ident not in cases or cases[ident][0] != version:
                 both("reference_error", "pinned binding or version missing")
                 continue
             _, case = cases[ident]
             if case.get("system", platform.system().lower()) != platform.system().lower():
                 both("platform_excluded", case["system"])
+                continue
+            if not is_java:
+                both("java_unimplemented")
                 continue
             if before_case is not None:
                 jp, native = before_case()

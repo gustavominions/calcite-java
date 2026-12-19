@@ -27,6 +27,7 @@ class InventoryTest(unittest.TestCase):
                     "skipped": {"probe_version": 1, "hashes": {"skip-one": "def"}},
                     "missing": {"probe_version": 1, "hashes": {"never-present": "ghi"}}}
         case_map = {key: (1, {"input": {}, "unordered": key == "unordered"}) for key in caseids}
+        case_map["never-present"] = (1, {"input": {}})
 
         def fake(proc, question, payloads):
             case = question["case"]
@@ -58,7 +59,7 @@ class InventoryTest(unittest.TestCase):
                     "missing": {"probe_version": 1, "hashes": {"absent": "hash"}},
                     "skip": {"probe_version": 1, "hashes": {"excluded": "hash"}}}
         selected = {"demo", "missing"}
-        cases = {"first": (1, {"input": {}}), "second": (1, {"input": {}})}
+        cases = {key: (1, {"input": {}}) for key in ("first", "second", "absent")}
         stdout, progress_output = io.StringIO(), io.StringIO()
         times = iter((100, 100, 106, 108, 108, 108))
         progress = SweepProgress(expected, selected, progress_output, clock=lambda: next(times))
@@ -77,6 +78,31 @@ class InventoryTest(unittest.TestCase):
             "parity: missing 0/1 started; selected 2/3 classified; 8.0s elapsed",
             "parity: missing 1/1 finished; selected 3/3 classified; 8.0s elapsed",
         ])
+
+    def test_platform_scope_applies_when_java_does_not_advertise_probe(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp)
+            relative = "cases/demo/vectors.json"
+            fixture = root / relative
+            fixture.parent.mkdir(parents=True)
+            cases = [{"id": "same-platform", "input": {}, "system": "linux"},
+                     {"id": "other-platform", "input": {}, "system": "windows"},
+                     {"id": "portable", "input": {}}]
+            fixture.write_text(json.dumps({"probe": "demo", "probe_version": 2, "cases": cases}), encoding="utf-8")
+            seals = {relative: sha(fixture.read_bytes())}
+            expected = {"demo": {"probe_version": 2, "hashes": {case["id"]: "digest" for case in cases}}}
+            for advertised in ({}, {"demo": 1}):
+                with self.subTest(advertised=advertised), patch("parity_inventory.platform.system", return_value="Linux"), \
+                        patch("parity_inventory.invoke") as invoke:
+                    results = sweep(root, expected, {"demo"}, "java", {"probes": advertised},
+                                    None, None, set(), fixture_files=seals)
+                    for axis in results:
+                        report = axis.report(3)
+                        self.assertEqual(report["totals"], {"java_unimplemented": 2, "platform_excluded": 1})
+                        self.assertEqual(report["remaining_cases"]["demo"]["platform_excluded"],
+                                         [{"case_id": "other-platform", "reason": "windows"}])
+                        self.assertFalse(report["full_match"])
+                    invoke.assert_not_called()
 
     def test_scope_cannot_change_after_reference_preflight(self):
         with tempfile.TemporaryDirectory() as temp:

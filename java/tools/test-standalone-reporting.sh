@@ -57,6 +57,20 @@ run || status=$?
 line 'failed fixture stderr' stderr
 if grep -q '^Passed ' "$tmp/stdout"; then exit 1; fi
 
+mkdir "$tmp/broken discovery"
+cat > "$tmp/broken discovery/find" <<'FIND'
+#!/usr/bin/env bash
+printf '%s\0' "$TEST_OUT/test-classes/calcite/PassTest.class"
+echo 'fixture discovery failed' >&2
+exit 17
+FIND
+chmod +x "$tmp/broken discovery/find"
+status=0
+PATH="$tmp/broken discovery:$PATH" run || status=$?
+[[ $status == 17 ]]
+line 'fixture discovery failed' stderr
+[[ ! -s "$tmp/stdout" ]]
+
 status=0
 out="$tmp/no tests"
 mkdir -p "$out/test-classes" "$out/classes"
