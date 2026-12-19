@@ -26,7 +26,7 @@ public final class TextTranslationOracleTest {
         check(keybind.output().get("plain").equals("key.jump"), "keybinds do not require the language asset");
         outside("{\"translate\":\"chat.type.text\",\"with\":[\"a\",\"b\"]}", null);
         outside("{\"translate\":\"%s\",\"with\":[true]}", ENGLISH);
-        outside("{\"translate\":\"%s\",\"with\":[{\"selector\":\"@s\"}]}", ENGLISH);
+        outside("{\"translate\":\"%s\",\"with\":[{\"selector\":\"@s[limit=1]\"}]}", ENGLISH);
 
         Object nested = "ab";
         for (int i = 0; i < 3; i++) nested = Map.of("translate", "%1$s".repeat(40), "with", List.of(nested));

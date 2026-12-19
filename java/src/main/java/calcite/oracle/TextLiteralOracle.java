@@ -14,14 +14,19 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 
-/** Detached text v1 subset: literals, object labels, keybinds and textual translations. */
+/** Detached text v1 subset. Context-dependent components are not resolved against a world. */
 final class TextLiteralOracle {
     record Result(Map<String, Object> output, List<byte[]> blobs) {}
 
     private static final int MAX_DEPTH = 16, MAX_PLAIN = 65_536;
-    private static final List<String> WIRE_FIELDS = List.of("text", "translate", "keybind", "atlas", "sprite", "player", "hat", "fallback", "with",
+    private static final List<String> CONTENTS = List.of("text", "translate", "keybind", "score", "selector", "nbt", "sprite", "player");
+    private static final Set<String> SOURCES = Set.of("entity", "block", "storage");
+    private static final Set<String> SCORE_KEYS = Set.of("name", "objective");
+    private static final List<String> WIRE_FIELDS = List.of("text", "translate", "keybind", "score", "selector", "nbt",
+            "interpret", "plain", "separator", "entity", "block", "storage", "atlas", "sprite", "player", "hat", "fallback", "with",
             "extra", "color", "bold", "italic", "underlined", "strikethrough", "obfuscated", "insertion", "font");
     private static final Set<String> KEYS = Set.of("type", "object", "text", "translate", "keybind", "with", "atlas", "sprite", "player", "hat",
+            "score", "selector", "separator", "nbt", "interpret", "plain", "source", "entity", "block", "storage",
             "fallback", "extra", "color", "bold", "italic", "underlined", "strikethrough", "obfuscated", "insertion", "font");
     private static final Set<String> PROFILE_KEYS = Set.of("name", "id");
 
@@ -45,10 +50,10 @@ final class TextLiteralOracle {
             tag = read.value();
         } else throw outside();
 
-        boolean object = check(tag, 0, language != null);
+        boolean validOnly = check(tag, 0, language != null);
         var saved = BlockSavedText.read(tag);
         if (saved.error() != null) {
-            if (object) throw outside();
+            if (validOnly) throw outside();
             return new Result(Map.of("error", saved.error()), List.of());
         }
         StringBuilder plain = new StringBuilder();
@@ -69,11 +74,21 @@ final class TextLiteralOracle {
             return BlockSavedText.list(list.stream().map(item -> fromJson(item, depth + 1)).toList());
         if (value instanceof Map<?, ?> map && KEYS.containsAll(map.keySet())) {
             var fields = new HashMap<String, Tag>();
-            map.forEach((key, item) -> fields.put((String) key,
-                    key.equals("player") ? profileFromJson(item) : fromJson(item, depth + 1)));
+            map.forEach((key, item) -> fields.put((String) key, switch ((String) key) {
+                case "player" -> profileFromJson(item);
+                case "score" -> scoreFromJson(item);
+                default -> fromJson(item, depth + 1);
+            }));
             return new CompoundTag(fields);
         }
         throw outside();
+    }
+
+    private static Tag scoreFromJson(Object value) {
+        if (!(value instanceof Map<?, ?> map) || !SCORE_KEYS.equals(map.keySet())
+                || !(map.get("name") instanceof String name) || !(map.get("objective") instanceof String objective))
+            throw outside();
+        return new CompoundTag(Map.of("name", new StringTag(name), "objective", new StringTag(objective)));
     }
 
     private static Tag profileFromJson(Object value) {
@@ -97,6 +112,7 @@ final class TextLiteralOracle {
         return new CompoundTag(profile);
     }
 
+    // Returns true for trees whose diagnostics are outside this slice.
     private static boolean check(Tag tag, int depth, boolean translates) {
         if (depth > MAX_DEPTH) throw outside();
         if (tag instanceof StringTag text) {
@@ -104,23 +120,27 @@ final class TextLiteralOracle {
             return false;
         }
         if (tag instanceof ListTag list && !list.elements().isEmpty()) {
-            boolean object = false;
-            for (Tag child : list.elements()) object |= check(BlockSavedText.unwrap(child), depth + 1, translates);
-            return object;
+            boolean validOnly = false;
+            for (Tag child : list.elements()) validOnly |= check(BlockSavedText.unwrap(child), depth + 1, translates);
+            return validOnly;
         }
         if (!(tag instanceof CompoundTag component)) throw outside();
         var fields = component.children();
-        boolean sprite = fields.containsKey("sprite");
-        boolean player = fields.containsKey("player");
-        boolean literal = fields.containsKey("text");
-        boolean translation = fields.containsKey("translate");
-        boolean keybind = fields.containsKey("keybind");
-        if (!KEYS.containsAll(fields.keySet()) || (translation && !translates)
-                || (sprite ? 1 : 0) + (player ? 1 : 0) + (literal ? 1 : 0)
-                + (translation ? 1 : 0) + (keybind ? 1 : 0) != 1)
+        if (!KEYS.containsAll(fields.keySet())) throw outside();
+        String content = null;
+        for (String field : CONTENTS) if (fields.containsKey(field)) {
+            if (content != null) throw outside();
+            content = field;
+        }
+        if (content == null) throw outside();
+        boolean sprite = content.equals("sprite"), player = content.equals("player"),
+                translation = content.equals("translate"), nbt = content.equals("nbt"), selector = content.equals("selector");
+        if (translation && !translates) throw outside();
+        if (nbt && !fields.containsKey("source") && SOURCES.stream().filter(fields::containsKey).count() != 1)
             throw outside();
         boolean object = sprite || player;
-        String type = object ? "object" : literal ? "text" : translation ? "translatable" : "keybind";
+        boolean validOnly = object || nbt || selector || content.equals("score");
+        String type = object ? "object" : translation ? "translatable" : content;
         for (var entry : fields.entrySet()) {
             Tag value = entry.getValue();
             switch (entry.getKey()) {
@@ -130,7 +150,23 @@ final class TextLiteralOracle {
                 case "object" -> {
                     if ((!sprite && !player) || !(value instanceof StringTag kind) || !kind.value().equals(sprite ? "atlas" : "player")) throw outside();
                 }
-                case "text", "translate", "keybind", "sprite", "color", "font", "insertion" -> { if (!scalarString(value)) throw outside(); }
+                case "text", "translate", "keybind", "sprite", "color", "font", "insertion", "selector", "nbt" -> {
+                    if (!scalarString(value)) throw outside();
+                }
+                case "score" -> {
+                    if (!(value instanceof CompoundTag score) || !SCORE_KEYS.equals(score.children().keySet())
+                            || !score.children().values().stream().allMatch(TextLiteralOracle::scalarString)) throw outside();
+                }
+                case "source" -> {
+                    if (!nbt || !(value instanceof StringTag source) || !SOURCES.contains(source.value())
+                            || !fields.containsKey(source.value())) throw outside();
+                }
+                case "entity", "block", "storage" -> { if (!nbt || !scalarString(value)) throw outside(); }
+                case "interpret", "plain" -> { if (!nbt || value.type() < 1 || value.type() > 6) throw outside(); }
+                case "separator" -> {
+                    if (!selector && !nbt) throw outside();
+                    check(value, depth + 1, translates);
+                }
                 case "atlas" -> { if (!sprite || !scalarString(value)) throw outside(); }
                 case "player" -> checkProfile(value);
                 case "hat" -> { if (!player || !flag(value)) throw outside(); }
@@ -145,12 +181,12 @@ final class TextLiteralOracle {
                 case "extra", "with" -> {
                     if ((entry.getKey().equals("with") && !translation) || !(value instanceof ListTag list))
                         throw outside();
-                    for (Tag child : list.elements()) object |= check(BlockSavedText.unwrap(child), depth + 1, translates);
+                    for (Tag child : list.elements()) validOnly |= check(BlockSavedText.unwrap(child), depth + 1, translates);
                 }
                 default -> { if (!flag(value)) throw outside(); }
             }
         }
-        return object;
+        return validOnly;
     }
 
     private static void checkProfile(Tag tag) {
@@ -180,9 +216,20 @@ final class TextLiteralOracle {
         // the network codec inserts contents, siblings and style in this order into a default hashmap
         var ordered = new HashMap<String, Tag>(16);
         for (String key : WIRE_FIELDS) {
-            if (fields.containsKey(key)) ordered.put(key, key.equals("player") ? fields.get(key) : networkOrder(fields.get(key)));
+            if (fields.containsKey(key)) ordered.put(key, switch (key) {
+                case "player" -> fields.get(key);
+                case "score" -> scoreNetworkOrder((CompoundTag) fields.get(key));
+                default -> networkOrder(fields.get(key));
+            });
         }
         return new CompoundTag(ordered);
+    }
+
+    private static Tag scoreNetworkOrder(CompoundTag score) {
+        var fields = new HashMap<String, Tag>(16);
+        fields.put("name", score.children().get("name"));
+        fields.put("objective", score.children().get("objective"));
+        return new CompoundTag(fields);
     }
 
     private static Object toJson(Tag tag) {
@@ -201,6 +248,7 @@ final class TextLiteralOracle {
             var fields = ((CompoundTag) tag).children();
             if (fields.get("text") instanceof StringTag literal) append(out, literal.value());
             else if (fields.get("keybind") instanceof StringTag keybind) append(out, keybind.value());
+            else if (fields.get("selector") instanceof StringTag selector) append(out, selector.value());
             else if (fields.get("translate") instanceof StringTag key) {
                 String fallback = fields.get("fallback") instanceof StringTag f ? f.value() : key.value();
                 String format = language.getOrDefault(key.value(), fallback);
@@ -210,11 +258,11 @@ final class TextLiteralOracle {
             else if (fields.get("sprite") instanceof StringTag sprite) {
                 String atlas = fields.get("atlas") instanceof StringTag a ? "@" + shortName(a.value()) : "";
                 append(out, "[" + shortName(sprite.value()) + atlas + "]");
-            } else {
-                var profile = (CompoundTag) fields.get("player");
+            } else if (fields.get("player") instanceof CompoundTag profile) {
                 if (profile.children().get("name") instanceof StringTag name) append(out, "[" + name.value() + " head]");
                 else append(out, "[unknown player head]");
             }
+            // Scores and NBT contribute no plain text before command-time resolution.
             if (fields.get("extra") instanceof ListTag extra)
                 for (Tag child : extra.elements()) appendPlain(BlockSavedText.unwrap(child), out, language);
         }

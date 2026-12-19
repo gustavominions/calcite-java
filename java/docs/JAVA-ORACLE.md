@@ -109,19 +109,25 @@ These flags are for the framed oracle, not the server.
 `--density-noise-slice` opts in to [stock named noise and shift replay](JAVA-TERRAIN-DENSITY.md#named-noise-and-shift-slice).
 `--density-blended-slice` opts in to [old blended noise and base terrain replay](JAVA-TERRAIN-DENSITY.md#old-blended-noise-slice).
 
-### Literal, object and translatable text slice
+### Detached text component slice
 
 `--text-literal-slice` enables detached `text` v1 for JSON and SNBT literal
 strings and ordinary styled components, including atlas sprites, player
-heads with standalone name/UUID profiles, and keybind names. With an explicit
-`--vanilla-bundle`, it also supports translations with textual arguments
-against the checksum-verified English asset, including fallback and positional
-substitution. Numeric or boolean translation arguments, actions, hover content,
-profile properties or lookup, and registry-dependent content remain outside
-the slice. It compares stable JSON, plain text and ordered network NBT without
-changing the saved or live text paths. The pinned sweep with the official bundle
-matches **43 of 363** cases against both original Calcite and the published
-Vanilla hashes. The other 320 stay unimplemented.
+heads with standalone name/UUID profiles, and keybind names. It writes valid
+stock selectors, scores, and NBT contents with a validated entity, block or
+storage source. A selector contributes its literal pattern to plain text;
+scores and NBT contribute nothing until command-time resolution, which this
+probe does not perform. With `--vanilla-bundle` it also supports translations
+with textual arguments against the verified English asset, including fallback
+and positional substitution. Numeric or boolean translation arguments, actions,
+hover content, profile properties or lookup, and selector/NBT syntax error
+reporting remain outside the slice. Saved and live text paths are unchanged.
+
+The pinned strict-math sweep matches **122 of 363** cases against both
+original Calcite and the published Vanilla hashes with the bundle. Without the
+bundle on the Java side it matches **116 of 363**. Tests also compare the full
+stable JSON, plain text and ordered network NBT against 11 captured native rows,
+including three added combinations of nested and unresolved components.
 
 ```sh
 python3 tools/parity_inventory.py --upstream "$PINNED_UPSTREAM" \
@@ -130,8 +136,8 @@ python3 tools/parity_inventory.py --upstream "$PINNED_UPSTREAM" \
   --probe text --gate observe --report target/text-slice.json
 ```
 
-Java's slice needs no game assets. For native comparison, the pinned
-reference checkout needs the verified local server bundle as described above.
+Only translated text needs the local game asset for Java. For native comparison,
+the pinned reference checkout needs the verified local server bundle as above.
 
 ### Saved-data migration slice
 

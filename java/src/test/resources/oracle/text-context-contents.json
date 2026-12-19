@@ -1,0 +1,123 @@
+[
+  {
+    "case": "snbt-score",
+    "input": {
+      "snbt": "{score:{name:\"*\",objective:\"deaths\"}}"
+    },
+    "output": {
+      "json": "{\"score\":{\"name\":\"*\",\"objective\":\"deaths\"}}",
+      "plain": ""
+    },
+    "nbt": "0a0a000573636f72650800046e616d6500012a0800096f626a65637469766500066465617468730000"
+  },
+  {
+    "case": "json-score-name-not-selector",
+    "input": {
+      "json": "{\"score\":{\"name\":\"@x[\",\"objective\":\"o\"}}"
+    },
+    "output": {
+      "json": "{\"score\":{\"name\":\"@x[\",\"objective\":\"o\"}}",
+      "plain": ""
+    },
+    "nbt": "0a0a000573636f72650800046e616d65000340785b0800096f626a65637469766500016f0000"
+  },
+  {
+    "case": "json-selector-separator-styled",
+    "input": {
+      "json": "{\"selector\":\"@e[type=pig]\",\"separator\":{\"text\":\"; \",\"color\":\"gray\"}}"
+    },
+    "output": {
+      "json": "{\"selector\":\"@e[type=pig]\",\"separator\":{\"color\":\"gray\",\"text\":\"; \"}}",
+      "plain": "@e[type=pig]"
+    },
+    "nbt": "0a08000873656c6563746f72000c40655b747970653d7069675d0a0009736570617261746f72080005636f6c6f720004677261790800047465787400023b200000"
+  },
+  {
+    "case": "selector-type-tags-and-inverted",
+    "input": {
+      "json": "{\"type\":\"selector\",\"selector\":\"@e[type=!#minecraft:raiders,type=!zombie]\"}"
+    },
+    "output": {
+      "json": "{\"selector\":\"@e[type=!#minecraft:raiders,type=!zombie]\"}",
+      "plain": "@e[type=!#minecraft:raiders,type=!zombie]"
+    },
+    "nbt": "0a08000873656c6563746f72002940655b747970653d21236d696e6563726166743a726169646572732c747970653d217a6f6d6269655d00"
+  },
+  {
+    "case": "json-nbt-source-typed",
+    "input": {
+      "json": "{\"nbt\":\"a\",\"source\":\"storage\",\"storage\":\"x\",\"block\":\"1 2 3\"}"
+    },
+    "output": {
+      "json": "{\"nbt\":\"a\",\"storage\":\"minecraft:x\"}",
+      "plain": ""
+    },
+    "nbt": "0a0800036e627400016108000773746f72616765000b6d696e6563726166743a7800"
+  },
+  {
+    "case": "json-nbt-block-local",
+    "input": {
+      "json": "{\"nbt\":\"Items\",\"block\":\"^ ^1 ^-2.5\"}"
+    },
+    "output": {
+      "json": "{\"block\":\"^ ^1 ^-2.5\",\"nbt\":\"Items\"}",
+      "plain": ""
+    },
+    "nbt": "0a0800036e627400054974656d73080005626c6f636b000a5e205e31205e2d322e3500"
+  },
+  {
+    "case": "json-nbt-entity",
+    "input": {
+      "json": "{\"nbt\":\"Health\",\"entity\":\"@s\",\"separator\":\", \"}"
+    },
+    "output": {
+      "json": "{\"entity\":\"@s\",\"nbt\":\"Health\",\"separator\":\", \"}",
+      "plain": ""
+    },
+    "nbt": "0a0800036e627400064865616c7468080009736570617261746f7200022c20080006656e746974790002407300"
+  },
+  {
+    "case": "snbt-nbt-flags-numbers",
+    "input": {
+      "snbt": "{nbt:\"a\",storage:\"x\",interpret:2s,plain:0.0d}"
+    },
+    "output": {
+      "json": "{\"interpret\":true,\"nbt\":\"a\",\"storage\":\"minecraft:x\"}",
+      "plain": ""
+    },
+    "nbt": "0a0800036e6274000161010009696e746572707265740108000773746f72616765000b6d696e6563726166743a7800"
+  },
+  {
+    "case": "selector-score-and-nbt-extra",
+    "input": {
+      "json": "{\"selector\":\"@p\",\"extra\":[{\"score\":{\"name\":\"@s\",\"objective\":\"points\"},\"extra\":[\"|\"]},{\"nbt\":\"Value\",\"storage\":\"score\",\"extra\":[\"done\"]}]}"
+    },
+    "output": {
+      "json": "{\"extra\":[{\"extra\":[\"|\"],\"score\":{\"name\":\"@s\",\"objective\":\"points\"}},{\"extra\":[\"done\"],\"nbt\":\"Value\",\"storage\":\"minecraft:score\"}],\"selector\":\"@p\"}",
+      "plain": "@p|done"
+    },
+    "nbt": "0a09000565787472610a000000020a000573636f72650800046e616d65000240730800096f626a6563746976650006706f696e7473000900056578747261080000000100017c000800036e6274000556616c7565090005657874726108000000010004646f6e6508000773746f72616765000f6d696e6563726166743a73636f72650008000873656c6563746f720002407000"
+  },
+  {
+    "case": "nbt-formatted-path-with-separator",
+    "input": {
+      "snbt": "{type:\"nbt\",nbt:\"values[]\",source:\"storage\",storage:\"foo\",interpret:0b,plain:1,separator:{text:\"/\",color:\"aqua\"},extra:[\"!\"]}"
+    },
+    "output": {
+      "json": "{\"extra\":[\"!\"],\"nbt\":\"values[]\",\"plain\":true,\"separator\":{\"color\":\"aqua\",\"text\":\"/\"},\"storage\":\"minecraft:foo\"}",
+      "plain": "!"
+    },
+    "nbt": "0a0800036e6274000876616c7565735b5d010005706c61696e010900056578747261080000000100012108000773746f72616765000d6d696e6563726166743a666f6f0a0009736570617261746f72080005636f6c6f720004617175610800047465787400012f0000"
+  },
+  {
+    "case": "translatable-with-context-contents",
+    "input": {
+      "json": "{\"translate\":\"%s/%s/%s\",\"with\":[{\"selector\":\"Steve\"},{\"score\":{\"name\":\"*\",\"objective\":\"o\"}},{\"nbt\":\"Height\",\"block\":\"~ ~ ~\"}]}"
+    },
+    "output": {
+      "json": "{\"translate\":\"%s/%s/%s\",\"with\":[{\"selector\":\"Steve\"},{\"score\":{\"name\":\"*\",\"objective\":\"o\"}},{\"block\":\"~ ~ ~\",\"nbt\":\"Height\"}]}",
+      "plain": "Steve//"
+    },
+    "nbt": "0a090004776974680a0000000308000873656c6563746f7200055374657665000a000573636f72650800046e616d6500012a0800096f626a65637469766500016f00000800036e62740006486569676874080005626c6f636b00057e207e207e000800097472616e736c617465000825732f25732f257300"
+  }
+]
