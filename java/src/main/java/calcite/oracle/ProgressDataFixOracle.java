@@ -6,6 +6,7 @@ package calcite.oracle;
 import calcite.data.JsonReader;
 import calcite.data.JsonReader.NumberToken;
 import calcite.world.HistoricalBlockState;
+import calcite.world.HistoricalProgressNames;
 
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
@@ -143,22 +144,7 @@ final class ProgressDataFixOracle {
     }
 
     static String renameItem(String id, int from) {
-        if (!id.startsWith(STOCK)) return id;
-        String name = id.substring(STOCK.length());
-        if (from < 2717 && name.equals("azalea_leaves_flowers")) name = "flowering_azalea_leaves";
-        if (from < 3438 && name.startsWith("pottery_shard_")) {
-            String type = name.substring("pottery_shard_".length());
-            if (FIRST_SHARDS.contains(type)) name = type + "_pottery_shard";
-        }
-        if (from < 3447 && name.endsWith("_pottery_shard")) {
-            String type = name.substring(0, name.length() - "_pottery_shard".length());
-            if (SHARDS.contains(type)) name = type + "_pottery_sherd";
-        }
-        if (from < 3692 && name.equals("grass")) name = "short_grass";
-        if (from < 3800 && name.equals("scute")) name = "turtle_scute";
-        if (from < 4541 && name.equals("chain")) name = "iron_chain";
-        if (from < 5012) name = MAP_ITEMS.getOrDefault(name, name);
-        return STOCK + name;
+        return HistoricalProgressNames.renameItem(id, from);
     }
 
     private static Map<String, Object> advancements(Map<String, Object> root, int from) {
@@ -227,9 +213,7 @@ final class ProgressDataFixOracle {
     }
 
     static String qualified(String name) {
-        if (name.equals("DUMMY")) return name;
-        int separator = name.indexOf(':');
-        return separator < 0 ? STOCK + name : separator == 0 ? "minecraft" + name : name;
+        return HistoricalProgressNames.qualified(name);
     }
 
     private static LinkedHashMap<String, Object> copy(Map<?, ?> entries) {
