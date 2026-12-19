@@ -1,6 +1,6 @@
 // Actual pinned global Scheduler / TaskBatch, inert synthetic facts and no execution of callbacks.
 module global_tasks_reference
-import plugin.services.{Firing, Follows, Scheduler, TaskBatch}
+import plugin.services.{Firing, Follows, Scheduler, SchedulerSnapshot, TaskBatch}
 import std.bytes.{hex}
 
 fn ticket(label: String, got: (i32, u64), wanted_status: i32, id: u64) {
@@ -37,6 +37,65 @@ fn firing(label: String, got: Firing?, plugin: String, id: u64, callback: u32, c
     }
     let bytes = if value.captures.is_empty() { String("-") } else { hex(value.captures) }
     println("{label} firing={value.plugin}:{value.id}:{value.callback}:{bytes}")
+}
+
+fn refused(label: String, saved: SchedulerSnapshot) {
+    if Scheduler.restore(saved) != none { panic("accepted malformed task snapshot: {label}") }
+    println("{label} refused")
+}
+
+fn restore() {
+    var old = Scheduler.new(2)
+    ticket("saved-repeat", old.schedule("clock", Follows.Global, 20, 0, 3, u32.MAX, [0xa5]), 0, 1)
+    ticket("saved-once", old.schedule("clock", Follows.Global, 20, 6, 0, 7, []), 0, 2)
+    firing("saved-take", old.take_due(23, 1), "clock", 1, u32.MAX, [0xa5])
+    var unaccepted = TaskBatch {}
+    status("saved-stage-cancel", old.stage_cancel(mut unaccepted, "clock", 2, none), 0)
+    ticket("saved-stage-spent", old.stage(mut unaccepted, "clock", Follows.Global, 23, 1, 0, 8, [], none), 0, 3)
+    let saved = old.snapshot() ?? panic("global staging hid the settled queue")
+    if saved.limit != 2 or saved.next_id != 4 or saved.order != 3 or saved.tasks.len() != 2 {
+        panic("unexpected scheduler counters")
+    }
+    println("saved limit={saved.limit} next={saved.next_id} order={saved.order} rows={saved.tasks.len()}")
+    var resumed = Scheduler.restore(saved) ?? panic("restore")
+    ready("restored-before", resumed, 25, [])
+    ready("restored-order", resumed, 26, [1,2])
+    absent("restored-no-uncommitted", resumed.take_due(26, 3))
+    firing("restored-repeat", resumed.take_due(26, 1), "clock", 1, u32.MAX, [0xa5])
+    firing("restored-once", resumed.take_due(26, 2), "clock", 2, 7, [])
+    ready("restored-independent-original", old, 26, [1,2])
+    ready("restored-period", resumed, 29, [1])
+    ticket("restored-next", resumed.schedule("clock", Follows.Global, 26, 0, 0, 9, []), 0, 4)
+
+    var bad = saved.copy()
+    bad.limit = 1
+    refused("restore-limit", bad)
+    bad.limit = 65537
+    refused("restore-limit-range", bad)
+    bad = SchedulerSnapshot { limit: 2, next_id: 0x100000001, order: 0x100000000, serials: [], tasks: [] }
+    refused("restore-next-range", bad)
+    bad = saved.copy()
+    bad.next_id = 2
+    bad.order = 1
+    refused("restore-next-before-task", bad)
+    bad = saved.copy()
+    bad.order = 4
+    refused("restore-order", bad)
+    bad = SchedulerSnapshot { limit: 0, next_id: 2, order: 1, serials: [], tasks: [] }
+    refused("restore-no-issues-at-zero-limit", bad)
+    bad = saved.copy()
+    bad.tasks[1] = bad.tasks[0].copy()
+    refused("restore-duplicate-id", bad)
+    bad = saved.copy()
+    _ = bad.tasks.pop()
+    bad.tasks[0].1.order = 2
+    refused("restore-impossible-gap", bad)
+    let last = SchedulerSnapshot { limit: 2, next_id: 0xffffffff, order: 0xfffffffe, serials: [], tasks: [] }
+    var exhausted = Scheduler.restore(last) ?? panic("last handle")
+    var dropped = TaskBatch {}
+    ticket("restored-last-id", exhausted.stage(mut dropped, "clock", Follows.Global, 29, 0, 0, 10, [], none), 0, 0xffffffff)
+    exhausted = Scheduler.restore(exhausted.snapshot()!) ?? panic("exhausted handle")
+    ticket("restored-exhausted", exhausted.schedule("clock", Follows.Global, 29, 0, 0, 10, []), -1, 0)
 }
 
 pub fn main() {
@@ -96,4 +155,5 @@ pub fn main() {
     ready("unsigned-repeat", big, 8589934590, [1])
     var zero = Scheduler.new(0)
     ticket("zero-limit", zero.schedule("c", Follows.Global, 0, 0, 0, 0, []), -1, 0)
+    restore()
 }

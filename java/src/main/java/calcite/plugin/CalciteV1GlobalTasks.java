@@ -2,6 +2,7 @@ package calcite.plugin;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -32,6 +33,19 @@ public final class CalciteV1GlobalTasks {
 
     private record Task(long id, long order, long due, String plugin, int periodBits, int callbackBits, byte[] captures) {}
     public record Reservation(int status, long id) {}
+    public record SavedTask(long id, long order, long due, String plugin, int periodBits, int callbackBits,
+                            byte[] captures) {
+        public SavedTask {
+            Objects.requireNonNull(plugin);
+            captures = captures.clone();
+        }
+        @Override public byte[] captures() { return captures.clone(); }
+    }
+
+    public record Snapshot(int perPluginLimit, long nextId, long order, List<SavedTask> tasks) {
+        public Snapshot { tasks = List.copyOf(tasks); }
+    }
+
     public record Firing(String plugin, long id, int callbackBits, byte[] captures) {
         public Firing { captures = captures.clone(); }
         @Override public byte[] captures() { return captures.clone(); }
@@ -40,6 +54,39 @@ public final class CalciteV1GlobalTasks {
     public CalciteV1GlobalTasks(int perPluginLimit) {
         if (perPluginLimit < 0) throw new IllegalArgumentException("negative task limit");
         limit = Math.min(perPluginLimit, MAX_TASKS_PER_PLUGIN);
+    }
+
+    /** Only settled tasks are captured. A lent batch has already spent its reserved IDs. */
+    public Snapshot snapshot() {
+        requireOwner();
+        var rows = new ArrayList<SavedTask>(committed.size());
+        for (var task : committed.values()) {
+            rows.add(new SavedTask(task.id(), task.order(), task.due(), task.plugin(),
+                    task.periodBits(), task.callbackBits(), task.captures()));
+        }
+        return new Snapshot(limit, nextId, order, rows);
+    }
+
+    /** Restore the global-only subset of the original scheduler's allocator and task state. */
+    public static Optional<CalciteV1GlobalTasks> restore(Snapshot saved) {
+        if (saved.perPluginLimit() < 0 || saved.perPluginLimit() > MAX_TASKS_PER_PLUGIN
+                || saved.nextId() < 1 || saved.nextId() > LAST_GLOBAL_ID + 1
+                || saved.order() != saved.nextId() - 1
+                || (saved.perPluginLimit() == 0 && saved.order() != 0)) return Optional.empty();
+
+        var restored = new CalciteV1GlobalTasks(saved.perPluginLimit());
+        var counts = new HashMap<String, Integer>();
+        for (var task : saved.tasks()) {
+            // With no regional submissions, each issued global ID consumes exactly its own order.
+            if (task.id() < 1 || task.id() >= saved.nextId() || task.order() != task.id()
+                    || restored.committed.containsKey(task.id())
+                    || counts.merge(task.plugin(), 1, Integer::sum) > saved.perPluginLimit()) return Optional.empty();
+            restored.committed.put(task.id(), new Task(task.id(), task.order(), task.due(), task.plugin(),
+                    task.periodBits(), task.callbackBits(), task.captures()));
+        }
+        restored.nextId = saved.nextId();
+        restored.order = saved.order();
+        return Optional.of(restored);
     }
 
     /** Begin a detached global owner turn. Closing without acceptance drops its effects, not its IDs. */

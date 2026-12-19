@@ -19,13 +19,18 @@ plugins, no foreign cancellation, dropped effects but spent IDs after
 aborted staging, already-due ordering, same-call replacement under the
 quota, cancellation after a readiness snapshot, delay zero, repeat
 delivery after a late tick and unsigned i32 delay, period and callback
-fields. The Java-only checks exercise scope isolation and the
-65,536-byte capture ceiling from the original ServiceHost caller.
+fields. The 59-line transcript also compares `snapshot` and `restore`:
+a lent global batch spends its IDs but does not enter the snapshot, and a
+restored repeat retains its due tick, callback, and captures. The original
+rejects inconsistent counters, IDs, orders and quotas. Restoring a spent
+final ID preserves exhaustion. The Java-only checks exercise scope
+isolation, capture copies, and the 65,536-byte capture ceiling from the
+original ServiceHost caller.
 
 Java owns an explicit, detached batch; closing it without accepting
 discards stage changes, while a successful acceptance commits them in
 the local queue. Neither taking a task nor describing it calls code.
 IDs here are the original scheduler's raw IDs, not ABI handles or live
-callback grants. No owner following, region barriers, reload,
-persistence, production routing, plugin execution or performance
+callback grants. Snapshots are in-memory task descriptions. No owner following, region barriers,
+plugin reload, disk persistence, production routing, execution or performance
 equivalence is provided by this stage.

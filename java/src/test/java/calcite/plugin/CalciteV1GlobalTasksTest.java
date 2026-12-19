@@ -7,6 +7,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 import calcite.plugin.CalciteV1GlobalTasks.Firing;
 import calcite.plugin.CalciteV1GlobalTasks.Reservation;
+import calcite.plugin.CalciteV1GlobalTasks.SavedTask;
+import calcite.plugin.CalciteV1GlobalTasks.Snapshot;
 
 public final class CalciteV1GlobalTasksTest {
     private static final byte[] EMPTY = new byte[0];
@@ -15,6 +17,7 @@ public final class CalciteV1GlobalTasksTest {
     public static void main(String[] args) throws InterruptedException {
         ordinary();
         unsigned();
+        restore();
         owner();
     }
 
@@ -86,6 +89,68 @@ public final class CalciteV1GlobalTasksTest {
             ticket("zero-limit", c.schedule(0, 0, 0, EMPTY), -1, 0);
             c.accept();
         }
+    }
+
+    private static void restore() {
+        var old = new CalciteV1GlobalTasks(2);
+        try (var batch = old.begin("clock", 20)) {
+            ticket("saved-repeat", batch.schedule(0, 3, -1, new byte[]{(byte) 0xa5}), 0, 1);
+            ticket("saved-once", batch.schedule(6, 0, 7, EMPTY), 0, 2);
+            batch.accept();
+        }
+        firing("saved-take", old.takeDue(23, 1), "clock", 1, -1, "a5");
+        Snapshot saved;
+        try (var unaccepted = old.begin("clock", 23)) {
+            status("saved-stage-cancel", unaccepted.cancel(2), 0);
+            ticket("saved-stage-spent", unaccepted.schedule(1, 0, 8, EMPTY), 0, 3);
+            saved = old.snapshot();
+        }
+        equal(2, saved.perPluginLimit());
+        equal(4L, saved.nextId());
+        equal(3L, saved.order());
+        equal(List.of(1L, 2L), saved.tasks().stream().map(SavedTask::id).toList());
+        System.out.printf("saved limit=%d next=%d order=%d rows=%d%n",
+                saved.perPluginLimit(), saved.nextId(), saved.order(), saved.tasks().size());
+
+        saved.tasks().getFirst().captures()[0] = 0;
+        var restored = CalciteV1GlobalTasks.restore(saved).orElseThrow();
+        ready("restored-before", restored, 25);
+        ready("restored-order", restored, 26, 1L, 2L);
+        absent("restored-no-uncommitted", restored.takeDue(26, 3));
+        firing("restored-repeat", restored.takeDue(26, 1), "clock", 1, -1, "a5");
+        firing("restored-once", restored.takeDue(26, 2), "clock", 2, 7, "-");
+        ready("restored-independent-original", old, 26, 1L, 2L);
+        ready("restored-period", restored, 29, 1L);
+        try (var batch = restored.begin("clock", 26)) {
+            ticket("restored-next", batch.schedule(0, 0, 9, EMPTY), 0, 4);
+            batch.accept();
+        }
+
+        refused("restore-limit", new Snapshot(1, 4, 3, saved.tasks()));
+        refused("restore-limit-range", new Snapshot(65537, 4, 3, saved.tasks()));
+        refused("restore-next-range", new Snapshot(2, 0x1_0000_0001L, 0x1_0000_0000L, List.of()));
+        refused("restore-next-before-task", new Snapshot(2, 2, 1, saved.tasks()));
+        refused("restore-order", new Snapshot(2, 4, 4, saved.tasks()));
+        refused("restore-no-issues-at-zero-limit", new Snapshot(0, 2, 1, List.of()));
+        var first = saved.tasks().getFirst();
+        refused("restore-duplicate-id", new Snapshot(2, 4, 3, List.of(first, first)));
+        var wrongOrder = new SavedTask(first.id(), 2, first.due(), first.plugin(), first.periodBits(),
+                first.callbackBits(), first.captures());
+        refused("restore-impossible-gap", new Snapshot(2, 4, 3, List.of(wrongOrder)));
+        var exhausted = CalciteV1GlobalTasks.restore(new Snapshot(2, 0xffff_ffffL, 0xffff_fffeL, List.of())).orElseThrow();
+        try (var batch = exhausted.begin("clock", 29)) {
+            ticket("restored-last-id", batch.schedule(0, 0, 10, EMPTY), 0, 0xffff_ffffL);
+        }
+        exhausted = CalciteV1GlobalTasks.restore(exhausted.snapshot()).orElseThrow();
+        try (var batch = exhausted.begin("clock", 29)) {
+            ticket("restored-exhausted", batch.schedule(0, 0, 10, EMPTY), -1, 0);
+        }
+        equal(0, CalciteV1GlobalTasks.restore(new Snapshot(0, 1, 0, List.of())).orElseThrow().snapshot().perPluginLimit());
+    }
+
+    private static void refused(String label, Snapshot saved) {
+        equal(Optional.empty(), CalciteV1GlobalTasks.restore(saved));
+        System.out.printf("%s refused%n", label);
     }
 
     private static void owner() throws InterruptedException {
