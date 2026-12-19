@@ -918,14 +918,18 @@ public final class BoundedPlayTranscript {
     }
 
     private static void endWithTranslation(Exchange e,List<byte[]> preceding,String key,CloseReason why)throws IOException {
-        var reason=new NbtCodec.CompoundTag(Map.of("translate",new NbtCodec.StringTag(key)));
-        byte[] body=ConnectionPackets.disconnect(PLAY,reason);
+        byte[] body=disconnectTranslation(key);
         var failure=new ProtocolException(key);
         try{e.emit(preceding);}
         catch(IOException saturated){failure.addSuppressed(saturated);} // Existing queue still drains.
         e.reported.compareAndSet(null,failure);
         e.terminal=new Terminal(body,why);
         e.stopInput(null);
+    }
+
+    private static byte[] disconnectTranslation(String key)throws IOException {
+        return ConnectionPackets.disconnect(PLAY,
+                new NbtCodec.CompoundTag(Map.of("translate",new NbtCodec.StringTag(key))));
     }
 
     private void respawn(Exchange e,byte[] packet,TickOutput outputs)throws IOException{
@@ -1023,7 +1027,9 @@ public final class BoundedPlayTranscript {
                 :s.options.trackAtTick(chunk(snapshot),snapshot.profile().body().alive(),policy.serverView(),policy.forcedView()).tracking();
         for(var packet:next.packets())outputs.add(packet);
     }
-    private void finish(Exchange e, CloseReason reason){
+    private void finish(Exchange e, CloseReason reason){finish(e,reason,null);}
+
+    private void finish(Exchange e, CloseReason reason, Terminal farewell){
         if(e.finished||e.closing)return;
         e.closing=true;
         try{
@@ -1039,12 +1045,24 @@ public final class BoundedPlayTranscript {
                     e.reported.compareAndSet(null,failure instanceof IOException io?io:new IOException("Play owner close callback failed",failure));
                 }
             }
-        }finally{e.finished=true;e.done.countDown();if(e.transportLeft)lease.compareAndSet(e,null);}
+        }finally{
+            // Make the farewell visible only after the owner has captured the disconnect snapshot.
+            if(farewell!=null&&e.reported.get()==null)e.terminal=farewell;
+            e.finished=true;e.done.countDown();if(e.transportLeft)lease.compareAndSet(e,null);
+        }
     }
     /** Stop admitting connections and drain/cancel disk, view and owner state on the owner thread. */
-    public void shutdownOnCoordinator(){
+    public void shutdownOnCoordinator(){shutdownOnCoordinator(false);}
+
+    void shutdownOnCoordinator(boolean serverStop){
         bindOwner();stopped=true;
         var e=lease.get();if(e==null||e.finished)return;
-        e.stopInput(null);finish(e,e.terminal!=null?e.terminal.reason():CloseReason.OWNER_SHUTDOWN);
+        Terminal farewell=null;
+        if(serverStop&&e.session!=null&&e.canTrack()){
+            try{
+                farewell=new Terminal(disconnectTranslation("multiplayer.disconnect.server_shutdown"),CloseReason.OWNER_SHUTDOWN);
+            }catch(IOException malformed){e.stopInput(malformed);}
+        }
+        e.stopInput(null);finish(e,e.terminal!=null?e.terminal.reason():CloseReason.OWNER_SHUTDOWN,farewell);
     }
 }

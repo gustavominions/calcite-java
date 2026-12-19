@@ -172,10 +172,14 @@ public final class PreparedCohortService {
         Transfer transfer;
         Future<SavedWorldStart.Landing> landing;
         Slot(long sequence,PreparedCohortListener.Connection connection){this.sequence=sequence;this.connection=connection;}
-        void closeOwner(){
+        void closeOwner(){closeOwner(false);}
+
+        void closeOwner(boolean serverStop){
             if(closed||owner==null)return;
             closed=true;
-            try{owner.close();}catch(RuntimeException error){failure=error;}
+            try{
+                if(serverStop)owner.closeForServerStop();else owner.close();
+            }catch(RuntimeException error){failure=error;}
         }
     }
 
@@ -496,7 +500,7 @@ public final class PreparedCohortService {
                                 failure instanceof IOException io?io:new IOException("transfer callback failed",failure));}
                         slot.landing=null;slot.transfer=null;
                     }
-                    slot.closeOwner();
+                    slot.closeOwner(publishPlayers&&!slot.finished&&slot.failure==null);
                 }
                 if(worldFactory!=null&&!ticketed.isDone())
                     ticketed.completeExceptionally(new IOException("cohort stopped before world initialization"));
@@ -551,7 +555,9 @@ public final class PreparedCohortService {
                 continue;
             }
             if(slot.write==null){
-                var owner=slot.owner;boolean allowed=publishPlayers&&slot.failure==null;
+                var owner=slot.owner;
+                // Native saves these players before sending the shutdown notification.
+                boolean allowed=publishPlayers&&owner!=null&&(slot.failure==null||owner.hasVerifiedServerStopSnapshot());
                 slot.write=storage.submit(()->owner!=null&&owner.flushVerifiedPose(allowed));
             }
             collect(slot,exits);

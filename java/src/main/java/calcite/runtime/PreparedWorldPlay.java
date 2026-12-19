@@ -131,6 +131,8 @@ public final class PreparedWorldPlay implements AutoCloseable {
     private final AtomicBoolean peerUsed = new AtomicBoolean();
     private final AtomicReference<VerifiedJoin> finalized = new AtomicReference<>();
     private volatile boolean verifiedPlayDrained;
+    private volatile boolean verifiedServerStopSnapshot;
+    private boolean serverStopping;
     private volatile boolean stopped;
     private final AtomicReference<Thread> owner = new AtomicReference<>();
     private Entry entry;
@@ -265,6 +267,8 @@ public final class PreparedWorldPlay implements AutoCloseable {
                     else if (entry.freshBook() != null) lease.drainedFreshRecipeBook(source, close, entry.freshBook());
                     else if (editable == null) lease.drained(source, close);
                     else editable.drainPlayback(source, close);
+                    if(serverStopping&&finalized.get()!=null&&close.reason()==BoundedPlayTranscript.CloseReason.OWNER_SHUTDOWN
+                            &&close.failure().isEmpty()&&lease.hasDetachedWrite())verifiedServerStopSnapshot=true;
                 } finally {
                     if (localPresence != null) localPresence.closed(source, close);
                 }
@@ -1176,14 +1180,19 @@ public final class PreparedWorldPlay implements AutoCloseable {
     }
 
     /** Stop and capture the owner snapshot without waiting for or writing on the storage lane. */
-    @Override public void close() {
+    @Override public void close(){close(false);}
+
+    void closeForServerStop(){close(true);}
+
+    private void close(boolean serverStop) {
         bindOwner();
         if (localPresence != null) localPresence.rejectReentry();
         if (stopped) return;
         stopped = true;
+        serverStopping=serverStop;
         try { spawn.shutdownOnCoordinator(); }
         finally {
-            try { play.shutdownOnCoordinator(); }
+            try { play.shutdownOnCoordinator(serverStop); }
             finally { lease.close(); }
         }
     }
@@ -1203,8 +1212,10 @@ public final class PreparedWorldPlay implements AutoCloseable {
         return flushVerifiedPose(true);
     }
 
+    boolean hasVerifiedServerStopSnapshot(){return verifiedServerStopSnapshot;}
+
     boolean flushVerifiedPose(boolean allowed) throws IOException {
-        boolean save=allowed&&verifiedPlayDrained&&lease.hasDetachedWrite();
+        boolean save=allowed&&(verifiedPlayDrained||hasVerifiedServerStopSnapshot())&&lease.hasDetachedWrite();
         if(save)lease.flush();
         else if(lease.hasDrained())lease.discardDrained();
         else lease.close();
