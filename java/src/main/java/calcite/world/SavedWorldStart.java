@@ -776,6 +776,19 @@ public final class SavedWorldStart implements AutoCloseable {
             return SavedWorldStart.this.border(realm.name());
         }
 
+        public enum PlayerSaveOrigin { NO_FILES_AT_PREPARATION, CURRENT, PREVIOUS }
+
+        /** Where the committed placement's saved data came from, without rereading the files. */
+        public PlayerSaveOrigin playerSaveOrigin(Result verified,PlayerPlacement.Join joined)throws ProtocolException{
+            requireDistanceJoin(joined);
+            if(!owner.equals(verified.profile()))throw new ProtocolException("player save belongs to another profile");
+            if(original.isEmpty())return PlayerSaveOrigin.NO_FILES_AT_PREPARATION;
+            return switch(original.orElseThrow().from()){
+                case CURRENT -> PlayerSaveOrigin.CURRENT;
+                case PREVIOUS -> PlayerSaveOrigin.PREVIOUS;
+            };
+        }
+
         public record JoinLevelInfo(PlayLevelInfoPackets.Border border,PlayLevelInfoPackets.Time time,
                                     PlayLevelInfoPackets.Spawn defaultSpawn){}
 

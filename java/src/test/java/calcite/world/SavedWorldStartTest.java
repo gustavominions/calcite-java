@@ -5,6 +5,7 @@ import calcite.runtime.PinnedJoinWire;
 import calcite.runtime.PlayerPlacement;
 import calcite.runtime.PlayerSaveFiles;
 import calcite.runtime.SavedPlayerPosition;
+import calcite.world.SavedWorldStart.Prepared.PlayerSaveOrigin;
 import calcite.wire.*;
 import calcite.wire.LoginConfigurationSession.Result;
 import calcite.wire.NbtCodec.*;
@@ -36,6 +37,17 @@ public final class SavedWorldStartTest {
             var current=world.resolve("players/data/"+PLAYER+".dat");
             byte[] playerBefore=Files.readAllBytes(current);
             var centerBytes=regionBytes(world,DEEP,PLAYER_CHUNK);
+            var oldOnly=new UUID(501,5);var broken=new UUID(501,6);var wrongVersion=new UUID(501,7);
+            Path dir=world.resolve("players/data");
+            var store=new PlayerSaveFiles(dir,Clock.systemUTC());
+            store.save(oldOnly,player());
+            Files.move(dir.resolve(oldOnly+".dat"),dir.resolve(oldOnly+".dat_old"));
+            Files.write(dir.resolve(broken+".dat"),new byte[]{1,2,3});
+            store.save(wrongVersion,player());
+            Files.move(dir.resolve(wrongVersion+".dat"),dir.resolve(wrongVersion+".dat_old"));
+            try(var out=new GZIPOutputStream(Files.newOutputStream(dir.resolve(wrongVersion+".dat")))){
+                out.write(NbtCodec.writeNamed(new Named("",new CompoundTag(Map.of("DataVersion",new IntTag(1))))));
+            }
             try(var start=SavedWorldStart.open(world)){
                 rejects(()->SavedWorldStart.open(world),"already held");
                 equal(start.metadata().name(),"Earlier world");
@@ -55,7 +67,8 @@ public final class SavedWorldStartTest {
                     var registry=PinnedVanillaRegistrySnapshot.load(Path.of(nativeRegistry));
                     checkBridge(start,candidate,registry,centerBytes);
                 }else{
-                    assertAdmitted(candidate.begin(VERIFIED,()->17),candidate,centerBytes);
+                    var admitted=assertAdmitted(candidate.begin(VERIFIED,()->17),candidate,centerBytes);
+                    equal(candidate.playerSaveOrigin(VERIFIED,admitted),PlayerSaveOrigin.CURRENT);
                 }
 
                 var first=start.prepare(result(FIRST,"FirstPlayer"));
@@ -65,10 +78,26 @@ public final class SavedWorldStartTest {
                 equal(joined.dimension(),OVERWORLD);equal(joined.position(),new SavedPlayerPosition.Position(8.5,64,8.5));
                 equal(joined.rotation(),new SavedPlayerPosition.Rotation(91,2));
                 equal(joined.mode(),PlayJoinPackets.GameMode.SURVIVAL);
+                equal(first.playerSaveOrigin(result(FIRST,"FirstPlayer"),joined),PlayerSaveOrigin.NO_FILES_AT_PREPARATION);
+                rejects(()->first.playerSaveOrigin(result(OTHER,"Fallback"),joined),"belongs to another profile");
+                var copied=new PlayerPlacement.Join(joined.player(),joined.entityId(),joined.dimension(),joined.position(),
+                        joined.rotation(),joined.mode(),joined.previousMode(),joined.selectedSlot(),joined.abilities(),
+                        joined.mayBuild(),joined.savedData());
+                rejects(()->first.playerSaveOrigin(result(FIRST,"FirstPlayer"),copied),"committed placement");
 
                 var fallback=start.prepare(result(OTHER,"Fallback"));
                 var restored=fallback.begin(result(OTHER,"Fallback"),()->17);
-                equal(restored.tick(),PlayerPlacement.State.READY);equal(restored.commit(()->103).position(),POSE);
+                equal(restored.tick(),PlayerPlacement.State.READY);
+                var fallbackJoin=restored.commit(()->103);
+                equal(fallbackJoin.position(),POSE);
+                equal(fallback.playerSaveOrigin(result(OTHER,"Fallback"),fallbackJoin),PlayerSaveOrigin.PREVIOUS);
+                var oldResult=result(oldOnly,"PreviousOnly");
+                var old=start.prepare(oldResult);
+                var oldPlacement=old.begin(oldResult,()->17);
+                equal(oldPlacement.tick(),PlayerPlacement.State.READY);
+                equal(old.playerSaveOrigin(oldResult,oldPlacement.commit(()->104)),PlayerSaveOrigin.PREVIOUS);
+                rejects(()->start.prepare(result(broken,"Broken")),"Not in GZIP format");
+                rejects(()->start.prepare(result(wrongVersion,"WrongVersion")),"player data version");
                 try(var files=Files.list(world.resolve("players/data"))){
                     require(files.noneMatch(f->f.getFileName().toString().contains("_corrupted_")),"bootstrap did not make corruption copies");
                 }
@@ -195,7 +224,7 @@ public final class SavedWorldStartTest {
             public void recheckAdmission(Result result){equal(result.profile(),VERIFIED.profile());}
             public int nextEntityId(){allocated.incrementAndGet();return 101;}
             public PlayJoinBootstrap.Bootstrap bootstrap(Result result,PlayerPlacement.Join joined)throws IOException{
-                try{compareJoined(joined,prepared,centerBytes);}catch(Exception e){throw new IOException(e);}
+                try{compareJoined(joined,prepared,centerBytes);equal(prepared.playerSaveOrigin(result,joined),PlayerSaveOrigin.CURRENT);}catch(Exception e){throw new IOException(e);}
                 var prefix=prepared.prefix(registry,result,joined,20,4,5,false);
                 var tab=new PlayRecipePackets.BookTab(false,false);
                 var pos=joined.position();var rot=joined.rotation();
