@@ -186,11 +186,11 @@ final class HistoricalLegacyTrees {
                 m.put("RecordItem",new CompoundTag(Map.of("id",new StringTag(name),"Count",new ByteTag((byte)1))));
             }
         }
-        if ((crosses(from,to,14580) && (NAMEABLE.contains(kind) || !m.containsKey("id"))
-                || crosses(from,to,14880) && kind.equals("minecraft:command_block"))
-                && m.get("CustomName") instanceof StringTag name) {
-            if (name.value().isEmpty()) m.remove("CustomName");
-            else m.put("CustomName",new StringTag(HistoricalFlattenedEntities.textJson(name.value())));
+        if (crosses(from,to,14580) && (NAMEABLE.contains(kind) || !m.containsKey("id"))
+                || crosses(from,to,14880) && kind.equals("minecraft:command_block")) {
+            if (m.get("CustomName") instanceof StringTag name && !name.value().isEmpty())
+                m.put("CustomName",new StringTag(HistoricalFlattenedEntities.textJson(name.value())));
+            else m.remove("CustomName");
         }
         if (crosses(from,to,15000) && c.children().get("id") instanceof StringTag id && id.value().equals("DUMMY"))
             m.put("keepPacked",new ByteTag((byte)1));

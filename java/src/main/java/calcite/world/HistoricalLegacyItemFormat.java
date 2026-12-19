@@ -154,12 +154,14 @@ final class HistoricalLegacyItemFormat {
                 String entity = "minecraft:wither";
                 if (m.get("tag") instanceof CompoundTag tag && tag.children().get("EntityTag") instanceof CompoundTag e
                         && !e.children().containsKey("calcite:unread") && e.children().get("id") instanceof StringTag n)
-                    entity = qualified(n.value());
+                    if (HistoricalFlattenedEntities.known(qualified(n.value()),from)) entity = qualified(n.value());
                 name = Holder.DATA.eggs.getOrDefault(entity,"minecraft:pig_spawn_egg");
                 m.put("id",new StringTag(name));
             }
             if (m.get("tag") instanceof CompoundTag tag && tag.children().get("BlockEntityTag") instanceof CompoundTag block) {
                 String kind = qualified(str(block.children().get("id")));
+                String sourceItem = qualified(id);
+                if (sourceItem.equals("minecraft:noteblock") || sourceItem.equals("minecraft:flower_pot")) kind = sourceItem;
                 if (kind.equals("minecraft:noteblock") || kind.equals("minecraft:flower_pot")) {
                     var t = new LinkedHashMap<>(tag.children()); t.remove("BlockEntityTag"); m.put("tag",new CompoundTag(t));
                 }

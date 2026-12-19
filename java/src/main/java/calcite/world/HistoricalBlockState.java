@@ -80,8 +80,9 @@ public final class HistoricalBlockState {
 
     /** Apply only fixes in the requested version-key interval. */
     static CompoundTag upgradeBetween(CompoundTag state,int after,int upto) {
-        if(after<FIRST_VERSION*10||upto<after)throw new IllegalArgumentException("invalid block state interval");
+        if(after<990||upto<after)throw new IllegalArgumentException("invalid block state interval");
         if(after>=LOWERCASE_FIELDS*10)return state;
+        if (within(after,upto,14500)) state = HistoricalTemplatePalette.upgrade(state);
         var fields = new LinkedHashMap<>(state.children());
         if (fields.get("Name") instanceof StringTag tag) {
             String name = tag.value();

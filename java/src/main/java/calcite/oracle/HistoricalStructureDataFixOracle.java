@@ -21,9 +21,9 @@ final class HistoricalStructureDataFixOracle {
             var decoded = SavedDataFixOracle.decode(input,blobs);
             var root = decoded.root();
             var fields = root.children();
-            int from = decoded.version();
+            int from = !input.containsKey("version") && !fields.containsKey("DataVersion") ? 500 : Math.max(99,decoded.version());
             int to = MinecraftProtocol.DATA_VERSION;
-            if (from < HistoricalBlockState.FIRST_VERSION || from >= to
+            if (from >= to
                     || !triple(fields.get("size"),true) || !(fields.get("blocks") instanceof ListTag blocks)
                     || HistoricalTerrainDataFixOracle.interactive(root)) throw outside();
 
@@ -35,7 +35,8 @@ final class HistoricalStructureDataFixOracle {
                     throw outside();
                 last = Math.max(last,state.value());
                 if (row.children().containsKey("nbt")) {
-                    if (!(row.children().get("nbt") instanceof CompoundTag typed) || !supportedBlock(typed,from)) throw outside();
+                    if (from < 1343 || !(row.children().get("nbt") instanceof CompoundTag typed)
+                            || !supportedBlock(typed,from)) throw outside();
                     nbt = true;
                 }
             }
@@ -48,7 +49,7 @@ final class HistoricalStructureDataFixOracle {
                     nbt = true;
                 }
             }
-            if (!nbt) throw outside();
+            if (!nbt && from >= HistoricalBlockState.FIRST_VERSION) throw outside();
             if (fields.containsKey("palettes")) {
                 if (!(fields.get("palettes") instanceof ListTag all) || all.elements().isEmpty()) throw outside();
                 for (Tag palette : all.elements()) if (!palette(palette,last)) throw outside();
@@ -71,28 +72,30 @@ final class HistoricalStructureDataFixOracle {
 
     private static boolean supportedBlock(CompoundTag block,int from) {
         String kind = id(block);
-        if (kind.isEmpty() || kind.indexOf(':') >= 0 || UNPORTABLE_BLOCKS.contains(kind)) return false;
+        if (kind.isEmpty()) return block.children().keySet().equals(Set.of("CustomName"))
+                && block.children().get("CustomName") instanceof StringTag;
+        if (kind.indexOf(':') >= 0 || UNPORTABLE_BLOCKS.contains(kind)) return false;
         if (kind.equals("mob_spawner") && from < 2831) return false;
-        if ((kind.equals("chest") || kind.equals("trapped_chest")) && !ordinaryItems(block)) return false;
+        if ((kind.equals("chest") || kind.equals("trapped_chest")) && !ordinaryItems(block,from)) return false;
         if (kind.equals("sign") || kind.equals("hanging_sign")) return simpleSign(block,from);
-        if (kind.equals("banner") && block.children().get("CustomName") instanceof StringTag name && from < 4290) {
+        if (kind.equals("banner") && block.children().get("CustomName") instanceof StringTag name && from >= 1458 && from < 4290) {
             try { JsonReader.parseTree(name.value()); }
             catch (IllegalArgumentException invalid) { return false; }
         }
         return true;
     }
 
-    private static boolean ordinaryItems(Tag raw) {
+    private static boolean ordinaryItems(Tag raw,int from) {
         if (raw instanceof CompoundTag compound) {
             var fields = compound.children();
             if (fields.containsKey("Items") && (!(fields.get("Items") instanceof ListTag items)
                     || !items.elements().stream().allMatch(v -> v instanceof CompoundTag c
                     && !c.children().containsKey("")))) return false;
             // Old item-tag rereads involving embedded entity choices require their own migration.
-            if (fields.containsKey("EntityTag")) return false;
-            return fields.values().stream().allMatch(HistoricalStructureDataFixOracle::ordinaryItems);
+            if (fields.containsKey("EntityTag") && from >= 1458) return false;
+            return fields.values().stream().allMatch(v -> ordinaryItems(v,from));
         }
-        return !(raw instanceof ListTag list) || list.elements().stream().allMatch(HistoricalStructureDataFixOracle::ordinaryItems);
+        return !(raw instanceof ListTag list) || list.elements().stream().allMatch(v -> ordinaryItems(v,from));
     }
 
     private static boolean simpleSign(CompoundTag sign,int from) {
@@ -124,6 +127,7 @@ final class HistoricalStructureDataFixOracle {
     }
 
     private static boolean supportedEntity(Tag raw,int from) {
+        if (from < 1343) return HistoricalStructureData.unreadEarlyEntity(raw,from);
         if (!HistoricalTerrainDataFixOracle.supportedEntity(raw,from) || !(raw instanceof CompoundTag entity)) return false;
         String kind = id(entity);
         if (kind.equals("area_effect_cloud") || kind.equals("spawner_minecart") && from < 2831) return false;

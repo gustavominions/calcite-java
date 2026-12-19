@@ -131,6 +131,10 @@ public final class HistoricalChunkPalette {
         Tables t = Holder.TABLES;
         return state(index >= 0 && index < 4096 ? t.flat(index) : t.flat(0));
     }
+    static CompoundTag legacyTemplateState(int index) {
+        String value = Holder.TABLES.states[index];
+        return value == null || value.isEmpty() || value.equals("%%FILTER_ME%%") ? null : state(value);
+    }
     private static boolean flag(Tag tag) { return number(tag) != 0; }
     private static int entityNumber(Tag tag,String key) {
         return tag instanceof CompoundTag c ? number(c.children().get(key)) : 0;
