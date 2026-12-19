@@ -18,7 +18,33 @@ import java.util.Objects;
 import java.util.Optional;
 
 /** Detached initial packets and player tag fragment, for an explicitly absent prepared save. */
-record PreparedFreshRecipeBook(PreparedJoinPresentation.Recipes packets, CompoundTag playerData) {
+public final class PreparedFreshRecipeBook {
+    private final Prepared saved;
+    private final Result acknowledged;
+    private final PlayerPlacement.Join placed;
+    private final PreparedJoinPresentation.Recipes packets;
+    private final CompoundTag playerData;
+
+    private PreparedFreshRecipeBook(Prepared saved, Result acknowledged, PlayerPlacement.Join placed,
+            PreparedJoinPresentation.Recipes packets, CompoundTag playerData) {
+        this.saved = saved;
+        this.acknowledged = acknowledged;
+        this.placed = placed;
+        this.packets = packets;
+        this.playerData = playerData;
+    }
+
+    PreparedJoinPresentation.Recipes packets() { return packets; }
+    CompoundTag playerData() { return playerData; }
+
+    /** Recheck this exact placement on its owner lane before offering the fragment to storage. */
+    public CompoundTag boundPlayerData(Prepared prepared, Result owner) throws ProtocolException {
+        if (prepared != saved || owner != acknowledged ||
+                prepared.playerSaveOrigin(owner, placed) != Prepared.PlayerSaveOrigin.NO_FILES_AT_PREPARATION)
+            throw new ProtocolException("fresh recipe book belongs to another prepared admission");
+        return playerData;
+    }
+
     static Optional<PreparedFreshRecipeBook> fromNoFiles(PinnedStockRecipeUpdate stock, PinnedStockRecipeBook catalog,
             Prepared saved, Result acknowledged, PlayerPlacement.Join placed) throws ProtocolException {
         Objects.requireNonNull(stock, "verified stock recipe update");
@@ -33,6 +59,6 @@ record PreparedFreshRecipeBook(PreparedJoinPresentation.Recipes packets, Compoun
         var book = PlayerRecipeBook.fromSaved(catalog.catalog(), playerData).orElseThrow();
         var packets = new PreparedJoinPresentation.Recipes(
                 stock.update(), book.settings(), PlayRecipeBookPackets.packAdd(book.snapshot()));
-        return Optional.of(new PreparedFreshRecipeBook(packets, playerData));
+        return Optional.of(new PreparedFreshRecipeBook(saved, acknowledged, placed, packets, playerData));
     }
 }

@@ -11,6 +11,8 @@ import calcite.wire.LoginConfigurationSession.VerifiedPreparation;
 import calcite.wire.PlayBlockUsePackets;
 import calcite.wire.PlayContainerPackets;
 import calcite.wire.PlayJoinBootstrap;
+import calcite.wire.PinnedStockRecipeBook;
+import calcite.wire.PinnedStockRecipeUpdate;
 import calcite.wire.PlayJoinPackets;
 import calcite.wire.PlayLevelInfoPackets;
 import calcite.wire.PlayPreChunkJoin;
@@ -57,7 +59,8 @@ public final class PreparedWorldPlay implements AutoCloseable {
     }
 
     private record Entry(PlayerPlacement.Join join, AuthoritativeMovement motion, PlayPreChunkJoin tail,
-                         PlayContainerPackets.ContentUpdate<Stack> stock, List<byte[]> beforeChunks) {}
+                         PlayContainerPackets.ContentUpdate<Stack> stock, List<byte[]> beforeChunks, PreparedFreshRecipeBook freshBook) {}
+    private record FreshRecipes(PinnedStockRecipeUpdate update, PinnedStockRecipeBook catalog) {}
     private record VerifiedJoin(VerifiedFinish finish, boolean clientOptions) {
         Result result() { return finish.result(); }
     }
@@ -69,6 +72,8 @@ public final class PreparedWorldPlay implements AutoCloseable {
     private final PreparedWorldEdit editable;
     private final boolean dryWalking;
     private final boolean peerPlacement;
+    private final FreshRecipes freshRecipes;
+    private volatile boolean localPlayDrained;
     private final ConfigSpawnBridge spawn;
     private final BoundedPlayTranscript play;
     private final AtomicBoolean peerUsed = new AtomicBoolean();
@@ -108,26 +113,41 @@ public final class PreparedWorldPlay implements AutoCloseable {
                                              IntSupplier entityIds, JoinPackets packets,
                                              SavedOrdinaryPlacement.Site approvedSite, boolean dryWalking,
                                              boolean peerPlacement) throws IOException {
+        return prepare(world, admitted, random, entityIds, packets, approvedSite, dryWalking, peerPlacement, null);
+    }
+
+    /** Scope the initial book and its first save to this explicitly prepared ordinary local peer. */
+    static PreparedWorldPlay prepareLocalFreshRecipeBook(SavedWorldStart world, Result admitted, LongSupplier random,
+            IntSupplier entityIds, JoinPackets packets, PinnedStockRecipeUpdate update, PinnedStockRecipeBook catalog)
+            throws IOException {
+        return prepare(world, admitted, random, entityIds, packets, null, false, false,
+                new FreshRecipes(Objects.requireNonNull(update), Objects.requireNonNull(catalog)));
+    }
+
+    private static PreparedWorldPlay prepare(SavedWorldStart world, Result admitted, LongSupplier random,
+            IntSupplier entityIds, JoinPackets packets, SavedOrdinaryPlacement.Site approvedSite, boolean dryWalking,
+            boolean peerPlacement, FreshRecipes freshRecipes) throws IOException {
         Objects.requireNonNull(random); Objects.requireNonNull(entityIds); Objects.requireNonNull(packets);
         var lease = approvedSite == null ? world.reservePlayer(admitted) : world.reserveEditablePlayer(admitted);
         try {
             var prepared=lease.prepare();
             if(dryWalking)prepared.requireDryWalkingCohort();
             return new PreparedWorldPlay(world, admitted, lease, prepared, random, entityIds, packets, approvedSite,
-                    dryWalking, peerPlacement);
+                    dryWalking, peerPlacement, freshRecipes);
         }
         catch (IOException | RuntimeException e) { lease.close(); throw e; }
     }
 
     private PreparedWorldPlay(SavedWorldStart world, Result admitted, SavedWorldStart.PlayerSession lease, SavedWorldStart.Prepared prepared,
                               LongSupplier random, IntSupplier entityIds, JoinPackets packets, SavedOrdinaryPlacement.Site approvedSite,
-                              boolean dryWalking, boolean peerPlacement) {
+                              boolean dryWalking, boolean peerPlacement, FreshRecipes freshRecipes) {
         this.world = world;
         this.admitted = admitted;
         this.lease = lease;
         this.prepared = prepared;
         this.dryWalking = dryWalking;
         this.peerPlacement = peerPlacement;
+        this.freshRecipes = freshRecipes;
         editable = approvedSite == null ? null : new PreparedWorldEdit(world, admitted, lease, prepared, approvedSite);
         spawn = new ConfigSpawnBridge(new ConfigSpawnBridge.Host() {
             @Override public PlayerPlacement begin(Result source) throws IOException { return prepared.begin(source, random); }
@@ -144,7 +164,8 @@ public final class PreparedWorldPlay implements AutoCloseable {
         play = new BoundedPlayTranscript(new BoundedPlayTranscript.Host() {
             @Override public BoundedPlayTranscript.Session open(Result source) throws IOException { return openPlay(source); }
             @Override public void closed(Result source, BoundedPlayTranscript.CloseInfo close) throws IOException {
-                if (editable == null) lease.drained(source, close);
+                if (entry.freshBook() != null) lease.drainedFreshRecipeBook(source, close, entry.freshBook());
+                else if (editable == null) lease.drained(source, close);
                 else editable.drainPlayback(source, close);
             }
         }, 8, 8, WAIT);
@@ -170,6 +191,15 @@ public final class PreparedWorldPlay implements AutoCloseable {
         var position = PlayJoinBootstrap.readPosition(PlayMotionBinding.encodeTeleport(teleport));
         var presentation = Objects.requireNonNull(packets.snapshot(source, prepared, joined, position));
         var bootstrap = presentation.bootstrap();
+        PreparedFreshRecipeBook freshBook = null;
+        if (freshRecipes != null) {
+            if (finalized.get() != null) throw new IOException("fresh recipe continuity is local only");
+            freshBook = PreparedFreshRecipeBook.fromNoFiles(freshRecipes.update(), freshRecipes.catalog(),
+                    prepared, source, joined).orElseThrow(()->new IOException("fresh recipe continuity needs an absent save"));
+            var recipes = freshBook.packets();
+            bootstrap = new PlayJoinBootstrap.Bootstrap(bootstrap.prefix(), recipes.update(), bootstrap.permissions(),
+                    bootstrap.commands(), recipes.settings(), recipes.book(), bootstrap.position(), bootstrap.data());
+        }
         if (!position.equals(bootstrap.position()) || bootstrap.prefix().login().chunkRadius() != VIEW_RADIUS ||
                 bootstrap.prefix().login().spawn().mode() != joined.mode() ||
                 !bootstrap.prefix().abilities().equals(joined.abilities()) || bootstrap.prefix().heldSlot() != joined.selectedSlot())
@@ -197,7 +227,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
             encoded.addAll(tail.encode(source.profile(), joined.entityId(), stock));
             beforeChunks = List.copyOf(encoded);
         }
-        entry = new Entry(joined, motion, tail, stock, beforeChunks);
+        entry = new Entry(joined, motion, tail, stock, beforeChunks, freshBook);
         return bootstrap;
     }
 
@@ -258,6 +288,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
             var bootstrap = pending.admit(admitted);
             peer.joined(bootstrap, entry.beforeChunks());
             play.run(admitted, peer);
+            localPlayDrained = true;
         }
     }
 
@@ -381,6 +412,8 @@ public final class PreparedWorldPlay implements AutoCloseable {
     public void flush() throws IOException {
         if (finalized.get() != null && !verifiedPlayDrained)
             throw new IOException("verified Play did not finish draining its transport");
+        if (freshRecipes != null && !localPlayDrained)
+            throw new IOException("fresh recipe local Play did not finish draining its writer");
         lease.flush();
     }
 

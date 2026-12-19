@@ -148,6 +148,8 @@ public final class PreparedLearnedJoinRecipesTest {
                 for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) Files.delete(path);
             }
         }
+        PreparedFreshRecipeContinuityFixture.exercise(registry,properties,cuts,catalog,update,nativeBook.get("fresh-settings"),
+                nativeBook.get("fresh-add"),nativeBook.get("fresh-saved"));
         System.out.println("Prepared saved recipe join: four native saved sequences and detached fresh native NBT/packets matched; seven invalid saves and wrong bindings refused");
     }
 

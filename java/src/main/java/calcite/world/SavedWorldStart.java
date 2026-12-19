@@ -10,6 +10,7 @@ import calcite.runtime.PlaySavedRealmTransfer;
 import calcite.runtime.PlayerChunkView;
 import calcite.runtime.PlayRegistryResume;
 import calcite.runtime.PlayerSaveFiles;
+import calcite.runtime.PreparedFreshRecipeBook;
 import calcite.runtime.SavedPlayerPosition;
 import calcite.runtime.StockPlayerSlots;
 import calcite.wire.ScalarItemStacks.Stack;
@@ -293,26 +294,34 @@ public final class SavedWorldStart implements AutoCloseable {
 
         /** Call from BoundedPlayTranscript.Host.closed for the same owner's exact admission. */
         public void drained(Result authenticated,BoundedPlayTranscript.CloseInfo close)throws IOException {
-            capture(authenticated,close,null);
+            capture(authenticated,close,null,null);
+        }
+
+        /** Freeze the explicitly selected initial book along with this pose-only owner's close. */
+        public void drainedFreshRecipeBook(Result authenticated,BoundedPlayTranscript.CloseInfo close,
+                                           PreparedFreshRecipeBook book)throws IOException{
+            if(editing)throw new IOException("initial recipe book requires a pose-only owner");
+            capture(authenticated,close,null,Objects.requireNonNull(book));
         }
 
         /** Atomically retain owner-backed ordinary stock plus pose. No cursor, crafting grid or equipment is discarded. */
         public void drainedStock(Result authenticated,BoundedPlayTranscript.CloseInfo close,
                                  PlayerInventory<Stack> authoritative,Stack cursor)throws IOException{
-            capture(authenticated,close,new StockClose(Objects.requireNonNull(authoritative),cursor,-1));
+            capture(authenticated,close,new StockClose(Objects.requireNonNull(authoritative),cursor,-1),null);
         }
 
         /** Explicit editable route: selection, stock, pose and owner terrain freeze together after drain. */
         public void drainedEditedStock(Result authenticated,BoundedPlayTranscript.CloseInfo close,
                                        PlayerInventory<Stack> authoritative,Stack cursor,int selected)throws IOException{
             if(selected<0||selected>=PlayerInventory.HOTBAR_SLOTS)throw new IOException("invalid edited stock selection");
-            capture(authenticated,close,new StockClose(Objects.requireNonNull(authoritative),cursor,selected));
+            capture(authenticated,close,new StockClose(Objects.requireNonNull(authoritative),cursor,selected),null);
         }
 
-        private void capture(Result authenticated,BoundedPlayTranscript.CloseInfo close,StockClose stock)throws IOException{
+        private void capture(Result authenticated,BoundedPlayTranscript.CloseInfo close,StockClose stock,
+                             PreparedFreshRecipeBook book)throws IOException{
             if(phase.get()!=PlayerSessionPhase.LIVE)throw new IOException("verified player session is not live");
             if(editing!=(stock!=null&&stock.selection()>=0))throw new IOException("saved edit owner requires its complete stock/pose close");
-            try{detached=prepared.capturePose(authenticated,close,stock);}
+            try{detached=prepared.capturePose(authenticated,close,stock,book);}
             catch(IOException|RuntimeException failure){
                 if(editing&&prepared.detached)phase.set(PlayerSessionPhase.FAILED);
                 throw failure;
@@ -878,9 +887,10 @@ public final class SavedWorldStart implements AutoCloseable {
         /** Freeze the coordinator's clean close pose. Call write() later on the serialized storage lane. */
         public Optional<PlayerPoseWrite> detachPose(Result verified,BoundedPlayTranscript.CloseInfo close)throws IOException{
             if(continuity!=null)throw new IOException("continuity world requires the verified player's drain path");
-            return capturePose(verified,close,null);
+            return capturePose(verified,close,null,null);
         }
-        private Optional<PlayerPoseWrite> capturePose(Result verified,BoundedPlayTranscript.CloseInfo close,StockClose stock)throws IOException{
+        private Optional<PlayerPoseWrite> capturePose(Result verified,BoundedPlayTranscript.CloseInfo close,StockClose stock,
+                                                      PreparedFreshRecipeBook book)throws IOException{
             check();
             var current=close.savedRealm().orElse(null);
             if(detached||anchor==null||!anchor.sameAdmission(current)||!owner.equals(verified.profile()))
@@ -907,6 +917,11 @@ public final class SavedWorldStart implements AutoCloseable {
                         stock.cursor()!=null)
                     throw new IOException("saved stock requires unchanged survival realm and an empty cursor");
                 retained=StockPlayerSlots.write(data,stock.inventory(),selected);
+            }
+            if(book!=null){
+                var fields=new LinkedHashMap<>(retained.children());
+                fields.put("recipeBook",book.boundPlayerData(this,verified).children().get("recipeBook"));
+                retained=new CompoundTag(fields);
             }
             var pose=PlayerSaveFiles.withPose(retained,current.dimension(),new SavedPlayerPosition.Position(p.x(),p.y(),p.z()),
                     new SavedPlayerPosition.Rotation(r.yaw(),r.pitch()));
