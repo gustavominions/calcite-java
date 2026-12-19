@@ -90,6 +90,10 @@ final class DensitySliceReader {
 
     private DirectDensitySlice.Root arithmetic(Map<?,?> node, int depth) {
         String kind = kind(node);
+        if (kind.equals("lerp")) {
+            return DensityLerp.compile(input(node.get("alpha"), depth + 1),
+                    input(node.get("first"), depth + 1), input(node.get("second"), depth + 1));
+        }
         if (kind.equals("clamp")) {
             var child = input(node.get("input"), depth + 1);
             float min = literalNumber(node.get("min")), max = literalNumber(node.get("max"));
@@ -131,7 +135,7 @@ final class DensitySliceReader {
                     DensityUnary.bounds(Float.NEGATIVE_INFINITY, Float.POSITIVE_INFINITY), (x, y, z) -> 0f);
             case "noise" -> noise(node);
             case "sub" -> arithmetic ? arithmetic(node, depth) : shiftedDistance(node);
-            case "add", "mul", "div", "min", "max", "clamp" -> {
+            case "add", "mul", "div", "min", "max", "clamp", "lerp" -> {
                 if (!arithmetic) throw new UnsupportedOperationException("expected a stock unary density input");
                 yield arithmetic(node, depth);
             }

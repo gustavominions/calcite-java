@@ -3,7 +3,7 @@ package calcite.world;
 import java.util.List;
 import java.util.Map;
 
-/** The stock binary arithmetic and clamp family, with bounded direct children. */
+/** Bounded stock binary arithmetic, clamp and linear interpolation. */
 public final class DensityArithmeticSlice {
     private DensityArithmeticSlice() {}
 

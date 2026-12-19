@@ -37,6 +37,14 @@ public final class ArithmeticDensityProfileTest {
         Object wide = 0;
         for (int i = 0; i < 11; i++) wide = binary("add", wide, wide);
         check(false, envelope(wide));
+        var lerp = Map.of("type", "minecraft:lerp", "alpha", clamp, "first", -0.0, "second", noise);
+        check(true, envelope(lerp));
+        check(true, envelope(binary("add", lerp, 1)));
+        var extended = new HashMap<String,Object>(lerp);
+        extended.put("settings", "minecraft:overworld");
+        check(false, envelope(extended));
+        check(false, envelope(Map.of("type", "lerp", "alpha", 0, "first", 1,
+                "second", Map.of("type", "cache", "input", 2))));
         rounding();
         power();
         selectors();

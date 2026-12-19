@@ -15,6 +15,7 @@ final class ArithmeticDensityProfile {
     private static final Set<String> INPUT = Set.of("seed", "legacy_random", "cached", "functions", "ops");
     private static final Set<String> BINARY = Set.of("add", "sub", "mul", "div", "min", "max");
     private static final Set<String> BINARY_FIELDS = Set.of("type", "left", "right");
+    private static final Set<String> LERP_FIELDS = Set.of("type", "alpha", "first", "second");
     private static final Set<String> CLAMP_FIELDS = Set.of("type", "input", "min", "max");
     private static final Set<String> SLICE_FIELDS = Set.of("type", "axis", "coordinate", "input");
     private static final Set<String> AXES = Set.of("x", "y", "z");
@@ -98,6 +99,9 @@ final class ArithmeticDensityProfile {
     }
 
     private boolean arithmetic(Map<?, ?> node, String type, int depth) {
+        if (type.equals("lerp")) return node.keySet().equals(LERP_FIELDS)
+                && child(node.get("alpha"), depth + 1) && child(node.get("first"), depth + 1)
+                && child(node.get("second"), depth + 1);
         if (type.equals("clamp")) return node.keySet().equals(CLAMP_FIELDS)
                 && scalar(node.get("min")) && scalar(node.get("max")) && child(node.get("input"), depth + 1);
         return BINARY.contains(type) && node.keySet().equals(BINARY_FIELDS)

@@ -144,24 +144,31 @@ flag by itself remains at 68. Neither result closes a density gate.
 ## Arithmetic density slice
 
 `DensityArithmeticSlice` reads stock add, subtract, multiply, divide,
-minimum, maximum and clamp. Roots can use the same bounded named-noise
-and leaf inputs as the unary slice and can compose unary, binary and
-clamp nodes. Ranges, constant-side sampling, signed zeros and normal
-point versus volume results follow the original. The existing compiled
-router graphs are unchanged; their noise table adds the remaining
-pinned normal-noise definitions after the existing entries.
+minimum, maximum, clamp and linear interpolation. Roots can use the same
+bounded named-noise and leaf inputs as the unary slice and can compose
+unary, binary, clamp and `lerp` nodes. At alpha zero (including negative
+zero) and one, the sampler reads only the selected endpoint. Otherwise it uses the
+original three binary32 operations without clamping alpha. Ranges include
+all endpoint intervals and preserve the stock infinite-bound and NaI
+rules. Constant-side sampling, signed zeros and point versus volume
+results follow the original. The existing compiled router graphs are
+unchanged, and the named definitions remain pinned to the stock pack.
 
 The standalone test verifies all 59 generated arithmetic cases
 (141,998 samples) against recorded strict-math Vanilla hashes and the
 same outputs from the receipt-verified native adapter. An independent
 native fixture matrix adds 924 composed expressions and 6,468 samples
 around interval bounds, constant order, infinity, NaI and signed zero.
-This slice does not enable arbitrary density nodes or live generation.
+Nine interpolation cases (18,720 samples) match both recorded
+strict-math Vanilla and a fresh run of the receipt-verified native
+adapter, including a nested interpolation and an infinite-alpha range.
+With all eight density flags, 405 of 842 cases match on both references,
+up from 396 with no regression. This slice does not enable live generation.
 
-`--density-arithmetic-slice` exposes one supported arithmetic or clamp
-root in the default context. Custom settings, multiple roots, density
-references and unsupported child shapes remain unimplemented. It is
-separate from the direct and unary flags.
+`--density-arithmetic-slice` exposes one supported arithmetic, clamp or
+interpolation root in the default context. Custom settings, multiple
+roots, density references and unsupported child shapes remain
+unimplemented. It is separate from the direct and unary flags.
 
 ```sh
 python3 tools/parity_inventory.py --upstream "$PINNED_UPSTREAM" \
@@ -169,8 +176,9 @@ python3 tools/parity_inventory.py --upstream "$PINNED_UPSTREAM" \
   --density-arithmetic-slice --probe density --gate observe --report target/density-arithmetic.json
 ```
 
-With the verified local game bundle in the native checkout, the selected
-sweep matches 68 of 842 cases on both axes: 59 dedicated cases, six other
+Before linear interpolation was added, the selected sweep with the
+verified local game bundle in the native checkout matched 68 of 842
+cases on both axes: 59 dedicated cases, six other
 generated trees, and three division or NaN edge cases. With all three
 flags enabled, 263 match and 579 remain unimplemented.
 

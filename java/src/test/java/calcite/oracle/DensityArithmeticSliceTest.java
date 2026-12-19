@@ -22,22 +22,52 @@ public final class DensityArithmeticSliceTest {
         var source = Json.object(Json.parse(Files.readString(repo.resolve("cases/density/generated.json"))));
         var expected = Json.object(Json.object(Json.parse(Files.readString(repo.resolve("expected/26.4.1/density.json"))))
                 .get("hashes"));
-        int count = 0, samples = 0;
+        int count = 0, samples = 0, lerpCount = 0, lerpSamples = 0;
         for (var raw : (List<?>)source.get("cases")) {
             var row = Json.object(raw);
             String id = (String)row.get("id");
             String[] parts = id.split("-", 3);
-            if (parts.length != 3 || !parts[0].equals("type") || !TYPES.contains(parts[1])) continue;
+            boolean lerp = id.equals("type-lerp") || id.startsWith("type-lerp-")
+                    || id.equals("tree-58") || id.equals("rejected-lerp-infinite-alpha");
+            if (!lerp && (parts.length != 3 || !parts[0].equals("type") || !TYPES.contains(parts[1]))) continue;
+            var input = Json.object(row.get("input"));
+            if (!ArithmeticDensityProfile.accepts(input)) throw new AssertionError("fixture not admitted: " + id);
             var spec = (List<?>)((List<?>)row.get("blobs")).getFirst();
-            var result = DensityArithmeticSlice.run(Json.object(row.get("input")), List.of(DensitySliceFixtures.points(spec)));
+            var result = DensityArithmeticSlice.run(input, List.of(DensitySliceFixtures.points(spec)));
             DensitySliceFixtures.check(id, (String)expected.get(id), result.output(), result.blobs());
-            samples += result.blobs().getFirst().length / 4;
-            count++;
+            int n = result.blobs().getFirst().length / 4;
+            if (lerp) {
+                lerpSamples += n;
+                lerpCount++;
+            } else {
+                samples += n;
+                count++;
+            }
         }
         if (count != 59 || samples != 141998) throw new AssertionError("incomplete arithmetic fixture");
+        if (lerpCount != 9 || lerpSamples != 18720) throw new AssertionError("incomplete lerp fixture: " + lerpSamples);
+        endpoints();
         authored();
         reject();
-        System.out.println("Density arithmetic: 59 sealed cases and 924 authored expressions match");
+        System.out.println("Density arithmetic: 68 sealed cases and 924 authored expressions match");
+    }
+
+    private static void endpoints() {
+        var nai = unary("sqrt", -1L);
+        for (var lerp : List.of(
+                Map.of("type", "lerp", "alpha", -0.0, "first", -0.0, "second", nai),
+                Map.of("type", "lerp", "alpha", 1L, "first", nai, "second", -0.0))) {
+            var input = Map.of("seed", "1", "legacy_random", false, "cached", true,
+                    "functions", List.of(Map.of("function", lerp)),
+                    "ops", List.of(Map.of("fn", 0L, "points", 1L),
+                            Map.of("fn", 0L, "volume", List.of(1L, 2L, 1L, 0L, -1L, 0L, 1L, 1L, 1L))));
+            var result = DensityArithmeticSlice.run(input, List.of(new byte[12]));
+            var out = ByteBuffer.wrap(result.blobs().getFirst());
+            for (int i = 0; i < 3; i++) if (out.getInt() != 0x80000000)
+                throw new AssertionError("lerp endpoint did not preserve negative zero beside NaI");
+            if (out.hasRemaining() || Json.object(((List<?>)result.output().get("functions")).getFirst()).get("range") != null)
+                throw new AssertionError("lerp endpoint changed the framing or the NaI range");
+        }
     }
 
     private static void authored() throws Exception {
