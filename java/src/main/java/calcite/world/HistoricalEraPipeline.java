@@ -62,7 +62,16 @@ public final class HistoricalEraPipeline {
         Tag result = from < 3819 ? HistoricalLegacyTrees.entity(input,from,Math.min(to,3819),0) : input;
         if (to <= 3819) return result;
         if (from < 4769) result = HistoricalTypedTrees.entity(result,Math.max(from,3819),Math.min(to,4769));
-        return to > 4769 ? HistoricalModernData.entity(result,Math.max(from,4769),to) : result;
+        if (to > 4769) result = HistoricalModernData.entity(result,Math.max(from,4769),to);
+        // The 4420 cast keeps the original Particle field in the remainder.
+        if(from*10<38184&&to>=4420&&input instanceof CompoundTag old
+                &&old.children().get("Particle") instanceof StringTag particle&&result instanceof CompoundTag fixed
+                &&fixed.children().containsKey("custom_particle")) {
+            var fields=new LinkedHashMap<>(fixed.children());
+            fields.put("Particle",particle);
+            result=new CompoundTag(fields);
+        }
+        return result;
     }
 
     /** Upgrade a block entity and its typed item and entity fields. */

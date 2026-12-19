@@ -173,6 +173,7 @@ public final class HistoricalBlockFormatFix {
         if (!HistoricalEntityIds.ALL.contains(kind)) return raw;
         Tag fixed = crosses(from,to,38182) && kind.equals("minecraft:arrow") ? arrow(raw) : raw;
         var m = new LinkedHashMap<>(((CompoundTag)fixed).children());
+        if (kind.equals("minecraft:area_effect_cloud")) HistoricalParticleFix.upgrade(m,from,to);
         if (crosses(from,to,38186) && kind.equals("minecraft:area_effect_cloud")) {
             Tag color = m.remove("Color"), effects = m.remove("effects"), potion = m.remove("Potion");
             var contents = new LinkedHashMap<String,Tag>();
