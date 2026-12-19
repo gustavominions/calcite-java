@@ -73,7 +73,7 @@ final class LegacyProgressTables {
         return TABLES.legacy.get(group).get(name);
     }
 
-    private static String flatten(String group, String name) {
+    static String flatten(String group, String name) {
         return TABLES.legacy.get(group).getOrDefault(name, name);
     }
 

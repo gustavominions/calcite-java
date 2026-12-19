@@ -6,6 +6,9 @@ package calcite.oracle;
 
 import calcite.data.JsonReader;
 import calcite.wire.NbtCodec.*;
+import calcite.wire.MinecraftProtocol;
+import calcite.world.HistoricalItemAttributes;
+import calcite.world.HistoricalItemTooltips;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -45,10 +48,9 @@ final class WorldFolderLegacyItems {
             Map.entry(90,"pig"),Map.entry(91,"sheep"),Map.entry(92,"cow"),Map.entry(93,"chicken"),
             Map.entry(94,"squid"),Map.entry(95,"wolf"),Map.entry(96,"mooshroom"),Map.entry(98,"ocelot"),
             Map.entry(100,"horse"),Map.entry(101,"rabbit"),Map.entry(120,"villager"));
-    private static final Set<String> KNOWN_PLAIN=Set.of("stone","stick","firework_rocket","written_book","writable_book",
+    private static final Set<String> KNOWN_PLAIN=Set.of("stone","stick","firework_rocket","written_book","writable_book","enchanted_book",
             "chest","trapped_chest","shulker_box","banner","air");
-    private static final Set<String> UNSUPPORTED_TAGS=Set.of("CanDestroy","CanPlaceOn","AttributeModifiers","Trim",
-            "BlockStateTag","ChargedProjectiles","CustomModelData","Enchantments");
+    private static final Set<String> UNSUPPORTED_TAGS=Set.of("BlockStateTag","ChargedProjectiles","CustomModelData");
     private WorldFolderLegacyItems() {}
 
     /** The input hook emits its warnings before the first sequential datafix runs. */
@@ -97,6 +99,8 @@ final class WorldFolderLegacyItems {
         String item=whole(id.value());
         int rawCount=value(fields.get("Count"),1);
         var stack=new OldStack(fields.get("tag"));
+        int hideFlags=value(stack.take("HideFlags"),0);
+        if((hideFlags & ~(1|2|4|8|16|32|64|128))!=0) throw unsupported("unported historical item tooltip flags");
         int itemDamage=value(fields.get("Damage"),0);
         if(item.equals(M+"spawn_egg")) {
             String found=version<105?CLASSIC_EGGS.get(itemDamage&255):null;
@@ -131,22 +135,39 @@ final class WorldFolderLegacyItems {
             if(stack.tag.containsKey("EntityTag")) throw unsupported("entity tag on a non-egg legacy item");
             if(stack.tag.containsKey("BlockEntityTag"))
                 item=block(stack,item,version,depth);
-            Tag ench=stack.take("ench");
-            if(ench instanceof ListTag list) {
-                var levels=new HashMap<String,Tag>();
-                for(Tag pair:list.elements()) {
-                    if(!(pair instanceof CompoundTag e)) throw unsupported("legacy enchantment entry");
-                    String key=ENCHANTMENTS.get(value(e.children().get("id"),-1));
-                    if(key==null) throw unsupported("legacy enchantment id");
-                    int level=Math.clamp(value(e.children().get("lvl"),0),0,255);
-                    if(level>0) levels.put(M+key,new IntTag(level));
-                }
-                if(!levels.isEmpty()) stack.put("enchantments",new CompoundTag(levels));
-            } else if(ench!=null) throw unsupported("legacy enchantment list");
-            display(stack,version);
             if(item.equals(M+"written_book")||item.equals(M+"writable_book")) book(stack,item,version);
             if(item.equals(M+"firework_rocket")) fireworks(stack);
         }
+        display(stack,version,(hideFlags & 64)!=0);
+        if(version<1494 && stack.tag.get("ench") instanceof ListTag ench) {
+            stack.take("ench");
+            stack.tag=with(stack.tag,"Enchantments",numericEnchantments(ench));
+        }
+        if(version<1494 && stack.tag.get("StoredEnchantments") instanceof ListTag stored)
+            stack.tag=with(stack.tag,"StoredEnchantments",numericEnchantments(stored));
+        enchantments(stack,"Enchantments","enchantments",version,(hideFlags & 1)!=0);
+        if(item.equals(M+"enchanted_book"))
+            enchantments(stack,"StoredEnchantments","stored_enchantments",version,(hideFlags & 32)!=0);
+        if(value(stack.take("Unbreakable"),0)!=0)
+            stack.put("unbreakable",(hideFlags & 4)!=0 ? new CompoundTag(Map.of("show_in_tooltip",new ByteTag((byte)0)))
+                    : new CompoundTag(Map.of()));
+        Tag trim=stack.take("Trim");
+        if(trim instanceof CompoundTag c && (hideFlags & 128)!=0)
+            trim=new CompoundTag(with(c.children(),"show_in_tooltip",new ByteTag((byte)0)));
+        if(trim!=null) stack.put("trim",trim);
+        if((hideFlags & 32)!=0) stack.put("hide_additional_tooltip",new CompoundTag(Map.of()));
+        Tag canDestroy=stack.take("CanDestroy"), canPlace=stack.take("CanPlaceOn");
+        if((canDestroy!=null || canPlace!=null) && stack.tag.containsKey("calcite:untyped_names"))
+            throw unsupported("reserved legacy block-name marker");
+        if(canDestroy!=null) stack.put("can_break",LegacyItemPredicates.component(canDestroy,version,(hideFlags & 8)!=0));
+        if(canPlace!=null) stack.put("can_place_on",LegacyItemPredicates.component(canPlace,version,(hideFlags & 16)!=0));
+        Tag attributes=stack.take("AttributeModifiers");
+        if(attributes!=null) {
+            for(var entry:HistoricalItemAttributes.legacy(attributes,version,(hideFlags & 2)!=0,
+                    MinecraftProtocol.DATA_VERSION).entrySet())
+                stack.components=with(stack.components,entry.getKey(),entry.getValue());
+        }
+        stack.components=fresh(HistoricalItemTooltips.upgrade(stack.components,3818,MinecraftProtocol.DATA_VERSION));
         if(stack.tag.keySet().stream().anyMatch(UNSUPPORTED_TAGS::contains))
             throw unsupported("unported historical item tag");
         if(stack.odd!=null) stack.put("custom_data",stack.odd);
@@ -213,9 +234,53 @@ final class WorldFolderLegacyItems {
         return item;
     }
 
-    private static void display(OldStack stack,int version) {
+    private static ListTag numericEnchantments(ListTag list) {
+        var out=new ArrayList<Tag>();
+        for(Tag raw:list.elements()) {
+            if(raw instanceof CompoundTag entry) {
+                var fields=fresh(entry.children());
+                String key=ENCHANTMENTS.get(value(fields.get("id"),0));
+                fields=with(fields,"id",new StringTag(key==null?"null":M+key));
+                raw=new CompoundTag(fields);
+            }
+            out.add(raw);
+        }
+        return tags(out);
+    }
+
+    private static void enchantments(OldStack stack,String key,String component,int version,boolean hidden) {
+        Tag raw=stack.take(key);
+        var levels=new HashMap<String,Tag>();
+        if(raw instanceof ListTag list) for(Tag entry:list.elements()) {
+            if(!(entry instanceof CompoundTag e) || !(e.children().get("id") instanceof StringTag id)
+                    || !numeric(e.children().get("lvl"))) continue;
+            int level=Math.clamp(value(e.children().get("lvl"),0),0,255);
+            String name=id.value();
+            if(version<3803 && (name.equals("minecraft:sweeping") || name.equals("sweeping")))
+                name="minecraft:sweeping_edge";
+            if(level>0) levels.put(name,new IntTag(level));
+        }
+        if(!levels.isEmpty() || hidden) {
+            var fields=new HashMap<String,Tag>();
+            fields.put("levels",new CompoundTag(levels));
+            if(hidden) fields.put("show_in_tooltip",new ByteTag((byte)0));
+            stack.put(component,new CompoundTag(fields));
+        }
+        if(raw!=null && levels.isEmpty()) stack.put("enchantment_glint_override",new ByteTag((byte)1));
+    }
+
+    private static boolean numeric(Tag tag) {
+        return tag instanceof ByteTag || tag instanceof ShortTag || tag instanceof IntTag || tag instanceof LongTag
+                || tag instanceof FloatTag || tag instanceof DoubleTag;
+    }
+
+    private static void display(OldStack stack,int version,boolean hideDye) {
         Tag raw=stack.tag.get("display");
-        if(raw==null) { stack.take("display");return; }
+        if(raw==null) {
+            if(hideDye) stack.put("dyed_color",new CompoundTag(Map.of("rgb",new IntTag(10511680),
+                    "show_in_tooltip",new ByteTag((byte)0))));
+            return;
+        }
         if(!(raw instanceof CompoundTag map)) throw unsupported("legacy display is not a map");
         var fields=fresh(map.children());
         if(fields.get("Name") instanceof StringTag name) {
@@ -229,9 +294,13 @@ final class WorldFolderLegacyItems {
             }
             stack.put("lore",tags(lines)); fields=with(fields,"Lore",null);
         }
-        if(fields.get("color") instanceof IntTag color) {
-            stack.put("dyed_color",color); fields=with(fields,"color",null);
+        if(numeric(fields.get("color")) || hideDye) {
+            var dye=new HashMap<String,Tag>();
+            dye.put("rgb",new IntTag(value(fields.get("color"),10511680)));
+            if(hideDye) dye.put("show_in_tooltip",new ByteTag((byte)0));
+            stack.put("dyed_color",new CompoundTag(dye));
         }
+        fields=with(fields,"color",null);
         stack.tag=with(stack.tag,"display",fields.isEmpty()?null:new CompoundTag(fields));
     }
 

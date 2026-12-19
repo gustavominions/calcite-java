@@ -7,6 +7,9 @@ import calcite.wire.MinecraftProtocol;
 import calcite.wire.NbtCodec.*;
 import calcite.world.HistoricalEntityUuids;
 import calcite.world.HistoricalEquipmentFix;
+import calcite.world.HistoricalAttributeFix;
+import calcite.world.HistoricalItemAttributes;
+import calcite.world.HistoricalItemTooltips;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -22,9 +25,9 @@ final class WorldFolderPlayers {
     private static final Set<String> PLAIN_ENTITIES=Set.of("minecraft:chicken","minecraft:parrot","minecraft:turtle","minecraft:zombie",
             "minecraft:pig","minecraft:cow","minecraft:bee","minecraft:donkey","minecraft:mule","minecraft:horse",
             "minecraft:skeleton_horse","minecraft:zombie_horse","minecraft:ender_pearl","minecraft:frog");
-    private static final Set<String> UNPORTABLE_PLAYER=Set.of("Attributes","attributes","ActiveEffects","CustomPotionEffects","Effects",
+    private static final Set<String> UNPORTABLE_PLAYER=Set.of("ActiveEffects","CustomPotionEffects","Effects",
             "recipeBook","SleepingX","SleepingY","SleepingZ","enteredNetherPosition","SpawnAngle");
-    private static final Set<String> UNPORTABLE_ENTITY=Set.of("Attributes","attributes","AttributesModifiers",
+    private static final Set<String> UNPORTABLE_ENTITY=Set.of("AttributesModifiers",
             "Riding","ActiveEffects","CustomPotionEffects","Effects","Armor","Trident","BoundingBox");
 
     private final int version;
@@ -54,6 +57,7 @@ final class WorldFolderPlayers {
         if(version<2514) {
             fields=fresh(HistoricalEntityUuids.player(new CompoundTag(fields),version,MinecraftProtocol.DATA_VERSION).children());
         }
+        fields=fresh(HistoricalAttributeFix.upgrade(new CompoundTag(fields),null,version,MinecraftProtocol.DATA_VERSION).children());
         if(version<2537 && fields.get("Dimension") instanceof IntTag d) {
             fields.put("Dimension",new StringTag(d.value()==-1?"minecraft:the_nether":d.value()==1?"minecraft:the_end":"minecraft:overworld"));
         }
@@ -117,6 +121,7 @@ final class WorldFolderPlayers {
         }
         if(version<2516)
             m=fresh(HistoricalEntityUuids.entity(new CompoundTag(m),id,version,MinecraftProtocol.DATA_VERSION).children());
+        m=fresh(HistoricalAttributeFix.upgrade(new CompoundTag(m),id,version,MinecraftProtocol.DATA_VERSION).children());
         if(version<4290 && m.get("CustomName") instanceof StringTag custom) {
             if(custom.value().isEmpty()) m.remove("CustomName");
             else m.put("CustomName",text(custom,version<1458));
@@ -149,7 +154,9 @@ final class WorldFolderPlayers {
         if(version<3818) return WorldFolderLegacyItems.componentize(stack,version,depth);
         var map=fresh(stack.children());
         if(map.get("components") instanceof CompoundTag patches) {
-            var parts=fresh(patches.children());
+            var parts=fresh(HistoricalItemTooltips.upgrade(
+                    HistoricalItemAttributes.upgrade(patches.children(),version,MinecraftProtocol.DATA_VERSION),
+                    version,MinecraftProtocol.DATA_VERSION));
             if(parts.containsKey("minecraft:entity_data"))
                 parts.put("minecraft:entity_data",entity(parts.get("minecraft:entity_data"),depth+1));
             if(parts.containsKey("minecraft:bees")) parts.put("minecraft:bees",mapped(parts.get("minecraft:bees"),v -> {
