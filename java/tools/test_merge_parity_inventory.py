@@ -25,13 +25,18 @@ class MergeInventoryTest(unittest.TestCase):
         for (probe, ident), systems in self.scopes.items():
             status = (overrides or {}).get(ident, "match" if system in systems else "platform_excluded")
             axis.add(probe, ident, status)
+        hello = {"os.arch": "amd64" if system == "linux" else "aarch64",
+                 "java.vm.version": "21+1" if system == "linux" else "21+2", "config": "strict-math"}
+        runtime = {**hello, "launcher_sha256": ("1" if system == "linux" else "2") * 64,
+                   "options_env_sha256": "3" * 64}
         return {"schema_version": 1, "reference": {}, "platform": system.capitalize(),
-                "replay_inputs": {"version": 1, "system": system, "java_tree_sha256": "a" * 64,
-                                  "java_assets_sha256": dict.fromkeys(ASSETS)},
+                "replay_inputs": {"version": 2, "system": system, "java_tree_sha256": "a" * 64,
+                                  "java_assets_sha256": dict.fromkeys(ASSETS), "java_runtime": runtime},
                 "native_local_game_data": {"present": False}, "native_build_receipt_verified": True,
                 "native_receipt_sha256": ("d" if system == "linux" else "e") * 64,
                 "native_binary_sha256": ("b" if system == "linux" else "c") * 64,
-                "java_adapter": {"adapter": "calcite-java", "game_version": VERSION, "probes": {"demo": 1}},
+                "java_adapter": {"adapter": "calcite-java", "game_version": VERSION, "probes": {"demo": 1},
+                                 "about": hello},
                 "native_adapter": {"adapter": "calcite", "game_version": VERSION, "probes": {"demo": 1}},
                 "selected_probes": ["demo"], "selected_native_probes": ["demo"],
                 "axes": {name: axis.report(3) for name in AXES}, **dict.fromkeys(FLAGS, False)}
@@ -119,6 +124,36 @@ class MergeInventoryTest(unittest.TestCase):
                  patch("sys.stderr", new_callable=io.StringIO) as stderr:
                 self.assertEqual(main(), 2)
                 self.assertIn("sealed reference file differs", stderr.getvalue())
+
+    def test_java_shards_need_same_observed_runtime_and_options_per_system(self):
+        linux = self.report("linux")
+        windows = self.report("windows")
+        self.assertTrue(self.merged(linux, self.report("linux"), windows)["original_calcite"]["full_match"])
+        for key, value in (("java.vm.version", "22"), ("config", "intrinsics"), ("os.arch", "aarch64"),
+                           ("launcher_sha256", "4" * 64), ("options_env_sha256", "5" * 64)):
+            other = self.report("linux")
+            other["replay_inputs"]["java_runtime"][key] = value
+            if key in other["java_adapter"]["about"]:
+                other["java_adapter"]["about"][key] = value
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, "identical recorded Java runtimes"):
+                self.merged(linux, other)
+
+    def test_legacy_runtime_fingerprint_is_not_inferred_or_combined_on_same_system(self):
+        linux = self.report("linux")
+        legacy = self.report("linux")
+        legacy["replay_inputs"]["version"] = 1
+        del legacy["replay_inputs"]["java_runtime"]
+        windows = self.report("windows")
+        self.assertTrue(self.merged(legacy, windows)["original_calcite"]["full_match"])
+        for pair in ((legacy, linux), (linux, legacy), (legacy, legacy)):
+            with self.assertRaisesRegex(ValueError, "identical recorded Java runtimes"):
+                self.merged(*pair)
+
+    def test_recorded_runtime_must_agree_with_actual_java_hello(self):
+        linux = self.report("linux")
+        linux["java_adapter"]["about"]["java.vm.version"] = "new version"
+        with self.assertRaisesRegex(ValueError, "invalid Java runtime fingerprint"):
+            self.merged(linux)
 
     def test_missing_or_duplicate_case_ids_cannot_be_inferred_as_matches(self):
         report = self.report("linux", {"portable": "mismatch"})

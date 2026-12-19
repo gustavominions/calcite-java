@@ -10,7 +10,7 @@ import subprocess
 import sys
 
 sys.dont_write_bytecode = True
-from parity_inventory import STATUSES, VERSION, load_reference, read_sealed_cases, reference_description, require
+from parity_inventory import STATUSES, VERSION, java_hello_profile, load_reference, read_sealed_cases, reference_description, require
 
 
 SYSTEMS = {"linux", "windows"}
@@ -49,7 +49,7 @@ def report_profile(report, reference):
     require(report["schema_version"] == 1 and report["reference"] == reference, "report reference differs")
     inputs = report["replay_inputs"]
     system = inputs["system"]
-    require(inputs["version"] == 1 and system in SYSTEMS and report["platform"].lower().startswith(system),
+    require(inputs["version"] in (1, 2) and system in SYSTEMS and report["platform"].lower().startswith(system),
             "unsupported or inconsistent report platform")
     assets = inputs["java_assets_sha256"]
     require(digest(inputs["java_tree_sha256"]) and assets.keys() == ASSETS
@@ -76,6 +76,19 @@ def report_profile(report, reference):
     require(all(type(flag) is bool for flag in flags.values()), "invalid replay flags")
     return system, (inputs["java_tree_sha256"], assets, flags,
                     report["native_local_game_data"])
+
+
+def java_runtime_profile(report):
+    inputs = report["replay_inputs"]
+    if inputs["version"] == 1:
+        return None
+    hello = java_hello_profile(report["java_adapter"])
+    runtime = inputs["java_runtime"]
+    hashes = {"launcher_sha256", "options_env_sha256"}
+    require(isinstance(runtime, dict) and runtime.keys() == hello.keys() | hashes
+            and all(digest(runtime[key]) for key in hashes)
+            and all(runtime[key] == value for key, value in hello.items()), "invalid Java runtime fingerprint")
+    return runtime
 
 
 def case_results(report, axis, expected, scopes, system):
@@ -127,7 +140,7 @@ def case_results(report, axis, expected, scopes, system):
 def merge(reports, reference, expected, scopes):
     profile = None
     seen = set()
-    native_profiles = {}
+    native_profiles, java_runtimes = {}, {}
     evidence = {axis: defaultdict(set) for axis in AXES}
     for report in reports:
         system, current = report_profile(report, reference)
@@ -142,6 +155,11 @@ def merge(reports, reference, expected, scopes):
                         and native_profiles[system] == (binary, receipt),
                         "same-platform native reports need identical verified binaries and receipts")
             native_profiles[system] = (binary, receipt) if report["native_build_receipt_verified"] is True else None
+        runtime = java_runtime_profile(report)
+        if system in java_runtimes:
+            require(runtime is not None and runtime == java_runtimes[system],
+                    "same-platform reports need identical recorded Java runtimes and option fingerprints")
+        java_runtimes[system] = runtime
         for axis in AXES:
             for key, status in case_results(report, axis, expected, scopes, system):
                 evidence[axis][key, system].add(status)
@@ -164,7 +182,7 @@ def merge(reports, reference, expected, scopes):
                          "full_match": totals.get("match", 0) == len(scopes)}
     java_tree, assets, flags, native_data = profile
     inputs = {"java_tree_sha256": java_tree, "java_assets_sha256": assets,
-              "options": flags, "native_local_game_data": native_data}
+              "options": flags, "native_local_game_data": native_data, "java_runtime_by_system": java_runtimes}
     return {"reference": reference, "systems_with_reports": sorted(seen), "replay_inputs": inputs,
             "axes": results, "server_parity_claim": False}
 

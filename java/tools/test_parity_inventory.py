@@ -2,6 +2,7 @@
 """Check that missing or filtered cases and differing native output cannot inflate coverage."""
 import io
 import json
+import os
 import platform
 import pathlib
 import sys
@@ -11,7 +12,7 @@ from unittest.mock import patch
 from contextlib import contextmanager
 
 sys.dont_write_bytecode = True
-from parity_inventory import Axis, ReplayAdapterBatches, SweepProgress, annotate_divergences, checked_file, native_receipt_hash, sha, slice_match, sweep, verify_native_receipt
+from parity_inventory import Axis, ReplayAdapterBatches, SweepProgress, annotate_divergences, checked_file, java_launch_inputs, native_receipt_hash, sha, slice_match, sweep, verify_native_receipt
 from score_oracle import digest
 from oracle_unordered import sorted_registry_contents
 from test_unordered_registry_nbt import compound, frame, entry, record
@@ -248,6 +249,27 @@ class InventoryTest(unittest.TestCase):
         failing.add("nbt", "other", "match")
         failing.add("nbt", "deep", "native_error", reason="unverifiable native output")
         self.assertEqual(annotate_divergences(g, failing.report(2), rows, True), [])
+
+    def test_recorded_launcher_inputs_only_cover_selected_file_and_clean_option_env(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp)
+            launcher = root / "launcher"
+            launcher.write_bytes(b"launch stable")
+            with patch.dict(os.environ, {"UNRELATED": "hidden"}, clear=True):
+                path, profile = java_launch_inputs("./launcher", root)
+                self.assertEqual(pathlib.Path(path), launcher)
+                self.assertEqual(profile["launcher_sha256"], sha(b"launch stable"))
+                os.environ["UNRELATED"] = "not-fingerprinted"
+                self.assertEqual(java_launch_inputs("./launcher", root), (path, profile))
+                os.environ["JAVA_TOOL_OPTIONS"] = ""
+                self.assertNotEqual(java_launch_inputs("./launcher", root)[1]["options_env_sha256"],
+                                    profile["options_env_sha256"])
+                for key in ("JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS"):
+                    os.environ[key] = "sensitive-options"
+                    with self.subTest(key=key), self.assertRaisesRegex(ValueError, "unset or empty") as refusal:
+                        java_launch_inputs("./launcher", root)
+                    self.assertNotIn("sensitive-options", str(refusal.exception))
+                    del os.environ[key]
 
     def test_receipt_cannot_be_applied_to_a_mutated_binary(self):
         with tempfile.TemporaryDirectory() as temp:

@@ -364,8 +364,17 @@ a system-specific case only on its sealed system. It does not count an
 exclusion, an unselected probe or missing native evidence as a match. A
 failed replay on a required system cannot be hidden by a passing repeat.
 Reports must have identical Java inputs and opt-in flags; keep incompatible
-profiles, including Linux-only opt-ins, separate. Use `--gate observe` for
-per-platform progress without claiming success. This checks report consistency,
+profiles, including Linux-only opt-ins, separate. Same-system shards must
+also match the selected Java launcher hash, the VM version, architecture
+and configuration observed in Hello, and the Java option environment.
+Leave `JAVA_TOOL_OPTIONS`, `JDK_JAVA_OPTIONS` and `_JAVA_OPTIONS` unset or
+empty for recorded replay. These settings are fingerprinted without
+recording their contents. A launcher may itself be a wrapper: hashing it
+does not verify an entire JDK installation or the settings of an external
+process it invokes. Older reports lacking this runtime record may stand
+alone for a system but cannot be combined into same-system shards.
+Use `--gate observe` for per-platform progress without claiming success.
+This checks report consistency,
 not the authenticity of reports supplied by someone else. It checks each
 native result against that system's original adapter, not whether the two
 original binaries themselves return identical bytes across systems.

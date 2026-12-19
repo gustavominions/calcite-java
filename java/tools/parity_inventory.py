@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import shutil
 import subprocess
 import sys
 import time
@@ -20,6 +21,8 @@ from score_oracle import VERSION, blob, digest, exchange, parse_cases
 HERE = Path(__file__).resolve().parent
 MANIFEST = HERE / "reference" / "26.4.1-strict-manifest.json"
 DIVERGENCES = HERE / "reference" / "pinned-upstream-divergences.json"
+JAVA_OPTION_ENV = ("JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS")
+JAVA_HELLO_KEYS = ("os.arch", "java.vm.version", "config")
 STATUSES = (
     "match", "mismatch", "java_unimplemented", "java_error", "reference_error",
     "comparison_unsupported", "native_unimplemented", "native_error", "native_not_run",
@@ -115,6 +118,30 @@ def verify_native_receipt(path, native, manifest, binary_sha=None):
     return native_receipt_hash(path, native, manifest, binary_sha) is not None
 
 
+def java_launch_inputs(command, cwd):
+    if os.path.dirname(command):
+        launcher = cwd / command
+    else:
+        paths = os.pathsep.join(str(cwd / entry) for entry in os.get_exec_path())
+        launcher = shutil.which(command, path=paths)
+        require(launcher is not None, "cannot resolve the Java launcher for replay provenance")
+    launcher = Path(launcher).absolute()
+    with launcher.open("rb") as executable:
+        executable_hash = hashlib.file_digest(executable, "sha256").hexdigest()
+    options = [os.environ.get(key) for key in JAVA_OPTION_ENV]
+    require(not any(options), "recorded replay requires JAVA_TOOL_OPTIONS, JDK_JAVA_OPTIONS and _JAVA_OPTIONS unset or empty")
+    options = sha(json.dumps(options).encode())
+    return str(launcher), {"launcher_sha256": executable_hash, "options_env_sha256": options}
+
+
+def java_hello_profile(hello):
+    about = hello.get("about", {})
+    require(isinstance(about, dict) and all(isinstance(about.get(key), str) and about[key]
+                                          for key in JAVA_HELLO_KEYS),
+            "Java adapter Hello lacks runtime, architecture or configuration")
+    return {key: about[key] for key in JAVA_HELLO_KEYS}
+
+
 def replay_inputs(args):
     classes = args.classes.resolve()
     require(classes.is_dir(), "replay provenance requires a compiled classes directory")
@@ -133,7 +160,7 @@ def replay_inputs(args):
         ("registry_snapshot", args.registry_snapshot), ("vanilla_bundle", args.vanilla_bundle),
         ("surface_assets", args.surface_assets), ("carver_assets", args.carver_assets),
         ("structure_assets", args.structure_assets), ("feature_facts", args.features_stock_slice))}
-    return {"version": 1, "system": platform.system().lower(), "java_tree_sha256": sha(json.dumps(entries).encode()),
+    return {"version": 2, "system": platform.system().lower(), "java_tree_sha256": sha(json.dumps(entries).encode()),
             "java_assets_sha256": assets}
 
 
@@ -433,7 +460,7 @@ def main():
                         help="Split the isolated structures probe into sessions of this many replayed cases")
     parser.add_argument("--progress", action="store_true", help="Report completed case counts and elapsed time to stderr")
     parser.add_argument("--record-replay-inputs", action="store_true",
-                        help="Fingerprint Java classes and assets for cross-platform inventory comparison")
+                        help="Fingerprint Java classes, assets and observable runtime inputs for inventory comparison")
     parser.add_argument("--report", required=True, type=Path)
     a = parser.parse_args()
     try:
@@ -465,8 +492,9 @@ def main():
         native_verified = receipt_hash is not None
         local_game_data = check_local_game_data(upstream, manifest) if native_binary else None
         inputs = replay_inputs(a) if a.record_replay_inputs else None
+        launch = java_launch_inputs(a.java, upstream) if inputs is not None else None
         with ExitStack() as stack:
-            java_command = [a.java, "-cp", str(a.classes.resolve()), "calcite.oracle.Main"]
+            java_command = [launch[0] if launch is not None else a.java, "-cp", str(a.classes.resolve()), "calcite.oracle.Main"]
             if a.registry_snapshot is not None:
                 java_command.extend(("--registry-snapshot", str(a.registry_snapshot.resolve())))
             if a.experimental_command_parse:
@@ -623,6 +651,8 @@ def main():
         if a.filefix_legacy_level_slice:
             result["explicit_legacy_level_filefix_slice"] = True
         if inputs is not None:
+            require(launch == java_launch_inputs(a.java, upstream), "Java launcher or option environment changed")
+            inputs["java_runtime"] = {**java_hello_profile(j_hello), **launch[1]}
             if native_verified:
                 require(native_receipt_hash(a.native_receipt, native_binary, manifest) == receipt_hash,
                         "native receipt changed while the inventory was running")
