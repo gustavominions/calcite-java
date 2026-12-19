@@ -22,6 +22,7 @@ final class StockStructurePlacement {
     private final MineshaftPlacement mines;
     private final FortressPlacement fortresses;
     private final StrongholdPlacement strongholds;
+    private final MonumentPlacement monuments;
     private final int cx,cz;
     private final long seed;
     private final NoiseTerrain.Level level;
@@ -45,6 +46,7 @@ final class StockStructurePlacement {
         mines=new MineshaftPlacement(region,facts,cx,cz);
         fortresses=new FortressPlacement(region,facts,cx,cz);
         strongholds=new StrongholdPlacement(region,facts,cx,cz);
+        monuments=new MonumentPlacement(region,cx,cz);
     }
 
     void step(int step) {
@@ -91,6 +93,8 @@ final class StockStructurePlacement {
                     portals.place(piece,random);
                 } else if(piece.id().equals("minecraft:nefos")) {
                     templates.netherFossil(piece,random,seed);
+                } else if(piece.id().equals("minecraft:omb")) {
+                    monuments.place(piece,random);
                 } else if(piece.id().equals("minecraft:msroom")||piece.id().equals("minecraft:msstairs")
                         ||piece.id().equals("minecraft:mscrossing")||piece.id().equals("minecraft:mscorridor")) {
                     var updated=mines.place(piece,random);

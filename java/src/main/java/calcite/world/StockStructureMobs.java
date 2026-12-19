@@ -15,7 +15,7 @@ final class StockStructureMobs {
     static boolean supports(String id) {
         return switch(id) {
             case "minecraft:villager","minecraft:iron_golem","minecraft:shulker","minecraft:evoker",
-                 "minecraft:vindicator","minecraft:allay" -> true;
+                 "minecraft:vindicator","minecraft:allay","minecraft:elder_guardian" -> true;
             default -> false;
         };
     }
@@ -26,6 +26,7 @@ final class StockStructureMobs {
         int type=switch(id) {
             case "minecraft:villager"->145;case "minecraft:iron_golem"->73;case "minecraft:shulker"->117;
             case "minecraft:evoker"->47;case "minecraft:vindicator"->146;case "minecraft:allay"->2;
+            case "minecraft:elder_guardian"->41;
             default->throw new UnsupportedOperationException("structure mob: "+id);
         };
         var at=new FeatureRegion.Pos((int)Math.floor(x),(int)Math.floor(y),(int)Math.floor(z));
