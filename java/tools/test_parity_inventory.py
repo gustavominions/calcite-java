@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Check that missing or filtered cases and differing native output cannot inflate coverage."""
 import io
+import json
+import platform
 import pathlib
 import sys
 import tempfile
@@ -36,9 +38,9 @@ class InventoryTest(unittest.TestCase):
             return "ok", bad if case in ("vanilla_difference", "native_difference") else good, []
 
         hello = {"probes": {"demo": 1}}
-        with patch("parity_inventory.read_cases", return_value=case_map), patch("parity_inventory.invoke", side_effect=fake):
+        with patch("parity_inventory.read_sealed_cases", return_value=case_map), patch("parity_inventory.invoke", side_effect=fake):
             gold, native = sweep(pathlib.Path("."), expected, {"demo", "missing"}, "java", hello,
-                                 "native", hello, {"demo"})
+                                 "native", hello, {"demo"}, fixture_files={})
         g, n = gold.report(8), native.report(8)
         self.assertEqual(g["totals"], {"match": 3, "mismatch": 1, "reference_error": 1,
                                        "java_unimplemented": 2, "not_selected": 1})
@@ -60,11 +62,11 @@ class InventoryTest(unittest.TestCase):
         times = iter((100, 100, 106, 108, 108, 108))
         progress = SweepProgress(expected, selected, progress_output, clock=lambda: next(times))
         hello = {"probes": {"demo": 1}}
-        with patch("parity_inventory.read_cases", return_value=cases), \
+        with patch("parity_inventory.read_sealed_cases", return_value=cases), \
                 patch("parity_inventory.invoke", return_value=("unimplemented", "partial", [])), \
                 patch("sys.stdout", stdout):
-            old = sweep(pathlib.Path("."), expected, selected, "java", hello, None, None, set())
-            new = sweep(pathlib.Path("."), expected, selected, "java", hello, None, None, set(), progress)
+            old = sweep(pathlib.Path("."), expected, selected, "java", hello, None, None, set(), fixture_files={})
+            new = sweep(pathlib.Path("."), expected, selected, "java", hello, None, None, set(), progress, fixture_files={})
         self.assertEqual([axis.report(4) for axis in old], [axis.report(4) for axis in new])
         self.assertEqual(stdout.getvalue(), "")
         self.assertEqual(progress_output.getvalue().splitlines(), [
@@ -74,6 +76,42 @@ class InventoryTest(unittest.TestCase):
             "parity: missing 0/1 started; selected 2/3 classified; 8.0s elapsed",
             "parity: missing 1/1 finished; selected 3/3 classified; 8.0s elapsed",
         ])
+
+    def test_scope_cannot_change_after_reference_preflight(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp)
+            relative = "cases/demo/vectors.json"
+            fixture = root / relative
+            fixture.parent.mkdir(parents=True)
+            good, bad = {"value": True}, {"value": False}
+            cases = [{"id": "match", "input": {}}, {"id": "mismatch", "input": {}}]
+            doc = {"probe": "demo", "probe_version": 1, "cases": cases}
+            fixture.write_text(json.dumps(doc), encoding="utf-8")
+            seals = {relative: sha(fixture.read_bytes())}
+            checked_file(root, relative, seals[relative])
+            expected = {"demo": {"probe_version": 1, "hashes": dict.fromkeys(
+                ("match", "mismatch"), digest(good, []))}}
+            hello = {"probes": {"demo": 1}}
+
+            def run():
+                return sweep(root, expected, {"demo"}, "java", hello, "native", hello, {"demo"},
+                             fixture_files=seals)
+
+            def fake(proc, req, _):
+                return "ok", bad if proc == "java" and req["case"] == "mismatch" else good, []
+
+            with patch("parity_inventory.invoke", side_effect=fake) as invoke:
+                for axis in run():
+                    result = axis.report(2)
+                    self.assertEqual(result["totals"], {"match": 1, "mismatch": 1})
+                    self.assertFalse(slice_match(result, hello["probes"], {"demo"}, expected, explicit=True))
+
+                cases[1]["system"] = "windows" if platform.system() != "Windows" else "linux"
+                fixture.write_text(json.dumps(doc), encoding="utf-8")
+                invoke.reset_mock()
+                with self.assertRaisesRegex(ValueError, "sealed reference file differs"):
+                    run()
+                invoke.assert_not_called()
 
     def test_batch_restarts_at_the_fixed_case_limit_with_same_hello(self):
         opened, closed = [], []
@@ -133,9 +171,9 @@ class InventoryTest(unittest.TestCase):
         def fake(proc, request, payload):
             return "ok", {}, [java_unordered if proc == "java" else native_ordered]
 
-        with patch("parity_inventory.read_cases", return_value=fixture), patch("parity_inventory.invoke", side_effect=fake):
+        with patch("parity_inventory.read_sealed_cases", return_value=fixture), patch("parity_inventory.invoke", side_effect=fake):
             gold, native = sweep(pathlib.Path("."), expected, {"registries"}, "java", hello,
-                                 "native", hello, {"registries"})
+                                 "native", hello, {"registries"}, fixture_files={})
         self.assertTrue(gold.report(1)["full_match"])
         n = native.report(1)
         self.assertFalse(n["full_match"])
@@ -212,7 +250,6 @@ class InventoryTest(unittest.TestCase):
         self.assertEqual(annotate_divergences(g, failing.report(2), rows, True), [])
 
     def test_receipt_cannot_be_applied_to_a_mutated_binary(self):
-        import json
         with tempfile.TemporaryDirectory() as temp:
             folder = pathlib.Path(temp)
             receipt = folder / "adapter.json"

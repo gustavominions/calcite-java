@@ -126,10 +126,9 @@ def digest(output, blobs):
     return d.hexdigest()
 
 
-def read_cases(path, probe):
+def parse_cases(probe, documents):
     result = {}
-    for casefile in sorted((path / "cases" / probe).glob("*.json")):
-        doc = json.loads(casefile.read_text(encoding="utf-8"))
+    for casefile, doc in documents:
         if doc["probe"] != probe:
             raise ValueError(f"wrong probe in {casefile}")
         for case in doc["cases"]:
@@ -138,6 +137,11 @@ def read_cases(path, probe):
                 raise ValueError(f"duplicate case: {probe}/{ident}")
             result[ident] = (doc["probe_version"], case)
     return result
+
+
+def read_cases(path, probe):
+    paths = sorted((path / "cases" / probe).glob("*.json"))
+    return parse_cases(probe, ((p, json.loads(p.read_text(encoding="utf-8"))) for p in paths))
 
 
 def score(args):

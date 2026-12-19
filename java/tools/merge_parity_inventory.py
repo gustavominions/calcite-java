@@ -10,7 +10,7 @@ import subprocess
 import sys
 
 sys.dont_write_bytecode = True
-from parity_inventory import STATUSES, VERSION, load_reference, read_cases, reference_description, require
+from parity_inventory import STATUSES, VERSION, load_reference, read_sealed_cases, reference_description, require
 
 
 SYSTEMS = {"linux", "windows"}
@@ -180,7 +180,7 @@ def main():
         reference = reference_description(manifest, expected, quarantine, sha)
         scopes = {}
         for probe, sealed in expected.items():
-            cases = read_cases(args.upstream, probe)
+            cases = read_sealed_cases(args.upstream, probe, manifest["fixture_files"])
             for ident in sealed["hashes"]:
                 system = cases[ident][1].get("system")
                 require(system is None or system in SYSTEMS, "unsupported case platform")

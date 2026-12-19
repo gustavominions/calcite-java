@@ -1,15 +1,19 @@
 #!/usr/bin/env python3
+import io
+from pathlib import Path
 import sys
+import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.dont_write_bytecode = True
 from merge_parity_inventory import (
     ARITHMETIC_DENSITY, ASSETS, AXES, DIRECT_DENSITY, FLAGS, FLAT_WORLDGEN_DATAFIX,
     LEGACY_PROGRESS_DATAFIX, LEGACY_WORLDGEN_DATAFIX, LITERAL_TEXT, MAP_DATAFIX, NOISE_WORLDGEN_DATAFIX,
     POST_LAYOUT_FILEFIX, POWER_DENSITY, PROGRESS_DATAFIX, ROUNDING_DENSITY, SAVED_DATAFIX, SCOREBOARD_DATAFIX,
-    SELECTOR_DENSITY, STRUCTURE_PALETTE_DATAFIX, SYSTEMS, UNARY_DENSITY, merge,
+    SELECTOR_DENSITY, STRUCTURE_PALETTE_DATAFIX, SYSTEMS, UNARY_DENSITY, main, merge,
 )
-from parity_inventory import Axis, VERSION
+from parity_inventory import Axis, VERSION, sha
 
 
 class MergeInventoryTest(unittest.TestCase):
@@ -98,6 +102,23 @@ class MergeInventoryTest(unittest.TestCase):
         for pair in ((legacy, linux), (linux, legacy), (legacy, legacy)):
             with self.assertRaisesRegex(ValueError, "identical verified"):
                 self.merged(*pair)
+
+    def test_merge_rejects_scope_mutation_after_reference_preflight(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            relative = "cases/demo/vectors.json"
+            fixture = root / relative
+            fixture.parent.mkdir(parents=True)
+            original = b'{"probe":"demo","probe_version":1,"cases":[{"id":"portable","input":{}}]}'
+            fixture.write_bytes(original.replace(b'"input":{}', b'"input":{},"system":"windows"'))
+            manifest = {"fixture_files": {relative: sha(original)}}
+            with patch("merge_parity_inventory.load_reference",
+                       return_value=(manifest, self.probes, {}, "manifest")), \
+                 patch("merge_parity_inventory.reference_description", return_value={}), \
+                 patch("sys.argv", ["merge", "--upstream", str(root), "unused.json"]), \
+                 patch("sys.stderr", new_callable=io.StringIO) as stderr:
+                self.assertEqual(main(), 2)
+                self.assertIn("sealed reference file differs", stderr.getvalue())
 
     def test_missing_or_duplicate_case_ids_cannot_be_inferred_as_matches(self):
         report = self.report("linux", {"portable": "mismatch"})

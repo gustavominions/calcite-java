@@ -14,7 +14,7 @@ import time
 
 sys.dont_write_bytecode = True
 from oracle_unordered import normalize_vanilla_blobs
-from score_oracle import VERSION, blob, digest, exchange, read_cases
+from score_oracle import VERSION, blob, digest, exchange, parse_cases
 
 
 HERE = Path(__file__).resolve().parent
@@ -68,6 +68,16 @@ def load_reference(root, manifest_path=MANIFEST):
         checked_file(root, rel, expected_hash)
     require(sum(len(doc["hashes"]) for doc in expected.values()) == manifest["recorded_cases"], "incorrect denominator")
     return manifest, expected, quarantined, sha(raw)
+
+
+def read_sealed_cases(root, probe, fixture_files):
+    folder = root / "cases" / probe
+    files = {p.relative_to(root).as_posix() for p in folder.glob("*.json")}
+    prefix = f"cases/{probe}/"
+    sealed = {name for name in fixture_files if name.startswith(prefix)}
+    require(files == sealed, f"sealed fixture file set changed: {probe}")
+    return parse_cases(probe, ((name, json.loads(checked_file(root, name, fixture_files[name])))
+                               for name in sorted(sealed)))
 
 
 def reference_description(manifest, expected, quarantined, manifest_hash):
@@ -277,7 +287,8 @@ class SweepProgress:
         self.completed += self.size
 
 
-def sweep(upstream, expected, selected, jp, j_hello, native, n_hello, selected_native, progress=None, before_case=None):
+def sweep(upstream, expected, selected, jp, j_hello, native, n_hello, selected_native,
+          progress=None, before_case=None, *, fixture_files):
     gold = Axis()
     original = Axis()
     request_id = 0
@@ -288,7 +299,7 @@ def sweep(upstream, expected, selected, jp, j_hello, native, n_hello, selected_n
         show_progress = progress is not None and probe in selected
         if show_progress:
             progress.start(probe, len(baseline["hashes"]))
-        cases = read_cases(upstream, probe) if probe in selected and is_java else {}
+        cases = read_sealed_cases(upstream, probe, fixture_files) if probe in selected and is_java else {}
         for complete, (ident, expected_digest) in enumerate(baseline["hashes"].items()):
             if show_progress:
                 progress.between_cases(complete)
@@ -532,7 +543,7 @@ def main():
                                    if native_command is not None else (None, None))
             progress = SweepProgress(expected, selected, sys.stderr) if a.progress else None
             gold, original = sweep(upstream, expected, selected, jp, j_hello, native, n_hello,
-                                   selected_native, progress, before_case)
+                                   selected_native, progress, before_case, fixture_files=manifest["fixture_files"])
         require(inputs is None or inputs == replay_inputs(a), "replay inputs changed while the inventory was running")
         gv = gold.report(denominator)
         nv = original.report(denominator)
