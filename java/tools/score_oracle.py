@@ -14,9 +14,12 @@ import sys
 from pathlib import Path
 
 from oracle_unordered import normalize_vanilla_blobs
+from reference_profiles import (
+    DEFAULT_REFERENCE, VERSION, add_reference_argument, load_manifest, load_reference,
+    require, sealed_case_files, validate_checkout,
+)
 
 UPSTREAM_SHA = "2246d8100a78d9ab7784a3907e5d95fb0e051c80"
-VERSION = "26.4.1"
 BITS64 = (1 << 64) - 1
 MAX_RESPONSE = 128 << 20
 
@@ -146,17 +149,18 @@ def read_cases(path, probe):
 
 def score(args):
     upstream = args.upstream.resolve()
-    commit = subprocess.check_output(["git", "-C", str(upstream), "rev-parse", "HEAD"], text=True).strip()
-    if commit != UPSTREAM_SHA:
-        raise ValueError(f"oracle checkout {commit} does not match pinned {UPSTREAM_SHA}")
-    expected_dir = upstream / "expected" / VERSION
     if args.intrinsics:
-        expected_dir /= "intrinsics"
-    expected = {}
-    for path in sorted(expected_dir.glob("*.json")):
-        doc = json.loads(path.read_text(encoding="utf-8"))
-        if "hashes" in doc:
-            expected[path.stem] = doc
+        require(args.reference == DEFAULT_REFERENCE, "the selected reference profile is strict-math only")
+        manifest, manifest_hash = load_manifest()
+        commit = validate_checkout(upstream, manifest)
+        expected = {}
+        for path in sorted((upstream / "expected" / VERSION / "intrinsics").glob("*.json")):
+            doc = json.loads(path.read_text(encoding="utf-8"))
+            if "hashes" in doc:
+                expected[path.stem] = doc
+    else:
+        manifest, expected, _, manifest_hash = load_reference(upstream, args.reference)
+        commit = manifest["source_commit"]
     if not expected:
         raise ValueError(f"no expected hashes found in {expected_dir}")
     selected = set(args.probe or expected)
@@ -185,7 +189,8 @@ def score(args):
                 # The pinned denominator is a recorded snapshot. Do not count an absent probe as green.
                 row["unimplemented"] += len(baseline["hashes"])
                 continue
-            cases = read_cases(upstream, probe)
+            cases = (read_cases(upstream, probe) if args.intrinsics else
+                     parse_cases(probe, sealed_case_files(upstream, probe, manifest["fixture_files"])))
             for ident, sha in baseline["hashes"].items():
                 record = cases.get(ident)
                 if not record or record[0] != baseline["probe_version"]:
@@ -240,11 +245,12 @@ def score(args):
     print("Totals: " + " ".join(f"{key}={value}" for key, value in sorted(counts.items())))
     adapted_failures = sum(row["unimplemented"] for probe, row in rows.items() if probe in supported)
     if args.report:
-        args.report.write_text(json.dumps({"reference_commit": commit, "reference_version": VERSION,
-                                           "reference_hashes": n_reference,
-                                           "adapter": hello["adapter"], "adapter_probes": supported,
-                                           "totals": counts, "probes": rows, "case_errors": failures},
-                                          indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        report = {"reference_commit": commit, "reference_version": VERSION, "reference_hashes": n_reference,
+                  "adapter": hello["adapter"], "adapter_probes": supported,
+                  "totals": counts, "probes": rows, "case_errors": failures}
+        if args.reference != DEFAULT_REFERENCE:
+            report["reference_manifest_sha256"] = manifest_hash
+        args.report.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     if args.implemented_only:
         # CI slice gate; this is never a claim of complete parity.
         return 0 if counts["pass"] and not (counts["error"] or counts["fail"] or adapted_failures) else 1
@@ -257,6 +263,7 @@ def score(args):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
+    add_reference_argument(p)
     p.add_argument("--upstream", required=True, type=Path)
     p.add_argument("--classes", type=Path, default=Path("target/jdk-build/classes"))
     home = os.environ.get("JAVA_HOME")

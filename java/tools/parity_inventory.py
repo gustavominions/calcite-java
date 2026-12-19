@@ -15,11 +15,11 @@ import time
 
 sys.dont_write_bytecode = True
 from oracle_unordered import normalize_vanilla_blobs
-from score_oracle import VERSION, blob, digest, exchange, parse_cases
+from reference_profiles import MANIFEST, VERSION, add_reference_argument, checked_file, load_reference, require, sealed_case_files, sha
+from score_oracle import blob, digest, exchange, parse_cases
 
 
 HERE = Path(__file__).resolve().parent
-MANIFEST = HERE / "reference" / "26.4.1-strict-manifest.json"
 DIVERGENCES = HERE / "reference" / "pinned-upstream-divergences.json"
 JAVA_OPTION_ENV = ("JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS")
 JAVA_HELLO_KEYS = ("os.arch", "java.vm.version", "config")
@@ -32,57 +32,8 @@ STATUSES = (
 )
 
 
-def sha(data):
-    return hashlib.sha256(data).hexdigest()
-
-
-def require(ok, message):
-    if not ok:
-        raise ValueError(message)
-
-
-def checked_file(root, path, expected):
-    data = (root / path).read_bytes()
-    require(sha(data) == expected, f"sealed reference file differs: {path}")
-    return data
-
-
-def load_reference(root, manifest_path=MANIFEST):
-    raw = manifest_path.read_bytes()
-    manifest = json.loads(raw)
-    commit = subprocess.check_output(["git", "-C", root, "rev-parse", "HEAD"], text=True).strip()
-    require(commit == manifest["source_commit"], f"expected {manifest['source_commit']}, got {commit}")
-    require(manifest["schema_version"] == 1 and manifest["game_version"] == VERSION, "unsupported reference manifest")
-    expected_set = {p.relative_to(root).as_posix() for p in (root / "expected" / VERSION).glob("*.json")}
-    require(expected_set == manifest["reference_files"].keys(), "sealed reference file set changed")
-    expected = {}
-    quarantined = {}
-    for rel, plan in sorted(manifest["reference_files"].items()):
-        doc = json.loads(checked_file(root, rel, plan["sha256"]))
-        stem = Path(rel).stem
-        if "hashes" in doc:
-            require(len(doc["hashes"]) == plan["cases"], f"incorrect denominator for {stem}")
-            expected[stem] = doc
-        elif stem == "quarantine":
-            quarantined = doc.get("cases", {})
-        else:
-            raise ValueError(f"unknown reference document: {rel}")
-    fixture_set = {p.relative_to(root).as_posix() for name in expected for p in (root / "cases" / name).glob("*.json")}
-    require(fixture_set == manifest["fixture_files"].keys(), "sealed fixture file set changed")
-    for rel, expected_hash in manifest["fixture_files"].items():
-        checked_file(root, rel, expected_hash)
-    require(sum(len(doc["hashes"]) for doc in expected.values()) == manifest["recorded_cases"], "incorrect denominator")
-    return manifest, expected, quarantined, sha(raw)
-
-
 def read_sealed_cases(root, probe, fixture_files):
-    folder = root / "cases" / probe
-    files = {p.relative_to(root).as_posix() for p in folder.glob("*.json")}
-    prefix = f"cases/{probe}/"
-    sealed = {name for name in fixture_files if name.startswith(prefix)}
-    require(files == sealed, f"sealed fixture file set changed: {probe}")
-    return parse_cases(probe, ((name, json.loads(checked_file(root, name, fixture_files[name])))
-                               for name in sorted(sealed)))
+    return parse_cases(probe, sealed_case_files(root, probe, fixture_files))
 
 
 def reference_description(manifest, expected, quarantined, manifest_hash):
@@ -413,6 +364,7 @@ def annotate_divergences(gold, native, rows, native_verified):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    add_reference_argument(parser)
     parser.add_argument("--upstream", required=True, type=Path)
     parser.add_argument("--classes", type=Path, default=Path("target/jdk-build/classes"))
     home = os.environ.get("JAVA_HOME")
@@ -482,7 +434,7 @@ def main():
         require(not a.features_stock_slice or (a.surface_assets and a.carver_assets),
                 "features stock slice requires both surface and carver assets")
         upstream = a.upstream.resolve()
-        manifest, expected, quarantined, manifest_hash = load_reference(upstream)
+        manifest, expected, quarantined, manifest_hash = load_reference(upstream, a.reference)
         denominator = manifest["recorded_cases"]
         selected = set(a.probe or expected)
         require(a.cases_per_session is None or selected == {SESSION_BATCH_PROBE},

@@ -1,0 +1,67 @@
+"""Keep the synced source separate from the existing sealed replay evidence."""
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from parity_inventory import native_receipt_hash, reference_description
+from merge_parity_inventory import report_profile
+from reference_profiles import MANIFEST, load_manifest, sha, validate_checkout
+
+
+BASELINE = "2246d8100a78d9ab7784a3907e5d95fb0e051c80"
+SYNCED = "faf2c24c2dcfba01d0c4c6195a942c7e0902e8f1"
+CORPUS_SHA = "271c9abae736856d71ab0364fa1034b6fd829015b2303de2fc2f392916387079"
+
+
+class ReferenceProfilesTest(unittest.TestCase):
+    def test_same_sealed_corpus_has_distinct_reference_identity(self):
+        old, old_id = load_manifest()
+        new, new_id = load_manifest("faf2c24c")
+        self.assertEqual(old_id, CORPUS_SHA)
+        self.assertEqual(old["source_commit"], BASELINE)
+        self.assertEqual(new, {**old, "source_commit": SYNCED})
+        self.assertEqual(new["recorded_cases"], 85_976)
+        self.assertNotEqual(old_id, new_id)
+        with self.assertRaisesRegex(ValueError, "unknown reference profile"):
+            load_manifest(SYNCED + "-arbitrary")
+
+        old_ref = reference_description(old, {}, {}, old_id)
+        new_ref = reference_description(new, {}, {}, new_id)
+        with self.assertRaisesRegex(ValueError, "report reference differs"):
+            report_profile({"schema_version": 1, "reference": old_ref}, new_ref)
+
+    def test_profile_refuses_changed_corpus_and_wrong_checkout(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            altered = Path(tmp) / "manifest.json"
+            altered.write_bytes(MANIFEST.read_bytes() + b" ")
+            with patch("reference_profiles.MANIFEST", altered):
+                with self.assertRaisesRegex(ValueError, "corpus manifest differs"):
+                    load_manifest("faf2c24c")
+        old, _ = load_manifest()
+        new, _ = load_manifest("faf2c24c")
+        with patch("reference_profiles.subprocess.check_output", return_value=SYNCED + "\n"):
+            self.assertEqual(validate_checkout(Path("."), new), SYNCED)
+            with self.assertRaisesRegex(ValueError, f"expected {BASELINE}, got {SYNCED}"):
+                validate_checkout(Path("."), old)
+
+    def test_receipt_cannot_cross_profiles_even_for_identical_binary(self):
+        old, _ = load_manifest()
+        new, _ = load_manifest("faf2c24c")
+        with tempfile.TemporaryDirectory() as tmp:
+            binary = Path(tmp) / "rig"
+            binary.write_bytes(b"fixture")
+            receipt = Path(tmp) / "rig.json"
+            for current, other in ((old, new), (new, old)):
+                receipt.write_text(json.dumps({
+                    "source_commit": current["source_commit"], "calx_commit": current["calx_commit"],
+                    "target": "src/rig/adapter.calx", "release": True, "binary_sha256": sha(binary.read_bytes()),
+                }), encoding="utf-8")
+                self.assertIsNotNone(native_receipt_hash(receipt, binary, current))
+                with self.assertRaisesRegex(ValueError, "receipt source revision differs"):
+                    native_receipt_hash(receipt, binary, other)
+
+
+if __name__ == "__main__":
+    unittest.main()

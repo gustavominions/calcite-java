@@ -65,6 +65,32 @@ python3 tools/parity_inventory.py --upstream /tmp/calcite-oracle \
   --gate native-full --report target/parity-inventory.json
 ```
 
+### Compare against the synced native source
+
+The default profile (`--reference baseline`) remains the original
+`2246d810` reference. To measure the synced native revision, use an unchanged,
+detached Calcite checkout at `faf2c24c2dcfba01d0c4c6195a942c7e0902e8f1` and
+select `--reference faf2c24c` in the scorer, native builder, inventory and
+inventory merger:
+
+```sh
+tools/build_native_reference.sh --reference faf2c24c "$SYNCED_SOURCE" "$CALX" "$SYNCED_RIG"
+python3 tools/score_oracle.py --reference faf2c24c --upstream "$SYNCED_SOURCE" --probe math
+python3 tools/parity_inventory.py --reference faf2c24c --upstream "$SYNCED_SOURCE" \
+  --native-adapter "$SYNCED_RIG" --native-receipt "$SYNCED_RIG.json" \
+  --probe math --record-replay-inputs --gate native-slice --report target/synced-math.json
+python3 tools/merge_parity_inventory.py --reference faf2c24c --upstream "$SYNCED_SOURCE" \
+  --gate observe target/synced-math.json
+```
+
+Both profiles seal the same 85,976 strict-math cases and the same compiler
+revision and optional game bundle. The synced profile has its own manifest
+identity and native build receipt. Reports and receipts cannot be mixed across
+profiles. The `--intrinsics` scorer remains baseline-only. The history sync
+does not verify new behavior: in particular, the movement speed session tests,
+plugin changes and opt-in world generation behavior are not established by
+this corpus.
+
 Some original probes need the official bundle only as a local data file.
 If you already have the exact unmodified bundle, it may be placed in the
 detached reference checkout at `oracle/jars/server-26.4.1.jar`. The inventory

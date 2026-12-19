@@ -11,9 +11,10 @@ import sys
 
 sys.dont_write_bytecode = True
 from parity_inventory import (
-    MAX_CASES_PER_SESSION, SESSION_BATCH_PROBE, STATUSES, VERSION, java_hello_profile, load_reference,
-    read_sealed_cases, reference_description, require,
+    MAX_CASES_PER_SESSION, SESSION_BATCH_PROBE, STATUSES, java_hello_profile,
+    read_sealed_cases, reference_description,
 )
+from reference_profiles import VERSION, add_reference_argument, load_reference, require
 
 
 SYSTEMS = {"linux", "windows"}
@@ -250,6 +251,7 @@ def single_platform_inventory(reports, reference, expected, scopes):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    add_reference_argument(parser)
     parser.add_argument("--upstream", type=Path, required=True)
     parser.add_argument("--gate", choices=("observe", "native-full", "vanilla-full"), default="observe")
     parser.add_argument("--single-platform-inventory", action="store_true",
@@ -257,7 +259,7 @@ def main():
     parser.add_argument("reports", type=Path, nargs="+")
     args = parser.parse_args()
     try:
-        manifest, expected, quarantine, sha = load_reference(args.upstream)
+        manifest, expected, quarantine, sha = load_reference(args.upstream, args.reference)
         reference = reference_description(manifest, expected, quarantine, sha)
         scopes = {}
         for probe, sealed in expected.items():
