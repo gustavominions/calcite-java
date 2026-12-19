@@ -50,12 +50,23 @@ public final class WorldLighting {
      */
     static WorldLighting initializeFreshNeighborhood(ChunkPos center, Map<ChunkPos, WorldChunk> decorated,
                                                       boolean hasSky) {
+        return initializeFreshNeighborhood(center, decorated, hasSky, LightStates.vanilla26_4_1(), true);
+    }
+
+    /** Initialize an explicit terrain registry; the caller still owns saving and client admission. */
+    public static WorldLighting initializeFreshNeighborhood(ChunkPos center, Map<ChunkPos, WorldChunk> decorated,
+                                                            boolean hasSky, LightStates states) {
+        return initializeFreshNeighborhood(center, decorated, hasSky, states, false);
+    }
+
+    private static WorldLighting initializeFreshNeighborhood(ChunkPos center, Map<ChunkPos, WorldChunk> decorated,
+                                                             boolean hasSky, LightStates states, boolean stock) {
         Objects.requireNonNull(center, "center");
         Objects.requireNonNull(decorated, "decorated");
+        Objects.requireNonNull(states, "light states");
         var middle = decorated.get(center);
         if (decorated.size() != 9 || middle == null)
             throw new IllegalArgumentException("expected nine decorated light columns");
-        var states = LightStates.vanilla26_4_1();
         var columns = new LinkedHashMap<ChunkPos, WorldChunk>();
         for (int dx = -1; dx <= 1; dx++) for (int dz = -1; dz <= 1; dz++) {
             var pos = new ChunkPos(Math.addExact(center.x(), dx), Math.addExact(center.z(), dz));
@@ -63,7 +74,8 @@ public final class WorldLighting {
             if (column == null || column.minY() != middle.minY() || column.sectionCount() != middle.sectionCount())
                 throw new IllegalArgumentException("missing or mismatched decorated light column");
             if (column.blockRegistrySize() != states.stateCount())
-                throw new IllegalArgumentException("stock lighting needs a stock block registry");
+                throw new IllegalArgumentException(stock ? "stock lighting needs a stock block registry"
+                        : "lighting table does not match the block registry");
             columns.put(pos, column);
         }
         var sources = new LinkedHashMap<ChunkPos, SkyLightSources>();
@@ -97,6 +109,7 @@ public final class WorldLighting {
 
     public void initializeChunkSections(ChunkPos position) {
         var chunk = Objects.requireNonNull(chunks.get(position), "chunk");
+        requireRegistry(chunk);
         for (int i = 0; i < chunk.sectionCount(); i++) {
             if (chunk.counts(i).nonEmpty() != 0)
                 updateSectionStatus(new Section(position.x(), (chunk.minY() >> 4) + i, position.z()), false);
@@ -135,8 +148,10 @@ public final class WorldLighting {
         var pos = BlockPos.unpack(position.pack());
         ChunkPos column = pos.chunk();
         WorldChunk chunk = Objects.requireNonNull(chunks.get(column), "chunk");
+        requireRegistry(chunk);
         int sectionIndex = (pos.y() - chunk.minY()) >> 4;
         if (sectionIndex < 0 || sectionIndex >= chunk.sectionCount()) return -1;
+        Objects.checkIndex(newState, states.stateCount());
         // Validate the required source map before mutating chunk data.
         var source = sky == null ? null : Objects.requireNonNull(sources.get(column), "sky sources");
         boolean wasEmpty = chunk.counts(sectionIndex).nonEmpty() == 0;
@@ -149,6 +164,11 @@ public final class WorldLighting {
             checkBlock(pos);
         }
         return old;
+    }
+
+    private void requireRegistry(WorldChunk chunk) {
+        if (chunk.blockRegistrySize() != states.stateCount())
+            throw new IllegalArgumentException("lighting table does not match the block registry");
     }
 
     public void queueSectionData(boolean forSky, Section section, NibbleLayer data) {

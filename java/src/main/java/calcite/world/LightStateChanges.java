@@ -11,10 +11,10 @@ public final class LightStateChanges {
     public static boolean differ(LightStates states, int before, int after) {
         if (before == after) return false;
         return states.dampening(before) != states.dampening(after) || states.emission(before) != states.emission(after)
-                || usesShape(before) || usesShape(after);
+                || states.usesShape(before) || states.usesShape(after);
     }
 
-    private static boolean usesShape(int state) {
+    static boolean stockUsesShape(int state) {
         Objects.checkIndex(state, 37840);
         return (Flags.DATA[state >>> 3] & (1 << (state & 7))) != 0;
     }
