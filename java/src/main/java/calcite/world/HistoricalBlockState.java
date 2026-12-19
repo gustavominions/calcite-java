@@ -128,12 +128,17 @@ public final class HistoricalBlockState {
 
     /** Flat jigsaw states carry an opaque property/SNBT suffix; only the leading block name changes. */
     public static String renameFlatBlockState(String state, int version) {
+        if (version < FIRST_VERSION) throw new IllegalArgumentException("legacy block name predates this slice");
+        return renameFlatBlockStateBetween(state,version*10,Integer.MAX_VALUE);
+    }
+
+    static String renameFlatBlockStateBetween(String state,int after,int upto) {
         int end = state.length();
         int properties = state.indexOf('[');
         int nbt = state.indexOf('{');
         if (properties > 0) end = properties;
         if (nbt > 0 && nbt < end) end = nbt;
-        return renameBlock(state.substring(0, end), version) + state.substring(end);
+        return renameBlockBetween(state.substring(0,end),after,upto) + state.substring(end);
     }
 
     private static CompoundTag olderProperties(String name, CompoundTag properties, int after,int upto) {

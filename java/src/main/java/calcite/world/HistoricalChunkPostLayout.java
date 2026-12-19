@@ -20,6 +20,7 @@ final class HistoricalChunkPostLayout {
             throw new IllegalArgumentException("outside the post-layout chunk slice");
         var fields = new LinkedHashMap<>(root.children());
         HistoricalChunkStages.blockPalettes(fields,"sections",false,from,to);
+        HistoricalChunkStages.renameBlockTicks(fields,"block_ticks",from,to);
         if (crosses(from,to,2970)) configuredStructures(fields);
         if (crosses(from,to,3077)) {
             Number lit = ChunkSidecarNbt.number(fields.get("isLightOn"));

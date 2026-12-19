@@ -70,7 +70,7 @@ public final class HistoricalEraPipeline {
         typedRange(from,to);
         if (from == to || !readsEntity(input,from)) return input;
         Tag result = from < 3819 ? HistoricalLegacyTrees.entity(input,from,Math.min(to,3819),0) : input;
-        if (to <= 3819) return result;
+        if (to <= 3819) return HistoricalStoredStates.entity(result,from,to,0);
         if (from < 4769) result = HistoricalTypedTrees.entity(result,Math.max(from,3819),Math.min(to,4769));
         if (to > 4769) result = HistoricalModernData.entity(result,Math.max(from,4769),to);
         // The 4420 cast keeps the original Particle field in the remainder.
@@ -81,7 +81,7 @@ public final class HistoricalEraPipeline {
             fields.put("Particle",particle);
             result=new CompoundTag(fields);
         }
-        return result;
+        return HistoricalStoredStates.entity(result,from,to,0);
     }
 
     /** Upgrade a block entity and its typed item and entity fields. */
@@ -90,9 +90,10 @@ public final class HistoricalEraPipeline {
         String id = typedId(input);
         if (from == to || id == null || !HistoricalFlattenedEntities.knownBlock(id,from)) return input;
         Tag result = from < 3819 ? HistoricalLegacyTrees.block(input,from,Math.min(to,3819),0) : input;
-        if (to <= 3819) return result;
+        if (to <= 3819) return HistoricalStoredStates.block(result,from,to);
         if (from < 4769) result = HistoricalTypedTrees.block(result,Math.max(from,3819),Math.min(to,4769));
-        return to > 4769 ? HistoricalModernData.block(result,Math.max(from,4769),to) : result;
+        if (to > 4769) result = HistoricalModernData.block(result,Math.max(from,4769),to);
+        return HistoricalStoredStates.block(result,from,to);
     }
 
     private static void typedRange(int from,int to) {
@@ -118,7 +119,8 @@ public final class HistoricalEraPipeline {
         return id.indexOf(':') < 0 ? "minecraft:" + id : id;
     }
 
-    private static boolean readsEntity(Tag raw,int from) {
+    /** Whether the source schema owns this entity record. */
+    public static boolean readsEntity(Tag raw,int from) {
         String id = typedId(raw);
         return id != null && HistoricalFlattenedEntities.known(id,from);
     }
@@ -190,7 +192,8 @@ public final class HistoricalEraPipeline {
             HistoricalDecoratedPotFix.rename(fields,from,to);
             result = new CompoundTag(fields);
         }
-        return HistoricalSignFix.upgrade(result,blockId,from,to);
+        // The aquatic and effects stages already own the legacy sign-layout rules.
+        return to <= EFFECTS_END ? result : HistoricalSignFix.upgrade(result,blockId,Math.max(from,EFFECTS_END),to);
     }
 
     /** Applies only the player's own fields. */

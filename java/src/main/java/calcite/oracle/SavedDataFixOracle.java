@@ -26,6 +26,8 @@ final class SavedDataFixOracle {
     static Map<String, Object> run(Map<String, Object> input, List<byte[]> blobs) {
         if (!(input.get("type") instanceof String type))
             throw new UnsupportedOperationException("outside the SNBT saved-data migration slice");
+        if (type.equals("chunk") || type.equals("entity_chunk"))
+            return HistoricalTerrainDataFixOracle.run(input,blobs,type.equals("chunk"));
         if (type.equals("level")) {
             var decoded = decode(input, blobs);
             var fixed = LegacyLevelMetadataPacking.upgradeLevelTail(decoded.root(), decoded.version());

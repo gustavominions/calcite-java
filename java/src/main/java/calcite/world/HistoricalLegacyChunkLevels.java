@@ -48,6 +48,7 @@ final class HistoricalLegacyChunkLevels {
         if (crosses(from,to,2527)) align(fields);
         if (crosses(from,to,2701)) starts(fields,SavedStructureIndexMigration::featureStart);
         HistoricalChunkStages.blockPalettes(fields,"Sections",true,from,to);
+        HistoricalChunkStages.renameBlockTicks(fields,"TileTicks",from,to);
         var out = new LinkedHashMap<>(root.children());
         out.put("Level",new CompoundTag(fields));
         return new CompoundTag(out);

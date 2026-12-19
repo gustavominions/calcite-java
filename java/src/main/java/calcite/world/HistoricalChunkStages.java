@@ -127,6 +127,24 @@ public final class HistoricalChunkStages {
         return n == null ? 0 : n.intValue();
     }
 
+    /** Tick payload order and coordinates stay intact across the block-name fixes. */
+    static void renameBlockTicks(Map<String,Tag> root,String key,int from,int to) {
+        if (from >= to || !(root.get(key) instanceof ListTag list)) return;
+        var before = ChunkSidecarNbt.elements(list);
+        var after = before.stream().map(value -> {
+            if (!(value instanceof CompoundTag tick) || !(tick.children().get("i") instanceof StringTag name)) return value;
+            String id = name.value();
+            if (id.startsWith(":")) id = "minecraft"+id;
+            else if (id.indexOf(':') < 0) id = "minecraft:"+id;
+            String next = HistoricalBlockState.renameBlockBetween(id,from*10,to*10);
+            if (next.equals(name.value())) return value;
+            var fields = new LinkedHashMap<>(tick.children());
+            fields.put("i",new StringTag(next));
+            return (Tag)new CompoundTag(fields);
+        }).toList();
+        if (!after.equals(before)) root.put(key,ChunkSidecarNbt.mixedList(after));
+    }
+
     /** Section coordinates and packed indices stay untouched; only entries of a real palette are typed. */
     static void blockPalettes(Map<String,Tag> root,String key,boolean beforeHeight,int from,int to) {
         if (from >= HistoricalBlockState.LOWERCASE_FIELDS || !(root.get(key) instanceof ListTag sections)) return;
