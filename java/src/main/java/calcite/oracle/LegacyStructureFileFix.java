@@ -3,6 +3,7 @@ package calcite.oracle;
 import calcite.wire.NbtCodec.*;
 import calcite.world.CommandSnbtPrefix;
 import calcite.world.HistoricalEraPipeline;
+import calcite.world.HistoricalChunkStages;
 import calcite.world.SavedStructureIndexMigration;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -98,11 +99,25 @@ final class LegacyStructureFileFix {
                         rows.add(row);
                         continue;
                     }
-                    if (!(row.get("snbt") instanceof String snbt)) throw outside();
-                    CompoundTag fixed=chunk(PostLayoutFileFixOracle.compound(snbt),affecting,x,z,DIMENSIONS.get(dimension),context,lines);
+                    var stream=region.raw().get((x&31)+32*(z&31));
+                    CompoundTag data;
+                    if (stream!=null) {
+                        if (stream.invalidCodec()!=null) {
+                            lines.add("ERROR Chunk ["+x+", "+z+"] has invalid chunk stream version "+stream.invalidCodec());
+                            rows.add(row);
+                            continue;
+                        }
+                        if (stream.failure()!=null) {
+                            lines.add("WARN Failed to read chunk ["+x+", "+z+"]");
+                            throw new Failure("java.util.concurrent.CompletionException: "+stream.failure());
+                        }
+                        data=stream.data();
+                    } else if (row.get("snbt") instanceof String snbt) data=PostLayoutFileFixOracle.compound(snbt);
+                    else throw outside();
+                    CompoundTag fixed=chunk(data,affecting,x,z,DIMENSIONS.get(dimension),context,lines);
                     rows.add(Map.of("x",row.get("x"),"z",row.get("z"),"snbt",CommandSnbtPrefix.print(fixed)));
                 }
-                draft.nodes.put(path,new VirtualWorldLayoutOracle.RegionRows(List.copyOf(rows),null));
+                draft.nodes.put(path,new VirtualWorldLayoutOracle.RegionRows(List.copyOf(rows),null,Map.of()));
             }
         }
     }
@@ -110,7 +125,7 @@ final class LegacyStructureFileFix {
     private static CompoundTag chunk(CompoundTag raw,List<Start> structures,int x,int z,String dimension,String generator,
                                      List<String> lines) {
         int from=WorldFolderOracle.rawInt(raw.children().get("DataVersion"),-1);
-        if (from<1343 || from>1519) throw outside();
+
         var context=new CompoundTag(Map.of("dimension",new StringTag(dimension),"generator",new StringTag(generator)));
         var fixed=raw;
         if (from<TARGET) {
@@ -121,9 +136,14 @@ final class LegacyStructureFileFix {
                 if (level==null) lines.add("ERROR No key Level in MapLike["+CommandSnbtPrefix.print(new CompoundTag(reported))+"]");
                 else lines.add("ERROR Not a map: "+CommandSnbtPrefix.print(level));
             } else {
-                LegacyChunkReadWarnings.read(compound(raw.children().get("Level")),from,lines);
-                try { fixed=HistoricalEraPipeline.chunkWithItems(raw,from,TARGET,dimension,generator).data(); }
-                catch (IndexOutOfBoundsException | IllegalArgumentException failed) {
+                var level=compound(raw.children().get("Level"));
+                if (from<1343 && (hasEntries(level.children().get("Entities"))
+                        || hasEntries(level.children().get("TileEntities")))) throw outside();
+                LegacyChunkReadWarnings.read(level,Math.max(99,from),lines);
+                try {
+                    fixed=from<1343?HistoricalChunkStages.upgrade(raw,from,TARGET,dimension,generator)
+                            :HistoricalEraPipeline.chunkWithItems(raw,from,TARGET,dimension,generator).data();
+                } catch (IndexOutOfBoundsException | IllegalArgumentException failed) {
                     throw new Failure("java.util.concurrent.CompletionException: net.minecraft.ReportedException: Updated chunk");
                 }
             }
@@ -160,6 +180,10 @@ final class LegacyStructureFileFix {
             else if (count==0) lines.add("WARN Region file /"+path+" has an invalid sector at index: "+i+"; size has to be > 0");
             else lines.add("WARN Region file /"+path+" has an invalid sector at index: "+i+"; sector "+sector+" is out of bounds");
         }
+    }
+
+    private static boolean hasEntries(Tag field) {
+        return field!=null && (!(field instanceof ListTag list) || !list.elements().isEmpty());
     }
 
     private static CompoundTag compound(Tag t) {

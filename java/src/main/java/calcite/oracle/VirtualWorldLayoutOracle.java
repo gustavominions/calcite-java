@@ -61,9 +61,14 @@ final class VirtualWorldLayoutOracle {
             String name=path(fields.get("path"));
             if (name.equals("filefix") || name.startsWith("filefix/")) throw outside();
             if (name.endsWith(".mca")) {
-                var rows=InterruptedFileFixOracle.chunks(fields);
-                byte[] header=fields.get("text") instanceof String text?text.getBytes(StandardCharsets.UTF_8):null;
-                original.captureFile(name,new RegionRows(rows,header));
+                if (fields.keySet().equals(Set.of("path","chunks")) && fields.get("chunks") instanceof List<?> chunks) {
+                    var captured=CapturedRegionStreams.read(chunks);
+                    original.captureFile(name,new RegionRows(captured.rows(),null,captured.raw()));
+                } else {
+                    var rows=InterruptedFileFixOracle.chunks(fields);
+                    byte[] header=fields.get("text") instanceof String text?text.getBytes(StandardCharsets.UTF_8):null;
+                    original.captureFile(name,new RegionRows(rows,header,Map.of()));
+                }
             } else if (fields.keySet().equals(Set.of("path","snbt")) && fields.get("snbt") instanceof String snbt
                     && snbt.length()<=MAX_NBT_TEXT) {
                 original.captureFile(name,PostLayoutFileFixOracle.compound(snbt));
@@ -193,7 +198,7 @@ final class VirtualWorldLayoutOracle {
         return slash<0?"":path.substring(0,slash);
     }
 
-    record RegionRows(List<Map<String,Object>> chunks,byte[] shortHeader) {}
+    record RegionRows(List<Map<String,Object>> chunks,byte[] shortHeader,Map<Integer,CapturedRegionStreams.Raw> raw) {}
 
     static final class Tree {
         private enum Dir { NODE }
