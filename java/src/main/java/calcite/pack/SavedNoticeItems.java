@@ -134,6 +134,15 @@ final class SavedNoticeItems {
             case "minecraft:written_book_content" -> SavedNoticeText.book(value,true);
             case "minecraft:sign_text_front","minecraft:sign_text_back" -> SavedNoticeText.sign(value);
             case "minecraft:profile" -> SavedNoticeProfile.profile(value);
+            case "minecraft:minimum_attack_charge" -> floatRange(value,0,1,true);
+            case "minecraft:attribute_modifiers" -> SavedNoticeDecorations.attributes(value);
+            case "minecraft:equippable" -> SavedNoticeDecorations.equipment(value);
+            case "minecraft:entity_data" -> SavedNoticeDecorations.entity(value);
+            case "minecraft:potion_contents" -> SavedNoticeDecorations.potion(value);
+            case "minecraft:firework_explosion" -> SavedNoticeDecorations.firework(value);
+            case "minecraft:map_decorations" -> SavedNoticeDecorations.mapDecorations(value);
+            case "minecraft:debug_stick_state" -> SavedNoticeDecorations.debugState(value);
+            case "minecraft:consumable" -> SavedNoticeDecorations.consumable(value);
             default -> throw outside("unsupported passive component "+id);
         };
     }
@@ -270,18 +279,18 @@ final class SavedNoticeItems {
         return new StringTag(known(registry,raw));
     }
 
-    private static String known(String registry,Object value){
+    static String known(String registry,Object value){
         String name=identifier(string(value));
         if(!BlockSavedText.hasRegistry(MC+registry))throw outside("unavailable stock registry "+registry);
         if(!BlockSavedText.builtInName(MC+registry,name))throw invalid(unknown(registry,name));
         return name;
     }
 
-    private static String unknown(String registry,String id){
+    static String unknown(String registry,String id){
         return "Unknown registry key in ResourceKey[minecraft:root / minecraft:"+registry+"]: "+id;
     }
 
-    private static Tag choice(Object raw,Set<String> names){
+    static Tag choice(Object raw,Set<String> names){
         String name=string(raw);
         if(!names.contains(name))throw invalid("Unknown element name: "+name);
         return new StringTag(name);
