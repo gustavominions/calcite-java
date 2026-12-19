@@ -59,7 +59,7 @@ final class TreeDecorators {
         return result;
     }
     static void place(Map<?,?> m,FeatureProviders providers,FeatureFacts facts,FeatureRegion w,WorldgenRandom r,
-                      List<Pos> logs,Set<Pos> foliage,Set<Pos> decorations) {
+                      List<Pos> logs,Set<Pos> foliage,List<Pos> roots,Set<Pos> decorations) {
         var leaves=new ArrayList<>(foliage);leaves.sort(Comparator.comparingInt(Pos::y));
         switch(kind(m)) {
             case "minecraft:leave_vine" -> {
@@ -87,9 +87,9 @@ final class TreeDecorators {
                 }
             }
             case "minecraft:alter_ground" -> {
-                if(logs.isEmpty())return;
-                var provider=providers.read(m.get("provider"));int y=logs.getFirst().y();
-                for(Pos p:logs)if(p.y()==y) {
+                var base=lowest(logs,roots);if(base.isEmpty())return;
+                var provider=providers.read(m.get("provider"));int y=base.getFirst().y();
+                for(Pos p:base)if(p.y()==y) {
                     for(int x:new int[]{-1,2})for(int z:new int[]{-1,2})
                         circle(w,r,decorations,provider,p.move(x,0,z));
                     for(int i=0;i<5;i++) {
@@ -143,9 +143,14 @@ final class TreeDecorators {
                 for(Pos p:leaves)if(r.nextFloat()<leaf&&air(w,p.move(0,-1,0)))hangingMoss(w,r,decorations,p.move(0,-1,0));
             }
             case "minecraft:shelf_mushroom" -> shelves(m,w,r,logs,decorations);
-            case "minecraft:place_on_ground" -> ground(m,providers,w,r,logs,decorations);
+            case "minecraft:place_on_ground" -> ground(m,providers,w,r,lowest(logs,roots),decorations);
             default -> throw new IllegalArgumentException("unexpected tree decorator");
         }
+    }
+    private static List<Pos> lowest(List<Pos> logs,List<Pos> roots) {
+        if(roots.isEmpty())return logs;
+        if(logs.isEmpty()||roots.getFirst().y()!=logs.getFirst().y())return roots;
+        var both=new ArrayList<>(logs);both.addAll(roots);return both;
     }
     private static void vine(FeatureRegion w,Set<Pos> dec,Pos p,Direction face,boolean hanging) {
         int s=FeatureFacts.property(state("vine"),face.name,"true");
