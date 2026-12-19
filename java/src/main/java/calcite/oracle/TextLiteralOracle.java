@@ -1,11 +1,14 @@
 package calcite.oracle;
 
 import calcite.command.BlockSavedText;
+import calcite.data.JsonReader;
+import calcite.data.JsonReader.NumberToken;
 import calcite.wire.NbtCodec;
 import calcite.wire.NbtCodec.*;
 import calcite.world.CommandSnbtPrefix;
 
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -24,10 +27,10 @@ final class TextLiteralOracle {
     private static final Set<String> SCORE_KEYS = Set.of("name", "objective");
     private static final List<String> WIRE_FIELDS = List.of("text", "translate", "keybind", "score", "selector", "nbt",
             "interpret", "plain", "separator", "entity", "block", "storage", "atlas", "sprite", "player", "hat", "fallback", "with",
-            "extra", "color", "bold", "italic", "underlined", "strikethrough", "obfuscated", "insertion", "font");
+            "extra", "color", "shadow_color", "bold", "italic", "underlined", "strikethrough", "obfuscated", "insertion", "font");
     private static final Set<String> KEYS = Set.of("type", "object", "text", "translate", "keybind", "with", "atlas", "sprite", "player", "hat",
             "score", "selector", "separator", "nbt", "interpret", "plain", "source", "entity", "block", "storage",
-            "fallback", "extra", "color", "bold", "italic", "underlined", "strikethrough", "obfuscated", "insertion", "font");
+            "fallback", "extra", "color", "shadow_color", "bold", "italic", "underlined", "strikethrough", "obfuscated", "insertion", "font");
     private static final Set<String> PROFILE_KEYS = Set.of("name", "id");
 
     private TextLiteralOracle() {}
@@ -41,7 +44,7 @@ final class TextLiteralOracle {
         if (input.size() != 1) throw outside();
         Tag tag;
         if (input.get("json") instanceof String json && json.length() <= 16_384) {
-            try { tag = fromJson(Json.parse(json), 0); }
+            try { tag = fromJson(JsonReader.parseComponent(json), 0); }
             catch (IllegalArgumentException syntax) { throw outside(); }
         } else if (input.get("snbt") instanceof String snbt && snbt.length() <= 16_384) {
             var read = CommandSnbtPrefix.read(snbt, 0).orElseThrow(TextLiteralOracle::outside);
@@ -77,6 +80,12 @@ final class TextLiteralOracle {
             map.forEach((key, item) -> fields.put((String) key, switch ((String) key) {
                 case "player" -> profileFromJson(item);
                 case "score" -> scoreFromJson(item);
+                case "with" -> {
+                    if(!(item instanceof List<?> args)||args.stream().anyMatch(Boolean.class::isInstance))throw outside();
+                    yield BlockSavedText.list(args.stream().map(arg->arg instanceof NumberToken n?narrowNumber(n.text())
+                            :fromJson(arg,depth+2)).toList());
+                }
+                case "shadow_color" -> jsonShadow(item);
                 default -> fromJson(item, depth + 1);
             }));
             return new CompoundTag(fields);
@@ -91,6 +100,19 @@ final class TextLiteralOracle {
         return new CompoundTag(Map.of("name", new StringTag(name), "objective", new StringTag(objective)));
     }
 
+    private static Tag jsonShadow(Object value){
+        if(value instanceof NumberToken n)return new IntTag(new BigDecimal(n.text()).intValue());
+        if(!(value instanceof List<?> list)||list.size()!=4)throw outside();
+        var channels=new ArrayList<Tag>(4);
+        for(Object channel:list){
+            if(!(channel instanceof NumberToken n))throw outside();
+            float f=Float.parseFloat(n.text());
+            if(!Float.isFinite(f))throw outside();
+            channels.add(new FloatTag(f));
+        }
+        return BlockSavedText.list(channels);
+    }
+
     private static Tag profileFromJson(Object value) {
         if (value instanceof String name) return new StringTag(name);
         if (!(value instanceof Map<?, ?> map) || !PROFILE_KEYS.containsAll(map.keySet())) throw outside();
@@ -103,9 +125,8 @@ final class TextLiteralOracle {
             if (!(map.get("id") instanceof List<?> parts) || parts.size() != 4) throw outside();
             int[] id = new int[4];
             for (int i = 0; i < id.length; i++) {
-                if (!(parts.get(i) instanceof Long part) || part < Integer.MIN_VALUE || part > Integer.MAX_VALUE)
-                    throw outside();
-                id[i] = part.intValue();
+                if (!(parts.get(i) instanceof NumberToken part))throw outside();
+                try{id[i]=Integer.parseInt(part.text());}catch(NumberFormatException bad){throw outside();}
             }
             profile.put("id", new IntArrayTag(id));
         }
@@ -181,7 +202,14 @@ final class TextLiteralOracle {
                 case "extra", "with" -> {
                     if ((entry.getKey().equals("with") && !translation) || !(value instanceof ListTag list))
                         throw outside();
-                    for (Tag child : list.elements()) validOnly |= check(BlockSavedText.unwrap(child), depth + 1, translates);
+                    for (Tag child : list.elements()) {
+                        var argument=BlockSavedText.unwrap(child);
+                        if(!entry.getKey().equals("with")||!numeric(argument))validOnly|=check(argument,depth+1,translates);
+                    }
+                }
+                case "shadow_color" -> {
+                    if(!numeric(value)&&(!(value instanceof ListTag channels)||channels.elements().size()!=4||
+                            channels.elements().stream().map(BlockSavedText::unwrap).anyMatch(v->!numeric(v))))throw outside();
                 }
                 default -> { if (!flag(value)) throw outside(); }
             }
@@ -238,7 +266,12 @@ final class TextLiteralOracle {
         if (tag instanceof IntArrayTag id) return Arrays.stream(id.value()).boxed().toList();
         if (tag instanceof ListTag list) return list.elements().stream().map(BlockSavedText::unwrap).map(TextLiteralOracle::toJson).toList();
         var sorted = new TreeMap<String, Object>();
-        ((CompoundTag) tag).children().forEach((key, child) -> sorted.put(key, toJson(child)));
+        ((CompoundTag) tag).children().forEach((key, child) -> sorted.put(key,switch(key){
+            case "shadow_color" -> ((IntTag)child).value();
+            case "with" -> ((ListTag)child).elements().stream().map(BlockSavedText::unwrap)
+                    .map(argument->numeric(argument)?new NumberToken(numberText(argument)):toJson(argument)).toList();
+            default -> toJson(child);
+        }));
         return sorted;
     }
 
@@ -303,7 +336,9 @@ final class TextLiteralOracle {
             else {
                 if (rendered[part.argument] == null) {
                     var argument = new StringBuilder();
-                    appendPlain(BlockSavedText.unwrap(args.get(part.argument)), argument, language);
+                    var value=BlockSavedText.unwrap(args.get(part.argument));
+                    if(numeric(value))append(argument,numberText(value));
+                    else appendPlain(value,argument,language);
                     rendered[part.argument] = argument.toString();
                 }
                 append(out, rendered[part.argument]);
@@ -314,6 +349,37 @@ final class TextLiteralOracle {
     }
 
     private static boolean digit(char c) { return c >= '0' && c <= '9'; }
+
+    private static Tag narrowNumber(String token) {
+        if(token.length()>256)throw outside();
+        var decimal=new BigDecimal(token);
+        try{
+            long n=decimal.longValueExact();
+            if(n==(byte)n)return new ByteTag((byte)n);
+            if(n==(short)n)return new ShortTag((short)n);
+            if(n==(int)n)return new IntTag((int)n);
+            return new LongTag(n);
+        }catch(ArithmeticException fractional){
+            double n=decimal.doubleValue();
+            if(!Double.isFinite(n))throw outside();
+            float f=(float)n;
+            return (double)f==n?new FloatTag(f):new DoubleTag(n);
+        }
+    }
+
+    private static boolean numeric(Tag tag){
+        return tag.type()>=1&&tag.type()<=6&&(!(tag instanceof FloatTag f)||Float.isFinite(f.value()))&&
+                (!(tag instanceof DoubleTag d)||Double.isFinite(d.value()));
+    }
+
+    private static String numberText(Tag tag){
+        return switch(tag){
+            case ByteTag n -> Byte.toString(n.value());case ShortTag n -> Short.toString(n.value());
+            case IntTag n -> Integer.toString(n.value());case LongTag n -> Long.toString(n.value());
+            case FloatTag n -> Float.toString(n.value());case DoubleTag n -> Double.toString(n.value());
+            default -> throw outside();
+        };
+    }
 
     private static void append(StringBuilder out, String part) {
         if (part.length() > MAX_PLAIN - out.length()) throw outside();

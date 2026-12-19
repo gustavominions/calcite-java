@@ -11,7 +11,7 @@ public final class JsonReader {
     public record NumberToken(String text) {}
 
     private final String text;
-    private enum Profile { FRAME, DOCUMENT, TREE, TREE_FIRST_ROOT }
+    private enum Profile { FRAME, COMPONENT, DOCUMENT, TREE, TREE_FIRST_ROOT }
     private final Profile profile;
     private int cursor;
 
@@ -22,6 +22,9 @@ public final class JsonReader {
 
     /** Framed rig JSON rejects duplicate keys, mixed documents and overflow of signed longs. */
     public static Object parseFrame(String text) { return new JsonReader(text, Profile.FRAME).parse(); }
+
+    /** Strict component input keeps both number lexemes and the original UTF-16 code units. */
+    public static Object parseComponent(String text) { return new JsonReader(text, Profile.COMPONENT).parse(); }
 
     /**
      * Player progress document JSON, with Gson's last-key-wins policy and exact number text.
@@ -67,7 +70,7 @@ public final class JsonReader {
     }
 
     private Object value(int depth) {
-        if (profile == Profile.FRAME && depth > 128) throw error("too deeply nested");
+        if ((profile == Profile.FRAME || profile == Profile.COMPONENT) && depth > 128) throw error("too deeply nested");
         white();
         if (cursor == text.length()) throw error("missing value");
         return switch (text.charAt(cursor)) {
@@ -82,7 +85,8 @@ public final class JsonReader {
                         String key = string();
                         white();
                         expect(':');
-                        if (profile == Profile.FRAME && out.containsKey(key)) throw error("duplicate object key");
+                        if ((profile == Profile.FRAME || profile == Profile.COMPONENT) && out.containsKey(key))
+                            throw error("duplicate object key");
                         Object member = value(depth + 1);
                         if (profile != Profile.TREE_FIRST_ROOT || depth != 0 || !out.containsKey(key)) out.put(key, member);
                         white();

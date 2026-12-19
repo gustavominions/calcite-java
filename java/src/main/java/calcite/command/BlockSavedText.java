@@ -273,7 +273,7 @@ public final class BlockSavedText {
                 } else add(problems,"Invalid color name: "+v);
             } else add(problems,"Not a string");
         }
-        if(fields.containsKey("shadow_color")) throw new UnsupportedOperationException("saved shadow color projection");
+        if(fields.containsKey("shadow_color")) saved.put("shadow_color",shadow(fields.get("shadow_color")));
         for(String flag:FLAGS) if(fields.containsKey(flag)) {
             Tag value=fields.get(flag);
             if(numeric(value)) saved.put(flag,new ByteTag((byte)(bool(value)?1:0)));
@@ -300,6 +300,29 @@ public final class BlockSavedText {
                 if(error==null) saved.put("font",new StringTag(qualified(name.value())));
             } else add(problems,"Not a string");
         }
+    }
+
+    private static IntTag shadow(Tag tag) {
+        if(numeric(tag))return new IntTag(switch(tag){
+            case ByteTag n -> n.value();case ShortTag n -> n.value();case IntTag n -> n.value();case LongTag n -> (int)n.value();
+            case FloatTag n -> (int)(long)n.value();case DoubleTag n -> (int)(long)n.value();
+            default -> throw new AssertionError();
+        });
+        if(!(tag instanceof ListTag list)||list.elements().size()!=4)
+            throw new UnsupportedOperationException("saved shadow color diagnostic");
+        int[] channels=new int[4];
+        for(int i=0;i<4;i++){
+            float value=switch(unwrap(list.elements().get(i))){
+                case ByteTag n -> n.value();case ShortTag n -> n.value();case IntTag n -> n.value();case LongTag n -> n.value();
+                case FloatTag n -> n.value();case DoubleTag n -> (float)n.value();
+                default -> throw new UnsupportedOperationException("saved shadow color channel diagnostic");
+            };
+            if(!Float.isFinite(value))throw new UnsupportedOperationException("non-finite saved shadow color");
+            float scaled=value*255.0f;
+            int truncated=(int)scaled;
+            channels[i]=(scaled<(double)truncated?truncated-1:truncated)&255;
+        }
+        return new IntTag((channels[3]<<24)|(channels[0]<<16)|(channels[1]<<8)|channels[2]);
     }
     private static Projection click(Tag tag) {
         if(!(tag instanceof CompoundTag event)) return fail("Not a map: "+show(tag));
