@@ -149,6 +149,59 @@ public final class WorldLighting {
         }
     }
 
+    private record OccupancyChange(Section section, boolean empty) {}
+
+    /**
+     * Tell this engine about an installed replacement for an initialized column. The owner
+     * supplies relative section indices, in order, for every section it replaced. This queues
+     * work without draining it or publishing anything to clients.
+     */
+    public int replaceChunkSections(ChunkPos position, WorldChunk previous, List<Integer> replaced) {
+        Objects.requireNonNull(position, "position");
+        Objects.requireNonNull(previous, "previous");
+        var current = Objects.requireNonNull(chunks.get(position), "replacement column");
+        requireRegistry(previous);
+        requireRegistry(current);
+        if (previous.minY() != minSection * 16 || current.minY() != previous.minY()
+                || previous.sectionCount() != sections || current.sectionCount() != sections)
+            throw new IllegalArgumentException("replacement does not match light column bounds");
+        int packedLimit = 1 << 21;
+        if (position.x() < -packedLimit || position.x() >= packedLimit
+                || position.z() < -packedLimit || position.z() >= packedLimit)
+            throw new IllegalArgumentException("replacement column lies outside packed block positions");
+        var source = sky == null ? null : Objects.requireNonNull(sources.get(position), "sky sources");
+        if (source != null) source.requireBody(previous);
+        var indices = List.copyOf(replaced);
+        var seen = new boolean[sections];
+        for (int i : indices) {
+            Objects.checkIndex(i, sections);
+            if (seen[i]) throw new IllegalArgumentException("duplicate replacement section");
+            seen[i] = true;
+        }
+
+        var changes = new ArrayList<OccupancyChange>();
+        var checks = new ArrayList<BlockPos>();
+        for (int i : indices) {
+            boolean wasEmpty = previous.counts(i).nonEmpty() == 0, empty = current.counts(i).nonEmpty() == 0;
+            if (wasEmpty && empty) continue;
+            int sy = minSection + i;
+            if (wasEmpty != empty) changes.add(new OccupancyChange(new Section(position.x(), sy, position.z()), empty));
+            int low = sy << 4;
+            for (int y = low; y < low + 16; y++) for (int z = 0; z < 16; z++) for (int x = 0; x < 16; x++) {
+                int before = previous.block(x, y, z), after = current.block(x, y, z);
+                if (LightStateChanges.differ(states, before, after))
+                    checks.add(new BlockPos((position.x() << 4) + x, y, (position.z() << 4) + z));
+            }
+        }
+        if (source != null) source.rebind(previous, current);
+        for (var change : changes) updateSectionStatus(change.section(), change.empty());
+        for (var at : checks) {
+            if (source != null) source.update(at.x() & 15, at.y(), at.z() & 15);
+            checkBlock(at);
+        }
+        return changes.size() + checks.size();
+    }
+
     public void checkBlock(BlockPos position) {
         block.checkBlock(position);
         if (sky != null) sky.checkBlock(position);

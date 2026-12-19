@@ -10,7 +10,7 @@ import java.util.Objects;
  */
 public final class SkyLightSources {
     public static final int OPEN_BELOW_WORLD = Integer.MIN_VALUE;
-    private final WorldChunk chunk;
+    private WorldChunk chunk;
     private final LightStates states;
     private final int bottom, outsideBottom;
     private final int[] lowest = new int[256];
@@ -63,6 +63,19 @@ public final class SkyLightSources {
         int highest = outsideBottom;
         for (int value : lowest) highest = Math.max(highest, value);
         return expose(highest);
+    }
+
+    void requireBody(WorldChunk expected) {
+        if (chunk != expected) throw new IllegalStateException("sky sources do not belong to the previous column");
+    }
+
+    /** Carry untouched thresholds into the replacement until the owner reports its changed cells. */
+    void rebind(WorldChunk previous, WorldChunk fresh) {
+        requireBody(previous);
+        if (fresh.minY() != bottom || fresh.sectionCount() != chunk.sectionCount()
+                || fresh.blockRegistrySize() != states.stateCount())
+            throw new IllegalArgumentException("replacement does not match the sky source table");
+        chunk = fresh;
     }
 
     private boolean updateEdge(int col, int x, int z, int oldTop, int edgeY, int top, int down) {
