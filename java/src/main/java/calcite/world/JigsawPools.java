@@ -185,6 +185,7 @@ public final class JigsawPools {
         return slash>0 && families.contains(name.substring(0,slash));
     }
     boolean has(String key) { return pools.containsKey(key); }
+    boolean completeStock() { return pools.size()==245 && templates.size()==1291; }
     Pool optionalPool(String key) { return pools.get(key); }
 
     Pool pool(String key) {

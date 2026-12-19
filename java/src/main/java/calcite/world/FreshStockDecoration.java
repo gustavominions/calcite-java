@@ -1,0 +1,149 @@
+package calcite.world;
+
+import calcite.wire.NbtCodec.StringTag;
+
+import java.io.IOException;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+
+/**
+ * Finite fresh-world stock feature cohort with structures disabled. Work is owner-confined and
+ * can be advanced one terrain or decoration job at a time. No columns are published to a world.
+ */
+public final class FreshStockDecoration {
+    public record Column(TerrainHandoff.Unlit terrain,SavedChunkTicks.Queues ticks) {}
+
+    private final ChunkPos center;
+    private final long seed;
+    private final NoiseTerrain.Level level;
+    private final SurfaceAssets surfaces;
+    private final SurfaceAssets.Settings settings;
+    private final FeatureFacts facts;
+    private final CarverTerrain terrain;
+    private final FreshWorldTerrain structureCheck;
+    private final ClimateBiomeSource.Resolver biomes;
+    private final StockDecorator decorator;
+    private final List<ChunkPos> terrainPlan, decorationPlan;
+    private final Map<ChunkPos,FeatureRegion.Chunk> chunks=new HashMap<>();
+    private final Map<ChunkPos,List<RuntimePalette>> quarts=new HashMap<>();
+    private int terrainNext, decorationNext;
+    private boolean failed, taken;
+
+    /** Open a fresh cohort using verified local feature facts and surface and carver assets. */
+    public static FreshStockDecoration withoutStructures(ChunkPos center,String settings,long seed,
+            NoiseTerrain.Level level,ClimateBiomeSource source,SurfaceAssets surfaces,CarverAssets carvers,
+            Path featureFacts) throws IOException {
+        return new FreshStockDecoration(center,settings,seed,level,source,surfaces,carvers,FeatureFacts.open(featureFacts),null);
+    }
+
+    /** Enable stock structure checks and decline the cohort if any required column has a structure. */
+    public static FreshStockDecoration withStructuresIfAbsent(ChunkPos center,String settings,long seed,
+            NoiseTerrain.Level level,ClimateBiomeSource source,SurfaceAssets surfaces,CarverAssets carvers,
+            Path featureFacts,StructureAssets structures,JigsawPools pools) throws IOException {
+        var check=FreshWorldTerrain.withStructures(settings,seed,level,source,surfaces,carvers,structures,pools);
+        return new FreshStockDecoration(center,settings,seed,level,source,surfaces,carvers,FeatureFacts.open(featureFacts),check);
+    }
+
+    private FreshStockDecoration(ChunkPos center,String name,long seed,NoiseTerrain.Level level,
+            ClimateBiomeSource source,SurfaceAssets surfaces,CarverAssets carvers,FeatureFacts facts,
+            FreshWorldTerrain structureCheck) {
+        this.center=Objects.requireNonNull(center);
+        this.seed=seed;
+        this.level=Objects.requireNonNull(level);
+        this.surfaces=Objects.requireNonNull(surfaces);
+        this.facts=facts;
+        this.structureCheck=structureCheck;
+        settings=surfaces.readSettings(name);
+        var router=new ClimateRouter(name,seed);
+        biomes=Objects.requireNonNull(source).resolver(router);
+        terrain=new CarverTerrain(surfaces,Objects.requireNonNull(carvers),name,seed,source,null,null);
+        decorator=new StockDecorator(facts,source,router,new CarverProviders.Bounds(settings.minY(),settings.height(),settings.sea()));
+        // Finish the center and its eight neighbors so the caller can initialize fresh light.
+        decorationPlan=FeatureDependencyPlan.passes(center,1);
+        var required=FeatureDependencyPlan.terrainFor(decorationPlan);
+        int limit=30_000_000>>4;
+        for(var pos:required) if(pos.x() < -limit+1 || pos.x() >= limit-1 || pos.z() < -limit+1 || pos.z() >= limit-1)
+            throw new IllegalArgumentException("feature cohort crosses the world boundary");
+        if(structureCheck!=null) for(var pos:required)
+            if(pos.x() < -limit+8 || pos.x() >= limit-8 || pos.z() < -limit+8 || pos.z() >= limit-8)
+                throw new IllegalArgumentException("structure neighborhood crosses the world boundary");
+        var ordered=new ArrayList<>(required);
+        ordered.sort(Comparator.comparingInt(ChunkPos::x).thenComparingInt(ChunkPos::z));
+        terrainPlan=List.copyOf(ordered);
+    }
+
+    /** Execute one job. A failed job permanently closes this cohort because it may have written blocks. */
+    public boolean advance() {
+        if(failed||taken) return false;
+        try {
+            if(terrainNext<terrainPlan.size()) {
+                var pos=terrainPlan.get(terrainNext);
+                if(structureCheck!=null&&structureCheck.hasStructureInfluence(pos))
+                    throw new UnsupportedOperationException("structure placement is required at "+pos);
+                chunks.put(pos,new FeatureRegion.Chunk(terrain.chunk(pos.x(),pos.z(),level)));
+                terrainNext++;
+                return true;
+            }
+            if(decorationNext<decorationPlan.size()) {
+                var pos=decorationPlan.get(decorationNext);
+                var neighbors=FeatureDependencyPlan.window(pos,1);
+                var local=neighbors.stream().map(chunks::get).toList();
+                var region=FeatureRegion.withRetainedBiomes(pos.x(),pos.z(),facts,local,seed,this::biome,
+                        surfaces,settings.sea(),settings.height());
+                decorator.decorateRetained(region,pos.x(),pos.z(),seed,neighbors.stream().map(this::quart).toList());
+                if(!region.poiChanges().isEmpty())
+                    throw new UnsupportedOperationException("fresh feature cohort cannot retain POI edits");
+                decorationNext++;
+                return true;
+            }
+            return false;
+        } catch(RuntimeException error) {
+            failed=true;
+            throw error;
+        }
+    }
+
+    /** Obtain the center 3×3 once every dependency has decorated. Entity-bearing columns are declined. */
+    public Optional<Map<ChunkPos,Column>> take() {
+        if(failed||taken||terrainNext!=terrainPlan.size()||decorationNext!=decorationPlan.size()) return Optional.empty();
+        try {
+            for(var chunk:chunks.values()) if(!chunk.blockEntities.isEmpty()||!chunk.entities.isEmpty()) {
+                failed=true;
+                return Optional.empty();
+            }
+            var result=new LinkedHashMap<ChunkPos,Column>();
+            for(var pos:FeatureDependencyPlan.window(center,1)) {
+                var neighbors=new LinkedHashMap<ChunkPos,List<RuntimePalette>>();
+                for(var near:FeatureDependencyPlan.window(pos,1)) neighbors.put(near,quart(near));
+                var body=FeatureRegion.handoff(pos,chunks.get(pos),seed,neighbors);
+                result.put(pos,new Column(body.terrain(),body.ticks()));
+            }
+            taken=true;
+            chunks.clear();
+            quarts.clear();
+            return Optional.of(Map.copyOf(result));
+        } catch(RuntimeException error) {
+            failed=true;
+            throw error;
+        }
+    }
+
+    public List<ChunkPos> decorationOrder() { return decorationPlan; }
+
+    private List<RuntimePalette> quart(ChunkPos pos) {
+        return quarts.computeIfAbsent(pos,p->biomes.quartPalettes(p,level.minY(),level.height()));
+    }
+
+    private String biome(int x,int y,int z) {
+        var section=quart(new ChunkPos(x>>2,z>>2)).get((y-(level.minY()>>2))>>2);
+        int id=section.get(x&3,y&3,z&3);
+        return ((StringTag)VanillaWorldRegistries.v26_4_1().biomes().encode(id)).value();
+    }
+}

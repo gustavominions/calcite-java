@@ -73,8 +73,13 @@ public final class SurfaceTerrain {
     }
 
     NoiseTerrain.Chunk chunk(int cx,int cz,NoiseTerrain.Level level,NoiseTerrain.Level biomeLevel,Supplier<CarvePlan> carve) {
+        return chunk(cx,cz,level,biomeLevel,carve,null);
+    }
+
+    NoiseTerrain.Chunk chunk(int cx,int cz,NoiseTerrain.Level level,NoiseTerrain.Level biomeLevel,
+                             Supplier<CarvePlan> carve,NoiseTerrain.DensityAdjustment adjustment) {
         SurfaceBiomeEdge.verify(climate,cx,cz,biomeLevel);
-        var from=terrain.chunk(cx,cz,level);
+        var from=terrain.chunk(cx,cz,level,adjustment);
         int lo=Math.max(level.minY(),settings.minY());
         int hi=Math.min(level.topExclusive(),settings.minY()+settings.height());
         if(hi<=lo) return from;

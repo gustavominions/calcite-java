@@ -38,13 +38,22 @@ public final class CarverTerrain {
         return chunk(cx,cz,level,level,false);
     }
 
+    NoiseTerrain.Chunk chunk(int cx,int cz,NoiseTerrain.Level level,NoiseTerrain.DensityAdjustment adjustment) {
+        return chunk(cx,cz,level,level,false,adjustment);
+    }
+
     public NoiseTerrain.Chunk retrogen(int cx,int cz,NoiseTerrain.Level level,ChunkRetrogen saved) {
         return saved.apply(level,chunk(cx,cz,BELOW_ZERO,level,true));
     }
 
     private NoiseTerrain.Chunk chunk(int cx,int cz,NoiseTerrain.Level level,NoiseTerrain.Level biomeLevel,boolean upgrading) {
+        return chunk(cx,cz,level,biomeLevel,upgrading,null);
+    }
+
+    private NoiseTerrain.Chunk chunk(int cx,int cz,NoiseTerrain.Level level,NoiseTerrain.Level biomeLevel,boolean upgrading,
+                                     NoiseTerrain.DensityAdjustment adjustment) {
         return surface.chunk(cx,cz,level,biomeLevel,()->new SurfaceTerrain.CarvePlan(
-                CarvingGeometry.generate(seed,cx,cz,level,bounds,upgrading,this::carvers),assets.uncarvable()));
+                CarvingGeometry.generate(seed,cx,cz,level,bounds,upgrading,this::carvers),assets.uncarvable()),adjustment);
     }
 
     private List<CarvingGeometry.Carver> carvers(int x,int z) {
