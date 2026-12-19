@@ -79,6 +79,7 @@ final class StockTemplateJoins {
                     "WallBannerBlock","LadderBlock","StandingSignBlock","CeilingHangingSignBlock","WallSignBlock",
                     "WallHangingSignBlock","LanternBlock","FlowerPotBlock","BannerBlock","BasePressurePlateBlock",
                     "CakeBlock","CandleCakeBlock","FaceAttachedHorizontalDirectionalBlock",
+                    "RedstoneWireBlock","TripWireBlock","ObserverBlock","ComparatorBlock",
                     "SlabBlock","ChainBlock","TrapDoorBlock","BaseRailBlock","EnderChestBlock","SignBlock" -> true;
             default -> false;
         };
@@ -107,6 +108,8 @@ final class StockTemplateJoins {
                     :bool(state,"in_wall",walls.contains(FeatureFacts.block(neighbor))
                             ||walls.contains(FeatureFacts.block(world.state(step(pos,direction^1)))));
             case "WallBlock" -> wall(pos,state,direction,neighbor);
+            case "RedstoneWireBlock","TripWireBlock","ObserverBlock","ComparatorBlock" ->
+                    StockTemplateCircuits.update(world,pos,state,direction,neighbor,shape);
             case "ChestBlock" -> {
                 tickWater(pos,state);
                 yield direction<2?state:chest(state,direction,neighbor);

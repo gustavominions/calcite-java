@@ -54,6 +54,7 @@ final class FeatureFacts {
     boolean replaceable(int state) { return (flags[state]&2)!=0; }
     boolean collisionEmpty(int state) { return (flags[state]&4)!=0; }
     boolean collisionFull(int state) { return (flags[state]&8)!=0; }
+    boolean redstoneConductor(int state) { return (flags[state]&64)!=0; }
     boolean sturdy(int state,int face) { return ((flags[state]>>>(7+face))&1)!=0; }
     boolean sturdyCenter(int state,int face) { return ((flags[state]>>>(13+face))&1)!=0; }
     boolean sturdyRigid(int state,int face) { return ((flags[state]>>>(19+face))&1)!=0; }
