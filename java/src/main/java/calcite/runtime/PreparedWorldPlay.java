@@ -39,6 +39,7 @@ import java.util.function.Consumer;
 import java.util.function.BooleanSupplier;
 import java.util.function.IntSupplier;
 import java.util.function.LongSupplier;
+import java.util.function.Predicate;
 
 /** One explicit headless admission to a prepared saved Overworld. It never opens a listener. */
 public final class PreparedWorldPlay implements AutoCloseable {
@@ -98,6 +99,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
     private PreparedCohortService.TicketedWorld ticketWorld;
     private TicketedStockLevel ticketLevel;
     private StockPlayInventoryOwner stockInventory;
+    private Predicate<calcite.game.Aabb> clearOfPlayers = box -> false;
     private MovementShapeCatalog ticketShapes;
     private PinnedVanillaRegistrySnapshot ticketRegistries;
     private PlayJoinBootstrap.Bootstrap ticketBootstrap;
@@ -385,7 +387,11 @@ public final class PreparedWorldPlay implements AutoCloseable {
                     (ignored, reply) -> {}, null, null, null, null, anchor);
             if (ticketLevel != null) {
                 session.withTicketedPlayer(ticketLevel, joined.entityId());
-                if (stockInventory != null) session.withTicketedStock(stockInventory);
+                if (stockInventory != null) {
+                    session.withTicketedStock(stockInventory);
+                    var blocks=blockInput(joined.dimension());
+                    if(blocks!=null)session.withTicketedBlocks(blocks);
+                }
             }
             if(peerInput!=null)session.withPreparedPeerInput(request->peerInput.receive(
                     new PeerState(joined.entityId(),currentDimension(joined.dimension()),entry.tail().self(),motion.snapshot()),request));
@@ -587,6 +593,27 @@ public final class PreparedWorldPlay implements AutoCloseable {
         peerInput=Objects.requireNonNull(input);
     }
 
+    void withCohortCollision(Predicate<calcite.game.Aabb> clear) {
+        if(peerUsed.get())throw new IllegalStateException("cohort collision must be installed before admission");
+        clearOfPlayers=Objects.requireNonNull(clear);
+    }
+
+    private LiveBlockUseIngress blockInput(String dimension)throws IOException {
+        if(ticketWorld==null||stockInventory==null||entry==null)return null;
+        var hooks=ticketWorld.liveHooks(dimension).orElse(null);
+        if(hooks==null)return null;
+        var realm=world.realms().stream().filter(r->r.name().equals(dimension)).findFirst()
+                .orElseThrow(()->new IOException("unknown block dimension"));
+        var border=world.border(dimension);
+        return new LiveBlockUseIngress(hooks.world(),hooks.blocks(),stockInventory,entry.motion()::snapshot,
+                ()->entry.motion().snapshot().profile().body().pose()==calcite.game.PlayerPose.CROUCHING,
+                realm.bounds().minY(),realm.bounds().maxY(),p->{
+                    double half=border.oldSize()/2;
+                    return p.x()>=Math.max(-border.absoluteMaxSize(),border.x()-half)&&p.x()<Math.min(border.absoluteMaxSize(),border.x()+half)
+                            &&p.z()>=Math.max(-border.absoluteMaxSize(),border.z()-half)&&p.z()<Math.min(border.absoluteMaxSize(),border.z()+half);
+                },p->false,clearOfPlayers,hand->{});
+    }
+
     /** Bind on the storage lane before publishing the verified owner. The level is used only on the tick owner. */
     void withTicketedWorld(PreparedCohortService.TicketedWorld world,PinnedVanillaRegistrySnapshot registry)throws IOException {
         if (peerUsed.get() || ticketWorld != null) throw new IllegalStateException("ticket world already bound");
@@ -609,6 +636,8 @@ public final class PreparedWorldPlay implements AutoCloseable {
         var source=play.currentSavedRealm().orElse(null);
         if(source==null||source.dimension().equals(request.dimension())||!landing.dimension().equals(request.dimension()))return false;
         var target=ticketWorld.level(request.dimension());
+        var targetBlocks=blockInput(request.dimension());
+        if(targetBlocks==null&&ticketWorld.liveHooks(source.dimension()).isPresent())return false;
         var prefix=ticketBootstrap.prefix();var spawn=prefix.login().spawn();
         var actor=new PlayDimensionTransition.Player(source.entity(),spawn.mode(),spawn.previousMode(),spawn.lastDeath(),
                 spawn.portalCooldown(),Byte.toUnsignedInt(ticketBootstrap.permissions().event())-24,prefix.abilities(),
@@ -619,7 +648,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
         var view=new PlayDimensionTransition.View(ticketBootstrap.commands(),tracked,level,entry.tail().inventory(),List.of(),List.of());
         var transfer=new PlaySavedRealmTransfer(ticketRegistries,landing,actor,view,request.facing(),VIEW_RADIUS,source);
         boolean moved=play.transferTicketedRealm(transfer,target,ticketCollision(request.dimension(),target));
-        if(moved)ticketLevel=target;
+        if(moved){ticketLevel=target;if(targetBlocks!=null)play.replaceTicketedBlocks(targetBlocks);}
         return moved;
     }
 

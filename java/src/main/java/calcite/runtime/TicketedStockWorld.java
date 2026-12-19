@@ -54,6 +54,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
     private final ExecutorService workers;
     private final TicketedStockLevel level;
     private final TicketedStockSimulation simulation;
+    private final TicketedStockSimulation.Hooks hooks;
     private final Timeline timeline;
     private boolean closed;
 
@@ -91,8 +92,9 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         try {
             level = new TicketedStockLevel(spec.view(), spec.simulation(), storage, spec.generation(), workers,
                     spec.sky(), spec.ticks(), this::gameTime,spec.dimension());
+            hooks = Objects.requireNonNull(spec.hooks().open(this));
             simulation = new TicketedStockSimulation(level, clock.metadata(), clock.clocks().global(),
-                    spec.hooks().open(this),()->timeline.gameTime);
+                    hooks,()->timeline.gameTime);
         } catch (IOException | RuntimeException failure) {
             workers.shutdown();
             throw failure;
@@ -141,6 +143,9 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         check();return timeline.time(registry,dimension);
     }
     public TicketedStockSimulation simulation() { check(); return simulation; }
+    public java.util.Optional<LiveSimulationHooks> liveHooks() {
+        check();return hooks instanceof LiveSimulationHooks live?java.util.Optional.of(live):java.util.Optional.empty();
+    }
 
     @Override public void tick() throws IOException {
         check();boolean normal=spec.runsNormally().getAsBoolean();
@@ -181,6 +186,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
 
         @Override public TicketedStockLevel level(){return level("minecraft:overworld");}
         @Override public TicketedStockLevel level(String dimension){return world(dimension).level;}
+        public java.util.Optional<LiveSimulationHooks> liveHooks(String dimension){return world(dimension).liveHooks();}
         @Override public calcite.wire.PlayLevelInfoPackets.Time time(calcite.wire.PinnedVanillaRegistrySnapshot registry,
                 String dimension,calcite.wire.PlayLevelInfoPackets.Time fallback)throws IOException {
             world(dimension);return timeline.time(registry,dimension);

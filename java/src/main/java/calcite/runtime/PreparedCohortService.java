@@ -73,6 +73,7 @@ public final class PreparedCohortService {
         }
         default calcite.wire.PlayLevelInfoPackets.Time time(PinnedVanillaRegistrySnapshot registry,String dimension,
                 calcite.wire.PlayLevelInfoPackets.Time fallback)throws IOException { return fallback; }
+        default Optional<LiveSimulationHooks> liveHooks(String dimension)throws IOException { return Optional.empty(); }
         /** Advance simulation after the ticket graph settles and before the peer turns. */
         void tick() throws IOException;
         @Override void close() throws IOException;
@@ -199,6 +200,7 @@ public final class PreparedCohortService {
                                     try{owner.withTicketedWorld(storageResult(ticketed),registries);}
                                     catch(IOException|RuntimeException failure){owner.close();throw failure;}
                                 }
+                                owner.withCohortCollision(box->clearOfPlayers(gates,owner,box));
                                 owner.withCohortInput((source,request)->{
                                     if(!tracking.paired(source.entity(),request.entity()))return;
                                     for(var other:gates.snapshot()){
@@ -369,6 +371,18 @@ public final class PreparedCohortService {
 
     private static Player player(PreparedWorldPlay.PeerState state){
         return new Player(state.tab().id(),state.tab().name(),state.entity(),state.dimension(),state.motion());
+    }
+
+    /** Called on the world owner, using only authoritative player boxes in the same dimension. */
+    private static boolean clearOfPlayers(Gates gates,PreparedWorldPlay source,calcite.game.Aabb box) {
+        var actor=source.peerState().orElse(null);
+        if(actor==null)return false;
+        for(var slot:gates.snapshot()){
+            if(slot.owner==null||slot.owner==source||slot.closed)continue;
+            var other=slot.owner.peerState().orElse(null);
+            if(other!=null&&other.dimension().equals(actor.dimension())&&other.motion().box().intersects(box))return false;
+        }
+        return true;
     }
 
     private static boolean inReach(AuthoritativeMovement.Snapshot source,AuthoritativeMovement.Snapshot target){

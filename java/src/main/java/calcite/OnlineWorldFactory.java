@@ -109,6 +109,7 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
             public TicketedStockLevel level(String dimension) { return world.level(dimension); }
             public PlayLevelInfoPackets.Time time(PinnedVanillaRegistrySnapshot registry, String dimension,
                     PlayLevelInfoPackets.Time fallback) throws IOException { return world.time(registry, dimension, fallback); }
+            public java.util.Optional<LiveSimulationHooks> liveHooks(String dimension) { return world.liveHooks(dimension); }
             public void tick() throws IOException { world.tick(); }
             public void close() throws IOException {
                 long time = world.gameTime();

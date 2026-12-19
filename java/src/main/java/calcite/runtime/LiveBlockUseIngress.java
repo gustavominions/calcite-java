@@ -1,0 +1,159 @@
+package calcite.runtime;
+
+import calcite.game.Aabb;
+import calcite.game.AuthoritativeMovement.Snapshot;
+import calcite.game.BlockPos;
+import calcite.game.PlayBlockUseBinding;
+import calcite.game.PlayDiggingBinding;
+import calcite.game.PlayerBlockUse;
+import calcite.game.PlayerBlockUse.BlockResult;
+import calcite.game.PlayerBlockUse.Hand;
+import calcite.wire.PlayBlockUsePackets;
+import calcite.wire.ProtocolException;
+import calcite.wire.ScalarItemStacks.Stack;
+import calcite.world.StockItemData;
+import calcite.world.VanillaWorldRegistries;
+import calcite.wire.NbtCodec.StringTag;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
+import java.util.function.Predicate;
+import java.util.function.Supplier;
+
+/** Owner-scoped use-on-block input for ordinary full cubes and levers. */
+public final class LiveBlockUseIngress {
+    private final Thread owner = Thread.currentThread();
+    private final LivePlayWorld world;
+    private final LiveBlockUpdates blocks;
+    private final StockPlayInventoryOwner inventory;
+    private final Supplier<Snapshot> motion;
+    private final BooleanSupplier sneaking;
+    private final Predicate<BlockPos> border, protectedAt;
+    private final Predicate<Aabb> noEntityCollision;
+    private final Consumer<Hand> swing;
+    private final int minY, maxY;
+    private final Map<Integer,Integer> cubes;
+    private final PlayBlockUseBinding<Stack,Void> binding;
+    private Consumer<byte[]> output;
+    private Predicate<calcite.world.ChunkPos> sent;
+    private int pending = -1;
+
+    public LiveBlockUseIngress(LivePlayWorld world, LiveBlockUpdates blocks, StockPlayInventoryOwner inventory,
+            Supplier<Snapshot> motion, BooleanSupplier sneaking, int minY, int maxY,
+            Predicate<BlockPos> border, Predicate<BlockPos> protectedAt, Predicate<Aabb> noEntityCollision,
+            Consumer<Hand> swing) {
+        this.world = Objects.requireNonNull(world); this.blocks = Objects.requireNonNull(blocks);
+        this.inventory = Objects.requireNonNull(inventory); this.motion = Objects.requireNonNull(motion);
+        this.sneaking = Objects.requireNonNull(sneaking); this.border = Objects.requireNonNull(border);
+        this.protectedAt = Objects.requireNonNull(protectedAt); this.noEntityCollision = Objects.requireNonNull(noEntityCollision);
+        this.swing = Objects.requireNonNull(swing);
+        if (minY >= maxY) throw new IllegalArgumentException("invalid dimension bounds");
+        this.minY = minY; this.maxY = maxY;
+        var states = VanillaWorldRegistries.v26_4_1().blockStates();
+        var allowed = new HashMap<Integer,Integer>();
+        for (String name : List.of("stone", "cobblestone", "dirt", "coarse_dirt", "granite", "diorite", "andesite",
+                "deepslate", "bricks", "stone_bricks", "glass", "glowstone", "sandstone", "red_sandstone",
+                "oak_planks", "spruce_planks", "birch_planks", "jungle_planks", "acacia_planks",
+                "dark_oak_planks", "mangrove_planks", "cherry_planks", "pale_oak_planks",
+                "crimson_planks", "warped_planks", "bamboo_planks")) {
+            String key = "minecraft:" + name;
+            allowed.put(StockItemData.id(key), states.decode(new StringTag(key)));
+        }
+        cubes = Map.copyOf(allowed);
+        binding = new PlayBlockUseBinding<>(new PlayerBlockUse<>(new World()));
+    }
+    public static boolean supports(int id) { return id == PlayBlockUsePackets.USE_ITEM_ON_PACKET_ID; }
+
+    void inheritAcknowledgement(LiveBlockUseIngress previous) {
+        check(); previous.check();
+        pending = Math.max(pending, previous.pending);
+        previous.pending = -1;
+    }
+
+    /** Flush the shared prediction acknowledgement at the beginning of the next owner turn. */
+    public void beginTick(Consumer<byte[]> send) {
+        check();
+        if (pending >= 0) { send.accept(PlayDiggingBinding.ack(pending)); pending = -1; }
+    }
+    public void receive(byte[] body, Consumer<byte[]> send, Predicate<calcite.world.ChunkPos> visible)
+            throws ProtocolException {
+        check();
+        if (output != null) throw new IllegalStateException("nested block use");
+        var packet = PlayBlockUsePackets.read(body);
+        if (packet.direction() < 0 || packet.direction() > 5 || packet.hand() < 0 || packet.hand() > 1)
+            throw new ProtocolException("invalid block use face or hand");
+        output = Objects.requireNonNull(send); sent = Objects.requireNonNull(visible);
+        try { binding.receive(body); }
+        finally { output = null; sent = null; }
+    }
+    private void check() {
+        if (Thread.currentThread() != owner) throw new IllegalStateException("block use belongs to its player owner");
+    }
+    private final class World implements PlayerBlockUse.World<Stack,Void> {
+        @Override public PlayerBlockUse.View player() {
+            var current = motion.get();
+            var body = current.profile().body();
+            return new PlayerBlockUse.View(0, current.loaded() && body.alive(), current.position(), body.pose(),
+                    body.scale(), 4.5, current.profile().mode(), current.awaitingTeleport(), sneaking.getAsBoolean(), false);
+        }
+        @Override public Stack held(Hand hand) { return hand == Hand.MAIN ? inventory.held() : null; }
+        @Override public java.util.OptionalInt blockAt(int dimension, BlockPos pos) { return world.state(pos); }
+        @Override public int minimumY(int dimension) { return minY; }
+        @Override public int maximumY(int dimension) { return maxY - 1; }
+        @Override public String itemId(Stack stack) { return stack == null ? "" : StockItemData.name(stack.item()); }
+        @Override public Void preparePlacement(PlayerBlockUse.Interaction<Stack> click) { return null; }
+        @Override public BlockResult useWithItem(PlayerBlockUse.Interaction<Stack> click, Void unused, PlayerBlockUse.Effects<Stack> effects) {
+            return BlockResult.EMPTY;
+        }
+        @Override public BlockResult useWithoutItem(PlayerBlockUse.Interaction<Stack> click, Void unused, PlayerBlockUse.Effects<Stack> effects) {
+            return blocks.useLever(click.hit().pos()) ? BlockResult.DONE : BlockResult.PASS;
+        }
+        @Override public boolean blockItem(Stack stack) { return stack != null && cubes.containsKey(stack.item()); }
+        @Override public boolean useItem(PlayerBlockUse.Interaction<Stack> click, Void unused, PlayerBlockUse.Effects<Stack> effects) {
+            if (click.hit().hand() != Hand.MAIN || !blockItem(click.held()) || !Objects.equals(click.held(), inventory.held()))
+                return false;
+            var hit = click.hit(); var p = hit.pos(); var at = hit.face().neighbor(p);
+            if (air(click.state()) || !onFace(hit) || at.y() < minY || at.y() >= maxY || !border.test(at) || protectedAt.test(at)
+                    || !visible(at)) return false;
+            var state = world.state(at);
+            if (state.isEmpty() || !air(state.getAsInt())) return false;
+            var cube = new Aabb(at.x(), at.y(), at.z(), at.x()+1, at.y()+1, at.z()+1);
+            if (cube.intersects(motion.get().box()) || !noEntityCollision.test(cube)) return false;
+            try {
+                if (world.replace(at, cubes.get(click.held().item())).isEmpty()) return false;
+            } catch (IOException failure) { throw new UncheckedIOException(failure); }
+            if (player().mode() != calcite.game.AuthoritativeMovement.Mode.CREATIVE && !inventory.consumeHeld(click.held()))
+                throw new IllegalStateException("held stock changed during placement");
+            return true;
+        }
+        @Override public boolean hidden(int dimension, BlockPos pos) { return !visible(pos); }
+        @Override public boolean withinBorder(int dimension, BlockPos pos) { return border.test(pos); }
+        @Override public boolean spawnProtected(int dimension, BlockPos pos) { return protectedAt.test(pos); }
+        @Override public void acknowledge(int sequence) { pending = Math.max(pending, sequence); }
+        @Override public void sendBlockIn(int dimension, BlockPos pos) {
+            if (visible(pos)) world.state(pos).ifPresent(state -> output.accept(PlayDiggingBinding.blockUpdate(pos, state)));
+        }
+        @Override public void sendInventory() { output.accept(inventory.contentPacket()); }
+        @Override public void swingAndReset(Hand hand, PlayerBlockUse.Swing animation, boolean self) { swing.accept(hand); }
+    }
+    private boolean visible(BlockPos at) {
+        return sent.test(new calcite.world.ChunkPos(at.x() >> 4, at.z() >> 4));
+    }
+    private static boolean air(int state) {
+        String text = VanillaWorldRegistries.v26_4_1().commandText(state);
+        return text.equals("minecraft:air") || text.equals("minecraft:cave_air") || text.equals("minecraft:void_air");
+    }
+    private static boolean onFace(PlayerBlockUse.Hit hit) {
+        var p = hit.pos(); var v = hit.location();
+        double x = v.x()-p.x(), y = v.y()-p.y(), z = v.z()-p.z();
+        double distance = switch (hit.face()) {
+            case DOWN -> y; case UP -> 1-y; case NORTH -> z; case SOUTH -> 1-z; case WEST -> x; case EAST -> 1-x;
+        };
+        return Math.abs(distance) <= 1.0e-4 && x >= 0 && x <= 1 && y >= 0 && y <= 1 && z >= 0 && z <= 1;
+    }
+}

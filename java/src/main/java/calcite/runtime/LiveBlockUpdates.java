@@ -79,8 +79,8 @@ public final class LiveBlockUpdates implements NeighborUpdates.World, SignalQuer
         var current = state(pos);
         if (current.isEmpty() || !is(current.getAsInt(), "lever")) return false;
         int s = current.getAsInt();
-        set(pos, with(s, "powered", Boolean.toString(!flag(s, "powered"))));
-        return true;
+        try { return world.replace(pos, with(s, "powered", Boolean.toString(!flag(s, "powered")))).isPresent(); }
+        catch (IOException failure) { throw new UncheckedIOException(failure); }
     }
     @Override public boolean needsNeighbor(int s) {
         return is(s,"redstone_lamp") || is(s,"redstone_wire") || is(s,"repeater")

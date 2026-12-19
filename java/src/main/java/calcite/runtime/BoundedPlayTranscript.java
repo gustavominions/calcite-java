@@ -115,6 +115,7 @@ public final class BoundedPlayTranscript {
         private TicketedStockLevel ticketLevel;
         private int ticketEntity;
         private StockPlayInventoryOwner stockOwner;
+        private LiveBlockUseIngress blockUse;
 
         /** Bind this fixed-dimension session to its shared level before the first Play tick. */
         public Session withTicketedPlayer(TicketedStockLevel level,int entity)throws ProtocolException{
@@ -129,6 +130,10 @@ public final class BoundedPlayTranscript {
             inventory.attach();
             stockOwner=stock;
             return this;
+        }
+        Session withTicketedBlocks(LiveBlockUseIngress blocks)throws ProtocolException {
+            if(ticketLevel==null||stockOwner==null||blockUse!=null)throw new ProtocolException("block input needs a ticketed stock owner");
+            blockUse=Objects.requireNonNull(blocks);return this;
         }
 
         /** Bind the admitted player's authoritative item world before Play begins. */
@@ -491,6 +496,14 @@ public final class BoundedPlayTranscript {
         return transferRealm(requested,Objects.requireNonNull(target),Objects.requireNonNull(collision));
     }
 
+    void replaceTicketedBlocks(LiveBlockUseIngress blocks) {
+        if(Thread.currentThread()!=owner.get())throw new IllegalStateException("block input belongs to the world owner");
+        var e=lease.get();
+        if(e==null||e.session==null||e.session.ticketLevel==null)throw new IllegalStateException("ticketed Play is unavailable");
+        if(e.session.blockUse!=null)blocks.inheritAcknowledgement(e.session.blockUse);
+        e.session.blockUse=Objects.requireNonNull(blocks);
+    }
+
     private boolean transferRealm(PlaySavedRealmTransfer requested,TicketedStockLevel target,
                                   calcite.game.AuthoritativeMovement.World collision)throws IOException {
         if(Thread.currentThread()!=owner.get())throw new IllegalStateException("saved realm transfer is owner only");
@@ -672,6 +685,7 @@ public final class BoundedPlayTranscript {
                 if(metadata.isPresent())e.emit(List.of(metadata.orElseThrow()));
             }
             var outputs=new TickOutput();s.motion.beginOwnerTick();
+            if(s.blockUse!=null)s.blockUse.beginTick(outputs::add);
             if(s.digging!=null)s.digging.beginNetworkTick(outputs::add,s.view::sent);
             if(s.itemUse!=null)s.itemUse.beginTick(outputs::add);
             if(s.localEdit!=null)s.localEdit.beginPlayback(outputs::add,s.view::sent);
@@ -742,6 +756,7 @@ public final class BoundedPlayTranscript {
                 else if(s.itemUse!=null&&id==calcite.wire.PlayItemUsePackets.ID)s.itemUse.receive(packet);
                 else if(s.itemUse!=null&&s.itemUse.release(id,packet)){}
                 else if(s.inventory!=null&&PlayInventoryIngress.supports(id))s.inventory.receive(id,packet,outputs::add);
+                else if(s.blockUse!=null&&LiveBlockUseIngress.supports(id))s.blockUse.receive(packet,outputs::add,s.view::sent);
                   else if(s.stockOwner!=null&&id==PlayHeldInputPackets.CARRIED)
                       s.stockOwner.select(packet,s.motion.snapshot());
                   else if(s.held!=null&&PlayHeldIngress.supports(id))s.held.receive(packet,outputs::add,e.viewer);
