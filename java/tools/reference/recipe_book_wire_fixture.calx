@@ -10,6 +10,7 @@ import registry.streams.{Streams}
 import resources.identifier.{Identifier}
 import server.log.{Entry}
 import std.bytes.{hex}
+import std.env.{args}
 import world.recipes.{RecipeBook,Recipes}
 
 fn recipe(reg:mut Registry,id:str,record:str){
@@ -76,6 +77,26 @@ fn remove(recipes:Recipes,b:mut RecipeBook,indices:List<usize>,label:str){
     write_packet(ClientboundRecipeBookRemove{recipes:ids},State.Play,mut w)
     print_packet(w,"r",label)
 }
+fn packed(recipes:Recipes,b:RecipeBook,label:str){
+    var saved=List<u8>()
+    b.pack(recipes).write_any(mut saved)!
+    println("n {label} {hex(saved)}")
+}
+fn removed_result(recipes:Recipes){
+    let empty=Recipes()
+    var b=RecipeBook()
+    let cut=String("test:cut")
+    let transmute=String("test:transmute")
+    assert(b.learn_gone(cut.copy()))
+    assert(not b.learn_gone(cut.copy()))
+    assert(b.learn_gone(transmute.copy()))
+    assert(b.knows_id(empty,cut) and b.knows_id(empty,transmute))
+    packed(empty,b,"removed")
+    snapshot(empty,b,"removed")
+    let returned=b.reloaded(empty,recipes)
+    packed(recipes,returned,"returned")
+    snapshot(recipes,returned,"returned")
+}
 pub fn main(){
     var registry=Registry.new(Identifier.parse("minecraft:recipe")!,false)
     recipe(mut registry,"test:sticks","\{type:'minecraft:crafting_shapeless',category:'misc',group:'shared',show_notification:0b,ingredients:['minecraft:oak_planks'],result:\{id:'minecraft:stick',count:4\}\}")
@@ -89,6 +110,10 @@ pub fn main(){
     let recipes=Recipes.of(r,Streams.new(),mut logs)
     assert(recipes.all.len()==6 and recipes.displays(3)==0 and recipes.displays(4)==2)
     assert(recipes.display_ids(4)==[3,4])
+    if args() == ["--removed-result"] {
+        removed_result(recipes)
+        return
+    }
     var b=RecipeBook()
     snapshot(recipes,b,"empty")
     open(mut b,0,true,false,"crafting")

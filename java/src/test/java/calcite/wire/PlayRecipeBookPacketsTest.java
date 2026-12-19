@@ -23,14 +23,7 @@ public final class PlayRecipeBookPacketsTest {
             STONE=1, SLAB=367, STONECUTTER_ITEM=1539;
 
     public static void main(String[] args) throws Exception {
-        var nativeRows=new LinkedHashMap<String,byte[]>();
-        try (var input=PlayRecipeBookPacketsTest.class.getResourceAsStream("/calcite/wire/recipe-book-wire-779.txt");
-             var lines=new BufferedReader(new InputStreamReader(input,StandardCharsets.UTF_8))) {
-            for (String line; (line=lines.readLine())!=null;) {
-                var parts=line.split(" ");
-                check(nativeRows.put(parts[0]+":"+parts[1],HEX.parseHex(parts[2]))==null,"duplicate native row");
-            }
-        }
+        var nativeRows=rows("recipe-book-wire-779.txt");
         var catalog=catalog();
         var book=new PlayerRecipeBook(catalog);
         initial(nativeRows,"empty",book);
@@ -62,11 +55,52 @@ public final class PlayRecipeBookPacketsTest {
         var seeded=PlayerRecipeBook.fromDecoded(catalog,List.of(SHAPED,SMELT,SHAPED,UNKNOWN),List.of(SHAPED),book.settings());
         check(seeded.snapshot().entries().stream().map(Entry::highlighted).toList().equals(List.of(true,false)),
                 "predecoded known order and separate highlight state");
+        removedResult(catalog);
         selectors();
         smithing();
         stewPatch();
         negative(unlocked);
-        System.out.println("Recipe book: 20 exact original bodies, multi-display highlights, removal/relearn, typed stock displays.");
+        System.out.println("Recipe book: 20 exact original bodies, multi-display highlights, removal/relearn, detached removed-result recovery, typed stock displays.");
+    }
+
+    private static Map<String,byte[]> rows(String file) throws Exception {
+        var nativeRows=new LinkedHashMap<String,byte[]>();
+        try (var input=PlayRecipeBookPacketsTest.class.getResourceAsStream("/calcite/wire/"+file);
+             var lines=new BufferedReader(new InputStreamReader(input,StandardCharsets.UTF_8))) {
+            for (String line; (line=lines.readLine())!=null;) {
+                var parts=line.split(" ");
+                check(nativeRows.put(parts[0]+":"+parts[1],HEX.parseHex(parts[2]))==null,"duplicate native row");
+            }
+        }
+        return nativeRows;
+    }
+
+    private static void removedResult(PlayerRecipeBook.Catalog catalog) throws Exception {
+        var rows=rows("recipe-book-removed-result-779.txt");
+        var b=new PlayerRecipeBook(new PlayerRecipeBook.Catalog(List.of()));
+        check(!b.learnRemovedResult(SPECIAL,true) && !b.knows(SPECIAL),"old special never learned");
+        check(b.grant(List.of(CUT)).isEmpty() && !b.knows(CUT),"plain unknown grant still ignored");
+        check(b.learnRemovedResult(CUT,false) && !b.learnRemovedResult(CUT,false)
+                && b.learnRemovedResult(TRANSMUTE,false) && b.knows(CUT) && b.knows(TRANSMUTE),
+                "completed removed results learned once");
+        check(b.snapshot().entries().isEmpty(),"removed result has no current display");
+        b.accept(new Seen(5));
+        packed(rows,"removed",b);
+        initial(rows,"removed",b);
+        var returned=b.reloaded(catalog);
+        check(returned.knows(CUT) && returned.knows(TRANSMUTE) && returned.highlighted(CUT)
+                && returned.highlighted(TRANSMUTE),"restored recipes use current displays with saved highlights");
+        packed(rows,"returned",returned);
+        initial(rows,"returned",returned);
+        var present=new PlayerRecipeBook(catalog);
+        check(!present.learnRemovedResult(CUT,false) && !present.knows(CUT),"current catalog uses ordinary grants");
+        check(rows.isEmpty(),"complete native removed-result capture");
+    }
+
+    private static void packed(Map<String,byte[]> rows,String label,PlayerRecipeBook book) throws Exception {
+        byte[] expected=rows.remove("n:"+label);
+        check(NbtCodec.readNetwork(expected).equals(book.pack()) && Arrays.equals(expected,NbtCodec.writeNetwork(book.pack())),
+                "exact native removed-result save "+label);
     }
 
     private static PlayerRecipeBook.Catalog catalog() throws Exception {

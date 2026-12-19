@@ -22,6 +22,12 @@ display of each removed known recipe and clears its highlight. The initial
 snapshot is settings followed by a replacing set, with highlights but no new
 notifications. A display request cannot grant recipes or craft items.
 
+An already completed, ordinary crafting result can also be learned by its
+key if its recipe disappeared after filling the result slot (CAL-1317).
+This detached operation records the key and highlight without an add
+packet. A later catalog containing the recipe uses its current displays.
+It is not a fallback for ordinary grants of unknown keys.
+
 No production session hook, recipe resource loader, gameplay crafting,
 recipe-unlocked criterion, live reload, save format conversion or benchmark
 is enabled by this overlay. `fromDecoded` accepts only a catalog and already
@@ -49,6 +55,11 @@ calx build --release src/recipe_book_wire_fixture.calx -o /tmp/recipe-book-wire
 The capture SHA-256 is
 `fd73f7c25285050b6e0f588ac34f277cd22be72c2b6e9c54a87c049f72de58c6`.
 From the Java project, `./build.sh test` checks all 20 native bodies.
+With `--removed-result`, the reference also captures two packed compounds
+and four packet bodies for learning two absent recipe keys and later
+restoring them. These six rows are checked by the same Java test. Their
+SHA-256 is
+`eee4d3f2135c86a2a4717f0b18991ae4def59edc9146a73d15510cad86b9f436`.
 The independent original Mojang 26.4.1 codecs decode and re-emit all 20
 without any adjustment, including the four display families and live book
 flags. To reproduce locally against a checksum-verified official server jar:

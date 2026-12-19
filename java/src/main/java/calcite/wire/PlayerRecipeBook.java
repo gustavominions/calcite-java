@@ -243,6 +243,15 @@ public final class PlayerRecipeBook {
         return entries.isEmpty()?Optional.empty():Optional.of(new Add(entries,false));
     }
 
+    /** Record an owner-confirmed crafted result whose recipe disappeared after it filled the result slot. */
+    public boolean learnRemovedResult(String key, boolean special) {
+        if (special) return false;
+        String id=canonical(key);
+        if (catalog.recipes.containsKey(id) || !goneKnown.add(id)) return false;
+        goneHighlighted.add(id);
+        return true;
+    }
+
     /** Owner-only: known, highlight and all sibling display IDs are removed in request order. */
     public Optional<Remove> remove(List<String> keys) {
         var entries=new ArrayList<Integer>();
