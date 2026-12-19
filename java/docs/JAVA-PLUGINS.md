@@ -300,8 +300,22 @@ python3 tools/gen-calcite-java-plugin-abi.py upstream/plugins/api/v1/calcite_v1.
   src/main/java/calcite/plugin/CalciteV1Catalog.java
 ```
 
-Add `--check` to fail on drift instead of writing. Re-check schema compatibility
-and the Java generator before changing the upstream revision.
+Use `--check --reference baseline` to verify both the input schema and the
+generated catalog without writing. For example, from the repository root:
+
+```sh
+git show 2246d8100a78d9ab7784a3907e5d95fb0e051c80:plugins/api/v1/calcite_v1.toml |
+  python3 java/tools/gen-calcite-java-plugin-abi.py --check --reference baseline - \
+    java/src/main/java/calcite/plugin/CalciteV1Catalog.java
+```
+
+To measure drift against the separately pinned synced source, use
+`faf2c24c2dcfba01d0c4c6195a942c7e0902e8f1` and `--reference faf2c24c` instead.
+That check currently reports a stale catalog: the synced schema adds six
+functions and the `moderation` capability. Passing the synced schema as
+`baseline` reports a wrong input schema instead. The runtime catalog still
+uses the baseline. Re-check compatibility and the Java generator before
+changing it; a catalog entry alone does not implement an ABI call.
 
 ## Gaps
 

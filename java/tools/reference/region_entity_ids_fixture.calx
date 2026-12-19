@@ -1,0 +1,96 @@
+module region_entity_ids_fixture
+
+import server.counters.{IdBlock}
+import server.layout.{Placed}
+import server.lent.{Common}
+import server.regions.{Actor, Contents, GLOBAL, Owners, Regions, View, Work}
+import std.pool.{set_workers, workers}
+
+struct Local {
+    busy: bool = false
+    packets: String = String()
+    world: String = String()
+}
+
+impl Contents for Local {
+    type Item = i32
+    fn empty() -> Local { return Local() }
+    fn is_empty(self) -> bool { return not self.busy }
+    fn strays(mut self, me: u32, owners: Owners) -> List<(u32, i32)> {
+        _ = me
+        _ = owners
+        return []
+    }
+    fn adopt(mut self, item: own i32, from: u32) { _ = item; _ = from }
+}
+
+struct Probe { tick: i32 }
+
+fn packet_draws(tick: i32, actor: u32) -> i32 {
+    if actor == 2 and tick == 4 { return 257 }
+    if actor == 2 and tick == 5 { return 520 }
+    if actor == GLOBAL and (tick == 2 or tick == 3 or tick == 6) { return 0 }
+    return 1
+}
+
+fn draw(ids: mut IdBlock, count: i32) -> String {
+    if count == 0 {
+        assert(ids.on_hand() == 0)
+        return String("-")
+    }
+    let first = ids.take()
+    var last = first
+    for _i in 1..count { last = ids.take() }
+    if let solo = ids.last() { return "{first}:{last}:{solo}" }
+    return "{first}:{last}:-"
+}
+
+impl Work<Local, i64> for Probe {
+    fn packets(self, actor: mut Actor<Local,i64>, view: View) {
+        _ = view
+        let drawn = draw(mut actor.lent.ids, packet_draws(self.tick, actor.id))
+        actor.contents.packets = "packets {self.tick} {actor.id} {drawn}"
+    }
+
+    fn world(self, actor: mut Actor<Local,i64>, view: View) {
+        _ = view
+        let count = if self.tick == 2 { if actor.id == GLOBAL { 2 } else { 3 } }
+            else { packet_draws(self.tick, actor.id).min(1) }
+        let drawn = draw(mut actor.lent.ids, count)
+        actor.contents.world = "world {self.tick} {actor.id} {drawn}"
+        if actor.id == GLOBAL { actor.contents.busy = false }
+    }
+}
+
+fn trace(parallelism: usize) -> String {
+    set_workers(parallelism)
+    var r = Regions<Local,i64>.new(Common())
+    let near = Placed{player:1,dim:0,x:0,z:0,simulation:4,slot:0}
+    let far = Placed{player:2,dim:0,x:256,z:0,simulation:4,slot:1}
+    var lines = List<String>()
+    for tick in 1..8 {
+        let probe = Probe{tick:tick}
+        r.packet_phase(probe)
+        for actor in r.actors { lines.push(actor.contents.packets.copy()) }
+        if tick == 2 { r.actors[0].contents.busy = true }
+        r.world_phase(probe)
+        for actor in r.actors { lines.push(actor.contents.world.copy()) }
+        let placement: List<Placed> = if tick == 1 or tick == 2 or tick == 5 { [near] }
+            else if tick == 3 or tick == 4 { [near, far] }
+            else { [] }
+        _ = r.barrier(placement)
+        lines.push("barrier {tick} {r.layout.regions.len()}")
+    }
+    var out = lines.join("\n")
+    out.push_str("\n")
+    return out
+}
+
+pub fn main() {
+    let previous = unsafe { workers() }
+    let one = trace(1)
+    let four = trace(4)
+    set_workers(previous)
+    assert(one == four)
+    print(one)
+}

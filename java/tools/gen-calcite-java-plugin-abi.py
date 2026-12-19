@@ -6,14 +6,34 @@ import argparse
 import hashlib
 import json
 import pathlib
+import sys
 import tomllib
 
+from reference_profiles import load_manifest
+
+
+# Separate from the sealed replay corpus: its two revisions use different ABI source files.
+SCHEMA_HASHES = {
+    "baseline": "415722aad26576da16a17ba5f4a66a7f8c15360814f113396667000ee111f122",
+    "faf2c24c": "89cc1e615d7dd688c90ab91f9a668f3643bcc28ddf67c293378fbf8378646b66",
+}
+
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument("schema", type=pathlib.Path)
+parser.add_argument("schema", type=pathlib.Path, help="TOML schema path, or - to read from stdin")
 parser.add_argument("java", type=pathlib.Path)
 parser.add_argument("--check", action="store_true")
+parser.add_argument("--reference", choices=SCHEMA_HASHES, help="Verify the schema's pinned reference (requires --check)")
 args = parser.parse_args()
-raw = args.schema.read_bytes()
+if args.reference and not args.check:
+    parser.error("--reference requires --check")
+raw = sys.stdin.buffer.read() if args.schema == pathlib.Path("-") else args.schema.read_bytes()
+schema_hash = hashlib.sha256(raw).hexdigest()
+if args.reference:
+    manifest, _ = load_manifest(args.reference)
+    expected = SCHEMA_HASHES[args.reference]
+    if schema_hash != expected:
+        raise SystemExit(f"Wrong schema for Calcite Java ABI reference {args.reference} "
+                         f"({manifest['source_commit']}): expected SHA-256 {expected}, got {schema_hash}")
 schema = tomllib.loads(raw.decode())
 quote = lambda s: json.dumps(s, ensure_ascii=False)
 boolstr = lambda z: str(bool(z)).lower()
@@ -72,7 +92,7 @@ public final class CalciteV1Catalog {
     public record HandleKind(int code, String name) {}
 
 '''
-j += "    public static final String SCHEMA_SHA256 = %s;\n" % quote(hashlib.sha256(raw).hexdigest())
+j += "    public static final String SCHEMA_SHA256 = %s;\n" % quote(schema_hash)
 j += "    public static final int ABI_MAJOR = %d, ABI_MINOR = %d;\n" % (schema["abi"]["major"], schema["abi"]["minor"])
 j += "    public static final String IMPORT_MODULE = %s;\n" % quote(schema["abi"]["import_module"])
 j += "    public static final int PLUGIN_EVENT_BASE = %d;\n" % schema["abi"]["plugin_event_base"]
@@ -103,6 +123,7 @@ j += '''
 '''
 if args.check:
     if not args.java.is_file() or args.java.read_text(encoding="utf-8") != j:
-        raise SystemExit(f"Stale generated Calcite Java ABI metadata: {args.java}")
+        reference = f" for reference {args.reference}" if args.reference else ""
+        raise SystemExit(f"Stale generated Calcite Java ABI metadata{reference}: {args.java}")
 else:
     args.java.write_text(j, encoding="utf-8")
