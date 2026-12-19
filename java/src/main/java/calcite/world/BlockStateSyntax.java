@@ -3,6 +3,7 @@ package calcite.world;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.OptionalInt;
 
 /** Block identifiers, properties and optional block-entity compound as read by a command. */
 public final class BlockStateSyntax {
@@ -67,6 +68,20 @@ public final class BlockStateSyntax {
             reader.at = value.end();
         }
         return new Parsed(block.first() + offset, Collections.unmodifiableMap(given), nbt, reader.at);
+    }
+
+    /** Resolve a complete stock state for the ABI; empty means a syntactically valid unknown block. */
+    public static OptionalInt resolveAbi(VanillaWorldRegistries registry, String text) {
+        var reader = new Reader(text);
+        String id = reader.readIdentifier();
+        if (reader.more() && reader.peek() != '[') throw reader.error("Expected block properties");
+        if (registry.definedBlock(id) == null) {
+            if (id.endsWith(":")) throw reader.error("Expected block identifier");
+            return OptionalInt.empty();
+        }
+        var parsed = parse(registry, text, false);
+        if (parsed.cursor() != text.length()) throw reader.fail(parsed.cursor(), "Trailing block state input");
+        return OptionalInt.of(parsed.state());
     }
 
     /** Decode a block state's palette compound, keeping defaults for unknown properties. */

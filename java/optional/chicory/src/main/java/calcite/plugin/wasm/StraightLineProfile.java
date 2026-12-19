@@ -17,7 +17,7 @@ final class StraightLineProfile {
     static final int MAX_MODULE_BYTES = 8192, MAX_OPS = 128, PAGE = 65536;
     private static final List<Integer> BASE_IDS = List.of(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 135);
     // Additional imports require an explicitly bound endpoint session.
-    private static final List<Integer> SERVICE_IDS = List.of(51, 52, 74, 83, 84, 85, 86, 87, 90, 91, 170, 171,
+    private static final List<Integer> SERVICE_IDS = List.of(21, 22, 51, 52, 74, 83, 84, 85, 86, 87, 90, 91, 170, 171,
             199, 200, 201);
     private static final List<Integer> HOST_IDS = java.util.stream.Stream.concat(BASE_IDS.stream(), SERVICE_IDS.stream()).toList();
     static final List<CalciteV1WasmImportContract.Entry> HOST = HOST_IDS.stream()

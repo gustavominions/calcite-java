@@ -1,6 +1,8 @@
 package calcite.plugin;
 
+import calcite.world.BlockStateSyntax;
 import calcite.world.ChunkPos;
+import calcite.world.VanillaWorldRegistries;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -345,7 +347,7 @@ public final class CalciteV1Core implements AutoCloseable {
             case 85, 86, 202 -> 7;
             case 90 -> 8;
             case 3, 5, 6, 7, 12, 33, 38, 67, 135, 144, 170, 174, 196, 198 -> 2;
-            case 4, 19, 25, 26, 27, 28, 31, 36, 40, 51, 52, 74, 80, 81, 83, 84, 171, 187 -> 3;
+            case 4, 19, 21, 22, 25, 26, 27, 28, 31, 36, 40, 51, 52, 74, 80, 81, 83, 84, 171, 187 -> 3;
             case 66, 69, 70, 77, 203, 204 -> 4;
             default -> -1;
         };
@@ -364,6 +366,8 @@ public final class CalciteV1Core implements AutoCloseable {
             case 9 -> scratchFree(args[0]);
             case 12 -> serverPlayers(memory, args[0], args[1]);
             case 19 -> entityTypeName(memory,args[0],args[1],args[2]);
+            case 21 -> blockStateResolve(memory, args[0], args[1], args[2]);
+            case 22 -> blockStateName(memory, (int) args[0], args[1], args[2]);
             case 25 -> playerByUuid(memory, args[0], args[1], args[2]);
             case 26 -> playerByName(memory, args[0], args[1], args[2]);
             case 27 -> playerName(memory, args[0], args[1], args[2]);
@@ -824,6 +828,29 @@ public final class CalciteV1Core implements AutoCloseable {
             String name=calcite.runtime.StatisticRegistry.VANILLA_26_4_1.entityTypeName((int)handle.index());
             return give(memory,ptr,capacity,utf8(name));
         }catch(IllegalArgumentException unknown){return BAD_HANDLE;}
+    }
+
+    private static int blockStateResolve(byte[] memory, long ptr, long length, long out) {
+        if (!fits(memory, ptr, length)) return BAD_ARGUMENT;
+        final String text;
+        try { text = decodeUtf8(memory, ptr, length); }
+        catch (CharacterCodingException invalid) { return BAD_UTF8; }
+        if (!fits(memory, out, Integer.BYTES)) return BAD_ARGUMENT;
+        try {
+            var state = BlockStateSyntax.resolveAbi(VanillaWorldRegistries.v26_4_1(), text);
+            if (state.isEmpty()) return NOT_FOUND;
+            ByteBuffer.wrap(memory, (int) out, Integer.BYTES).order(ByteOrder.LITTLE_ENDIAN).putInt(state.getAsInt());
+            return CalciteV1.OK;
+        } catch (IllegalArgumentException invalid) {
+            return BAD_ARGUMENT;
+        }
+    }
+
+    private int blockStateName(byte[] memory, int state, long ptr, long capacity) {
+        if (!fits(memory, ptr, capacity)) return BAD_ARGUMENT;
+        var registry = VanillaWorldRegistries.v26_4_1();
+        if (state < 0 || state >= registry.blockStates().size()) return BAD_ARGUMENT;
+        return give(memory, ptr, capacity, utf8(registry.commandText(state)));
     }
 
     private int playerSelectedSlot(byte[] memory,long raw,long ptr) {
