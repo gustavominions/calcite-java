@@ -136,10 +136,12 @@ reference checkout needs the verified local server bundle as described above.
 ### Saved-data migration slice
 
 `--datafix-saved-slice` enables detached `datafix` v2 for SNBT compounds in
-five already ported saved-data types and the level metadata tail from 4292.
-It preserves the payload's `DataVersion` and applies the historical rules using
-that version or an explicit override. The level slice prepares metadata through
-4771; it does not extract sidecars or migrate items in boss labels.
+six saved-data types and the level metadata tail from 4292. It preserves the
+payload's `DataVersion` and applies the historical rules using that version or
+an explicit override. The level slice prepares metadata through 4771; it does
+not extract sidecars or migrate items in boss labels. Legacy structure indexes
+port igloo metadata, template names, village IDs, reference counts and jigsaw
+feature identifiers. An index that does not change stays outside this slice.
 Neither adapter needs a game bundle for these requests.
 
 ```sh
@@ -148,11 +150,11 @@ python3 tools/parity_inventory.py --upstream "$PINNED_UPSTREAM" \
   --datafix-saved-slice --probe datafix --gate observe --report target/datafix-slice.json
 ```
 
-All 56 accepted cases match both references: 14 forced-chunk ticket cases,
-11 raids, 7 borders, 5 random-sequence files, 3 map indexes and 16 level
-metadata cases. The other 1,645 remain outside this slice. This excludes
-compressed binary input, pre-4292 level data, file-layout changes and any
-live world migration.
+All 62 accepted cases match both references: 14 forced-chunk ticket cases,
+11 raids, 7 borders, 5 random-sequence files, 3 map indexes, 16 level metadata
+cases and 6 structure indexes. The other 1,639 remain outside this slice.
+This excludes compressed binary input, pre-4292 level data, file-layout
+changes and any live world migration.
 
 ### Historical flat Overworld settings slice
 
@@ -313,7 +315,7 @@ python3 tools/parity_inventory.py --upstream "$PINNED_UPSTREAM" \
 
 Both references match all 12 changed map cases without a local game
 bundle. The other 12 map cases are unchanged. All nine datafix flags
-together match 250 of 1,701 cases and leave 1,451 unimplemented.
+together match 272 of 1,701 cases and leave 1,429 unimplemented.
 
 
 The build checks the exact source revision, tracked cleanliness, and the

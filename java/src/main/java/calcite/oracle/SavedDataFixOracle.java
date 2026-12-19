@@ -5,6 +5,7 @@ import calcite.wire.NbtCodec.CompoundTag;
 import calcite.world.CommandSnbtPrefix;
 import calcite.world.LegacyLevelMetadataPacking;
 import calcite.world.SavedDataMigration;
+import calcite.world.SavedStructureIndexMigration;
 
 import java.util.List;
 import java.util.Map;
@@ -25,6 +26,13 @@ final class SavedDataFixOracle {
         if (type.equals("level")) {
             var decoded = decode(input, blobs);
             var fixed = LegacyLevelMetadataPacking.upgradeLevelTail(decoded.root(), decoded.version());
+            return Map.of("snbt", CommandSnbtPrefix.print(fixed));
+        }
+        if (type.equals("saved_data_structure_feature_indices")) {
+            var decoded = decode(input, blobs);
+            var fixed = SavedStructureIndexMigration.upgrade(decoded.root(), decoded.version(), MinecraftProtocol.DATA_VERSION);
+            if (fixed.equals(decoded.root()))
+                throw new UnsupportedOperationException("no structure index migration in this slice");
             return Map.of("snbt", CommandSnbtPrefix.print(fixed));
         }
         if (!type.startsWith(PREFIX) || !KINDS.contains(type.substring(PREFIX.length())))
