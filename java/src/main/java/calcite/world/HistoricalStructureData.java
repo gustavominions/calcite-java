@@ -13,6 +13,10 @@ import java.util.function.UnaryOperator;
 public final class HistoricalStructureData {
     private HistoricalStructureData() {}
 
+    public static final class UnloadableTemplate extends IllegalArgumentException {
+        private UnloadableTemplate(String message) { super(message); }
+    }
+
     public static CompoundTag upgrade(CompoundTag root,int from,int to) {
         if (from < HistoricalEarlyData.FIRST || to < from || to > MinecraftProtocol.DATA_VERSION)
             throw new IllegalArgumentException("outside the historical template schema range");
@@ -28,12 +32,31 @@ public final class HistoricalStructureData {
             m.put("entities",map(entities,entry -> entry(entry,v -> {
                 if (from >= HistoricalEarlyData.LAST) return HistoricalEraPipeline.entityWithItems(v,from,to);
                 if (unreadEarlyEntity(v,from)) return v;
-                throw new UnsupportedOperationException("early typed template entities are not admitted here");
+                int middle=Math.min(to,HistoricalEarlyData.LAST);
+                Tag changed;
+                try { changed=HistoricalEarlyData.entity(v,from,middle,0); }
+                catch (HistoricalEarlyData.RecordFailure failure) {
+                    throw new UnloadableTemplate(failure.getMessage());
+                }
+                if (middle==to) return changed;
+                changed=HistoricalEraPipeline.entityWithItems(changed,middle,to);
+                if (to<4301 || !(v instanceof CompoundTag old) || !(changed instanceof CompoundTag upgraded)) return changed;
+                // The early schema read leaves the old equipment list in the choice remainder.
+                // The new equipment slots use the migrated stacks; the old named fields keep the read values.
+                var fields = new LinkedHashMap<>(upgraded.children());
+                for (String key : List.of("HandItems","ArmorItems")) {
+                    if (old.children().containsKey(key)) fields.put(key,old.children().get(key));
+                }
+                return new CompoundTag(fields);
             },from,to,false)));
         if (m.get("palette") instanceof ListTag palette) m.put("palette",palette(palette,from,to));
         if (m.get("palettes") instanceof ListTag palettes)
             m.put("palettes",map(palettes,p -> p instanceof ListTag list ? palette(list,from,to) : p));
         return m.equals(root.children()) ? root : new CompoundTag(m);
+    }
+
+    public static boolean readsEarlyEntity(Tag tag,int from) {
+        return from < HistoricalEarlyData.LAST && HistoricalEarlyData.readsEntity(tag,from);
     }
 
     /** A registered entity spelling that was not yet, or no longer, a source-schema choice. */

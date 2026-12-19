@@ -8,6 +8,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 final class HistoricalEarlyData {
@@ -16,6 +17,10 @@ final class HistoricalEarlyData {
     private static final int RIDERS = 135;
     private static final CompoundTag EMPTY = new CompoundTag(Map.of());
     private static final int[][] FACING = {{0,1},{-1,0},{0,-1},{1,0}};
+
+    static final class RecordFailure extends IllegalArgumentException {
+        RecordFailure(String message) { super(message); }
+    }
 
     private HistoricalEarlyData() {}
 
@@ -65,6 +70,19 @@ final class HistoricalEarlyData {
             spawner(out,from,to,depth);
         if ((id.equals("FallingSand") || id.equals("minecraft:falling_block")) && out.containsKey("TileEntityData"))
             out.put("TileEntityData",block(out.get("TileEntityData"),from,to,depth + 1));
+        String kind = HistoricalEarlyTables.ENTITIES.getOrDefault(id,id);
+        boolean split = crosses(from,to,1000);
+        if (split) equipment(out);
+        for (String key : List.of("HandItems","ArmorItems")) {
+            int origin = split && original.children().get("Equipment") instanceof ListTag ? FIRST : Math.max(100,from);
+            stacks(out,key,origin,to);
+        }
+        if (Set.of("minecraft:villager","minecraft:zombie_villager").contains(kind)) stacks(out,"Inventory",from,to);
+        if (Set.of("minecraft:chest_minecart","minecraft:hopper_minecart","minecraft:donkey","minecraft:mule").contains(kind)
+                || id.equals("Minecart") || id.equals("EntityHorse")) stacks(out,"Items",from,to);
+        if (kind.equals("minecraft:item") || kind.equals("minecraft:item_frame")) stack(out,"Item",from,to);
+        if (id.equals("EntityHorse") || kind.equals("minecraft:horse")) stack(out,"ArmorItem",from,to);
+        stack(out,"SaddleItem",from,to);
         entityFields(out,id,from,to);
         if (from < RIDERS && to == RIDERS && readsEntity(riding,from)
                 && out.get("Riding") instanceof CompoundTag mount) {
@@ -87,7 +105,6 @@ final class HistoricalEarlyData {
 
     private static void entityFields(Map<String,Tag> out,String id,int from,int to) {
         if (crosses(from,to,1000)) {
-            equipment(out);
             var chances = ChunkSidecarNbt.elements(out.remove("DropChances"));
             if (chances != null) {
                 out.putIfAbsent("HandDropChances",new ListTag(5,List.of(chance(chances,0),new FloatTag(0))));
@@ -105,7 +122,9 @@ final class HistoricalEarlyData {
             out.put("id",new StringTag(id));
         }
         if (crosses(from,to,1080) && out.get("UUID") instanceof StringTag value) {
-            UUID uuid = UUID.fromString(value.value());
+            UUID uuid;
+            try { uuid = UUID.fromString(value.value()); }
+            catch (IllegalArgumentException malformed) { throw new RecordFailure(malformed.getMessage()); }
             out.remove("UUID");
             out.put("UUIDMost",new LongTag(uuid.getMostSignificantBits()));
             out.put("UUIDLeast",new LongTag(uuid.getLeastSignificantBits()));
@@ -229,6 +248,46 @@ final class HistoricalEarlyData {
         }
     }
 
+    private static void stacks(Map<String,Tag> owner,String key,int from,int to) {
+        if (owner.get(key) instanceof ListTag list)
+            owner.put(key,mapList(list,v -> item(v,from,to)));
+    }
+
+    private static void stack(Map<String,Tag> owner,String key,int from,int to) {
+        if (owner.containsKey(key)) owner.put(key,item(owner.get(key),from,to));
+    }
+
+    private static Tag item(Tag raw,int from,int to) {
+        if (from >= to || !(raw instanceof CompoundTag value) || !value.children().containsKey("id")) return raw;
+        var out = new LinkedHashMap<>(value.children());
+        Tag id = out.get("id");
+        String name;
+        if (id instanceof StringTag text) name = qualify(text.value());
+        else if (crosses(from,to,1020) && number(id) != null) name = HistoricalLegacyItemFormat.earlyItemName(integer(id));
+        else return raw;
+        if (crosses(from,to,5020) && name.equals("minecraft:cooked_fished")) name = "minecraft:cooked_fish";
+        if (crosses(from,to,8200) && name.equals("minecraft:totem")) name = "minecraft:totem_of_undying";
+        if (crosses(from,to,11250) && name.equals("minecraft:bed") && integer(out.get("Damage")) == 0)
+            out.put("Damage",new ShortTag((short)14));
+        if (name.equals("minecraft:shulker_box") && crosses(from,to,8130)
+                && out.get("tag") instanceof CompoundTag t && t.children().get("BlockEntityTag") instanceof CompoundTag box) {
+            var data = new LinkedHashMap<>(box.children());
+            if (from >= 704) data.put("id",new StringTag("minecraft:shulker_box"));
+            if (new StringTag("minecraft:shulker_box").equals(data.get("id")) && data.containsKey("Color")) {
+                String[] colors = {"white","orange","magenta","light_blue","yellow","lime","pink","gray","silver",
+                        "cyan","purple","blue","brown","green","red","black"};
+                int color = integer(data.remove("Color")) % colors.length;
+                if (color < 0) throw new RecordFailure("legacy shulker color outside range");
+                name = "minecraft:"+colors[color]+"_shulker_box";
+                var fields = new LinkedHashMap<>(t.children());
+                fields.put("BlockEntityTag",new CompoundTag(data));
+                out.put("tag",new CompoundTag(fields));
+            }
+        }
+        out.put("id",new StringTag(name));
+        return update(value,out);
+    }
+
     private static void equipment(Map<String,Tag> m) {
         if (!(m.get("Equipment") instanceof ListTag list)) return;
         var items = ChunkSidecarNbt.elements(list);
@@ -246,6 +305,7 @@ final class HistoricalEarlyData {
         int direction;
         if (number(out.get("Direction")) != null) {
             direction = (byte)integer(out.remove("Direction")) % FACING.length;
+            if (direction < 0) throw new RecordFailure("legacy block-facing direction outside range");
             var step = FACING[direction];
             out.put("TileX",new IntTag(integer(out.get("TileX")) + step[0]));
             out.put("TileY",new IntTag(integer(out.get("TileY"))));

@@ -13,6 +13,7 @@ import java.util.Set;
 
 /** Detached templates with ordinary typed block entity or entity data. */
 final class HistoricalStructureDataFixOracle {
+    private static final Set<String> EARLY_REMAINDERS = Set.of("Riding","Offers","Equipment","SpawnData","SpawnPotentials","TileEntityData");
     private static final Set<String> UNPORTABLE_BLOCKS = Set.of("beehive","decorated_pot","end_gateway");
     private HistoricalStructureDataFixOracle() {}
 
@@ -56,7 +57,9 @@ final class HistoricalStructureDataFixOracle {
                 if (fields.containsKey("palette") && !palette(fields.get("palette"),-1)) throw outside();
             } else if (!palette(fields.get("palette"),last)) throw outside();
 
-            CompoundTag fixed = HistoricalStructureData.upgrade(root,from,to);
+            CompoundTag fixed;
+            try { fixed = HistoricalStructureData.upgrade(root,from,to); }
+            catch (HistoricalStructureData.UnloadableTemplate malformed) { return Map.of("loads",false); }
             if (fixed.equals(root)) throw outside();
             return Map.of("snbt",CommandSnbtPrefix.print(fixed));
         } catch (IllegalArgumentException malformed) {
@@ -126,8 +129,28 @@ final class HistoricalStructureDataFixOracle {
         } catch (IllegalArgumentException malformed) { return false; }
     }
 
+    private static boolean simpleEarlyTags(Tag raw) {
+        if (raw instanceof CompoundTag c) {
+            if (c.children().containsKey("tag")) {
+                if (!(c.children().get("id") instanceof StringTag item)
+                        || !Set.of("shulker_box","minecraft:shulker_box").contains(item.value())
+                        || !(c.children().get("tag") instanceof CompoundTag tag)
+                        || !tag.children().keySet().equals(Set.of("BlockEntityTag"))
+                        || !(tag.children().get("BlockEntityTag") instanceof CompoundTag box)
+                        || !box.children().keySet().equals(Set.of("Color"))) return false;
+            }
+            return c.children().values().stream().allMatch(HistoricalStructureDataFixOracle::simpleEarlyTags);
+        }
+        return !(raw instanceof ListTag list) || list.elements().stream().allMatch(HistoricalStructureDataFixOracle::simpleEarlyTags);
+    }
+
     private static boolean supportedEntity(Tag raw,int from) {
-        if (from < 1343) return HistoricalStructureData.unreadEarlyEntity(raw,from);
+        if (from < 1343) {
+            if (HistoricalStructureData.unreadEarlyEntity(raw,from)) return true;
+            return HistoricalStructureData.readsEarlyEntity(raw,from) && raw instanceof CompoundTag entity
+                    && entity.children().keySet().stream().noneMatch(EARLY_REMAINDERS::contains)
+                    && simpleEarlyTags(entity);
+        }
         if (!HistoricalTerrainDataFixOracle.supportedEntity(raw,from) || !(raw instanceof CompoundTag entity)) return false;
         String kind = id(entity);
         if (kind.equals("area_effect_cloud") || kind.equals("spawner_minecart") && from < 2831) return false;

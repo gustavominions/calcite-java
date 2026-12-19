@@ -60,6 +60,9 @@ final class HistoricalLegacyItemFormat {
         if (name == null) return null;
         return Holder.DATA.flat.get(name + ".0");
     }
+    static String earlyItemName(int number) {
+        return Holder.DATA.ids.getOrDefault(number,"minecraft:air");
+    }
     static int legacyBlockIndex(String name) {
         return Holder.DATA.blockIds.getOrDefault(qualified(name), 0);
     }
