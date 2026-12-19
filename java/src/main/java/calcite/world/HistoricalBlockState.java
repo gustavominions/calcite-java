@@ -116,12 +116,14 @@ public final class HistoricalBlockState {
         return renameBlockBetween(id,version*10,Integer.MAX_VALUE);
     }
     private static String renameBlockBetween(String id,int after,int upto) {
-        String full = namespaced(id);
+        String renamed=after<27000?HistoricalLegacyItemFormat.renameLegacyBlock(id,after,upto):id;
+        String full = namespaced(renamed);
         if (!full.startsWith(STOCK)) return id;
         String base = full.substring(STOCK.length());
         String name = base;
-        for (var fix : NAMES) if (within(after,upto,fix.version()*10)) name = fix.names().getOrDefault(name, name);
-        return name.equals(base) ? id : STOCK + name;
+        for (var fix : NAMES) if (fix.version()>=2700&&within(after,upto,fix.version()*10))
+            name = fix.names().getOrDefault(name, name);
+        return name.equals(base) ? renamed : STOCK + name;
     }
 
     /** Flat jigsaw states carry an opaque property/SNBT suffix; only the leading block name changes. */

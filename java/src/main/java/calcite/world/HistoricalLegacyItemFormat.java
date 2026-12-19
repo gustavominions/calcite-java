@@ -60,6 +60,13 @@ final class HistoricalLegacyItemFormat {
         if (name == null) return null;
         return Holder.DATA.flat.get(name + ".0");
     }
+    /** Apply the ordered legacy block renames from the shared flattening table. */
+    static String renameLegacyBlock(String id,int after,int upto) {
+        String full=qualified(id),name=full;
+        for(Rename rename:Holder.DATA.blocks)
+            if(rename.key()>after&&rename.key()<=upto&&name.equals(rename.from()))name=rename.to();
+        return name.equals(full)?id:name;
+    }
     private static String flatBlock(int number) {
         Tag name = HistoricalChunkPalette.legacyState(number).children().get("Name");
         return name instanceof StringTag s ? s.value() : "minecraft:air";
