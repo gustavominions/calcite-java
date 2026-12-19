@@ -290,12 +290,15 @@ final class StructureTemplatePlacement {
 
     private void placeBlocks(List<BlockAt> blocks,WorldgenRandom random,int flags,boolean waterlogging) {
         var liquids=waterlogging?new StockTemplateFluids(region):null;
+        var joins=(flags&16)==0?new StockTemplateJoins(region,flags):null;
         for(var block:blocks) {
             int previous=liquids==null?FeatureRegion.AIR:region.state(block.pos);
             placeBlock(block,random,flags);
             if(liquids!=null) liquids.placed(block.pos,block.state,previous);
+            if(joins!=null) joins.placed(block.pos);
         }
         if(liquids!=null) liquids.refill();
+        if(joins!=null) joins.finish();
     }
 
     private void placeBlock(BlockAt block,WorldgenRandom random,int flags) {

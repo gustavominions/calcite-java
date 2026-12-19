@@ -127,6 +127,7 @@ final class TemplateDecoration {
         }
         processing.finish(processors,result,x,y,z,random);
         var liquids=new StockTemplateFluids(w);
+        var joins=new StockTemplateJoins(w,flags);
         for(var entry:result) {
             var b=entry.block();var pos=new Pos(b.x(),b.y(),b.z());
             if(!inside(pos,bounds)||!w.canWrite(pos))continue;
@@ -139,8 +140,10 @@ final class TemplateDecoration {
                 w.templateEntity(pos,state,b.data(),loot);
             }
             liquids.placed(pos,state,previous);
+            joins.placed(pos);
         }
         liquids.refill();
+        joins.finish();
         for(var entity:t.entityAnchors()) {
             int[] at=StructureStarts.transform(entity.x(),entity.z(),turn,0,0);
             var pos=new Pos(x+at[0],y+entity.y(),z+at[1]);

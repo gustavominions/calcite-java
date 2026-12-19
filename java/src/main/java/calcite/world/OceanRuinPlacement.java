@@ -92,6 +92,7 @@ final class OceanRuinPlacement {
                 replaced++;
             }
             var liquids=new StockTemplateFluids(region);
+            var joins=new StockTemplateJoins(region,2);
             for(var row:out) {
                 var p=row.pos();
                 if(!inside(p)) continue;
@@ -105,8 +106,10 @@ final class OceanRuinPlacement {
                 if(row.brushSeed()!=null&&region.blockEntity(p,kind))
                     region.lootBrushable(p,cold?"minecraft:archaeology/ocean_ruin_cold":"minecraft:archaeology/ocean_ruin_warm",row.brushSeed());
                 liquids.placed(p,state,previous);
+                joins.placed(p);
             }
             liquids.refill();
+            joins.finish();
             // Data markers are filtered from the original template, independent of integrity.
             for(var marker:markers) {
                 var p=marker.pos();

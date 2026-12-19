@@ -58,6 +58,7 @@ final class ShipwreckPlacement {
             int palette=WorldgenRandom.legacy(WorldgenRandom.positionSeed(x,y,z)).nextInt(template.palettes().size());
             var markers=new ArrayList<Marker>();
             var liquids=new StockTemplateFluids(region);
+            var joins=new StockTemplateJoins(region,2);
             for(var block:template.palettes().get(palette)) {
                 int[] at=StructureStarts.transform(block.x(),block.z(),turn,4,15);
                 var p=new FeatureRegion.Pos(x+at[0],y+block.y(),z+at[1]);
@@ -88,8 +89,10 @@ final class ShipwreckPlacement {
                     region.templateChest(p,block.data(),lootSeed);
                 }
                 liquids.placed(p,state,previous);
+                joins.placed(p);
             }
             liquids.refill();
+            joins.finish();
             for(var marker:markers) {
                 var chest=marker.pos().move(0,-1,0);
                 if(region.blockEntity(chest,"minecraft:chest")) region.lootChest(chest,marker.table(),random.nextLong());
