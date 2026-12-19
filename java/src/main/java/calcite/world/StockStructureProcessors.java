@@ -83,8 +83,19 @@ final class StockStructureProcessors {
             case "minecraft:lava_submerged_block" -> FeatureFacts.block(here).equals("minecraft:lava")
                     &&!facts.collisionFull(b.state)
                     ?new Block(b.x,b.y,b.z,SurfaceAssets.state("minecraft:lava"),b.data):b;
+            case "minecraft:jigsaw_replacement" -> {
+                if(!FeatureFacts.block(b.state).equals("minecraft:jigsaw")||b.data==null)yield b;
+                Tag raw=b.data.children().get("final_state");
+                String value=raw instanceof StringTag s?s.value():"minecraft:air";
+                try {
+                    var parsed=BlockStateSyntax.parse(VanillaWorldRegistries.v26_4_1(),value,false);
+                    if(parsed.cursor()!=value.length()||FeatureFacts.block(parsed.state()).equals("minecraft:structure_void"))yield null;
+                    yield new Block(b.x,b.y,b.z,parsed.state(),null);
+                } catch(IllegalArgumentException invalid) { yield null; }
+            }
             case "minecraft:blackstone_replace" -> blackstone(b);
-            case "minecraft:block_age" -> age(b,(float)SurfaceAssets.number(p.get("mossiness")),random);
+            case "minecraft:block_age" -> age(b,(float)SurfaceAssets.number(p.get("mossiness")),
+                    placementRandom==null?random:placementRandom);
             default -> throw new UnsupportedOperationException("unsupported structure processor "+kind);
         };
     }
@@ -239,7 +250,7 @@ final class StockStructureProcessors {
         state=with(state,"facing",List.of("north","east","south","west").get(random.nextInt(4)));
         return with(state,"half",List.of("top","bottom").get(random.nextInt(2)));
     }
-    private static Block age(Block b,float mossiness,WorldgenRandom random) {
+    private Block age(Block b,float mossiness,WorldgenRandom random) {
         String name=FeatureFacts.block(b.state).substring(10);
         int state=b.state;
         if(name.equals("stone_bricks")||name.equals("stone")||name.equals("chiseled_stone_bricks")) {
@@ -248,16 +259,16 @@ final class StockStructureProcessors {
                 int[] moss={SurfaceAssets.state("minecraft:mossy_stone_bricks"),stairs("mossy_stone_brick_stairs",random)};
                 state=(random.nextFloat()<mossiness?moss:plain)[random.nextInt(2)];
             }
-        } else if(name.endsWith("_stairs")) {
+        } else if(matches("#minecraft:stairs",b.state)) {
             if(random.nextFloat()<.5f) {
                 int[] moss={FeatureFacts.copyProperties(SurfaceAssets.state("minecraft:mossy_stone_brick_stairs"),b.state),
                         SurfaceAssets.state("minecraft:mossy_stone_brick_slab")};
                 int[] plain={SurfaceAssets.state("minecraft:stone_slab"),SurfaceAssets.state("minecraft:stone_brick_slab")};
                 state=(random.nextFloat()<mossiness?moss:plain)[random.nextInt(2)];
             }
-        } else if(name.endsWith("_slab")) {
+        } else if(matches("#minecraft:slabs",b.state)) {
             if(random.nextFloat()<mossiness)state=FeatureFacts.copyProperties(SurfaceAssets.state("minecraft:mossy_stone_brick_slab"),b.state);
-        } else if(name.endsWith("_wall")) {
+        } else if(matches("#minecraft:walls",b.state)) {
             if(random.nextFloat()<mossiness)state=FeatureFacts.copyProperties(SurfaceAssets.state("minecraft:mossy_stone_brick_wall"),b.state);
         } else if(name.equals("obsidian")&&random.nextFloat()<.15f)state=SurfaceAssets.state("minecraft:crying_obsidian");
         return new Block(b.x,b.y,b.z,state,b.data);
