@@ -617,7 +617,8 @@ public final class PreparedWorldPlay implements AutoCloseable {
             combat.tick();
             vitals.tick(difficulty,naturalRegeneration).ifPresent(packet->play.emitPreparedPeer(List.of(packet)));
             if(ticketLevel!=null&&entry!=null&&stockInventory!=null){
-                var packets=vitals.environmentTick(entry.join().entityId(),entry.motion().snapshot(),ticketLevel,stockInventory);
+                var packets=vitals.environmentTick(entry.join().entityId(),entry.motion().snapshot(),ticketLevel,stockInventory,
+                        this::publishTracked);
                 if(!packets.isEmpty())play.emitPreparedPeer(packets);
                 if(vitals.health()<=0&&!deathSettled)try{settleDeath(true);}
                 catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
@@ -638,10 +639,10 @@ public final class PreparedWorldPlay implements AutoCloseable {
                     var motion=entry.motion().snapshot();
                     items.followSnowballs(peerId(),entry.join().entityId(),motion);
                     var mobHits=mobDamage.tick(items,entry.motion(),vitals,stockInventory,ticketRegistries,
-                            entry.join().entityId(),difficulty,canHandleDeath());
+                            entry.join().entityId(),difficulty,canHandleDeath(),this::publishTracked);
                     if(!mobHits.isEmpty())play.emitPreparedPeer(mobHits);
                     var fireworkHits=fireworkDamage.tick(items,motion,ticketLevel,ticketShapes,ticketRegistries,
-                            vitals,stockInventory,entry.join().entityId(),canHandleDeath());
+                            vitals,stockInventory,entry.join().entityId(),canHandleDeath(),this::publishTracked);
                     if(!fireworkHits.isEmpty())play.emitPreparedPeer(fireworkHits);
                     if(experiencePickupDelay>0)experiencePickupDelay--;
                     if(motion.loaded()&&!motion.awaitingTeleport()&&motion.profile().body().alive()&&vitals.health()>0){
@@ -786,6 +787,10 @@ public final class PreparedWorldPlay implements AutoCloseable {
 
     private void publishSwing(byte[] body){
         if(trackedOutput!=null)peerState().ifPresent(state->trackedOutput.send(state,body,true));
+    }
+
+    private void publishTracked(byte[] body){
+        if(trackedOutput!=null)peerState().ifPresent(state->trackedOutput.send(state,body,false));
     }
 
     private void publishDeath(){

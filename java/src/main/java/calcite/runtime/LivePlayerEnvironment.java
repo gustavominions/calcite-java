@@ -90,7 +90,8 @@ final class LivePlayerEnvironment {
     }
 
     List<byte[]> tick(int entity,AuthoritativeMovement.Snapshot motion,TicketedStockLevel level,Rules rules,
-                      StockPlayVitals vitals,StockPlayInventoryOwner inventory)throws IOException {
+                      StockPlayVitals vitals,StockPlayInventoryOwner inventory,
+                      java.util.function.Consumer<byte[]> tracked)throws IOException {
         if(!motion.loaded()||motion.awaitingTeleport()||!motion.profile().body().alive()){
             previousY=null;previousLevel=null;fall=0;return List.of();
         }
@@ -134,8 +135,10 @@ final class LivePlayerEnvironment {
             int air=status.air()-1;
             if(air<=-20) {
                 air=0;
-                packets.add(calcite.wire.PlayJoinBootstrap.writeEntityEvent(
-                        new calcite.wire.PlayJoinBootstrap.EntityEvent(entity,(byte)67)));
+                var bubbles=calcite.wire.PlayJoinBootstrap.writeEntityEvent(
+                        new calcite.wire.PlayJoinBootstrap.EntityEvent(entity,(byte)67));
+                tracked.accept(bubbles);
+                packets.add(bubbles);
                 if(rules.drowning()) {
                     var hit=vitals.environmentHit(2,inventory,false,true);
                     hurt|=hit.accepted();full|=hit.full();

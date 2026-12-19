@@ -61,8 +61,8 @@ public final class StockPlayVitals {
         return new LiveConsumableEffects.Presentation(base.health(),base.effects(),fields,base.attributes());
     }
     java.util.List<byte[]> environmentTick(int entity,calcite.game.AuthoritativeMovement.Snapshot motion,
-            TicketedStockLevel level,StockPlayInventoryOwner inventory){
-        check();try{return environment.tick(entity,motion,level,environmentRules,this,inventory);}
+            TicketedStockLevel level,StockPlayInventoryOwner inventory,java.util.function.Consumer<byte[]> tracked){
+        check();try{return environment.tick(entity,motion,level,environmentRules,this,inventory,tracked);}
         catch(java.io.IOException failure){throw new java.io.UncheckedIOException(failure);}
     }
     PlayerHurt.Result environmentHit(float amount,StockPlayInventoryOwner inventory,boolean armor,boolean fire){

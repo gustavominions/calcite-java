@@ -16,7 +16,7 @@ final class LiveMobDamage {
     private long last;
     List<byte[]> tick(LiveItemEntities items,AuthoritativeMovement motion,StockPlayVitals vitals,
                       StockPlayInventoryOwner inventory,PinnedVanillaRegistrySnapshot registry,int entity,
-                      int difficulty,boolean canDie)throws IOException{
+                      int difficulty,boolean canDie,java.util.function.Consumer<byte[]> tracked)throws IOException{
         if(source!=items){
             source=items;last=0;
             for(var e:items.mobAttacks())last=Math.max(last,e.serial());
@@ -35,9 +35,11 @@ final class LiveMobDamage {
             if(!hit.accepted())continue;
             int type=registry.networkId("minecraft:damage_type","minecraft:mob_attack")
                     .orElseThrow(()->new IOException("missing mob attack damage type"));
-            out.add(new PlayCombatPackets.Damage(entity,type,OptionalInt.of(e.attacker()),OptionalInt.of(e.attacker()),
-                    Optional.empty()).encode());
+            var damage=new PlayCombatPackets.Damage(entity,type,OptionalInt.of(e.attacker()),OptionalInt.of(e.attacker()),
+                    Optional.empty()).encode();
+            out.add(damage);
             if(hit.full()){
+                tracked.accept(damage);
                 var at=p.position();double dx=e.position().x()-at.x(),dz=e.position().z()-at.z();
                 float yaw=(float)(Math.toDegrees(Math.atan2(dz,dx))-p.facing().yaw());
                 out.add(new PlayCombatPackets.HurtAnimation(entity,yaw).encode());

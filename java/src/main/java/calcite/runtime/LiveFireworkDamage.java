@@ -23,7 +23,7 @@ final class LiveFireworkDamage {
     }
     List<byte[]> tick(LiveItemEntities items,AuthoritativeMovement.Snapshot player,TicketedStockLevel level,
             MovementShapeCatalog shapes,PinnedVanillaRegistrySnapshot registries,StockPlayVitals vitals,
-            StockPlayInventoryOwner inventory,int entity,boolean canDie)throws IOException {
+            StockPlayInventoryOwner inventory,int entity,boolean canDie,java.util.function.Consumer<byte[]> tracked)throws IOException {
         if(source!=items){bind(items);return List.of();}
         var out=new ArrayList<byte[]>();
         for(var e:items.fireworkEvents()){
@@ -45,9 +45,13 @@ final class LiveFireworkDamage {
             if(!hit.accepted())continue;
             int type=registries.networkId("minecraft:damage_type","minecraft:fireworks").orElseThrow(
                     ()->new IOException("missing fireworks damage type"));
-            out.add(new PlayCombatPackets.Damage(entity,type,OptionalInt.empty(),OptionalInt.of(e.entity()),
-                    Optional.of(new PlayCombatPackets.Position(at.x(),at.y(),at.z()))).encode());
-            if(hit.full())out.add(new PlayCombatPackets.HurtAnimation(entity,0).encode());
+            var event=new PlayCombatPackets.Damage(entity,type,OptionalInt.empty(),OptionalInt.of(e.entity()),
+                    Optional.of(new PlayCombatPackets.Position(at.x(),at.y(),at.z()))).encode();
+            out.add(event);
+            if(hit.full()){
+                tracked.accept(event);
+                out.add(new PlayCombatPackets.HurtAnimation(entity,0).encode());
+            }
             out.add(vitals.healthPacket());
         }
         return List.copyOf(out);
