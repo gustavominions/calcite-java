@@ -13,6 +13,7 @@ import calcite.world.PostLayoutWorldFileFix;
 import calcite.world.SavedGameRulesFileFix;
 
 import java.util.ArrayList;
+import java.nio.charset.StandardCharsets;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -60,7 +61,9 @@ final class VirtualWorldLayoutOracle {
             String name=path(fields.get("path"));
             if (name.equals("filefix") || name.startsWith("filefix/")) throw outside();
             if (name.endsWith(".mca")) {
-                original.captureFile(name,new RegionRows(InterruptedFileFixOracle.chunks(fields)));
+                var rows=InterruptedFileFixOracle.chunks(fields);
+                byte[] header=fields.get("text") instanceof String text?text.getBytes(StandardCharsets.UTF_8):null;
+                original.captureFile(name,new RegionRows(rows,header));
             } else if (fields.keySet().equals(Set.of("path","snbt")) && fields.get("snbt") instanceof String snbt
                     && snbt.length()<=MAX_NBT_TEXT) {
                 original.captureFile(name,PostLayoutFileFixOracle.compound(snbt));
@@ -72,8 +75,7 @@ final class VirtualWorldLayoutOracle {
         if (!(original.nodes.get(LEVEL) instanceof CompoundTag root)
                 || !(root.children().get("Data") instanceof CompoundTag level)) throw outside();
         int version=WorldFolderOracle.rawInt(level.children().get("DataVersion"),-1);
-        // Pre-1493 files still need the chunk/structure conversion which runs before these moves.
-        if (version<1493 || version>MinecraftProtocol.DATA_VERSION) throw outside();
+        if (version<1343 || version>MinecraftProtocol.DATA_VERSION) throw outside();
         if (version>=4899) return success(original,PostLayoutWorldFileFix.stampVersion(level,0),List.of());
 
         var draft=new Tree(original);
@@ -81,6 +83,7 @@ final class VirtualWorldLayoutOracle {
         lines.add("INFO Starting upgrade for world \"world\"");
         try {
             CompoundTag finalLevel;
+            if (version<1493) LegacyStructureFileFix.relocateStarts(draft,level,lines);
             if (version<4772) {
                 draft.move("","resources.zip","resourcepacks/resources.zip");
                 moveDimensions(draft,lines);
@@ -112,7 +115,7 @@ final class VirtualWorldLayoutOracle {
             draft.nodes.remove(BACKUP);
             lines.addAll(PostLayoutFileFixOracle.VIRTUAL_SWAP);
             return success(draft,finalLevel,lines);
-        } catch (LayoutFailure failed) {
+        } catch (LayoutFailure | LegacyStructureFileFix.Failure failed) {
             return failure(original,lines,failed.getMessage());
         } catch (EmbeddedLevelPlayerOracle.Failure failed) {
             lines.addAll(failed.lines());
@@ -190,9 +193,9 @@ final class VirtualWorldLayoutOracle {
         return slash<0?"":path.substring(0,slash);
     }
 
-    private record RegionRows(List<Map<String,Object>> chunks) {}
+    record RegionRows(List<Map<String,Object>> chunks,byte[] shortHeader) {}
 
-    private static final class Tree {
+    static final class Tree {
         private enum Dir { NODE }
         final TreeMap<String,Object> nodes;
         Tree() { nodes=new TreeMap<>(); }
