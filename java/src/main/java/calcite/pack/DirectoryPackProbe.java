@@ -39,7 +39,10 @@ import java.util.zip.ZipInputStream;
 public final class DirectoryPackProbe {
     private static final String DATA = "data/";
     private static final Set<String> GROUPS = Set.of("dimension_type", "worldgen");
-    private static final List<String> TAG_GROUPS = List.of("block", "painting_variant", "timeline", "worldgen/structure");
+    private static final List<String> TAG_GROUPS = List.of("block", "worldgen/biome", "painting_variant", "timeline",
+            "worldgen/carver", "worldgen/placed_feature", "worldgen/structure");
+    private static final List<String> WORLD_NAMES = List.of("worldgen/carver", "worldgen/placed_feature", "worldgen/structure");
+    private static final Set<String> NAMED_ONLY = Set.of("worldgen/placed_feature");
     private static final PackResourceStacks.Id ROOT = new PackResourceStacks.Id("minecraft","root");
     private static final String BUNDLED = "data/minecraft/datapacks/";
     private static final String META = "pack.mcmeta";
@@ -306,10 +309,16 @@ public final class DirectoryPackProbe {
         for(var group:files.entrySet()){
             var decoded=new LinkedHashMap<PackResourceStacks.Id,byte[]>();
             var registry=new PackResourceStacks.Id("minecraft",group.getKey());
+            boolean namesOnly=NAMED_ONLY.contains(group.getKey());
             for(var entry:group.getValue().entrySet()){
                 var source=entry.getValue();
                 var id=entry.getKey();
                 String element=id.namespace()+":"+id.path();
+                if(namesOnly){
+                    // The native registry synchronization pass indexes these files by name.
+                    decoded.put(id,null);
+                    continue;
+                }
                 if(source.order()<vanilla&&stock.entryNames("minecraft:"+group.getKey()).contains(element))continue;
                 var result=OrdinaryRegistryCodec.read(group.getKey(),source.bytes(),stock,bindings);
                 if(result.error()==null){decoded.put(id,result.packet());continue;}
@@ -320,12 +329,9 @@ public final class DirectoryPackProbe {
             overrides.put("minecraft:"+group.getKey(),decoded);
         }
         for(String group:TAG_GROUPS){
-            if(group.equals("block")||!changedTags.contains(group))continue;
-            var registered=group.equals("worldgen/structure")
-                    ? PackResourceStacks.list(List.of(builtins.getFirst().resources()),group,".json")
-                        .stream().map(e->new PackResourceStacks.Id(e.id().namespace(),
-                                e.id().path().substring(group.length()+1,e.id().path().length()-5))).toList()
-                    :List.copyOf(registryMembers(group,stock,overrides,rejected));
+            if(group.equals("block")||!changedTags.contains(group)
+                    &&!(WORLD_NAMES.contains(group)&&deferred.stream().anyMatch(r->r.tag()&&r.registry().equals(group))))continue;
+            var registered=List.copyOf(registryMembers(group,stock,overrides,rejected));
             var binding=bindTags(group,tags,names,registered,logs);
             boundTags.put(group,boundNames(binding));
             if(!binding.unbound().isEmpty())unboundValues.put(group,new TreeSet<>(binding.unbound()));
@@ -391,11 +397,15 @@ public final class DirectoryPackProbe {
         }
     }
 
-    private static TreeSet<PackResourceStacks.Id> registryMembers(String group,RegistrySnapshotOracle stock,
+    private TreeSet<PackResourceStacks.Id> registryMembers(String group,RegistrySnapshotOracle stock,
             Map<String,Map<PackResourceStacks.Id,byte[]>> overrides,Map<String,Set<PackResourceStacks.Id>> rejected){
         String full="minecraft:"+group;
         var members=new TreeSet<PackResourceStacks.Id>();
-        stock.entryNames(full).stream().map(DirectoryPackProbe::key).forEach(members::add);
+        if(WORLD_NAMES.contains(group)){
+            for(var e:PackResourceStacks.list(List.of(builtins.getFirst().resources()),group,".json"))
+                members.add(new PackResourceStacks.Id(e.id().namespace(),
+                        e.id().path().substring(group.length()+1,e.id().path().length()-5)));
+        }else stock.entryNames(full).stream().map(DirectoryPackProbe::key).forEach(members::add);
         members.addAll(overrides.getOrDefault(full,Map.of()).keySet());
         members.removeAll(rejected.getOrDefault(group,Set.of()));
         return members;
@@ -482,7 +492,13 @@ public final class DirectoryPackProbe {
                 continue;
             }
             String group=file.substring(namespaceEnd+1,groupEnd);
-            if(!OrdinaryRegistryCodec.supports(group)||groupEnd>=file.length()-5)throw outside("custom registry "+group);
+            if(group.equals("worldgen")){
+                groupEnd=file.indexOf('/',groupEnd+1);
+                if(groupEnd<0)throw outside("missing worldgen registry name");
+                group=file.substring(namespaceEnd+1,groupEnd);
+            }
+            if((!OrdinaryRegistryCodec.supports(group)&&!NAMED_ONLY.contains(group))||groupEnd>=file.length()-5)
+                throw outside("custom registry "+group);
             String path=file.substring(groupEnd+1,file.length()-5);
             files.computeIfAbsent(group,ignored->new TreeMap<>()).put(new PackResourceStacks.Id(namespace,path),
                     new RegistrySource(pack.id(),entry.getValue(),order));

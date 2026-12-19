@@ -146,7 +146,7 @@ final class SavedDimensions {
         return range(value,0,15);
     }
 
-    private static ByteTag flag(Object value){
+    static ByteTag flag(Object value){
         if(value instanceof Boolean b)return new ByteTag((byte)(b?1:0));
         if(value instanceof calcite.data.JsonReader.NumberToken)return new ByteTag((byte)(number(value).byteValue()==0?0:1));
         throw new IllegalArgumentException("Not a boolean: "+show(value));

@@ -46,7 +46,8 @@ final class OrdinaryRegistryCodec {
     private OrdinaryRegistryCodec() {}
 
     static boolean supports(String registry){
-        return SCHEMAS.containsKey(registry)||registry.equals("enchantment")||SavedDimensions.supports(registry);
+        return SCHEMAS.containsKey(registry)||registry.equals("enchantment")||SavedDimensions.supports(registry)
+                ||SavedWorldRegistries.supports(registry);
     }
 
     private static Field required(String name,Value value){return new Field(name,value,true,null);}
@@ -64,6 +65,7 @@ final class OrdinaryRegistryCodec {
         catch(IllegalArgumentException syntax){return new Decoded(null,"com.google.gson.JsonSyntaxException");}
         if(!(decoded instanceof Map<?,?> fields))return rejected("Not a JSON object: "+show(decoded));
         if(SavedDimensions.supports(registry))return SavedDimensions.read(registry,fields,bindings);
+        if(SavedWorldRegistries.supports(registry))return SavedWorldRegistries.read(registry,fields,bindings);
         if(registry.equals("enchantment")){
             try{return SavedEnchantmentCodec.read(fields,stock);}
             catch(IllegalArgumentException invalid){throw new UnsupportedOperationException("saved enchantment field diagnostic",invalid);}
