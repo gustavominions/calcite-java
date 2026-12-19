@@ -142,6 +142,24 @@ public final class HistoricalEntityUuids {
         return fields.equals(input.children()) ? input : new CompoundTag(fields);
     }
 
+    /** Item tag as read before the components conversion, at 2514. */
+    public static CompoundTag itemTag(CompoundTag input, String id, int from, int to) {
+        if (from >= 2514 || to < 2514) return input;
+        var fields = new LinkedHashMap<>(input.children());
+        mapList(fields, "AttributeModifiers", "AttributeModifiers", modifier -> {
+            if (!(modifier instanceof CompoundTag m)) return modifier;
+            var value = new LinkedHashMap<>(m.children());
+            pair(value, "UUID", "UUID");
+            return new CompoundTag(value);
+        });
+        if (id.equals("minecraft:player_head") && fields.get("SkullOwner") instanceof CompoundTag owner) {
+            var value = new LinkedHashMap<>(owner.children());
+            stringUuid(value, "Id", "Id");
+            fields.put("SkullOwner", new CompoundTag(value));
+        }
+        return fields.equals(input.children()) ? input : new CompoundTag(fields);
+    }
+
     private static void projectile(Map<String,Tag> fields, String kind) {
         long most, least;
         if (THROWABLE.contains(kind)) {
