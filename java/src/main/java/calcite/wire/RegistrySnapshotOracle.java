@@ -21,6 +21,7 @@ public final class RegistrySnapshotOracle {
     private static final int MAX_ID = 32767, MAX_ENTRIES = 65536;
     private final List<List<String>> knownPacks;
     private final List<Map<String,Object>> synced;
+    private final List<KnownRegistry> knownRegistries;
     private final Map<String,List<List<?>>> tags;
     private final Map<String,RegistryContents> full;
     private final Map<String,Set<String>> entryNames;
@@ -28,6 +29,9 @@ public final class RegistrySnapshotOracle {
     private record EntryRange(String id, int firstByte, int endByte) {}
     private record RegistryContents(String name, List<EntryRange> entries, byte[] packet) {}
     public record Result(Map<String,Object> output, List<byte[]> blobs) {}
+    public record KnownRegistry(String name,List<String> entries) {
+        public KnownRegistry { entries=List.copyOf(entries); }
+    }
 
     /** Authenticates the explicit local snapshot through the normal production loader first. */
     public static RegistrySnapshotOracle open(Path path) throws IOException {
@@ -38,12 +42,15 @@ public final class RegistrySnapshotOracle {
         knownPacks = ConfigurationPackets.readKnownPacks(CLIENTBOUND,snapshot.offerPacket())
                 .stream().map(p -> List.of(p.namespace(),p.id(),p.version())).toList();
         var compact = new ArrayList<Map<String,Object>>();
+        var known=new ArrayList<KnownRegistry>();
         for (byte[] packet : snapshot.compactPackets()) {
             var data = ConfigurationPackets.readRegistry(packet);
             var entries = data.entries().stream().map(entry -> List.of(entry.id(), entry.data() != null)).toList();
             compact.add(Map.of("name",data.id(),"entries",entries));
+            known.add(new KnownRegistry(data.id(),data.entries().stream().map(ConfigurationPackets.RegistryEntry::id).toList()));
         }
         synced = List.copyOf(compact);
+        knownRegistries=List.copyOf(known);
 
         var tagGroups = new LinkedHashMap<String,List<List<?>>>();
         for (var group : ConfigurationPackets.readTags(snapshot.tagPacket())) {
@@ -66,6 +73,9 @@ public final class RegistrySnapshotOracle {
 
     /** Names after verification of the locally supplied snapshot; null for an absent registry. */
     public Set<String> entryNames(String registry) { return entryNames.get(registry); }
+
+    /** Network-order keys for the verified stock pack, with no payload NBT. */
+    public List<KnownRegistry> knownRegistries(){return knownRegistries;}
 
     public Result run(Map<String,Object> input) throws IOException {
         String op = input.get("op") instanceof String name ? name : "";

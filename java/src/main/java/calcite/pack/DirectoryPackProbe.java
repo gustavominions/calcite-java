@@ -1,6 +1,8 @@
 package calcite.pack;
 
 import calcite.data.JsonReader;
+import calcite.wire.PinnedVanillaRegistrySnapshot;
+import calcite.wire.RegistrySnapshotOracle;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -16,6 +18,7 @@ import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -39,6 +42,7 @@ public final class DirectoryPackProbe {
     private static final int MAX_TRANSCRIPT = 4 << 20;
     private static final boolean WINDOWS = File.separatorChar == '\\';
     private final List<Found> builtins;
+    private final Set<String> changesSynced;
 
     private record MetadataDocument(PackMetadata.Result decoded, Map<?, ?> fields) {}
     private record InvalidPath(String namespace, String path, boolean archive) {}
@@ -48,7 +52,10 @@ public final class DirectoryPackProbe {
         PackOrder.Found descriptor() { return new PackOrder.Found(id, source, meta.features()); }
     }
 
-    private DirectoryPackProbe(List<Found> builtins) { this.builtins = List.copyOf(builtins); }
+    private DirectoryPackProbe(List<Found> builtins,Set<String> changesSynced) {
+        this.builtins=List.copyOf(builtins);
+        this.changesSynced=Set.copyOf(changesSynced);
+    }
 
     /** No JAR is loaded as executable code. Parse the exact bytes that were checked. */
     public static DirectoryPackProbe openStock(Path externalBundle) throws IOException {
@@ -68,6 +75,7 @@ public final class DirectoryPackProbe {
         if (nested == null || !SERVER_SHA.equals(sha(nested))) throw new IOException("pack witness nested JAR differs from pin");
         var normal = new LinkedHashMap<String, byte[]>();
         var bundles = new TreeMap<String, Map<String, byte[]>>();
+        var changesSynced=new HashSet<String>();
         try (var zip = new ZipInputStream(new ByteArrayInputStream(nested))) {
             for (var entry = zip.getNextEntry(); entry != null; entry = zip.getNextEntry()) {
                 if (entry.isDirectory()) continue;
@@ -76,9 +84,11 @@ public final class DirectoryPackProbe {
                     var relative = name.substring(BUNDLED.length());
                     int slash = relative.indexOf('/');
                     if (slash < 0) continue;
+                    var pack=relative.substring(0,slash);
                     var file = relative.substring(slash + 1);
+                    if(syncedEntry(file))changesSynced.add(pack);
                     if (file.equals(META) || listedResource(file))
-                        bundles.computeIfAbsent(relative.substring(0, slash), ignored -> new LinkedHashMap<>())
+                        bundles.computeIfAbsent(pack, ignored -> new LinkedHashMap<>())
                                 .put(file, bounded(zip, MAX_META));
                 } else if (listedResource(name)) normal.put(name, bounded(zip, MAX_META));
             }
@@ -99,13 +109,19 @@ public final class DirectoryPackProbe {
                 throw new IOException("cannot decode pinned bundled pack " + id);
             var meta = result.metadata().orElseThrow();
             if (!meta.overlays().isEmpty()) throw new IOException("pinned bundled pack has an overlay: " + id);
+            if(document.fields.containsKey("filter"))changesSynced.add(id);
             found.add(new Found(id, PackOrder.Source.FEATURE, meta, resources(bundle.getValue()), List.of(), List.of(), document.fields));
         }
-        return new DirectoryPackProbe(found);
+        return new DirectoryPackProbe(found,changesSynced);
     }
 
     /** The captured fixture is virtual. None of its names are ever resolved on the host filesystem. */
     public byte[] run(Map<String, Object> input, List<byte[]> blobs) throws IOException {
+        return run(input,blobs,null);
+    }
+
+    /** Reuse the verified configuration registry export for unchanged stock network registries. */
+    public byte[] run(Map<String, Object> input,List<byte[]> blobs,RegistrySnapshotOracle registries)throws IOException {
         if (!(input.get("ops") instanceof List<?> ops) || ops.isEmpty() || ops.size() > 64)
             throw outside("operation list");
         long captured = 0;
@@ -115,6 +131,7 @@ public final class DirectoryPackProbe {
         List<Found> found = null;
         PackOrder.Selection selection = null;
         List<PackResourceStacks.Pack<byte[]>> opened = null;
+        boolean loaded=false;
         for (Object op : ops) {
             if (!(op instanceof List<?> words) || words.isEmpty() || !(words.getFirst() instanceof String name))
                 throw outside("malformed operation");
@@ -212,12 +229,48 @@ public final class DirectoryPackProbe {
                         out.write(resource.reference());
                     }
                 }
+                case "load" -> {
+                    if(words.size()!=1||loaded||found==null||registries==null||!unchangedStock(found,selection))
+                        throw outside("registry load needs unchanged stock network entries");
+                    loaded=true;
+                    lines(out,List.of());
+                    out.writeByte(1);
+                    for(var table:registries.knownRegistries()){
+                        text(out,table.name());
+                        out.writeInt(table.entries().size());
+                        for(var id:table.entries()){
+                            text(out,id);
+                            out.writeByte(0);
+                        }
+                    }
+                }
                 default -> throw outside(name);
             }
         }
         if (found == null) throw outside("missing pick");
         if (transcript.size() > MAX_TRANSCRIPT) throw outside("resource transcript size");
         return transcript.toByteArray();
+    }
+
+    private boolean unchangedStock(List<Found> found,PackOrder.Selection selection){
+        int vanilla=0;
+        for(int i:selection.order()){
+            var pack=found.get(i);
+            if(pack.source()==PackOrder.Source.BUILT_IN&&pack.id().equals("vanilla"))vanilla++;
+            else if(pack.source()!=PackOrder.Source.FEATURE||changesSynced.contains(pack.id()))return false;
+        }
+        return vanilla==1;
+    }
+
+    private static boolean syncedEntry(String file){
+        if(!file.startsWith(DATA)||!file.endsWith(".json"))return false;
+        int slash=file.indexOf('/',DATA.length());
+        if(slash<0)return false;
+        for(var id:PinnedVanillaRegistrySnapshot.REGISTRY_ORDER){
+            var group=id.substring(id.indexOf(':')+1);
+            if(file.startsWith(group+"/",slash+1))return true;
+        }
+        return false;
     }
 
     private List<Found> discover(Snapshot world, List<PackOrder.Line> logs) {

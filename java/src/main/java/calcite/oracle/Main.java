@@ -240,7 +240,7 @@ public final class Main {
                 case "packs" -> {
                     try {
                         if (packs == null) throw new UnsupportedOperationException("directory packs are not enabled");
-                        byte[] transcript = packs.run(input, f.blobs);
+                        byte[] transcript = packs.run(input, f.blobs, registry);
                         h.put("output", Map.of());
                         yield new Frame(h, List.of(transcript));
                     } catch (UnsupportedOperationException unsupported) {
