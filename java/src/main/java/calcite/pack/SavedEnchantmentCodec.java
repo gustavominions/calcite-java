@@ -27,8 +27,15 @@ final class SavedEnchantmentCodec {
     private static final Set<String> SLOTS=Set.of("any","mainhand","offhand","hand","feet","legs","chest","head","armor","body","saddle");
     private static final String POST_ATTACK="minecraft:post_attack";
     private static final String CHANGE_DAMAGE="minecraft:change_item_damage";
-    private static final String RANDOM_CHANCE="minecraft:random_chance";
     private static final String STORAGE="minecraft:storage";
+    private static final Set<String> VALUE_EFFECTS=Set.of("minecraft:damage_protection","minecraft:damage",
+            "minecraft:smash_damage_per_fallen_block","minecraft:knockback","minecraft:armor_effectiveness",
+            "minecraft:item_damage","minecraft:ammo_use","minecraft:projectile_piercing","minecraft:block_experience",
+            "minecraft:repair_with_xp","minecraft:projectile_spread","minecraft:projectile_count",
+            "minecraft:trident_return_acceleration","minecraft:fishing_time_reduction","minecraft:fishing_luck_bonus",
+            "minecraft:mob_experience");
+    private static final Set<String> ENTITY_EFFECTS=Set.of(POST_ATTACK,"minecraft:post_piercing_attack","minecraft:hit_block",
+            "minecraft:tick","minecraft:projectile_spawned","minecraft:location_changed");
 
     private SavedEnchantmentCodec() {}
 
@@ -49,48 +56,62 @@ final class SavedEnchantmentCodec {
         if(fields.containsKey("effects")){
             var effects=map(fields.get("effects"));
             try{
-                var projected=effects(effects);
+                var projected=effects(effects,stock);
                 if(!projected.children().isEmpty())tag.put("effects",projected);
             }catch(PathFailure error){
                 if(error.pastEnd)return new Decoded(null,"java.lang.StringIndexOutOfBoundsException: "+error.getMessage());
                 return rejected(error.getMessage()+" missed input: "+show(effects));
+            }catch(SavedLootConditions.Rejected invalid){
+                return rejected(invalid.getMessage()+" missed input: "+show(effects));
             }
         }
         return new Decoded(NbtCodec.writeNetwork(new CompoundTag(tag)),null);
     }
 
-    private static CompoundTag effects(Map<?,?> fields){
+    private static CompoundTag effects(Map<?,?> fields,RegistrySnapshotOracle stock){
         var projected=new HashMap<String,Tag>();
         for(var entry:fields.entrySet()){
             String kind=identifier(string(entry.getKey()));
-            if(!kind.equals(POST_ATTACK)||projected.containsKey(kind))throw outside("effect "+kind);
+            boolean value=VALUE_EFFECTS.contains(kind);
+            if((!value&&!ENTITY_EFFECTS.contains(kind))||projected.containsKey(kind))throw outside("effect "+kind);
+            var conditions=new SavedLootConditions(stock,context(kind),SavedEnchantmentCodec::storage);
             var rows=new ArrayList<Tag>();
             for(Object item:list(entry.getValue())){
                 var row=map(item);
                 var result=new HashMap<String,Tag>();
-                result.put("enchanted",named(row.get("enchanted"),TARGETS));
-                result.put("affected",named(row.get("affected"),TARGETS));
+                if(kind.equals(POST_ATTACK)){
+                    result.put("enchanted",named(row.get("enchanted"),TARGETS));
+                    result.put("affected",named(row.get("affected"),TARGETS));
+                }
                 var change=map(row.get("effect"));
-                if(!identifier(string(change.get("type"))).equals(CHANGE_DAMAGE))throw outside("entity effect");
+                String effect=identifier(string(change.get("type")));
+                if(!effect.equals(value?"minecraft:add":CHANGE_DAMAGE))throw outside("effect type "+effect);
                 var amount=new HashMap<String,Tag>();
-                amount.put("amount",real(change.get("amount")));
-                amount.put("type",new StringTag(CHANGE_DAMAGE));
+                String field=value?"value":"amount";
+                amount.put(field,real(change.get(field)));
+                amount.put("type",new StringTag(effect));
                 result.put("effect",new CompoundTag(amount));
-                if(row.containsKey("requirements"))result.put("requirements",condition(map(row.get("requirements"))));
+                if(row.containsKey("requirements"))result.put("requirements",conditions.read(row.get("requirements"),
+                        "["+rows.size()+"].requirements",true,0));
                 rows.add(new CompoundTag(result));
             }
+            conditions.validate();
             projected.put(kind,new ListTag(rows.isEmpty()?0:10,rows));
         }
         return new CompoundTag(projected);
     }
 
-    private static CompoundTag condition(Map<?,?> fields){
-        if(!identifier(string(fields.get("type"))).equals(RANDOM_CHANCE))throw outside("chance condition");
-        var result=new HashMap<String,Tag>();
-        Object chance=fields.get("chance");
-        result.put("chance",chance instanceof NumberToken?real(chance):storage(map(chance)));
-        result.put("type",new StringTag(RANDOM_CHANCE));
-        return new CompoundTag(result);
+    private static Set<String> context(String kind){
+        return switch(kind){
+            case POST_ATTACK,"minecraft:post_piercing_attack","minecraft:damage_protection","minecraft:damage",
+                    "minecraft:smash_damage_per_fallen_block","minecraft:knockback","minecraft:armor_effectiveness" ->
+                    Set.of("this_entity","enchantment_level","origin","damage_source","direct_attacking_entity","attacking_entity");
+            case "minecraft:item_damage","minecraft:ammo_use","minecraft:projectile_piercing","minecraft:block_experience",
+                    "minecraft:repair_with_xp" -> Set.of("tool","enchantment_level");
+            case "minecraft:location_changed" -> Set.of("this_entity","enchantment_level","origin","enchantment_active");
+            case "minecraft:hit_block" -> Set.of("this_entity","enchantment_level","origin","block_state");
+            default -> Set.of("this_entity","enchantment_level","origin");
+        };
     }
 
     private static CompoundTag storage(Map<?,?> fields){
