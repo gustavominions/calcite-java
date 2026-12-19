@@ -40,14 +40,29 @@ final class DensitySelector {
         }
         TerrainNoise.Range range = high < low ? null : DensityUnary.bounds(low, high);
         return new DirectDensitySlice.Root(axes, range, new DirectDensitySlice.Sampler() {
+            private TerrainNoise.Volume volume;
+            private final boolean[] prepared=new boolean[branches.size()];
+
+            @Override public void beginVolume(TerrainNoise.Volume next) {
+                volume=next;
+                condition.sampler().beginVolume(next);
+                java.util.Arrays.fill(prepared,false);
+            }
+
             @Override public float sample(int x, int y, int z) {
                 int i = choice.index(condition.sampler().sample(x, y, z));
                 return branches.get(i).sampler().sample(x, y, z);
             }
 
             @Override public float inVolume(int x, int y, int z) {
-                int i = choice.index(condition.sampler().inVolume(x, y, z));
-                return branches.get(i).sampler().inVolume(x, y, z);
+                int i=choice.index(condition.sampler().inVolume(x,y,z));
+                var selected=branches.get(i).sampler();
+                if(volume!=null&&!prepared[i]) {
+                    // Keep wholly unselected branches unevaluated, including their cache fills.
+                    if(selected!=condition.sampler()) selected.beginVolume(volume);
+                    prepared[i]=true;
+                }
+                return selected.inVolume(x,y,z);
             }
         });
     }
