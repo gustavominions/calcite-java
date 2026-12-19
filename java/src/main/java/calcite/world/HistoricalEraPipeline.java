@@ -124,7 +124,13 @@ public final class HistoricalEraPipeline {
         typedRange(from,to);
         if (from == to) return new Stage(root,from,to);
         var fields = new LinkedHashMap<>(root.children());
-        updateEntities(fields,"Entities",from,to,false);
+        if (fields.get("Entities") instanceof ListTag list) {
+            var values = ChunkSidecarNbt.elements(list);
+            if (values.stream().allMatch(v -> readsEntity(v,from))) {
+                var fixed = values.stream().map(v -> HistoricalEntitySidecarFix.entity(v,from,to,0)).toList();
+                if (!fixed.equals(values)) fields.put("Entities",ChunkSidecarNbt.mixedList(fixed));
+            }
+        }
         return new Stage(withFields(root,fields),from,to);
     }
 

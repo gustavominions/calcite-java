@@ -46,7 +46,6 @@ final class HistoricalTerrainDataFixOracle {
                 String realm = dimension == null ? "minecraft:overworld" : (String)dimension;
                 updated = HistoricalEraPipeline.chunkWithItems(original,version,to,realm,(String)generator).data();
             } else {
-                if (!supportedEntityList(original.children().get("Entities"),version)) throw outside();
                 updated = HistoricalEraPipeline.entityChunkWithItems(original,version,to).data();
             }
             if (updated.equals(original)) throw outside();

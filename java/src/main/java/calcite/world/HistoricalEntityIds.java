@@ -37,6 +37,7 @@ final class HistoricalEntityIds {
             "minecraft:chicken",
             "minecraft:cod",
             "minecraft:command_block_minecart",
+            "minecraft:copper_golem",
             "minecraft:cow",
             "minecraft:creaking",
             "minecraft:creaking_transient",
