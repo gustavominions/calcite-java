@@ -1,0 +1,56 @@
+/// Detached row witness for wide flat layers at native chunk materialization.
+module wide_flat_handoff
+
+import std.bytes.{hex}
+import std.hash.{sha256}
+import world.block_flags.{FLUID, FLUID_RANDOMLY_TICKING}
+import world.chunk.{BlockStates, MOTION_BLOCKING, MOTION_BLOCKING_NO_LEAVES, OCEAN_FLOOR, OCEAN_FLOOR_WG, WORLD_SURFACE, WORLD_SURFACE_WG}
+import world.state_shapes.{StateRow}
+import worldgen.flat_gen.{FlatGen, flat_terrain}
+import worldgen.generator.{to_chunk_wide}
+
+pub fn main() {
+    let stock = BlockStates.new([1], [1], 68)
+    let first = stock.len()
+    let size = usize(65538u32 - first)
+    for profile in 0..6 {
+        var rows = List<StateRow>()
+        var flags: List<u32> = [0u32; size]
+        var motion: List<bool> = [true; size]
+        for _ in 0..size { rows.push(StateRow { template: 1u32, collision: none, outline: none }) }
+        if profile == 1 {
+            flags[size - 2] = FLUID | FLUID_RANDOMLY_TICKING
+            motion[size - 2] = false
+        }
+        motion[size - 1] = false
+        let table = stock.with_states([first], flags, motion, rows)
+        var layers: List<u32> = [0u32; 18]
+        if profile == 2 {
+            layers = [65536u32; 32]
+        } else {
+            layers[0] = 1u32
+            layers[15] = 65535u32
+            layers[16] = 65536u32
+            layers[17] = 65537u32
+        }
+        if profile >= 3 {
+            let kinds = if profile == 3 { 8 } else if profile == 4 { 9 } else { 16 }
+            for y in 0..16 { layers[usize.wrap(y)] = 65520u32 + u32.wrap(y % kinds) }
+        }
+        let settings = FlatGen { layers: layers }
+        let terrain = flat_terrain(settings.adjusted(table), table, -64, 32)
+        assert(terrain.is_wide())
+        var chunk = to_chunk_wide(table, terrain, [], [42; 128], false)
+        chunk.hold_heights(WORLD_SURFACE_WG, terrain.world_surface)
+        chunk.hold_heights(OCEAN_FLOOR_WG, terrain.ocean_floor)
+        var body = List<u8>()
+        chunk.write_sections(mut body)
+        let ws_gen = chunk.height(WORLD_SURFACE_WG, 15, 15)
+        let of_gen = chunk.height(OCEAN_FLOOR_WG, 15, 15)
+        let ws = chunk.height(WORLD_SURFACE, 15, 15)
+        let of = chunk.height(OCEAN_FLOOR, 15, 15)
+        let motion_h = chunk.height(MOTION_BLOCKING, 15, 15)
+        let no_leaves = chunk.height(MOTION_BLOCKING_NO_LEAVES, 15, 15)
+        println("{profile} {chunk.block(0, -64, 0)} {chunk.block(15, -49, 15)} {chunk.block(0, -48, 0)} {chunk.block(15, -47, 15)} {chunk.biome_at(0, -48, 0)} {ws_gen} {of_gen} {ws} {of} {motion_h} {no_leaves} {hex(sha256(body))}")
+    }
+}

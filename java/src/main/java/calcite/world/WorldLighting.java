@@ -55,15 +55,17 @@ public final class WorldLighting {
         var middle = decorated.get(center);
         if (decorated.size() != 9 || middle == null)
             throw new IllegalArgumentException("expected nine decorated light columns");
+        var states = LightStates.vanilla26_4_1();
         var columns = new LinkedHashMap<ChunkPos, WorldChunk>();
         for (int dx = -1; dx <= 1; dx++) for (int dz = -1; dz <= 1; dz++) {
             var pos = new ChunkPos(Math.addExact(center.x(), dx), Math.addExact(center.z(), dz));
             var column = decorated.get(pos);
             if (column == null || column.minY() != middle.minY() || column.sectionCount() != middle.sectionCount())
                 throw new IllegalArgumentException("missing or mismatched decorated light column");
+            if (column.blockRegistrySize() != states.stateCount())
+                throw new IllegalArgumentException("stock lighting needs a stock block registry");
             columns.put(pos, column);
         }
-        var states = LightStates.vanilla26_4_1();
         var sources = new LinkedHashMap<ChunkPos, SkyLightSources>();
         for (var entry : columns.entrySet()) {
             var source = new SkyLightSources(entry.getValue(), states);

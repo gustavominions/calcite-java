@@ -36,18 +36,42 @@ public final class TerrainHandoff {
     }
 
     /**
+     * Materializes a flat, pre-decoration column using the provided ordered block facts.
+     * Non-motion-blocking layers stay deferred, as in the stock flat generator. The result
+     * is unlit; this does not install custom states for lighting, persistence or network sends.
+     */
+    public static Unlit assembleFlat(ChunkPos center, NoiseTerrain.Level level, int[] layers, long seed,
+                                     Map<ChunkPos, List<RuntimePalette>> neighborhood, ChunkProperties props) {
+        Objects.requireNonNull(props);
+        for (int i = 0; i < Math.min(level.height(), layers.length); i++) {
+            if (layers[i] < 0 || layers[i] >= props.stateCount())
+                throw new IllegalArgumentException("flat layer state outside block registry");
+        }
+        var flat = new FlatTerrain(level.minY(), level.height(), layers,
+                state -> props.height(state, MOTION_BLOCKING.mask()),
+                state -> props.height(state, OCEAN_FLOOR_WG.mask()),
+                state -> props.height(state, WORLD_SURFACE_WG.mask()));
+        return assemble(center, flat.filled(), seed, neighborhood, props, flat.hasWideStates());
+    }
+
+    /**
      * Accepts the actual nine quart chunks selected by the generation caller. It does not infer
      * missing neighbors, run a second stateful biome search, or publish the resulting column.
      */
     public static Unlit assemble(ChunkPos center, NoiseTerrain.Chunk terrain, long seed,
                                  Map<ChunkPos, List<RuntimePalette>> neighborhood) {
+        return assemble(center, terrain, seed, neighborhood, ChunkProperties.vanilla26_4_1(), false);
+    }
+
+    private static Unlit assemble(ChunkPos center, NoiseTerrain.Chunk terrain, long seed,
+                                  Map<ChunkPos, List<RuntimePalette>> neighborhood, ChunkProperties props,
+                                  boolean wide) {
         Objects.requireNonNull(center);
         Objects.requireNonNull(terrain);
         Objects.requireNonNull(neighborhood);
         if (center.x() < -WORLD_CHUNKS + 1 || center.x() >= WORLD_CHUNKS - 1
                 || center.z() < -WORLD_CHUNKS + 1 || center.z() >= WORLD_CHUNKS - 1)
             throw new IllegalArgumentException("terrain handoff requires an in-bounds neighborhood");
-        var props = ChunkProperties.vanilla26_4_1();
         var level = terrain.level();
         int sections = level.height() >> 4;
         if (neighborhood.size() != 9) throw new IllegalArgumentException("expected nine quart chunks");
@@ -75,7 +99,7 @@ public final class TerrainHandoff {
         for (int section = 0; section < sections; section++) {
             int y = minY + (section << 4);
             int sy = y >> 4;
-            var blocks = generatedBlocks(terrain.section(sy), props.stateCount());
+            var blocks = generatedBlocks(terrain.section(sy), props.stateCount(), wide);
 
             // The original seeds the palette from the center chunk's first noise biome,
             // which can differ from the Voronoi biome at the section's first block.
@@ -104,10 +128,18 @@ public final class TerrainHandoff {
         return new Unlit(center, owner, ordered.get(4).stream().map(RuntimePalette::pack).toList(), pending);
     }
 
-    private static RuntimePalette generatedBlocks(PackedPalette raw, int registry) {
+    private static RuntimePalette generatedBlocks(PackedPalette raw, int registry, boolean wide) {
         var kind = RuntimePalette.Kind.BLOCK_STATES;
         int[] keys = raw.palette();
         if (keys.length == 1) return new RuntimePalette(kind, registry, keys[0]);
+        if (wide) {
+            // to_chunk_wide uses Section.from. Its small palettes repack in first-cell order.
+            if (keys.length <= 8) return RuntimePalette.unpack(kind, registry,
+                    new RuntimePalette.DiskData(keys, raw.words()));
+            var palette = new RuntimePalette(kind, registry, AIR);
+            for (int i = 0; i < raw.size(); i++) palette.set(i, raw.get(i));
+            return palette;
+        }
 
         // The generator keeps air at index zero even when a mixed section contains no air.
         var indices = new LinkedHashMap<Integer, Integer>();

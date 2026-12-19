@@ -43,6 +43,7 @@ public final class WorldChunk {
     public int minY() { return minY; }
     public int maxYExclusive() { return maxY; }
     public int sectionCount() { return sections.length; }
+    int blockRegistrySize() { return properties.stateCount(); }
     public int block(int x,int y,int z) {
         int col=column(x,z);
         if(y<minY || y>=maxY) return 0;

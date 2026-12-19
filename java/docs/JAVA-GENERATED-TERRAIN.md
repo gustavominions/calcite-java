@@ -100,5 +100,18 @@ synthetic enlarged registry. To reproduce the native rows, copy
 original checkout at `faf2c24c2dcfba01d0c4c6195a942c7e0902e8f1`, compile
 with Calx `34c6db6258fa2dc92ddef2946e2702d3eb702c76`, and compare its stdout
 with the standalone Java test. No official JAR or world save is needed.
-This does not widen the stock terrain handoff or add a custom provider,
-decoration, lighting, Anvil, or network support for custom states.
+`TerrainHandoff.assembleFlat` also materializes an unlit flat column with an
+explicit appended block-state table. Its wide path keeps native first-cell
+palette order for small sections and writes the larger palettes in the
+original order. It leaves deferred layers alone, carries both generation
+heightmaps, and primes the four final heightmaps. The native witness for
+`WideFlatHandoffTest` covers a solid and a fluid at 65,536, uniform wide
+sections, and mixed 8-, 9- and 16-state sections. It checks the actual section
+body hash, not just the decoded IDs. To regenerate it, copy
+`java/tools/native/wide_flat_handoff.calx` to `src/wide_flat_handoff.calx` in
+the same disposable native checkout and make `to_chunk_wide` in
+`src/worldgen/generator.calx` public for the fixture. No algorithm changes
+or official JAR are needed. The test hashes the unlit section bodies and
+does not make them sendable. No plugin provider, custom decoration,
+lighting, Anvil or stock client admission is added; the stock lighting
+entry point explicitly refuses such a registry.

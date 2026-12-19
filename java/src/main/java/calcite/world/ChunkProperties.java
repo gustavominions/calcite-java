@@ -2,7 +2,11 @@ package calcite.world;
 
 import java.io.DataInputStream;
 import java.io.IOException;
+import java.util.Arrays;
+import java.util.List;
 import java.util.Objects;
+
+import static calcite.world.WorldChunk.Heightmap.*;
 
 /** The versioned predicates checked by section counts and heightmaps from the vanilla data pack. */
 public final class ChunkProperties {
@@ -31,6 +35,30 @@ public final class ChunkProperties {
             } catch (IOException e) { throw new IllegalStateException("cannot read built-in chunk properties",e); }
         }
     }
+    /** Section-count and heightmap facts for one appended block state, in registry ID order. */
+    public record CustomState(boolean air, boolean ticking, boolean fluid, boolean tickingFluid, boolean blocksMotion) {}
+
+    /**
+     * Adds only the facts needed to materialize an unlit column. Shapes, block names and light
+     * properties are not present in this table; it does not register these states for live use.
+     */
+    public ChunkProperties withAppendedStates(List<CustomState> added) {
+        var rows = List.copyOf(added);
+        if (rows.isEmpty()) return this;
+        var all = Arrays.copyOf(states, Math.addExact(states.length, rows.size()));
+        int at = states.length;
+        for (var state : rows) {
+            int value = (state.air() ? AIR : 0) | (state.ticking() ? TICKING : 0)
+                    | (state.fluid() ? FLUID : 0) | (state.tickingFluid() ? TICKING_FLUID : 0);
+            int heights = state.air() ? 0 : WORLD_SURFACE_WG.mask() | WORLD_SURFACE.mask();
+            if (state.fluid()) heights |= MOTION_BLOCKING.mask() | MOTION_BLOCKING_NO_LEAVES.mask();
+            if (state.blocksMotion()) heights |= OCEAN_FLOOR_WG.mask() | OCEAN_FLOOR.mask()
+                    | MOTION_BLOCKING.mask() | MOTION_BLOCKING_NO_LEAVES.mask();
+            all[at++] = (short) (value | (heights << 4));
+        }
+        return new ChunkProperties(all, biomeCount, plainsBiome);
+    }
+
     public int stateCount() { return states.length; }
     public int biomeCount() { return biomeCount; }
     public int plainsBiome() { return plainsBiome; }

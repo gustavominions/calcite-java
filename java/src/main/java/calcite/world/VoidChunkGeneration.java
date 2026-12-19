@@ -90,7 +90,7 @@ public final class VoidChunkGeneration {
         var terrain = new FlatTerrain(LEVEL.minY(), LEVEL.height(), new int[]{FeatureRegion.AIR},
                 state -> ChunkProperties.vanilla26_4_1().height(state, MOTION_BLOCKING.mask()),
                 state -> ChunkProperties.vanilla26_4_1().height(state, OCEAN_FLOOR_WG.mask()));
-        var empty = flatChunk(terrain);
+        var empty = terrain.filled();
         var chunks = new ArrayList<FeatureRegion.Chunk>(9);
         for (int i = 0; i < 9; i++) chunks.add(new FeatureRegion.Chunk(empty));
         var region = new FeatureRegion(pos.x(), pos.z(), facts, chunks, seed, source.resolver(router),
@@ -99,16 +99,6 @@ public final class VoidChunkGeneration {
         // the sole Void feature writes only the center chunk, so neighboring ranks cannot affect it.
         new StockDecorator(facts, source, router, bounds).decorate(region, pos.x(), pos.z(), seed);
         return parkedDocument(pos, chunks.get(4));
-    }
-
-    private static NoiseTerrain.Chunk flatChunk(FlatTerrain terrain) {
-        int[] states = new int[LEVEL.height() * 256];
-        for (int y = 0; y < LEVEL.height(); y++)
-            Arrays.fill(states, y << 8, (y + 1) << 8, terrain.state(0, y + LEVEL.minY(), 0));
-        int[] floor = new int[256], surface = new int[256];
-        Arrays.fill(floor, terrain.oceanFloor());
-        Arrays.fill(surface, terrain.worldSurface());
-        return new NoiseTerrain.Chunk(LEVEL, states, floor, surface, Collections.nCopies(SECTIONS, List.of()));
     }
 
     private static ChunkNbtDocument parkedDocument(ChunkPos pos, FeatureRegion.Chunk chunk) {
