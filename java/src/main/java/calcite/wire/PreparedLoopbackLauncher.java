@@ -71,11 +71,15 @@ public final class PreparedLoopbackLauncher implements AutoCloseable {
     }
 
     static void readLoginHandshake(InputStream input)throws IOException {
-        byte[] packet=HANDSHAKE.read(input);
-        if(packet==null)throw new EOFException("connection closed before prepared login handshake");
-        var handshake=MinecraftProtocol.Handshake.decode(packet);
+        var handshake=readHandshake(input);
         if(handshake.intent()!=MinecraftProtocol.Intent.LOGIN||handshake.protocolVersion()!=MinecraftProtocol.PROTOCOL_VERSION)
             throw new ProtocolException("prepared launcher requires a protocol 779 LOGIN handshake");
+    }
+
+    static MinecraftProtocol.Handshake readHandshake(InputStream input)throws IOException {
+        byte[] packet=HANDSHAKE.read(input);
+        if(packet==null)throw new EOFException("connection closed before prepared login handshake");
+        return MinecraftProtocol.Handshake.decode(packet);
     }
 
     /** Abort pending accept or socket I/O. For an orderly drain, stop the prepared owner first. */

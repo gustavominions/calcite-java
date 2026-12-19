@@ -19,6 +19,8 @@ import java.util.Set;
 /** Owner-thread scheduled work for a ticketed level. Block and fluid callbacks mutate the live level. */
 public final class TicketedStockSimulation implements AutoCloseable {
     public interface Hooks {
+        /** Retry pending durable world changes before processing this dimension's work. */
+        default void beginTick() throws IOException {}
         void block(Owned tick);
         void fluid(Owned tick);
         /** Persist dirty world data and these queues before the holder is released. */
@@ -64,6 +66,7 @@ public final class TicketedStockSimulation implements AutoCloseable {
     }
 
     private void tickWork(boolean runsNormally,long gameTime,int newWorkBudget)throws IOException{
+        hooks.beginTick();
         var full=new LinkedHashSet<ChunkPos>();
         for(var at:level.fullDemand()){
             try{

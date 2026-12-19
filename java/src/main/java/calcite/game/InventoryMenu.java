@@ -225,6 +225,16 @@ public final class InventoryMenu<S> {
         sendAll();
     }
 
+    /** Seed the remote snapshot when the initial content is carried by the join packet. */
+    public void seedInitialContent() {
+        if (synced) throw new IllegalStateException("inventory is already synchronized");
+        if (crafting != null) crafting.refresh();
+        listenAll();
+        for (int n = 0; n < SIZE; n++) remote.set(n, Remote.sent(world.slot(n)));
+        remoteCursor = Remote.sent(world.carried());
+        synced = true;
+    }
+
     /** Inventory's broadcastChanges: listener, repair for every changed slot, then cursor repair. */
     public void broadcast() {
         if (!world.ready()) return;

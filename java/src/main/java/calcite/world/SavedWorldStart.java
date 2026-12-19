@@ -56,6 +56,7 @@ public final class SavedWorldStart implements AutoCloseable {
     private final boolean poseContinuity,editableContinuity;
     // Separate from the world I/O monitor: an occupied UUID can be refused even while a write blocks.
     private final Map<UUID,PlayerSession> playerSessions=new HashMap<>();
+    private final Set<UUID> failedPlayerMigrations=new HashSet<>();
     private static final int MAX_PLAYER_SESSIONS=4096;
     private final List<Realm> realms;
     private final PlayJoinPackets.Difficulty difficulty;
@@ -70,7 +71,8 @@ public final class SavedWorldStart implements AutoCloseable {
     private volatile boolean closed;
     private volatile SaveWriteUncertain uncertainSave;
     private VoidChunkFrontier voidFrontier;
-    private boolean stockStorageOpened;
+    private final Set<String> stockStorageOpened=new HashSet<>();
+    private StockClockSave stockClockSave;
 
     /** A save reached publication, so the disk may contain only some of its changes. */
     public static final class SaveWriteUncertain extends IOException {
@@ -185,7 +187,7 @@ public final class SavedWorldStart implements AutoCloseable {
     public synchronized VoidChunkFrontier openVoidFrontier(VoidChunkGeneration generation)throws IOException{
         active();
         requireKnownSave();
-        if(lock.isShared()||editableContinuity||voidFrontier!=null||stockStorageOpened)
+        if(lock.isShared()||editableContinuity||voidFrontier!=null||!stockStorageOpened.isEmpty())
             throw new IOException("Void frontier requires its own exclusive noneditable saved-world owner");
         if(!level.spawn().dimension().equals(OVERWORLD))
             throw new IOException("Void frontier requires an Overworld spawn");
@@ -207,7 +209,7 @@ public final class SavedWorldStart implements AutoCloseable {
     public synchronized calcite.runtime.TicketedStockChunks.Storage openStockChunkStorage(String dimension,
             CompoundTag expectedSettings,SavedChunkTicks ticks,SavedChunkFeed.BlockEntityProjection projection)throws IOException {
         active();requireKnownSave();
-        if(lock.isShared()||editableContinuity||voidFrontier!=null||stockStorageOpened)
+        if(lock.isShared()||editableContinuity||voidFrontier!=null||stockStorageOpened.contains(dimension))
             throw new IOException("stock chunk storage requires an exclusive unshared generation owner");
         var realm=realms.stream().filter(r->r.name().equals(dimension)).findFirst()
                 .orElseThrow(()->new IOException("unknown generation dimension"));
@@ -219,7 +221,7 @@ public final class SavedWorldStart implements AutoCloseable {
         var poi=directory(folder+"/poi",false);
         var feed=SavedChunkFeed.vanilla(region,realm.bounds(),projection);
         java.util.Objects.requireNonNull(ticks);
-        stockStorageOpened=true;
+        stockStorageOpened.add(dimension);
         return new calcite.runtime.TicketedStockChunks.Storage() {
             private void check()throws IOException {
                 active();requireKnownSave();
@@ -230,7 +232,7 @@ public final class SavedWorldStart implements AutoCloseable {
                 if(raw.isEmpty())return Optional.empty();
                 var document=ChunkNbtDocument.read(raw.orElseThrow());
                 if(!document.position().equals(at))throw new IOException("stock chunk position differs from its slot");
-                return Optional.of(new FreshStockLighting.Full(feed.fromDocument(document),ticks.read(at,document.tag())));
+                return Optional.of(new FreshStockLighting.Full(feed.fromDocument(document),ticks.read(at,document.tag()),document));
             }
             public Optional<FreshStockLighting.Full> load(ChunkPos at)throws IOException {
                 synchronized(SavedWorldStart.this){check();return loaded(at);}
@@ -245,7 +247,7 @@ public final class SavedWorldStart implements AutoCloseable {
                         throw new IOException("missing terrain has an existing entity or POI sidecar");
                     var document=generated.document();
                     if(!document.position().equals(at))throw new IOException("generated stock chunk position differs");
-                    var full=new FreshStockLighting.Full(feed.fromDocument(document),ticks.read(at,document.tag()));
+                    var full=new FreshStockLighting.Full(feed.fromDocument(document),ticks.read(at,document.tag()),document);
                     byte[] bytes=document.bytes();
                     long timestamp=Clock.systemUTC().instant().getEpochSecond();
                     if(timestamp<0||timestamp>0xffff_ffffL)throw new IOException("invalid chunk write timestamp");
@@ -261,6 +263,45 @@ public final class SavedWorldStart implements AutoCloseable {
                         throw failure;
                     }
                     return Optional.of(full);
+                }
+            }
+            public void save(ChunkPos at,ChunkNbtDocument expected,ChunkNbtDocument updated,
+                             java.util.concurrent.atomic.AtomicBoolean permitted)throws IOException {
+                synchronized(SavedWorldStart.this){
+                    check();
+                    Objects.requireNonNull(permitted);
+                    if(!permitted.get())return;
+                    if(!expected.position().equals(at)||!updated.position().equals(at)
+                            ||integer(updated.tag().children().get("DataVersion"),-1)!=MinecraftProtocol.DATA_VERSION)
+                        throw new IOException("stock save has a mismatched position or version");
+                    // Validate the complete replacement through the same loaders used at admission.
+                    byte[] bytes=updated.bytes();
+                    var verified=ChunkNbtDocument.read(bytes);
+                    feed.fromDocument(verified);
+                    ticks.read(at,verified.tag());
+                    byte[] before=expected.bytes();
+                    byte[] compressed=AnvilCompression.DEFLATE.compress(bytes);
+                    long timestamp=Clock.systemUTC().instant().getEpochSecond();
+                    if(timestamp<0||timestamp>0xffff_ffffL)throw new IOException("invalid chunk write timestamp");
+                    var path=region.resolve("r."+at.regionX()+"."+at.regionZ()+".mca");
+                    if(!Files.readAttributes(path,BasicFileAttributes.class,NOFOLLOW_LINKS).isRegularFile())
+                        throw new IOException("stock save region is not a regular file");
+                    boolean writing=false;
+                    try(var file=AnvilRegionFile.open(region,at.regionX(),at.regionZ(),true)){
+                        if(!file.diagnostics().isEmpty())throw new IOException("unsafe stock save region");
+                        file.checkReplacePreflight(at);
+                        var current=file.read(at).orElseThrow(()->new IOException("stock save chunk disappeared"));
+                        // Requiring an exact round trip also protects duplicate keys or other
+                        // noncanonical input that the document representation cannot preserve.
+                        if(!Arrays.equals(current,before))throw new IOException("stock save chunk changed after loading: "+at);
+                        file.checkEncodedReplacePreflight(at,compressed.length,AnvilCompression.DEFLATE);
+                        if(!permitted.get())return;
+                        writing=true;
+                        file.writePreflightCompressed(at,compressed,AnvilCompression.DEFLATE,(int)timestamp);
+                    }catch(IOException|RuntimeException failure){
+                        if(writing)throw fenceVoidFrontier(failure);
+                        throw failure;
+                    }
                 }
             }
         };
@@ -298,6 +339,79 @@ public final class SavedWorldStart implements AutoCloseable {
     public List<Realm> realms(){return realms;}
     public List<PinnedJoinWire.NamedClock> clocks(){return clocks;}
 
+    public record StockClockStart(LevelData metadata,WorldClockBanks clocks,boolean advanceTime) {}
+
+    /** Capture the shared and per-dimension clock banks under the exclusive world lease. */
+    public synchronized StockClockStart stockClockStart()throws IOException {
+        return prepareStockClockSave().start();
+    }
+
+    /** The caller retains this capability until its owner has stopped and drained cleanly. */
+    public synchronized StockClockSave prepareStockClockSave()throws IOException {
+        active();requireKnownSave();
+        if(lock.isShared()||editableContinuity||voidFrontier!=null)
+            throw new IOException("stock clock persistence requires an exclusive stock world owner");
+        if(stockClockSave!=null)return stockClockSave;
+        var storage=directory("data/minecraft",true);
+        var global=WorldTimeFiles.Sources.capture(root,storage.resolve("world_clocks.dat"));
+        if(!level.equals(LevelDatFile.readCurrent(root))||!rawClocks.equals(readData(global.clocks().path(),false)))
+            throw new IOException("time save source changed since the world opened");
+        var shared=SavedWorldClocks.load(global.clocks().bytes()==null?Optional.empty():Optional.of(rawClocks));
+        var borders=new HashMap<String,WorldTimeFiles.Image>();
+        var overrides=new HashMap<String,SavedWorldClocks>();
+        for(var realm:realms){
+            var path=directory(dimensionPath(realm.name())+"/data/minecraft",false).resolve("world_border.dat");
+            var image=WorldTimeFiles.Image.capture(path);
+            borders.put(realm.name(),image);
+            if(image.bytes()==null)continue;
+            // A stock clock write patches the original border envelope. Require its current
+            // version rather than publishing current fields under a historical stamp.
+            var border=readData(path,true);
+            if(border.children().get("calcite:world_settings") instanceof CompoundTag settings
+                    &&settings.children().containsKey("clocks")){
+                if(!(settings.children().get("clocks") instanceof CompoundTag bank))
+                    throw new IOException("invalid saved clock override for "+realm.name());
+                try{overrides.put(realm.name(),SavedWorldClocks.load(Optional.of(bank)));}
+                catch(IllegalArgumentException invalid){throw new IOException("invalid saved clock override",invalid);}
+            }
+        }
+        var sources=new WorldTimeFiles.StockSources(global,borders);
+        sources.verify();
+        var start=new StockClockStart(level,new WorldClockBanks(shared,overrides),advanceTime);
+        stockClockSave=new StockClockSave(start,sources);
+        return stockClockSave;
+    }
+
+    /** One-shot publication of a drained stock owner's complete clock state. */
+    public final class StockClockSave {
+        private final StockClockStart start;
+        private final WorldTimeFiles.StockSources sources;
+        private boolean used;
+        private StockClockSave(StockClockStart start,WorldTimeFiles.StockSources sources){
+            this.start=start;this.sources=sources;
+        }
+        public StockClockStart start(){return start;}
+        public void flush(long gameTime,WorldClockBanks clocks,long lastPlayed)throws IOException {
+            synchronized(SavedWorldStart.this){
+                active();requireKnownSave();
+                if(used)throw new IOException("stock clock save already used");
+                if(!start.clocks().overrides().keySet().equals(clocks.overrides().keySet()))
+                    throw new IOException("stock clock override ownership changed");
+                used=true;
+                var publication=new SavePublication();
+                try{
+                    WorldTimeFiles.writeStock(sources,gameTime,clocks,lastPlayed,
+                            ()->publication.part=SaveWriteUncertain.Part.WORLD_TIME,ignored->{});
+                }catch(IOException|RuntimeException failure){
+                    if(publication.part==null)throw failure;
+                    var uncertain=new SaveWriteUncertain(publication.part,failure);
+                    uncertainSave=uncertain;
+                    throw uncertain;
+                }
+            }
+        }
+    }
+
     public record LocalClockStart(LevelData metadata, SavedWorldClocks clocks, boolean advanceTime) {}
 
     /** Snapshot for the clock-only local owner. Never rewrites level data, clocks or schedules. */
@@ -330,6 +444,7 @@ public final class SavedWorldStart implements AutoCloseable {
     /** Capture the source files while the world lease is held, without changing any of them. */
     public LocalClockSave prepareLocalClockSave() throws IOException {
         requireKnownSave();
+        if(stockClockSave!=null)throw new IOException("stock clock save owns the world time files");
         var start=localClockStart();
         var clockFile=directory("data/minecraft",true).resolve("world_clocks.dat");
         var sources=WorldTimeFiles.Sources.capture(root,clockFile);
@@ -427,7 +542,14 @@ public final class SavedWorldStart implements AutoCloseable {
         active();
         requireKnownSave();
         var profile=Objects.requireNonNull(verified).profile();
-        var original=players.load(profile.id());
+        Optional<PlayerSaveFiles.Loaded> original;
+        PlayerSaveFiles.PreparedMigration migration=null;
+        try{original=players.load(profile.id());}
+        catch(PlayerSaveFiles.VersionMismatch old){
+            if(session==null||lock.isShared())throw old;
+            migration=players.prepareMigration(profile.id());
+            original=Optional.of(new PlayerSaveFiles.Loaded(migration.data(),PlayerSaveFiles.From.CURRENT,Optional.empty()));
+        }
         var data=original.map(PlayerSaveFiles.Loaded::data).orElse(null);
         var saved=SavedPlayerPosition.read(data);
         var spawn=level.spawn();
@@ -449,7 +571,9 @@ public final class SavedWorldStart implements AutoCloseable {
         var orb=session==null?null:session.orbSection;
         if(orb!=null&&(!realm.name().equals(OVERWORLD)||!realm.flat()||found.isEmpty()))
             throw new IOException("ordinary orb requires a saved flat Overworld placement");
-        return new Prepared(profile,realm,original,load(realm,x,z,radius,true,orb),savedShapes(),session);
+        var prepared=new Prepared(profile,realm,original,load(realm,x,z,radius,true,orb),savedShapes(),session);
+        if(migration!=null)session.publishMigration(profile.id(),migration);
+        return prepared;
     }
 
     private int spawnSearch(Realm realm,BlockPos pos)throws IOException{
@@ -485,6 +609,7 @@ public final class SavedWorldStart implements AutoCloseable {
             active();
             requireKnownSave();
             var id=verified.profile().id();
+            if(failedPlayerMigrations.contains(id))throw new IOException("player migration requires inspection before reconnecting");
             if(playerSessions.containsKey(id))throw new IOException("verified player session or pose write is still in progress");
             if(playerSessions.size()>=MAX_PLAYER_SESSIONS)throw new IOException("too many verified player continuity sessions");
             var session=new PlayerSession(verified,editing,orbSection);
@@ -538,6 +663,20 @@ public final class SavedWorldStart implements AutoCloseable {
             }catch(IOException|RuntimeException e){close();throw e;}
         }
 
+        /** Cancellation cannot release this UUID while its verified migration is published. */
+        private synchronized void publishMigration(UUID id,PlayerSaveFiles.PreparedMigration migration)throws IOException {
+            if(phase.get()!=PlayerSessionPhase.PREPARING)throw new IOException("player migration was cancelled");
+            var writer=new PlayerSaveFiles(directory("players/data",true),Clock.systemUTC());
+            var publication=new SavePublication();
+            try{
+                writer.publishMigration(migration,()->publication.part=SaveWriteUncertain.Part.PLAYER);
+            }catch(IOException|RuntimeException failure){
+                if(publication.part==null)throw failure;
+                synchronized(playerSessions){failedPlayerMigrations.add(id);}
+                throw new IOException("player migration may be partial; inspect this player's save before reconnecting",failure);
+            }
+        }
+
         /** Call from BoundedPlayTranscript.Host.closed for the same owner's exact admission. */
         public void drained(Result authenticated,BoundedPlayTranscript.CloseInfo close)throws IOException {
             capture(authenticated,close,null,null);
@@ -563,17 +702,25 @@ public final class SavedWorldStart implements AutoCloseable {
             capture(authenticated,close,new StockClose(Objects.requireNonNull(authoritative),cursor,-1),null);
         }
 
+        /** Capture ordinary selected stock for a non-editing ticketed player. */
+        public void drainedSelectedStock(Result authenticated,BoundedPlayTranscript.CloseInfo close,
+                PlayerInventory<Stack> authoritative,Stack cursor,int selected)throws IOException {
+            if(editing||selected<0||selected>=PlayerInventory.HOTBAR_SLOTS)
+                throw new IOException("invalid selected stock close");
+            capture(authenticated,close,new StockClose(Objects.requireNonNull(authoritative),cursor,selected),null);
+        }
+
         /** Explicit editable route: selection, stock, pose and owner terrain freeze together after drain. */
         public void drainedEditedStock(Result authenticated,BoundedPlayTranscript.CloseInfo close,
                                        PlayerInventory<Stack> authoritative,Stack cursor,int selected)throws IOException{
-            if(selected<0||selected>=PlayerInventory.HOTBAR_SLOTS)throw new IOException("invalid edited stock selection");
+            if(!editing||selected<0||selected>=PlayerInventory.HOTBAR_SLOTS)throw new IOException("invalid edited stock selection");
             capture(authenticated,close,new StockClose(Objects.requireNonNull(authoritative),cursor,selected),null);
         }
 
         private void capture(Result authenticated,BoundedPlayTranscript.CloseInfo close,StockClose stock,
                              RecipeClose book)throws IOException{
             if(phase.get()!=PlayerSessionPhase.LIVE)throw new IOException("verified player session is not live");
-            if(editing!=(stock!=null&&stock.selection()>=0))throw new IOException("saved edit owner requires its complete stock/pose close");
+            if(editing&&(stock==null||stock.selection()<0))throw new IOException("saved edit owner requires its complete stock/pose close");
             try{detached=prepared.capturePose(authenticated,close,stock,book);}
             catch(IOException|RuntimeException failure){
                 if(editing&&prepared.detached)phase.set(PlayerSessionPhase.FAILED);
@@ -617,7 +764,7 @@ public final class SavedWorldStart implements AutoCloseable {
         }
 
         /** Cancel unused/configuring claims. Does not discard a live or unflushed admission. */
-        @Override public void close(){
+        @Override public synchronized void close(){
             for(;;){
                 var current=phase.get();
                 if(current!=PlayerSessionPhase.RESERVED&&current!=PlayerSessionPhase.PREPARING&&current!=PlayerSessionPhase.PREPARED)return;

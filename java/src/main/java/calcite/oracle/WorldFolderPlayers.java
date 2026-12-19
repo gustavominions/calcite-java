@@ -8,6 +8,7 @@ import calcite.wire.NbtCodec.*;
 import calcite.world.HistoricalEntityUuids;
 import calcite.world.HistoricalEquipmentFix;
 import calcite.world.HistoricalAttributeFix;
+import calcite.world.HistoricalVillageEraFix;
 import calcite.world.HistoricalItemAttributes;
 import calcite.world.HistoricalItemTooltips;
 import calcite.world.HistoricalModernData;
@@ -55,10 +56,13 @@ final class WorldFolderPlayers {
         if(version<3818) WorldFolderLegacyItems.readWarnings(fields,warnings,version);
         if(version<108) WorldFolderLegacyItems.readEntityUuidFields(fields);
         for(String key:UNPORTABLE_PLAYER) if(fields.containsKey(key)) throw unported("player field "+key);
-        if(version<2514) {
+        if(version>=1519 && version<2537) {
+            fields=fresh(HistoricalVillageEraFix.player(new CompoundTag(fields),version,2537).children());
+        } else if(version<2514) {
             fields=fresh(HistoricalEntityUuids.player(new CompoundTag(fields),version,MinecraftProtocol.DATA_VERSION).children());
         }
-        fields=fresh(HistoricalAttributeFix.upgrade(new CompoundTag(fields),null,version,MinecraftProtocol.DATA_VERSION).children());
+        fields=fresh(HistoricalAttributeFix.upgrade(new CompoundTag(fields),null,
+                version>=1519&&version<2537?2537:version,MinecraftProtocol.DATA_VERSION).children());
         if(version<2537 && fields.get("Dimension") instanceof IntTag d) {
             fields.put("Dimension",new StringTag(d.value()==-1?"minecraft:the_nether":d.value()==1?"minecraft:the_end":"minecraft:overworld"));
         }
@@ -121,9 +125,18 @@ final class WorldFolderPlayers {
                 m.put("variant",new StringTag("minecraft:"+names.get(n)));
             }
         }
-        if(version<2516)
+        int remainingVersion=version;
+        if(version>=1519 && version<2537) {
+            // Passengers are processed by the ordinary typed traversal below.
+            Tag passengers=m.remove("Passengers");
+            m=fresh(HistoricalVillageEraFix.entity(new CompoundTag(m),version,2537) instanceof CompoundTag fixed
+                    ?fixed.children():m);
+            if(passengers!=null)m.put("Passengers",passengers);
+            if(m.get("id") instanceof StringTag renamed)id=renamed.value();
+            remainingVersion=2537;
+        } else if(version<2516)
             m=fresh(HistoricalEntityUuids.entity(new CompoundTag(m),id,version,MinecraftProtocol.DATA_VERSION).children());
-        m=fresh(HistoricalAttributeFix.upgrade(new CompoundTag(m),id,version,MinecraftProtocol.DATA_VERSION).children());
+        m=fresh(HistoricalAttributeFix.upgrade(new CompoundTag(m),id,remainingVersion,MinecraftProtocol.DATA_VERSION).children());
         if(version<4290 && m.get("CustomName") instanceof StringTag custom) {
             if(custom.value().isEmpty()) m.remove("CustomName");
             else m.put("CustomName",text(custom,version<1458));
@@ -184,6 +197,8 @@ final class WorldFolderPlayers {
         var fields=fresh(block.children());
         if(!(fields.get("id") instanceof StringTag id)) throw unported("untyped historical item block entity");
         String kind=id.value();
+        if(version>=1519 && version<2537)
+            fields=fresh(HistoricalVillageEraFix.block(new CompoundTag(fields),kind,version,2537).children());
         if(kind.equals("minecraft:mob_spawner")) {
             if(fields.containsKey("SpawnData")) fields.put("SpawnData",spawn(fields.get("SpawnData"),depth+1));
             if(fields.containsKey("SpawnPotentials")) fields.put("SpawnPotentials",mapped(fields.get("SpawnPotentials"),v -> {

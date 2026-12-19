@@ -26,6 +26,7 @@ public final class ServerMain {
     private ServerMain() {}
     public static final String HELP="""
         Calcite Java development server (status/ping only; login closed).
+        Online gameplay: java -jar calcite-java.jar --play --help
         Usage: java -jar calcite-java.jar [--host HOST] [--port PORT] [--data DIR]
                [--ticks COUNT] [--trusted-plugin ID=JAR]...
         World preflight: java -jar calcite-java.jar --check-world DIR --registry-snapshot FILE
@@ -149,6 +150,8 @@ public final class ServerMain {
         }
     }
     public static int run(String[] args) {
+        if(args.length>0&&args[0].equals("--play"))
+            return OnlineServer.run(Arrays.copyOfRange(args,1,args.length));
         if(args.length==1&&(args[0].equals("--help")||args[0].equals("-h"))){System.out.print(HELP);return 0;}
         if(args.length>0&&args[0].equals("--check-world"))return checkWorld(args);
         Options opts;

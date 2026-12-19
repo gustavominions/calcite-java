@@ -89,7 +89,7 @@ public final class BoundedPlayTranscript {
         private int radius,readBudget;
         private final AuthoritativeMovement.Snapshot initial;
         private final OwnerObservation observed;
-        private final PlayInventoryIngress inventory;
+        private PlayInventoryIngress inventory;
         private final PlayHeldIngress held;
         private final PlayDigIngress digging;
         private PlayOrbTracking orb;
@@ -110,15 +110,25 @@ public final class BoundedPlayTranscript {
         private PlayClientOptions options;
         private PlayOptionsAudience.Member optionsMember;
         private PeerInput peerInput;
+        private PreparedWorldPlay.PeerCommand peerCommand;
         private PlayItemUseIngress itemUse;
         private TicketedStockLevel ticketLevel;
         private int ticketEntity;
+        private StockPlayInventoryOwner stockOwner;
 
         /** Bind this fixed-dimension session to its shared level before the first Play tick. */
         public Session withTicketedPlayer(TicketedStockLevel level,int entity)throws ProtocolException{
             if(view.layout().isPresent()||!view.uses(saved)||ticketLevel!=null||distance!=null||localEdit!=null||respawn!=null||
                     !Objects.requireNonNull(level).owns(saved))throw new ProtocolException("ticket level does not own this view");
             level.enter(entity,initial);ticketLevel=level;ticketEntity=entity;return this;
+        }
+        Session withTicketedStock(StockPlayInventoryOwner stock)throws ProtocolException {
+            if(ticketLevel==null||stockOwner!=null||inventory!=null||view.layout().isPresent())
+                throw new ProtocolException("stock inventory does not belong to the ticketed session");
+            inventory=Objects.requireNonNull(stock).ingress();
+            inventory.attach();
+            stockOwner=stock;
+            return this;
         }
 
         /** Bind the admitted player's authoritative item world before Play begins. */
@@ -139,6 +149,12 @@ public final class BoundedPlayTranscript {
                 throw new ProtocolException("peer input requires the prepared pose owner");
             peerInput=Objects.requireNonNull(input);
             return this;
+        }
+
+        Session withPreparedPeerCommand(PreparedWorldPlay.PeerCommand command)throws ProtocolException {
+            if(view.layout().isPresent()||realm==null||peerCommand!=null||ordinaryHelp!=null)
+                throw new ProtocolException("cohort commands require the prepared realm owner");
+            peerCommand=Objects.requireNonNull(command);return this;
         }
 
         /** Actual admitted snapshot and matching motion controller, not packet defaults. */
@@ -466,13 +482,27 @@ public final class BoundedPlayTranscript {
 
     /** Execute a host-authorized transfer at the coordinator barrier. No wire packet can initiate it. */
     public boolean transferSavedRealm(PlaySavedRealmTransfer requested)throws IOException {
+        return transferRealm(requested,null,null);
+    }
+
+    /** Transfer between two shared ticket owners using the destination's live collision and view. */
+    boolean transferTicketedRealm(PlaySavedRealmTransfer requested,TicketedStockLevel target,
+                                  calcite.game.AuthoritativeMovement.World collision)throws IOException {
+        return transferRealm(requested,Objects.requireNonNull(target),Objects.requireNonNull(collision));
+    }
+
+    private boolean transferRealm(PlaySavedRealmTransfer requested,TicketedStockLevel target,
+                                  calcite.game.AuthoritativeMovement.World collision)throws IOException {
         if(Thread.currentThread()!=owner.get())throw new IllegalStateException("saved realm transfer is owner only");
         Objects.requireNonNull(requested);
         var e=lease.get();
-        if(e==null||!e.canTrack()||e.session==null||e.session.realm==null||e.session.inventory!=null||
+        if(e==null||!e.canTrack()||e.session==null||e.session.realm==null||
+                (e.session.inventory!=null&&e.session.stockOwner==null)||
                 e.session.vitals!=null||e.session.localEdit!=null||e.session.optionsSetup!=null||
                 e.session.preparedOrdinaryOrb!=null||e.session.awaitingRealmAck>=0)return false;
         var s=e.session;var current=s.motion.snapshot();
+          if(s.stockOwner!=null&&!s.stockOwner.cleanForTransfer())return false;
+        if((s.ticketLevel!=null)!=(target!=null)||target!=null&&target==s.ticketLevel)return false;
         var prior=current.profile().abilities();var onto=requested.actor().abilities();var posture=current.profile().posture();
         if(!current.loaded()||current.awaitingTeleport()||!current.profile().body().alive()||
                 posture.changingDimension()||posture.riding()||posture.sleeping()||posture.credits()||posture.waitingForRespawn()||
@@ -487,17 +517,31 @@ public final class BoundedPlayTranscript {
             throw new ProtocolException("distance-enabled transfer needs both checked realm graphs");
         var arrived=s.distance==null?null:requested.targetDistance().arrival(s.distance,e.authenticated,requested,nextRealm);
         try {
-            var teleport=s.motion.changeRealm(requested.landing().collision(),requested.landing().position(),requested.facing());
+            var teleport=s.motion.changeRealm(target==null?requested.landing().collision():collision,
+                    requested.landing().position(),requested.facing());
             if(teleport.id()!=nextId)throw new IllegalStateException("saved realm teleport ID changed");
             e.latest=s.motion.snapshot();
-            s.reenter(nextView,e.latest,arrived);
+            if(target==null)s.reenter(nextView,e.latest,arrived);
+            else {
+                var source=target.view();
+                try {
+                    var replacement=new PlayerChunkView(source,nextView.rate(),nextView.bytesPerTick());
+                    replacement.track(new PlayerChunkView.View(chunk(e.latest),nextView.radius()),true);
+                    target.enter(s.ticketEntity,e.latest);
+                    s.ticketLevel.leave(s.ticketEntity);
+                    s.ticketLevel=target;
+                    s.saved.close();s.saved=source;s.view=replacement;s.radius=nextView.radius();s.readBudget=nextView.requestsPerTick();
+                }catch(RuntimeException failed){source.close();throw failed;}
+            }
             if(arrived!=null){
                 s.distance.close();s.distance=arrived;
                 s.distance.enter(e.latest);
             }
             s.realm=nextRealm;
             s.awaitingRealmAck=nextId;s.realmAckBegan=Long.MIN_VALUE;
-            e.emit(output.packets());
+              var packets=new ArrayList<>(output.packets());
+              if(s.stockOwner!=null)packets.add(s.stockOwner.contentPacket());
+              e.emit(packets);
             return true;
         }catch(IOException|RuntimeException failed){
             if(arrived!=null&&s.distance!=arrived)arrived.close();
@@ -658,6 +702,16 @@ public final class BoundedPlayTranscript {
                         moveView(s,e.latest,outputs);
                         endKeepAlive(e,outputs);return;
                     }
+                }else if(s.peerCommand!=null&&id==PreparedOrdinaryHelp.PACKET){
+                    var inbound=calcite.wire.PlayChatPackets.readInbound(packet);
+                    if(!(inbound instanceof calcite.wire.PlayChatPackets.Command command))throw new ProtocolException("expected unsigned command");
+                    if(command.command().chars().anyMatch(c->c<32||c==127||c==167)){
+                        endWithTranslation(e,outputs.bodies,"multiplayer.disconnect.illegal_characters",CloseReason.REJECTED_PACKET);return;
+                    }
+                    var response=s.peerCommand.execute(command.command());
+                    if(response.isPresent())for(var body:response.orElseThrow())outputs.add(body);
+                    else outputs.add(new calcite.wire.PlayChatPresentation.SystemMessage(
+                            new calcite.wire.TranslatableText("command.unknown.command").toNbt(),false).encode());
                 }else if(s.ordinaryHelp!=null&&id==PreparedOrdinaryHelp.PACKET){
                     String refusal=s.ordinaryHelp.receive(packet,outputs::add);
                     if(refusal!=null){
@@ -688,7 +742,9 @@ public final class BoundedPlayTranscript {
                 else if(s.itemUse!=null&&id==calcite.wire.PlayItemUsePackets.ID)s.itemUse.receive(packet);
                 else if(s.itemUse!=null&&s.itemUse.release(id,packet)){}
                 else if(s.inventory!=null&&PlayInventoryIngress.supports(id))s.inventory.receive(id,packet,outputs::add);
-                else if(s.held!=null&&PlayHeldIngress.supports(id))s.held.receive(packet,outputs::add,e.viewer);
+                  else if(s.stockOwner!=null&&id==PlayHeldInputPackets.CARRIED)
+                      s.stockOwner.select(packet,s.motion.snapshot());
+                  else if(s.held!=null&&PlayHeldIngress.supports(id))s.held.receive(packet,outputs::add,e.viewer);
                 else if(s.digging!=null&&s.digging.supports(id))s.digging.receive(id,packet,outputs::add,s.view::sent);
                 else if(s.localEdit!=null&&s.localEdit.localSlotEnabled()&&id==PlayHeldInputPackets.CARRIED)
                     s.localEdit.receiveLocalSlot(e.authenticated,packet,outputs::add,s.view::sent);

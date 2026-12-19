@@ -40,6 +40,8 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
     public LivePlayWorld world() { return world; }
     public LiveBlockUpdates blocks() { return blocks; }
 
+    @Override public void beginTick() throws IOException { world.flush(); }
+
     @Override public void block(Owned owned) {
         var tick = owned.tick();
         var state = world.state(tick.position());

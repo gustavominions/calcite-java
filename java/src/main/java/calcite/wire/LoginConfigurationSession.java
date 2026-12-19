@@ -411,6 +411,13 @@ public final class LoginConfigurationSession {
         }
     }
 
+    /** The explicitly bound cohort listener owns this directly verified connection. */
+    Result runWithPreparedConnection(Socket accepted,VerifiedSpawnPreparation preparation)throws IOException {
+        try(var transport=PreparedLoopbackTransport.claim(accepted,false)) {
+            return runWithPreparedPlay(transport.input(),transport.output(),transport.peer(),preparation,transport::stopReading);
+        }
+    }
+
     private static final class ScopedPlayChannel implements ActivePlayChannel {
         private final Channel channel;
         private final Thread reader = Thread.currentThread();

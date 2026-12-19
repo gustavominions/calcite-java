@@ -218,7 +218,7 @@ public final class WireServer implements AutoCloseable {
         if (payload == null) return;
         var handshake = MinecraftProtocol.Handshake.decode(payload);
         if (handshake.intent() == MinecraftProtocol.Intent.STATUS) {
-            serveStatus(in, out);
+            serveStatus(in, out, status);
             return;
         }
 
@@ -234,7 +234,7 @@ public final class WireServer implements AutoCloseable {
         send(out, LoginPackets.writeDisconnect(message));
     }
 
-    private void serveStatus(InputStream in, OutputStream out) throws IOException {
+    static void serveStatus(InputStream in, OutputStream out, Supplier<Status> status) throws IOException {
         boolean sentStatus = false;
         // Status then ping, or ping only. No unauthenticated request loop.
         for (int count = 0; count < 2; count++) {

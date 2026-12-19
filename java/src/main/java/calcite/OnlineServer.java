@@ -1,0 +1,225 @@
+package calcite;
+
+import calcite.command.StockCommandTree;
+import calcite.game.PlayerEffects;
+import calcite.plugin.PluginEvent;
+import calcite.plugin.PluginHost;
+import calcite.runtime.LiveBlockPublications;
+import calcite.runtime.PlayerPlacement;
+import calcite.runtime.PreparedCohortService;
+import calcite.runtime.PreparedJoinPresentation;
+import calcite.runtime.StockPlayerSlots;
+import calcite.runtime.TickRate;
+import calcite.wire.LoginConfigurationSession;
+import calcite.wire.MojangSessionVerifier;
+import calcite.wire.NbtCodec.CompoundTag;
+import calcite.wire.PinnedStockRecipeBook;
+import calcite.wire.PinnedStockRecipeProperties;
+import calcite.wire.PinnedStockRecipeUpdate;
+import calcite.wire.PinnedStockStonecutter;
+import calcite.wire.PinnedVanillaRegistrySnapshot;
+import calcite.wire.PlayChatPresentation;
+import calcite.wire.PlayLevelInfoPackets;
+import calcite.wire.PlayRecipePackets;
+import calcite.wire.PlayerEffectPresentation;
+import calcite.wire.PlayerRecipeBook;
+import calcite.wire.PreparedCohortListener;
+import calcite.wire.ProtocolException;
+import calcite.wire.WireServer;
+import calcite.world.PreparedOverworldEnvironment;
+import java.io.IOException;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.random.RandomGenerator;
+
+/** Online-mode entry point for an existing stock save. */
+final class OnlineServer {
+    static final String HELP = """
+        java -jar calcite-java.jar --play --world DIR --assets DIR [--host HOST] [--port PORT]
+          [--players COUNT] [--ticks COUNT] [--trusted-plugin ID=JAR]...
+        Assets directory must contain registry-wire-779.bin, surface.json.gz, carvers.json.gz,
+        features.gz, structures.json.gz, server-26.4.1.jar, recipe-properties.tsv,
+        stonecutter.tsv and recipe-book.tsv. The world must already exist.
+        Online authentication requires access to the Mojang session service.
+        Plugins are trusted local Java code. Defaults are 127.0.0.1:25565 and 20 players.
+        """;
+
+    private record Options(Path world, Path assets, String host, int port, int players, long ticks,
+                           Map<String, Path> plugins) {}
+
+    private static Options options(String[] args) {
+        Path world = null, assets = null;
+        String host = "127.0.0.1";
+        int port = 25565, players = 20;
+        long ticks = Long.MAX_VALUE;
+        var plugins = new LinkedHashMap<String, Path>();
+        var seen = new HashSet<String>();
+        for (int i = 0; i < args.length; i++) {
+            String key = args[i];
+            if (!key.equals("--trusted-plugin") && !seen.add(key)) throw new IllegalArgumentException("duplicate " + key);
+            if (++i >= args.length || args[i].isBlank() || args[i].startsWith("--"))
+                throw new IllegalArgumentException("missing value for " + key);
+            String value = args[i];
+            switch (key) {
+                case "--world" -> world = Path.of(value);
+                case "--assets" -> assets = Path.of(value);
+                case "--host" -> host = value;
+                case "--port" -> port = Integer.parseInt(value);
+                case "--players" -> players = Integer.parseInt(value);
+                case "--ticks" -> ticks = Long.parseLong(value);
+                case "--trusted-plugin" -> {
+                    int at = value.indexOf('=');
+                    if (at <= 0 || at == value.length() - 1 ||
+                            plugins.putIfAbsent(value.substring(0, at), Path.of(value.substring(at + 1))) != null)
+                        throw new IllegalArgumentException("expected unique ID=JAR");
+                }
+                default -> throw new IllegalArgumentException("unknown option " + key);
+            }
+        }
+        if (world == null || assets == null || port < 0 || port > 65535 || players < 2 || players > 64 || ticks < 1)
+            throw new IllegalArgumentException("world, assets or limits invalid");
+        return new Options(world, assets, host, port, players, ticks, Map.copyOf(plugins));
+    }
+
+    static int run(String[] args) {
+        if (args.length == 1 && args[0].equals("--help")) { System.out.print(HELP); return 0; }
+        Options options;
+        try { options = options(args); }
+        catch (IllegalArgumentException error) { System.err.println("Invalid play options: " + error.getMessage()); return 2; }
+        var stopping = new AtomicBoolean();
+        var finished = new CountDownLatch(1);
+        Thread shutdown = Thread.ofPlatform().name("calcite-online-shutdown").unstarted(() -> {
+            stopping.set(true);
+            try { finished.await(30, TimeUnit.SECONDS); }
+            catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); }
+        });
+        Runtime.getRuntime().addShutdownHook(shutdown);
+        try {
+            serve(options, stopping);
+            return 0;
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt(); System.err.println("Online server interrupted"); return 1;
+        } catch (IOException | RuntimeException failure) {
+            System.err.println("Online server failed: " + failure); return 1;
+        } finally {
+            finished.countDown();
+            try { Runtime.getRuntime().removeShutdownHook(shutdown); } catch (IllegalStateException shuttingDown) {}
+        }
+    }
+
+    private static PluginEvent event(String name, Map<String, byte[]> fields) {
+        return new PluginEvent(name, PluginEvent.Scope.GLOBAL, false, fields, Set.of());
+    }
+    private static byte[] number(long value) {
+        return ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN).putLong(value).array();
+    }
+    private static Map<String, byte[]> playerFields(PreparedCohortService.Player player) {
+        return Map.of("uuid", player.id().toString().getBytes(StandardCharsets.UTF_8),
+                "name", player.name().getBytes(StandardCharsets.UTF_8), "entity", number(player.entity()));
+    }
+
+    private static void serve(Options opts, AtomicBoolean stopping) throws IOException, InterruptedException {
+        if (!Files.isDirectory(opts.world)) throw new IOException("world directory does not exist: " + opts.world);
+        var registry = PinnedVanillaRegistrySnapshot.load(opts.assets.resolve("registry-wire-779.bin"));
+        var update = PinnedStockRecipeUpdate.compose(PinnedStockRecipeProperties.load(opts.assets.resolve("recipe-properties.tsv"), registry),
+                PinnedStockStonecutter.load(opts.assets.resolve("stonecutter.tsv")));
+        var catalog = PinnedStockRecipeBook.load(opts.assets.resolve("recipe-book.tsv"));
+        var publications = new LiveBlockPublications();
+        var factory = new OnlineWorldFactory(opts.assets, (dimension, edit) -> publications.sink(dimension).accept(edit));
+        var rate = new TickRate();
+        var count = new AtomicInteger();
+        var policy = new PreparedCohortService.Policy("calcite-java", UUID.randomUUID(), 256, true, rate,
+                () -> RandomGenerator.getDefault().nextLong(), opts.players, Long.MAX_VALUE, Duration.ofSeconds(10));
+        try (var plugins = new PluginHost(opts.world.resolve("plugin-data"), opts.plugins.keySet());
+             var verifier = new MojangSessionVerifier(Duration.ofSeconds(10))) {
+            for (var entry : opts.plugins.entrySet())
+                if (!plugins.inspect(entry.getValue()).id().equals(entry.getKey())) throw new IOException("plugin ID mismatch");
+            var loaded = plugins.loadTrusted(List.copyOf(opts.plugins.values()));
+            if (!loaded.rejected().isEmpty()) throw new IOException("plugin startup rejected: " + loaded.rejected());
+            var address = new InetSocketAddress(InetAddress.getByName(opts.host), opts.port);
+            try (var listener = PreparedCohortListener.bind(address, 200, 30000, opts.players,
+                    () -> new WireServer.Status(opts.players, count.get(), "Calcite Java"))) {
+                var previous = new HashMap<UUID, PreparedCohortService.Player>();
+                var observer = new PreparedCohortService.AfterTick() {
+                    public void beforeTick(long tick) {
+                        plugins.dispatch(event("tick_start", Map.of("tick", number(tick))));
+                        plugins.advanceTick(tick);
+                    }
+                    public boolean continuePlaying(long tick, List<PreparedCohortService.Player> players) {
+                        var current = new HashMap<UUID, PreparedCohortService.Player>();
+                        for (var player : players) {
+                            current.put(player.id(), player);
+                            if (!previous.containsKey(player.id())) plugins.dispatch(event("player_joined", playerFields(player)));
+                        }
+                        for (var player : previous.values())
+                            if (!current.containsKey(player.id())) plugins.dispatch(event("player_left", playerFields(player)));
+                        previous.clear(); previous.putAll(current); count.set(players.size());
+                        plugins.dispatch(event("tick_end", Map.of("tick", number(tick))));
+                        return !stopping.get() && tick < opts.ticks;
+                    }
+                    public void stopped() { plugins.dispatch(event("server_stopping", Map.of())); }
+                    public void interacted(PreparedCohortService.Interaction interaction) {
+                        plugins.dispatch(event("player_interaction", Map.of("source", playerFields(interaction.source()).get("uuid"),
+                                "target", playerFields(interaction.target()).get("uuid"))));
+                    }
+                    public Optional<List<byte[]>> command(PreparedCohortService.Player player, String command) throws IOException {
+                        Optional<List<String>> lines = command.equals("help") ? Optional.of(StockCommandTree.ordinaryHelp(0))
+                                : command.startsWith("help ") ? StockCommandTree.ordinaryHelp(0, command.substring(5)) : Optional.empty();
+                        if (lines.isEmpty()) return Optional.empty();
+                        var packets = new ArrayList<byte[]>();
+                        for (var line : lines.orElseThrow())
+                            packets.add(new PlayChatPresentation.SystemMessage(new calcite.wire.NbtCodec.StringTag(line), false).encode());
+                        return Optional.of(List.copyOf(packets));
+                    }
+                };
+                PreparedJoinPresentation.OwnerSource presentation = (ack, placed) -> view(opts.players, count.get(), rate, update, catalog, placed);
+                plugins.dispatch(event("server_started", Map.of()));
+                System.out.println("Online server listening on " + listener.boundAddress());
+                var result = PreparedCohortService.runWithTicketedWorld(listener, opts.world, registry, verifier, policy,
+                        presentation, observer, factory, publications);
+                System.out.println("Stopped after " + result.ticks() + " ticks.");
+            }
+        }
+    }
+
+    private static PreparedJoinPresentation.OwnerView view(int capacity, int count, TickRate rate,
+            PinnedStockRecipeUpdate update, PinnedStockRecipeBook catalog, PlayerPlacement.Join placed) throws IOException {
+        CompoundTag data = placed.savedData() == null ? new CompoundTag(Map.of()) : placed.savedData();
+        var inventory = StockPlayerSlots.restore(data);
+        var slots = new ArrayList<PlayLevelInfoPackets.Stack>();
+        for (int i = 0; i < 46; i++) {
+            var stack = inventory.menuSlot(i);
+            if (stack != null && !stack.patch().isEmpty()) throw new ProtocolException("join requires an unmodified inventory stack");
+            slots.add(stack == null ? PlayLevelInfoPackets.Stack.empty() : new PlayLevelInfoPackets.Stack(stack.count(), stack.item()));
+        }
+        var tab = new PlayRecipePackets.BookTab(false, false);
+        var settings = new PlayRecipePackets.BookSettings(tab, tab, tab, tab);
+        var book = PlayerRecipeBook.fromSaved(catalog.catalog(), data);
+        if (book.isEmpty() && data.children().containsKey("recipeBook")) throw new ProtocolException("unsupported saved recipe book");
+        var restored = book.orElseGet(() -> PlayerRecipeBook.fromDecoded(catalog.catalog(), List.of(), List.of(), settings));
+        var recipes = new PreparedJoinPresentation.Recipes(update.update(), restored.settings(), restored.snapshot());
+        var effects = PlayerEffectPresentation.capture(PlayerEffects.read(data), List.of(), false, false);
+        return new PreparedJoinPresentation.OwnerView(new WireServer.Status(capacity, count, "Calcite Java"), 0, 2, 0,
+                rate.snapshot(), recipes, effects, new PreparedOverworldEnvironment.Levels(0, 0, 0, 0),
+                new PlayLevelInfoPackets.Content(0, 0, slots, PlayLevelInfoPackets.Stack.empty()));
+    }
+}

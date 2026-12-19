@@ -10,6 +10,7 @@ import calcite.world.SavedChunkFeed.LoadedChunk;
 import calcite.world.SavedChunkTicks;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.ArrayDeque;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Objects;
@@ -25,6 +26,7 @@ public final class LivePlayWorld {
     private final boolean sky;
     private final Consumer<LiveChunkEditor.Edit> changed;
     private final LinkedHashMap<ChunkPos, FreshStockLighting.Full> pending = new LinkedHashMap<>();
+    private final ArrayDeque<LiveChunkEditor.Edit> publications = new ArrayDeque<>();
     private long order;
     private TicketedStockSimulation simulation;
     private Supplier<TicketedStockSimulation> simulationSource;
@@ -69,8 +71,8 @@ public final class LivePlayWorld {
             var before = level.full(delta.position()).orElseThrow(() -> new IOException("edited column lost its ticket"));
             pending.put(delta.position(), new FreshStockLighting.Full(delta.packet(), before.ticks(), delta.document()));
         }
+        publications.addLast(edit.orElseThrow());
         flush();
-        changed.accept(edit.orElseThrow());
         return edit;
     }
     /** Retry outstanding writes before releasing the owner. Failed entries remain pending. */
@@ -80,6 +82,8 @@ public final class LivePlayWorld {
             level.save(entry.getKey(), entry.getValue());
             pending.remove(entry.getKey());
         }
+        // Remove before calling out because neighbor updates may themselves edit the world.
+        while (!publications.isEmpty()) changed.accept(publications.removeFirst());
     }
     public void scheduleBlock(int kind, BlockPos pos, int delay, int priority) {
         check();

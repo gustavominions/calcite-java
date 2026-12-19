@@ -62,6 +62,17 @@ final class PreparedPeerTracking {
         return seen!=null&&seen.spawned();
     }
 
+    List<Integer> spawnedFor(int viewer){
+        var known=viewers.get(viewer);
+        return known==null?List.of():known.entrySet().stream().filter(e->e.getValue().spawned()).map(Map.Entry::getKey).sorted().toList();
+    }
+
+    /** The dimension-change packet already removed these entities from this viewer. */
+    void resetSpawned(int viewer){
+        var known=viewers.get(viewer);
+        if(known!=null)known.replaceAll((id,seen)->new Seen(seen.state(),false));
+    }
+
     private static boolean changed(PreparedWorldPlay.PeerState a,PreparedWorldPlay.PeerState b){
         return !a.motion().position().equals(b.motion().position())||!a.motion().facing().equals(b.motion().facing())||
                 a.motion().physics().onGround()!=b.motion().physics().onGround();

@@ -20,11 +20,15 @@ final class PreparedLoopbackTransport implements AutoCloseable {
     }
 
     static PreparedLoopbackTransport claim(Socket socket)throws IOException {
+        return claim(socket,true);
+    }
+
+    static PreparedLoopbackTransport claim(Socket socket,boolean loopbackOnly)throws IOException {
         Objects.requireNonNull(socket);
         try {
             if(!socket.isConnected()||socket.isClosed()||socket.isInputShutdown()||socket.isOutputShutdown()||
-                    !socket.getLocalAddress().isLoopbackAddress()||!socket.getInetAddress().isLoopbackAddress())
-                throw new IOException("prepared transport requires a live loopback connection");
+                    loopbackOnly&&(!socket.getLocalAddress().isLoopbackAddress()||!socket.getInetAddress().isLoopbackAddress()))
+                throw new IOException("prepared transport requires a live connection in the selected scope");
             if(socket.getSoTimeout()<=0)throw new IOException("prepared transport requires a read timeout");
             return new PreparedLoopbackTransport(socket);
         }catch(IOException|RuntimeException failure) {

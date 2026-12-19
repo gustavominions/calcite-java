@@ -1,6 +1,9 @@
 package calcite.runtime;
 
 import calcite.game.AuthoritativeMovement;
+import calcite.game.BlockRaycast;
+import calcite.game.MovementCollisionWorld;
+import calcite.game.MovementShapeCatalog;
 import calcite.game.PlayMotionBinding;
 import calcite.game.PlayerEffects;
 import calcite.game.Vec3;
@@ -12,6 +15,7 @@ import calcite.wire.LoginConfigurationSession.VerifiedPreparation;
 import calcite.wire.PlayBlockUsePackets;
 import calcite.wire.PlayContainerPackets;
 import calcite.wire.PlayJoinBootstrap;
+import calcite.wire.PinnedVanillaRegistrySnapshot;
 import calcite.wire.PinnedStockRecipeBook;
 import calcite.wire.PinnedStockRecipeUpdate;
 import calcite.wire.PlayJoinPackets;
@@ -90,7 +94,13 @@ public final class PreparedWorldPlay implements AutoCloseable {
     private PreparedSavedRecipeBook savedRecipeBook; // Owner-only.
     private PreparedLocalPresence localPresence; // Configured only before local admission.
     private PeerInput peerInput;
+    private PeerCommand peerCommand;
+    private PreparedCohortService.TicketedWorld ticketWorld;
     private TicketedStockLevel ticketLevel;
+    private StockPlayInventoryOwner stockInventory;
+    private MovementShapeCatalog ticketShapes;
+    private PinnedVanillaRegistrySnapshot ticketRegistries;
+    private PlayJoinBootstrap.Bootstrap ticketBootstrap;
     private volatile boolean localPlayDrained;
     private final ConfigSpawnBridge spawn;
     private final BoundedPlayTranscript play;
@@ -221,7 +231,8 @@ public final class PreparedWorldPlay implements AutoCloseable {
             @Override public BoundedPlayTranscript.Session open(Result source) throws IOException { return openPlay(source); }
             @Override public void closed(Result source, BoundedPlayTranscript.CloseInfo close) throws IOException {
                 try {
-                    if (savedRecipeBook != null) lease.drainedSavedRecipeBook(source, close, savedRecipeBook);
+                    if (stockInventory != null) stockInventory.drained(lease, source, close);
+                    else if (savedRecipeBook != null) lease.drainedSavedRecipeBook(source, close, savedRecipeBook);
                     else if (entry.freshBook() != null) lease.drainedFreshRecipeBook(source, close, entry.freshBook());
                     else if (editable == null) lease.drained(source, close);
                     else editable.drainPlayback(source, close);
@@ -234,13 +245,14 @@ public final class PreparedWorldPlay implements AutoCloseable {
 
     private PlayJoinBootstrap.Bootstrap bindPlacement(Result source, PlayerPlacement.Join joined, JoinPackets packets) throws IOException {
         var walking = PlayJoinPackets.Abilities.of(PlayJoinPackets.GameMode.SURVIVAL);
-        if (entry != null || !joined.dimension().equals("minecraft:overworld") ||
+        if (entry != null || (ticketWorld==null && !joined.dimension().equals("minecraft:overworld")) ||
                 joined.mode() != PlayJoinPackets.GameMode.SURVIVAL || !joined.abilities().equals(walking))
-            throw new IOException("headless placement requires ordinary Overworld survival");
+            throw new IOException("headless placement requires ordinary survival in an available dimension");
+        if(ticketWorld!=null)ticketLevel=Objects.requireNonNull(ticketWorld.level(joined.dimension()));
         var p = joined.position();
         var pos = new Vec3(p.x(), p.y(), p.z());
         var rotation = new AuthoritativeMovement.Angles(joined.rotation().yaw(), joined.rotation().pitch());
-        var collision = prepared.collision(source, joined);
+        var collision = ticketLevel==null ? prepared.collision(source, joined) : ticketCollision(joined.dimension(),ticketLevel);
         var motion = new AuthoritativeMovement(collision, pos, rotation);
         if(dryWalking) {
             var at=motion.snapshot();
@@ -280,6 +292,11 @@ public final class PreparedWorldPlay implements AutoCloseable {
                 !insideSavedBorder(worldSpawn) ||
                 !matchesSavedTime(tail.time()) || !tail.others().isEmpty() || tail.self().mode() != joined.mode())
             throw new IOException("headless pre-chunk presentation differs from the prepared level");
+        if(ticketWorld!=null){
+            var liveTime=ticketWorld.time(ticketRegistries,joined.dimension(),tail.time());
+            tail=new PlayPreChunkJoin(tail.others(),tail.self(),tail.border(),liveTime,tail.spawn(),tail.weather(),
+                    tail.ticking(),tail.steps(),tail.view(),tail.activeEffects(),tail.postEffects(),tail.inventory());
+        }
         var acknowledged = finalized.get();
         if (acknowledged != null && acknowledged.input() == VerifiedInput.CLIENT_OPTIONS &&
                 (editable != null || tail.self().hat() != ((source.clientInformation().modelCustomisation() & 64) != 0)))
@@ -293,7 +310,18 @@ public final class PreparedWorldPlay implements AutoCloseable {
                     tail.ticking(),tail.steps(),tail.view(),effects.active(),effects.post(),tail.inventory());
         }
         PlayContainerPackets.ContentUpdate<Stack> stock = null;
-        if (editable != null) {
+        if (ticketWorld != null) {
+            stockInventory = new StockPlayInventoryOwner(joined.savedData(), joined.selectedSlot(),
+                    () -> motion.snapshot().loaded() && motion.snapshot().profile().body().alive());
+            stock = stockInventory.initialContent();
+            var envelope = tail.inventory();
+            if (envelope.container() != 0 || envelope.carried().count() != 0
+                    || envelope.slots().stream().anyMatch(s -> s.count() != 0))
+                throw new ProtocolException("ticketed join requires an empty inventory envelope");
+            var initial = new PlayLevelInfoPackets.Content(0, stock.state(), envelope.slots(), envelope.carried());
+            tail = new PlayPreChunkJoin(tail.others(),tail.self(),tail.border(),tail.time(),tail.spawn(),tail.weather(),
+                    tail.ticking(),tail.steps(),tail.view(),tail.activeEffects(),tail.postEffects(),initial);
+        } else if (editable != null) {
             editable.prepareCommitted(joined, motion);
             stock = editable.initialStock();
         }
@@ -310,6 +338,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
                     world.commandFeedback());
         }
         entry = new Entry(joined, motion, tail, stock, beforeChunks, freshBook, help);
+        if(ticketWorld!=null)ticketBootstrap=bootstrap;
         return bootstrap;
     }
 
@@ -354,9 +383,13 @@ public final class PreparedWorldPlay implements AutoCloseable {
                     : editable.movement();
             session = new BoundedPlayTranscript.Session(binding, view, chunks, VIEW_RADIUS, 1, motion.snapshot(),
                     (ignored, reply) -> {}, null, null, null, null, anchor);
-            if (ticketLevel != null) session.withTicketedPlayer(ticketLevel, joined.entityId());
+            if (ticketLevel != null) {
+                session.withTicketedPlayer(ticketLevel, joined.entityId());
+                if (stockInventory != null) session.withTicketedStock(stockInventory);
+            }
             if(peerInput!=null)session.withPreparedPeerInput(request->peerInput.receive(
-                    new PeerState(joined.entityId(),joined.dimension(),entry.tail().self(),motion.snapshot()),request));
+                    new PeerState(joined.entityId(),currentDimension(joined.dimension()),entry.tail().self(),motion.snapshot()),request));
+            if(peerCommand!=null)session.withPreparedPeerCommand(peerCommand);
             if (editable != null) {
                 if (editable.localSlotEnabled() && (finalized.get() != null || source != admitted
                         || !source.profile().id().equals(joined.player())))
@@ -540,6 +573,14 @@ public final class PreparedWorldPlay implements AutoCloseable {
     @FunctionalInterface interface PeerInput {
         void receive(PeerState source,calcite.wire.PlayPeerInteraction.Request request)throws IOException;
     }
+    @FunctionalInterface interface PeerCommand {
+        Optional<List<byte[]>> execute(String command)throws IOException;
+    }
+
+    void withCohortCommand(PeerCommand command){
+        if(peerUsed.get()||peerCommand!=null)throw new IllegalStateException("cohort command already bound");
+        peerCommand=Objects.requireNonNull(command);
+    }
 
     void withCohortInput(PeerInput input){
         if(peerUsed.get())throw new IllegalStateException("cohort input must be installed before admission");
@@ -547,25 +588,76 @@ public final class PreparedWorldPlay implements AutoCloseable {
     }
 
     /** Bind on the storage lane before publishing the verified owner. The level is used only on the tick owner. */
-    void withTicketedLevel(TicketedStockLevel level) {
-        if (peerUsed.get() || ticketLevel != null) throw new IllegalStateException("ticket level already bound");
-        ticketLevel = Objects.requireNonNull(level);
+    void withTicketedWorld(PreparedCohortService.TicketedWorld world,PinnedVanillaRegistrySnapshot registry)throws IOException {
+        if (peerUsed.get() || ticketWorld != null) throw new IllegalStateException("ticket world already bound");
+        ticketShapes=MovementShapeCatalog.builtin();
+        ticketRegistries=Objects.requireNonNull(registry);
+        ticketWorld = Objects.requireNonNull(world);
     }
 
+    /** Storage-lane preparation. The exact verified profile is retained by the landing. */
+    SavedWorldStart.Landing prepareTicketedLanding(PreparedCohortService.Transfer request)throws IOException {
+        if(ticketWorld==null)throw new IOException("transfer requires a ticketed world");
+        return world.prepareLanding(admitted,request.dimension(),request.feet());
+    }
+
+    /** Apply a prepared landing only on the tick owner. */
+    boolean transferTicketed(PreparedCohortService.Transfer request,SavedWorldStart.Landing landing,List<Integer> tracked)
+            throws IOException {
+        bindOwner();
+        if(ticketWorld==null||ticketBootstrap==null||entry==null||!peerId().equals(request.player()))return false;
+        var source=play.currentSavedRealm().orElse(null);
+        if(source==null||source.dimension().equals(request.dimension())||!landing.dimension().equals(request.dimension()))return false;
+        var target=ticketWorld.level(request.dimension());
+        var prefix=ticketBootstrap.prefix();var spawn=prefix.login().spawn();
+        var actor=new PlayDimensionTransition.Player(source.entity(),spawn.mode(),spawn.previousMode(),spawn.lastDeath(),
+                spawn.portalCooldown(),Byte.toUnsignedInt(ticketBootstrap.permissions().event())-24,prefix.abilities(),
+                stockInventory == null ? prefix.heldSlot() : stockInventory.selected());
+        var time=ticketWorld.time(ticketRegistries,request.dimension(),world.time(ticketRegistries));
+        var ticking=entry.tail().ticking();
+        var level=new PlayDimensionTransition.Level(world.border(request.dimension()),time,world.worldSpawn(),request.rain(),ticking,entry.tail().steps());
+        var view=new PlayDimensionTransition.View(ticketBootstrap.commands(),tracked,level,entry.tail().inventory(),List.of(),List.of());
+        var transfer=new PlaySavedRealmTransfer(ticketRegistries,landing,actor,view,request.facing(),VIEW_RADIUS,source);
+        boolean moved=play.transferTicketedRealm(transfer,target,ticketCollision(request.dimension(),target));
+        if(moved)ticketLevel=target;
+        return moved;
+    }
+
+    private AuthoritativeMovement.World ticketCollision(String dimension,TicketedStockLevel level) {
+        var border=world.border(dimension);double half=border.oldSize()/2;
+        var bounds=new BlockRaycast.Border(borderEdge(border.x()-half),borderEdge(border.z()-half),
+                borderEdge(border.x()+half),borderEdge(border.z()+half));
+        boolean overworld=dimension.equals("minecraft:overworld");
+        return new MovementCollisionWorld(new LiveMovementGeometry(level::block,ticketShapes,bounds,
+                overworld?-64:0,overworld?320:256));
+    }
+
+    private static double borderEdge(double value){return Math.max(-30_000_000,Math.min(30_000_000,value));}
+
     UUID peerId(){return admitted.profile().id();}
+
+    private String currentDimension(String fallback){
+        return play.currentSavedRealm().map(PlaySavedRealmTransfer.Anchor::dimension).orElse(fallback);
+    }
 
     Optional<PeerState> peerState(){
         bindOwner();
         if(entry==null||!play.hasActivePreparedPlay())return Optional.empty();
-        return Optional.of(new PeerState(entry.join().entityId(),entry.join().dimension(),entry.tail().self(),
+        return Optional.of(new PeerState(entry.join().entityId(),currentDimension(entry.join().dimension()),entry.tail().self(),
                 entry.motion().snapshot()));
     }
 
     boolean seesPeer(PeerState peer){
         bindOwner();
         var pos=peer.motion().position();
-        return entry!=null&&entry.join().dimension().equals(peer.dimension())&&
+        return entry!=null&&currentDimension(entry.join().dimension()).equals(peer.dimension())&&
                 play.preparedViewContains(calcite.world.ChunkPos.containing(pos.x(),pos.z()));
+    }
+
+    boolean seesChunk(String dimension,calcite.world.ChunkPos pos) {
+        bindOwner();
+        return entry != null && currentDimension(entry.join().dimension()).equals(dimension)
+                && play.preparedViewContains(pos);
     }
 
     boolean sendPeer(List<byte[]> packets){bindOwner();return play.emitPreparedPeer(packets);}

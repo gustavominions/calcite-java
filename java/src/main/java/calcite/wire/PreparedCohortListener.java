@@ -7,8 +7,11 @@ import java.net.ServerSocket;
 import java.net.Socket;
 import java.util.HashSet;
 import java.util.Set;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.function.Supplier;
 
-/** An explicitly bound loopback listener for independently verified connections. */
+/** An explicitly bound listener for independently verified connections. */
 public final class PreparedCohortListener implements AutoCloseable {
     /** The listening socket is healthy, but one accepted socket could not be admitted. */
     public static final class RejectedConnection extends IOException {
@@ -17,25 +20,44 @@ public final class PreparedCohortListener implements AutoCloseable {
     private final ServerSocket listener;
     private final Set<Connection> connections = new HashSet<>();
     private final int readTimeout, capacity;
+    private final boolean loopbackOnly;
+    private final Optional<Supplier<WireServer.Status>> status;
     private boolean closed;
 
-    private PreparedCohortListener(ServerSocket listener,int readTimeout,int capacity) {
-        this.listener=listener;this.readTimeout=readTimeout;this.capacity=capacity;
+    private PreparedCohortListener(ServerSocket listener,int readTimeout,int capacity,boolean loopbackOnly,
+            Optional<Supplier<WireServer.Status>> status) {
+        this.listener=listener;this.readTimeout=readTimeout;this.capacity=capacity;this.loopbackOnly=loopbackOnly;this.status=status;
     }
 
     public static PreparedCohortListener bind(PreparedLoopbackLauncher.Family family,int port,
             int acceptTimeout,int readTimeout,int capacity)throws IOException {
-        if(acceptTimeout<1||readTimeout<1||capacity<2||capacity>4096)
-            throw new IllegalArgumentException("invalid cohort listener limits");
         byte[] address=switch(family) {
             case IPV4 -> new byte[]{127,0,0,1};
             case IPV6 -> {var bytes=new byte[16];bytes[15]=1;yield bytes;}
         };
+        return bind(new InetSocketAddress(InetAddress.getByAddress(address),port),acceptTimeout,readTimeout,capacity,true,Optional.empty());
+    }
+
+    /** Bind a configured server address; every accepted connection still requires direct verification. */
+    public static PreparedCohortListener bind(InetSocketAddress address,int acceptTimeout,int readTimeout,int capacity)throws IOException {
+        return bind(address,acceptTimeout,readTimeout,capacity,false,Optional.empty());
+    }
+
+    /** Serve modern status and ping on the same socket as verified login. */
+    public static PreparedCohortListener bind(InetSocketAddress address,int acceptTimeout,int readTimeout,int capacity,
+            Supplier<WireServer.Status> status)throws IOException {
+        return bind(address,acceptTimeout,readTimeout,capacity,false,Optional.of(Objects.requireNonNull(status)));
+    }
+
+    private static PreparedCohortListener bind(InetSocketAddress address,int acceptTimeout,int readTimeout,int capacity,
+            boolean loopbackOnly,Optional<Supplier<WireServer.Status>> status)throws IOException {
+        if(address==null||address.isUnresolved()||acceptTimeout<1||readTimeout<1||capacity<2||capacity>4096)
+            throw new IllegalArgumentException("invalid cohort listener limits or address");
         var socket=new ServerSocket();
         try {
             socket.setSoTimeout(acceptTimeout);
-            socket.bind(new InetSocketAddress(InetAddress.getByAddress(address),port),capacity);
-            return new PreparedCohortListener(socket,readTimeout,capacity);
+            socket.bind(address,capacity);
+            return new PreparedCohortListener(socket,readTimeout,capacity,loopbackOnly,status);
         } catch(IOException|RuntimeException failure) {
             try { socket.close(); } catch(IOException close) { failure.addSuppressed(close); }
             throw failure;
@@ -53,7 +75,7 @@ public final class PreparedCohortListener implements AutoCloseable {
         try {
             socket.setSoTimeout(readTimeout);
             synchronized(this) {
-                if(closed||connections.size()>=capacity||!socket.getInetAddress().isLoopbackAddress())
+                if(closed||connections.size()>=capacity||loopbackOnly&&!socket.getInetAddress().isLoopbackAddress())
                     throw new IOException("cohort listener cannot admit this connection");
                 var connection=new Connection(socket);
                 connections.add(connection);
@@ -73,6 +95,7 @@ public final class PreparedCohortListener implements AutoCloseable {
         private boolean used;
         private Connection(Socket socket){this.socket=socket;}
 
+        /** Returns null for a status-only connection, which never enters login. */
         public LoginConfigurationSession.Result run(LoginConfigurationSession session,
                 LoginConfigurationSession.VerifiedSpawnPreparation preparation)throws IOException {
             synchronized(this){
@@ -81,8 +104,15 @@ public final class PreparedCohortListener implements AutoCloseable {
             }
             try(var lifetime=this){
                 if(!session.usesDirectVerifier())throw new IOException("cohort requires a direct verifier");
-                PreparedLoopbackLauncher.readLoginHandshake(socket.getInputStream());
-                return session.runWithPreparedLoopback(socket,preparation);
+                var handshake=PreparedLoopbackLauncher.readHandshake(socket.getInputStream());
+                if(handshake.intent()==MinecraftProtocol.Intent.STATUS&&status.isPresent()){
+                    WireServer.serveStatus(socket.getInputStream(),socket.getOutputStream(),status.orElseThrow());
+                    return null;
+                }
+                if(handshake.intent()!=MinecraftProtocol.Intent.LOGIN||handshake.protocolVersion()!=MinecraftProtocol.PROTOCOL_VERSION)
+                    throw new ProtocolException("cohort requires a supported login handshake");
+                return loopbackOnly ? session.runWithPreparedLoopback(socket,preparation)
+                        : session.runWithPreparedConnection(socket,preparation);
             }
         }
 

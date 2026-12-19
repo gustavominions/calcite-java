@@ -1,0 +1,126 @@
+package calcite;
+
+import calcite.game.BlockPos;
+import calcite.game.MovementShapeCatalog;
+import calcite.runtime.LiveFluidWorld;
+import calcite.runtime.LiveSimulationHooks;
+import calcite.runtime.PreparedCohortService;
+import calcite.runtime.TicketedStockLevel;
+import calcite.runtime.TicketedStockWorld;
+import calcite.wire.NbtCodec.StringTag;
+import calcite.wire.PinnedVanillaRegistrySnapshot;
+import calcite.wire.PlayLevelInfoPackets;
+import calcite.world.CarverAssets;
+import calcite.world.JigsawPools;
+import calcite.world.LiveChunkEditor;
+import calcite.world.SavedChunkTicks;
+import calcite.world.SavedWorldStart;
+import calcite.world.StockStructureTemplates;
+import calcite.world.StockWorldGeneration;
+import calcite.world.StructureAssets;
+import calcite.world.SurfaceAssets;
+import calcite.world.VanillaWorldRegistries;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Path;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.BiConsumer;
+import java.util.random.RandomGenerator;
+
+/** Opens the stock generators and simulation on the cohort's world-owner thread. */
+final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFactory {
+    private final SurfaceAssets surfaces;
+    private final CarverAssets carvers;
+    private final StockWorldGeneration.Structures structures;
+    private final Path facts;
+    private final MovementShapeCatalog shapes = MovementShapeCatalog.builtin();
+    private final VanillaWorldRegistries registry = VanillaWorldRegistries.v26_4_1();
+    private final SavedChunkTicks ticks;
+    private final BiConsumer<String, LiveChunkEditor.Edit> publish;
+
+    OnlineWorldFactory(Path assets, BiConsumer<String, LiveChunkEditor.Edit> publish) throws IOException {
+        this.publish = publish;
+        surfaces = SurfaceAssets.open(assets.resolve("surface.json.gz"));
+        carvers = CarverAssets.open(assets.resolve("carvers.json.gz"));
+        facts = assets.resolve("features.gz");
+        var bundle = assets.resolve("server-26.4.1.jar");
+        structures = new StockWorldGeneration.Structures(StructureAssets.open(assets.resolve("structures.json.gz")),
+                JigsawPools.openStock(bundle), StockStructureTemplates.open(bundle));
+        // Use default block-state IDs as stable block-kind IDs within this owner.
+        var blocks = new SavedChunkTicks.Names() {
+            public String name(int kind) {
+                String text = registry.commandText(kind);
+                int bracket = text.indexOf('[');
+                return bracket < 0 ? text : text.substring(0, bracket);
+            }
+            public int id(String name) {
+                try { return registry.blockStates().decode(new StringTag(name)); }
+                catch (IllegalArgumentException unknown) { return -1; }
+            }
+        };
+        var fluids = new SavedChunkTicks.Names() {
+            public String name(int kind) {
+                return switch (kind) {
+                    case 1 -> "minecraft:water";
+                    case 2 -> "minecraft:lava";
+                    default -> throw new IllegalArgumentException("unknown fluid kind");
+                };
+            }
+            public int id(String name) {
+                return switch (name) {
+                    case "minecraft:water", "minecraft:flowing_water" -> 1;
+                    case "minecraft:lava", "minecraft:flowing_lava" -> 2;
+                    default -> -1;
+                };
+            }
+        };
+        ticks = new SavedChunkTicks(blocks, fluids);
+    }
+
+    @Override public PreparedCohortService.TicketedWorld open(SavedWorldStart save) throws IOException {
+        var clockSave = save.prepareStockClockSave();
+        var specs = new ArrayList<TicketedStockWorld.Spec>();
+        for (var realm : save.realms()) {
+            String dimension = realm.name();
+            var generation = save.stockGeneration(dimension, surfaces, carvers, facts, structures);
+            specs.add(new TicketedStockWorld.Spec(generation, ticks, owner -> {
+                // Effects with no client transport remain local until an audience is bound.
+                var effects = new LiveFluidWorld.Effects() {
+                    public void destroyWithDrops(BlockPos pos, int limit) {
+                        // Preserve the block if its drop owner is unavailable.
+                    }
+                    public void event(BlockPos pos, int id, int data) {}
+                    public void sound(BlockPos pos, String id) {}
+                    public void blockChanged(BlockPos pos) {}
+                };
+                return new LiveSimulationHooks(owner, generation.sky(), shapes, ticks,
+                        blocksId -> ticksBlockId(blocksId), id -> id == 1 || id == 2 ? id : 0,
+                        1, 2, dimension.equals("minecraft:the_nether"),
+                        !dimension.equals("minecraft:the_nether"), false, RandomGenerator.getDefault(), effects,
+                        edit -> publish.accept(dimension, edit));
+            }, 2, 2, Math.max(1, Math.min(4, Runtime.getRuntime().availableProcessors())), 8,
+                    () -> true, time -> {}));
+        }
+        var world = new TicketedStockWorld.MultiDimension(save, List.copyOf(specs));
+        return new PreparedCohortService.TicketedWorld() {
+            public TicketedStockLevel level() { return world.level(); }
+            public TicketedStockLevel level(String dimension) { return world.level(dimension); }
+            public PlayLevelInfoPackets.Time time(PinnedVanillaRegistrySnapshot registry, String dimension,
+                    PlayLevelInfoPackets.Time fallback) throws IOException { return world.time(registry, dimension, fallback); }
+            public void tick() throws IOException { world.tick(); }
+            public void close() throws IOException {
+                long time = world.gameTime();
+                var clocks = world.clocks();
+                world.close();
+                clockSave.flush(time, clocks, Instant.now().toEpochMilli());
+            }
+        };
+    }
+
+    private int ticksBlockId(String name) {
+        try { return registry.blockStates().decode(new StringTag(name)); }
+        catch (IllegalArgumentException unknown) { return -1; }
+    }
+}
