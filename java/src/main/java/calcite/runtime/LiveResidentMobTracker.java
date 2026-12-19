@@ -45,6 +45,8 @@ final class LiveResidentMobTracker {
                 }
                 if(old.hearts()!=mob.hearts())out.add(PlayJoinBootstrap.writeEntityEvent(
                         new PlayJoinBootstrap.EntityEvent(mob.entity(),(byte)18)));
+                if(old.grazing()!=mob.grazing())out.add(PlayJoinBootstrap.writeEntityEvent(
+                        new PlayJoinBootstrap.EntityEvent(mob.entity(),(byte)10)));
             }
         }
         var removed=new ArrayList<Integer>();

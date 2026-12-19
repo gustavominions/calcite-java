@@ -1,7 +1,10 @@
 package calcite.runtime;
 
 import calcite.game.Aabb;
+import calcite.game.AnimalGrowth;
+import calcite.game.BlockPos;
 import calcite.game.EntityNumbers;
+import calcite.game.SheepGrazing;
 import calcite.game.Vec3;
 import calcite.wire.NbtCodec.*;
 import calcite.world.ChunkPos;
@@ -21,7 +24,7 @@ final class LiveResidentMobs {
             "minecraft:zombie",new Type(.6,1.95,20,false),
             "minecraft:blaze",new Type(.6,1.8,20,true));
     record View(int entity,UUID uuid,String type,Vec3 position,Vec3 velocity,float yaw,boolean ground,
-                float health,int color,boolean sheared,boolean ageLocked,boolean baby,long hearts) {}
+                float health,int color,boolean sheared,boolean ageLocked,boolean baby,long hearts,long grazing) {}
     record Hit(int entity,UUID uuid,double fraction) {}
     record Target(int entity,UUID uuid,String type,Vec3 position,Aabb box,float health,int color,boolean sheared,
                   boolean baby) {}
@@ -31,9 +34,10 @@ final class LiveResidentMobs {
     private static final class Mob {
         final int id;final UUID uuid;final String name;final Type type;final CompoundTag original;
         int color;boolean sheared;final boolean ageLocked;
-        WorldgenRandom.Legacy woolRandom;
+        final SheepGrazing grazing;
+        WorldgenRandom.Legacy sheepRandom;
         Vec3 pos,velocity;float yaw,health;boolean ground;int age,death,wander,noAction,lifeAge,love,mateTicks;
-        long hearts;UUID mate,loveCause;
+        long hearts,grazes;UUID mate,loveCause;
         double dx,dz;
         UUID target;
         int repath,attackDelay;
@@ -41,7 +45,9 @@ final class LiveResidentMobs {
         Mob(int id,UUID uuid,String name,Type type,CompoundTag original,Vec3 pos,Vec3 velocity,float health,int color){
             this.id=id;this.uuid=uuid;this.name=name;this.type=type;this.original=original;
             this.pos=pos;this.velocity=velocity;this.health=health;this.color=color;
-            sheared=name.equals("minecraft:sheep")&&EntityNumbers.byteOr(original.children().get("Sheared"),0)!=0;
+            grazing=name.equals("minecraft:sheep")?new SheepGrazing():null;
+            if(grazing!=null)sheepRandom=new WorldgenRandom.Legacy(uuid.getLeastSignificantBits());
+            sheared=grazing!=null&&EntityNumbers.byteOr(original.children().get("Sheared"),0)!=0;
             ageLocked=EntityNumbers.byteOr(original.children().get("AgeLocked"),0)!=0;
         }
         ChunkPos column(){return ChunkPos.containing(pos.x(),pos.z());}
@@ -55,7 +61,7 @@ final class LiveResidentMobs {
                     ||f.containsKey("Leash")||f.containsKey("leash")||f.containsKey("Vehicle");
         }
         Aabb box(){double w=width()/2;return new Aabb(pos.x()-w,pos.y(),pos.z()-w,pos.x()+w,pos.y()+height(),pos.z()+w);}
-        View view(){return new View(id,uuid,name,pos,velocity,yaw,ground,health,color,sheared,ageLocked,baby(),hearts);}
+        View view(){return new View(id,uuid,name,pos,velocity,yaw,ground,health,color,sheared,ageLocked,baby(),hearts,grazes);}
         CompoundTag save(){
             var f=new LinkedHashMap<String,Tag>(original.children());
             f.put("Pos",vector(pos));f.put("Motion",vector(velocity));
@@ -175,13 +181,12 @@ final class LiveResidentMobs {
     Optional<WorldgenRandom.Legacy> shearingRandom(Target target){
         var mob=shearable(target);
         if(mob==null)return Optional.empty();
-        return Optional.of(mob.woolRandom==null?new WorldgenRandom.Legacy(mob.uuid.getLeastSignificantBits())
-                :WorldgenRandom.Legacy.fromRaw(mob.woolRandom.rawSeed()));
+        return Optional.of(WorldgenRandom.Legacy.fromRaw(mob.sheepRandom.rawSeed()));
     }
     void shear(Target target,WorldgenRandom.Legacy random){
         var mob=shearable(target);
         if(mob==null)throw new IllegalStateException("reserved sheep is no longer shearable");
-        mob.woolRandom=random;mob.sheared=true;dirty.add(mob.column());
+        mob.sheepRandom=random;mob.sheared=true;dirty.add(mob.column());
     }
     private Mob shearable(Target target){
         var mob=mobs.get(target.uuid());
@@ -220,7 +225,8 @@ final class LiveResidentMobs {
             }
             boolean pursuing=m.name.equals("minecraft:zombie")&&difficulty>0&&pursue(m);
             if(!m.hostile())pursuing=breedMovement(m,ticking,activate,owner);
-            if(!pursuing&&m.wander--<=0){
+            boolean eating=grazing(m,pursuing);
+            if(!pursuing&&!eating&&m.wander--<=0){
                 long seed=m.uuid.getLeastSignificantBits()^((long)m.age*0x9e3779b97f4a7c15L);
                 var random=new Random(seed);
                 m.wander=40+random.nextInt(100);
@@ -244,6 +250,28 @@ final class LiveResidentMobs {
             if(m.pos.y()<world.minY()-64){mobs.remove(m.uuid);deaths.addLast(m.id);}
         }
         players.clear();nearbyPlayers.clear();
+    }
+    private boolean grazing(Mob mob,boolean breeding)throws IOException{
+        var goal=mob.grazing;if(goal==null)return false;
+        if(breeding){goal.stop();return false;}
+        int ticks=mob.age+1;
+        if(ticks>1&&((ticks+mob.id)&1)!=0)return goal.continuing();
+        var feet=mob.pos;var at=new BlockPos((int)Math.floor(feet.x()),(int)Math.floor(feet.y()),(int)Math.floor(feet.z()));
+        if(!goal.continuing()){
+            if(!goal.canStart(at,world,mob.baby(),mob.sheepRandom::nextInt))return false;
+            goal.start();mob.grazes++;mob.path.clear();mob.dx=mob.dz=0;mob.wander=0;
+        }
+        var growth=new AnimalGrowth(AnimalGrowth.Kind.ORDINARY,new AnimalGrowth.Saved(mob.lifeAge,
+                EntityNumbers.intOr(mob.original.children().get("ForcedAge"),0),mob.ageLocked,mob.love,mob.loveCause,
+                mob.persistent()));
+        byte wool=(byte)(mob.color|(mob.sheared?16:0));
+        var meal=goal.tick(at,feet,world,world.mobGriefing(),wool,growth);
+        if(meal!=null){
+            mob.sheared=(meal.wool()&16)!=0;mob.lifeAge=growth.saved().age();
+            dirty.add(mob.column());
+            world.graze(meal.change(),meal.food());
+        }
+        return true;
     }
     private void clearMate(Mob mob){
         var other=mobs.get(mob.mate);

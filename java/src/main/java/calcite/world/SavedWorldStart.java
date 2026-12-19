@@ -394,6 +394,9 @@ public final class SavedWorldStart implements AutoCloseable {
     }
     public List<Realm> realms(){return realms;}
     public List<PinnedJoinWire.NamedClock> clocks(){return clocks;}
+    public boolean mobGriefing()throws IOException {
+        active();return flag(rule(rules,"mob_griefing"),true);
+    }
 
     public record StockClockStart(LevelData metadata,WorldClockBanks clocks,boolean advanceTime) {}
 

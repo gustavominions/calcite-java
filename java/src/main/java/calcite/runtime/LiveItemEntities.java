@@ -3,6 +3,7 @@ package calcite.runtime;
 import calcite.game.Aabb;
 import calcite.game.DroppedItem;
 import calcite.game.PlayerInventory;
+import calcite.game.SheepGrazing;
 import calcite.game.Vec3;
 import calcite.wire.NbtCodec.*;
 import calcite.wire.PackedVelocity.Vec;
@@ -42,7 +43,7 @@ public final class LiveItemEntities {
     public record ProjectileImpact(int projectile,UUID projectileUuid,Integer entity,calcite.game.BlockPos block) {}
     public enum Fluid { NONE, WATER, LAVA }
     public record Move(Vec3 position, Vec3 velocity, boolean onGround) {}
-    public interface World {
+    public interface World extends SheepGrazing.Terrain {
         boolean available(ChunkPos column);
         Move move(Vec3 position, Vec3 velocity);
         default Move moveBody(Vec3 position,Vec3 velocity,double width,double height){return move(position,velocity);}
@@ -52,6 +53,10 @@ public final class LiveItemEntities {
         default java.util.OptionalInt surface(int x,int z){return java.util.OptionalInt.empty();}
         default int light(calcite.game.BlockPos at,boolean sky){return 15;}
         default boolean grassBelow(calcite.game.BlockPos at){return false;}
+        default boolean edible(calcite.game.BlockPos at){return false;}
+        default boolean grassBlock(calcite.game.BlockPos at){return grassBelow(at.offset(0,1,0));}
+        default boolean mobGriefing(){return false;}
+        default void graze(SheepGrazing.Change change,calcite.game.BlockPos at)throws IOException {}
         Fluid fluid(Vec3 position);
         double groundFriction(Vec3 position);
         int minY();

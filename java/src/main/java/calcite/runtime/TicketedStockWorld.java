@@ -233,7 +233,9 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         var storage=save.stockEntityStorage(spec.dimension());
         int min=spec.dimension().equals("minecraft:overworld")?-64:0;
         int max=spec.dimension().equals("minecraft:overworld")?320:256;
-        items=new LiveItemEntities(new LiveItemPhysics(level,calcite.game.MovementShapeCatalog.builtin(),min,max),
+        var grazingEdits=hooks instanceof LiveSimulationHooks live?live.world():null;
+        items=new LiveItemEntities(new LiveItemPhysics(level,calcite.game.MovementShapeCatalog.builtin(),min,max,
+                grazingEdits,save.mobGriefing()),
                 storage,ids,java.util.UUID::randomUUID);
         itemSave=save;
     }

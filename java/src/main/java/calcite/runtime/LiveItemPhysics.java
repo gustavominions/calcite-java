@@ -4,9 +4,12 @@ import calcite.game.Aabb;
 import calcite.game.BlockPos;
 import calcite.game.MovementShapeCatalog;
 import calcite.game.ShapeCollision;
+import calcite.game.SheepGrazing;
 import calcite.game.Vec3;
+import calcite.wire.NbtCodec.StringTag;
 import calcite.world.ChunkPos;
 import calcite.world.VanillaWorldRegistries;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Objects;
 
@@ -15,11 +18,18 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
     private final TicketedStockLevel level;
     private final MovementShapeCatalog shapes;
     private final int minY,maxY;
+    private final LivePlayWorld grazingEdits;
+    private final boolean mobGriefing;
     private final VanillaWorldRegistries registry=VanillaWorldRegistries.v26_4_1();
     public LiveItemPhysics(TicketedStockLevel level,MovementShapeCatalog shapes,int minY,int maxY){
+        this(level,shapes,minY,maxY,null,false);
+    }
+    LiveItemPhysics(TicketedStockLevel level,MovementShapeCatalog shapes,int minY,int maxY,
+                    LivePlayWorld grazingEdits,boolean mobGriefing){
         this.level=Objects.requireNonNull(level);this.shapes=Objects.requireNonNull(shapes);
         if(minY>=maxY)throw new IllegalArgumentException("invalid dimension bounds");
         this.minY=minY;this.maxY=maxY;
+        this.grazingEdits=grazingEdits;this.mobGriefing=mobGriefing;
     }
     @Override public boolean available(ChunkPos column){return level.full(column).isPresent();}
     @Override public int minY(){return minY;}
@@ -97,8 +107,32 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
     @Override public java.util.OptionalInt surface(int x,int z){return level.surface(x,z);}
     @Override public int light(BlockPos at,boolean sky){return level.light(at,sky);}
     @Override public boolean grassBelow(BlockPos at){
-        var s=level.block(at.offset(0,-1,0));
+        return grassBlock(at.offset(0,-1,0));
+    }
+    @Override public boolean grassBlock(BlockPos at){
+        var s=level.block(at);
         return s.isPresent()&&registry.commandText(s.getAsInt()).startsWith("minecraft:grass_block");
+    }
+    @Override public boolean edible(BlockPos at){
+        var state=level.block(at);if(state.isEmpty())return false;
+        String text=registry.commandText(state.getAsInt());int bracket=text.indexOf('[');
+        return switch(bracket<0?text:text.substring(0,bracket)){
+            case "minecraft:short_grass","minecraft:short_dry_grass","minecraft:tall_dry_grass","minecraft:fern" -> true;
+            default -> false;
+        };
+    }
+    @Override public boolean mobGriefing(){return mobGriefing;}
+    @Override public void graze(SheepGrazing.Change change,BlockPos at)throws IOException{
+        if(!mobGriefing||grazingEdits==null)return;
+        switch(change){
+            case NONE -> {}
+            case BREAK_WITHOUT_DROPS -> {
+                if(edible(at))grazingEdits.replace(at,registry.blockStates().decode(new StringTag("minecraft:air")));
+            }
+            case GRASS_TO_DIRT -> {
+                if(grassBlock(at))grazingEdits.replace(at,registry.blockStates().decode(new StringTag("minecraft:dirt")),2);
+            }
+        }
     }
     @Override public LiveItemEntities.Fluid fluid(Vec3 position){
         var state=level.block(new BlockPos(floor(position.x()),floor(position.y()+.125),floor(position.z())));
