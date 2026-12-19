@@ -39,12 +39,15 @@ final class BlockSavedItems {
         return song.equals("-")?null:song;
     }
 
-    static Decoded stack(Tag value) { return stack(value,Kind.STACK,0); }
-    static Decoded slotted(Tag value) { return stack(value,Kind.SLOTTED,0); }
-    static Decoded template(Tag value) { return stack(value,Kind.TEMPLATE,0); }
-    static Decoded components(Tag value) { return keyed(value,false,null,0); }
+    private static final Function<String,Set<String>> NO_NAMES=name -> null;
+    static Decoded stack(Tag value) { return stack(value,Kind.STACK,0,NO_NAMES); }
+    static Decoded stack(Tag value,Function<String,Set<String>> names) { return stack(value,Kind.STACK,0,names); }
+    static Decoded slotted(Tag value,Function<String,Set<String>> names) { return stack(value,Kind.SLOTTED,0,names); }
+    static Decoded template(Tag value,Function<String,Set<String>> names) { return stack(value,Kind.TEMPLATE,0,names); }
+    static Decoded template(Tag value,int depth,Function<String,Set<String>> names) { return stack(value,Kind.TEMPLATE,depth,names); }
+    static Decoded components(Tag value,Function<String,Set<String>> names) { return keyed(value,false,null,0,names); }
 
-    private static Decoded stack(Tag raw,Kind kind,int depth) {
+    private static Decoded stack(Tag raw,Kind kind,int depth,Function<String,Set<String>> names) {
         if(depth>16) throw new UnsupportedOperationException("saved item template recursion bound");
         if(!(raw instanceof CompoundTag map)) {
             if(kind!=Kind.TEMPLATE) return bad(notMap(raw));
@@ -70,7 +73,7 @@ final class BlockSavedItems {
         Tag components=f.get("components");
         if(components!=null) {
             String id=item.value instanceof StringTag name && kind!=Kind.TEMPLATE ? name.value() : null;
-            var patch=keyed(components,true,id,depth+1);
+            var patch=keyed(components,true,id,depth+1,names);
             if(patch.error!=null) errors.add(patch.error);
             if(patch.value instanceof CompoundTag written && !written.children().isEmpty()) out.put("components",written);
         }
@@ -91,7 +94,7 @@ final class BlockSavedItems {
         return ok(new StringTag(id.id()));
     }
 
-    private static Decoded keyed(Tag raw,boolean patch,String item,int depth) {
+    private static Decoded keyed(Tag raw,boolean patch,String item,int depth,Function<String,Set<String>> names) {
         if(!(raw instanceof CompoundTag map)) return bad(notMap(raw));
         if(map.children().size()>256) throw new UnsupportedOperationException("saved item component map bound");
         var out=new LinkedHashMap<String,Tag>();
@@ -115,7 +118,7 @@ final class BlockSavedItems {
                 continue;
             }
             String savedKey=remove ? "!"+key : key;
-            Decoded value=remove ? unit(e.getValue()) : component(key,e.getValue(),depth);
+            Decoded value=remove ? unit(e.getValue()) : component(key,e.getValue(),depth,names);
             if(value.value!=null && out.putIfAbsent(savedKey,value.value)!=null) {
                 errors.add("Duplicate entry for key: '"+savedKey+"'");
                 missed.put(name,e.getValue());
@@ -139,7 +142,7 @@ final class BlockSavedItems {
         return new Decoded(new CompoundTag(out),mapError(errors,missed));
     }
 
-    private static Decoded component(String key,Tag value,int depth) {
+    private static Decoded component(String key,Tag value,int depth,Function<String,Set<String>> names) {
         return switch(key.substring(10)) {
             case "damage","repair_cost" -> integer(value,0,Integer.MAX_VALUE,"Value must be non-negative: ");
             case "max_damage" -> integer(value,1,Integer.MAX_VALUE,"Value must be positive: ");
@@ -160,14 +163,10 @@ final class BlockSavedItems {
             case "jukebox_playable" -> namedSong(value);
             case "written_book_content" -> BlockSavedMedia.book(value,true);
             case "writable_book_content" -> BlockSavedMedia.book(value,false);
-            case "container" -> templates(value,true,depth);
-            case "bundle_contents" -> templates(value,false,depth);
+            case "container" -> templates(value,true,depth,names);
+            case "bundle_contents" -> templates(value,false,depth,names);
             case "custom_data" -> value instanceof CompoundTag ? ok(value) : bad(notMap(value));
-            case "food" -> {
-                if(!(value instanceof CompoundTag)) yield bad(notMap(value));
-                throw new UnsupportedOperationException("saved food component codec; removal is supported");
-            }
-            default -> throw new UnsupportedOperationException("saved item component codec "+key);
+            default -> SavedItemComponentCodecs.read(key.substring(10),value,depth,names);
         };
     }
 
@@ -204,7 +203,7 @@ final class BlockSavedItems {
         return new Decoded(new CompoundTag(out),mapError(errors,missed));
     }
 
-    private static Decoded templates(Tag raw,boolean slotted,int depth) {
+    static Decoded templates(Tag raw,boolean slotted,int depth,Function<String,Set<String>> names) {
         var list=elements(raw);
         if(list==null) return bad("Not a list: "+print(raw));
         if(list.size()>256) throw new UnsupportedOperationException("saved item sequence bound");
@@ -213,13 +212,13 @@ final class BlockSavedItems {
         var errors=new ArrayList<String>();
         for(Tag child:list) {
             if(!slotted) {
-                var read=stack(child,Kind.TEMPLATE,depth);
+                var read=stack(child,Kind.TEMPLATE,depth,names);
                 if(read.error!=null) errors.add(read.error);
                 if(read.value!=null) items.add(read.value);
             } else if(child instanceof CompoundTag ent) {
                 var f=ent.children();
                 var slot=f.containsKey("slot") ? integer(f.get("slot"),0,255,"") : bad(missing(ent,"slot"));
-                var item=f.containsKey("item") ? stack(f.get("item"),Kind.TEMPLATE,depth) : bad(missing(ent,"item"));
+                var item=f.containsKey("item") ? stack(f.get("item"),Kind.TEMPLATE,depth,names) : bad(missing(ent,"item"));
                 if(slot.error!=null) errors.add(slot.error);
                 if(item.error!=null) errors.add(item.error);
                 if(slot.value instanceof IntTag at && item.value!=null)
@@ -240,7 +239,7 @@ final class BlockSavedItems {
         if(f.containsKey("items")) put(out,errors,"items",holders(f.get("items"),authenticatedNames));
         if(f.containsKey("count")) put(out,errors,"count",interval(f.get("count")));
         if(f.containsKey("components")) {
-            var exact=components(f.get("components"));
+            var exact=components(f.get("components"),authenticatedNames);
             if(exact.error!=null) errors.add(exact.error);
             if(exact.value instanceof CompoundTag compound && !compound.children().isEmpty())
                 out.put("components",compound);
@@ -361,10 +360,10 @@ final class BlockSavedItems {
     }
     static String identifierError(String input,Id id) { return "Not a valid resource location: "+input+" "+id.error(); }
     static String notMap(Tag t) { return "Not a map: "+print(t); }
-    private static Decoded unit(Tag tag) { return tag instanceof CompoundTag ? ok(EMPTY) : bad(notMap(tag)); }
-    private static Decoded ok(Tag tag) { return new Decoded(tag,null); }
-    private static Decoded bad(String error) { return new Decoded(null,error); }
-    private static Decoded integer(Tag value,int min,int max,String messageStart) {
+    static Decoded unit(Tag tag) { return tag instanceof CompoundTag ? ok(EMPTY) : bad(notMap(tag)); }
+    static Decoded ok(Tag tag) { return new Decoded(tag,null); }
+    static Decoded bad(String error) { return new Decoded(null,error); }
+    static Decoded integer(Tag value,int min,int max,String messageStart) {
         Number n=number(value);
         if(n==null) return bad("Not a number");
         int i=n.intValue();

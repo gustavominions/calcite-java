@@ -65,7 +65,7 @@ public final class BlockEntitySaveOracle {
                 !snbt.substring(parsed.end()).isBlank())
             throw new IllegalArgumentException("`snbt` doesn't parse");
         Tag components=compound.children().get("components");
-        var data=new Reader(compound.children());
+        var data=new Reader(compound.children(),authenticatedNames);
         var result=new HashMap<String,Tag>();
         switch(id.substring(10)) {
             case "comparator" -> result.put("OutputSignal",new IntTag(data.integer("OutputSignal",0)));
@@ -99,7 +99,7 @@ public final class BlockEntitySaveOracle {
         // The probe compares saveWithoutMetadata's additional NBT only. Global load components
         // are independently decoded and reported, but not written to this projection.
         if(components!=null) {
-            var read=BlockSavedItems.components(components);
+            var read=BlockSavedItems.components(components,authenticatedNames);
             if(read.error()!=null) data.failed("components",components,read.error());
         }
         String saved=print(new CompoundTag(result));
@@ -110,7 +110,7 @@ public final class BlockEntitySaveOracle {
     private static Tag itemField(Reader data,String key) {
         Tag value=data.tags.get(key);
         if(value==null) return null;
-        var saved=BlockSavedItems.stack(value);
+        var saved=BlockSavedItems.stack(value,data.names);
         if(saved.error()!=null) data.failed(key,value,saved.error());
         return saved.value();
     }
@@ -320,7 +320,7 @@ public final class BlockEntitySaveOracle {
         int index=0;
         for(Tag entry:list.elements()) {
             Tag value=BlockSavedText.unwrap(entry);
-            var stack=BlockSavedItems.slotted(value);
+            var stack=BlockSavedItems.slotted(value,data.names);
             if(stack.error()!=null) data.problems.add("Failed to decode value '"+print(value)
                     +"' from field 'Items' at index "+index+"': "+stack.error());
             if(stack.value() instanceof CompoundTag tag && tag.children().get("Slot") instanceof ByteTag byteTag) {
@@ -366,7 +366,7 @@ public final class BlockEntitySaveOracle {
         var out=new HashMap<String,Tag>();
         var errors=new ArrayList<String>();
         for(String side:List.of("back","left","right","front")) if(map.children().containsKey(side))
-            BlockSavedItems.put(out,errors,side,BlockSavedItems.template(map.children().get(side)));
+            BlockSavedItems.put(out,errors,side,BlockSavedItems.template(map.children().get(side),data.names));
         if(!out.isEmpty()) result.put("sherds",new CompoundTag(out));
         if(!errors.isEmpty()) data.failed("sherds",raw,BlockSavedItems.join(errors));
     }
@@ -693,7 +693,9 @@ public final class BlockEntitySaveOracle {
     static final class Reader {
         final Map<String,Tag> tags;
         final List<String> problems=new ArrayList<>();
-        Reader(Map<String,Tag> tags) { this.tags=tags; }
+        final Function<String,Set<String>> names;
+        Reader(Map<String,Tag> tags) { this(tags,name -> null); }
+        Reader(Map<String,Tag> tags,Function<String,Set<String>> names) { this.tags=tags; this.names=names; }
 
         private void wrongType(String key,String want,Tag actual) {
             problems.add("Expected field '"+key+"' to contain value of type "+want+", but got "+NBT_NAMES.get(actual.type()));

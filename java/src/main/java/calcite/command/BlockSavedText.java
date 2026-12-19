@@ -23,6 +23,8 @@ public final class BlockSavedText {
 
     public static Projection read(Tag tag) { return read(tag,0); }
 
+    public static boolean hasRegistry(String registry) { return Grammar.VALUE.registries.containsKey(registry); }
+
     public static boolean builtInName(String registry,String id) {
         var names=Grammar.VALUE.registries.get(registry);
         return names!=null && names.contains(id);
