@@ -11,10 +11,12 @@ import tempfile
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from parity_inventory import adapter, invoke, load_reference, require, verify_native_receipt
+from reference_profiles import add_reference_argument
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    add_reference_argument(parser)
     parser.add_argument("--upstream", type=Path, required=True)
     parser.add_argument("--native-adapter", type=Path, required=True)
     parser.add_argument("--native-receipt", type=Path, required=True)
@@ -26,8 +28,9 @@ def main():
     try:
         upstream = args.upstream.resolve()
         native = args.native_adapter.resolve()
-        manifest, _, _, _ = load_reference(upstream)
+        manifest, _, _, reference_hash = load_reference(upstream, args.reference)
         require(verify_native_receipt(args.native_receipt, native, manifest), "verified native receipt required")
+        print(f"Reference {args.reference}: {manifest['source_commit']} (manifest sha256={reference_hash})")
         classpath = os.pathsep.join(str(path.resolve()) for path in args.classes)
         java = [args.java, "-cp", classpath]
         with tempfile.TemporaryDirectory() as temp:
