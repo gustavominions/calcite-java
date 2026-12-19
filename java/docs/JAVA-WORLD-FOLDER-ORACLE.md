@@ -162,3 +162,8 @@ refuse this success-only profile. At 4773 or later there is no rename.
 The pinned corpus has no standalone successful template rename:
 three cases also need region and storage moves, and the fourth has
 a conflicting destination. This slice adds no sealed filefix matches.
+
+The legacy virtual profile also accepts a 4189 metadata-only world with
+exactly the two known stale scratch files under `filefix/`. It drops them
+from the modeled tree only, and refuses any resume marker, directory entries,
+or additional files in this scratch profile. No real file is removed.

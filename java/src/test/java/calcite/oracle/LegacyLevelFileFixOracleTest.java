@@ -105,6 +105,24 @@ public final class LegacyLevelFileFixOracleTest {
                 run("level.dat", text);
                 throw new AssertionError("accepted outside the legacy metadata scope");
             } catch (UnsupportedOperationException expected) { }
+        var primary = Map.of("path", "level.dat", "snbt", LEVEL);
+        var scratch = Map.of("path", "filefix/cow/tmp_1", "text", "old buffer");
+        var candidate = Map.of("path", "filefix/new_world/level.dat", "text", "partial level");
+        Map<String, Object> stale = Map.of("files", List.of(candidate, primary, scratch), "dirs", List.of());
+        equal(run("level.dat", LEVEL), PostLayoutFileFixOracle.run(stale, List.of(), false, false, true));
+        var progress = Map.of("path", "filefix/upgrade_in_progress.json", "text", "");
+        var differentVersion = Map.of("path", "level.dat", "snbt", LEVEL.replace("4189", "4190"));
+        for (var refused : List.<Map<String, Object>>of(
+                Map.of("files", List.of(primary, scratch)),
+                Map.of("files", List.of(primary, scratch, scratch)),
+                Map.of("files", List.of(primary, scratch, candidate, progress)),
+                Map.of("files", List.of(primary, scratch, candidate), "dirs", List.of("filefix/upgrade_in_progress.json")),
+                Map.of("files", List.of(differentVersion, scratch, candidate)))) {
+            try {
+                PostLayoutFileFixOracle.run(refused, List.of(), true, true, true);
+                throw new AssertionError("accepted outside the marker-free scratch scope");
+            } catch (UnsupportedOperationException expected) { }
+        }
         System.out.println("Legacy level metadata: boundaries, spawn, flags, End fight, stock generation and old UUIDs");
     }
 

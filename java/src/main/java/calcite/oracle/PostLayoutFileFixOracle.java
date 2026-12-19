@@ -1,6 +1,7 @@
 package calcite.oracle;
 
 import calcite.wire.NbtCodec.CompoundTag;
+import calcite.wire.NbtCodec.IntTag;
 import calcite.world.CommandSnbtPrefix;
 import calcite.world.LegacyWorldSavedDataPaths;
 import calcite.world.PostLayoutWorldFileFix;
@@ -23,6 +24,7 @@ final class PostLayoutFileFixOracle {
     private static final String RULES = SavedGameRulesFileFix.PATH;
     private static final Set<String> LEVEL_FILES = Set.of(LEVEL, BACKUP);
     private static final Set<String> POST_LAYOUT_FILES = Set.of(LEVEL, BACKUP, RULES);
+    private static final Set<String> STALE_FILES = Set.of("filefix/cow/tmp_1", "filefix/new_world/level.dat");
     private static final Set<String> DIRS = Set.of("data", "data/minecraft");
     private static final List<String> VIRTUAL_SWAP = List.of(
             "INFO File system capabilities: FileSystemCapabilities[atomicMove=true, hardLinks=true]",
@@ -37,7 +39,31 @@ final class PostLayoutFileFixOracle {
     private PostLayoutFileFixOracle() {}
 
     static Map<String, Object> run(Map<String, Object> input, List<byte[]> blobs, boolean postLayout, boolean splitLevel, boolean legacy) {
+        if (legacy && input.get("files") instanceof List<?> files && files.stream().anyMatch(
+                file -> file instanceof Map<?, ?> row && STALE_FILES.contains(String.valueOf(row.get("path")))))
+            return stale(input, files, blobs);
         return GeneratedStructureFileFixOracle.run(input, filtered -> metadata(filtered, blobs, postLayout, splitLevel, legacy));
+    }
+
+    // A resume marker changes the native plan. Only mask this complete, uncommitted
+    // scratch shape; arbitrary journal contents or real save files are not handled here.
+    private static Map<String, Object> stale(Map<String, Object> input, List<?> files, List<byte[]> blobs) {
+        if (files.size() != 3 || !List.of().equals(input.getOrDefault("dirs", List.of()))) throw outside();
+        var scratch = new HashSet<String>();
+        Map<?, ?> level = null;
+        for (Object file : files) {
+            if (!(file instanceof Map<?, ?> row) || !(row.get("path") instanceof String path)) throw outside();
+            if (LEVEL.equals(path) && level == null) {
+                level = row;
+            } else if (!STALE_FILES.contains(path) || !scratch.add(path) || !row.keySet().equals(Set.of("path", "text"))
+                    || !(row.get("text") instanceof String value) || value.length() > 65_536) throw outside();
+        }
+        if (level == null || !(level.get("snbt") instanceof String text) || text.length() > 65_536
+                || !(compound(text).children().get("Data") instanceof CompoundTag data)
+                || !new IntTag(4189).equals(data.children().get("DataVersion"))) throw outside();
+        var clean = new LinkedHashMap<>(input);
+        clean.put("files", List.of(level));
+        return legacy(clean, blobs);
     }
 
     private static Map<String, Object> metadata(Map<String, Object> input, List<byte[]> blobs,
