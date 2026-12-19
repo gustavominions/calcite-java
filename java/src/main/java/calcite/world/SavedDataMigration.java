@@ -12,7 +12,7 @@ import java.util.Set;
 
 public final class SavedDataMigration {
     private static final Map<String,Integer> LAST_FIX=Map.of("raids",4309,"forced_chunks",4309,
-            "random_sequences",3565,"world_border",4657,"map_index",1925);
+            "random_sequences",3565,"world_border",4657,"map_index",1925,"world_gen_settings",4541);
     private static final Set<String> PLAIN_KINDS=Set.of("command_storage", "ender_dragon_fight", "game_rules",
             "scheduled_events", "stopwatches", "wandering_trader", "weather", "world_clocks");
     private static final Set<String> PLAIN_PATHS=Set.of("custom_boss_events", "ender_dragon_fight", "game_rules",
@@ -66,6 +66,10 @@ public final class SavedDataMigration {
         } else if(data instanceof CompoundTag body) {
             var fields=copy(body);
             switch(kind) {
+                case "world_gen_settings" -> {
+                    updated = HistoricalWorldgenSettings.upgrade(body, Math.max(2551,from), Math.min(4541,to));
+                    return withData(root, updated, warnings);
+                }
                 case "raids" -> {
                     if(applies(2514,from,to)&&fields.containsKey("Raids")) {
                         var raids=fields.remove("Raids");
@@ -99,6 +103,12 @@ public final class SavedDataMigration {
         var outer=copy(root);
         outer.remove("data");
         outer.put("data",updated);
+        return new Result(new CompoundTag(outer),warnings);
+    }
+
+    private static Result withData(CompoundTag root, Tag data, List<String> warnings) {
+        var outer=copy(root);
+        outer.put("data",data);
         return new Result(new CompoundTag(outer),warnings);
     }
 
