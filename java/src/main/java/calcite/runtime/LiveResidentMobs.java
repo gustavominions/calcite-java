@@ -5,6 +5,7 @@ import calcite.game.EntityNumbers;
 import calcite.game.Vec3;
 import calcite.wire.NbtCodec.*;
 import calcite.world.ChunkPos;
+import calcite.world.WorldgenRandom;
 import java.io.IOException;
 import java.util.*;
 import java.util.function.IntSupplier;
@@ -28,7 +29,9 @@ final class LiveResidentMobs {
     record Spawn(int entity,UUID uuid,String type,Vec3 position,float yaw,int color,boolean baby) {}
     private record Player(int entity,Vec3 position,Aabb box) {}
     private static final class Mob {
-        final int id;final UUID uuid;final String name;final Type type;final CompoundTag original;int color;final boolean sheared,ageLocked;
+        final int id;final UUID uuid;final String name;final Type type;final CompoundTag original;
+        int color;boolean sheared;final boolean ageLocked;
+        WorldgenRandom.Legacy woolRandom;
         Vec3 pos,velocity;float yaw,health;boolean ground;int age,death,wander,noAction,lifeAge,love,mateTicks;
         long hearts;UUID mate,loveCause;
         double dx,dz;
@@ -168,6 +171,22 @@ final class LiveResidentMobs {
         if(mob==null||mob.id!=target.entity()||!mob.name.equals("minecraft:sheep")||mob.health<=0
                 ||mob.sheared||mob.color==color)return false;
         mob.color=color;dirty.add(mob.column());return true;
+    }
+    Optional<WorldgenRandom.Legacy> shearingRandom(Target target){
+        var mob=shearable(target);
+        if(mob==null)return Optional.empty();
+        return Optional.of(mob.woolRandom==null?new WorldgenRandom.Legacy(mob.uuid.getLeastSignificantBits())
+                :WorldgenRandom.Legacy.fromRaw(mob.woolRandom.rawSeed()));
+    }
+    void shear(Target target,WorldgenRandom.Legacy random){
+        var mob=shearable(target);
+        if(mob==null)throw new IllegalStateException("reserved sheep is no longer shearable");
+        mob.woolRandom=random;mob.sheared=true;dirty.add(mob.column());
+    }
+    private Mob shearable(Target target){
+        var mob=mobs.get(target.uuid());
+        return mob!=null&&mob.id==target.entity()&&mob.name.equals("minecraft:sheep")&&mob.health>0
+                &&!mob.baby()&&!mob.sheared?mob:null;
     }
     private static boolean food(String type,int item){
         String name=calcite.world.StockItemData.name(item);

@@ -16,6 +16,7 @@ import calcite.wire.ScalarItemStacks.Stack;
 import calcite.world.ChunkPos;
 import calcite.world.ItemEntityAnvil;
 import calcite.world.StockItemData;
+import calcite.world.WorldgenRandom;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -298,8 +299,42 @@ public final class LiveItemEntities {
         if(!(items.effective(stack,Component.DYE) instanceof ScalarItemStacks.DyeColor dye))return null;
         if(!mobs.dye(target,dye.ordinal()))return null;
         pendingTransfers=true;
+        return residentSound(target,"minecraft:item.dye.use");
+    }
+    ResidentSound shearSheep(LiveResidentMobs.Target target)throws IOException{
+        check();
+        var random=mobs.shearingRandom(target).orElse(null);
+        if(random==null)return null;
+        var at=target.position();var woolAt=new Vec3(at.x(),at.y()+1,at.z());
+        var column=columnOf(woolAt);
+        if(!world.available(column))return null;
+        activate(column);
+        String color=ScalarItemStacks.DyeColor.values()[target.color()].saved();
+        int wool=StockItemData.id("minecraft:"+color+"_wool");
+        var saved=StockItemData.toSavedPlay(new Stack(wool,1,List.of()));
+        if(saved==null)return null;
+        // stock shearing/sheep/<color> rolls one wool per roll
+        int count=1+java.util.concurrent.ThreadLocalRandom.current().nextInt(3);
+        var staged=new ArrayList<Item>(count);var reserved=new HashSet<UUID>();
+        for(int i=0;i<count;i++){
+            float vx=(random.nextFloat()-random.nextFloat())*.1f;
+            float vy=random.nextFloat()*.05f;
+            float vz=(random.nextFloat()-random.nextFloat())*.1f;
+            var drop=createItem(null,saved,woolAt,new Vec3(0,0,0),10);
+            if(!reserved.add(drop.uuid))throw new IOException("duplicate reserved wool item UUID");
+            var itemRandom=new WorldgenRandom.Legacy(drop.uuid.getLeastSignificantBits());
+            drop.velocity=new Vec3(itemRandom.nextDouble()*.2-.1+vx,.2+vy,itemRandom.nextDouble()*.2-.1+vz);
+            staged.add(drop);
+        }
+        var sound=residentSound(target,"minecraft:entity.sheep.shear");
+        mobs.shear(target,random);
+        new BlockDrops(column,staged).commit();
+        return sound;
+    }
+    private ResidentSound residentSound(LiveResidentMobs.Target target,String sound)throws IOException{
+        var items=ScalarItemStacks.builtin();
         long seed=RegionCounters.mix(soundSeeds+=RegionCounters.GOLDEN);
-        var holder=new calcite.wire.PlaySoundPackets.Registered(items.stockBreakSoundId("minecraft:item.dye.use"));
+        var holder=new calcite.wire.PlaySoundPackets.Registered(items.stockBreakSoundId(sound));
         var packet=new calcite.wire.PlaySoundPackets.FromEntity(holder,calcite.wire.PlaySoundPackets.Source.PLAYERS,
                 target.entity(),1,1,seed).encode();
         return new ResidentSound(target.position(),packet);

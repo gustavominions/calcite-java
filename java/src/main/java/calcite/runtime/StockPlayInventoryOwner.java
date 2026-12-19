@@ -268,19 +268,25 @@ public final class StockPlayInventoryOwner {
     }
     /** Wear the observed tool after a successful ordinary break. */
     void wearHeld(Stack observed,int amount) {
+        wearInHand(0,observed,amount);
+    }
+    boolean wearInHand(int hand,Stack observed,int amount) {
         check();
-        if(observed==null||amount<=0||!Objects.equals(held(),observed)
+        int slot=hand==1?45:36+selected;
+        if(observed==null||amount<=0||!Objects.equals(inventory.menuSlot(slot),observed)
                 ||items.effective(observed,Component.UNBREAKABLE)!=null
-                ||!(items.effective(observed,Component.MAX_DAMAGE) instanceof NumberValue max))return;
+                ||!(items.effective(observed,Component.MAX_DAMAGE) instanceof NumberValue max)||max.value()<=0)return false;
         amount=StockEnchantments.wear(observed,amount);
-        if(amount==0)return;
+        if(amount==0)return false;
         int old=items.effective(observed,Component.DAMAGE) instanceof NumberValue n?n.value():0;
         long next=(long)old+amount;
-        if(next>=max.value()){inventory.setMenuSlot(36+selected,null);return;}
         var patch=new java.util.LinkedHashMap<Component,ScalarItemStacks.Change>();
         for(var change:observed.patch())patch.put(change.component(),change);
-        patch.put(Component.DAMAGE,new ScalarItemStacks.Change(Component.DAMAGE,new NumberValue((int)next)));
-        inventory.changeMenuSlot(36+selected,new Stack(observed.item(),observed.count(),List.copyOf(patch.values())));
+        patch.put(Component.DAMAGE,new ScalarItemStacks.Change(Component.DAMAGE,new NumberValue((int)Math.min(next,max.value()))));
+        if(next>=max.value())inventory.setMenuSlot(slot,observed.count()==1?null:
+                new Stack(observed.item(),observed.count()-1,List.copyOf(patch.values())));
+        else inventory.changeMenuSlot(slot,new Stack(observed.item(),observed.count(),List.copyOf(patch.values())));
+        return true;
     }
     /** Detached death plan. Crafting results are derived and never counted as stock. */
     final class DeathPlan {
