@@ -104,7 +104,7 @@ public final class StockItemData {
         }
         Map<?, ?> patch = rawPatch instanceof CompoundTag tag ? tag.children() : rawPatch instanceof Map<?, ?> m ? m : null;
         if (patch == null) return Read.unsupported("component patch is not a supported map");
-        if (patch.size() > 16) return Read.unsupported("stock component patch exceeds implementation bound");
+        if (patch.size() > (tree.extended ? ScalarItemStacks.DETACHED_PATCH_BUDGET : ScalarItemStacks.PATCH_BUDGET)) return Read.unsupported("stock component patch exceeds implementation bound");
         var changes = new ArrayList<Change>();
         var seen = EnumSet.noneOf(Component.class);
         String diagnostic = null;
@@ -289,7 +289,8 @@ public final class StockItemData {
                 if (variant == null) why = nbt ? "Not a string" : "Not a string: " + display(value, false);
                 else {
                     typed = type.variant().fromSaved(variant);
-                    if (typed == null) why = "Unknown element name: " + variant;
+                    if (typed == null) why = type.variant().registry() == null ? "Unknown element name: " + variant
+                            : "Failed to get element " + whole(variant) + " from registry minecraft:" + type.variant().registry();
                 }
             } else if (type == Component.MAP_ID) {
                 Integer id = intValue(value, nbt);

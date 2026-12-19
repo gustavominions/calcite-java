@@ -23,7 +23,7 @@ import java.util.UUID;
  * Unknown or nested components never become empty items or opaque pass-through bytes.
  */
 public final class ScalarItemStacks {
-    private static final int PATCH_BUDGET = 16;
+    public static final int PATCH_BUDGET = 16, DETACHED_PATCH_BUDGET = 24;
     public static final int BUNDLE_DEPTH = 2, BUNDLE_ENTRIES = 16, STOCK_TREE_NODES = 64, CONTAINER_WIDTH = 256;
     public static final int ITEM_LITERAL_UNITS = 128, ITEM_LORE_LINES = 16, ITEM_LITERAL_SIBLINGS = 16;
     private static final NbtCodec.Limits ITEM_LABEL_READ = new NbtCodec.Limits(3, 20, 6700, ITEM_LITERAL_SIBLINGS);
@@ -68,6 +68,21 @@ public final class ScalarItemStacks {
         SHEEP_COLOR("sheep/color", StockAnimalVariant.DYE),
         SHULKER_COLOR("shulker/color", StockAnimalVariant.DYE),
         CUSHION_COLOR("cushion/color", StockAnimalVariant.DYE),
+        VILLAGER_VARIANT("villager/variant", StockAnimalVariant.VILLAGER_VARIANT),
+        WOLF_VARIANT("wolf/variant", StockAnimalVariant.WOLF_VARIANT),
+        WOLF_SOUND_VARIANT("wolf/sound_variant", StockAnimalVariant.WOLF_SOUND_VARIANT),
+        PIG_VARIANT("pig/variant", StockAnimalVariant.PIG_VARIANT),
+        PIG_SOUND_VARIANT("pig/sound_variant", StockAnimalVariant.PIG_SOUND_VARIANT),
+        COW_VARIANT("cow/variant", StockAnimalVariant.COW_VARIANT),
+        COW_SOUND_VARIANT("cow/sound_variant", StockAnimalVariant.COW_SOUND_VARIANT),
+        CHICKEN_VARIANT("chicken/variant", StockAnimalVariant.CHICKEN_VARIANT),
+        CHICKEN_SOUND_VARIANT("chicken/sound_variant", StockAnimalVariant.CHICKEN_SOUND_VARIANT),
+        ZOMBIE_NAUTILUS_VARIANT("zombie_nautilus/variant", StockAnimalVariant.ZOMBIE_NAUTILUS_VARIANT),
+        FROG_VARIANT("frog/variant", StockAnimalVariant.FROG_VARIANT),
+        CAT_VARIANT("cat/variant", StockAnimalVariant.CAT_VARIANT),
+        CAT_SOUND_VARIANT("cat/sound_variant", StockAnimalVariant.CAT_SOUND_VARIANT),
+        PAINTING_VARIANT("painting/variant", StockAnimalVariant.PAINTING_VARIANT),
+        PROVIDES_POTTERY_PATTERN("provides_pottery_pattern", StockAnimalVariant.PROVIDES_POTTERY_PATTERN),
         CUSTOM_MODEL_DATA("custom_model_data", true), TOOLTIP_STYLE("tooltip_style", true), NOTE_BLOCK_SOUND("note_block_sound", true),
         CUSTOM_DATA("custom_data", true), BUCKET_ENTITY_DATA("bucket_entity_data", true), BLOCK_STATE("block_state", true);
 
@@ -280,7 +295,7 @@ public final class ScalarItemStacks {
         public Stack {
             if (item < 0 || count < 1 || count > 99) throw new IllegalArgumentException("bad scalar stack item/count");
             patch = List.copyOf(patch);
-            if (patch.size() > PATCH_BUDGET) throw new IllegalArgumentException("scalar component patch exceeds bound");
+            if (patch.size() > DETACHED_PATCH_BUDGET) throw new IllegalArgumentException("scalar component patch exceeds bound");
         }
     }
 
@@ -429,6 +444,7 @@ public final class ScalarItemStacks {
     private Stack normalize(Stack stack, View view) throws ProtocolException {
         if (stack == null) return null;
         ItemFacts defaults = knownItem(stack.item());
+        if (stack.patch().size() > patchBudget(view)) throw new ProtocolException("scalar component patch exceeds bound");
         var changes = new LinkedHashMap<Component, Value>();
         for (Change c : stack.patch()) {
             if (!allowed(c.component(), view)) throw new ProtocolException("component outside the selected item projection");
@@ -480,8 +496,9 @@ public final class ScalarItemStacks {
             item = r.varInt();
         }
         ItemFacts defaults = knownItem(item);
-        int adding = r.count(PATCH_BUDGET), removing = r.count(PATCH_BUDGET);
-        if (adding + removing > PATCH_BUDGET) throw new ProtocolException("scalar component patch exceeds bound");
+        int patchBound = patchBudget(view);
+        int adding = r.count(patchBound), removing = r.count(patchBound);
+        if (adding + removing > patchBound) throw new ProtocolException("scalar component patch exceeds bound");
         var changes = new LinkedHashMap<Component, Value>();
         for (int n = 0; n < adding; n++) {
             Component type = knownComponent(r.varInt(), view);
@@ -536,7 +553,10 @@ public final class ScalarItemStacks {
             case DYE, BASE_COLOR -> DyeColor.fromWire(r.varInt());
             case WOLF_COLLAR, FOX_VARIANT, SALMON_SIZE, PARROT_VARIANT, TROPICAL_FISH_PATTERN,
                     TROPICAL_FISH_BASE_COLOR, TROPICAL_FISH_PATTERN_COLOR, MOOSHROOM_VARIANT, RABBIT_VARIANT,
-                    HORSE_VARIANT, LLAMA_VARIANT, AXOLOTL_VARIANT, CAT_COLLAR, SHEEP_COLOR, SHULKER_COLOR, CUSHION_COLOR -> key.variant().fromWire(r.varInt());
+                    HORSE_VARIANT, LLAMA_VARIANT, AXOLOTL_VARIANT, CAT_COLLAR, SHEEP_COLOR, SHULKER_COLOR, CUSHION_COLOR,
+                    VILLAGER_VARIANT, WOLF_VARIANT, WOLF_SOUND_VARIANT, PIG_VARIANT, PIG_SOUND_VARIANT,
+                    COW_VARIANT, COW_SOUND_VARIANT, CHICKEN_VARIANT, CHICKEN_SOUND_VARIANT, ZOMBIE_NAUTILUS_VARIANT,
+                    FROG_VARIANT, CAT_VARIANT, CAT_SOUND_VARIANT, PAINTING_VARIANT, PROVIDES_POTTERY_PATTERN -> key.variant().fromWire(r.varInt());
             case DYED_COLOR -> new DyedColor(r.i32());
             case BREAK_SOUND -> {
                 int holder = r.varInt();
@@ -897,7 +917,10 @@ public final class ScalarItemStacks {
             case BLOCK_STATE -> v instanceof StockItemMetadata.Properties;
             case WOLF_COLLAR, FOX_VARIANT, SALMON_SIZE, PARROT_VARIANT, TROPICAL_FISH_PATTERN,
                     TROPICAL_FISH_BASE_COLOR, TROPICAL_FISH_PATTERN_COLOR, MOOSHROOM_VARIANT, RABBIT_VARIANT,
-                    HORSE_VARIANT, LLAMA_VARIANT, AXOLOTL_VARIANT, CAT_COLLAR, SHEEP_COLOR, SHULKER_COLOR, CUSHION_COLOR -> v instanceof StockAnimalVariant.Choice choice && choice.family() == type.variant();
+                    HORSE_VARIANT, LLAMA_VARIANT, AXOLOTL_VARIANT, CAT_COLLAR, SHEEP_COLOR, SHULKER_COLOR, CUSHION_COLOR,
+                    VILLAGER_VARIANT, WOLF_VARIANT, WOLF_SOUND_VARIANT, PIG_VARIANT, PIG_SOUND_VARIANT,
+                    COW_VARIANT, COW_SOUND_VARIANT, CHICKEN_VARIANT, CHICKEN_SOUND_VARIANT, ZOMBIE_NAUTILUS_VARIANT,
+                    FROG_VARIANT, CAT_VARIANT, CAT_SOUND_VARIANT, PAINTING_VARIANT, PROVIDES_POTTERY_PATTERN -> v instanceof StockAnimalVariant.Choice choice && choice.family() == type.variant();
             case DYED_COLOR -> v instanceof DyedColor;
             case BREAK_SOUND -> v instanceof BreakSound sound && sound.soundId() >= 0;
         };
@@ -931,6 +954,10 @@ public final class ScalarItemStacks {
         var c = componentsById[id];
         if (c == null || !allowed(c, view)) throw new UnsupportedStack("item component outside the selected subset");
         return c;
+    }
+
+    private static int patchBudget(View view) {
+        return view == View.STOCK_MODELS ? DETACHED_PATCH_BUDGET : PATCH_BUDGET;
     }
 
     private static boolean composedLabels(View view) {
@@ -1062,6 +1089,12 @@ public final class ScalarItemStacks {
                     default -> Map.of();
                 };
                 if (!blockProperties.isEmpty()) defaults.put(Component.BLOCK_STATE,new StockItemMetadata.Properties(blockProperties));
+                if (key.endsWith("_pottery_sherd")) {
+                    var pattern = StockAnimalVariant.PROVIDES_POTTERY_PATTERN.fromSaved(
+                            key.substring(10, key.length() - "_pottery_sherd".length()));
+                    require(pattern != null, "typed stock pottery prototype");
+                    defaults.put(Component.PROVIDES_POTTERY_PATTERN, pattern);
+                }
                 if (key.startsWith("minecraft:") && key.endsWith("_dye")) {
                     var dye = DyeColor.fromSaved(key.substring(10, key.length() - 4));
                     require(dye != null, "typed stock dye prototype");
