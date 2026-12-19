@@ -38,7 +38,9 @@ public final class HistoricalStructureData {
         if (m.get("entities") instanceof ListTag entities)
             m.put("entities",map(entities,entry -> entry(entry,v -> {
                 if (from >= HistoricalEarlyData.LAST) {
-                    Tag migrated = HistoricalEraPipeline.entityWithItems(v,from,to);
+                    Tag migrated = from >= 1519 ? HistoricalEntitySidecarFix.entity(v,from,to,0)
+                            : HistoricalEraPipeline.entityWithItems(v,from,to);
+                    if (from >= 1519) return migrated;
                     if (from >= 4301 || to < 4301 || !(v instanceof CompoundTag old)
                             || !(migrated instanceof CompoundTag current) || !stableGear(old)) return migrated;
                     var fields = new LinkedHashMap<>(current.children());

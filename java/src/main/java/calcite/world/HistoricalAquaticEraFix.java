@@ -16,6 +16,9 @@ import java.util.function.UnaryOperator;
  * The caller composes other stages and nested item types separately. No version stamp is changed.
  */
 public final class HistoricalAquaticEraFix {
+    public static final class UnloadableEntity extends IllegalArgumentException {
+        private UnloadableEntity(String message) { super(message); }
+    }
     private HistoricalAquaticEraFix() {}
     private static final List<String> CATS = List.of("tabby","black","red","siamese","british",
             "calico","persian","ragdoll","white","jellie","all_black");
@@ -87,7 +90,7 @@ public final class HistoricalAquaticEraFix {
             Tag value = fields.get("Variant");
             Integer n = integer(value);
             if (n != null && (n < 0 || n >= FROGS.size()))
-                throw new NullPointerException("Cannot invoke \"String.isEmpty()\" because \"data\" is null");
+                throw new UnloadableEntity("Cannot invoke \"String.isEmpty()\" because \"data\" is null");
             fields.put("variant",n == null ? value : new StringTag("minecraft:" + FROGS.get(n)));
         }
         if (crosses(from,to,3090) && kind.equals("minecraft:painting")) {

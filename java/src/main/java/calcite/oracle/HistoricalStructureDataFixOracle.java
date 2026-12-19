@@ -3,6 +3,7 @@ package calcite.oracle;
 import calcite.wire.MinecraftProtocol;
 import calcite.wire.NbtCodec.*;
 import calcite.world.CommandSnbtPrefix;
+import calcite.world.HistoricalAquaticEraFix;
 import calcite.world.HistoricalBlockState;
 import calcite.world.HistoricalEraPipeline;
 import calcite.world.HistoricalItemText;
@@ -66,7 +67,9 @@ final class HistoricalStructureDataFixOracle {
                 }
                 fixed = HistoricalStructureData.upgrade(root,from,to);
             }
-            catch (HistoricalStructureData.UnloadableTemplate malformed) { return Map.of("loads",false); }
+            catch (HistoricalStructureData.UnloadableTemplate | HistoricalAquaticEraFix.UnloadableEntity malformed) {
+                return Map.of("loads",false);
+            }
             if (fixed.equals(root)) throw outside();
             return Map.of("snbt",CommandSnbtPrefix.print(fixed));
         } catch (IllegalArgumentException malformed) {
@@ -197,13 +200,25 @@ final class HistoricalStructureDataFixOracle {
         }
         if (!(raw instanceof CompoundTag entity)) return false;
         if (!HistoricalEraPipeline.readsEntity(raw,from))
-            return HistoricalStructureData.stockChoice(raw);
+            return entity.children().get("id") instanceof StringTag && !entity.children().containsKey("calcite:unread");
         if (!HistoricalTerrainDataFixOracle.supportedEntity(raw,from) && !ordinaryStableGear(entity)
+                && !(from >= 1519 && ordinaryEquipmentTree(entity,from))
                 && !ordinaryLegacyArrow(entity,from)) return false;
-        String kind = id(entity);
-        if (kind.equals("frog") && from < 3087 && entity.children().get("Variant") instanceof IntTag n)
-            return n.value() >= 0 && n.value() <= 2;
         return true;
+    }
+
+    private static boolean ordinaryEquipmentTree(CompoundTag entity,int from) {
+        var fields = entity.children();
+        if (fields.containsKey("Riding") || fields.containsKey("Trident") || fields.containsKey("Potion")) return false;
+        for (String key : List.of("ArmorItems","HandItems")) {
+            Tag slots = fields.get(key);
+            if (slots != null && (!(slots instanceof ListTag list) || !list.elements().stream().allMatch(v ->
+                    v instanceof CompoundTag item && !item.children().containsKey("")))) return false;
+        }
+        Tag riders = fields.get("Passengers");
+        return riders == null || riders instanceof ListTag list && list.elements().stream().allMatch(v ->
+                v instanceof CompoundTag rider && HistoricalEraPipeline.readsEntity(rider,from)
+                        && ordinaryEquipmentTree(rider,from));
     }
 
     private static boolean ordinaryLegacyArrow(CompoundTag entity,int from) {
