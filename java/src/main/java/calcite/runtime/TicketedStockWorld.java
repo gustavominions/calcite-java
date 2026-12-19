@@ -213,6 +213,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
     }
 
     private void tickAt(boolean normal)throws IOException {
+        level.ageTickets(normal);
         simulation.tickAt(normal,timeline.gameTime,spec.workPerTick());
         if(items==null)return;
         var full=level.fullDemand();
@@ -308,8 +309,8 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         public void restoreSavedTickets(SavedWorldStart save)throws IOException {
             check();
             for(var entry:dimensions.entrySet()){
-                var loaded=TicketSavedData.stockForced(save.stockChunkTickets(entry.getKey()));
-                entry.getValue().level.restoreForced(loaded.positions());
+                var loaded=TicketSavedData.stockTickets(save.stockChunkTickets(entry.getKey()));
+                entry.getValue().level.restoreTickets(loaded.tickets());
                 if(loaded.skipped()>0)System.err.println("Skipped "+loaded.skipped()+
                         " unsupported saved chunk ticket entries in "+entry.getKey());
             }

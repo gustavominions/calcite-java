@@ -138,6 +138,14 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
 
     public int buffered(){check();return work.size();}
 
+    boolean readyForTicketExpiry(ChunkPos position){
+        check();
+        var demand=tickets.fullDemand(position.pack()).orElse(null);
+        if(demand==null)return true;
+        var current=work.get(position);
+        return current!=null&&current.demand.equals(demand)&&(current.full!=null||current.failure!=null);
+    }
+
     @Override public Optional<ChunkPacket> ready(ChunkPos position){
         check();
         var current=work.get(position);

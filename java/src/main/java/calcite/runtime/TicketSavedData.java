@@ -18,36 +18,59 @@ final class TicketSavedData {
     record Decoded(ChunkTickets data,boolean present,List<String> messages){}
     record Seq(char type,List<Object> items){}
     private static final String PREFIX="Failed to parse saved data for 'SavedDataType[minecraft:chunk_tickets]': ";
-    record StockForced(List<ChunkPos> positions,int skipped) {}
+    record Restored(ChunkPos position,Ticket ticket) {}
+    record StockTickets(List<Restored> tickets,int skipped) {}
 
-    /** The standard persistent /forceload tickets from an already decoded saved-data envelope. */
-    static StockForced stockForced(CompoundTag data)throws IOException {
+    /** The stock persistent tickets from an already decoded saved-data envelope. */
+    static StockTickets stockTickets(CompoundTag data)throws IOException {
         final int worldEdgeChunk=29_999_984>>4;
         var entries=data.children().get("tickets");
-        if(entries==null)return new StockForced(List.of(),0);
-        if(!(entries instanceof ListTag list))return new StockForced(List.of(),1);
+        if(entries==null)return new StockTickets(List.of(),0);
+        if(!(entries instanceof ListTag list))return new StockTickets(List.of(),1);
         var deactivated=new ChunkTickets((simulation,chunk,level,decreased)->{});
         var unique=new HashSet<Long>();
         int skipped=0;
         for(var entry:list.elements()){
             if(!(entry instanceof CompoundTag ticket)){skipped++;continue;}
             var fields=ticket.children();
-            if(!(fields.get("type") instanceof StringTag type)||
-                    !(type.value().equals("forced")||type.value().equals("minecraft:forced"))||
-                    !(fields.get("level") instanceof IntTag level)||level.value()!=ChunkDistanceManager.ENTITY_LEVEL||
+            if(!(fields.get("type") instanceof StringTag name)||
+                    !(fields.get("level") instanceof IntTag level)||
                     !(fields.get("chunk_pos") instanceof IntArrayTag array)){
                 skipped++;continue;
+            }
+            var kind=switch(name.value()){
+                case "forced","minecraft:forced" -> Type.FORCED;
+                case "portal","minecraft:portal" -> Type.PORTAL;
+                default -> null;
+            };
+            int expected=kind==Type.PORTAL?ChunkDistanceManager.FULL_LEVEL-3:ChunkDistanceManager.ENTITY_LEVEL;
+            if(kind==null||level.value()!=expected){skipped++;continue;}
+            long left=0;
+            if(kind==Type.PORTAL&&fields.containsKey("ticks_left")){
+                left=switch(fields.get("ticks_left")){
+                    case ByteTag n -> n.value();
+                    case ShortTag n -> n.value();
+                    case IntTag n -> n.value();
+                    case LongTag n -> n.value();
+                    default -> -1;
+                };
+                if(left<0||left>kind.timeout){skipped++;continue;}
             }
             var coordinates=array.value();
             if(coordinates.length!=2||Math.abs((long)coordinates[0])>=worldEdgeChunk||Math.abs((long)coordinates[1])>=worldEdgeChunk){
                 skipped++;continue;
             }
             long packed=new ChunkPos(coordinates[0],coordinates[1]).pack();
-            if(!unique.add(packed))continue;
-            if(unique.size()>256)throw new IOException("too many saved forced chunks for this stock runtime");
-            deactivated.restore(packed,new Ticket(Type.FORCED,level.value()));
+            unique.add(packed);
+            if(unique.size()>256)throw new IOException("too many saved ticket anchors for this stock runtime");
+            var restored=new Ticket(kind,level.value(),left);
+            var at=deactivated.tickets(packed,true);
+            if(kind==Type.FORCED&&at.stream().anyMatch(existing->existing.type()==kind))continue;
+            if(at.size()>=16){skipped++;continue;}
+            deactivated.restore(packed,restored);
         }
-        return new StockForced(deactivated.chunks(true).stream().map(ChunkPos::unpack).toList(),skipped);
+        return new StockTickets(deactivated.chunks(true).stream().flatMap(key->deactivated.tickets(key,true).stream()
+                .map(ticket->new Restored(ChunkPos.unpack(key),ticket))).toList(),skipped);
     }
 
     private static final class Reader{

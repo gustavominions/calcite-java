@@ -40,6 +40,9 @@ public final class ChunkTickets {
     public boolean dirty(){return dirty;}
     public void markSaved(){dirty=false;}
     public boolean hasTickets(){return !active.index.isEmpty();}
+    public boolean hasTimedTickets(){
+        return active.values.values().stream().flatMap(List::stream).anyMatch(t->t.type.timeout!=0);
+    }
     public boolean keepsDimensionActive(){return active.values.values().stream().flatMap(List::stream).anyMatch(t->t.type.flag(ACTIVE));}
     public List<Long> chunks(boolean deactivated){return List.copyOf((deactivated?inactive:active).index.keySet());}
     public List<Long> forcedChunks(){return List.copyOf(forced.keySet());}

@@ -273,6 +273,13 @@ public final class ChunkDistanceManager {
         return Optional.of(new Demand(holder.serial, holder.blockEpoch));
     }
 
+    /** Age the active timers before applying their changes to the dimension's distance graph. */
+    public boolean ageTickets(LongPredicate mayExpire) {
+        if(!tickets.hasTimedTickets())return false;
+        tickets.purge(Objects.requireNonNull(mayExpire));
+        return true;
+    }
+
     /** Begin the level's distance pass; frozen simulation updates holders but does not age tickets. */
     public boolean beginTicketPass(boolean runsNormally, LongPredicate mayExpire) {
         if (runsNormally) tickets.purge(Objects.requireNonNull(mayExpire));

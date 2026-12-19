@@ -146,13 +146,15 @@ public final class TicketedStockLevel implements AutoCloseable {
             players.put(entity,new Player(at,holds));dirty=true;
         }
     }
-    void restoreForced(java.util.List<ChunkPos> positions){
+    void restoreTickets(java.util.List<TicketSavedData.Restored> restored){
         check();
-        for(var at:positions){
-            var ticket=new calcite.game.ChunkTickets.Ticket(calcite.game.ChunkTickets.Type.FORCED,
-                    ChunkDistanceManager.ENTITY_LEVEL);
-            if(graph.addTicket(at.pack(),ticket))dirty=true;
-        }
+        for(var saved:restored)if(graph.addTicket(saved.position().pack(),saved.ticket()))dirty=true;
+        settleBetweenTicks();
+    }
+
+    void ageTickets(boolean runsNormally){
+        check();
+        if(runsNormally&&graph.ageTickets(key->chunks.readyForTicketExpiry(ChunkPos.unpack(key))))dirty=true;
         settleBetweenTicks();
     }
 
