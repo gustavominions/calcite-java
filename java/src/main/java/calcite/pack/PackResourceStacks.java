@@ -35,6 +35,10 @@ public final class PackResourceStacks {
             this.filter = List.copyOf(filter);
         }
 
+        Pack<T> withFilter(List<Block> blocks) {
+            return new Pack<>(entries, blocks);
+        }
+
         private boolean blocks(Id id) {
             boolean namespace = false, path = false;
             for (Block rule : filter) {

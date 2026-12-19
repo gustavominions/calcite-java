@@ -9,6 +9,7 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -38,10 +39,11 @@ public final class DirectoryPackProbe {
     private static final boolean WINDOWS = File.separatorChar == '\\';
     private final List<Found> builtins;
 
-    private record InvalidPath(String namespace, String path) {}
+    private record MetadataDocument(PackMetadata.Result decoded, Map<?, ?> fields) {}
+    private record InvalidPath(String namespace, String path, boolean archive) {}
 
     private record Found(String id, PackOrder.Source source, PackMetadata meta, PackResourceStacks.Pack<byte[]> resources,
-                         List<PackOrder.Line> namespaceWarnings, List<InvalidPath> invalidPaths) {
+                         List<PackOrder.Line> namespaceWarnings, List<InvalidPath> invalidPaths, Map<?, ?> fields) {
         PackOrder.Found descriptor() { return new PackOrder.Found(id, source, meta.features()); }
     }
 
@@ -85,17 +87,18 @@ public final class DirectoryPackProbe {
         var found = new ArrayList<Found>();
         found.add(new Found("vanilla", PackOrder.Source.BUILT_IN,
                 new PackMetadata("{\"translate\":\"dataPack.vanilla.description\"}",
-                        PackFormat.Compatibility.COMPATIBLE, 1, List.of()), resources(normal), List.of(), List.of()));
+                        PackFormat.Compatibility.COMPATIBLE, 1, List.of()), resources(normal), List.of(), List.of(), Map.of()));
         for (var bundle : bundles.entrySet()) {
             var id = bundle.getKey();
             var raw = bundle.getValue().get(META);
             if (raw == null) throw new IOException("bundled pack has no metadata: " + id);
-            var result = metadata(id, raw);
+            var document = metadata(id, raw);
+            var result = document.decoded;
             if (!result.logs().isEmpty() || result.metadata().isEmpty())
                 throw new IOException("cannot decode pinned bundled pack " + id);
             var meta = result.metadata().orElseThrow();
             if (!meta.overlays().isEmpty()) throw new IOException("pinned bundled pack has an overlay: " + id);
-            found.add(new Found(id, PackOrder.Source.FEATURE, meta, resources(bundle.getValue()), List.of(), List.of()));
+            found.add(new Found(id, PackOrder.Source.FEATURE, meta, resources(bundle.getValue()), List.of(), List.of(), document.fields));
         }
         return new DirectoryPackProbe(found);
     }
@@ -110,7 +113,7 @@ public final class DirectoryPackProbe {
         var out = new DataOutputStream(transcript);
         List<Found> found = null;
         PackOrder.Selection selection = null;
-        boolean opened = false;
+        List<PackResourceStacks.Pack<byte[]>> opened = null;
         for (Object op : ops) {
             if (!(op instanceof List<?> words) || words.isEmpty() || !(words.getFirst() instanceof String name))
                 throw outside("malformed operation");
@@ -157,20 +160,28 @@ public final class DirectoryPackProbe {
                     var selected = new ArrayList<Found>();
                     for (int i : selection.order()) selected.add(found.get(i));
                     var logs = new ArrayList<PackOrder.Line>();
-                    if (!opened) {
-                        var warnings = selected.stream().flatMap(p -> p.namespaceWarnings().stream()).toList();
-                        // The native manager enumerates namespaces twice at open, not at every listing.
-                        logs.addAll(warnings);
-                        logs.addAll(warnings);
-                        opened = true;
+                    if (opened == null) {
+                        opened = new ArrayList<>();
+                        for (var p : selected) logs.addAll(p.namespaceWarnings());
+                        for (var p : selected) {
+                            var filter = PackFilterSection.read(p.id(), p.fields());
+                            logs.addAll(filter.logs());
+                            logs.addAll(p.namespaceWarnings());
+                            opened.add(p.resources().withFilter(filter.blocks()));
+                        }
                     }
                     var invalid = selected.stream().flatMap(p -> p.invalidPaths().stream())
                             .filter(path -> path.path().startsWith(group + "/")).toList();
-                    if (invalid.size() > 1 && !WINDOWS) throw outside("filesystem-dependent invalid resource order");
-                    for (var bad : invalid)
-                        logs.add(new PackOrder.Line(PackOrder.Level.ERROR,
+                    if (!WINDOWS && (invalid.stream().filter(bad -> !bad.archive()).count() > 1
+                            || invalid.stream().map(InvalidPath::namespace).distinct().count() > 1))
+                        throw outside("filesystem-dependent invalid resource order");
+                    for (var bad : invalid) {
+                        if (bad.archive()) logs.add(new PackOrder.Line(PackOrder.Level.WARN,
+                                "Invalid path in datapack: " + bad.namespace() + ":" + bad.path() + ", ignoring"));
+                        else logs.add(new PackOrder.Line(PackOrder.Level.ERROR,
                                 "Invalid path in pack: " + bad.namespace() + ":" + bad.path() + ", ignoring"));
-                    var listed = PackResourceStacks.list(selected.stream().map(Found::resources).toList(), group, suffix);
+                    }
+                    var listed = PackResourceStacks.list(opened, group, suffix);
                     lines(out, logs);
                     out.writeInt(listed.size());
                     for (var resource : listed) {
@@ -202,43 +213,41 @@ public final class DirectoryPackProbe {
             var id = "file/" + name;
             boolean directory = world.paths.get(path);
             if (!directory && name.endsWith(".zip")) {
-                if (!WINDOWS) throw outside("world ZIP");
-                var archive = readWorldZip(world.files.get(path));
+                var bytes = world.files.get(path);
+                var archive = readWorldZip(bytes);
                 if (archive == null) {
+                    String reason = bytes.length == 0 ? "zip file is empty" : "zip END header not found";
                     logs.add(new PackOrder.Line(PackOrder.Level.ERROR, "Failed to open pack world/" + path
-                            + "\njava.util.zip.ZipException: zip END header not found"));
+                            + "\njava.util.zip.ZipException: " + reason));
                     logs.add(new PackOrder.Line(PackOrder.Level.WARN, "Missing metadata in pack " + id));
                     continue;
                 }
                 var raw = archive.get(META);
-                var decoded = raw == null ? PackMetadata.decode(id, null) : metadata(id, raw);
+                var document = raw == null ? new MetadataDocument(PackMetadata.decode(id, null), Map.of()) : metadata(id, raw);
+                var decoded = document.decoded;
                 logs.addAll(decoded.logs());
                 if (decoded.metadata().isEmpty()) continue;
                 var meta = decoded.metadata().orElseThrow();
+                var warnings = new ArrayList<PackOrder.Line>();
+                var invalid = new ArrayList<InvalidPath>();
                 var overlays = new LinkedHashMap<String, List<PackResourceStacks.Entry<byte[]>>>();
-                for (String overlay : meta.overlays()) {
-                    var entries = new ArrayList<PackResourceStacks.Entry<byte[]>>();
-                    String prefix = overlay + "/";
-                    for (var entry : archive.entrySet()) {
-                        if (entry.getKey().startsWith(prefix) && listedResource(entry.getKey().substring(prefix.length()))) {
-                            String relative = entry.getKey().substring(prefix.length());
-                            int slash = relative.indexOf('/', DATA.length());
-                            entries.add(new PackResourceStacks.Entry<>(new PackResourceStacks.Id(
-                                    relative.substring(DATA.length(), slash), relative.substring(slash + 1)), entry.getValue()));
-                        }
-                    }
-                    overlays.put(overlay, entries);
+                if (meta.overlays().size() > 64) throw outside("active overlay count");
+                for (String overlay : meta.overlays().reversed()) {
+                    if (overlay.equals(".")) throw outside("overlay is not a distinct directory");
+                    overlays.put(overlay, indexArchiveLayer(archive, overlay + "/", path, warnings, invalid));
                 }
-                var entries = archiveEntries(archive);
+                var entries = indexArchiveLayer(archive, "", path, warnings, invalid);
                 found.add(new Found(id, PackOrder.Source.WORLD, meta,
-                        PackResourceStacks.index(meta, entries, overlays, List.of()), List.of(), List.of()));
+                        PackResourceStacks.index(meta, entries, overlays, List.of()),
+                        List.copyOf(warnings), List.copyOf(invalid), document.fields));
                 continue;
             }
             if (!directory || !world.files.containsKey(path + "/" + META)) {
                 logs.add(new PackOrder.Line(PackOrder.Level.INFO, "Found non-pack entry 'world/" + path + "', ignoring"));
                 continue;
             }
-            var decoded = metadata(id, world.files.get(path + "/" + META));
+            var document = metadata(id, world.files.get(path + "/" + META));
+            var decoded = document.decoded;
             logs.addAll(decoded.logs());
             if (decoded.metadata().isEmpty()) continue;
             var meta = decoded.metadata().orElseThrow();
@@ -255,7 +264,7 @@ public final class DirectoryPackProbe {
             var base = indexLayer(world, path + "/", warnings, invalid);
             if (warnings.size() > 1 && !WINDOWS) throw outside("filesystem-dependent namespace warning order");
             found.add(new Found(id, PackOrder.Source.WORLD, meta, PackResourceStacks.index(meta, base, overlays, List.of()),
-                    List.copyOf(warnings), List.copyOf(invalid)));
+                    List.copyOf(warnings), List.copyOf(invalid), document.fields));
         }
         // Diagnostic iteration may follow the filesystem's native directory enumeration.
         // Only admit multi-entry captures if discovery itself is silent.
@@ -287,9 +296,32 @@ public final class DirectoryPackProbe {
             }
             if (entry.getValue() || !listedResource(relative)) continue;
             var resourcePath = afterData.substring(slash + 1);
-            if (!resourcePath.matches("[a-z0-9_./-]+")) invalid.add(new InvalidPath(namespace, resourcePath));
+            if (!resourcePath.matches("[a-z0-9_./-]+")) invalid.add(new InvalidPath(namespace, resourcePath, false));
             else entries.add(new PackResourceStacks.Entry<>(new PackResourceStacks.Id(namespace, resourcePath),
                     world.files.get(entry.getKey())));
+        }
+        return entries;
+    }
+
+    private static List<PackResourceStacks.Entry<byte[]>> indexArchiveLayer(Map<String, byte[]> archive, String prefix,
+            String path, List<PackOrder.Line> warnings, List<InvalidPath> invalid) {
+        var entries = new ArrayList<PackResourceStacks.Entry<byte[]>>();
+        for (var file : archive.entrySet()) {
+            String name = file.getKey();
+            if (!name.startsWith(prefix + DATA)) continue;
+            var relative = name.substring(prefix.length() + DATA.length());
+            int slash = relative.indexOf('/');
+            String namespace = slash < 0 ? relative : relative.substring(0, slash);
+            if (namespace.isEmpty()) continue;
+            if (!namespace.matches("[a-z0-9_.-]+")) {
+                warnings.add(new PackOrder.Line(PackOrder.Level.WARN, "Non [a-z0-9_.-] character in namespace "
+                        + namespace + " in pack world/" + path + ", ignoring"));
+                continue;
+            }
+            if (slash < 0 || name.endsWith("/") || !listedResource(name.substring(prefix.length()))) continue;
+            var resourcePath = relative.substring(slash + 1);
+            if (!resourcePath.matches("[a-z0-9_./-]+")) invalid.add(new InvalidPath(namespace, resourcePath, true));
+            else entries.add(new PackResourceStacks.Entry<>(new PackResourceStacks.Id(namespace, resourcePath), file.getValue()));
         }
         return entries;
     }
@@ -309,18 +341,18 @@ public final class DirectoryPackProbe {
         return new PackOrder.BootOptions(stringList(setup.get("enabled")), stringList(setup.get("disabled")), flags, initial, safe);
     }
 
-    private static PackMetadata.Result metadata(String id, byte[] raw) {
+    private static MetadataDocument metadata(String id, byte[] raw) {
         if (raw.length > MAX_META) throw outside("metadata size");
         String text;
+        Map<?, ?> fields;
         try {
             text = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(raw)).toString();
             var parsed = JsonReader.parseFirstDocument(text);
-            if (parsed.isPresent() && parsed.get().value() instanceof Map<?, ?> fields
-                    && fields.containsKey("filter")) throw outside("pack filters");
+            fields = parsed.isPresent() && parsed.get().value() instanceof Map<?, ?> root ? root : Map.of();
         } catch (IllegalArgumentException | java.nio.charset.CharacterCodingException bad) {
             throw outside("metadata JSON outside the directory slice");
         }
-        return PackMetadata.decode(id, text);
+        return new MetadataDocument(PackMetadata.decode(id, text), fields);
     }
 
     private static boolean listedResource(String path) {
@@ -357,31 +389,73 @@ public final class DirectoryPackProbe {
         return Integer.compare(x.length, y.length);
     }
 
+    private record ZipMember(String name, long size, long crc) {}
+
     // Read only bounded, in-memory archive entries. Captured names never reach the host filesystem.
     private static Map<String, byte[]> readWorldZip(byte[] bytes) {
         if (bytes == null || bytes.length > 1 << 20) throw outside("world ZIP size");
-        boolean end = false;
-        for (int i = bytes.length - 22; i >= Math.max(0, bytes.length - 65557); i--) {
-            if (bytes[i] == 0x50 && bytes[i + 1] == 0x4b && bytes[i + 2] == 5 && bytes[i + 3] == 6) {
-                end = true;
-                break;
-            }
-        }
-        if (!end) return null;
+        var central = centralDirectory(bytes);
+        if (central == null) return null;
         var entries = new LinkedHashMap<String, byte[]>();
         int total = 0, count = 0;
         try (var zip = new ZipInputStream(new ByteArrayInputStream(bytes))) {
             for (var entry = zip.getNextEntry(); entry != null; entry = zip.getNextEntry()) {
-                if (++count > 1024) throw outside("world ZIP entry count");
-                if (entry.isDirectory()) continue;
-                byte[] content = zip.readNBytes(MAX_TRANSCRIPT - total + 1);
+                if (count >= central.size()) throw outside("world ZIP entry count");
+                var member = central.get(count++);
+                String name = entry.getName();
+                if (!member.name().equals(name)) throw outside("world ZIP central entry differs");
+                if (member.size() > MAX_TRANSCRIPT - total) throw outside("world ZIP expanded size");
+                byte[] content = zip.readNBytes((int) member.size() + 1);
+                if (content.length != member.size() || entry.getCrc() != member.crc())
+                    throw outside("world ZIP member size or checksum differs");
                 total += content.length;
-                if (total > MAX_TRANSCRIPT) throw outside("world ZIP expanded size");
-                entries.put(entry.getName(), content);
+                String components = entry.isDirectory() ? name.substring(0, name.length() - 1) : name;
+                for (String part : components.split("/", -1))
+                    if (part.isEmpty() || part.equals(".") || part.equals("..")) throw outside("nonlocal ZIP entry name");
+                if ((entry.isDirectory() && content.length != 0) || entries.putIfAbsent(name, content) != null)
+                    throw outside("nonordinary ZIP entry");
             }
-        } catch (IOException invalid) {
+        } catch (IOException | IllegalArgumentException invalid) {
             throw outside("malformed world ZIP");
         }
+        if (count != central.size()) throw outside("world ZIP entry count differs");
+        return entries;
+    }
+
+    private static List<ZipMember> centralDirectory(byte[] bytes) {
+        var view = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);
+        int end = bytes.length - 22;
+        while (end >= Math.max(0, bytes.length - 65557)) {
+            if (view.getInt(end) == 0x06054b50 && Short.toUnsignedInt(view.getShort(end + 20)) == bytes.length - end - 22)
+                break;
+            end--;
+        }
+        if (end < Math.max(0, bytes.length - 65557)) return null;
+        int count = Short.toUnsignedInt(view.getShort(end + 10));
+        long start = Integer.toUnsignedLong(view.getInt(end + 16));
+        long size = Integer.toUnsignedLong(view.getInt(end + 12));
+        if (view.getInt(end + 4) != 0 || Short.toUnsignedInt(view.getShort(end + 8)) != count
+                || count > 1024 || start + size != end)
+            throw outside("nonordinary world ZIP directory");
+        var entries = new ArrayList<ZipMember>(count);
+        int at = (int) start;
+        for (int i = 0; i < count; i++) {
+            if (end - at < 46 || view.getInt(at) != 0x02014b50) throw outside("malformed world ZIP directory");
+            int nameLength = Short.toUnsignedInt(view.getShort(at + 28));
+            int extraLength = Short.toUnsignedInt(view.getShort(at + 30));
+            int commentLength = Short.toUnsignedInt(view.getShort(at + 32));
+            int next = at + 46 + nameLength + extraLength + commentLength;
+            int unixMode = view.getInt(at + 38) >>> 16;
+            if (nameLength == 0 || nameLength > 1024 || next > end || view.getShort(at + 34) != 0
+                    || (unixMode & 0xf000) == 0xa000 || Integer.toUnsignedLong(view.getInt(at + 42)) >= start)
+                throw outside("nonordinary world ZIP directory entry");
+            String name = new String(bytes, at + 46, nameLength, StandardCharsets.US_ASCII);
+            if (!name.matches("[a-zA-Z0-9_./ -]+")) throw outside("nonstandard ZIP entry name");
+            entries.add(new ZipMember(name, Integer.toUnsignedLong(view.getInt(at + 24)),
+                    Integer.toUnsignedLong(view.getInt(at + 16))));
+            at = next;
+        }
+        if (at != end) throw outside("unexpected world ZIP directory data");
         return entries;
     }
 
