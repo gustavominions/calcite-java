@@ -79,6 +79,11 @@ public final class CalciteV1Core implements AutoCloseable {
         byte[] item(int slot);
     }
 
+    /** Entity state loaned for the duration of an event. */
+    interface EventEntity extends EventState {
+        byte[] entitySnapshot(long raw);
+    }
+
     /** Local stage only: no world clock or other world service is installed in the default core. */
     interface EventClock extends EventState {
         int proposeTime(long world, int ticks);
@@ -340,7 +345,7 @@ public final class CalciteV1Core implements AutoCloseable {
             case 85, 86, 202 -> 7;
             case 90 -> 8;
             case 3, 5, 6, 7, 12, 33, 38, 67, 135, 144, 170, 174, 196, 198 -> 2;
-            case 4, 25, 26, 27, 28, 31, 36, 51, 52, 74, 80, 81, 83, 84, 171, 187 -> 3;
+            case 4, 19, 25, 26, 27, 28, 31, 36, 40, 51, 52, 74, 80, 81, 83, 84, 171, 187 -> 3;
             case 66, 69, 70, 77, 203, 204 -> 4;
             default -> -1;
         };
@@ -358,6 +363,7 @@ public final class CalciteV1Core implements AutoCloseable {
             case 8 -> scratchRead(memory, args[0], args[1], args[2], args[3], args[4]);
             case 9 -> scratchFree(args[0]);
             case 12 -> serverPlayers(memory, args[0], args[1]);
+            case 19 -> entityTypeName(memory,args[0],args[1],args[2]);
             case 25 -> playerByUuid(memory, args[0], args[1], args[2]);
             case 26 -> playerByName(memory, args[0], args[1], args[2]);
             case 27 -> playerName(memory, args[0], args[1], args[2]);
@@ -367,6 +373,7 @@ public final class CalciteV1Core implements AutoCloseable {
             case 33 -> playerMode(memory, args[0], args[1]);
             case 36 -> playerLocale(memory, args[0], args[1], args[2]);
             case 38 -> playerConnection(memory, args[0], args[1]);
+            case 40 -> entitySnapshot(memory,args[0],args[1],args[2]);
             case 174 -> connectionPlayer(memory, args[0], args[1]);
             case 187 -> playerFood(memory, args[0], args[1], args[2]);
             case 198 -> playerSelectedSlot(memory, args[0], args[1]);
@@ -790,6 +797,26 @@ public final class CalciteV1Core implements AutoCloseable {
         if(admission==null||!admission.owns(player))return CalciteV1AdmissionView.OUT_OF_REGION;
         writeWord(memory,ptr,CalciteV1AdmissionView.kindOf(raw,2));
         return CalciteV1.OK;
+    }
+
+    private int entitySnapshot(byte[] memory,long raw,long ptr,long capacity) {
+        if(!new CalciteV1.Handle(raw).isKind(2))return BAD_HANDLE;
+        if(!fits(memory,ptr,capacity))return BAD_ARGUMENT;
+        if(!(eventEdits instanceof EventEntity entities))return CalciteV1.UNSUPPORTED;
+        byte[] snapshot=entities.entitySnapshot(raw);
+        return snapshot==null?STALE_HANDLE:give(memory,ptr,capacity,snapshot);
+    }
+
+    private int entityTypeName(byte[] memory,long raw,long ptr,long capacity) {
+        var handle=new CalciteV1.Handle(raw);
+        if(!handle.isKind(6)||handle.generation()==0)return BAD_HANDLE;
+        if(!fits(memory,ptr,capacity))return BAD_ARGUMENT;
+        if(handle.generation()!=3)return CalciteV1.UNSUPPORTED;
+        if(handle.index()>Integer.MAX_VALUE)return BAD_HANDLE;
+        try {
+            String name=calcite.runtime.StatisticRegistry.VANILLA_26_4_1.entityTypeName((int)handle.index());
+            return give(memory,ptr,capacity,utf8(name));
+        }catch(IllegalArgumentException unknown){return BAD_HANDLE;}
     }
 
     private int playerSelectedSlot(byte[] memory,long raw,long ptr) {

@@ -62,6 +62,9 @@ public final class PluginCohortCallbacks implements PreparedCohortService.AfterT
     @Override public boolean allowProjectileHit(String dimension,calcite.runtime.LiveItemEntities.ProjectileImpact impact)throws IOException {
         return next.allowProjectileHit(dimension,impact);
     }
+    @Override public boolean allowNaturalSpawn(String dimension,calcite.runtime.LiveItemEntities.NaturalSpawn spawn)throws IOException {
+        return next.allowNaturalSpawn(dimension,spawn);
+    }
     @Override public Optional<List<byte[]>> command(PreparedCohortService.Player player,String command,
             List<PreparedCohortService.Player> players,PreparedCohortService.CommandAccess access)throws IOException {
         return next.command(player,command,players,access);

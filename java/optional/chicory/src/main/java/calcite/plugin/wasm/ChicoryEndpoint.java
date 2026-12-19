@@ -189,6 +189,12 @@ public final class ChicoryEndpoint implements AutoCloseable {
         if(session==null)throw new IllegalStateException("no managed session");
         return session.blockBreak(region,players,source,pos,state,drops,priority,subscriptions,cancelled,tick);
     }
+    public CalciteV1EndpointSession.EntitySpawnResult entitySpawn(CalciteV1AdmissionView.Region region,
+            CalciteV1PlayerView players,calcite.plugin.CalciteV1EntitySnapshot snapshot,
+            CalciteV1JoinQuit.Priority priority,int subscriptions,boolean cancelled,long tick) {
+        return session.entitySpawn(region,players,snapshot,priority,subscriptions,cancelled,tick);
+    }
+
     public CalciteV1EndpointSession.ProjectileResult projectileHit(CalciteV1AdmissionView.Region region,
             CalciteV1PlayerView players,long projectile,long entity,calcite.world.BlockPos pos,
             CalciteV1JoinQuit.Priority priority,int subscriptions,boolean cancelled,long tick) {

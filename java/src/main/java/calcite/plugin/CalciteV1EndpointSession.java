@@ -270,6 +270,20 @@ public final class CalciteV1EndpointSession implements AutoCloseable {
     }
     public record ProjectileResult(Result result,boolean cancelled) {}
 
+    /** Dispatch a natural spawn while its reserved identity is still owned by the world. */
+    public EntitySpawnResult entitySpawn(CalciteV1AdmissionView.Region region,CalciteV1PlayerView directory,
+            CalciteV1EntitySnapshot snapshot,CalciteV1JoinQuit.Priority priority,int subscriptions,
+            boolean cancelled,long tick) {
+        require(State.LOADED);
+        var edits=new CalciteV1EntitySpawn(snapshot,cancelled,priority!=CalciteV1JoinQuit.Priority.OBSERVE);
+        long target=CalciteV1EventRegistration.target(23,priority,subscriptions);
+        var result=run(Phase.CALL,0,target,edits.input(),hooks.call(),null,tick,
+                new RegionBinding(Objects.requireNonNull(directory),
+                        new CalciteV1AdmissionView(Objects.requireNonNull(region),null),edits));
+        return new EntitySpawnResult(result,result.status()>=0?edits.cancelled()!=0:cancelled);
+    }
+    public record EntitySpawnResult(Result result,boolean cancelled) {}
+
     private static final class InteractionState implements CalciteV1Core.EventState {
         private final byte[] input;
         private final boolean mutable;

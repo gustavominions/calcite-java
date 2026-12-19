@@ -93,6 +93,7 @@ public final class PreparedCohortService {
         }
         /** Return false to let the projectile pass through the proposed hit. */
         default boolean allowProjectileHit(String dimension,LiveItemEntities.ProjectileImpact impact)throws IOException { return true; }
+        default boolean allowNaturalSpawn(String dimension,LiveItemEntities.NaturalSpawn spawn)throws IOException { return true; }
         default List<Transfer> transfers(long tick,List<Player> players)throws IOException { return List.of(); }
         default void transferred(TransferResult result)throws IOException {}
         /** Execute an unsigned command for this verified player on the world owner. */

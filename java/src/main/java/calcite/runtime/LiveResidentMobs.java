@@ -23,10 +23,11 @@ final class LiveResidentMobs {
     record Hit(int entity,UUID uuid,double fraction) {}
     record Target(int entity,UUID uuid,String type,Vec3 position,Aabb box,float health,int color,boolean sheared) {}
     record Attack(long serial,int attacker,UUID target,Vec3 position,float damage) {}
+    record Spawn(int entity,UUID uuid,String type,Vec3 position,float yaw,int color) {}
     private record Player(int entity,Vec3 position,Aabb box) {}
     private static final class Mob {
         final int id;final UUID uuid;final String name;final Type type;final CompoundTag original;final int color;
-        Vec3 pos,velocity;float yaw,health;boolean ground;int age,death,wander;
+        Vec3 pos,velocity;float yaw,health;boolean ground;int age,death,wander,noAction;
         double dx,dz;
         UUID target;
         int repath,attackDelay;
@@ -36,6 +37,12 @@ final class LiveResidentMobs {
             this.pos=pos;this.velocity=velocity;this.health=health;this.color=color;
         }
         ChunkPos column(){return ChunkPos.containing(pos.x(),pos.z());}
+        boolean hostile(){return name.equals("minecraft:zombie")||name.equals("minecraft:blaze");}
+        boolean persistent(){
+            var f=original.children();
+            return f.get("PersistenceRequired") instanceof ByteTag p&&p.value()!=0
+                    ||f.containsKey("Leash")||f.containsKey("leash")||f.containsKey("Vehicle");
+        }
         Aabb box(){double w=type.width()/2;return new Aabb(pos.x()-w,pos.y(),pos.z()-w,pos.x()+w,pos.y()+type.height(),pos.z()+w);}
         View view(){return new View(id,uuid,name,pos,velocity,yaw,ground,health,color);}
         CompoundTag save(){
@@ -54,6 +61,7 @@ final class LiveResidentMobs {
     private final Map<UUID,Mob> mobs=new LinkedHashMap<>();
     private final ArrayDeque<Integer> deaths=new ArrayDeque<>();
     private final Map<UUID,Player> players=new LinkedHashMap<>();
+    private final Map<UUID,Player> nearbyPlayers=new LinkedHashMap<>();
     private final ArrayDeque<Attack> attacks=new ArrayDeque<>();
     private final LiveMobNavigation navigation;
     private long serial;
@@ -61,10 +69,16 @@ final class LiveResidentMobs {
         this.world=world;this.ids=ids;this.uuids=uuids;this.dirty=dirty;this.navigation=new LiveMobNavigation(world);
     }
     static Type type(String name){return TYPES.get(name);}
-    boolean spawn(String name,Vec3 pos,float yaw,int color)throws IOException{
-        var type=type(name);if(type==null)return false;
+    Spawn reserve(String name,Vec3 pos,float yaw,int color)throws IOException{
+        if(type(name)==null)return null;
         UUID uuid=uuids.get();int id=ids.getAsInt();
         if(uuid==null||id<0||mobs.containsKey(uuid))throw new IOException("invalid spawned mob identity");
+        return new Spawn(id,uuid,name,pos,yaw,color);
+    }
+    boolean spawn(Spawn spawn){
+        String name=spawn.type();Vec3 pos=spawn.position();float yaw=spawn.yaw();int color=spawn.color();
+        UUID uuid=spawn.uuid();int id=spawn.entity();var type=type(name);
+        if(type==null||mobs.containsKey(uuid))throw new IllegalStateException("reserved mob changed");
         var fields=new LinkedHashMap<String,Tag>();
         fields.put("id",new StringTag(name));fields.put("UUID",LiveItemEntities.uuidTag(uuid));
         fields.put("Pos",vector(pos));fields.put("Motion",vector(new Vec3(0,0,0)));
@@ -75,10 +89,10 @@ final class LiveResidentMobs {
         var m=new Mob(id,uuid,name,type,new CompoundTag(fields),pos,new Vec3(0,0,0),type.health(),color);
         m.yaw=yaw;m.ground=true;mobs.put(uuid,m);dirty.add(m.column());return true;
     }
-    List<Vec3> playerPositions(){return players.values().stream().map(Player::position).toList();}
+    List<Vec3> playerPositions(){return nearbyPlayers.values().stream().map(Player::position).toList();}
     long count(String category,StockSpawnSettings settings){
         return mobs.values().stream().filter(m->m.health>0&&category.equals(settings.category(m.name))
-                &&!(m.original.children().get("PersistenceRequired") instanceof ByteTag p&&p.value()!=0)).count();
+                &&!m.persistent()).count();
     }
     boolean load(CompoundTag root,ChunkPos column)throws IOException{
         var f=root.children();
@@ -101,6 +115,9 @@ final class LiveResidentMobs {
     void follow(UUID id,int entity,calcite.game.AuthoritativeMovement.Snapshot player){
         var mode=player.profile().mode();
         if(player.loaded()&&!player.awaitingTeleport()&&player.profile().body().alive()
+                &&mode!=calcite.game.AuthoritativeMovement.Mode.SPECTATOR)
+            nearbyPlayers.put(id,new Player(entity,player.position(),player.box()));
+        if(player.loaded()&&!player.awaitingTeleport()&&player.profile().body().alive()
                 &&mode!=calcite.game.AuthoritativeMovement.Mode.CREATIVE
                 &&mode!=calcite.game.AuthoritativeMovement.Mode.SPECTATOR)
             players.put(id,new Player(entity,player.position(),player.box()));
@@ -114,6 +131,9 @@ final class LiveResidentMobs {
                 dirty.add(from);
                 if(++m.death>=20){mobs.remove(m.uuid);deaths.addLast(m.id);while(deaths.size()>4096)deaths.removeFirst();}
                 continue;
+            }
+            if(despawn(m,difficulty)){
+                mobs.remove(m.uuid);dirty.add(from);continue;
             }
             boolean pursuing=m.name.equals("minecraft:zombie")&&difficulty>0&&pursue(m);
             if(!pursuing&&m.wander--<=0){
@@ -139,7 +159,23 @@ final class LiveResidentMobs {
             m.age++;dirty.add(from);dirty.add(to);
             if(m.pos.y()<world.minY()-64){mobs.remove(m.uuid);deaths.addLast(m.id);}
         }
-        players.clear();
+        players.clear();nearbyPlayers.clear();
+    }
+    private boolean despawn(Mob mob,int difficulty){
+        if(difficulty==0&&mob.hostile())return true;
+        if(mob.noAction<Integer.MAX_VALUE)mob.noAction++;
+        double nearest=Double.POSITIVE_INFINITY;
+        for(var player:nearbyPlayers.values()){
+            var p=player.position();
+            double dx=p.x()-mob.pos.x(),dy=p.y()-mob.pos.y(),dz=p.z()-mob.pos.z();
+            nearest=Math.min(nearest,dx*dx+dy*dy+dz*dz);
+        }
+        if(!Double.isFinite(nearest))return false;
+        if(nearest<32*32)mob.noAction=0;
+        if(!mob.hostile()||mob.persistent())return false;
+        if(nearest>128*128)return true;
+        return mob.noAction>600&&nearest>32*32
+                &&java.util.concurrent.ThreadLocalRandom.current().nextInt(800)==0;
     }
     private boolean pursue(Mob mob){
         if(mob.attackDelay>0)mob.attackDelay--;

@@ -72,9 +72,13 @@ final class LiveNaturalSpawning {
             if(category.equals("creature")&&(!world.grassBelow(pos)||world.light(pos,true)<=8))continue;
             if(category.equals("monster")&&(world.light(pos,false)>0||world.light(pos,true)>0))continue;
             var column=ChunkPos.containing(at.x(),at.z());
-            if(!world.available(column)||!gate.test(new LiveItemEntities.NaturalSpawn(selected.type(),at)))continue;
+            if(!world.available(column))continue;
+            var reserved=mobs.reserve(selected.type(),at,random.nextFloat()*360,0);
+            if(reserved==null||!gate.test(new LiveItemEntities.NaturalSpawn(
+                    reserved.entity(),reserved.uuid(),reserved.type(),reserved.position(),reserved.yaw(),
+                    LiveResidentMobs.type(reserved.type()).health())))continue;
             activate.at(column);
-            if(mobs.spawn(selected.type(),at,random.nextFloat()*360,0)){made++;count++;}
+            if(mobs.spawn(reserved)){made++;count++;}
         }
     }
 }

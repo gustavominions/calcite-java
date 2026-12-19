@@ -105,6 +105,7 @@ public final class LiveItemEntities {
     private final LiveResidentMobs mobs;
     private StockSpawnSettings spawnSettings;
     private LiveNaturalSpawning spawning;
+    private java.util.function.Predicate<NaturalSpawn> naturalSpawnGate=ignored->true;
     private boolean failed, pendingTransfers;
 
     public LiveItemEntities(World world, ItemEntityAnvil storage, IntSupplier ids, Supplier<UUID> uuids) {
@@ -302,10 +303,12 @@ public final class LiveItemEntities {
     public void spawnSettings(StockSpawnSettings settings){
         check();if(spawning!=null)throw new IllegalStateException("spawn settings already bound");
         spawnSettings=Objects.requireNonNull(settings);spawning=new LiveNaturalSpawning(world,mobs,settings);
+        spawning.gate(naturalSpawnGate);
     }
-    public record NaturalSpawn(String type,calcite.game.Vec3 position) {}
+    public record NaturalSpawn(int entity,UUID uuid,String type,calcite.game.Vec3 position,float yaw,float health) {}
     public void naturalSpawn(java.util.function.Predicate<NaturalSpawn> gate){
-        check();if(spawning==null)throw new IllegalStateException("spawn settings not bound");spawning.gate(gate);
+        check();naturalSpawnGate=Objects.requireNonNull(gate);
+        if(spawning!=null)spawning.gate(naturalSpawnGate);
     }
     List<LiveSnowballs.Burst> snowballBursts(){check();return snowballs.bursts();}
     boolean launchSnowball(UUID owner,Stack stack,calcite.game.AuthoritativeMovement.Snapshot player,

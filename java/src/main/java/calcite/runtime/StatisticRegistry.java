@@ -60,10 +60,16 @@ public final class StatisticRegistry {
 
     public record Ids(int type, int value) {}
 
-    int entityTypeId(String name){
+    public int entityTypeId(String name){
         int id=lookup("entity_type",identifier(name,':'));
         if(id<0)throw new IllegalArgumentException("unknown entity type " + name);
         return id;
+    }
+
+    /** Canonical name of a base entity-type registry entry. */
+    public String entityTypeName(int id) {
+        return ids.get("entity_type").entrySet().stream().filter(e -> e.getValue() == id)
+                .map(Map.Entry::getKey).findFirst().orElseThrow(() -> new IllegalArgumentException("unknown entity type ID"));
     }
 
     /** Numeric IDs from the corresponding base registries, with canonical full ID inputs. */

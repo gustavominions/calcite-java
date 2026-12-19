@@ -55,10 +55,16 @@ public final class ChicoryCohortRuntime implements PreparedCohortService.AfterTi
             calcite.runtime.LiveItemEntities items;
             try{items=world.liveItems(dimension).orElse(null);}
             catch(IllegalArgumentException absent){continue;}
-            if(items!=null)items.projectileImpact(impact->{
-                try{return allowProjectileHit(dimension,impact);}
-                catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
-            });
+            if(items!=null) {
+                items.projectileImpact(impact->{
+                    try{return allowProjectileHit(dimension,impact);}
+                    catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
+                });
+                items.naturalSpawn(spawn->{
+                    try{return allowNaturalSpawn(dimension,spawn);}
+                    catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
+                });
+            }
         }
     }
 
@@ -146,6 +152,20 @@ public final class ChicoryCohortRuntime implements PreparedCohortService.AfterTi
         }
         // Non-player entity indices occupy a separate part of the handle space.
         return CalciteV1.Handle.make(2,0x8000_0000L|Integer.toUnsignedLong(entity),1).raw();
+    }
+
+    @Override public boolean allowNaturalSpawn(String dimension,calcite.runtime.LiveItemEntities.NaturalSpawn spawn)
+            throws IOException {
+        if(host!=null) {
+            long entity=CalciteV1.Handle.make(2,0x8000_0000L|Integer.toUnsignedLong(spawn.entity()),1).raw();
+            int type=calcite.runtime.StatisticRegistry.VANILLA_26_4_1.entityTypeId(spawn.type());
+            var pos=spawn.position();
+            var snapshot=new calcite.plugin.CalciteV1EntitySnapshot(entity,type,spawn.uuid(),pos.x(),pos.y(),pos.z(),
+                    0,0,0,spawn.yaw(),0,spawn.health(),1|64);
+            var region=CalciteV1AdmissionView.Region.forOwner(0,world(dimension));
+            if(host.entitySpawn(region,view(Set.of()),snapshot,false,tick))return false;
+        }
+        return next.allowNaturalSpawn(dimension,spawn);
     }
 
     @Override public boolean allowProjectileHit(String dimension,calcite.runtime.LiveItemEntities.ProjectileImpact impact)
