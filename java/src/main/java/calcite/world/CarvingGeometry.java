@@ -231,11 +231,11 @@ public final class CarvingGeometry {
         a[0]=0f; a[16384]=1f; a[32768]=0f; a[49152]=-1f;
         return a;
     }
-    private static float sin(double angle) {
+    static float sin(double angle) {
         if(angle>=0.0) return SINE[(int)((long)(angle*SIN_SCALE+0.5)&65535)];
         return -SINE[(int)((long)(-angle*SIN_SCALE+0.5)&65535)];
     }
-    private static float cos(double angle) {
+    static float cos(double angle) {
         if(angle>=0.0) return SINE[(int)((long)(angle*SIN_SCALE+16384.0+0.5)&65535)];
         return SINE[(int)((long)(-angle*SIN_SCALE+16384.0+0.5)&65535)];
     }
