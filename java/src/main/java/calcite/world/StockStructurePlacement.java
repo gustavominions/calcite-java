@@ -21,6 +21,7 @@ final class StockStructurePlacement {
     private final RuinedPortalPlacement portals;
     private final MineshaftPlacement mines;
     private final FortressPlacement fortresses;
+    private final StrongholdPlacement strongholds;
     private final int cx,cz;
     private final long seed;
     private final NoiseTerrain.Level level;
@@ -43,6 +44,7 @@ final class StockStructurePlacement {
         portals=new RuinedPortalPlacement(templates,facts,region,cx,cz);
         mines=new MineshaftPlacement(region,facts,cx,cz);
         fortresses=new FortressPlacement(region,facts,cx,cz);
+        strongholds=new StrongholdPlacement(region,facts,cx,cz);
     }
 
     void step(int step) {
@@ -95,6 +97,9 @@ final class StockStructurePlacement {
                     if(updated!=piece)starts.replacePiece(start,i,updated);
                 } else if(FortressPlacement.supports(piece.id())) {
                     var updated=fortresses.place(piece,random);
+                    if(updated!=piece)starts.replacePiece(start,i,updated);
+                } else if(StrongholdPlacement.supports(piece.id())) {
+                    var updated=strongholds.place(piece,random);
                     if(updated!=piece)starts.replacePiece(start,i,updated);
                 } else templates.place(piece,random);
               }
