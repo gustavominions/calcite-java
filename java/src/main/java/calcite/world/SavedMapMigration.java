@@ -48,7 +48,6 @@ public final class SavedMapMigration {
         if (to >= 4290 && compoundList(fields.get("banners"))) fields.computeIfPresent("banners", (key, tag) -> map(tag, banner -> {
             var marker = new LinkedHashMap<>(((CompoundTag)banner).children());
             marker.computeIfPresent("name", (name, text) -> label.apply(text));
-            marker.computeIfPresent("Name", (name, text) -> label.apply(text));
             return new CompoundTag(marker);
         }));
         if (fields.equals(data.children())) return root;

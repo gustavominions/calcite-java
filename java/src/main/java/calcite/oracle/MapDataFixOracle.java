@@ -14,7 +14,6 @@ final class MapDataFixOracle {
         var decoded = SavedDataFixOracle.decode(input, blobs);
         var fixed = SavedMapMigration.upgrade(decoded.root(), decoded.version(),
                 label -> ScoreboardLabelFix.upgrade(label, decoded.version(), false));
-        if (fixed.equals(decoded.root())) throw outside();
         return Map.of("snbt", CommandSnbtPrefix.print(fixed));
     }
 
