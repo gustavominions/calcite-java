@@ -149,8 +149,8 @@ final class DensityExtended {
         return projectUniformAxes(new DirectDensitySlice.Root(child.axes(),range,new UpscaleSampler(child.sampler(),ax,ay,az)));
     }
 
-    private static DirectDensitySlice.Root projectUniformAxes(DirectDensitySlice.Root root) {
-        // A uniform axis is sliced before interpolation, not averaged over equal coefficients.
+    static DirectDensitySlice.Root projectUniformAxes(DirectDensitySlice.Root root) {
+        // Slice uniform coordinates before entering the point or volume sampler.
         if((root.axes()&1)==0) root=DensityAxisSlice.Axis.X.compile(root,0);
         if((root.axes()&4)==0) root=DensityAxisSlice.Axis.Z.compile(root,0);
         if((root.axes()&2)==0) root=DensityAxisSlice.Axis.Y.compile(root,0);
