@@ -153,6 +153,14 @@ public final class NoiseTerrain {
     }
 
     public Column column(int blockX,int blockZ,Level level) {
+        return column(blockX,blockZ,level,solid);
+    }
+
+    Column stoneColumn(int blockX,int blockZ,Level level) {
+        return column(blockX,blockZ,level,STONE);
+    }
+
+    private Column column(int blockX,int blockZ,Level level,int defaultSolid) {
         int low=Math.max(level.minY,settings.minY);
         int high=Math.min(level.topExclusive(),settings.minY+settings.height);
         int floor=low, surface=low;
@@ -161,10 +169,10 @@ public final class NoiseTerrain {
             TerrainAquifer aquatic=settings.localAquifer?aquifer(blockX,low,blockZ,blockX,high-1,blockZ):null;
             float[] samples=density.densityForBaseTerrain(density.context(),new TerrainNoise.Volume(1,high-low,1,blockX,low,blockZ,1,1,1));
             for(int y=low;y<high;y++) {
-                int id=aquatic==null?material(y,samples[y-low],solid):aquatic.substance(blockX,y,blockZ,samples[y-low]);
+                int id=aquatic==null?material(y,samples[y-low],defaultSolid):aquatic.substance(blockX,y,blockZ,samples[y-low]);
                 blocks[y-low]=id;
                 if(id!=AIR) surface=y+1;
-                if(id==solid) floor=y+1;
+                if(id==defaultSolid) floor=y+1;
             }
         }
         return new Column(low,blocks,floor,surface);
