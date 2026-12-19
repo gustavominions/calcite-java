@@ -157,7 +157,12 @@ public final class HistoricalMountFix {
     public static CompoundTag block(CompoundTag input,String id,int from,int to) {
         range(from,to);
         var m = new LinkedHashMap<>(input.children());
-        if (qualified(id).equals("minecraft:mob_spawner")) spawner(m,from,to,0);
+        String kind = qualified(id);
+        if (kind.equals("minecraft:mob_spawner")) spawner(m,from,to,0);
+        if (crosses(from,to,38130)) {
+            if (kind.equals("minecraft:beehive")) position(m,"FlowerPos","flower_pos");
+            if (kind.equals("minecraft:end_gateway")) position(m,"ExitPortal","exit_portal");
+        }
         return new CompoundTag(m);
     }
     public static CompoundTag player(CompoundTag input,int from,int to) {

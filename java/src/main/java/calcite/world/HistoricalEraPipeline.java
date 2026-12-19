@@ -90,10 +90,13 @@ public final class HistoricalEraPipeline {
         String id = typedId(input);
         if (from == to || id == null || !HistoricalFlattenedEntities.knownBlock(id,from)) return input;
         Tag result = from < 3819 ? HistoricalLegacyTrees.block(input,from,Math.min(to,3819),0) : input;
-        if (to <= 3819) return HistoricalStoredStates.block(result,from,to);
-        if (from < 4769) result = HistoricalTypedTrees.block(result,Math.max(from,3819),Math.min(to,4769));
-        if (to > 4769) result = HistoricalModernData.block(result,Math.max(from,4769),to);
-        return HistoricalStoredStates.block(result,from,to);
+        if (to > 3819) {
+            if (from < 4769) result = HistoricalTypedTrees.block(result,Math.max(from,3819),Math.min(to,4769));
+            if (to > 4769) result = HistoricalModernData.block(result,Math.max(from,4769),to);
+        }
+        result = HistoricalStoredStates.block(result,from,to);
+        return id.equals("minecraft:decorated_pot")
+                ? HistoricalDecoratedPotFix.restoreRemainder(input,result,from,to) : result;
     }
 
     private static void typedRange(int from,int to) {
@@ -187,11 +190,6 @@ public final class HistoricalEraPipeline {
         if (from < MOUNTS_END && to > EFFECTS_END)
             result = HistoricalMountFix.block(result,blockId,Math.max(from,EFFECTS_END),Math.min(to,MOUNTS_END));
         if (to > MOUNTS_END) result = HistoricalBlockFormatFix.block(result,blockId,Math.max(from,MOUNTS_END),to);
-        if ("minecraft:decorated_pot".equals(blockId)) {
-            var fields = new LinkedHashMap<>(result.children());
-            HistoricalDecoratedPotFix.rename(fields,from,to);
-            result = new CompoundTag(fields);
-        }
         // The aquatic and effects stages already own the legacy sign-layout rules.
         return to <= EFFECTS_END ? result : HistoricalSignFix.upgrade(result,blockId,Math.max(from,EFFECTS_END),to);
     }

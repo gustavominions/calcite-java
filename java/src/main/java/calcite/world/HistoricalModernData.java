@@ -180,8 +180,10 @@ public final class HistoricalModernData {
         if(crosses(from,to,5002)&&(kind.equals("minecraft:sign")||kind.equals("minecraft:hanging_sign")))m.put("allow_op_features",new ByteTag((byte)1));
         if(crosses(from,to,4996)&&kind.equals("minecraft:decorated_pot")) {
             Tag rawSherds=m.getOrDefault("sherds",new ListTag(0,List.of()));
+            if (!m.containsKey(HistoricalDecoratedPotFix.UNTYPED_SHERDS))
+                rawSherds=HistoricalDecoratedPotFix.readNames(rawSherds);
             m.put("sherds",HistoricalDecoratedPotFix.unpack(rawSherds));
-            m.remove("calcite:untyped");
+            m.remove(HistoricalDecoratedPotFix.UNTYPED_SHERDS);
         }
         if(kind.equals("minecraft:decorated_pot") && m.get("sherds") instanceof CompoundTag sides && to >= 4996) {
             var p=new LinkedHashMap<>(sides.children());

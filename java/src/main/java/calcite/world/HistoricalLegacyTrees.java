@@ -123,7 +123,7 @@ final class HistoricalLegacyTrees {
             String key = from < 3818 ? "Bees" : "bees";
             String data = from < 3818 ? "EntityData" : "entity_data";
             field(m,key,v -> list(v,b -> compound(b,bee -> {
-                field(bee,data,e -> entityItems(e,from,to,depth + 1)); return bee;
+                field(bee,data,e -> entity(e,from,to,depth + 1)); return bee;
             })));
         }
         if (kind.equals("minecraft:mob_spawner")) spawnItems(m,from,to,depth);

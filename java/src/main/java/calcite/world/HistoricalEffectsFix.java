@@ -160,10 +160,7 @@ public final class HistoricalEffectsFix {
         }
         boolean sign = kind.equals("minecraft:sign"), hanging = kind.equals("minecraft:hanging_sign");
         if (crosses(from,to,34390) && sign || crosses(from,to,34391) && hanging) doubleSided(m);
-        if (crosses(from,to,34480) && kind.equals("minecraft:decorated_pot")) {
-            if (m.containsKey("shards")) rename(m,"shards","sherds");
-            else if (m.containsKey("sherds")) m.put("calcite:untyped",new ByteTag((byte)1));
-        }
+        if (kind.equals("minecraft:decorated_pot")) HistoricalDecoratedPotFix.rename(m,from,to);
         if (crosses(from,to,35640) && sign || crosses(from,to,35641) && hanging) {
             Number correct = ChunkSidecarNbt.number(m.get("_filtered_correct"));
             if (correct != null && correct.doubleValue() != 0) m.remove("_filtered_correct");

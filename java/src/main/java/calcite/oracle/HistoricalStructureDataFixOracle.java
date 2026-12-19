@@ -15,7 +15,6 @@ import java.util.Set;
 /** Detached templates with ordinary typed block entity or entity data. */
 final class HistoricalStructureDataFixOracle {
     private static final Set<String> EARLY_REMAINDERS = Set.of("Riding","Offers","Equipment","SpawnData","SpawnPotentials","TileEntityData");
-    private static final Set<String> UNPORTABLE_BLOCKS = Set.of("beehive","decorated_pot","end_gateway");
     private HistoricalStructureDataFixOracle() {}
 
     static Map<String,Object> run(Map<String,Object> input,List<byte[]> blobs) {
@@ -90,7 +89,8 @@ final class HistoricalStructureDataFixOracle {
         }
         if (kind.isEmpty()) return block.children().keySet().equals(Set.of("CustomName"))
                 && block.children().get("CustomName") instanceof StringTag;
-        if (kind.indexOf(':') >= 0 || UNPORTABLE_BLOCKS.contains(kind)) return false;
+        if (kind.indexOf(':') >= 0) return false;
+        if (kind.equals("beehive") && !ordinaryBees(block,from)) return false;
         if (kind.equals("mob_spawner") && from < 2831) return false;
         if ((kind.equals("chest") || kind.equals("trapped_chest")) && !ordinaryItems(block,from)) return false;
         if (kind.equals("sign") || kind.equals("hanging_sign")) return simpleSign(block,from);
@@ -99,6 +99,16 @@ final class HistoricalStructureDataFixOracle {
             catch (IllegalArgumentException invalid) { return false; }
         }
         return true;
+    }
+
+    private static boolean ordinaryBees(CompoundTag hive,int from) {
+        Tag entries = hive.children().get(from < 3818 ? "Bees" : "bees");
+        if (entries == null) return true;
+        if (!(entries instanceof ListTag bees)) return false;
+        String data = from < 3818 ? "EntityData" : "entity_data";
+        return bees.elements().stream().allMatch(v -> v instanceof CompoundTag bee
+                && (!bee.children().containsKey(data)
+                || HistoricalTerrainDataFixOracle.supportedEntity(bee.children().get(data),from)));
     }
 
     private static boolean ordinaryItems(Tag raw,int from) {
