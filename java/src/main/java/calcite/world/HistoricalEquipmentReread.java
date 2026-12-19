@@ -121,10 +121,16 @@ final class HistoricalEquipmentReread {
                 || !(fixed.children().get("tag") instanceof CompoundTag data)
                 || !(data.children().get("BlockEntityTag") instanceof CompoundTag block)) return false;
         if (block.children().containsKey("calcite:unread")) return false;
-        String item = qualify(id.value());
-        String inferred = item.startsWith("minecraft:") ? ITEM_TO_BLOCK.get(item.substring(10)) : null;
+        String inferred = itemToBlock(id.value());
+        if (inferred != null) inferred = inferred.substring(10);
         if (inferred != null) return NAMEABLE.contains(inferred);
         return block.children().get("id") instanceof StringTag name && stock(name.value(),NAMEABLE);
+    }
+
+    static String itemToBlock(String id) {
+        String item = qualify(id);
+        String name = item.startsWith("minecraft:") ? ITEM_TO_BLOCK.get(item.substring(10)) : null;
+        return name == null ? null : "minecraft:" + name;
     }
 
     private static String qualify(String id) {

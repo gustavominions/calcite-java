@@ -25,7 +25,7 @@ public final class HistoricalStructureData {
         var m = new LinkedHashMap<>(root.children());
         if (m.get("blocks") instanceof ListTag blocks)
             m.put("blocks",map(blocks,entry -> entry(entry,v -> {
-                if (from >= HistoricalEarlyData.LAST) return block(v,from,to);
+                if (from >= HistoricalEarlyData.LAST) return spawnRemainder(v,block(v,from,to),from,to);
                 if (!HistoricalEarlyData.readsBlock(v,from)) return v;
                 int middle = Math.min(to,HistoricalEarlyData.LAST);
                 Tag changed;
@@ -33,7 +33,7 @@ public final class HistoricalStructureData {
                 catch (HistoricalEarlyData.RecordFailure failure) {
                     throw new UnloadableTemplate(failure.getMessage());
                 }
-                return middle == to ? changed : block(changed,middle,to);
+                return middle == to ? changed : spawnRemainder(v,block(changed,middle,to),from,to);
             },from,to,true)));
         if (m.get("entities") instanceof ListTag entities)
             m.put("entities",map(entities,entry -> entry(entry,v -> {
@@ -69,7 +69,34 @@ public final class HistoricalStructureData {
         if (m.get("palette") instanceof ListTag palette) m.put("palette",palette(palette,from,to));
         if (m.get("palettes") instanceof ListTag palettes)
             m.put("palettes",map(palettes,p -> p instanceof ListTag list ? palette(list,from,to) : p));
-        return m.equals(root.children()) ? root : new CompoundTag(m);
+        CompoundTag fixed = m.equals(root.children()) ? root : new CompoundTag(m);
+        return from < HistoricalEarlyData.LAST ? (CompoundTag)HistoricalEarlyData.stripItemMarks(fixed) : fixed;
+    }
+
+    private static Tag spawnRemainder(Tag original,Tag migrated,int from,int to) {
+        if (from >= 4301 || to < 4301 || !(original instanceof CompoundTag before)
+                || !(migrated instanceof CompoundTag after)
+                || !(before.children().get("SpawnData") instanceof CompoundTag read)
+                || !(after.children().get("SpawnData") instanceof CompoundTag data)
+                || !new StringTag("minecraft:mob_spawner").equals(after.children().get("id"))
+                || !(data.children().get("entity") instanceof CompoundTag entity)
+                || !new StringTag("minecraft:zombie").equals(entity.children().get("id"))) return migrated;
+        if (from >= 2831) {
+            if (!(read.children().get("entity") instanceof CompoundTag old)) return migrated;
+            read = old;
+        }
+        if (!(read.children().get("id") instanceof StringTag name)
+                || !List.of("Zombie","zombie",":zombie","minecraft:zombie").contains(name.value())) return migrated;
+        var fields = new LinkedHashMap<>(entity.children());
+        // The spawner puts the typed entity into a wrapper, but its pre-slot read values remain.
+        for (String key : List.of("HandItems","ArmorItems"))
+            if (read.children().containsKey(key)) fields.put(key,read.children().get(key));
+        if (fields.equals(entity.children())) return migrated;
+        var wrapped = new LinkedHashMap<>(data.children());
+        wrapped.put("entity",new CompoundTag(fields));
+        var block = new LinkedHashMap<>(after.children());
+        block.put("SpawnData",new CompoundTag(wrapped));
+        return new CompoundTag(block);
     }
 
     /** Validate the owned typed fields even when a sibling choice has no Java reader. */

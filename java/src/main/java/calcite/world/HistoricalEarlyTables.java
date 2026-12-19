@@ -31,6 +31,59 @@ final class HistoricalEarlyTables {
         return name.isEmpty() ? "minecraft:water" : "minecraft:" + name;
     }
 
+    static final Map<String,String> ITEM_TO_TILE = Map.ofEntries(
+            Map.entry("minecraft:banner","Banner"), Map.entry("minecraft:beacon","Beacon"),
+            Map.entry("minecraft:brewing_stand","Cauldron"), Map.entry("minecraft:chain_command_block","CommandBlock"),
+            Map.entry("minecraft:chest","Chest"), Map.entry("minecraft:command_block","CommandBlock"),
+            Map.entry("minecraft:daylight_detector","DLDetector"), Map.entry("minecraft:daylight_detector_inverted","DLDetector"),
+            Map.entry("minecraft:dispenser","Trap"), Map.entry("minecraft:dropper","Dropper"),
+            Map.entry("minecraft:end_gateway","EndGateway"), Map.entry("minecraft:end_portal","Airportal"),
+            Map.entry("minecraft:ender_chest","EnderChest"), Map.entry("minecraft:enhanting_table","EnchantTable"),
+            Map.entry("minecraft:flower_pot","FlowerPot"), Map.entry("minecraft:furnace","Furnace"),
+            Map.entry("minecraft:hopper","Hopper"), Map.entry("minecraft:jukebox","RecordPlayer"),
+            Map.entry("minecraft:lit_furnace","Furnace"), Map.entry("minecraft:mob_spawner","MobSpawner"),
+            Map.entry("minecraft:noteblock","Music"), Map.entry("minecraft:piston_head","Piston"),
+            Map.entry("minecraft:powered_comparator","Comparator"), Map.entry("minecraft:repeating_command_block","CommandBlock"),
+            Map.entry("minecraft:shield","Banner"), Map.entry("minecraft:sign","Sign"),
+            Map.entry("minecraft:skull","Skull"), Map.entry("minecraft:standing_banner","Banner"),
+            Map.entry("minecraft:standing_sign","Sign"), Map.entry("minecraft:structure_block","Structure"),
+            Map.entry("minecraft:trapped_chest","Chest"), Map.entry("minecraft:unpowered_comparator","Comparator"),
+            Map.entry("minecraft:wall_banner","Banner"), Map.entry("minecraft:wall_sign","Sign"));
+
+    static final Map<String,String> ITEM_TO_ENTITY = Map.ofEntries(
+            Map.entry("minecraft:armor_stand","ArmorStand"), Map.entry("minecraft:painting","Painting"));
+
+    private static final String[] EGG_ENTITIES = {
+            "","Item","XPOrb","","","","","ThrownEgg","LeashKnot","Painting",
+            "Arrow","Snowball","Fireball","SmallFireball","ThrownEnderpearl","EyeOfEnderSignal","ThrownPotion","ThrownExpBottle","ItemFrame","WitherSkull",
+            "PrimedTnt","FallingSand","FireworksRocketEntity","TippedArrow","SpectralArrow","ShulkerBullet","DragonFireball","","","",
+            "ArmorStand","","","","","","","","","",
+            "MinecartCommandBlock","Boat","MinecartRideable","MinecartChest","MinecartFurnace","MinecartTNT","MinecartHopper","MinecartSpawner","","",
+            "Creeper","Skeleton","Spider","Giant","Zombie","Slime","Ghast","PigZombie","Enderman","CaveSpider",
+            "Silverfish","Blaze","LavaSlime","EnderDragon","WitherBoss","Bat","Witch","Endermite","Guardian","Shulker",
+            "","","","","","","","","","",
+            "","","","","","","","","","",
+            "Pig","Sheep","Cow","Chicken","Squid","Wolf","MushroomCow","SnowMan","Ozelot","VillagerGolem",
+            "EntityHorse","Rabbit","","","","","","","","",
+            "","","","","","","","","","",
+            "Villager","","","","","","","","","",
+            "","","","","","","","","","",
+            "","","","","","","","","","",
+            "","","","","","","","","","",
+            "","","","","","","","","","",
+            "","","","","","","","","","",
+            "","","","","","","","","","",
+            "","","","","","","","","","",
+            "EnderCrystal","","","","","","","","","",
+            "","","","","","","","","","",
+            "","","","","","","","","","",
+            "","","","","","","","","","",
+            "","","","","","","","","","",
+            "","","","","","",
+    };
+
+    static String eggEntity(int damage) { return EGG_ENTITIES[damage & 255]; }
+
     static final Map<String,String> ENTITIES = Map.ofEntries(
             Map.entry("AreaEffectCloud","minecraft:area_effect_cloud"),
             Map.entry("ArmorStand","minecraft:armor_stand"),

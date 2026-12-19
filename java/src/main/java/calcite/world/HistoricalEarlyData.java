@@ -15,6 +15,7 @@ final class HistoricalEarlyData {
     static final int FIRST = 99;
     static final int LAST = 1343;
     private static final int RIDERS = 135;
+    static final String UNREAD_ITEM_BLOCK = "calcite:unread_item_block";
     private static final CompoundTag EMPTY = new CompoundTag(Map.of());
     private static final int[][] FACING = {{0,1},{-1,0},{0,-1},{1,0}};
 
@@ -80,15 +81,15 @@ final class HistoricalEarlyData {
         if (split) equipment(out);
         for (String key : List.of("HandItems","ArmorItems")) {
             int origin = split && original.children().get("Equipment") instanceof ListTag ? FIRST : Math.max(100,from);
-            stacks(out,key,origin,to);
+            stacks(out,key,origin,to,depth);
         }
         if (Set.of("minecraft:villager","minecraft:zombie_villager").contains(kind)) {
-            stacks(out,"Inventory",from,to);
+            stacks(out,"Inventory",from,to,depth);
             if (out.get("Offers") instanceof CompoundTag offers && offers.children().get("Recipes") instanceof ListTag recipes) {
                 var changed = mapList(recipes,v -> {
                     if (!(v instanceof CompoundTag trade)) return v;
                     var fields = new LinkedHashMap<>(trade.children());
-                    for (String side : List.of("buy","buyB","sell")) stack(fields,side,from,to);
+                    for (String side : List.of("buy","buyB","sell")) stack(fields,side,from,to,depth);
                     return update(trade,fields);
                 });
                 var fields = new LinkedHashMap<>(offers.children());
@@ -97,10 +98,10 @@ final class HistoricalEarlyData {
             }
         }
         if (Set.of("minecraft:chest_minecart","minecraft:hopper_minecart","minecraft:donkey","minecraft:mule").contains(kind)
-                || id.equals("Minecart") || id.equals("EntityHorse")) stacks(out,"Items",from,to);
-        if (kind.equals("minecraft:item") || kind.equals("minecraft:item_frame")) stack(out,"Item",from,to);
-        if (id.equals("EntityHorse") || kind.equals("minecraft:horse")) stack(out,"ArmorItem",from,to);
-        stack(out,"SaddleItem",from,to);
+                || id.equals("Minecart") || id.equals("EntityHorse")) stacks(out,"Items",from,to,depth);
+        if (kind.equals("minecraft:item") || kind.equals("minecraft:item_frame")) stack(out,"Item",from,to,depth);
+        if (id.equals("EntityHorse") || kind.equals("minecraft:horse")) stack(out,"ArmorItem",from,to,depth);
+        stack(out,"SaddleItem",from,to,depth);
         entityFields(out,id,from,to);
         if (from < RIDERS && to == RIDERS && readsEntity(riding,from)
                 && out.get("Riding") instanceof CompoundTag mount) {
@@ -219,8 +220,8 @@ final class HistoricalEarlyData {
         String kind = HistoricalEarlyTables.BLOCKS.getOrDefault(id,id);
         var out = new LinkedHashMap<>(block.children());
         HistoricalLenientText.sign(out,from,to);
-        if (INVENTORIES.contains(kind)) stacks(out,"Items",from,to);
-        if (kind.equals("minecraft:jukebox")) stack(out,"RecordItem",from,to);
+        if (INVENTORIES.contains(kind)) stacks(out,"Items",from,to,depth);
+        if (kind.equals("minecraft:jukebox")) stack(out,"RecordItem",from,to,depth);
         if (id.equals("MobSpawner") || id.equals("minecraft:mob_spawner"))
             spawner(out,from,to,depth);
         if ((id.equals("FlowerPot") || id.equals("minecraft:flower_pot")) && out.get("Item") instanceof StringTag item) {
@@ -272,17 +273,20 @@ final class HistoricalEarlyData {
         }
     }
 
-    private static void stacks(Map<String,Tag> owner,String key,int from,int to) {
+    private static void stacks(Map<String,Tag> owner,String key,int from,int to,int depth) {
         if (owner.get(key) instanceof ListTag list
                 && ChunkSidecarNbt.elements(list).stream().allMatch(v -> v instanceof CompoundTag))
-            owner.put(key,mapList(list,v -> item(v,from,to)));
+            owner.put(key,mapList(list,v -> item(v,from,to,depth+1)));
     }
 
-    private static void stack(Map<String,Tag> owner,String key,int from,int to) {
-        if (owner.containsKey(key)) owner.put(key,item(owner.get(key),from,to));
+    private static void stack(Map<String,Tag> owner,String key,int from,int to,int depth) {
+        if (owner.containsKey(key)) owner.put(key,item(owner.get(key),from,to,depth+1));
     }
 
-    static Tag item(Tag raw,int from,int to) {
+    static Tag item(Tag raw,int from,int to) { return item(raw,from,to,0); }
+
+    private static Tag item(Tag raw,int from,int to,int depth) {
+        if (depth > 64) throw new IllegalArgumentException("historical item tree exceeds depth budget");
         if (from >= to || !(raw instanceof CompoundTag value) || !value.children().containsKey("id")) return raw;
         var out = new LinkedHashMap<>(value.children());
         Tag id = out.get("id");
@@ -290,6 +294,9 @@ final class HistoricalEarlyData {
         if (id instanceof StringTag text) name = qualify(text.value());
         else if (crosses(from,to,1020) && number(id) != null) name = HistoricalLegacyItemFormat.earlyItemName(integer(id));
         else return raw;
+        int entityFrom = from;
+        if (id instanceof StringTag && out.get("tag") instanceof CompoundTag tag)
+            out.put("tag", readItemTag(tag,name,from));
         if (crosses(from,to,1020) && name.equals("minecraft:potion") && out.get("tag") instanceof CompoundTag tag) {
             int damage = (short)integer(out.get("Damage"));
             var contents = new LinkedHashMap<>(tag.children());
@@ -297,6 +304,24 @@ final class HistoricalEarlyData {
                 contents.put("Potion",new StringTag(HistoricalEarlyTables.potion(damage)));
                 if ((damage & 16384) != 0) name = "minecraft:splash_potion";
                 out.put("tag",new CompoundTag(contents));
+            }
+            if (damage != 0) out.put("Damage",new ShortTag((short)0));
+        }
+        if (crosses(from,to,1050) && name.equals("minecraft:spawn_egg")) {
+            int damage = (short)integer(out.get("Damage"));
+            String mob = HistoricalEarlyTables.eggEntity(damage);
+            if (!mob.isEmpty()) {
+                var tag = out.get("tag") instanceof CompoundTag c
+                        ? new LinkedHashMap<>(c.children()) : new LinkedHashMap<String,Tag>();
+                Tag old = tag.get("EntityTag");
+                var fields = readsEntity(old,from)
+                        ? new LinkedHashMap<>(((CompoundTag)old).children()) : new LinkedHashMap<String,Tag>();
+                if (!mob.equals(text(fields.get("id")))) {
+                    fields.put("id",new StringTag(mob));
+                    tag.put("EntityTag",new CompoundTag(fields));
+                    out.put("tag",new CompoundTag(tag));
+                    entityFrom=105;
+                }
             }
             if (damage != 0) out.put("Damage",new ShortTag((short)0));
         }
@@ -328,8 +353,65 @@ final class HistoricalEarlyData {
                 out.put("tag",new CompoundTag(fields));
             }
         }
+        if (out.get("tag") instanceof CompoundTag tag) {
+            var fields = new LinkedHashMap<>(tag.children());
+            if (fields.containsKey("EntityTag"))
+                fields.put("EntityTag",entity(fields.get("EntityTag"),entityFrom,to,depth+1));
+            if (fields.get("BlockEntityTag") instanceof CompoundTag be && !be.children().containsKey(UNREAD_ITEM_BLOCK)) {
+                Tag block = block(be,from,to,depth+1);
+                if (block instanceof CompoundTag fixed && crosses(from,to,8040) && name.equals("minecraft:banner")
+                        && new StringTag("minecraft:banner").equals(fixed.children().get("id"))
+                        && number(fixed.children().get("Base")) != null) {
+                    out.put("Damage",new ShortTag((short)(integer(fixed.children().get("Base")) & 15)));
+                    if (!bannerPickMarker(fields.get("display"))) {
+                        var contents = new LinkedHashMap<>(fixed.children());
+                        contents.remove("Base");
+                        block = new CompoundTag(contents);
+                    }
+                }
+                fields.put("BlockEntityTag",block);
+            }
+            for (String list : List.of("Items","ChargedProjectiles")) stacks(fields,list,from,to,depth);
+            out.put("tag",new CompoundTag(fields));
+        }
         out.put("id",new StringTag(name));
         return update(value,out);
+    }
+
+    private static CompoundTag readItemTag(CompoundTag tag,String item,int from) {
+        var fields = new LinkedHashMap<>(tag.children());
+        if (fields.get("BlockEntityTag") instanceof CompoundTag block && !block.children().containsKey(UNREAD_ITEM_BLOCK)) {
+            var data = new LinkedHashMap<>(block.children());
+            String name = from < 704 ? HistoricalEarlyTables.ITEM_TO_TILE.get(item) : HistoricalEquipmentReread.itemToBlock(item);
+            if (name != null) data.put("id",new StringTag(name));
+            if (!(data.get("id") instanceof StringTag)) data.put(UNREAD_ITEM_BLOCK,new ByteTag((byte)1));
+            fields.put("BlockEntityTag",new CompoundTag(data));
+        }
+        if (fields.get("EntityTag") instanceof CompoundTag entity && !entity.children().containsKey("id")) {
+            String name = from < 705 ? HistoricalEarlyTables.ITEM_TO_ENTITY.get(item) : HistoricalComponentItems.itemEntityId(item);
+            if (name != null && !name.isEmpty()) {
+                var data = new LinkedHashMap<>(entity.children());
+                data.put("id",new StringTag(name));
+                fields.put("EntityTag",new CompoundTag(data));
+            }
+        }
+        return update(tag,fields);
+    }
+
+    private static boolean bannerPickMarker(Tag raw) {
+        return raw instanceof CompoundTag display && display.children().size() == 1
+                && display.children().get("Lore") instanceof ListTag lore
+                && ChunkSidecarNbt.elements(lore).equals(List.of(new StringTag("(+NBT")));
+    }
+
+    static Tag stripItemMarks(Tag raw) {
+        if (raw instanceof CompoundTag c) {
+            var fields = new LinkedHashMap<>(c.children());
+            fields.remove(UNREAD_ITEM_BLOCK);
+            fields.replaceAll((key,value) -> stripItemMarks(value));
+            return update(c,fields);
+        }
+        return raw instanceof ListTag list ? mapList(list,HistoricalEarlyData::stripItemMarks) : raw;
     }
 
     private static void equipment(Map<String,Tag> m) {

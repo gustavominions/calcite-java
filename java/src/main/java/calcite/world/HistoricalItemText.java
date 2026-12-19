@@ -54,7 +54,11 @@ public final class HistoricalItemText {
 
     /** Only admit detached legacy text with no interaction fields, including lenient JSON spellings. */
     public static boolean passiveFlattened(String raw) {
-        try { return passiveJson(HistoricalLenientText.parseExact(raw)); }
+        return passiveJson(raw,true) && passiveJson(raw,false);
+    }
+
+    private static boolean passiveJson(String raw,boolean exact) {
+        try { return passiveJson(parsed(raw,exact)); }
         catch (IllegalArgumentException invalid) {
             // An unreadable line stays opaque. Do not admit something that could be an old event.
             return INTERACTION_KEYS.stream().noneMatch(raw::contains);

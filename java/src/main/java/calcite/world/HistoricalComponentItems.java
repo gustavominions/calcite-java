@@ -155,6 +155,7 @@ public final class HistoricalComponentItems {
         }
         tag.remove("BlockEntityTag");
         var be = new LinkedHashMap<>(block.children());
+        be.remove(HistoricalEarlyData.UNREAD_ITEM_BLOCK);
         String id = qualified(string(be.get("id")));
         move(be,"Lock",components,"minecraft:lock");
         if (be.containsKey("LootTable")) {
@@ -302,7 +303,7 @@ public final class HistoricalComponentItems {
         if (path.equals("decorated_pot")) return item;
         return CONTAINERS.contains(item) || item.equals("minecraft:beehive") ? item : "";
     }
-    private static String itemEntityId(String item) {
+    static String itemEntityId(String item) {
         if (!item.startsWith("minecraft:")) return "";
         String path = item.substring(10);
         if (path.equals("armor_stand") || path.equals("painting") || path.equals("item_frame")) return item;
@@ -322,7 +323,7 @@ public final class HistoricalComponentItems {
         return HistoricalLegacyTrees.entity(new CompoundTag(fields),from,target,depth);
     }
     private static Tag prepareBlock(Tag raw,String item,int from,int target,int depth) {
-        if (!(raw instanceof CompoundTag block)) return raw;
+        if (!(raw instanceof CompoundTag block) || block.children().containsKey(HistoricalEarlyData.UNREAD_ITEM_BLOCK)) return raw;
         var fields = new LinkedHashMap<>(block.children());
         String inferred = itemBlockId(item);
         if (!inferred.isEmpty()) fields.put("id",new StringTag(inferred));

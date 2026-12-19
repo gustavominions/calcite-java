@@ -149,28 +149,36 @@ final class HistoricalStructureDataFixOracle {
         return from < 1343 && !(line instanceof ListTag || line instanceof CompoundTag);
     }
 
+    private static final Set<String> EARLY_ITEM_TAG = Set.of("Potion","display","EntityTag","BlockEntityTag",
+            "Items","ChargedProjectiles","CanDestroy","CanPlaceOn","title","author","resolved","generation","pages");
+
     private static boolean simpleEarlyTags(Tag raw,int from) {
         if (raw instanceof CompoundTag c) {
             if (id(c).equalsIgnoreCase("sign") && !simpleSign(c,from)) return false;
             if (c.children().containsKey("tag")) {
-                if (!(c.children().get("id") instanceof StringTag item)
-                        || !(c.children().get("tag") instanceof CompoundTag tag)) return false;
-                if (!tag.children().isEmpty()) {
-                    String kind = item.value().startsWith("minecraft:") ? item.value().substring(10) : item.value();
-                    boolean potion = Set.of("potion","splash_potion","lingering_potion","tipped_arrow").contains(kind)
-                            && tag.children().keySet().equals(Set.of("Potion"));
-                    boolean shulker = kind.equals("shulker_box") && tag.children().keySet().equals(Set.of("BlockEntityTag"))
-                            && tag.children().get("BlockEntityTag") instanceof CompoundTag box
-                            && box.children().keySet().equals(Set.of("Color"));
-                    boolean book = kind.equals("written_book")
-                            && Set.of("title","author","resolved","generation","pages").containsAll(tag.children().keySet())
-                            && tag.children().get("pages") instanceof ListTag;
-                    if (!potion && !shulker && !book) return false;
+                if (!(c.children().get("id") instanceof StringTag) || id(c).indexOf(':') >= 0
+                        || !(c.children().get("tag") instanceof CompoundTag tag)
+                        || !EARLY_ITEM_TAG.containsAll(tag.children().keySet())) return false;
+                for (String key : List.of("EntityTag","BlockEntityTag"))
+                    if (tag.children().containsKey(key) && !(tag.children().get(key) instanceof CompoundTag)) return false;
+                if (tag.children().containsKey("pages") && !passiveLegacyLines(tag.children().get("pages"))) return false;
+                if (tag.children().containsKey("display")) {
+                    if (!(tag.children().get("display") instanceof CompoundTag display)
+                            || !Set.of("Name","Lore").containsAll(display.children().keySet())
+                            || !simpleLine(display.children().get("Name"),from)
+                            || display.children().containsKey("Lore") && !passiveLegacyLines(display.children().get("Lore"))) return false;
                 }
             }
             return c.children().values().stream().allMatch(v -> simpleEarlyTags(v,from));
         }
         return !(raw instanceof ListTag list) || list.elements().stream().allMatch(v -> simpleEarlyTags(v,from));
+    }
+
+    private static boolean passiveLegacyLines(Tag raw) {
+        return raw instanceof ListTag list && list.elements().stream().allMatch(v -> {
+            if (v instanceof CompoundTag c && c.children().size()==1 && c.children().containsKey("")) v = c.children().get("");
+            return !(v instanceof StringTag text) || HistoricalItemText.passiveFlattened(text.value());
+        });
     }
 
     private static boolean supportedEntity(Tag raw,int from) {
