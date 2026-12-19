@@ -139,7 +139,10 @@ public final class StockPlayInventoryOwner {
         return new GivePlan(before,after,offhand,offhandAfter,overflow);
     }
     private boolean giveMerge(Stack stack,Stack item,int max) {
-        if(stack==null||stack.item()!=item.item()||stack.count()>=max)return false;
+        return stack!=null&&stack.count()<max&&sameItemAndComponents(stack,item);
+    }
+    private boolean sameItemAndComponents(Stack stack,Stack item){
+        if(stack==null||stack.item()!=item.item())return false;
         for(var component:Component.values())if(!Objects.equals(items.effective(stack,component),items.effective(item,component)))return false;
         return true;
     }
@@ -227,6 +230,31 @@ public final class StockPlayInventoryOwner {
         inventory.setMenuSlot(36 + selected, observed.count() == 1 ? null
                 : new Stack(observed.item(), observed.count() - 1, observed.patch()));
         return true;
+    }
+    record MilkPlan(Stack result,boolean change,boolean overflow,Runnable commit) {}
+    MilkPlan prepareMilkBucket(int hand,Stack observed,boolean creative){
+        check();
+        int selectedBefore=selected,slot=hand==1?45:36+selectedBefore;
+        if(observed==null||!Objects.equals(inventory.menuSlot(slot),observed)
+                ||observed.item()!=StockItemData.id("minecraft:bucket"))return null;
+        var milk=new Stack(StockItemData.id("minecraft:milk_bucket"),1,List.of());
+        if(creative)for(int n=5;n<PlayerInventory.MENU_SLOTS;n++){
+            if(sameItemAndComponents(inventory.menuSlot(n),milk))return new MilkPlan(milk,false,false,()->{});
+        }
+        boolean swap=!creative&&observed.count()==1;
+        int empty=-1;
+        if(!swap)for(int n=0;n<PlayerInventory.SLOTS;n++)if(inventory.slot(n,selectedBefore)==null){empty=n;break;}
+        int destination=empty;
+        if(creative&&destination<0)return new MilkPlan(milk,false,false,()->{});
+        return new MilkPlan(milk,true,!swap&&destination<0,()->{
+            check();
+            if(selected!=selectedBefore||!Objects.equals(inventory.menuSlot(slot),observed)
+                    ||destination>=0&&inventory.slot(destination,selectedBefore)!=null)
+                throw new IllegalStateException("milking inventory changed");
+            if(swap){inventory.setMenuSlot(slot,milk);return;}
+            if(!creative)inventory.setMenuSlot(slot,new Stack(observed.item(),observed.count()-1,observed.patch()));
+            if(destination>=0)inventory.setSlot(destination,selectedBefore,milk);
+        });
     }
     /** Reserve the complete bucket result before the world is changed. */
     Runnable prepareBucketExchange(Stack observed,Stack result,boolean creative,boolean pickup) {

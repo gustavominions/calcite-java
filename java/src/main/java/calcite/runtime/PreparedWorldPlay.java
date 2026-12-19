@@ -1064,6 +1064,8 @@ public final class PreparedWorldPlay implements AutoCloseable {
         var target=items.mobTarget(entity).orElseThrow();
         boolean creative=motion.profile().mode()==AuthoritativeMovement.Mode.CREATIVE;
         String item=calcite.world.StockItemData.name(stack.item());
+        if(item.equals("minecraft:bucket")&&target.type().equals("minecraft:cow")&&!target.baby()&&target.health()>0)
+            return milkResident(items,motion,hand,stack,creative);
         if(target.type().equals("minecraft:sheep")&&item.equals("minecraft:shears")){
             var shorn=items.shearSheep(target);
             if(shorn==null)return null;
@@ -1081,6 +1083,25 @@ public final class PreparedWorldPlay implements AutoCloseable {
             var content=stockInventory.contentPacket();
             play.emitPreparedPeer(ageLock?List.of(sound.packet(),content):List.of(content));
         }else if(ageLock)play.emitPreparedPeer(List.of(sound.packet()));
+        return sound;
+    }
+    private LiveItemEntities.ResidentSound milkResident(LiveItemEntities items,AuthoritativeMovement.Snapshot motion,
+            int hand,Stack observed,boolean creative)throws IOException{
+        var plan=stockInventory.prepareMilkBucket(hand,observed,creative);
+        if(plan==null)return null;
+        var p=motion.position();
+        LiveItemEntities.BlockDrops overflow=null;
+        if(plan.overflow()){
+            var body=motion.profile().body();var eye=new Vec3(p.x(),p.y()+body.pose().eyeHeight(body.scale()),p.z());
+            var facing=motion.facing();
+            var toss=LiveItemTransfers.forward(eye,facing.yaw(),facing.pitch(),java.util.concurrent.ThreadLocalRandom.current());
+            overflow=items.prepareUseOverflow(plan.result(),toss).orElse(null);
+            if(overflow==null)return null;
+        }
+        var sound=items.milkSound(p);
+        plan.commit().run();
+        if(overflow!=null)overflow.commit();
+        if(plan.change())play.emitPreparedPeer(List.of(stockInventory.contentPacket()));
         return sound;
     }
     Optional<byte[]> attackPlayer(PreparedWorldPlay target,calcite.wire.PlayPeerInteraction.Request request)throws IOException {

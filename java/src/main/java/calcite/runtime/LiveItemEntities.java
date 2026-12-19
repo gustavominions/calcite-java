@@ -251,6 +251,14 @@ public final class LiveItemEntities {
         }
         return Optional.of(new BlockDrops(column,staged));
     }
+    Optional<BlockDrops> prepareUseOverflow(Stack stack,LiveItemTransfers.Toss toss)throws IOException{
+        check();
+        var column=columnOf(toss.position());
+        if(!world.available(column))return Optional.empty();
+        var saved=StockItemData.toSavedPlay(stack);if(saved==null)return Optional.empty();
+        activate(column);
+        return Optional.of(new BlockDrops(column,List.of(createItem(null,saved,toss.position(),toss.velocity(),40))));
+    }
     /** Spawn one ordinary block loot stack at a randomized position inside the broken block. */
     public Optional<View> dropBlock(calcite.game.BlockPos block,Stack stack,java.util.random.RandomGenerator random)
             throws IOException {
@@ -315,7 +323,13 @@ public final class LiveItemEntities {
         if(lock==AnimalGrowth.Lock.PASS)return null;
         pendingTransfers=true;
         var p=target.position();var at=new Vec3(Math.floor(p.x())+.5,Math.floor(p.y())+.5,Math.floor(p.z())+.5);
-        var holder=new PlaySoundPackets.Registered(ScalarItemStacks.builtin().stockBreakSoundId("minecraft:"+lock.sound()));
+        return residentSoundAt(at,"minecraft:"+lock.sound());
+    }
+    ResidentSound milkSound(Vec3 player)throws IOException{
+        check();return residentSoundAt(player,"minecraft:entity.cow.milk");
+    }
+    private ResidentSound residentSoundAt(Vec3 at,String sound)throws IOException{
+        var holder=new PlaySoundPackets.Registered(ScalarItemStacks.builtin().stockBreakSoundId(sound));
         var packet=new PlaySoundPackets.At(holder,PlaySoundPackets.Source.PLAYERS,
                 PlaySoundPackets.Position.fromBlocks(at.x(),at.y(),at.z()),1,1,nextResidentSoundSeed()).encode();
         return new ResidentSound(at,packet);
