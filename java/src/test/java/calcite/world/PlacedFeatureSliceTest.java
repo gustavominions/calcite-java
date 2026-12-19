@@ -95,6 +95,7 @@ public final class PlacedFeatureSliceTest {
         assert PlacedFeatureSlice.supportsDecoration(decorate,true);
         decorate.put("ops",List.of(List.of("structured",0L,0L),List.of("decorate",1L,0L)));
         assert !PlacedFeatureSlice.supportsDecoration(decorate,true);
+        retainedQuartsUsePreviousBlockBiomes();
         if (args.length==1) {
             var fixtures=(Map<?,?>)JsonReader.parseFrame(Files.readString(Path.of(args[0])));
             var selected=new HashSet<>();
@@ -109,6 +110,29 @@ public final class PlacedFeatureSliceTest {
                     "feature-disk_clay","feature-disk_grass","feature-disk_gravel","feature-disk_sand")):selected;
         }
         System.out.println("Detached feature selection: bounded direct placement and separate decoration shapes");
+    }
+
+    private static void retainedQuartsUsePreviousBlockBiomes() {
+        var source=ClimateBiomeSource.read(Map.of("type","minecraft:checkerboard","scale",0L,
+                "biomes",List.of("minecraft:plains","minecraft:desert")));
+        long seed=53;
+        var zoom=BiomeZoom.forSeed(seed);
+        var level=new NoiseTerrain.Level(-16,32);
+        var columns=new DetachedFeatureBiomes(source.resolver(new ClimateRouter("minecraft:overworld",seed)),level,seed);
+        var pos=new ChunkPos(-1,0);
+        var first=columns.capture(pos);
+        columns.retain(pos,first);
+        var second=columns.capture(new ChunkPos(0,0));
+        boolean differs=false;
+        for(int x=-4;x<0;x++)for(int y=-4;y<4;y++)for(int z=0;z<4;z++) {
+            var q=zoom.corner(x<<2,y<<2,z<<2);
+            String expected=first.at(q.x(),q.y(),q.z());
+            assert second.at(x,y,z).equals(expected);
+            if(!first.at(x,y,z).equals(expected))differs=true;
+        }
+        assert differs:"must sample the retained biome, not just reread the old quart";
+        var unretained=first.at(0,1,0);
+        assert second.at(0,1,0).equals(unretained);
     }
 
     private static Map<String,Object> input(String name) {
