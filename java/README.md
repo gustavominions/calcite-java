@@ -64,8 +64,10 @@ The paths must be separate and the destination must not exist. Pass the journal
 level name as a fourth argument if it differs from the source folder name.
 Recovery keeps a shared lock on the stopped source while it copies and applies
 the journals to the new directory only. It does not write, move or delete the
-source world or journal files. Supported records include level and player data
-and inline terrain/entity chunks. Pending native recovery markers, POI,
+source world or journal files. Supported records include level and player data,
+saved-data files, advancement and stat JSON up to 8 MiB, and inline
+terrain/entity chunks. Target directories must already exist in the copy.
+Pending native recovery markers, POI,
 provider journals and external chunk records are not supported. Failed copies
 keep an incomplete marker and cannot be opened by the Java saved-world loader.
 Keep the source and journals; this is not an automatic or crash-atomic recovery.

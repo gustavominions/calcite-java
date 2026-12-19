@@ -1,9 +1,11 @@
 package calcite.world;
 
+import calcite.data.JsonReader;
 import calcite.wire.MinecraftProtocol;
 import calcite.wire.NbtCodec;
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
@@ -18,10 +20,11 @@ import java.util.regex.Pattern;
 
 import static calcite.wire.NbtCodec.*;
 
-/** Detached stock format-2 replay plan for level, player, terrain and entity records. */
+/** Detached stock format-2 replay plan for stock world files and inline terrain/entity records. */
 final class RescueJournalPlan {
     private static final int VERSION = MinecraftProtocol.DATA_VERSION;
     private static final int FILE_RECORD = 1;
+    private static final int MAX_PROGRESS_BYTES = 8 << 20;
     private static final Pattern LOG = Pattern.compile("(journal|entities-[a-z0-9_.:-]+)-([0-9]+)\\.bin");
     private static final Pattern COMPONENT = Pattern.compile("[a-z0-9_.-]+");
     private static final Pattern PLAYER = Pattern.compile("players/data/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\\.dat");
@@ -52,7 +55,7 @@ final class RescueJournalPlan {
         boolean saver() { return prefix.equals("journal"); }
     }
 
-    private enum Kind { LEVEL, PLAYER, TERRAIN, ENTITIES }
+    private enum Kind { LEVEL, PLAYER, SAVED, PROGRESS, TERRAIN, ENTITIES }
     private record Target(Kind kind, UUID player, String folder, ChunkPos position) {}
     private record Seen(Target target, long tick, byte[] payload) {}
 
@@ -148,6 +151,16 @@ final class RescueJournalPlan {
             if (key.equals("level.dat")) return new Target(Kind.LEVEL,null,null,null);
             var player = PLAYER.matcher(key);
             if (player.matches()) return new Target(Kind.PLAYER,UUID.fromString(player.group(1)),null,null);
+            int n = parts.length;
+            if (n == 3 && parts[0].equals("players") && (parts[1].equals("advancements") || parts[1].equals("stats"))
+                    && parts[2].endsWith(".json")) return new Target(Kind.PROGRESS,null,null,null);
+            if (parts[n - 1].endsWith(".dat")) {
+                if (n >= 3 && parts[0].equals("data")) return new Target(Kind.SAVED,null,null,null);
+                if (n >= 6 && parts[0].equals("dimensions")) {
+                    for (int i = 3; i < n - 2; i++)
+                        if (parts[i].equals("data")) return new Target(Kind.SAVED,null,null,null);
+                }
+            }
             if (parts.length == 2 || (parts.length >= 5 && parts[0].equals("dimensions"))) {
                 String last = parts[parts.length - 1];
                 var column = COLUMN.matcher(last);
@@ -170,6 +183,17 @@ final class RescueJournalPlan {
 
     private static void validate(Target target, byte[] bytes) throws IOException {
         if (target.position != null && bytes.length == 0) return;
+        if (target.kind == Kind.PROGRESS) {
+            if (bytes.length > MAX_PROGRESS_BYTES) throw new IOException("player progress exceeds the offline limit");
+            String text = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString();
+            Object value;
+            try { value = JsonReader.parseTreeFirstRootMembers(text); }
+            catch (IllegalArgumentException malformed) { throw new IOException("invalid progress JSON", malformed); }
+            if (!(value instanceof Map<?,?> root)) throw new IOException("progress is not a JSON object");
+            if (!new JsonReader.NumberToken(Integer.toString(VERSION)).equals(root.get("DataVersion")))
+                throw new IOException("progress DataVersion does not match");
+            return;
+        }
         byte[] nbt;
         if (target.position == null) {
             nbt = AnvilCompression.GZIP.decompress(bytes);
@@ -197,6 +221,9 @@ final class RescueJournalPlan {
                 if (!(fields.get("UUID") instanceof IntArrayTag id) || !Arrays.equals(id.value(),
                         new int[] {(int)(high >>> 32),(int)high,(int)(low >>> 32),(int)low}))
                     throw new IOException("player UUID does not match");
+            }
+            case SAVED -> {
+                if (!fields.containsKey("data")) throw new IOException("saved record is missing data");
             }
             case TERRAIN -> {
                 if (!new IntTag(target.position.x()).equals(fields.get("xPos")) ||

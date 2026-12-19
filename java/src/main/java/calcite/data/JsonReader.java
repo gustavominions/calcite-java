@@ -11,7 +11,7 @@ public final class JsonReader {
     public record NumberToken(String text) {}
 
     private final String text;
-    private enum Profile { FRAME, DOCUMENT, TREE }
+    private enum Profile { FRAME, DOCUMENT, TREE, TREE_FIRST_ROOT }
     private final Profile profile;
     private int cursor;
 
@@ -49,6 +49,11 @@ public final class JsonReader {
     /** One complete Calcite JSON tree: duplicate keys are last-wins and a BOM is not whitespace. */
     public static Object parseTree(String text) { return new JsonReader(text, Profile.TREE).parse(); }
 
+    /** Same grammar as parseTree; preserve the first occurrence of each top-level member. */
+    public static Object parseTreeFirstRootMembers(String text) {
+        return new JsonReader(text, Profile.TREE_FIRST_ROOT).parse();
+    }
+
     private Object parse() {
         boolean document = profile == Profile.DOCUMENT;
         if (document && !text.isEmpty() && text.charAt(0) == '\ufeff') cursor++;
@@ -67,7 +72,7 @@ public final class JsonReader {
         if (cursor == text.length()) throw error("missing value");
         return switch (text.charAt(cursor)) {
             case '{' -> {
-                if ((profile == Profile.DOCUMENT && depth == 255) || (profile == Profile.TREE && depth == 64)) throw error("too deeply nested");
+                if ((profile == Profile.DOCUMENT && depth == 255) || ((profile == Profile.TREE || profile == Profile.TREE_FIRST_ROOT) && depth == 64)) throw error("too deeply nested");
                 cursor++;
                 var out = new LinkedHashMap<String,Object>();
                 white();
@@ -78,7 +83,8 @@ public final class JsonReader {
                         white();
                         expect(':');
                         if (profile == Profile.FRAME && out.containsKey(key)) throw error("duplicate object key");
-                        out.put(key, value(depth + 1));
+                        Object member = value(depth + 1);
+                        if (profile != Profile.TREE_FIRST_ROOT || depth != 0 || !out.containsKey(key)) out.put(key, member);
                         white();
                     } while (take(','));
                     expect('}');
@@ -86,7 +92,7 @@ public final class JsonReader {
                 yield out;
             }
             case '[' -> {
-                if ((profile == Profile.DOCUMENT && depth == 255) || (profile == Profile.TREE && depth == 64)) throw error("too deeply nested");
+                if ((profile == Profile.DOCUMENT && depth == 255) || ((profile == Profile.TREE || profile == Profile.TREE_FIRST_ROOT) && depth == 64)) throw error("too deeply nested");
                 cursor++;
                 var out = new ArrayList<>();
                 white();
@@ -156,7 +162,7 @@ public final class JsonReader {
             char c = text.charAt(cursor++);
             if (c == '"') {
                 if (profile == Profile.DOCUMENT) verifySurrogates(s);
-                if (profile == Profile.TREE) replaceUnpairedSurrogates(s);
+                if (profile == Profile.TREE || profile == Profile.TREE_FIRST_ROOT) replaceUnpairedSurrogates(s);
                 return s.toString();
             }
             if (c < 0x20) throw error("unescaped control character");
