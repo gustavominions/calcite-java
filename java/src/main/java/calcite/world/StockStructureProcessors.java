@@ -2,6 +2,7 @@ package calcite.world;
 
 import calcite.wire.NbtCodec.*;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -9,10 +10,39 @@ import java.util.Map;
 /** Block processors used by stock jigsaw templates. */
 final class StockStructureProcessors {
     record Block(int x,int y,int z,int state,CompoundTag data) {}
+    record Entry(Block block,int templateY) {}
     private final FeatureFacts facts;
     private final FeatureRegion region;
     StockStructureProcessors(FeatureFacts facts,FeatureRegion region) {
         this.facts=facts; this.region=region;
+    }
+    static boolean capped(Map<?,?> p) {
+        return "minecraft:capped".equals(ClimateRouter.qualified(SurfaceAssets.text(p.get("processor_type"))));
+    }
+
+    /** Apply capped delegates after the ordinary per-block processors have run. */
+    void finish(List<Map<?,?>> processors,List<Entry> blocks,int x,int y,int z,WorldgenRandom placementRandom) {
+        for(var processor:processors) {
+            if(!capped(processor)||blocks.isEmpty())continue;
+            var random=new WorldgenRandom.Legacy(region.seed()).forkPositional().at(x,y,z);
+            var limit=CarverProviders.integer(processor.get("limit"),0,Integer.MAX_VALUE);
+            int most=Math.min(limit.sample().draw(random),blocks.size());
+            if(most<1)continue;
+            var order=new ArrayList<Integer>();
+            for(int i=0;i<blocks.size();i++)order.add(i);
+            for(int i=order.size();i>1;i--)Collections.swap(order,i-1,random.nextInt(i));
+            var delegate=SurfaceAssets.map(processor.get("delegate"));
+            int replaced=0;
+            for(int index:order) {
+                if(replaced>=most)break;
+                var entry=blocks.get(index);
+                var after=apply(delegate,entry.block(),entry.templateY(),x,y,z,placementRandom);
+                if(after!=null&&!after.equals(entry.block())) {
+                    blocks.set(index,new Entry(after,entry.templateY()));
+                    replaced++;
+                }
+            }
+        }
     }
 
     Block apply(Map<?,?> p,Block b,int templateY,int rx,int ry,int rz) {

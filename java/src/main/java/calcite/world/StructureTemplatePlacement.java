@@ -240,11 +240,13 @@ final class StructureTemplatePlacement {
         if(template.palettes().isEmpty()) return;
         int palette=WorldgenRandom.legacy(WorldgenRandom.positionSeed(x,y,z)).nextInt(template.palettes().size());
         var blocks=new ArrayList<BlockAt>();
+        var candidates=new ArrayList<StockStructureProcessors.Entry>();
+        boolean capped=processors.stream().anyMatch(StockStructureProcessors::capped);
         for(var block:template.palettes().get(palette)) {
             int[] xz=StructureStarts.transform(block.x(),block.z(),turn,0,0);
             int bx=x+xz[0],by=y+block.y(),bz=z+xz[1],state=block.state();
             // processBlock receives only entries in the initial placement bounds.
-            if(!inside(bx,by,bz)) continue;
+            if(!capped&&!inside(bx,by,bz)) continue;
             if(!legacy&&FeatureFacts.block(state).equals("minecraft:structure_block")) continue;
             CompoundTag data=block.data();
             if(FeatureFacts.block(state).equals("minecraft:jigsaw")) {
@@ -259,12 +261,19 @@ final class StructureTemplatePlacement {
             }
             var placed=new StockStructureProcessors.Block(bx,by,bz,state,data);
             for(var p:processors) {
+                if(StockStructureProcessors.capped(p))continue;
                 placed=processing.apply(p,placed,block.y(),x,y,z);
                 if(placed==null)break;
             }
             if(placed==null)continue;
-            bx=placed.x(); by=placed.y(); bz=placed.z(); state=placed.state(); data=placed.data();
-            if(!rigid) by=region.height(WorldChunk.Heightmap.WORLD_SURFACE_WG,bx,bz)-1+block.y();
+            candidates.add(new StockStructureProcessors.Entry(placed,block.y()));
+        }
+        processing.finish(processors,candidates,x,y,z,null);
+        for(var entry:candidates) {
+            var placed=entry.block();
+            int bx=placed.x(),by=placed.y(),bz=placed.z(),state=placed.state();
+            CompoundTag data=placed.data();
+            if(!rigid) by=region.height(WorldChunk.Heightmap.WORLD_SURFACE_WG,bx,bz)-1+entry.templateY();
             if(legacy&&(FeatureFacts.block(state).equals("minecraft:air")||FeatureFacts.block(state).equals("minecraft:structure_block"))) continue;
             if(!inside(bx,by,bz)) continue;
             state=rotate(state,turn);

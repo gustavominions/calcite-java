@@ -2,15 +2,14 @@ package calcite.world;
 
 import calcite.world.FeatureRegion.Pos;
 import calcite.world.StockStructureProcessors.Block;
+import calcite.world.StockStructureProcessors.Entry;
 import calcite.world.StockStructureTemplates.Template;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 
 /** Template and fossil features, including their processors and saved entities. */
 final class TemplateDecoration {
-    private record Entry(Block block,int templateY) {}
     private static final String[] ROTATIONS={"none","clockwise_90","180","counterclockwise_90"};
     private static final int[] WEST_X={-1,0,1,0},WEST_Z={0,-1,0,1};
     private static final int[] NORTH_X={0,1,0,-1},NORTH_Z={-1,0,1,0};
@@ -113,40 +112,20 @@ final class TemplateDecoration {
         if(palette.isEmpty()&&!t.entities())return false;
         var processing=new StockStructureProcessors(facts,w);
         var result=new ArrayList<Entry>();
-        boolean capped=processors.stream().anyMatch(p->"minecraft:capped".equals(p.get("processor_type")));
+        boolean capped=processors.stream().anyMatch(StockStructureProcessors::capped);
         for(var b:palette) {
             int[] at=StructureStarts.transform(b.x(),b.z(),turn,0,0);
             var pos=new Pos(x+at[0],y+b.y(),z+at[1]);
             if(!capped&&!inside(pos,bounds))continue;
             Block current=new Block(pos.x(),pos.y(),pos.z(),b.state(),b.data());
             for(var processor:processors) {
-                if("minecraft:capped".equals(processor.get("processor_type")))continue;
+                if(StockStructureProcessors.capped(processor))continue;
                 current=processing.apply(processor,current,b.y(),x,y,z,random);
                 if(current==null)break;
             }
             if(current!=null)result.add(new Entry(current,b.y()));
         }
-        for(var processor:processors) {
-            if(!"minecraft:capped".equals(processor.get("processor_type")))continue;
-            var selection=new WorldgenRandom.Legacy(w.seed()).forkPositional().at(x,y,z);
-            var limit=CarverProviders.integer(processor.get("limit"),0,Integer.MAX_VALUE);
-            int most=Math.min(limit.sample().draw(selection),result.size());
-            if(most<1)continue;
-            var order=new ArrayList<Integer>();
-            for(int i=0;i<result.size();i++)order.add(i);
-            for(int i=order.size();i>1;i--)Collections.swap(order,i-1,selection.nextInt(i));
-            var delegate=SurfaceAssets.map(processor.get("delegate"));
-            int replaced=0;
-            for(int index:order) {
-                if(replaced>=most)break;
-                var entry=result.get(index);
-                var after=processing.apply(delegate,entry.block(),entry.templateY(),x,y,z,random);
-                if(after!=null&&!after.equals(entry.block())) {
-                    result.set(index,new Entry(after,entry.templateY()));
-                    replaced++;
-                }
-            }
-        }
+        processing.finish(processors,result,x,y,z,random);
         for(var entry:result) {
             var b=entry.block();var pos=new Pos(b.x(),b.y(),b.z());
             if(!inside(pos,bounds)||!w.canWrite(pos))continue;
