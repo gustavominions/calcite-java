@@ -3,6 +3,7 @@ package calcite.world;
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 
@@ -12,6 +13,10 @@ final class DensitySliceReader {
     private final boolean legacy, arithmetic, cached, extended;
     private final Map<String,TerrainNoise> noises = new HashMap<>();
     private final Map<DensityNoise.Shift,DirectDensitySlice.Root> shiftAliases = new EnumMap<>(DensityNoise.Shift.class);
+    private final StockDensityAssets assets;
+    private final int minY,height,sea;
+    private final Map<String,DirectDensitySlice.Root> named=new HashMap<>();
+    private final HashSet<String> visiting=new HashSet<>();
     private DirectDensitySlice.Root endIslands;
     private int nodes;
 
@@ -20,6 +25,10 @@ final class DensitySliceReader {
     }
 
     DensitySliceReader(Map<?,?> input, boolean arithmetic, boolean extended) {
+        this(input,arithmetic,extended,null,-64,384,63);
+    }
+
+    DensitySliceReader(Map<?,?> input,boolean arithmetic,boolean extended,StockDensityAssets assets,int minY,int height,int sea) {
         if (!(input.get("seed") instanceof String seedText) || !(input.get("legacy_random") instanceof Boolean legacyRandom))
             throw new IllegalArgumentException("expected density seed and options");
         seed = Long.parseLong(seedText);
@@ -27,6 +36,7 @@ final class DensitySliceReader {
         this.arithmetic = arithmetic;
         this.extended = extended;
         cached = Boolean.TRUE.equals(input.get("cached"));
+        this.assets=assets;this.minY=minY;this.height=height;this.sea=sea;
     }
 
     DirectDensitySlice.Root extendedRoot(Object raw) {
@@ -42,7 +52,7 @@ final class DensitySliceReader {
     }
 
     private DirectDensitySlice.Root axisSlice(Map<?,?> node, int depth) {
-        if (depth >= 17 || ++nodes > 2048) throw new IllegalArgumentException("density expression exceeds limits");
+        if (depth >= (assets==null?17:64) || ++nodes > (assets==null?2048:16384)) throw new IllegalArgumentException("density expression exceeds limits");
         if (!kind(node).equals("slice"))
             throw new UnsupportedOperationException("expected a stock axis slice");
         int coordinate = DirectDensitySlice.integer(node.get("coordinate"));
@@ -131,9 +141,10 @@ final class DensitySliceReader {
     }
 
     private DirectDensitySlice.Root input(Object raw, int depth) {
-        if (depth > 17 || ++nodes > 2048) throw new IllegalArgumentException("density expression exceeds limits");
+        if (depth > (assets==null?17:64) || ++nodes > (assets==null?2048:16384)) throw new IllegalArgumentException("density expression exceeds limits");
         if (raw instanceof Number || raw instanceof Boolean) return literal(constant(raw));
         if (extended && raw instanceof String name) {
+            if(assets!=null&&assets.definition(name)!=null) return named(name,depth);
             if (name.equals("minecraft:zero") || name.equals("zero")) return literal(0);
             if (name.equals("minecraft:end/islands") || name.equals("end/islands")) return endIslands();
             if (name.endsWith("/base_3d_noise")) return DensityBlendedSlice.root(name,seed,legacy);
@@ -179,7 +190,7 @@ final class DensitySliceReader {
         return switch (kind(node)) {
             case "constant" -> literal(constant(node));
             case "gradient" -> {
-                var g = DensityGradient.read(node);
+                var g = DensityGradient.read(node,minY,height,sea);
                 yield new DirectDensitySlice.Root(g.axes(), g.range(), g::sample);
             }
             case "distance_to_point" -> distance(node);
@@ -192,6 +203,18 @@ final class DensitySliceReader {
             }
             default -> unary(node, depth);
         };
+    }
+
+    private DirectDensitySlice.Root named(String id,int depth) {
+        String name=ClimateRouter.qualified(id);
+        var known=named.get(name);
+        if(known!=null) return known;
+        if(!visiting.add(name)) throw new IllegalArgumentException("cyclic stock density reference "+name);
+        try {
+            var decoded=input(assets.definition(name),depth+1);
+            named.put(name,decoded);
+            return decoded;
+        } finally { visiting.remove(name); }
     }
 
     private DirectDensitySlice.Root endIslands() {

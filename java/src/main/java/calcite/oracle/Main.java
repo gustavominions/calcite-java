@@ -160,7 +160,7 @@ public final class Main {
             throw new IllegalArgumentException("--packs-directory-slice requires --vanilla-bundle");
         DirectoryPackProbe packs = directoryPacks ? DirectoryPackProbe.openStock(vanillaBundle) : null;
         RegistrySnapshotOracle registry = registryPath == null ? null : RegistrySnapshotOracle.open(registryPath);
-        EnvironmentOracle environment = vanillaBundle == null ? null : EnvironmentOracle.open(vanillaBundle, literalText);
+        EnvironmentOracle environment = vanillaBundle == null ? null : EnvironmentOracle.open(vanillaBundle,literalText,extendedDensity);
         if (carverPath != null && surfacePath == null)
             throw new IllegalArgumentException("--carver-assets requires --surface-assets");
         SurfaceAssets surface = surfacePath == null ? null : SurfaceAssets.open(surfacePath);
@@ -325,7 +325,7 @@ public final class Main {
                             yield new Frame(h, result.blobs());
                         }
                         if (extendedDensity) {
-                            var result = DensityExtendedSlice.run(input, f.blobs);
+                            var result = DensityExtendedSlice.run(input,f.blobs,environment==null?null:environment.stockDensity());
                             h.put("output", result.output());
                             yield new Frame(h, result.blobs());
                         }

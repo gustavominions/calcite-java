@@ -28,6 +28,10 @@ public final class DensityGradient {
 
     /** Decode a direct gradient under the probe's default Overworld anchor context. */
     public static DensityGradient read(Map<?,?> function) {
+        return read(function,-64,384,63);
+    }
+
+    static DensityGradient read(Map<?,?> function,int minY,int height,int sea) {
         Object type = function.get("type");
         if (!"gradient".equals(type) && !"minecraft:gradient".equals(type))
             throw new UnsupportedOperationException("expected a direct stock gradient");
@@ -48,7 +52,7 @@ public final class DensityGradient {
         if (from.equals(to)) throw new IllegalArgumentException("from_coordinate cannot be equal to to_coordinate");
         if (axis != 1 && (from.kind != 0 || to.kind != 0))
             throw new IllegalArgumentException("vertical anchors require the y axis");
-        return resolved(axis, mode, from.resolve(), to.resolve(),
+        return resolved(axis, mode, from.resolve(minY,height,sea), to.resolve(minY,height,sea),
                 value(function.get("from_value")), value(function.get("to_value")));
     }
 
@@ -80,12 +84,12 @@ public final class DensityGradient {
     }
 
     private record Coordinate(int kind, int value) {
-        int resolve() {
+        int resolve(int minY,int height,int sea) {
             return switch (kind) {
                 case 0, 1 -> value;
-                case 2 -> -64 + value;
-                case 3 -> 319 - value;
-                case 4 -> 63 + value;
+                case 2 -> minY + value;
+                case 3 -> minY + height - 1 - value;
+                case 4 -> sea + value;
                 default -> throw new IllegalStateException("invalid gradient anchor");
             };
         }

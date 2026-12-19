@@ -22,6 +22,12 @@ public final class EnvironmentOracle {
         return new EnvironmentOracle(EnvironmentAssets.load(verifiedLocalBundle, language));
     }
 
+    public static EnvironmentOracle open(Path verifiedLocalBundle,boolean language,boolean density) throws IOException {
+        return new EnvironmentOracle(EnvironmentAssets.load(verifiedLocalBundle,language,density));
+    }
+
+    public StockDensityAssets stockDensity() { return assets.stockDensity(); }
+
     public Map<String, String> language() {
         return assets.language();
     }

@@ -48,12 +48,17 @@ final class EnvironmentAssets {
     private final Map<String,Set<String>> commandNames = new HashMap<>();
 
     private Map<String, String> language;
+    private StockDensityAssets stockDensity;
 
     static EnvironmentAssets load(Path path) throws IOException {
         return load(path, false);
     }
 
     static EnvironmentAssets load(Path path, boolean language) throws IOException {
+        return load(path,language,false);
+    }
+
+    static EnvironmentAssets load(Path path, boolean language, boolean density) throws IOException {
         byte[] outer;
         try (var input = Files.newInputStream(path)) { outer = input.readNBytes(BUNDLE_BYTES + 1); }
         if (outer.length != BUNDLE_BYTES || !BUNDLE_SHA.equals(sha(outer)))
@@ -70,6 +75,8 @@ final class EnvironmentAssets {
         if (server == null || !INNER_SHA.equals(sha(server))) throw new IOException("nested server JAR differs from pinned bundle");
         var result = new EnvironmentAssets();
         String english = null, deprecated = null;
+        var functions=new HashMap<String,Object>();
+        var routers=new HashMap<String,Object>();
         try (var zip = new ZipInputStream(new ByteArrayInputStream(server))) {
             for (var entry = zip.getNextEntry(); entry != null; entry = zip.getNextEntry()) {
                 String name = entry.getName();
@@ -78,6 +85,12 @@ final class EnvironmentAssets {
                 if (!(name.startsWith(DATA) && name.endsWith(".json"))) continue;
                 name = name.substring(DATA.length(),name.length()-5);
                 result.addCommandName(name);
+                if(density&&name.startsWith("worldgen/density_function/"))
+                    functions.put("minecraft:"+name.substring("worldgen/density_function/".length()),
+                            JsonReader.parseFrame(utf8(zip,MAX_JSON)));
+                else if(density&&name.startsWith("worldgen/noise_settings/"))
+                    routers.put("minecraft:"+name.substring("worldgen/noise_settings/".length()),
+                            JsonReader.parseFrame(utf8(zip,MAX_JSON)));
                 if (name.startsWith("world_clock/")) result.clocks.add("minecraft:" + name.substring("world_clock/".length()));
                 else if (name.startsWith("timeline/")) result.read(result.timelines,name,"timeline/",zip);
                 else if (name.startsWith("tags/timeline/")) result.read(result.tags,name,"tags/timeline/",zip);
@@ -88,11 +101,16 @@ final class EnvironmentAssets {
         if (result.dimensions.size() != 4 || result.clocks.isEmpty() || result.timelines.isEmpty() || result.tags.isEmpty())
             throw new IOException("missing verified vanilla environment data");
         if (language) result.language = readLanguage(english, deprecated);
+        if(density) {
+            if(functions.isEmpty()||routers.isEmpty()) throw new IOException("missing stock density resources");
+            result.stockDensity=new StockDensityAssets(functions,routers);
+        }
         result.commandNames.replaceAll((key,names) -> Set.copyOf(names));
         return result;
     }
 
     Map<String, String> language() { return language; }
+    StockDensityAssets stockDensity() { return stockDensity; }
 
     private static String utf8(InputStream input, int limit) throws IOException {
         return StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bounded(input, limit))).toString();
