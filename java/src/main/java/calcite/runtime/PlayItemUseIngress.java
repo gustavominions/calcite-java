@@ -43,6 +43,7 @@ final class PlayItemUseIngress {
     void receive(byte[] body) throws ProtocolException {
         check();
         var packet = PlayItemUsePackets.read(body);
+        if (packet.hand() < 0 || packet.hand() > 1) throw new ProtocolException("invalid use-item hand");
         if (!motion.snapshot().loaded() || packet.sequence() < 0) return;
         if (digging != null) digging.acknowledgeUse(packet.sequence());
         else pending = Math.max(pending, packet.sequence());

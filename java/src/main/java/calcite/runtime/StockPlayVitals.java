@@ -12,10 +12,12 @@ import java.util.Set;
 
 /** Ordinary survival vitals owned by a ticketed player. Death is held until a drop and respawn owner is available. */
 public final class StockPlayVitals {
-    private static final Set<String> FIELDS=Set.of("Health","AbsorptionAmount","HurtTime","foodExhaustionLevel");
+    private static final Set<String> FIELDS=Set.of("Health","AbsorptionAmount","HurtTime","foodExhaustionLevel",
+            "foodLevel","foodSaturationLevel","foodTickTimer");
     private final Thread owner=Thread.currentThread();
     private final PlayerStatus status;
     private final PlayerHurt hurt;
+    private int ticks;
 
     public StockPlayVitals(CompoundTag saved)throws ProtocolException {
         status=PlayerStatus.read(saved,20);
@@ -24,7 +26,14 @@ public final class StockPlayVitals {
             throw new ProtocolException("unsupported saved survival health");
         hurt=PlayerHurt.read(saved,status);
     }
-    public void tick(){check();hurt.tick();}
+    public java.util.Optional<byte[]> tick(int difficulty,boolean regenerates){
+        check();hurt.tick();
+        status.tickRegeneration(++ticks,difficulty==0,regenerates,20);
+        if(status.tickFood(difficulty,regenerates,20)&&status.health()>1)
+            hurt.apply(1,false,Float.MAX_VALUE,0,amount->amount);
+        return status.pollHealth(false).map(PlayRespawnPackets::writeHealth);
+    }
+    PlayerStatus status(){check();return status;}
     public float health(){check();return status.health();}
     /** Apply a plain survival hit only when this owner can retain the result safely. */
     public PlayerHurt.Result hit(float damage, StockPlayInventoryOwner inventory){

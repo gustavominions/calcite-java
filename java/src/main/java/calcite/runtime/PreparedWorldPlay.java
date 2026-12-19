@@ -102,6 +102,8 @@ public final class PreparedWorldPlay implements AutoCloseable {
     private TicketedStockLevel ticketLevel;
     private StockPlayInventoryOwner stockInventory;
     private StockPlayVitals vitals;
+    private int playDifficulty;
+    private boolean naturalRegeneration;
     private LivePlayerCombat combat;
     private PreparedWorldPlay combatTarget;
     private Predicate<calcite.game.Aabb> clearOfPlayers = box -> false;
@@ -329,6 +331,8 @@ public final class PreparedWorldPlay implements AutoCloseable {
                     () -> motion.snapshot().loaded() && motion.snapshot().profile().body().alive(),
                     ticketWorld.crafting().orElse(null));
             vitals = new StockPlayVitals(joined.savedData());
+            playDifficulty = prepared.playDifficulty().ordinal();
+            naturalRegeneration = prepared.naturalHealthRegeneration();
             combat = new LivePlayerCombat(new Fighter(), id->combatTarget==null||combatTarget.entry.join().entityId()!=id
                     ?Optional.empty():Optional.of(combatTarget.new Fighter()));
             stock = stockInventory.initialContent();
@@ -405,6 +409,8 @@ public final class PreparedWorldPlay implements AutoCloseable {
                 session.withTicketedPlayer(ticketLevel, joined.entityId());
                 if (stockInventory != null) {
                     session.withTicketedStock(stockInventory);
+                    session.withItemUse(new LiveStockItemUseWorld(stockInventory,vitals,joined.entityId(),
+                            packet -> play.emitPreparedPeer(List.of(packet))));
                     var blocks=blockInput(joined.dimension());
                     if(blocks!=null)session.withTicketedBlocks(blocks,digInput(joined.dimension(),blocks));
                 }
@@ -553,7 +559,10 @@ public final class PreparedWorldPlay implements AutoCloseable {
         if (localPresence != null) localPresence.rejectReentry();
         if (stopped) throw new IllegalStateException("headless owner stopped");
         spawn.tick();
-        if(combat!=null&&play.hasActivePreparedPlay()){combat.tick();vitals.tick();}
+        if(combat!=null&&play.hasActivePreparedPlay()){
+            combat.tick();
+            vitals.tick(playDifficulty,naturalRegeneration).ifPresent(packet->play.emitPreparedPeer(List.of(packet)));
+        }
         play.tick(now);
         if (localPresence != null && play.hasActivePreparedPlay()) localPresence.joined(entry.motion().snapshot());
     }

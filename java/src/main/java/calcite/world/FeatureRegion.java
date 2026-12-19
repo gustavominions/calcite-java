@@ -330,6 +330,22 @@ final class FeatureRegion {
         return List.copyOf(result);
     }
 
+    /** Validate the destination before handing generated entities to the sidecar owner. */
+    static List<CompoundTag> entityTags(ChunkPos pos,Chunk chunk) {
+        var result=new ArrayList<CompoundTag>();
+        for(var raw:chunk.entities) {
+            if(!(raw instanceof CompoundTag entity)||!(entity.children().get("id") instanceof StringTag)
+                    ||!(entity.children().get("Pos") instanceof ListTag xyz)||xyz.elements().size()!=3
+                    ||!(xyz.elements().get(0) instanceof NbtCodec.DoubleTag x)
+                    ||!(xyz.elements().get(2) instanceof NbtCodec.DoubleTag z)
+                    ||!Double.isFinite(x.value())||!Double.isFinite(z.value())
+                    ||Math.floor(x.value()/16)!=pos.x()||Math.floor(z.value()/16)!=pos.z())
+                throw new IllegalArgumentException("invalid generated entity destination "+pos);
+            result.add(entity);
+        }
+        return List.copyOf(result);
+    }
+
     void spawner(Pos p,String mob) {
         var fields=new HashMap<String,Tag>();
         fields.put("Delay",new ShortTag((short)20));
@@ -390,7 +406,7 @@ final class FeatureRegion {
 
     static Decorated handoffPrepared(ChunkPos pos,Chunk chunk,long seed,
                                      Map<ChunkPos,List<RuntimePalette>> quartNeighborhood) {
-        if(!chunk.entities.isEmpty()) throw new UnsupportedOperationException("generated entities require handoff");
+        entityTags(pos,chunk);
         blockEntityTags(chunk);
         var filled = new NoiseTerrain.Chunk(chunk.level, chunk.blocks, chunk.baseFloor, chunk.baseSurface, chunk.post);
         var terrain = TerrainHandoff.assemble(pos, filled, seed, quartNeighborhood);

@@ -20,14 +20,22 @@ import java.util.Optional;
 public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
     public record Column(TerrainHandoff.Unlit terrain,SavedChunkTicks.Queues ticks,
                          calcite.wire.NbtCodec.CompoundTag structures,
-                         List<calcite.wire.NbtCodec.CompoundTag> blockEntities) {
-        public Column { blockEntities=List.copyOf(blockEntities); }
+                         List<calcite.wire.NbtCodec.CompoundTag> blockEntities,
+                         List<calcite.wire.NbtCodec.CompoundTag> entities) {
+        public Column { blockEntities=List.copyOf(blockEntities); entities=List.copyOf(entities); }
+        public Column(TerrainHandoff.Unlit terrain,SavedChunkTicks.Queues ticks,calcite.wire.NbtCodec.CompoundTag structures,
+                      List<calcite.wire.NbtCodec.CompoundTag> blockEntities) {
+            this(terrain,ticks,structures,blockEntities,List.of());
+        }
         public Column(TerrainHandoff.Unlit terrain,SavedChunkTicks.Queues ticks,calcite.wire.NbtCodec.CompoundTag structures) {
             this(terrain,ticks,structures,List.of());
         }
         public Column(TerrainHandoff.Unlit terrain,SavedChunkTicks.Queues ticks) {
             this(terrain,ticks,new calcite.wire.NbtCodec.CompoundTag(Map.of("starts",new calcite.wire.NbtCodec.CompoundTag(Map.of()),
                     "References",new calcite.wire.NbtCodec.CompoundTag(Map.of()))));
+        }
+        Column withEntities(List<calcite.wire.NbtCodec.CompoundTag> entities) {
+            return new Column(terrain,ticks,structures,blockEntities,entities);
         }
     }
 
@@ -139,7 +147,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
     public Optional<Map<ChunkPos,Column>> take() {
         if(failed||taken||terrainNext!=terrainPlan.size()||decorationNext!=decorationPlan.size()) return Optional.empty();
         try {
-            for(var chunk:chunks.values()) if((templates==null&&!chunk.blockEntities.isEmpty())||!chunk.entities.isEmpty()) {
+            for(var chunk:chunks.values()) if(templates==null&&!chunk.blockEntities.isEmpty()) {
                 failed=true;
                 return Optional.empty();
             }
@@ -148,10 +156,10 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
                 var neighbors=new LinkedHashMap<ChunkPos,List<RuntimePalette>>();
                 for(var near:FeatureDependencyPlan.window(pos,1)) neighbors.put(near,quart(near));
                 var chunk=chunks.get(pos);
-                var body=templates==null?FeatureRegion.handoff(pos,chunk,seed,neighbors)
-                        :FeatureRegion.handoffPrepared(pos,chunk,seed,neighbors);
-                result.put(pos,templates==null?new Column(body.terrain(),body.ticks())
-                        :new Column(body.terrain(),body.ticks(),structureCheck.savedStructures(pos),FeatureRegion.blockEntityTags(chunk)));
+                var body=FeatureRegion.handoffPrepared(pos,chunk,seed,neighbors);
+                var column=templates==null?new Column(body.terrain(),body.ticks())
+                        :new Column(body.terrain(),body.ticks(),structureCheck.savedStructures(pos),FeatureRegion.blockEntityTags(chunk));
+                result.put(pos,column.withEntities(FeatureRegion.entityTags(pos,chunk)));
             }
             taken=true;
             chunks.clear();

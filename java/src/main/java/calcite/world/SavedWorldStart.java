@@ -72,6 +72,7 @@ public final class SavedWorldStart implements AutoCloseable {
     private volatile SaveWriteUncertain uncertainSave;
     private VoidChunkFrontier voidFrontier;
     private final Set<String> stockStorageOpened=new HashSet<>();
+    private final Map<String,ItemEntityAnvil> stockEntityStores=new HashMap<>();
     private StockClockSave stockClockSave;
 
     /** A save reached publication, so the disk may contain only some of its changes. */
@@ -205,6 +206,25 @@ public final class SavedWorldStart implements AutoCloseable {
         return StockWorldGeneration.open(readData(settings,true),dimension,surfaces,carvers,featureFacts,structures);
     }
 
+    /** Shared sidecar owner for an already opened exclusive stock dimension. */
+    public synchronized ItemEntityAnvil stockEntityStorage(String dimension)throws IOException {
+        active();requireKnownSave();
+        if(lock.isShared()||!stockStorageOpened.contains(dimension))throw new IOException("stock entity storage is not owned");
+        var store=stockEntityStores.get(dimension);
+        if(store==null){
+            store=new ItemEntityAnvil(directory(dimensionPath(dimension)+"/entities",false));
+            stockEntityStores.put(dimension,store);
+        }
+        return store;
+    }
+
+    /** Fence the lease after an entity publication has begun and failed. */
+    public synchronized SaveWriteUncertain fenceStockEntityWrite(Throwable failure) {
+        var uncertain=new SaveWriteUncertain(SaveWriteUncertain.Part.ENTITIES,failure);
+        uncertainSave=uncertain;
+        return uncertain;
+    }
+
     /** Open an exclusive-lease storage adapter for an explicitly matched stock generator. */
     public synchronized calcite.runtime.TicketedStockChunks.Storage openStockChunkStorage(String dimension,
             CompoundTag expectedSettings,SavedChunkTicks ticks,SavedChunkFeed.BlockEntityProjection projection)throws IOException {
@@ -252,14 +272,25 @@ public final class SavedWorldStart implements AutoCloseable {
                     long timestamp=Clock.systemUTC().instant().getEpochSecond();
                     if(timestamp<0||timestamp>0xffff_ffffL)throw new IOException("invalid chunk write timestamp");
                     if(!permitted.get())return Optional.empty();
-                    boolean writing=false;
+                    var publication=new SavePublication();
                     try(var file=AnvilRegionFile.open(region,at.regionX(),at.regionZ(),true)){
                         if(!file.diagnostics().isEmpty()||file.hasChunk(at))throw new IOException("stock chunk slot is not empty");
                         if(!permitted.get())return Optional.empty();
-                        writing=true;
+                        if(!generated.entities().isEmpty()){
+                            var sidecar=stockEntityStorage(dimension);
+                            if(!sidecar.initializeIfAbsent(at,generated.entities(),(int)timestamp,
+                                    ()->publication.part=SaveWriteUncertain.Part.ENTITIES))
+                                throw new IOException("generated entity slot is not empty");
+                            // Once the sidecar has been written, finish publishing terrain even if the ticket retires.
+                        }
+                        publication.part=SaveWriteUncertain.Part.TERRAIN;
                         file.write(at,bytes,AnvilCompression.DEFLATE,(int)timestamp);
                     }catch(IOException|RuntimeException failure){
-                        if(writing)throw fenceVoidFrontier(failure);
+                        if(publication.part!=null){
+                            var uncertain=new SaveWriteUncertain(publication.part,failure);
+                            uncertainSave=uncertain;
+                            throw uncertain;
+                        }
                         throw failure;
                     }
                     return Optional.of(full);
@@ -1143,6 +1174,11 @@ public final class SavedWorldStart implements AutoCloseable {
     }
 
     public final class Prepared implements PlayerPlacement.LevelAccess {
+        public boolean naturalHealthRegeneration() throws IOException {
+            active();
+            return flag(rule(rules,"natural_health_regeneration"),true);
+        }
+        public PlayJoinPackets.Difficulty playDifficulty() { active(); return difficulty; }
         private final LoginPackets.Profile owner;
         private final Realm realm;
         private final CompoundTag data;
