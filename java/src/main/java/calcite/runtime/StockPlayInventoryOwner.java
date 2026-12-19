@@ -36,6 +36,24 @@ public final class StockPlayInventoryOwner {
     private int nextContainer;
     private Stack cursor;
     private int selected;
+    private java.util.function.Supplier<LiveItemTransfers> transfers;
+    void withItemTransfers(java.util.function.Supplier<LiveItemTransfers> transfers){
+        check();this.transfers=Objects.requireNonNull(transfers);
+    }
+    private boolean canThrow(){return transfers!=null&&transfers.get()!=null;}
+    private boolean throwCursor(Stack stack){return transfers!=null&&transfers.get()!=null&&transfers.get().cursor(stack);}
+    private boolean throwSlot(InventoryMenu.World<Stack> menu,int slot,Stack before,Stack taken,Stack remainder){
+        return transfers!=null&&transfers.get()!=null&&transfers.get().slot(menu,slot,before,taken,remainder);
+    }
+    boolean dropHeld(boolean all){
+        check();Stack before=held();
+        if(before==null||transfers==null)return false;
+        Stack taken=all||before.count()==1?before:new Stack(before.item(),1,before.patch());
+        var hand=new MenuWorld(ignored->{});
+        return throwSlot(hand,36+selected,before,taken,before.count()==taken.count()?null:
+                new Stack(before.item(),before.count()-taken.count(),before.patch()));
+    }
+
 
     public StockPlayInventoryOwner(calcite.wire.NbtCodec.CompoundTag saved, int selected,
                                    BooleanSupplier ready) throws ProtocolException {
@@ -119,6 +137,66 @@ public final class StockPlayInventoryOwner {
                 : new Stack(observed.item(), observed.count() - 1, observed.patch()));
         return true;
     }
+    /** Wear the observed tool after a successful ordinary break. */
+    void wearHeld(Stack observed,int amount) {
+        check();
+        if(observed==null||amount<=0||!Objects.equals(held(),observed)
+                ||items.effective(observed,Component.UNBREAKABLE)!=null
+                ||!(items.effective(observed,Component.MAX_DAMAGE) instanceof NumberValue max))return;
+        amount=StockEnchantments.wear(observed,amount);
+        if(amount==0)return;
+        int old=items.effective(observed,Component.DAMAGE) instanceof NumberValue n?n.value():0;
+        long next=(long)old+amount;
+        if(next>=max.value()){inventory.setMenuSlot(36+selected,null);return;}
+        var patch=new java.util.LinkedHashMap<Component,ScalarItemStacks.Change>();
+        for(var change:observed.patch())patch.put(change.component(),change);
+        patch.put(Component.DAMAGE,new ScalarItemStacks.Change(Component.DAMAGE,new NumberValue((int)next)));
+        inventory.changeMenuSlot(36+selected,new Stack(observed.item(),observed.count(),List.copyOf(patch.values())));
+    }
+    /** Detached death plan. Crafting results are derived and never counted as stock. */
+    final class DeathPlan {
+        private final PlayerInventory.Saved<Stack> before;
+        private final List<Stack> cursorAndGrid, drops;
+        private final List<PlayerInventory.Slotted<Stack>> retained;
+        private final boolean keep;
+        private final Table oldTable;
+        private boolean committed;
+        DeathPlan(boolean keep)throws ProtocolException {
+            this.keep=keep;before=inventory.snapshot(selected);oldTable=table;
+            var transientStock=new ArrayList<Stack>();
+            if(cursor!=null)transientStock.add(cursor);
+            if(table==null){for(int i=1;i<=4;i++)if(inventory.menuSlot(i)!=null)transientStock.add(inventory.menuSlot(i));}
+            else {for(int i=1;i<=9;i++)if(table.grid[i]!=null)transientStock.add(table.grid[i]);}
+            cursorAndGrid=List.copyOf(transientStock);
+            var out=new ArrayList<Stack>();
+            var copy=PlayerInventory.restore(keep?before.items():List.<PlayerInventory.Slotted<Stack>>of(),
+                    Map.<PlayerInventory.Equipment,Stack>of());
+            if(keep){
+                for(var stack:transientStock){
+                    var plan=StockCursorReturn.plan(copy,selected,stack);
+                    if(plan.isEmpty()||!plan.orElseThrow().apply(copy,selected,stack))out.add(stack);
+                }
+            }else{
+                for(var slot:before.items())out.add(slot.stack());
+                out.addAll(before.equipment().values());out.addAll(transientStock);
+            }
+            retained=copy.snapshot(selected).items();drops=List.copyOf(out);
+        }
+        List<Stack> drops(){return drops;}
+        void commit(Consumer<byte[]> send){
+            check();if(committed||table!=oldTable||!before.equals(inventory.snapshot(selected)))
+                throw new IllegalStateException("death inventory changed");
+            committed=true;
+            for(int n=0;n<PlayerInventory.SLOTS;n++)inventory.setSlot(n,selected,null);
+            for(var slot:retained)inventory.setSlot(slot.slot(),selected,slot.stack());
+            if(!keep)for(var slot:PlayerInventory.Equipment.values())inventory.setWorn(slot,null);
+            for(int n=0;n<=4;n++)inventory.setMenuSlot(n,null);
+            if(table!=null){send.accept(PlayContainerPackets.writeClose(table.id));table=null;}
+            cursor=null;send.accept(contentPacket());
+        }
+    }
+    DeathPlan prepareDeath(boolean keep)throws ProtocolException {check();return new DeathPlan(keep);}
+
     public PlayContainerPackets.ContentUpdate<Stack> initialContent() {
         check();
         var slots = new ArrayList<Stack>(PlayerInventory.MENU_SLOTS);
@@ -283,9 +361,11 @@ public final class StockPlayInventoryOwner {
         @Override public boolean mayPlace(int n, Stack stack) { return n >= 1 && n < 46; }
         @Override public boolean ordinaryPickup(int n) { return n >= 1 && n < 46; }
         @Override public boolean mayQuickCraft(int n, Stack stack) { return mayPlace(n, stack); }
-        // Table throws need the same physical item owner as the player inventory.
-        @Override public boolean fitsItemEntity(Stack stack) { return false; }
-        @Override public boolean commitCursorThrow(Stack stack) { return false; }
+        @Override public boolean fitsItemEntity(Stack stack) { return canThrow(); }
+        @Override public boolean commitCursorThrow(Stack stack) { return throwCursor(stack); }
+        @Override public boolean commitSlotThrow(int slot,Stack before,Stack taken,Stack remainder) {
+            return throwSlot(this,slot,before,taken,remainder);
+        }
         @Override public int itemMaximum(Stack stack) {
             return items.effective(stack, Component.MAX_STACK_SIZE) instanceof NumberValue n ? n.value() : 1;
         }
@@ -362,9 +442,11 @@ public final class StockPlayInventoryOwner {
         }
         @Override public int slotMaximum(int n, Stack stack) { return StockEquipmentSlots.armorSlot(n) != null ? 1 : itemMaximum(stack); }
         @Override public PlayerInventory.Equipment quickMoveEquipment(Stack stack) { return StockEquipmentSlots.preferred(stack); }
-        // Physical item entities are not available on this container owner yet.
-        @Override public boolean fitsItemEntity(Stack stack) { return false; }
-        @Override public boolean commitCursorThrow(Stack stack) { return false; }
+        @Override public boolean fitsItemEntity(Stack stack) { return canThrow(); }
+        @Override public boolean commitCursorThrow(Stack stack) { return throwCursor(stack); }
+        @Override public boolean commitSlotThrow(int slot,Stack before,Stack taken,Stack remainder) {
+            return throwSlot(this,slot,before,taken,remainder);
+        }
         @Override public PlayContainerPackets.HashedStack hashVisible(Stack stack) {
             try { return StockItemData.hashVisiblePlay(stack); } catch (ProtocolException failure) { throw new UncheckedIOException(failure); }
         }

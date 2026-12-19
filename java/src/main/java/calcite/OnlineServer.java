@@ -57,16 +57,18 @@ final class OnlineServer {
     static final String HELP = """
         java -jar calcite-java.jar --play --world DIR --assets DIR [--host HOST] [--port PORT]
           [--players COUNT] [--ticks COUNT] [--trusted-plugin ID=JAR]... [--wasm-plugin ID=FILE]...
+          [--wasm-world-write ID]...
         Assets directory must contain registry-wire-779.bin, surface.json.gz, carvers.json.gz,
         features.gz, structures.json.gz, server-26.4.1.jar, recipe-properties.tsv,
         stonecutter.tsv and recipe-book.tsv. The world must already exist.
         Online authentication requires access to the Mojang session service.
         Plugins are trusted local Java code. Defaults are 127.0.0.1:25565 and 20 players.
         WebAssembly plugins require the optional Chicory runtime and receive events, commands and persistence capabilities.
+        Grant world writes explicitly for each WebAssembly plugin with --wasm-world-write ID.
         """;
 
     private record Options(Path world, Path assets, String host, int port, int players, long ticks,
-                           Map<String, Path> plugins,Map<String,Path> wasm) {}
+                           Map<String, Path> plugins,Map<String,Path> wasm, Set<String> wasmWorldWrite) {}
 
     private static Options options(String[] args) {
         Path world = null, assets = null;
@@ -75,10 +77,12 @@ final class OnlineServer {
         long ticks = Long.MAX_VALUE;
         var plugins = new LinkedHashMap<String, Path>();
         var wasm = new LinkedHashMap<String,Path>();
+        var wasmWorldWrite = new HashSet<String>();
         var seen = new HashSet<String>();
         for (int i = 0; i < args.length; i++) {
             String key = args[i];
-            if (!key.equals("--trusted-plugin")&&!key.equals("--wasm-plugin") && !seen.add(key)) throw new IllegalArgumentException("duplicate " + key);
+            if (!key.equals("--trusted-plugin")&&!key.equals("--wasm-plugin")&&!key.equals("--wasm-world-write")
+                    && !seen.add(key)) throw new IllegalArgumentException("duplicate " + key);
             if (++i >= args.length || args[i].isBlank() || args[i].startsWith("--"))
                 throw new IllegalArgumentException("missing value for " + key);
             String value = args[i];
@@ -89,6 +93,9 @@ final class OnlineServer {
                 case "--port" -> port = Integer.parseInt(value);
                 case "--players" -> players = Integer.parseInt(value);
                 case "--ticks" -> ticks = Long.parseLong(value);
+                case "--wasm-world-write" -> {
+                    if (!wasmWorldWrite.add(value)) throw new IllegalArgumentException("duplicate world-write grant");
+                }
                 case "--trusted-plugin", "--wasm-plugin" -> {
                     int at = value.indexOf('=');
                     var target=key.equals("--wasm-plugin")?wasm:plugins;
@@ -102,8 +109,10 @@ final class OnlineServer {
         if (world == null || assets == null || port < 0 || port > 65535 || players < 2 || players > 64 || ticks < 1)
             throw new IllegalArgumentException("world, assets or limits invalid");
         if(wasm.keySet().stream().anyMatch(plugins::containsKey))throw new IllegalArgumentException("duplicate plugin ID");
+        if (!wasm.keySet().containsAll(wasmWorldWrite))
+            throw new IllegalArgumentException("world-write grant requires a matching WebAssembly plugin");
         return new Options(world, assets, host, port, players, ticks,
-                java.util.Collections.unmodifiableMap(plugins),java.util.Collections.unmodifiableMap(wasm));
+                java.util.Collections.unmodifiableMap(plugins),java.util.Collections.unmodifiableMap(wasm),Set.copyOf(wasmWorldWrite));
     }
 
     static int run(String[] args) {
@@ -202,7 +211,8 @@ final class OnlineServer {
                     var providers=ServiceLoader.load(CohortPluginProvider.class).stream().toList();
                     if(providers.size()!=1)throw new IOException("exactly one WebAssembly cohort provider is required");
                     var modules=opts.wasm.entrySet().stream().map(e->new CohortPluginProvider.Module(
-                            e.getKey(),e.getValue(),(1L<<0)|(1L<<1)|(1L<<4),1L)).toList();
+                            e.getKey(),e.getValue(),(1L<<0)|(1L<<1)|(1L<<4)
+                                    |(opts.wasmWorldWrite.contains(e.getKey())?1L<<2:0L),1L)).toList();
                     callbacks=providers.getFirst().get().wrap(modules,opts.world.resolve("wasm-plugin-data"),observer);
                 }
                 PreparedJoinPresentation.OwnerSource presentation = (ack, placed) -> view(opts.players, count.get(), rate, update, catalog, placed);

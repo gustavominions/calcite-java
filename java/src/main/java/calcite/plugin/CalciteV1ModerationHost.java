@@ -71,6 +71,9 @@ public final class CalciteV1ModerationHost {
     public PreparedCohortService.AfterTick cohort(PreparedCohortService.AfterTick next, Publisher publisher) {
         Objects.requireNonNull(next); Objects.requireNonNull(publisher);
         return new PreparedCohortService.AfterTick() {
+            @Override public void worldOpened(PreparedCohortService.TicketedWorld world) throws IOException {
+                next.worldOpened(world);
+            }
             @Override public void beforeTick(long tick) throws IOException { next.beforeTick(tick); }
             @Override public boolean allowPlayer(UUID id) { return !banned(id) && next.allowPlayer(id); }
             @Override public java.util.Optional<java.util.List<byte[]>> command(PreparedCohortService.Player player,

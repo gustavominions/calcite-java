@@ -95,7 +95,6 @@ final class StructureTemplatePlacement {
                 ? liquid.value().equals("apply_waterlogging") : !ignoreWater;
         var processors=processors(fields.get("processors"));
         var template=templates.template(string(fields.get("location")));
-        if(template.entities()) throw new UnsupportedOperationException("template entities require entity handoff");
         if(template.palettes().isEmpty()) return;
         int palette=WorldgenRandom.legacy(WorldgenRandom.positionSeed(x,y,z)).nextInt(template.palettes().size());
         var blocks=new ArrayList<BlockAt>();
@@ -142,6 +141,10 @@ final class StructureTemplatePlacement {
         // Jigsaw elements use known shape and client-update flags.
         for(var block:blocks) if(!region.set(block.pos,block.state,18))
             throw new UnsupportedOperationException("structure write outside the feature region");
+        for(var entity:template.entityAnchors()) {
+            int[] at=StructureStarts.transform(entity.x(),entity.z(),turn,0,0);
+            if(inside(x+at[0],y+entity.y(),z+at[1]))StockTemplateEntities.place(entity,region,x,y,z,turn);
+        }
     }
 
     private boolean inside(int x,int y,int z) {

@@ -77,3 +77,16 @@ Cada frente tem um responsável e arquivos próprios. O coordenador resolve depe
 - Foram ligados os cálculos de tingimento, transmutação e cópia de livros ao crafting, com leitura e gravação de componentes de livros e cores. O inventário agora carrega e salva equipamento, permite equipar peças comuns e envia mudanças de equipamento aos outros jogadores. O combate com armadura ainda precisa ser integrado.
 
 Nenhum novo percentual integral foi medido neste marco. Builds, testes e benchmarks permanecem adiados até a conclusão da escrita do código.
+
+### Implementação em andamento
+
+- Mineração comum usa regras de ferramentas, loot do pacote original, desgaste e itens físicos. Tabelas e componentes ainda não suportados são recusados antes da alteração.
+- Itens físicos têm dono por dimensão, movimento, coleta e persistência em entidades do Anvil. Escritas do jogador e dos itens ainda são separadas em caso de queda do processo.
+- Combate entre jogadores encaminha dano, recuo, animação e desgaste. Morte e respawn têm fluxo para sobrevivência comum com destino seguro, incluindo `keep_inventory`. Experiência sem retenção, hardcore, camas e âncoras seguem pendentes.
+- Consumíveis comuns ligam parte dos efeitos à simulação e ao save. Poções, efeitos e listeners adicionais seguem pendentes.
+- Botões e placas de pressão comuns e ponderadas usam ticks e consultas de entidades disponíveis. A colocação aceita suportes de face inteira.
+- A geração encaminha entidades de templates suportados para o save. Finalização de mobs de estruturas e processadores restantes seguem em implementação.
+- Migração histórica ganhou estágios adicionais para entidades, blocos e componentes de itens. Tipos ainda não cobertos continuam recusados sem alterar a versão.
+- O ABI de plugins ganhou operações de leitura e escrita de blocos com limites por callback. O restante do ABI e os cenários completos ainda precisam ser ligados.
+
+Este marco registra código escrito. O inventário e a sessão completa ainda não foram medidos no HEAD.

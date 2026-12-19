@@ -13,43 +13,89 @@ import java.util.Set;
 /** Ordinary survival vitals owned by a ticketed player. Death is held until a drop and respawn owner is available. */
 public final class StockPlayVitals {
     private static final Set<String> FIELDS=Set.of("Health","AbsorptionAmount","HurtTime","foodExhaustionLevel",
-            "foodLevel","foodSaturationLevel","foodTickTimer");
+            "foodLevel","foodSaturationLevel","foodTickTimer","XpP","XpLevel","XpTotal","XpSeed","Score","LastDeathLocation");
     private final Thread owner=Thread.currentThread();
-    private final PlayerStatus status;
-    private final PlayerHurt hurt;
+    private PlayerStatus status;
+    private PlayerHurt hurt;
     private int ticks;
+    private CompoundTag lastDeath;
+    private final LiveConsumableEffects effects;
+    private int effectEntity;
+    private java.util.function.Consumer<byte[]> effectOutput;
+    void died(String dimension,calcite.game.Vec3 p){
+        check();lastDeath=new CompoundTag(Map.of("dimension",new StringTag(dimension),"pos",new IntArrayTag(new int[]{
+                (int)Math.floor(p.x()),(int)Math.floor(p.y()),(int)Math.floor(p.z())})));
+    }
 
     public StockPlayVitals(CompoundTag saved)throws ProtocolException {
         status=PlayerStatus.read(saved,20);
-        if(!Float.isFinite(status.health())||status.health()<=0||status.health()>20||
+        if(!Float.isFinite(status.health())||status.health()<0||status.health()>20||
                 !Float.isFinite(status.absorption())||status.absorption()<0)
             throw new ProtocolException("unsupported saved survival health");
         hurt=PlayerHurt.read(saved,status);
+        effects=new LiveConsumableEffects(this,saved);
     }
     public java.util.Optional<byte[]> tick(int difficulty,boolean regenerates){
-        check();hurt.tick();
+        check();if(status.health()<=0)return java.util.Optional.empty();hurt.tick();
+        effects.tick();
+        flushEffects();
         status.tickRegeneration(++ticks,difficulty==0,regenerates,20);
         if(status.tickFood(difficulty,regenerates,20)&&status.health()>1)
             hurt.apply(1,false,Float.MAX_VALUE,0,amount->amount);
         return status.pollHealth(false).map(PlayRespawnPackets::writeHealth);
     }
     PlayerStatus status(){check();return status;}
+    LiveConsumableEffects effects(){check();return effects;}
+    LiveConsumableEffects.Presentation presentation(){check();return effects.presentation(status.health());}
+    void bindEffects(int entity,java.util.function.Consumer<byte[]> output){
+        check();if(effectOutput!=null)throw new IllegalStateException("effects already bound");
+        effectEntity=entity;effectOutput=java.util.Objects.requireNonNull(output);
+    }
+    void flushEffects(){
+        check();if(effectOutput==null)return;
+        try{effects.flush(effectEntity,effectOutput);}
+        catch(java.io.IOException failure){throw new java.io.UncheckedIOException(failure);}
+    }
+    /** Poison is magical damage, ignores armor and cannot lower health below one. */
+    void effectHit(float amount,boolean poison){
+        check();if(!poison||!Float.isFinite(amount)||amount<=0)return;
+        float damage=Math.min(amount,Math.max(0,status.health()-1));
+        if(damage>0)hurt.apply(damage,false,Float.MAX_VALUE,0,this::resisted);
+    }
+    private float resisted(float damage){
+        int amplifier=effects.chain().amplifier(calcite.game.MobEffects.Kind.RESISTANCE);
+        return amplifier<0?damage:Math.max(0,damage*(25-(amplifier+1)*5)/25F);
+    }
     public float health(){check();return status.health();}
     /** Apply a plain survival hit only when this owner can retain the result safely. */
-    public PlayerHurt.Result hit(float damage, StockPlayInventoryOwner inventory){
+    public PlayerHurt.Result hit(float damage, StockPlayInventoryOwner inventory){return hit(damage,inventory,false);}
+    public PlayerHurt.Result hit(float damage, StockPlayInventoryOwner inventory,boolean allowDeath){
         check();
         if(!Float.isFinite(damage)||damage<=0||!inventory.plainArmor()
-                ||inventory.armorDamage(damage,false)>=status.health()+status.absorption())
+                ||(!allowDeath&&resisted(inventory.armorDamage(damage,false))>=status.health()+status.absorption()))
             return new PlayerHurt.Result(CombatRules.Hit.IGNORE,0,0,false);
-        return hurt.apply(damage,false,Float.MAX_VALUE,0.1F,amount->inventory.armorDamage(amount,true));
+        return hurt.apply(damage,false,Float.MAX_VALUE,0.1F,amount->resisted(inventory.armorDamage(amount,true)));
     }
+    boolean canResetExperience(boolean keep){
+        check();var xp=status.experience();return keep||(xp.level()==0&&xp.total()==0&&xp.progress()==0);
+    }
+    void revive(boolean keep){
+        check();var prior=status;effects.clear();status=new PlayerStatus(20);
+        status.setScore(prior.score());
+        if(keep){var xp=prior.experience();status.setExperience(xp.progress(),xp.level(),xp.total(),prior.xpSeed());}
+        hurt=PlayerHurt.read(null,status);ticks=0;
+    }
+    byte[] experiencePacket(){check();return PlayRespawnPackets.writeExperience(status.experience());}
     public byte[] healthPacket(){check();return PlayRespawnPackets.writeHealth(new PlayRespawnPackets.Health(
             status.health(),status.food(),status.saturation()));}
     /** Detach only the fields owned here. Other player state stays with the save owner. */
-    public CompoundTag snapshot(){check();return hurt.write(status.write(new CompoundTag(Map.of())));}
+    public CompoundTag snapshot(){check();return effects.write(hurt.write(status.write(
+            new CompoundTag(lastDeath==null?Map.of():Map.of("LastDeathLocation",lastDeath)))));}
     public static CompoundTag merge(CompoundTag prior,CompoundTag snapshot){
         var fields=new LinkedHashMap<>(prior.children());
+        fields.remove("active_effects");
         for(String key:FIELDS)if(snapshot.children().containsKey(key))fields.put(key,snapshot.children().get(key));
+        if(snapshot.children().containsKey("active_effects"))fields.put("active_effects",snapshot.children().get("active_effects"));
         return new CompoundTag(fields);
     }
     private void check(){if(Thread.currentThread()!=owner)throw new IllegalStateException("vitals belong to the player owner");}

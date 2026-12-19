@@ -29,14 +29,15 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
         this.codec = Objects.requireNonNull(codec); this.ids = Objects.requireNonNull(ids);
         this.fluidFamily = Objects.requireNonNull(fluidFamily);
         Objects.requireNonNull(published);
-        world = new LivePlayWorld(dimension, sky, edit -> {
-            published.accept(edit);
-            blocksChanged(edit);
-        });
+        world = new LivePlayWorld(dimension, sky, edit -> publish(published, edit));
         fluids = new LiveFluidWorld(world, shapes, effects, random, water, lava, fastLava, waterSources, lavaSources);
         blocks = new LiveBlockUpdates(world, ids, fluids, 65536);
     }
-    private void blocksChanged(LiveChunkEditor.Edit edit) { blocks.changed(edit); }
+    private void publish(Consumer<LiveChunkEditor.Edit> published, LiveChunkEditor.Edit edit) {
+        int flags = world.updateFlags();
+        if ((flags & 2) != 0) published.accept(edit);
+        blocks.changed(edit, flags);
+    }
     public LivePlayWorld world() { return world; }
     public LiveBlockUpdates blocks() { return blocks; }
 

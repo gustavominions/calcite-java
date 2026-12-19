@@ -26,7 +26,9 @@ public final class LivePlayWorld {
     private final boolean sky;
     private final Consumer<LiveChunkEditor.Edit> changed;
     private final LinkedHashMap<ChunkPos, FreshStockLighting.Full> pending = new LinkedHashMap<>();
-    private final ArrayDeque<LiveChunkEditor.Edit> publications = new ArrayDeque<>();
+    private record Publication(LiveChunkEditor.Edit edit, int flags) {}
+    private final ArrayDeque<Publication> publications = new ArrayDeque<>();
+    private int updateFlags = 3;
     private long order;
     private TicketedStockSimulation simulation;
     private Supplier<TicketedStockSimulation> simulationSource;
@@ -50,12 +52,19 @@ public final class LivePlayWorld {
         return simulation != null ? simulation : Objects.requireNonNull(simulationSource, "simulation is not bound").get();
     }
     public OptionalInt state(BlockPos pos) { check(); return level.block(pos); }
+    /** Verify a trusted plugin binding refers to this live level. */
+    public boolean owns(TicketedStockLevel candidate) { check(); return level == candidate; }
     private static calcite.world.BlockPos position(BlockPos pos) {
         return new calcite.world.BlockPos(pos.x(), pos.y(), pos.z());
     }
     /** Apply and persist an ordinary block edit, publishing only after the affected columns save. */
     public Optional<LiveChunkEditor.Edit> replace(BlockPos pos, int state) throws IOException {
+        return replace(pos, state, 3);
+    }
+    /** The two low bits control neighbor notifications and client publication. */
+    public Optional<LiveChunkEditor.Edit> replace(BlockPos pos, int state, int flags) throws IOException {
         check();
+        if ((flags & ~3) != 0) throw new IllegalArgumentException("unsupported block update flags");
         flush();
         var center = new ChunkPos(pos.x() >> 4, pos.z() >> 4);
         var neighborhood = new LinkedHashMap<ChunkPos, LoadedChunk>();
@@ -71,7 +80,7 @@ public final class LivePlayWorld {
             var before = level.full(delta.position()).orElseThrow(() -> new IOException("edited column lost its ticket"));
             pending.put(delta.position(), new FreshStockLighting.Full(delta.packet(), before.ticks(), delta.document()));
         }
-        publications.addLast(edit.orElseThrow());
+        publications.addLast(new Publication(edit.orElseThrow(), flags));
         flush();
         return edit;
     }
@@ -83,8 +92,16 @@ public final class LivePlayWorld {
             pending.remove(entry.getKey());
         }
         // Remove before calling out because neighbor updates may themselves edit the world.
-        while (!publications.isEmpty()) changed.accept(publications.removeFirst());
+        while (!publications.isEmpty()) {
+            var publication = publications.removeFirst();
+            int previous = updateFlags;
+            updateFlags = publication.flags();
+            try { changed.accept(publication.edit()); }
+            finally { updateFlags = previous; }
+        }
     }
+    /** Flags for the publication currently being delivered to the live simulation hooks. */
+    public int updateFlags() { check(); return updateFlags; }
     public void scheduleBlock(int kind, BlockPos pos, int delay, int priority) {
         check();
         var ticks = simulation();

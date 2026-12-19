@@ -17,6 +17,7 @@ import java.util.random.RandomGenerator;
 public final class LiveFluidWorld implements FlowingFluid.World {
     public interface Effects {
         void destroyWithDrops(BlockPos pos, int limit);
+        default boolean displace(BlockPos pos,int state,int limit){return false;}
         void event(BlockPos pos, int id, int data);
         void sound(BlockPos pos, String id);
         void blockChanged(BlockPos pos);
@@ -115,6 +116,15 @@ public final class LiveFluidWorld implements FlowingFluid.World {
         return air(state) || liquidBlock(state) || waterloggable(state) || shapes.byState(state).boxes().isEmpty();
     }
     @Override public boolean solid(int state) { return !shapes.byState(state).boxes().isEmpty(); }
+    /** Conservative full-face support for mounted blocks. */
+    boolean fullFace(int state,FlowingFluid.Direction face) {
+        int axis=switch(face){case DOWN,UP->1;case NORTH,SOUTH->2;default->0;};
+        boolean high=face==FlowingFluid.Direction.UP||face==FlowingFluid.Direction.SOUTH||face==FlowingFluid.Direction.EAST;
+        int u=(axis+1)%3,v=(axis+2)%3;
+        for(var b:shapes.byState(state).boxes())
+            if((high?b.hi(axis)>=1:b.lo(axis)<=0)&&b.lo(u)<=0&&b.hi(u)>=1&&b.lo(v)<=0&&b.hi(v)>=1)return true;
+        return false;
+    }
     @Override public boolean waterType(int fluid) { return fluid == water; }
     @Override public boolean fastLava() { return fastLava; }
     @Override public boolean convertsToSource(boolean lava) { return lava ? lavaSources : waterSources; }
@@ -138,8 +148,9 @@ public final class LiveFluidWorld implements FlowingFluid.World {
         return describe(state).properties().containsKey("lit") ? property(state, "lit", "false") : state;
     }
     @Override public void set(BlockPos pos, int state, int flags, int limit) {
-        try { world.replace(pos, state); } catch (IOException e) { throw new UncheckedIOException(e); }
+        try { world.replace(pos, state, flags & 3); } catch (IOException e) { throw new UncheckedIOException(e); }
     }
+    @Override public boolean displace(BlockPos pos,int state,int limit){return effects.displace(pos,state,limit);}
     @Override public void schedule(BlockPos pos, int fluid, int delay) { world.scheduleFluid(fluid, pos, delay, 0); }
     @Override public void scheduleDefault(BlockPos pos, int fluid) { schedule(pos, fluid, fluid == water ? 5 : fastLava ? 10 : 30); }
     @Override public void destroyWithDrops(BlockPos pos, int limit) { effects.destroyWithDrops(pos, limit); }

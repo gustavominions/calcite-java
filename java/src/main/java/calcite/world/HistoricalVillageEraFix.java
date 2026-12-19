@@ -109,6 +109,7 @@ public final class HistoricalVillageEraFix {
                 fields.put("Rotation", ChunkSidecarNbt.mixedList(values));
             }
         }
+        if (kind.equals("minecraft:spawner_minecart")) spawner(fields, from, to, depth + 1);
         if (fields.get("Passengers") instanceof ListTag passengers) {
             var entries = ChunkSidecarNbt.elements(passengers);
             // The schema reads the entire list as entities.
@@ -118,6 +119,24 @@ public final class HistoricalVillageEraFix {
                     .map(t -> entity(t, from, to, depth + 1)).toList()));
         }
         return fields.equals(entity.children()) ? entity : new CompoundTag(fields);
+    }
+
+    private static void spawner(Map<String,Tag> fields, int from, int to, int depth) {
+        if (depth > 64) throw new IllegalArgumentException("historical spawner tree exceeds depth budget");
+        if (fields.get("SpawnData") instanceof CompoundTag spawn && spawn.children().get("id") instanceof StringTag)
+            fields.put("SpawnData", entity(spawn, from, to, depth + 1));
+        if (!(fields.get("SpawnPotentials") instanceof ListTag entries)) return;
+        var values = ChunkSidecarNbt.elements(entries);
+        if (!values.stream().allMatch(v -> v instanceof CompoundTag c
+                && c.children().get("Entity") instanceof CompoundTag e
+                && e.children().get("id") instanceof StringTag)) return;
+        var fixed = new ArrayList<Tag>();
+        for (Tag value : values) {
+            var entry = new LinkedHashMap<>(((CompoundTag)value).children());
+            entry.put("Entity", entity(entry.get("Entity"), from, to, depth + 1));
+            fixed.add(new CompoundTag(entry));
+        }
+        fields.put("SpawnPotentials", ChunkSidecarNbt.mixedList(fixed));
     }
 
     private static void villagerData(Map<String,Tag> fields) {
@@ -195,6 +214,7 @@ public final class HistoricalVillageEraFix {
         }
         var fixed = HistoricalEntityUuids.block(new CompoundTag(fields), kind, from, to);
         fields = new LinkedHashMap<>(fixed.children());
+        if (kind.equals("minecraft:mob_spawner")) spawner(fields, from, to, 0);
         if (crosses(from, to, 2518) && kind.equals("minecraft:jigsaw")) {
             String name = string(fields.remove("attachement_type"), "minecraft:empty");
             String pool = string(fields.remove("target_pool"), "minecraft:empty");

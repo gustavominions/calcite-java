@@ -9,15 +9,16 @@ import calcite.world.VanillaWorldRegistries;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.util.Objects;
-import java.util.Set;
+import java.util.List;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 
-/** Empty-hand mining for blocks with no ordinary hand drops. Other blocks await the loot owner. */
+/** Survival mining on the live block, inventory and item owners. */
 final class LiveDiggingIngress {
-    private static final Set<String> HAND_NO_DROP=Set.of("minecraft:stone","minecraft:cobblestone",
-            "minecraft:deepslate","minecraft:glass");
+    private static final java.util.Set<String> RESTRICTED=java.util.Set.of("minecraft:barrier","minecraft:light",
+            "minecraft:structure_void","minecraft:structure_block","minecraft:jigsaw","minecraft:command_block",
+            "minecraft:chain_command_block","minecraft:repeating_command_block","minecraft:debug_stick");
     private final Thread owner=Thread.currentThread();
     private final LivePlayWorld world;
     private final StockPlayInventoryOwner inventory;
@@ -28,14 +29,21 @@ final class LiveDiggingIngress {
     private final Mining.Blocks blocks;
     private final PlayerDigging digging;
     private final PlayDiggingBinding binding;
+    private final StockMiningTools tools;
+    private final StockBlockLoot loot;
+    private final LiveItemEntities items;
+    private final StockPlayVitals vitals;
+    private final java.util.random.RandomGenerator random=java.util.random.RandomGenerator.getDefault();
     private final VanillaWorldRegistries registry=VanillaWorldRegistries.v26_4_1();
     private Consumer<byte[]> output;
     private Predicate<calcite.world.ChunkPos> visible;
 
     LiveDiggingIngress(LivePlayWorld world,StockPlayInventoryOwner inventory,LiveBlockUseIngress use,
-            Supplier<AuthoritativeMovement.Snapshot> motion,Predicate<BlockPos> border,int entity,int maxY)throws IOException {
+            Supplier<AuthoritativeMovement.Snapshot> motion,Predicate<BlockPos> border,int entity,int maxY,
+            StockMiningTools tools,StockBlockLoot loot,LiveItemEntities items,StockPlayVitals vitals)throws IOException {
         this.world=Objects.requireNonNull(world);this.inventory=Objects.requireNonNull(inventory);this.use=Objects.requireNonNull(use);
         this.motion=Objects.requireNonNull(motion);this.border=Objects.requireNonNull(border);this.entity=entity;this.maxY=maxY;
+        this.tools=Objects.requireNonNull(tools);this.loot=Objects.requireNonNull(loot);this.items=items;this.vitals=vitals;
         blocks=Mining.Blocks.builtin();digging=new PlayerDigging(new World(),blocks);binding=new PlayDiggingBinding(digging);
     }
     static boolean supports(int id){return PlayDiggingBinding.supports(id);}
@@ -66,11 +74,25 @@ final class LiveDiggingIngress {
         }
         public PlayerDigging.Equipment equipment(){
             var m=motion.get();
+            var held=inventory.held();
+            int efficiency=StockEnchantments.level(held,"minecraft:efficiency");
             var attributes=new Mining.Attributes(){
-                public double efficiency(){return 0;} public double breakSpeed(){return 1;}
-                public double submergedSpeed(){return .2;}
+                public double efficiency(){return efficiency==0?0:Math.min(1024,1.0+efficiency*efficiency);}
+                public double breakSpeed(){return 1;}
+                public double submergedSpeed(){
+                    var helmet=inventory.equipment().get(calcite.game.PlayerInventory.Equipment.HEAD);
+                    return StockEnchantments.level(helmet,"minecraft:aqua_affinity")>0?1:.2;
+                }
             };
-            return new PlayerDigging.Equipment(inventory.held()==null,null,attributes,false,m.physics().onGround(),-1,-1,false);
+            int haste=-1,fatigue=-1;
+            if(vitals!=null){
+                var effects=vitals.effects().chain();
+                haste=Math.max(effects.amplifier(calcite.game.MobEffects.Kind.HASTE),
+                        effects.amplifier(calcite.game.MobEffects.Kind.CONDUIT_POWER));
+                fatigue=effects.amplifier(calcite.game.MobEffects.Kind.MINING_FATIGUE);
+            }
+            return new PlayerDigging.Equipment(StockEnchantments.mining(held),tools.tool(held),attributes,submerged(m),
+                    m.physics().onGround(),haste,fatigue,false);
         }
         public PlayerDigging.Cell state(int dimension,BlockPos pos){
             if(!visible(pos))return null;
@@ -80,21 +102,58 @@ final class LiveDiggingIngress {
             String name=bracket<0?text:text.substring(0,bracket);
             if(name.equals("minecraft:air")||name.equals("minecraft:cave_air")||name.equals("minecraft:void_air"))
                 return new PlayerDigging.Cell(state,type,0,true,false);
-            if(!HAND_NO_DROP.contains(name)||type>=blocks.count())return null;
+            if(type>=blocks.count()||registry.hasBlockEntity(state)||text.contains("waterlogged=true")
+                    ||RESTRICTED.contains(name)||name.equals("minecraft:water")||name.equals("minecraft:lava")
+                    ||name.equals("minecraft:bubble_column"))return null;
             return new PlayerDigging.Cell(state,type,blocks.hardness(type),false,false);
         }
         public int maximumY(int dimension){return maxY-1;}
         public boolean withinBorder(PlayerDigging.View player,BlockPos pos){return border.test(pos);}
         public PlayerDigging.BreakOutcome breakBlock(PlayerDigging.Target target){
             var pos=target.block();var cell=state(0,pos);
-            if(inventory.held()!=null||!player().clientLoaded()||!border.test(pos)||cell==null||cell.air()||!cell.equals(target.state()))
+            if(!player().clientLoaded()||!border.test(pos)||cell==null||cell.air()||!cell.equals(target.state()))
                 return PlayerDigging.BreakOutcome.NOT_BROKEN;
-            try{return world.replace(pos,0).isPresent()?PlayerDigging.BreakOutcome.BROKEN:PlayerDigging.BreakOutcome.NOT_BROKEN;}
+            var held=inventory.held();
+            try{
+                List<calcite.wire.ScalarItemStacks.Stack> drops;
+                try { drops=target.correctTool()?loot.drops(cell.state(),held,random):List.of(); }
+                catch(UnsupportedOperationException unsupported){return PlayerDigging.BreakOutcome.NOT_BROKEN;}
+                LiveItemEntities.BlockDrops reserved=null;
+                if(!drops.isEmpty()){
+                    if(items==null)return PlayerDigging.BreakOutcome.NOT_BROKEN;
+                    reserved=items.prepareBlockDrops(pos,drops,random).orElse(null);
+                    if(reserved==null)return PlayerDigging.BreakOutcome.NOT_BROKEN;
+                }
+                if(world.replace(pos,0).isEmpty())return PlayerDigging.BreakOutcome.NOT_BROKEN;
+                if(reserved!=null)reserved.commit();
+                var tool=target.equipment().tool();
+                if(tool!=null&&cell.hardness()!=0)inventory.wearHeld(held,tool.damagePerBlock());
+                return PlayerDigging.BreakOutcome.BROKEN;
+            }
             catch(IOException failure){throw new UncheckedIOException(failure);}
         }
         public void sendAck(PlayerDigging.View player,int sequence){use.acknowledgeSequence(sequence);}
         public void sendUpdate(PlayerDigging.View player,BlockPos pos,int state){
             if(visible(pos))output.accept(PlayDiggingBinding.blockUpdate(pos,state));
         }
+    }
+    private boolean submerged(AuthoritativeMovement.Snapshot motion) {
+        var p=motion.position();
+        double eye=p.y()+motion.profile().body().pose().eyeHeight(motion.profile().body().scale());
+        int x=(int)Math.floor(p.x()),y=(int)Math.floor(eye),z=(int)Math.floor(p.z());
+        var state=world.state(new BlockPos(x,y,z));
+        if(state.isEmpty())return false;
+        String text=registry.commandText(state.getAsInt());
+        boolean water=text.startsWith("minecraft:water[")||text.contains("waterlogged=true")||
+                text.equals("minecraft:bubble_column")||text.equals("minecraft:kelp")||text.equals("minecraft:kelp_plant")||
+                text.equals("minecraft:seagrass")||text.startsWith("minecraft:tall_seagrass[");
+        if(!water)return false;
+        var above=world.state(new BlockPos(x,y+1,z));
+        if(above.isPresent()&&registry.commandText(above.getAsInt()).startsWith("minecraft:water["))return true;
+        int level=0,at=text.indexOf("level=");
+        if(at>=0&&text.startsWith("minecraft:water[")){
+            int end=text.indexOf(']',at);try{level=Integer.parseInt(text.substring(at+6,end));}catch(NumberFormatException ignored){}
+        }
+        return eye-y<(level>=8?8:8-level)/9.0;
     }
 }

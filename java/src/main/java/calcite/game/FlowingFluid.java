@@ -86,6 +86,11 @@ public final class FlowingFluid {
         void schedule(BlockPos pos, int fluid, int delay);
         void scheduleDefault(BlockPos pos, int fluid);
         void destroyWithDrops(BlockPos pos, int limit);
+        default boolean displace(BlockPos pos,int state,int limit) {
+            destroyWithDrops(pos,limit);
+            set(pos,state,UPDATE_ALL,limit);
+            return true;
+        }
         void event(BlockPos pos, int id, int data);
         void sound(BlockPos pos, String id);
         void blockChanged(BlockPos pos);
@@ -274,7 +279,8 @@ public final class FlowingFluid {
         }
         if (!world.air(state)) {
             if (lava) world.event(pos, LAVA_FIZZ, 0);
-            world.destroyWithDrops(pos, UPDATE_LIMIT);
+            world.displace(pos,world.legacyLiquidState(liquid.id(),liquid.legacyLevel()),UPDATE_LIMIT);
+            return;
         }
         set(pos, world.legacyLiquidState(liquid.id(), liquid.legacyLevel()));
     }

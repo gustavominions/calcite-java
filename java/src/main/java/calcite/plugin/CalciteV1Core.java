@@ -106,6 +106,7 @@ public final class CalciteV1Core implements AutoCloseable {
 
     private PermissionRecords permissionRecords;
     private CalciteV1Commands.Loan commands;
+    private CalciteV1WorldBlocks.Region worldBlocks;
     private CalciteV1Moderation.Transaction moderation;
     private CalciteV1WorldLifecycle.Transaction worldLifecycle;
 
@@ -113,6 +114,12 @@ public final class CalciteV1Core implements AutoCloseable {
         requireActive();
         if (commands != null) throw new IllegalStateException("commands already bound");
         commands = Objects.requireNonNull(loan);
+    }
+
+    void bindWorldBlocks(CalciteV1WorldBlocks.Region region) {
+        requireActive();
+        if (worldBlocks != null) throw new IllegalStateException("world blocks already bound");
+        worldBlocks = Objects.requireNonNull(region);
     }
 
     /** Attach a trusted, invocation-bound dynamic world snapshot before entering the guest. */
@@ -317,6 +324,8 @@ public final class CalciteV1Core implements AutoCloseable {
         if (id == 196 && !(eventEdits instanceof EventClock)) return CalciteV1.UNSUPPORTED;
         if (id >= 85 && id <= 87 && sessionRecords == null) return CalciteV1.UNSUPPORTED;
         if (id == 90 && taskRecords == null) return CalciteV1.UNSUPPORTED;
+        if ((id == 55 || id >= 58 && id <= 61 || id == 64 || id == 65) && worldBlocks == null)
+            return CalciteV1.UNSUPPORTED;
         if ((id == 80 || id == 81) && commands == null) return CalciteV1.UNSUPPORTED;
         if ((id == 83 || id == 84 || id == 171) && permissionRecords == null) return CalciteV1.UNSUPPORTED;
         if (id >= 199 && id <= 201 && worldLifecycle == null) return CalciteV1.UNSUPPORTED;
@@ -324,7 +333,10 @@ public final class CalciteV1Core implements AutoCloseable {
         int arity = switch (id) {
             case 0, 1, 2, 9, 29, 68, 75, 91, 199, 200, 201 -> 1;
             case 76 -> 0;
-            case 8, 87, 109 -> 5;
+            case 8, 55, 59, 60, 87, 109 -> 5;
+            case 61, 64 -> 6;
+            case 65 -> 7;
+            case 58 -> 4;
             case 85, 86, 202 -> 7;
             case 90 -> 8;
             case 3, 5, 6, 7, 12, 33, 38, 67, 135, 170, 174, 196 -> 2;
@@ -358,6 +370,8 @@ public final class CalciteV1Core implements AutoCloseable {
             case 174 -> connectionPlayer(memory, args[0], args[1]);
             case 51 -> worldByName(memory, args[0], args[1], args[2]);
             case 52 -> worldName(memory, args[0], args[1], args[2]);
+            case 55, 58, 60, 64 -> worldBlocksRead(id, memory, args);
+            case 59, 61, 65 -> worldBlocksWrite(id, memory, args);
             case 66 -> chunkAt(memory, args[0], (int)args[1], (int)args[2], args[3]);
             case 67 -> chunkNbtRead(memory, args[0], args[1]);
             case 68 -> inventorySize(args[0]);
@@ -390,6 +404,79 @@ public final class CalciteV1Core implements AutoCloseable {
             case 202, 203, 204 -> moderationRecord(id, memory, args);
             default -> throw new AssertionError(id);
         };
+    }
+
+    private int worldBlocksRead(int id, byte[] memory, long[] args) {
+        if (!new CalciteV1.Handle(args[0]).isKind(CalciteV1WorldView.WORLD_KIND)) return BAD_HANDLE;
+        CalciteV1WorldBlocks.Read read;
+        if (id == 55) {
+            if (args[3] < 0 || args[3] > 5 || !fits(memory, args[4], Integer.BYTES)) return BAD_ARGUMENT;
+            read = worldBlocks.top(args[0], (int)args[1], (int)args[2], (int)args[3]);
+            if (read.status() < 0) return read.status();
+            System.arraycopy(read.bytes(), 0, memory, (int)args[4], Integer.BYTES);
+            return 0;
+        }
+        if (id == 58 || id == 60) {
+            int size = id == 58 ? 12 : 24;
+            if (args[2] != size) return BAD_LAYOUT;
+            if (!fits(memory, args[1], size) || !fits(memory, args[3], id == 58 ? 4 : args[4])) return BAD_ARGUMENT;
+            var pos = ByteBuffer.wrap(memory, (int)args[1], size).order(ByteOrder.LITTLE_ENDIAN);
+            if (id == 58) read = worldBlocks.block(args[0], pos.getInt(), pos.getInt(), pos.getInt());
+            else read = worldBlocks.box(args[0], pos.getInt(), pos.getInt(), pos.getInt(),
+                    pos.getInt(), pos.getInt(), pos.getInt());
+        } else {
+            if (!fits(memory, args[4], args[5])) return BAD_ARGUMENT;
+            read = worldBlocks.section(args[0], (int)args[1], (int)args[2], (int)args[3]);
+        }
+        if (read.status() < 0) return read.status();
+        if (id == 58) {
+            System.arraycopy(read.bytes(), 0, memory, (int)args[3], Integer.BYTES);
+            return 0;
+        }
+        return id == 60 ? give(memory, args[3], args[4], read.bytes()) : give(memory, args[4], args[5], read.bytes());
+    }
+
+    private int worldBlocksWrite(int id, byte[] memory, long[] args) {
+        if (!new CalciteV1.Handle(args[0]).isKind(CalciteV1WorldView.WORLD_KIND)) return BAD_HANDLE;
+        long flags = args[args.length - 1];
+        if (flags < 0 || flags > 0x3ff) return BAD_ARGUMENT;
+        if (id == 65) {
+            if (args[5] != 16648) return BAD_LAYOUT;
+            if (!fits(memory, args[4], args[5])) return BAD_ARGUMENT;
+            int cx = (int)args[1], sy = (int)args[2], cz = (int)args[3];
+            var old = worldBlocks.section(args[0], cx, sy, cz);
+            if (old.status() < 0) return old.status();
+            var data = ByteBuffer.wrap(memory, (int)args[4], 16648).order(ByteOrder.LITTLE_ENDIAN);
+            int[] states = new int[4096];
+            for (int i = 0; i < states.length; i++) states[i] = data.getInt();
+            // Biome replacement requires its own live publication path.
+            var prior = ByteBuffer.wrap(old.bytes()).order(ByteOrder.LITTLE_ENDIAN);
+            prior.position(16384);
+            boolean changedBiomes = false;
+            for (int i = 0; i < 64; i++) {
+                int biome = data.getInt();
+                if (!CalciteV1WorldBlocks.validBiome(biome)) return BAD_ARGUMENT;
+                changedBiomes |= biome != prior.getInt();
+            }
+            data.getInt(); // non-air is advisory
+            if (data.getInt() != 0) return -14;
+            if (changedBiomes) return CalciteV1.UNSUPPORTED;
+            int x = cx << 4, y = sy << 4, z = cz << 4;
+            return worldBlocks.write(args[0], x, y, z, x + 15, y + 15, z + 15, states, (int)flags);
+        }
+        int size = id == 59 ? 12 : 24;
+        if (args[2] != size) return BAD_LAYOUT;
+        if (!fits(memory, args[1], size)) return BAD_ARGUMENT;
+        var pos = ByteBuffer.wrap(memory, (int)args[1], size).order(ByteOrder.LITTLE_ENDIAN);
+        int x0 = pos.getInt(), y0 = pos.getInt(), z0 = pos.getInt();
+        int x1 = id == 59 ? x0 : pos.getInt(), y1 = id == 59 ? y0 : pos.getInt(), z1 = id == 59 ? z0 : pos.getInt();
+        if (id == 59) return worldBlocks.write(args[0], x0, y0, z0, x1, y1, z1, new int[] {(int)args[3]}, (int)flags);
+        if (args[4] <= 0 || args[4] > 4096 * 4 || (args[4] & 3) != 0 || !fits(memory, args[3], args[4]))
+            return BAD_ARGUMENT;
+        var data = ByteBuffer.wrap(memory, (int)args[3], (int)args[4]).order(ByteOrder.LITTLE_ENDIAN);
+        int[] states = new int[(int)args[4] / 4];
+        for (int i = 0; i < states.length; i++) states[i] = data.getInt();
+        return worldBlocks.write(args[0], x0, y0, z0, x1, y1, z1, states, (int)flags);
     }
 
     private int commandRegister(byte[] memory, long pointer, long length, long out) {

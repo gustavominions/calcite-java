@@ -24,6 +24,25 @@ public final class TicketedStockLevel implements AutoCloseable {
     private record Player(ChunkPos position,boolean holds) {}
     private final Map<Integer,Player> players=new HashMap<>();
     private boolean closed,dirty;
+    private int nextHold=-1;
+    /** An independent temporary player-distance ticket, released after a respawn handoff. */
+    final class SpawnHold implements AutoCloseable {
+        private final ChunkPos at;
+        private final int id;
+        private boolean released;
+        SpawnHold(ChunkPos at,int id){this.at=at;this.id=id;}
+        public void close(){check();if(released)return;graph.removePlayer(at.pack(),id);dirty=true;released=true;}
+    }
+    SpawnHold holdSpawn(ChunkPos at){
+        check();int id=nextHold;nextHold=Math.decrementExact(nextHold);
+        graph.addPlayer(at.pack(),id);dirty=true;return new SpawnHold(at,id);
+    }
+    java.util.OptionalInt spawnSurface(int x,int z)throws IOException {
+        check();var loaded=chunks.editable(new ChunkPos(x>>4,z>>4));
+        if(loaded.isEmpty())return java.util.OptionalInt.empty();
+        var world=loaded.orElseThrow().world();
+        return java.util.OptionalInt.of(world.height(calcite.world.WorldChunk.Heightmap.MOTION_BLOCKING_NO_LEAVES,x&15,z&15));
+    }
 
     public TicketedStockLevel(int view,int simulation,TicketedStockChunks.Storage storage,
             TicketedStockChunks.Generate generation,ExecutorService workers,boolean sky,

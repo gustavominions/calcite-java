@@ -63,7 +63,7 @@ public final class LiveBlockUseIngress {
                 "deepslate", "bricks", "stone_bricks", "glass", "glowstone", "sandstone", "red_sandstone",
                 "oak_planks", "spruce_planks", "birch_planks", "jungle_planks", "acacia_planks",
                 "dark_oak_planks", "mangrove_planks", "cherry_planks", "pale_oak_planks",
-                "crimson_planks", "warped_planks", "bamboo_planks", "crafting_table")) {
+                "crimson_planks", "warped_planks", "bamboo_planks", "crafting_table", "redstone_block", "redstone_lamp")) {
             String key = "minecraft:" + name;
             allowed.put(StockItemData.id(key), states.decode(new StringTag(key)));
         }
@@ -121,9 +121,12 @@ public final class LiveBlockUseIngress {
                     return inventory.openTable(() -> tableValid(pos), output) ? BlockResult.DONE : BlockResult.PASS;
                 } catch (calcite.wire.ProtocolException failure) { throw new UncheckedIOException(failure); }
             }
-            return blocks.useLever(click.hit().pos()) ? BlockResult.DONE : BlockResult.PASS;
+            var pos=click.hit().pos();
+            return blocks.useLever(pos) || blocks.useButton(pos) || blocks.useRepeater(pos) ? BlockResult.DONE : BlockResult.PASS;
         }
-        @Override public boolean blockItem(Stack stack) { return stack != null && cubes.containsKey(stack.item()); }
+        @Override public boolean blockItem(Stack stack) {
+            return stack != null && (cubes.containsKey(stack.item())||blocks.redstoneItem(StockItemData.name(stack.item())));
+        }
         @Override public boolean useItem(PlayerBlockUse.Interaction<Stack> click, Void unused, PlayerBlockUse.Effects<Stack> effects) {
             if (click.hit().hand() != Hand.MAIN || !blockItem(click.held()) || !Objects.equals(click.held(), inventory.held()))
                 return false;
@@ -134,9 +137,17 @@ public final class LiveBlockUseIngress {
             if (state.isEmpty() || !air(state.getAsInt())) return false;
             var cube = new Aabb(at.x(), at.y(), at.z(), at.x()+1, at.y()+1, at.z()+1);
             if (cube.intersects(motion.get().box()) || !noEntityCollision.test(cube)) return false;
+            Integer placed=cubes.get(click.held().item());
+            if(placed==null) {
+                var stateForPlacement=blocks.redstonePlacement(StockItemData.name(click.held().item()),at,
+                        hit.face(),motion.get().facing().yaw());
+                if(stateForPlacement.isEmpty())return false;
+                placed=stateForPlacement.getAsInt();
+            }
             try {
-                if (world.replace(at, cubes.get(click.held().item())).isEmpty()) return false;
+                if (world.replace(at, placed).isEmpty()) return false;
             } catch (IOException failure) { throw new UncheckedIOException(failure); }
+            blocks.placed(at,placed);
             if (player().mode() != calcite.game.AuthoritativeMovement.Mode.CREATIVE && !inventory.consumeHeld(click.held()))
                 throw new IllegalStateException("held stock changed during placement");
             return true;

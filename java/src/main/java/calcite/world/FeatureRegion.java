@@ -44,6 +44,8 @@ final class FeatureRegion {
     private final SurfaceAssets surface;
     private final int sea,genDepth;
     private final long seed;
+    private record StructureMobKey(long position,int type) {}
+    private final Map<StructureMobKey,Integer> structureMobCounts=new HashMap<>();
     private final NoiseTerrain.Level level;
     private final int cx,cz;
     private final BiomeZoom zoom;
@@ -189,6 +191,9 @@ final class FeatureRegion {
     FeatureFacts facts() { return facts; }
     boolean cold(String biome,Pos at) { return SurfaceTemperatures.at(surface,biome,at.x,at.y,at.z,sea)<.15f; }
     long seed() { return seed; }
+    int nextStructureMobOrdinal(long position,int type) {
+        return structureMobCounts.merge(new StructureMobKey(position,type),1,Integer::sum)-1;
+    }
     int genDepth() { return genDepth; }
 
     boolean outside(int y) { return y<level.minY()||y>=level.topExclusive(); }

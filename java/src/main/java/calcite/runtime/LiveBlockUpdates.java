@@ -1,6 +1,8 @@
 package calcite.runtime;
 
 import calcite.game.BlockPos;
+import calcite.game.Aabb;
+import calcite.game.PlayerBlockUse;
 import calcite.game.FlowingFluid.Direction;
 import calcite.game.NeighborUpdates;
 import calcite.game.RedstoneOrientation;
@@ -17,7 +19,7 @@ import java.util.Objects;
 import java.util.OptionalInt;
 
 /** Neighbor notifications and scheduled redstone updates on the live block owner. */
-public final class LiveBlockUpdates implements NeighborUpdates.World, SignalQueries.World {
+public final class LiveBlockUpdates implements NeighborUpdates.World {
     /** Block registry IDs used by the saved tick codec. */
     public interface BlockIds { int id(String name); }
     private record State(String name, Map<String,String> properties) {}
@@ -28,11 +30,22 @@ public final class LiveBlockUpdates implements NeighborUpdates.World, SignalQuer
     private final Map<Integer, State> descriptions = new HashMap<>();
     private final NeighborUpdates neighbors;
     private final SignalQueries signals;
+    @FunctionalInterface public interface PlateCount { int count(Aabb box, boolean livingOnly); }
+    private PlateCount plateCount = (box,living) -> 0;
 
     public LiveBlockUpdates(LivePlayWorld world, BlockIds ids, LiveFluidWorld fluids, int maxUpdates) {
         this.world = Objects.requireNonNull(world); this.ids = Objects.requireNonNull(ids);
         this.fluids = Objects.requireNonNull(fluids);
-        neighbors = new NeighborUpdates(this, maxUpdates); signals = new SignalQueries(this);
+        neighbors = new NeighborUpdates(this, maxUpdates);
+        signals = new SignalQueries(new SignalQueries.World() {
+            public int state(BlockPos pos) { return read(pos); }
+            public SignalQueries.Kind kind(int s) { return LiveBlockUpdates.this.kind(s); }
+            public boolean conductor(int s, BlockPos p) { return LiveBlockUpdates.this.conductor(s,p); }
+            public boolean source(int s) { return LiveBlockUpdates.this.source(s); }
+            public int weak(int s, BlockPos p, Direction d, boolean wires) { return LiveBlockUpdates.this.weak(s,p,d,wires); }
+            public int strong(int s, BlockPos p, Direction d, boolean wires) { return LiveBlockUpdates.this.strong(s,p,d,wires); }
+            public int wirePower(int s) { return LiveBlockUpdates.this.wirePower(s); }
+        });
     }
     private State describe(int state) {
         return descriptions.computeIfAbsent(state, id -> {
@@ -66,12 +79,57 @@ public final class LiveBlockUpdates implements NeighborUpdates.World, SignalQuer
         try { world.replace(pos, state); } catch (IOException failure) { throw new UncheckedIOException(failure); }
     }
     private int blockKind(int state) { return ids.id(name(state)); }
+    boolean redstoneItem(String item) {
+        return item.equals("minecraft:lever") || item.equals("minecraft:repeater") || item.equals("minecraft:redstone") || item.startsWith("minecraft:") &&
+                (item.endsWith("_button") || item.endsWith("_pressure_plate"));
+    }
+    /** Resolve a mounted button, lever or plate against its actual support face. */
+    OptionalInt redstonePlacement(String item,BlockPos at,PlayerBlockUse.Face face,float yaw) {
+        if(!redstoneItem(item))return OptionalInt.empty();
+        int s=registry.blockStates().decode(new StringTag(item.equals("minecraft:redstone")?"minecraft:redstone_wire":item));
+        if(item.equals("minecraft:redstone")) {
+            var below=state(Direction.DOWN.move(at));
+            if(below.isEmpty()||!fluids.fullFace(below.getAsInt(),Direction.UP))return OptionalInt.empty();
+            for(var d:HORIZONTAL)s=with(s,side(d),"side");
+            return OptionalInt.of(wireConnections(s,at));
+        }
+        if(item.equals("minecraft:repeater")) {
+            var below=state(Direction.DOWN.move(at));
+            if(below.isEmpty()||!fluids.fullFace(below.getAsInt(),Direction.UP))return OptionalInt.empty();
+            String facing=switch(Math.floorMod((int)Math.floor(yaw/90F+.5F),4)){
+                case 0->"north";case 1->"east";case 2->"south";default->"west";};
+            s=with(s,"facing",facing);
+            var direction=facing(s);
+            return OptionalInt.of(with(s,"locked",Boolean.toString(signals.repeaterLocked(at,direction))));
+        }
+        if(item.endsWith("_pressure_plate")) {
+            var below=Direction.DOWN.move(at);
+            var support=state(below);
+            return support.isPresent()&&fluids.fullFace(support.getAsInt(),Direction.UP)?OptionalInt.of(s):OptionalInt.empty();
+        }
+        Direction outward=Direction.valueOf(face.name());
+        var support=state(outward.opposite().move(at));
+        if(support.isEmpty()||!fluids.fullFace(support.getAsInt(),outward))return OptionalInt.empty();
+        String mount=outward==Direction.UP?"floor":outward==Direction.DOWN?"ceiling":"wall";
+        String facing=outward==Direction.UP||outward==Direction.DOWN
+                ?switch(Math.floorMod((int)Math.floor(yaw/90F+.5F),4)){
+                    case 0->"south";case 1->"west";case 2->"north";default->"east";}
+                :outward.name().toLowerCase(java.util.Locale.ROOT);
+        s=with(with(s,"face",mount),"facing",facing);
+        return OptionalInt.of(with(s,"powered","false"));
+    }
+    /** Bind the live entity query for pressure plate checks on this level. */
+    public void plateEntities(PlateCount count) { plateCount=Objects.requireNonNull(count); }
 
     /** Invoke after each committed edit, including player and fluid edits. */
     public void changed(LiveChunkEditor.Edit edit) {
+        changed(edit, 3);
+    }
+    /** Notify neighbors only when the caller requested it. Shape updates still run. */
+    public void changed(LiveChunkEditor.Edit edit, int flags) {
         var packed = calcite.world.BlockPos.unpack(edit.block().packedPosition());
         var pos = new BlockPos(packed.x(), packed.y(), packed.z());
-        neighbors.around(pos, blockKind(edit.block().stateId()), pos, null, null);
+        if ((flags & 1) != 0) neighbors.around(pos, blockKind(edit.block().stateId()), pos, null, null);
         for (var d : Direction.values()) neighbors.shape(d.move(pos), d.opposite(), edit.block().stateId(), 3, 511);
     }
     /** Called after the ordinary use gate and reach checks. */
@@ -79,18 +137,121 @@ public final class LiveBlockUpdates implements NeighborUpdates.World, SignalQuer
         var current = state(pos);
         if (current.isEmpty() || !is(current.getAsInt(), "lever")) return false;
         int s = current.getAsInt();
-        try { return world.replace(pos, with(s, "powered", Boolean.toString(!flag(s, "powered")))).isPresent(); }
+        try {
+            if (world.replace(pos, with(s, "powered", Boolean.toString(!flag(s, "powered")))).isEmpty()) return false;
+            attachedNeighbours(pos,s);
+            return true;
+        }
         catch (IOException failure) { throw new UncheckedIOException(failure); }
+    }
+    /** Press a stock button and schedule its release on the level clock. */
+    public boolean useButton(BlockPos pos) {
+        var current = state(pos);
+        if (current.isEmpty() || !button(current.getAsInt())) return false;
+        int s = current.getAsInt();
+        if (flag(s,"powered")) return true;
+        try {
+            if (world.replace(pos, with(s,"powered","true")).isEmpty()) return false;
+            attachedNeighbours(pos,s);
+            world.scheduleBlock(blockKind(s),pos,buttonDelay(s),0);
+            return true;
+        } catch (IOException failure) { throw new UncheckedIOException(failure); }
+    }
+    public boolean useRepeater(BlockPos pos) {
+        var current=state(pos);
+        if(current.isEmpty()||!is(current.getAsInt(),"repeater"))return false;
+        int s=current.getAsInt();
+        try {
+            world.replace(pos,with(s,"delay",Integer.toString((delay(s)/2)%4+1)));
+            return true;
+        } catch(IOException failure){throw new UncheckedIOException(failure);}
+    }
+    /** Initialize a newly placed diode against its current input. */
+    public void placed(BlockPos pos,int s) {
+        if(is(s,"repeater"))checkRepeater(s,pos);
+        if(is(s,"redstone_wire"))updateWire(pos,s);
+    }
+    private void checkRepeater(int s,BlockPos pos) {
+        var facing=facing(s);
+        if(facing==null)return;
+        boolean locked=signals.repeaterLocked(pos,facing);
+        if(locked!=flag(s,"locked")){
+            s=with(s,"locked",Boolean.toString(locked));
+            set(pos,s);
+        }
+        if(locked)return;
+        boolean powered=flag(s,"powered"),input=signals.signal(facing.move(pos),facing,true)>0;
+        if(powered!=input)world.scheduleBlock(blockKind(s),pos,delay(s),powered?-2:-1);
+    }
+    private void diodeFront(int s,BlockPos pos) {
+        var facing=facing(s);
+        if(facing==null)return;
+        var front=facing.opposite().move(pos);
+        neighbors.simple(front,blockKind(s),pos,null);
+        neighbors.around(front,blockKind(s),pos,facing,null);
+    }
+    private boolean button(int s) { return name(s).endsWith("_button"); }
+    private boolean plate(int s) { return name(s).endsWith("_pressure_plate"); }
+    private int platePower(int s) {
+        if (!plate(s)) return 0;
+        if (prop(s,"powered")!=null) return flag(s,"powered")?15:0;
+        return Integer.parseInt(Objects.requireNonNullElse(prop(s,"power"),"0"));
+    }
+    private int plateWeight(int s) {
+        return is(s,"light_weighted_pressure_plate")?15:is(s,"heavy_weighted_pressure_plate")?150:0;
+    }
+    /** Called for entities entering the plate's touch box. Powered plates use their scheduled tick. */
+    public void plateEntered(BlockPos pos) {
+        var current=state(pos);
+        if(current.isPresent() && plate(current.getAsInt()) && platePower(current.getAsInt())==0)
+            checkPlate(current.getAsInt(),pos);
+    }
+    private void checkPlate(int s,BlockPos pos) {
+        var touch=new Aabb(pos.x()+.0625,pos.y(),pos.z()+.0625,pos.x()+.9375,pos.y()+.25,pos.z()+.9375);
+        boolean living=is(s,"stone_pressure_plate")||is(s,"polished_blackstone_pressure_plate");
+        int count=Math.max(0,plateCount.count(touch,living)),weight=plateWeight(s);
+        int power=weight==0?(count>0?15:0):(int)Math.ceil((float)Math.min(count,weight)/weight*15F);
+        int old=platePower(s);
+        if(old!=power) {
+            int next=weight==0?with(s,"powered",Boolean.toString(power>0)):with(s,"power",Integer.toString(power));
+            try {
+                if(world.replace(pos,next,2).isEmpty())return;
+            } catch(IOException failure) {throw new UncheckedIOException(failure);}
+            neighbors.around(pos,blockKind(s),pos,null,null);
+            neighbors.around(Direction.DOWN.move(pos),blockKind(s),pos,null,null);
+        }
+        if(power>0)world.scheduleBlock(blockKind(s),pos,weight==0?20:10,0);
+    }
+    private int buttonDelay(int s) {
+        return is(s,"stone_button") || is(s,"polished_blackstone_button") ? 20 : 30;
+    }
+    private Direction support(int s) {
+        return switch (Objects.requireNonNullElse(prop(s,"face"),"wall")) {
+            case "floor" -> Direction.DOWN;
+            case "ceiling" -> Direction.UP;
+            default -> facing(s) == null ? Direction.DOWN : facing(s).opposite();
+        };
+    }
+    private void attachedNeighbours(BlockPos pos,int s) {
+        int kind=blockKind(s);
+        neighbors.around(pos,kind,pos,null,null);
+        var attached=support(s).move(pos);
+        neighbors.around(attached,kind,pos,null,null);
     }
     @Override public boolean needsNeighbor(int s) {
         return is(s,"redstone_lamp") || is(s,"redstone_wire") || is(s,"repeater")
                 || is(s,"redstone_torch") || is(s,"redstone_wall_torch")
                 || name(s).endsWith("copper_bulb");
     }
-    @Override public boolean needsShape(int s) { return fluids.liquid(s).id() != 0; }
+    @Override public boolean needsShape(int s) { return fluids.liquid(s).id() != 0 || is(s,"redstone_wire"); }
     @Override public boolean experimental() { return false; }
     @Override public RedstoneOrientation initial(Direction front) { return null; }
     @Override public void shape(int s, BlockPos pos, Direction direction, int neighbor, int flags, int limit) {
+        if(is(s,"redstone_wire")){
+            int next=wireConnections(s,pos);
+            if(next!=s)set(pos,next);
+            return;
+        }
         int fluid = fluids.liquid(s).id();
         if (fluid != 0) fluids.scheduleDefault(pos, fluid);
     }
@@ -107,10 +268,11 @@ public final class LiveBlockUpdates implements NeighborUpdates.World, SignalQuer
                 set(pos, next);
             }
         } else if (is(s, "redstone_wire")) {
-            int power = wireStrength(pos);
-            if (power != wirePower(s)) set(pos, with(s,"power",Integer.toString(power)));
-        } else if (is(s,"repeater") || is(s,"redstone_torch") || is(s,"redstone_wall_torch")) {
-            world.scheduleBlock(blockKind(s), pos, is(s,"repeater") ? delay(s) : 2, 0);
+            updateWire(pos,s);
+        } else if (is(s,"repeater")) {
+            checkRepeater(s,pos);
+        } else if (is(s,"redstone_torch") || is(s,"redstone_wall_torch")) {
+            world.scheduleBlock(blockKind(s), pos, 2, 0);
         }
     }
     /** Dispatch after the scheduled kind has been checked against the current block. */
@@ -119,17 +281,26 @@ public final class LiveBlockUpdates implements NeighborUpdates.World, SignalQuer
         if (current.isEmpty()) return;
         int s = current.getAsInt();
         if (blockKind(s) != kind) return;
-        if (is(s,"redstone_lamp")) {
+        if (plate(s)) {
+            if(platePower(s)>0)checkPlate(s,pos);
+        } else if (button(s)) {
+            if (flag(s,"powered")) {
+                set(pos,with(s,"powered","false"));
+                attachedNeighbours(pos,s);
+            }
+        } else if (is(s,"redstone_lamp")) {
             if (flag(s,"lit") && !signals.hasNeighbor(pos,true)) set(pos,with(s,"lit","false"));
         } else if (is(s,"repeater")) {
             Direction facing = facing(s);
             if (facing == null || signals.repeaterLocked(pos, facing)) return;
             boolean input = signals.signal(facing.move(pos), facing, true) > 0;
-            if (input != flag(s,"powered")) {
-                set(pos, with(s,"powered",Boolean.toString(input)));
-                if (!input && flag(s,"powered")) return;
-                if (input) world.scheduleBlock(kind, pos, delay(s), 0);
-            }
+            boolean powered=flag(s,"powered");
+            if(powered&&!input)set(pos,with(s,"powered","false"));
+            else if(!powered){
+                set(pos,with(s,"powered","true"));
+                if(!input)world.scheduleBlock(kind,pos,delay(s),-2);
+            } else return;
+            diodeFront(s,pos);
         } else if (is(s,"redstone_torch") || is(s,"redstone_wall_torch")) {
             boolean off = signals.signal(Direction.DOWN.move(pos), Direction.DOWN, true) > 0;
             if (flag(s,"lit") == off) set(pos, with(s,"lit",Boolean.toString(!off)));
@@ -149,45 +320,98 @@ public final class LiveBlockUpdates implements NeighborUpdates.World, SignalQuer
         };
     }
     private int wireStrength(BlockPos pos) {
-        int direct = 0, wire = 0;
-        for (var d : Direction.values()) {
-            var at = d.move(pos);
-            direct = Math.max(direct, signals.signal(at, d, false));
-            wire = Math.max(wire, wirePower(read(at)) - 1);
+        int direct=signals.bestNeighbor(pos,false),wire=0;
+        boolean up=!conductor(read(Direction.UP.move(pos)),Direction.UP.move(pos));
+        for(var d:HORIZONTAL){
+            var at=d.move(pos);int next=read(at);
+            wire=Math.max(wire,wirePower(next));
+            if(conductor(next,at)){
+                if(up)wire=Math.max(wire,wirePower(read(Direction.UP.move(at))));
+            }else wire=Math.max(wire,wirePower(read(Direction.DOWN.move(at))));
         }
+        wire--;
         return Math.clamp(Math.max(direct, wire), 0, 15);
     }
-    @Override public SignalQueries.Kind kind(int s) {
+    private static final Direction[] HORIZONTAL={Direction.NORTH,Direction.EAST,Direction.SOUTH,Direction.WEST};
+    private String side(Direction d){return d.name().toLowerCase(java.util.Locale.ROOT);}
+    private boolean joinsWire(int s,Direction d) {
+        if(is(s,"redstone_wire"))return true;
+        if(d==null)return false;
+        if(is(s,"repeater"))return facing(s)==d||facing(s)==d.opposite();
+        return source(s);
+    }
+    private String wireSide(BlockPos pos,Direction d,boolean up) {
+        var at=d.move(pos);int next=read(at);
+        if(up&&fluids.fullFace(next,Direction.UP)&&joinsWire(read(Direction.UP.move(at)),null))
+            return fluids.fullFace(next,d.opposite())?"up":"side";
+        if(joinsWire(next,d))return "side";
+        if(!conductor(next,at)&&joinsWire(read(Direction.DOWN.move(at)),null))return "side";
+        return "none";
+    }
+    private int wireConnections(int s,BlockPos pos) {
+        boolean dot=true;
+        for(var d:HORIZONTAL)if(!"none".equals(prop(s,side(d))))dot=false;
+        var sides=new HashMap<Direction,String>();
+        var above=Direction.UP.move(pos);
+        boolean up=!conductor(read(above),above);
+        boolean ns=true,ew=true;
+        for(var d:HORIZONTAL){
+            String connection=wireSide(pos,d,up);sides.put(d,connection);
+            if(!connection.equals("none")){if(d==Direction.NORTH||d==Direction.SOUTH)ns=false;else ew=false;}
+        }
+        boolean empty=sides.values().stream().allMatch("none"::equals);
+        for(var d:HORIZONTAL){
+            String value=sides.get(d);
+            if(value.equals("none")&&!(dot&&empty)&&
+                    ((d==Direction.NORTH||d==Direction.SOUTH)?ew:ns))value="side";
+            s=with(s,side(d),value);
+        }
+        return s;
+    }
+    private void updateWire(BlockPos pos,int s) {
+        int next=wireConnections(s,pos),power=wireStrength(pos);
+        if(power!=wirePower(next))next=with(next,"power",Integer.toString(power));
+        if(next!=s)set(pos,next);
+    }
+    public SignalQueries.Kind kind(int s) {
         if (is(s,"redstone_block")) return SignalQueries.Kind.BLOCK;
         if (is(s,"redstone_wire")) return SignalQueries.Kind.WIRE;
         if (is(s,"repeater")) return SignalQueries.Kind.REPEATER;
         if (is(s,"comparator")) return SignalQueries.Kind.COMPARATOR;
         return SignalQueries.Kind.OTHER;
     }
-    @Override public boolean conductor(int s, BlockPos pos) {
+    public boolean conductor(int s, BlockPos pos) {
         // Stock opaque full blocks conduct strong signals.
         return fluids.solid(s) && !fluids.liquidBlock(s) && !is(s,"redstone_wire");
     }
-    @Override public boolean source(int s) {
-        return is(s,"redstone_block") || is(s,"redstone_wire") || is(s,"lever") || is(s,"repeater")
+    public boolean source(int s) {
+        return plate(s) || button(s) || is(s,"redstone_block") || is(s,"redstone_wire") || is(s,"lever") || is(s,"repeater")
                 || is(s,"redstone_torch") || is(s,"redstone_wall_torch");
     }
-    @Override public int weak(int s, BlockPos pos, Direction d, boolean wires) {
+    public int weak(int s, BlockPos pos, Direction d, boolean wires) {
+        if (plate(s)) return platePower(s);
+        if (button(s)) return flag(s,"powered") ? 15 : 0;
         if (is(s,"redstone_block")) return 15;
         if (is(s,"lever")) return flag(s,"powered") ? 15 : 0;
-        if (is(s,"redstone_wire")) return wires ? wirePower(s) : 0;
+        if (is(s,"redstone_wire")) {
+            if(!wires||d==Direction.DOWN)return 0;
+            if(d==Direction.UP)return wirePower(s);
+            return !"none".equals(prop(wireConnections(s,pos),side(d.opposite())))?wirePower(s):0;
+        }
         if (is(s,"repeater")) return flag(s,"powered") && facing(s) == d ? 15 : 0;
         if (is(s,"redstone_torch") || is(s,"redstone_wall_torch"))
             return flag(s,"lit") && d != Direction.UP ? 15 : 0;
         return 0;
     }
-    @Override public int strong(int s, BlockPos pos, Direction d, boolean wires) {
+    public int strong(int s, BlockPos pos, Direction d, boolean wires) {
+        if (plate(s)) return d==Direction.UP?platePower(s):0;
+        if (button(s)) return flag(s,"powered") && support(s) == d.opposite() ? 15 : 0;
         if (is(s,"repeater")) return weak(s,pos,d,wires);
-        if (is(s,"lever") && flag(s,"powered")) return 15;
+        if (is(s,"lever")) return flag(s,"powered") && support(s) == d.opposite() ? 15 : 0;
         if ((is(s,"redstone_torch") || is(s,"redstone_wall_torch")) && d == Direction.DOWN && flag(s,"lit")) return 15;
-        return is(s,"redstone_wire") && wires ? wirePower(s) : 0;
+        return is(s,"redstone_wire") && wires ? weak(s,pos,d,true) : 0;
     }
-    @Override public int wirePower(int s) {
+    public int wirePower(int s) {
         if (!is(s,"redstone_wire")) return 0;
         return Integer.parseInt(Objects.requireNonNullElse(prop(s,"power"),"0"));
     }

@@ -4,6 +4,9 @@ import calcite.wire.PackedVelocity;
 import calcite.wire.PlayEntityPackets;
 import calcite.wire.PlayEquipmentPackets;
 import calcite.wire.PlayPlayerListPacket;
+import calcite.wire.PlayAttributePackets;
+import calcite.wire.PlayEntityMetadata;
+import calcite.wire.PlayMobEffectPackets;
 import calcite.game.PlayerInventory.Equipment;
 import java.io.IOException;
 import java.util.ArrayList;
@@ -45,6 +48,7 @@ final class PreparedPeerTracking {
                             position(target),new PackedVelocity.Vec(0,0,0),pitch(target),yaw(target),yaw(target),0)));
                     var equipment=equipment(target,null);
                     if(!equipment.isEmpty())packets.add(PlayEquipmentPackets.write(target.entity(),equipment));
+                    presentation(packets,target.entity(),target.presentation(),null);
                 }else if(!visible&&spawned){
                     packets.add(PlayEntityPackets.write(new PlayEntityPackets.Remove(List.of(target.entity()))));
                 }else if(visible&&spawned&&changed(previous.state(),target)){
@@ -57,11 +61,32 @@ final class PreparedPeerTracking {
                 if(visible&&spawned){
                     var equipment=equipment(target,previous.state());
                     if(!equipment.isEmpty())packets.add(PlayEquipmentPackets.write(target.entity(),equipment));
+                    presentation(packets,target.entity(),target.presentation(),previous.state().presentation());
                 }
                 next.put(target.entity(),new Seen(target,visible));
             }
             if(viewer.sendPeer(packets)){known.clear();known.putAll(next);}
         }
+    }
+
+    /** Pair current effects at spawn and send changes while the entity remains paired. */
+    private static void presentation(List<byte[]> packets,int entity,LiveConsumableEffects.Presentation now,
+                                     LiveConsumableEffects.Presentation old)throws IOException {
+        if(old!=null)for(int id:old.effects().keySet())if(!now.effects().containsKey(id))
+            packets.add(PlayMobEffectPackets.write(new PlayMobEffectPackets.Remove(entity,id)));
+        for(var entry:now.effects().entrySet()){
+            var previous=old==null?null:old.effects().get(entry.getKey());
+            if(previous==null||previous.revision()!=entry.getValue().revision())
+                packets.add(LiveConsumableEffects.update(entity,entry.getValue().state()));
+        }
+        if(old==null||!now.attributes().equals(old.attributes())){
+            var attributes=now.attributes();
+            if(attributes.isEmpty()&&old!=null&&!old.attributes().isEmpty())
+                attributes=List.of(new PlayAttributePackets.Attribute(22,0,List.of()));
+            if(!attributes.isEmpty())packets.add(PlayAttributePackets.write(new PlayAttributePackets.Update(entity,attributes)));
+        }
+        if(!now.metadata().isEmpty()&&(old==null||!now.metadata().equals(old.metadata())))
+            packets.add(PlayEntityMetadata.write(new PlayEntityMetadata.Update(entity,now.metadata())));
     }
 
     private static List<PlayEquipmentPackets.Slot> equipment(PreparedWorldPlay.PeerState now,PreparedWorldPlay.PeerState old){

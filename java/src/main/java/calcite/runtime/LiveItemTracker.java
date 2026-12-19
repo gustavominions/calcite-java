@@ -1,0 +1,63 @@
+package calcite.runtime;
+
+import calcite.game.Vec3;
+import calcite.wire.PackedVelocity;
+import calcite.wire.PlayEntityPackets;
+import calcite.wire.PlayItemEntityPackets;
+import calcite.world.ChunkPos;
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.UUID;
+import java.util.function.Predicate;
+
+/** One viewer's item entity pairings. A fresh viewer starts with an empty set. */
+public final class LiveItemTracker {
+    private final Thread owner = Thread.currentThread();
+    private final int type;
+    private final double range;
+    private final Map<UUID,LiveItemEntities.View> known = new HashMap<>();
+    public LiveItemTracker(int itemEntityType,double range) {
+        if(itemEntityType<0||!Double.isFinite(range)||range<=0)throw new IllegalArgumentException("invalid item tracker");
+        type=itemEntityType; this.range=range;
+    }
+    /** Called after the world entity turn, with the viewer's actual sent chunks. */
+    public List<byte[]> refresh(List<LiveItemEntities.View> items,Vec3 viewer,Predicate<ChunkPos> sent) throws IOException {
+        check();
+        var out=new ArrayList<byte[]>();
+        var visible=new HashMap<UUID,LiveItemEntities.View>();
+        for(var item:items){
+            var p=item.position();
+            double dx=p.x()-viewer.x(),dy=p.y()-viewer.y(),dz=p.z()-viewer.z();
+            if(dx*dx+dz*dz>range*range||!sent.test(ChunkPos.containing(p.x(),p.z())))continue;
+            visible.put(item.uuid(),item);
+            var old=known.get(item.uuid());
+            if(old==null){
+                byte yaw=angle(item.yaw());
+                out.add(PlayEntityPackets.write(new PlayEntityPackets.Spawn(item.entity(),item.uuid(),type,
+                        vec(p),vec(item.velocity()),(byte)0,yaw,yaw,0)));
+                out.add(PlayItemEntityPackets.metadata(item.entity(),item.stack()));
+            }else{
+                if(!old.position().equals(p)||old.onGround()!=item.onGround()||old.yaw()!=item.yaw())
+                    out.add(PlayEntityPackets.write(new PlayEntityPackets.Sync(item.entity(),
+                            new PlayEntityPackets.LinearPosition(vec(p)),
+                            new PlayEntityPackets.Angles(item.yaw(),0,item.yaw()),item.onGround())));
+                if(!old.velocity().equals(item.velocity()))
+                    out.add(PlayEntityPackets.write(new PlayEntityPackets.Velocity(item.entity(),false,vec(item.velocity()))));
+                if(!Objects.equals(old.stack(),item.stack()))out.add(PlayItemEntityPackets.metadata(item.entity(),item.stack()));
+            }
+        }
+        var removed=new ArrayList<Integer>();
+        for(var old:known.values())if(!visible.containsKey(old.uuid()))removed.add(old.entity());
+        if(!removed.isEmpty())out.add(PlayEntityPackets.write(new PlayEntityPackets.Remove(removed)));
+        known.clear();known.putAll(visible);
+        return List.copyOf(out);
+    }
+    public void reset(){check();known.clear();}
+    private void check(){if(Thread.currentThread()!=owner)throw new IllegalStateException("item tracker owner");}
+    private static PackedVelocity.Vec vec(Vec3 v){return new PackedVelocity.Vec(v.x(),v.y(),v.z());}
+    private static byte angle(float n){return (byte)Math.floor(n*256.0/360.0);}
+}

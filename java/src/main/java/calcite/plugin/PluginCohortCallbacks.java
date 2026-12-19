@@ -29,6 +29,10 @@ public final class PluginCohortCallbacks implements PreparedCohortService.AfterT
         this.next = Objects.requireNonNull(next);
     }
 
+    @Override public void worldOpened(PreparedCohortService.TicketedWorld world) throws IOException {
+        next.worldOpened(world);
+    }
+
     @Override public void beforeTick(long tick) throws IOException {
         plugins.advanceTick(tick);
         next.beforeTick(tick);

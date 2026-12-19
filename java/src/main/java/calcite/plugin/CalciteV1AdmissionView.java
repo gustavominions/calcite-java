@@ -39,21 +39,27 @@ public final class CalciteV1AdmissionView {
     public static final class Region {
         private final long region;
         private final long world;
-        private Region(long region, long world) { this.region = region; this.world = world; }
+        private final boolean singleOwner;
+        private Region(long region, long world, boolean singleOwner) {
+            this.region = region; this.world = world; this.singleOwner = singleOwner;
+        }
 
         /** For a trusted single-owner server whose world and region ownership are already settled. */
         public static Region forOwner(long region, long world) {
             if (!new CalciteV1.Handle(world).isKind(CalciteV1WorldView.WORLD_KIND))
                 throw new IllegalArgumentException("not a world handle");
-            return new Region(region, world);
+            return new Region(region, world, true);
         }
 
         public static Region forTurn(RegionScheduler.Turn<?> turn, CalciteV1ChunkView.World world) {
             boolean ownsWorld = turn.layout().regions().stream().anyMatch(
                     r -> r.id() == turn.actor() && r.dim() == world.dimension());
             if (!ownsWorld) throw new IllegalArgumentException("not a region actor for this world");
-            return new Region(turn.actor(), world.handle());
+            return new Region(turn.actor(), world.handle(), false);
         }
+
+        long world() { return world; }
+        boolean singleOwner() { return singleOwner; }
 
         boolean owns(CalciteV1PlayerView.Player player) {
             return region == player.region() && world == player.world();
@@ -66,6 +72,7 @@ public final class CalciteV1AdmissionView {
     public CalciteV1AdmissionView(Region region, Net net) { this.region = region; this.net = net; }
 
     boolean owns(CalciteV1PlayerView.Player player) { return region != null && region.owns(player); }
+    Region region() { return region; }
     Net net() { return net; }
 
     static long kindOf(long raw, int newKind) {

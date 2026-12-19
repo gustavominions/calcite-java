@@ -60,14 +60,19 @@ public final class CalciteV1EndpointSession implements AutoCloseable {
     /** Shared owner-thread services for explicitly bound global invocations. */
     public record Services(CalciteV1PermissionService permissions, CalciteV1DataService data,
                            CalciteV1GlobalTaskService tasks, WorldLifecycleBinding worldLifecycle,
-                           CalciteV1Commands commands) {
+                           CalciteV1Commands commands, CalciteV1WorldBlocks worldBlocks) {
         public Services(CalciteV1PermissionService permissions, CalciteV1DataService data,
                         CalciteV1GlobalTaskService tasks) {
-            this(permissions, data, tasks, null, null);
+            this(permissions, data, tasks, null, null, null);
         }
         public Services(CalciteV1PermissionService permissions, CalciteV1DataService data,
                         CalciteV1GlobalTaskService tasks, WorldLifecycleBinding worldLifecycle) {
-            this(permissions, data, tasks, worldLifecycle, null);
+            this(permissions, data, tasks, worldLifecycle, null, null);
+        }
+        public Services(CalciteV1PermissionService permissions, CalciteV1DataService data,
+                        CalciteV1GlobalTaskService tasks, WorldLifecycleBinding worldLifecycle,
+                        CalciteV1Commands commands) {
+            this(permissions, data, tasks, worldLifecycle, commands, null);
         }
         public Services {
             Objects.requireNonNull(permissions); Objects.requireNonNull(data); Objects.requireNonNull(tasks);
@@ -274,6 +279,8 @@ public final class CalciteV1EndpointSession implements AutoCloseable {
                 phase == Phase.LOAD, ++serial, 0);
         var invocation = new CalciteV1.Invocation(token, granted, features);
         var worlds = services == null || region != null && !region.global() ? null : services.worldLifecycle();
+        var blocks = services != null && services.worldBlocks() != null && region != null && !region.global()
+                ? services.worldBlocks().bind(region.admission()) : null;
         inCall = true;
         try (var permissions = services == null ? null : services.permissions().begin(invocation, plugin);
              var data = services == null ? null : openData(invocation,input);
@@ -282,11 +289,13 @@ public final class CalciteV1EndpointSession implements AutoCloseable {
              var lifecycle = worlds == null ? null : CalciteV1WorldLifecycle.begin(worlds.snapshot(), invocation, plugin);
              var core = CalciteV1Core.serviceLoan(invocation,plugin,input,targets,staged,
                      permissions==null?null:permissions.records(),data==null?null:data.records(),
-                     tasks==null?null:tasks.records(), worlds==null?null:worlds.directory().get(),
+                     tasks==null?null:tasks.records(), worlds!=null?worlds.directory().get()
+                             : services!=null && services.worldBlocks()!=null?services.worldBlocks().directory():null,
                      region==null?null:region.players(), region==null?null:region.admission(),
                      region!=null && region.edits()!=null, region==null?null:region.edits())) {
             if (lifecycle != null) core.bindWorldLifecycle(lifecycle);
             if (commands != null) core.bindCommands(commands);
+            if (blocks != null) core.bindWorldBlocks(blocks);
             int status = hook.invoke(new Invocation(phase, token, kind, target, input.length), core);
             if (phase == Phase.UNLOAD && status == CalciteV1.UNSUPPORTED) status = CalciteV1.OK;
             if (lifecycle != null) {
@@ -301,6 +310,7 @@ public final class CalciteV1EndpointSession implements AutoCloseable {
                 tasks.finish(true);
                 permissions.finish(true);
             }
+            if (blocks != null) blocks.finish(status >= 0);
             return result;
         } catch (RuntimeException | Error stopped) {
             retire();

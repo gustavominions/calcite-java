@@ -19,11 +19,7 @@ final class InventoryThrow {
         int n = button == 0 ? 1 : count;
         S take = n == count ? before : world.withCount(before, n);
         S remainder = n == count ? null : world.withCount(before, count - n);
-        world.removeForPickupAll(slot, before, take, remainder);
-        world.taken(slot, take);
-        // One extraction exhausts any supported ordinary source on whole-stack throws. Crafting
-        // result refill and control-throw loops stay in the owner's specialized path.
-        world.throwFromSlot(slot, take);
+        world.commitSlotThrow(slot, before, take, remainder);
         return ActionOutcome.DONE;
     }
 }

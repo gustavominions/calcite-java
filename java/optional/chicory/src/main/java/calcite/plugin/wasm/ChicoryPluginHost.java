@@ -166,6 +166,7 @@ public final class ChicoryPluginHost implements AutoCloseable {
                             route.priority(), mask, cancelled, tick);
                     if (result.result().status() >= 0) cancelled = result.cancelled();
                 } catch (RuntimeException failure) {
+                    if (failure instanceof CalciteV1WorldBlocks.CommitFailure) throw failure;
                     plugins.remove(route.plugin());
                     try { loaded.endpoint().close(); } catch (RuntimeException closeFailure) { failure.addSuppressed(closeFailure); }
                     System.err.println("plugin " + route.plugin() + " failed: " + failure);
@@ -193,6 +194,7 @@ public final class ChicoryPluginHost implements AutoCloseable {
                     command.handle(), command.input(), tick);
             return Optional.of(new CommandDelivery(result.status(), result.replies(), result.logs()));
         } catch (RuntimeException failure) {
+            if (failure instanceof CalciteV1WorldBlocks.CommitFailure) throw failure;
             plugins.remove(command.plugin());
             try { loaded.endpoint().close(); }
             catch (RuntimeException closeFailure) { failure.addSuppressed(closeFailure); }
@@ -229,6 +231,7 @@ public final class ChicoryPluginHost implements AutoCloseable {
                             loaded.plan().eventMasks().get((long)eventId), current, tick);
                     if (result.result().status() >= 0 && result.changed()) current = result.message().orElse(null);
                 } catch (RuntimeException failure) {
+                    if (failure instanceof CalciteV1WorldBlocks.CommitFailure) throw failure;
                     plugins.remove(route.plugin());
                     try { loaded.endpoint().close(); } catch (RuntimeException closeFailure) { failure.addSuppressed(closeFailure); }
                     System.err.println("plugin " + route.plugin() + " failed: " + failure);
@@ -242,6 +245,7 @@ public final class ChicoryPluginHost implements AutoCloseable {
         var loaded = plugins.get(plugin);
         try { return delivery(plugin, kind, target, loaded.endpoint().call(kind, target, frame, tick)); }
         catch (RuntimeException failure) {
+            if (failure instanceof CalciteV1WorldBlocks.CommitFailure) throw failure;
             plugins.remove(plugin);
             try { loaded.endpoint().close(); }
             catch (RuntimeException closeFailure) { failure.addSuppressed(closeFailure); }

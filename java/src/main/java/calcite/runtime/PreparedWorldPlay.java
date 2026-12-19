@@ -15,6 +15,7 @@ import calcite.wire.LoginConfigurationSession.VerifiedPreparation;
 import calcite.wire.PlayBlockUsePackets;
 import calcite.wire.PlayContainerPackets;
 import calcite.wire.PlayJoinBootstrap;
+import calcite.wire.PlayJoinPackets;
 import calcite.wire.PinnedVanillaRegistrySnapshot;
 import calcite.wire.PinnedStockRecipeBook;
 import calcite.wire.PinnedStockRecipeUpdate;
@@ -101,6 +102,11 @@ public final class PreparedWorldPlay implements AutoCloseable {
     private PreparedCohortService.TicketedWorld ticketWorld;
     private TicketedStockLevel ticketLevel;
     private StockPlayInventoryOwner stockInventory;
+    private LiveItemTracker itemTracker;
+    private TicketedStockLevel.SpawnHold deathHold;
+    private boolean deathSettled,respawnRequested;
+    private String deathDimension;
+    private Vec3 deathPosition;
     private StockPlayVitals vitals;
     private int playDifficulty;
     private boolean naturalRegeneration;
@@ -240,7 +246,12 @@ public final class PreparedWorldPlay implements AutoCloseable {
             @Override public BoundedPlayTranscript.Session open(Result source) throws IOException { return openPlay(source); }
             @Override public void closed(Result source, BoundedPlayTranscript.CloseInfo close) throws IOException {
                 try {
-                    if (stockInventory != null) stockInventory.drained(lease, source, close, vitals);
+                    if (stockInventory != null) {
+                        if(vitals.health()<=0&&!deathSettled)settleDeath(false);
+                        releaseDeathHold();
+                        if(ticketWorld!=null&&entry!=null)ticketWorld.flushItemTransfers(currentDimension(entry.join().dimension()));
+                        stockInventory.drained(lease, source, close, vitals);
+                    }
                     else if (savedRecipeBook != null) lease.drainedSavedRecipeBook(source, close, savedRecipeBook);
                     else if (entry.freshBook() != null) lease.drainedFreshRecipeBook(source, close, entry.freshBook());
                     else if (editable == null) lease.drained(source, close);
@@ -330,6 +341,8 @@ public final class PreparedWorldPlay implements AutoCloseable {
             stockInventory = new StockPlayInventoryOwner(joined.savedData(), joined.selectedSlot(),
                     () -> motion.snapshot().loaded() && motion.snapshot().profile().body().alive(),
                     ticketWorld.crafting().orElse(null));
+            stockInventory.withItemTransfers(this::itemTransfers);
+            itemTracker=new LiveItemTracker(StatisticRegistry.VANILLA_26_4_1.entityTypeId("minecraft:item"),64);
             vitals = new StockPlayVitals(joined.savedData());
             playDifficulty = prepared.playDifficulty().ordinal();
             naturalRegeneration = prepared.naturalHealthRegeneration();
@@ -342,7 +355,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
                 throw new ProtocolException("ticketed join requires an empty inventory envelope");
             var initial = new PlayLevelInfoPackets.Content(0, stock.state(), envelope.slots(), envelope.carried());
             tail = new PlayPreChunkJoin(tail.others(),tail.self(),tail.border(),tail.time(),tail.spawn(),tail.weather(),
-                    tail.ticking(),tail.steps(),tail.view(),tail.activeEffects(),tail.postEffects(),initial);
+                    tail.ticking(),tail.steps(),tail.view(),vitals.effects().initialEffects(),tail.postEffects(),initial);
         } else if (editable != null) {
             editable.prepareCommitted(joined, motion);
             stock = editable.initialStock();
@@ -559,11 +572,38 @@ public final class PreparedWorldPlay implements AutoCloseable {
         if (localPresence != null) localPresence.rejectReentry();
         if (stopped) throw new IllegalStateException("headless owner stopped");
         spawn.tick();
+        if(stockInventory!=null&&vitals!=null&&entry!=null&&play.hasActivePreparedPlay()){
+            try{if(vitals.health()<=0&&!deathSettled)settleDeath(true);}
+            catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
+        }
         if(combat!=null&&play.hasActivePreparedPlay()){
             combat.tick();
             vitals.tick(playDifficulty,naturalRegeneration).ifPresent(packet->play.emitPreparedPeer(List.of(packet)));
         }
         play.tick(now);
+        if(deathSettled&&play.hasActivePreparedPlay()){
+            try{
+                if(play.takeTicketRespawnRequest()||prepared.immediateRespawn())respawnRequested=true;
+                if(respawnRequested)tryTicketRespawn();
+            }catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
+        }
+        if(ticketWorld!=null&&stockInventory!=null&&entry!=null){
+            String dimension=currentDimension(entry.join().dimension());
+            try{
+                var items=ticketWorld.liveItems(dimension).orElse(null);
+                if(items!=null&&play.hasActivePreparedPlay()){
+                    var motion=entry.motion().snapshot();
+                    if(motion.loaded()&&!motion.awaitingTeleport()&&motion.profile().body().alive()&&vitals.health()>0){
+                        items.pickup(peerId(),motion.box().inflate(1,.5,1),stockInventory.inventory(),stockInventory.selected());
+                    }
+                    ticketWorld.flushItemTransfers(dimension);
+                    if(itemTracker!=null){
+                        var packets=itemTracker.refresh(items.views(),motion.position(),play::preparedViewContains);
+                        if(!packets.isEmpty())play.emitPreparedPeer(packets);
+                    }
+                }else ticketWorld.flushItemTransfers(dimension);
+            }catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
+        }
         if (localPresence != null && play.hasActivePreparedPlay()) localPresence.joined(entry.motion().snapshot());
     }
 
@@ -600,10 +640,11 @@ public final class PreparedWorldPlay implements AutoCloseable {
     }
 
     record PeerState(int entity,String dimension,calcite.wire.PlayPlayerListPacket.Entry tab,
-                     AuthoritativeMovement.Snapshot motion,java.util.Map<calcite.game.PlayerInventory.Equipment,Stack> equipment) {
-        PeerState { equipment=java.util.Map.copyOf(equipment); }
+                     AuthoritativeMovement.Snapshot motion,java.util.Map<calcite.game.PlayerInventory.Equipment,Stack> equipment,
+                     LiveConsumableEffects.Presentation presentation) {
+        PeerState { equipment=java.util.Map.copyOf(equipment);Objects.requireNonNull(presentation); }
         PeerState(int entity,String dimension,calcite.wire.PlayPlayerListPacket.Entry tab,AuthoritativeMovement.Snapshot motion){
-            this(entity,dimension,tab,motion,java.util.Map.of());
+            this(entity,dimension,tab,motion,java.util.Map.of(),LiveConsumableEffects.Presentation.EMPTY);
         }
     }
 
@@ -635,6 +676,108 @@ public final class PreparedWorldPlay implements AutoCloseable {
         clearOfPlayers=Objects.requireNonNull(clear);
     }
 
+    /** Restrict lethal hits to deaths whose stock, XP and destination can be represented. */
+    private boolean canHandleDeath(){
+        if(ticketWorld==null||entry==null||prepared.hardcore()||!vitals.canResetExperience(prepared.keepInventory()))return false;
+        var data=entry.join().savedData();
+        if(data!=null&&data.children().containsKey("respawn"))return false;
+        var spawn=world.worldSpawn().pos();
+        return world.realms().stream().anyMatch(r->r.name().equals(spawn.dimension())&&!r.ceiling());
+    }
+    private void settleDeath(boolean prepareSpawn)throws IOException {
+        if(deathSettled)return;
+        if(!canHandleDeath())throw new IOException("unsupported survival death state");
+        var motion=entry.motion().snapshot();
+        String dimension=currentDimension(entry.join().dimension());
+        var items=ticketWorld.liveItems(dimension).orElseThrow(()->new IOException("missing death item owner"));
+        var plan=stockInventory.prepareDeath(prepared.keepInventory());
+        var drops=items.preparePlayerDeathDrops(motion.position(),plan.drops(),java.util.concurrent.ThreadLocalRandom.current())
+                .orElseThrow(()->new IOException("death items cannot be reserved"));
+        TicketedStockLevel.SpawnHold hold=null;
+        if(prepareSpawn){
+            var spawn=world.worldSpawn().pos();
+            hold=ticketWorld.level(spawn.dimension()).holdSpawn(new calcite.world.ChunkPos(spawn.pos().x()>>4,spawn.pos().z()>>4));
+        }
+        try{
+            drops.commit();
+            plan.commit(packet->play.emitPreparedPeer(List.of(packet)));
+            deathDimension=dimension;deathPosition=motion.position();
+            vitals.died(dimension,deathPosition);
+            if(motion.profile().body().alive())entry.motion().die();
+            deathSettled=true;deathHold=hold;hold=null;
+            ticketWorld.flushItemTransfers(dimension);
+        }finally{if(hold!=null)hold.close();}
+    }
+    private void releaseDeathHold(){if(deathHold!=null){deathHold.close();deathHold=null;}}
+    private void tryTicketRespawn()throws IOException {
+        if(deathHold==null)return;
+        var spawn=world.worldSpawn();var global=spawn.pos();var pos=global.pos();
+        var target=ticketWorld.level(global.dimension());
+        var surface=target.spawnSurface(pos.x(),pos.z());
+        if(surface.isEmpty())return; // The temporary ticket is still loading the destination.
+        var realm=world.realms().stream().filter(r->r.name().equals(global.dimension())).findFirst()
+                .orElseThrow(()->new IOException("missing respawn realm"));
+        int y=surface.getAsInt();
+        var destination=new Vec3(pos.x()+.5,y,pos.z()+.5);
+        var collision=ticketCollision(global.dimension(),target);
+        var standing=calcite.game.PlayerPose.STANDING.box(destination,1).deflate(1.0e-7);
+        var snapshot=entry.motion().snapshot();
+        if(y<=realm.bounds().minY()||y+2>=realm.bounds().maxY()||!blockBorder(global.dimension()).test(
+                new calcite.game.BlockPos(pos.x(),y,pos.z()))||!collision.boxFree(snapshot,standing)
+                ||collision.boxFree(snapshot,standing.move(0,-1.0e-5,0)))
+            throw new IOException("unsafe world respawn surface");
+        var below=target.block(new calcite.game.BlockPos(pos.x(),y-1,pos.z()));
+        if(below.isEmpty())return;
+        String floor=calcite.world.VanillaWorldRegistries.v26_4_1().commandText(below.getAsInt());
+        if(floor.contains("water")||floor.contains("lava")||floor.contains("magma_block")||floor.contains("cactus")
+                ||floor.contains("campfire")||floor.contains("powder_snow")||floor.contains("fire"))
+            throw new IOException("hazardous world respawn surface");
+        int type=ticketRegistries.networkId("minecraft:dimension_type",realm.type())
+                .orElseThrow(()->new IOException("unregistered respawn dimension"));
+        var overworld=world.realms().stream().filter(r->r.name().equals("minecraft:overworld")).findFirst().orElseThrow();
+        var last=new PlayJoinPackets.GlobalPos(deathDimension,new calcite.world.BlockPos((int)Math.floor(deathPosition.x()),
+                (int)Math.floor(deathPosition.y()),(int)Math.floor(deathPosition.z())));
+        var info=new PlayJoinPackets.SpawnInfo(type,global.dimension(),PlayJoinPackets.GameMode.SURVIVAL,
+                entry.join().previousMode(),overworld.flat(),Optional.of(last),0,realm.seaLevel());
+        boolean changeLevel=target!=ticketLevel;
+        var blocks=changeLevel?blockInput(global.dimension()):null;
+        var digging=blocks==null?null:digInput(global.dimension(),blocks);
+        if(changeLevel&&blocks==null&&ticketWorld.liveHooks(deathDimension).isPresent())
+            throw new IOException("respawn destination has no live block owner");
+        int warp=entry.motion().nextTeleportId();
+        var packets=new ArrayList<byte[]>();
+        packets.add(PlayJoinPackets.writeAbilities(PlayJoinPackets.Abilities.of(PlayJoinPackets.GameMode.SURVIVAL)));
+        packets.add(calcite.wire.PlayRespawnPackets.writeRespawn(calcite.wire.PlayRespawnPackets.Respawn.afterDeath(info)));
+        packets.add(PlayJoinBootstrap.writePosition(new PlayJoinBootstrap.PlayerPosition(warp,destination.x(),destination.y(),
+                destination.z(),0,0,0,spawn.yaw(),spawn.pitch(),0)));
+        packets.add(PlayLevelInfoPackets.writeSpawn(spawn));
+        packets.add(PlayWorldPackets.writeChunkCenter(new PlayWorldPackets.ChunkCenter(pos.x()>>4,pos.z()>>4)));
+        vitals.revive(prepared.keepInventory());
+        packets.add(vitals.experiencePacket());packets.add(vitals.healthPacket());packets.add(stockInventory.contentPacket());
+        if(!play.respawnTicketed(target,collision,global.dimension(),destination,
+                new AuthoritativeMovement.Angles(spawn.yaw(),spawn.pitch()),packets))
+            throw new IOException("respawn owner unavailable");
+        ticketLevel=target;
+        if(changeLevel&&blocks!=null)play.replaceTicketedBlocks(blocks,digging);
+        releaseDeathHold();deathSettled=false;respawnRequested=false;
+        if(itemTracker!=null)itemTracker.reset();
+    }
+
+    private LiveItemTransfers itemTransfers(){
+        if(ticketWorld==null||entry==null)return null;
+        var motion=entry.motion().snapshot();
+        if(!motion.loaded()||motion.awaitingTeleport()||!motion.profile().body().alive())return null;
+        try{
+            var items=ticketWorld.liveItems(currentDimension(entry.join().dimension())).orElse(null);
+            if(items==null)return null;
+            return new LiveItemTransfers(items,peerId(),()->{
+                var m=entry.motion().snapshot();var p=m.position();var body=m.profile().body();
+                var eye=new Vec3(p.x(),p.y()+body.pose().eyeHeight(body.scale()),p.z());
+                return LiveItemTransfers.forward(eye,m.facing().yaw(),m.facing().pitch(),java.util.concurrent.ThreadLocalRandom.current());
+            });
+        }catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
+    }
+
     private LiveBlockUseIngress blockInput(String dimension)throws IOException {
         if(ticketWorld==null||stockInventory==null||entry==null)return null;
         var hooks=ticketWorld.liveHooks(dimension).orElse(null);
@@ -659,7 +802,10 @@ public final class PreparedWorldPlay implements AutoCloseable {
         var hooks=ticketWorld.liveHooks(dimension).orElseThrow(()->new IOException("missing live block owner"));
         var realm=world.realms().stream().filter(r->r.name().equals(dimension)).findFirst().orElseThrow();
         return new LiveDiggingIngress(hooks.world(),stockInventory,use,entry.motion()::snapshot,blockBorder(dimension),
-                entry.join().entityId(),realm.bounds().maxY());
+                entry.join().entityId(),realm.bounds().maxY(),
+                ticketWorld.miningTools().orElseThrow(()->new IOException("missing stock mining tools")),
+                ticketWorld.blockLoot().orElseThrow(()->new IOException("missing stock block loot")),
+                ticketWorld.liveItems(dimension).orElse(null),vitals);
     }
 
     /** Bind on the storage lane before publishing the verified owner. The level is used only on the tick owner. */
@@ -697,7 +843,8 @@ public final class PreparedWorldPlay implements AutoCloseable {
         var view=new PlayDimensionTransition.View(ticketBootstrap.commands(),tracked,level,entry.tail().inventory(),List.of(),List.of());
         var transfer=new PlaySavedRealmTransfer(ticketRegistries,landing,actor,view,request.facing(),VIEW_RADIUS,source);
         boolean moved=play.transferTicketedRealm(transfer,target,ticketCollision(request.dimension(),target));
-        if(moved){ticketLevel=target;if(targetBlocks!=null)play.replaceTicketedBlocks(targetBlocks,targetDig);}
+        if(moved){ticketLevel=target;if(itemTracker!=null)itemTracker.reset();
+            if(targetBlocks!=null)play.replaceTicketedBlocks(targetBlocks,targetDig);}
         return moved;
     }
 
@@ -715,12 +862,17 @@ public final class PreparedWorldPlay implements AutoCloseable {
     UUID peerId(){return admitted.profile().id();}
 
     /** Apply a paired, authorized ordinary attack on the shared world owner. */
-    boolean attackPlayer(PreparedWorldPlay target,calcite.wire.PlayPeerInteraction.Request request)throws IOException {
+    private byte[] peerHurtAnimation;
+    Optional<byte[]> attackPlayer(PreparedWorldPlay target,calcite.wire.PlayPeerInteraction.Request request)throws IOException {
         bindOwner();
         if(combat==null||target.combat==null||stockInventory==null||target.stockInventory==null
-                ||!StockEquipmentSlots.simpleAttack(stockInventory.held())||!target.stockInventory.plainArmor()||combatTarget!=null)return false;
+                ||!StockEquipmentSlots.simpleAttack(stockInventory.held())||!target.stockInventory.plainArmor()||combatTarget!=null)return Optional.empty();
+        target.peerHurtAnimation=null;
         combatTarget=target;
-        try{return combat.interact(request);}finally{combatTarget=null;}
+        try{
+            combat.interact(request);
+            return Optional.ofNullable(target.peerHurtAnimation);
+        }finally{combatTarget=null;target.peerHurtAnimation=null;}
     }
 
     private final class Fighter implements LivePlayerCombat.Fighter {
@@ -743,11 +895,63 @@ public final class PreparedWorldPlay implements AutoCloseable {
                     m.profile().body().pose().eyeHeight(m.profile().body().scale()));
         }
         public calcite.game.PlayerHurt.Result hurt(float damage){
-            var result=vitals.hit(damage,stockInventory);
+            var result=vitals.hit(damage,stockInventory,canHandleDeath());
             if(result.accepted())play.emitPreparedPeer(List.of(vitals.healthPacket()));
             return result;
         }
-        public void damaged(LivePlayerCombat.Fighter source,calcite.game.PlayerAttack.Swing swing,calcite.game.PlayerHurt.Result result){}
+        public void damaged(LivePlayerCombat.Fighter source,calcite.game.PlayerAttack.Swing swing,
+                            calcite.game.PlayerHurt.Result result)throws ProtocolException {
+            var from=source.motion();var at=motion();
+            var packets=new ArrayList<byte[]>();
+            if(result.full()){
+                peerHurtAnimation=new calcite.wire.PlayCombatPackets.HurtAnimation(entity(),
+                        LivePlayerCombat.hurtYaw(from,at)).encode();
+                packets.add(peerHurtAnimation);
+            }
+            double dx=from.position().x()-at.position().x(),dz=from.position().z()-at.position().z();
+            if(dx*dx+dz*dz<1.0e-5){
+                var random=java.util.concurrent.ThreadLocalRandom.current();
+                do{dx=(random.nextDouble()-random.nextDouble())*.01;dz=(random.nextDouble()-random.nextDouble())*.01;}
+                while(dx*dx+dz*dz<1.0e-5);
+            }
+            var equipment=stockInventory.equipment();
+            double resistance=Math.clamp(StockEquipmentSlots.attribute(equipment,"minecraft:knockback_resistance",0),0,1);
+            var old=at.physics();var velocity=old.velocity();
+            if(result.full())velocity=calcite.game.CombatRules.knockMotion(new calcite.game.CombatRules.Knock(
+                    calcite.game.CombatRules.Kind.HURT,.4,resistance,new Vec3(dx,0,dz)),velocity,old.onGround()).orElse(velocity);
+            double extra=source instanceof PreparedWorldPlay.Fighter attacker
+                    ?Math.clamp(StockEquipmentSlots.attribute(attacker.ownerWorld().stockInventory.equipment(),
+                            "minecraft:attack_knockback",0),0,5)/2:0;
+            if(extra>0&&source instanceof PreparedWorldPlay.Fighter){
+                double yaw=Math.toRadians(from.facing().yaw());
+                velocity=calcite.game.CombatRules.knockMotion(new calcite.game.CombatRules.Knock(
+                        calcite.game.CombatRules.Kind.ATTACK,extra,resistance,new Vec3(Math.sin(yaw),0,-Math.cos(yaw))),
+                        velocity,old.onGround()).orElse(velocity);
+            }
+            if(!velocity.equals(old.velocity())){
+                // Players receive their impulse directly. Restore the server velocity after sending,
+                // as the client reports the resulting movement through the ordinary movement route.
+                var motionOwner=entry.motion();
+                motionOwner.updatePhysics(new AuthoritativeMovement.Physics(old.position(),velocity,old.onGround(),
+                        old.horizontalCollision(),old.verticalCollision(),old.verticalBelow(),old.supportingBlock(),old.blockless()));
+                try{
+                    packets.add(calcite.wire.PlayEntityPackets.write(new calcite.wire.PlayEntityPackets.Velocity(entity(),false,
+                            new calcite.wire.PackedVelocity.Vec(velocity.x(),velocity.y(),velocity.z()))));
+                    play.emitPreparedPeer(packets);
+                }finally{motionOwner.updatePhysics(old);}
+            }else if(!packets.isEmpty())play.emitPreparedPeer(packets);
+        }
+        public void swung(LivePlayerCombat.Fighter target,calcite.game.PlayerAttack.Swing swing)throws ProtocolException {
+            String sound=swing.critical()?"crit":swing.strength()>0.9F?"strong":"weak";
+            var event=new calcite.wire.PlaySoundPackets.FromEntity(
+                    new calcite.wire.PlaySoundPackets.Direct("minecraft:entity.player.attack."+sound,Optional.empty()),
+                    calcite.wire.PlaySoundPackets.Source.PLAYERS,entity(),1,1,
+                    java.util.concurrent.ThreadLocalRandom.current().nextLong());
+            play.emitPreparedPeer(List.of(event.encode()));
+            if(motion().profile().mode()==AuthoritativeMovement.Mode.CREATIVE)return;
+            Stack held=stockInventory.held();
+            if(held!=null)stockInventory.wearHeld(held,StockEquipmentSlots.sword(held)?1:2);
+        }
     }
 
     private String currentDimension(String fallback){
@@ -758,7 +962,8 @@ public final class PreparedWorldPlay implements AutoCloseable {
         bindOwner();
         if(entry==null||!play.hasActivePreparedPlay())return Optional.empty();
         return Optional.of(new PeerState(entry.join().entityId(),currentDimension(entry.join().dimension()),entry.tail().self(),
-                entry.motion().snapshot(),stockInventory==null?java.util.Map.of():stockInventory.equipment()));
+                entry.motion().snapshot(),stockInventory==null?java.util.Map.of():stockInventory.equipment(),
+                vitals==null?LiveConsumableEffects.Presentation.EMPTY:vitals.presentation()));
     }
 
     boolean seesPeer(PeerState peer){

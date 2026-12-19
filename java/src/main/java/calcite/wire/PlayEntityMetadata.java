@@ -20,7 +20,7 @@ public final class PlayEntityMetadata {
     private static final int ENTITY_EFFECT=PlayParticlePackets.Type.ENTITY_EFFECT.ordinal();
 
     public sealed interface Value permits Tiny,IntegerField,LongField,Decimal,Text,Component,OptionalComponent,
-            Flag,Rotation,Position,OptionalPosition,OptionalLivingReference,EntityEffectParticles {}
+            Flag,Rotation,Position,OptionalPosition,OptionalLivingReference,EntityEffectParticles,EntityEffectParticleList {}
     public record Tiny(byte value) implements Value {}
     /** Serializers with one VarInt in this version; registry-aware callers retain the written raw ID. */
     public record IntegerField(int serializer,int value) implements Value {
@@ -37,6 +37,13 @@ public final class PlayEntityMetadata {
     /** The supported stock living-effect list: empty, or a single coloured entity_effect. */
     public record EntityEffectParticles(OptionalInt argb) implements Value {
         public EntityEffectParticles { Objects.requireNonNull(argb); }
+    }
+    /** Multiple coloured entity-effect particles, in the living entity's effect order. */
+    public record EntityEffectParticleList(List<Integer> colors) implements Value {
+        public EntityEffectParticleList {
+            colors=List.copyOf(colors);
+            if(colors.size()>64)throw new IllegalArgumentException("too many effect particles");
+        }
     }
     public record Rotation(float x,float y,float z) implements Value {}
     public record Position(BlockPos value) implements Value { public Position { Objects.requireNonNull(value); } }
@@ -85,6 +92,10 @@ public final class PlayEntityMetadata {
                     w.varInt(PARTICLES_SERIALIZER).varInt(p.argb().isPresent()?1:0);
                     if(p.argb().isPresent())w.varInt(ENTITY_EFFECT).i32(p.argb().getAsInt());
                 }
+                case EntityEffectParticleList p -> {
+                    effectSlot(field.slot());w.varInt(PARTICLES_SERIALIZER).varInt(p.colors().size());
+                    for(int color:p.colors())w.varInt(ENTITY_EFFECT).i32(color);
+                }
             }
             if(w.size()>MAX_PAYLOAD) throw new ProtocolException("metadata exceeds wire budget");
         }
@@ -122,9 +133,14 @@ public final class PlayEntityMetadata {
     }
     private static EntityEffectParticles readEffectParticles(PacketReader r,int slot)throws ProtocolException {
         effectSlot(slot);
-        if(r.count(1)==0)return new EntityEffectParticles(OptionalInt.empty());
-        if(r.varInt()!=ENTITY_EFFECT)throw new ProtocolException("unsupported living effect particle");
-        return new EntityEffectParticles(OptionalInt.of(r.i32()));
+        int count=r.count(64);
+        if(count==0)return new EntityEffectParticles(OptionalInt.empty());
+        var colors=new ArrayList<Integer>(count);
+        for(int i=0;i<count;i++){
+            if(r.varInt()!=ENTITY_EFFECT)throw new ProtocolException("unsupported living effect particle");
+            colors.add(r.i32());
+        }
+        return count==1?new EntityEffectParticles(OptionalInt.of(colors.getFirst())):new EntityEffectParticleList(colors);
     }
     private static void effectSlot(int slot)throws ProtocolException {
         if(slot!=EFFECT_PARTICLES_SLOT)throw new ProtocolException("unsupported effect particle metadata slot");

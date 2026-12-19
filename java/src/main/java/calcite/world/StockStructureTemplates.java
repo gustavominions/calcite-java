@@ -29,7 +29,7 @@ public final class StockStructureTemplates {
     private static final String TEMPLATES="data/minecraft/structure/", PROCESSORS="data/minecraft/worldgen/processor_list/";
 
     record Block(int x,int y,int z,int state,CompoundTag data) {}
-    record EntityAnchor(int x,int y,int z) {}
+    record EntityAnchor(int x,int y,int z,double px,double py,double pz,CompoundTag data) {}
     record Template(List<List<Block>> palettes,List<EntityAnchor> entityAnchors) {
         boolean entities() { return !entityAnchors.isEmpty(); }
     }
@@ -112,10 +112,11 @@ public final class StockStructureTemplates {
             var anchors=new ArrayList<EntityAnchor>();
             if(fields.get("entities") instanceof ListTag entities) for(var entity:entities.elements()) {
                 var row=compound(entity).children();
-                if(!(row.get("nbt") instanceof CompoundTag)) continue;
-                var at=list(row.get("blockPos"));
-                if(at.size()!=3) throw new IllegalArgumentException("invalid template entity anchor");
-                anchors.add(new EntityAnchor(integer(at.get(0)),integer(at.get(1)),integer(at.get(2))));
+                if(!(row.get("nbt") instanceof CompoundTag data)) continue;
+                var at=list(row.get("blockPos"));var point=list(row.get("pos"));
+                if(at.size()!=3||point.size()!=3) throw new IllegalArgumentException("invalid template entity anchor");
+                anchors.add(new EntityAnchor(integer(at.get(0)),integer(at.get(1)),integer(at.get(2)),
+                        coordinate(point.get(0)),coordinate(point.get(1)),coordinate(point.get(2)),data));
             }
             return new Template(List.copyOf(result),List.copyOf(anchors));
         } catch(IOException error) { throw new IllegalArgumentException("invalid verified template "+id,error); }
@@ -132,6 +133,10 @@ public final class StockStructureTemplates {
     static int integer(Tag tag) {
         if(tag instanceof IntTag value) return value.value();
         throw new IllegalArgumentException("expected structure integer");
+    }
+    private static double coordinate(Tag tag) {
+        if(tag instanceof DoubleTag n&&Double.isFinite(n.value()))return n.value();
+        throw new IllegalArgumentException("invalid template entity position");
     }
     static String string(Tag tag) {
         if(tag instanceof StringTag value) return value.value();

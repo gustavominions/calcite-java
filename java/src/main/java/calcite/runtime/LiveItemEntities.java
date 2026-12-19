@@ -1,0 +1,378 @@
+package calcite.runtime;
+
+import calcite.game.Aabb;
+import calcite.game.DroppedItem;
+import calcite.game.PlayerInventory;
+import calcite.game.Vec3;
+import calcite.wire.NbtCodec.*;
+import calcite.wire.PackedVelocity.Vec;
+import calcite.wire.PlayEntityPackets;
+import calcite.wire.PlayItemEntityPackets;
+import calcite.wire.ProtocolException;
+import calcite.wire.ScalarItemStacks;
+import calcite.wire.ScalarItemStacks.Component;
+import calcite.wire.ScalarItemStacks.NumberValue;
+import calcite.wire.ScalarItemStacks.Stack;
+import calcite.world.ChunkPos;
+import calcite.world.ItemEntityAnvil;
+import calcite.world.StockItemData;
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+import java.util.function.IntSupplier;
+import java.util.function.Predicate;
+import java.util.function.Supplier;
+
+/**
+ * Dimension-owned loose items. The tick owner loads, moves, merges and picks up items.
+ * Sidecar writes are explicit and preserve unrelated entity records.
+ */
+public final class LiveItemEntities {
+    public enum Fluid { NONE, WATER, LAVA }
+    public record Move(Vec3 position, Vec3 velocity, boolean onGround) {}
+    public interface World {
+        boolean available(ChunkPos column);
+        Move move(Vec3 position, Vec3 velocity);
+        Fluid fluid(Vec3 position);
+        double groundFriction(Vec3 position);
+        int minY();
+    }
+    public record View(int entity, UUID uuid, Vec3 position, Vec3 velocity, float yaw, boolean onGround, Stack stack) {}
+    private static final class Item {
+        final int entity;
+        final UUID uuid;
+        final CompoundTag original;
+        final DroppedItem data;
+        final boolean noGravity;
+        Vec3 position, velocity;
+        float yaw;
+        boolean ground;
+        int ticks;
+        Item(int entity, UUID uuid, CompoundTag original, DroppedItem data, Vec3 position, Vec3 velocity,
+             float yaw, boolean noGravity, boolean ground) {
+            this.entity=entity; this.uuid=uuid; this.original=original; this.data=data;
+            this.position=position; this.velocity=velocity; this.yaw=yaw; this.noGravity=noGravity; this.ground=ground;
+        }
+        ChunkPos column() { return columnOf(position); }
+        CompoundTag save() {
+            var fields = new LinkedHashMap<String,Tag>(original.children());
+            fields.put("id", new StringTag("minecraft:item"));
+            fields.put("UUID", uuidTag(uuid));
+            fields.put("Pos", vector(position)); fields.put("Motion", vector(velocity));
+            fields.put("Rotation", new ListTag(5, List.of(new FloatTag(yaw), new FloatTag(0))));
+            fields.put("OnGround", new ByteTag((byte)(ground ? 1 : 0)));
+            fields.remove("NoGravity");
+            if (noGravity) fields.put("NoGravity", new ByteTag((byte)1));
+            fields.remove("Owner"); fields.remove("Thrower"); fields.remove("Item");
+            data.saveFields(fields);
+            return new CompoundTag(fields);
+        }
+    }
+    private static final class Column {
+        ItemEntityAnvil.Snapshot saved;
+        final List<CompoundTag> untouched = new ArrayList<>();
+        Column(ItemEntityAnvil.Snapshot saved) { this.saved=saved; }
+    }
+    private final Thread owner = Thread.currentThread();
+    private final World world;
+    private final ItemEntityAnvil storage;
+    private final IntSupplier ids;
+    private final Supplier<UUID> uuids;
+    private final Map<ChunkPos,Column> columns = new LinkedHashMap<>();
+    private final Map<UUID,Item> items = new LinkedHashMap<>();
+    private final Set<ChunkPos> dirty = new HashSet<>();
+    private boolean failed, pendingTransfers;
+
+    public LiveItemEntities(World world, ItemEntityAnvil storage, IntSupplier ids, Supplier<UUID> uuids) {
+        this.world=Objects.requireNonNull(world); this.storage=Objects.requireNonNull(storage);
+        this.ids=Objects.requireNonNull(ids); this.uuids=Objects.requireNonNull(uuids);
+    }
+    private void check() {
+        if (Thread.currentThread()!=owner || failed) throw new IllegalStateException("item entity owner is unavailable");
+    }
+    /** Load a held entity section. Unsupported records remain in the sidecar unchanged. */
+    public void activate(ChunkPos pos) throws IOException {
+        check();
+        if (columns.containsKey(pos)) return;
+        if (!world.available(pos)) throw new IOException("item column has no loaded terrain");
+        var snapshot=storage.read(pos);
+        var column=new Column(snapshot);
+        var loaded=new ArrayList<Item>();
+        var seen=new HashSet<UUID>();
+        for (var row : snapshot.entities()) {
+            var parsed=parse(row, pos);
+            if (parsed.isEmpty()) { column.untouched.add(row); continue; }
+            var item=parsed.orElseThrow();
+            if (items.containsKey(item.uuid) || !seen.add(item.uuid))
+                throw new IOException("duplicate item UUID in entity section");
+            loaded.add(item);
+        }
+        columns.put(pos,column);
+        for (var item : loaded) items.put(item.uuid,item);
+    }
+    /** Create an ordinary physical item. The caller decrements the source in the same owner turn. */
+    public Optional<View> drop(UUID thrower, Stack stack, Vec3 position, Vec3 velocity, int pickupDelay) throws IOException {
+        check();
+        Objects.requireNonNull(stack); Objects.requireNonNull(position); Objects.requireNonNull(velocity);
+        if (pickupDelay<0 || pickupDelay>32767 || !finite(position) || !finite(velocity)) return Optional.empty();
+        var pos=columnOf(position);
+        if (!world.available(pos)) return Optional.empty();
+        var saved=StockItemData.toSavedPlay(stack);
+        if (saved==null) return Optional.empty();
+        activate(pos);
+        var item=createItem(thrower,saved,position,velocity,pickupDelay);
+        items.put(item.uuid,item); dirty.add(pos); pendingTransfers=true;
+        return Optional.of(view(item));
+    }
+    private Item createItem(UUID thrower,CompoundTag saved,Vec3 position,Vec3 velocity,int pickupDelay)throws IOException {
+        UUID uuid=Objects.requireNonNull(uuids.get());
+        if (items.containsKey(uuid)) throw new IOException("duplicate generated item UUID");
+        int id=ids.getAsInt();
+        if (id<0) throw new IOException("invalid item entity ID");
+        var initial=new LinkedHashMap<String,Tag>();
+        initial.put("Fire",new ShortTag((short)0)); initial.put("Air",new ShortTag((short)300));
+        initial.put("Invulnerable",new ByteTag((byte)0)); initial.put("PortalCooldown",new IntTag(0));
+        initial.put("fall_distance",new DoubleTag(0));
+        return new Item(id,uuid,new CompoundTag(initial),new DroppedItem(saved,5,0,pickupDelay,null,thrower),
+                position,velocity,(float)(Integer.toUnsignedLong((int)uuid.getLeastSignificantBits()) * (360.0 / 4294967296.0)),false,false);
+    }
+    /** Reserve all loot before the block edit, then publish it in the same owner turn. */
+    final class BlockDrops {
+        private final ChunkPos column;
+        private final List<Item> staged;
+        private boolean used;
+        BlockDrops(ChunkPos column,List<Item> staged){this.column=column;this.staged=List.copyOf(staged);}
+        void commit(){
+            check();
+            if(used||!columns.containsKey(column))throw new IllegalStateException("block drops lost their column");
+            for(var item:staged)if(items.containsKey(item.uuid))throw new IllegalStateException("duplicate block drop UUID");
+            used=true;
+            for(var item:staged)items.put(item.uuid,item);
+            if(!staged.isEmpty()){dirty.add(column);pendingTransfers=true;}
+        }
+    }
+    Optional<BlockDrops> prepareBlockDrops(calcite.game.BlockPos block,List<Stack> stacks,java.util.random.RandomGenerator random)
+            throws IOException {
+        check();
+        var column=new ChunkPos(block.x()>>4,block.z()>>4);
+        if(!world.available(column))return Optional.empty();
+        activate(column);
+        var staged=new ArrayList<Item>();var reserved=new HashSet<UUID>();
+        for(var stack:stacks){
+            var saved=StockItemData.toSavedPlay(stack);
+            if(saved==null)return Optional.empty();
+            var position=new Vec3(block.x()+.25+random.nextDouble()*.5,block.y()+.25+random.nextDouble()*.5,
+                    block.z()+.25+random.nextDouble()*.5);
+            var velocity=new Vec3((random.nextDouble()-.5)*.2,.2,(random.nextDouble()-.5)*.2);
+            var item=createItem(null,saved,position,velocity,10);
+            if(!reserved.add(item.uuid))throw new IOException("duplicate reserved item UUID");
+            staged.add(item);
+        }
+        return Optional.of(new BlockDrops(column,staged));
+    }
+    Optional<BlockDrops> preparePlayerDeathDrops(Vec3 position,List<Stack> stacks,java.util.random.RandomGenerator random)
+            throws IOException {
+        check();Objects.requireNonNull(position);Objects.requireNonNull(stacks);Objects.requireNonNull(random);
+        var column=columnOf(position);
+        if(!world.available(column))return Optional.empty();
+        activate(column);
+        var staged=new ArrayList<Item>();var reserved=new HashSet<UUID>();
+        for(var stack:stacks){
+            var saved=StockItemData.toSavedPlay(stack);if(saved==null)return Optional.empty();
+            var at=new Vec3(position.x(),position.y()+.3,position.z());
+            double angle=random.nextDouble()*Math.PI*2, speed=random.nextDouble()*.5;
+            var velocity=new Vec3(-Math.sin(angle)*speed,.2,Math.cos(angle)*speed);
+            var item=createItem(null,saved,at,velocity,40);
+            if(!reserved.add(item.uuid))throw new IOException("duplicate reserved death drop UUID");
+            staged.add(item);
+        }
+        return Optional.of(new BlockDrops(column,staged));
+    }
+    /** Spawn one ordinary block loot stack at a randomized position inside the broken block. */
+    public Optional<View> dropBlock(calcite.game.BlockPos block,Stack stack,java.util.random.RandomGenerator random)
+            throws IOException {
+        check();Objects.requireNonNull(block);Objects.requireNonNull(stack);Objects.requireNonNull(random);
+        var position=new Vec3(block.x()+.25+random.nextDouble()*.5,block.y()+.25+random.nextDouble()*.5,
+                block.z()+.25+random.nextDouble()*.5);
+        var velocity=new Vec3((random.nextDouble()-.5)*.2,.2,(random.nextDouble()-.5)*.2);
+        return drop(null,stack,position,velocity,10);
+    }
+    public List<View> views() {
+        check();
+        return items.values().stream().filter(i->!i.data.removed()).map(this::view).toList();
+    }
+    private View view(Item i) {
+        try {
+            var decoded=StockItemData.fromSavedPlay(i.data.stack());
+            if (decoded.status()!=StockItemData.Read.DecodedStatus.OK || decoded.stack()==null)
+                throw new IllegalStateException("invalid resident item stack");
+            return new View(i.entity,i.uuid,i.position,i.velocity,i.yaw,i.ground,decoded.stack());
+        } catch (RuntimeException bad) { throw bad; }
+    }
+    /** Tick only entity-ticking columns. Newly loaded columns join the next pass. */
+    public void tick(Collection<ChunkPos> ticking) throws IOException {
+        check();
+        var active=Set.copyOf(ticking);
+        for (var pos : active) if (world.available(pos)) activate(pos);
+        var turn=List.copyOf(items.values());
+        for (var i : turn) {
+            if (i.data.removed() || !active.contains(i.column()) || !i.data.beginTick()) continue;
+            var from=i.column(); var old=i.position;
+            i.ticks++;
+            i.data.beforeMove();
+            var v=i.velocity;
+            var fluid=world.fluid(old);
+            if (fluid!=Fluid.NONE) {
+                double lift=v.y()<0.06 ? 0.0005 : 0;
+                v=new Vec3(v.x()*0.99,v.y()+lift,v.z()*0.99);
+            } else if (!i.noGravity) v=new Vec3(v.x(),v.y()-0.04,v.z());
+            Move moved=world.move(old,v);
+            if (!finite(moved.position()) || !finite(moved.velocity())) throw new IOException("invalid item motion");
+            var destination=columnOf(moved.position());
+            if (!world.available(destination)) { moved=new Move(old,new Vec3(0,0,0),i.ground); destination=from; }
+            if (!destination.equals(from)) activate(destination);
+            i.position=moved.position(); i.ground=moved.onGround();
+            double friction=i.ground ? world.groundFriction(i.position)*0.98 : 0.98;
+            var mv=moved.velocity();
+            i.velocity=new Vec3(mv.x()*friction, mv.y()*0.98*(i.ground?-0.5:1), mv.z()*friction);
+            dirty.add(from); dirty.add(destination);
+            if (i.position.y()<world.minY()-64) i.data.discard();
+            if (!i.data.removed() && i.data.mergeDue(old,i.position,maximum(i.data.stack()))) merge(i);
+            if (!i.data.removed()) i.data.finishTick(()->{});
+        }
+        for (var i : List.copyOf(items.values())) if (i.data.removed()) {
+            dirty.add(i.column()); items.remove(i.uuid);
+        }
+    }
+    private void merge(Item item) {
+        for (var other : List.copyOf(items.values())) {
+            if (other==item || other.data.removed() || !near(item.position,other.position,0.75,0.25)) continue;
+            var result=item.data.mergeWith(other.data,new DroppedItem.Stacks() {
+                public int maximum(CompoundTag stack) { return LiveItemEntities.maximum(stack); }
+                public boolean sameItemAndComponents(CompoundTag a,CompoundTag b) {
+                    var x=StockItemData.fromSavedPlay(a); var y=StockItemData.fromSavedPlay(b);
+                    return x.stack()!=null && y.stack()!=null && x.stack().item()==y.stack().item()
+                            && x.stack().patch().equals(y.stack().patch());
+                }
+            });
+            if (result!=DroppedItem.Merge.NONE) { dirty.add(item.column()); dirty.add(other.column()); }
+            if (item.data.removed()) return;
+        }
+    }
+    /** Insert into the real player inventory, retaining any uncollected remainder on the entity. */
+    public int pickup(UUID player, Aabb contact, PlayerInventory<Stack> inventory, int selected) throws ProtocolException {
+        check(); Objects.requireNonNull(player); Objects.requireNonNull(contact); Objects.requireNonNull(inventory);
+        int total=0;
+        for (var item : List.copyOf(items.values())) {
+            if (!item.data.canPlayerPickUp(player) || !contact.intersects(box(item.position))) continue;
+            Stack stack=view(item).stack();
+            int remaining=stack.count();
+            for (int pass=0;pass<2 && remaining>0;pass++) for (int n=0;n<PlayerInventory.SLOTS && remaining>0;n++) {
+                Stack old=inventory.slot(n,selected);
+                if (pass==0 && (old==null || old.item()!=stack.item() || !old.patch().equals(stack.patch()))) continue;
+                if (pass==1 && old!=null) continue;
+                int count=old==null?0:old.count(), max=maximum(stack);
+                int moved=Math.min(remaining,Math.max(0,max-count));
+                if (moved==0) continue;
+                inventory.setSlot(n,selected,new Stack(stack.item(),count+moved,stack.patch()));
+                remaining-=moved; total+=moved;
+            }
+            if (remaining!=stack.count()) {
+                item.data.setCount(remaining); if (remaining==0) item.data.discard();
+                dirty.add(item.column()); pendingTransfers=true;
+                if (item.data.removed()) items.remove(item.uuid);
+            }
+        }
+        return total;
+    }
+    /** Flush all changed columns after comparing their original sidecar bytes. */
+    public void flush(int timestamp,Runnable beginWrite) throws IOException {
+        check();
+        if (dirty.isEmpty()) return;
+        var before=new LinkedHashMap<ChunkPos,ItemEntityAnvil.Snapshot>();
+        var after=new LinkedHashMap<ChunkPos,List<CompoundTag>>();
+        for (var pos : dirty) {
+            var col=columns.get(pos);
+            if (col==null) throw new IOException("dirty item column is not held");
+            before.put(pos,col.saved);
+            var rows=new ArrayList<>(col.untouched);
+            for (var item : items.values()) if (!item.data.removed() && item.column().equals(pos)) rows.add(item.save());
+            after.put(pos,List.copyOf(rows));
+        }
+        try {
+            var saved=storage.write(before,after,timestamp,beginWrite);
+            saved.forEach((pos,snapshot)->columns.get(pos).saved=snapshot);
+            dirty.clear(); pendingTransfers=false;
+        } catch (IOException uncertain) { throw uncertain; }
+    }
+    public boolean pendingTransfers(){check();return pendingTransfers;}
+    public Set<ChunkPos> loadedColumns(){check();return Set.copyOf(columns.keySet());}
+    public boolean hasColumnsOutside(Set<ChunkPos> held){
+        check();return columns.keySet().stream().anyMatch(p->!held.contains(p));
+    }
+    /** Call after a successful flush before retiring a terrain column. */
+    public void unload(ChunkPos pos) {
+        check();
+        if (dirty.contains(pos)) throw new IllegalStateException("item column still has unsaved changes");
+        if (columns.remove(pos)!=null) items.values().removeIf(i->i.column().equals(pos));
+    }
+    private Optional<Item> parse(CompoundTag root, ChunkPos expected) throws IOException {
+        var f=root.children();
+        if (!new StringTag("minecraft:item").equals(f.get("id")) || !(f.get("Item") instanceof CompoundTag stack))
+            return Optional.empty();
+        var decoded=StockItemData.fromSavedPlay(stack);
+        var pos=vector(f.get("Pos")); var vel=vector(f.get("Motion"));
+        UUID uuid=uuid(f.get("UUID"));
+        if (decoded.status()!=StockItemData.Read.DecodedStatus.OK || decoded.stack()==null || pos==null || vel==null
+                || uuid==null || !columnOf(pos).equals(expected)) return Optional.empty();
+        int id=ids.getAsInt(); if (id<0) throw new IOException("invalid loaded item entity ID");
+        float yaw=f.get("Rotation") instanceof ListTag r && !r.elements().isEmpty()
+                && r.elements().getFirst() instanceof FloatTag y ? y.value() : 0;
+        boolean gravity=f.get("NoGravity") instanceof ByteTag b && b.value()!=0;
+        boolean ground=f.get("OnGround") instanceof ByteTag b && b.value()!=0;
+        return Optional.of(new Item(id,uuid,root,DroppedItem.read(root,stack),pos,vel,yaw,gravity,ground));
+    }
+    private static int maximum(CompoundTag tag) {
+        var decoded=StockItemData.fromSavedPlay(tag);
+        return decoded.stack()==null ? 1 : maximum(decoded.stack());
+    }
+    private static int maximum(Stack stack) {
+        return ScalarItemStacks.builtin().effective(stack,Component.MAX_STACK_SIZE) instanceof NumberValue n ? n.value() : 1;
+    }
+    private static boolean finite(Vec3 v) {
+        return Double.isFinite(v.x()) && Double.isFinite(v.y()) && Double.isFinite(v.z())
+                && Math.abs(v.x())<=30_000_000 && Math.abs(v.z())<=30_000_000 && Math.abs(v.y())<=20_000_000;
+    }
+    private static ChunkPos columnOf(Vec3 p) { return ChunkPos.containing(p.x(),p.z()); }
+    private static Aabb box(Vec3 p) { return new Aabb(p.x()-.125,p.y(),p.z()-.125,p.x()+.125,p.y()+.25,p.z()+.125); }
+    private static boolean near(Vec3 a,Vec3 b,double xz,double y) {
+        return Math.abs(a.x()-b.x())<xz && Math.abs(a.z()-b.z())<xz && Math.abs(a.y()-b.y())<y;
+    }
+    private static ListTag vector(Vec3 v) {
+        return new ListTag(6,List.of(new DoubleTag(v.x()),new DoubleTag(v.y()),new DoubleTag(v.z())));
+    }
+    private static Vec3 vector(Tag tag) {
+        if (!(tag instanceof ListTag l) || l.elementType()!=6 || l.elements().size()!=3) return null;
+        var v=new Vec3(((DoubleTag)l.elements().get(0)).value(),((DoubleTag)l.elements().get(1)).value(),
+                ((DoubleTag)l.elements().get(2)).value());
+        return finite(v)?v:null;
+    }
+    private static IntArrayTag uuidTag(UUID id) {
+        long a=id.getMostSignificantBits(), b=id.getLeastSignificantBits();
+        return new IntArrayTag(new int[]{(int)(a>>32),(int)a,(int)(b>>32),(int)b});
+    }
+    private static UUID uuid(Tag tag) {
+        if (!(tag instanceof IntArrayTag a) || a.value().length!=4) return null;
+        int[] n=a.value();
+        return new UUID((long)n[0]<<32|Integer.toUnsignedLong(n[1]),(long)n[2]<<32|Integer.toUnsignedLong(n[3]));
+    }
+}

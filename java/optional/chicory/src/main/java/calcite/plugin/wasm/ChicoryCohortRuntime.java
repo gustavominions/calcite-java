@@ -9,14 +9,18 @@ import calcite.wire.CommandTreePacket;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.*;
+import java.util.function.Function;
 
 /** Owner-thread adapter for an authenticated, single-owner cohort. Modules are operator-approved inputs. */
 public final class ChicoryCohortRuntime implements PreparedCohortService.AfterTick {
     private final List<ChicoryPluginHost.Module> modules;
     private final Path dataRoot;
     private final PreparedCohortService.AfterTick next;
+    private final Function<String, CalciteV1WorldBlocks.World> worldLevels;
+    private PreparedCohortService.TicketedWorld openedWorld;
     private final Map<UUID, Long> handles = new HashMap<>();
     private final Map<String, Long> worlds = new LinkedHashMap<>();
+    private final Map<String, CalciteV1WorldBlocks.World> levels = new HashMap<>();
     private final Map<Long, UUID> identities = new HashMap<>();
     private final Map<UUID, PreparedCohortService.Player> online = new LinkedHashMap<>();
     private long nextPlayer = 1;
@@ -29,9 +33,36 @@ public final class ChicoryCohortRuntime implements PreparedCohortService.AfterTi
 
     public ChicoryCohortRuntime(List<ChicoryPluginHost.Module> modules, Path dataRoot,
                                 PreparedCohortService.AfterTick next) {
+        this(modules, dataRoot, next, null);
+    }
+
+    /** Supply the live, owner-confined stock levels to enable regional world reads. */
+    public ChicoryCohortRuntime(List<ChicoryPluginHost.Module> modules, Path dataRoot,
+            PreparedCohortService.AfterTick next, Function<String, CalciteV1WorldBlocks.World> worldLevels) {
         this.modules = List.copyOf(modules);
         this.dataRoot = Objects.requireNonNull(dataRoot);
         this.next = Objects.requireNonNull(next);
+        this.worldLevels = worldLevels;
+    }
+
+    @Override public void worldOpened(PreparedCohortService.TicketedWorld world) throws IOException {
+        if (owner == null) owner = Thread.currentThread();
+        if (owner != Thread.currentThread() || stopped || host != null || openedWorld != null)
+            throw new IllegalStateException("invalid plugin world binding phase");
+        openedWorld = Objects.requireNonNull(world);
+        next.worldOpened(world);
+    }
+
+    private CalciteV1WorldBlocks.World level(String name) {
+        if (worldLevels != null) return worldLevels.apply(name);
+        if (openedWorld == null || !Set.of("minecraft:overworld", "minecraft:the_nether", "minecraft:the_end").contains(name))
+            return null;
+        try {
+            var level = openedWorld.level(name);
+            var live = openedWorld.liveHooks(name).map(hooks -> hooks.world()).orElse(null);
+            return CalciteV1WorldBlocks.World.stock(level, name, live);
+        }
+        catch (IOException | IllegalArgumentException unavailable) { return null; }
     }
 
     private void init(long tick) throws IOException {
@@ -52,8 +83,21 @@ public final class ChicoryCohortRuntime implements PreparedCohortService.AfterTi
         }, null);
         var commands = new CalciteV1Commands(permissions);
         stockRoots = CalciteV1Commands.roots(StockCommandTree.ordinary(0));
+        if (worldLevels != null || openedWorld != null) {
+            for (String name : List.of("minecraft:overworld", "minecraft:the_nether", "minecraft:the_end")) {
+                var level = level(name);
+                if (level != null) { levels.put(name, level); world(name); }
+            }
+        }
+        var blocks = worldLevels == null && openedWorld == null ? null : new CalciteV1WorldBlocks(handle -> {
+            for (var entry : worlds.entrySet())
+                if (entry.getValue() == handle) return levels.get(entry.getKey());
+            return null;
+        }, () -> new CalciteV1WorldView(worlds.entrySet().stream().map(entry ->
+                new CalciteV1WorldView.Entry((int)new CalciteV1.Handle(entry.getValue()).index(),
+                        entry.getValue(), entry.getKey())).toList(), Map.of(), null));
         var services = new CalciteV1EndpointSession.Services(permissions, data,
-                new CalciteV1GlobalTaskService(65536), null, commands);
+                new CalciteV1GlobalTaskService(65536), null, commands, blocks);
         host = new ChicoryPluginHost(services);
         for (var module : modules) {
             try {
@@ -202,6 +246,8 @@ public final class ChicoryCohortRuntime implements PreparedCohortService.AfterTi
                 host.stop(tick);
             }
         } finally {
+            openedWorld = null;
+            levels.clear();
             try { if (data != null) data.close(); }
             finally { next.stopped(); }
         }

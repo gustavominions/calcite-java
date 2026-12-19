@@ -40,6 +40,8 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
     private final VanillaWorldRegistries registry = VanillaWorldRegistries.v26_4_1();
     private final SavedChunkTicks ticks;
     private final StockCraftingRecipes crafting;
+    private final calcite.runtime.StockBlockLoot blockLoot;
+    private final calcite.runtime.StockMiningTools miningTools;
     private final BiConsumer<String, LiveChunkEditor.Edit> publish;
 
     OnlineWorldFactory(Path assets, PinnedVanillaRegistrySnapshot wireRegistry, BiConsumer<String, LiveChunkEditor.Edit> publish) throws IOException {
@@ -49,6 +51,8 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
         facts = assets.resolve("features.gz");
         var bundle = assets.resolve("server-26.4.1.jar");
         crafting = StockCraftingRecipes.load(bundle, wireRegistry);
+        blockLoot = calcite.runtime.StockBlockLoot.load(bundle, wireRegistry);
+        miningTools = calcite.runtime.StockMiningTools.load(wireRegistry);
         structures = new StockWorldGeneration.Structures(StructureAssets.open(assets.resolve("structures.json.gz")),
                 JigsawPools.openStock(bundle), StockStructureTemplates.open(bundle));
         // Use default block-state IDs as stable block-kind IDs within this owner.
@@ -92,7 +96,10 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
                 // Effects with no client transport remain local until an audience is bound.
                 var effects = new LiveFluidWorld.Effects() {
                     public void destroyWithDrops(BlockPos pos, int limit) {
-                        // Preserve the block if its drop owner is unavailable.
+                        // Live displacement reserves drops and replaces the block together.
+                    }
+                    public boolean displace(BlockPos pos,int state,int limit) {
+                        return owner.displaceFluid(pos,state,blockLoot);
                     }
                     public void event(BlockPos pos, int id, int data) {}
                     public void sound(BlockPos pos, String id) {}
@@ -113,7 +120,12 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
             public PlayLevelInfoPackets.Time time(PinnedVanillaRegistrySnapshot registry, String dimension,
                     PlayLevelInfoPackets.Time fallback) throws IOException { return world.time(registry, dimension, fallback); }
             public java.util.Optional<LiveSimulationHooks> liveHooks(String dimension) { return world.liveHooks(dimension); }
+            public void bindEntityIds(java.util.function.IntSupplier ids)throws IOException { world.bindItems(save,ids); }
+            public java.util.Optional<calcite.runtime.LiveItemEntities> liveItems(String dimension) { return world.liveItems(dimension); }
+            public void flushItemTransfers(String dimension)throws IOException {world.flushItemTransfers(dimension);}
             public java.util.Optional<StockCraftingRecipes> crafting() { return java.util.Optional.of(crafting); }
+            public java.util.Optional<calcite.runtime.StockBlockLoot> blockLoot() {return java.util.Optional.of(blockLoot);}
+            public java.util.Optional<calcite.runtime.StockMiningTools> miningTools() {return java.util.Optional.of(miningTools);}
             public void tick() throws IOException { world.tick(); }
             public void close() throws IOException {
                 long time = world.gameTime();

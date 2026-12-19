@@ -60,6 +60,18 @@ public final class ChunkNbtDocument {
     }
 
     public CompoundTag tag() { return root; }
+    /** A detached field stage with the source version retained in the document. */
+    public record HistoricalFields(ChunkNbtDocument document,int sourceVersion,int throughVersion) {}
+
+    /**
+     * Apply selected historical entity and block-entity fields. This leaves the chunk layout,
+     * terrain and DataVersion unchanged and does not produce a fully upgraded chunk.
+     */
+    public HistoricalFields historicalFieldsThrough(int throughVersion) {
+        int version = ChunkSidecarNbt.version(root,-1);
+        var stage = HistoricalEraPipeline.chunkFields(root,version,throughVersion);
+        return new HistoricalFields(withTag(stage.data()),stage.sourceVersion(),stage.throughVersion());
+    }
     public byte[] bytes() throws IOException { return NbtCodec.writeNamed(new Named(name, root)); }
     public Optional<String> status() {
         return root.children().get("status") instanceof StringTag tag ? Optional.of(tag.value()) : Optional.empty();

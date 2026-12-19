@@ -80,6 +80,16 @@ public final class InventoryMenu<S> {
         }
         /** Queues the predicted, player-thrown stack with its owner; does not synthesize a cursor move. */
         default void throwFromSlot(int slot, S stack) { throwFromCursor(stack); }
+        /**
+         * Commit a slot throw and its source removal together. Owners with physical entities may
+         * refuse the handoff before the slot changes.
+         */
+        default boolean commitSlotThrow(int slot, S before, S taken, S remainder) {
+            removeForPickupAll(slot, before, taken, remainder);
+            taken(slot, taken);
+            throwFromSlot(slot, taken);
+            return true;
+        }
         default void taken(int n, S stack) {}
         default void changed(int n) {}
         /** Called before processing predictions, including for action paths that threw. */

@@ -30,6 +30,15 @@ public final class EntityChunkData {
     }
 
     /**
+     * Applies the selected historical field stages to an entity sidecar. The returned data
+     * retains its source DataVersion and cannot be published as a completed upgrade.
+     */
+    public static HistoricalEraPipeline.Stage historicalFieldsThrough(CompoundTag root,int throughVersion) {
+        int version = ChunkSidecarNbt.version(root,-1);
+        return HistoricalEraPipeline.entityChunkFields(root,version,throughVersion);
+    }
+
+    /**
      * Read-only profile for the original oracle: its 26.3 fixture shape and newer records.
      * Not an upgrade API for live worlds. Refuse older schemas or entity subtrees whose fixes
      * are outside this narrow record-codec port.

@@ -105,7 +105,9 @@ public final class VanillaWorldRegistries {
         return b.first + offset;
     }
 
-    int blockTypeCount() { return blocks.length; }
+    public int blockTypeCount() { return blocks.length; }
+    public String blockName(int type) { return blocks[Objects.checkIndex(type,blocks.length)].name; }
+    public boolean hasBlockEntity(int state) { return BlockEntityStates.hasBlockEntity(state); }
     Block definitionAt(int type) { return blocks[Objects.checkIndex(type, blocks.length)]; }
     Block definedBlock(String name) { return byName.get(name); }
     Block blockAt(int state) {

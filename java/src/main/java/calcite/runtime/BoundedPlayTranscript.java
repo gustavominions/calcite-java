@@ -102,7 +102,7 @@ public final class BoundedPlayTranscript {
         private PreparedSavedRecipeBook savedRecipes;
         private PreparedWorldEdit localEdit;
         private boolean localPeerPlacement;
-        private boolean didRespawn,sameRealmRespawnPending,anchorLive;
+        private boolean didRespawn,sameRealmRespawnPending,anchorLive,ticketRespawnRequested;
         private PlaySavedRealmTransfer.Anchor realm;
         private int awaitingRealmAck=-1;
         private long realmAckBegan=Long.MIN_VALUE;
@@ -447,6 +447,41 @@ public final class BoundedPlayTranscript {
         if(e!=null)e.emit(List.of(body));
     }
 
+    boolean takeTicketRespawnRequest(){
+        var e=activePreparedPlay();if(e==null)return false;
+        boolean requested=e.session.ticketRespawnRequested;e.session.ticketRespawnRequested=false;return requested;
+    }
+    /** Commit a prepared ticketed respawn on the same connection and entity ID. */
+    boolean respawnTicketed(TicketedStockLevel target,AuthoritativeMovement.World collision,String dimension,
+            calcite.game.Vec3 position,AuthoritativeMovement.Angles facing,List<byte[]> packets)throws IOException {
+        var e=activePreparedPlay();if(e==null)return false;
+        var s=e.session;var before=s.motion.snapshot();
+        if(s.ticketLevel==null||s.realm==null||before.profile().body().alive()
+                ||!before.profile().posture().waitingForRespawn())return false;
+        boolean same=target==s.ticketLevel;int id=s.motion.nextTeleportId();
+        var source=target.view();
+        try{
+            var next=same?s.view.rebuildCarryingFlow(source,PlayerChunkView.DEFAULT_BYTES_PER_TICK)
+                    :new PlayerChunkView(source,PlayerChunkView.Rate.vanilla(),PlayerChunkView.DEFAULT_BYTES_PER_TICK);
+            var teleport=s.motion.respawn(collision,position,facing);
+            if(teleport.id()!=id)throw new IllegalStateException("respawn teleport changed");
+            e.latest=s.motion.snapshot();
+            next.track(new PlayerChunkView.View(chunk(e.latest),s.radius),true);
+            if(same)target.moved(s.ticketEntity,e.latest);
+            else {target.enter(s.ticketEntity,e.latest);s.ticketLevel.leave(s.ticketEntity);s.ticketLevel=target;}
+            s.saved.close();s.saved=source;s.view=next;s.realm=s.realm.arrive(dimension);
+            s.awaitingRealmAck=id;s.sameRealmRespawnPending=same;s.realmAckBegan=Long.MIN_VALUE;
+            s.ticketRespawnRequested=false;
+            e.emit(packets);return true;
+        }catch(IOException|RuntimeException failure){source.close();throw failure;}
+    }
+
+    private static boolean isStockDrop(byte[] body)throws ProtocolException {
+        int action=calcite.wire.PlayBlockActionPackets.readAction(body).action();
+        return action==calcite.game.PlayerDigging.Action.DROP_ALL_ITEMS.ordinal()
+                ||action==calcite.game.PlayerDigging.Action.DROP_ITEM.ordinal();
+    }
+
     boolean preparedViewContains(ChunkPos chunk){
         var e=activePreparedPlay();
         return e!=null&&e.session.view.sent(chunk);
@@ -753,6 +788,9 @@ public final class BoundedPlayTranscript {
                         outputs.add(body);
                         if(s.optionsMember!=null)s.optionsMember.hat(body);
                     }
+                }else if(id==CLIENT_COMMAND&&s.stockOwner!=null){
+                    if(calcite.wire.PlayRespawnPackets.readClientCommand(packet)==calcite.wire.PlayRespawnPackets.ClientCommand.PERFORM_RESPAWN
+                            &&!s.motion.snapshot().profile().body().alive())s.ticketRespawnRequested=true;
                 }else if(id==CLIENT_COMMAND&&s.respawn!=null)respawn(e,packet,outputs);
                 else if(PlayMotionBinding.supports(id))apply(e,s.motion.receive(packet),outputs);
                 else if(id==PlayPlayerAbilitiesRequest.ID&&s.motion.ownsFlightInput())apply(e,s.motion.receiveFlightRequest(packet),outputs);
@@ -764,6 +802,13 @@ public final class BoundedPlayTranscript {
                     else s.inventory.receive(id,packet,outputs::add);
                 }
                 else if(s.blockUse!=null&&LiveBlockUseIngress.supports(id))s.blockUse.receive(packet,outputs::add,s.view::sent);
+                else if(s.stockOwner!=null&&id==calcite.wire.PlayBlockActionPackets.ACTION_PACKET_ID
+                        &&isStockDrop(packet)){
+                    var request=calcite.wire.PlayBlockActionPackets.readAction(packet);
+                    var motion=s.motion.snapshot();
+                    if(motion.loaded()&&!motion.awaitingTeleport()&&motion.profile().body().alive())
+                        s.stockOwner.dropHeld(request.action()==calcite.game.PlayerDigging.Action.DROP_ALL_ITEMS.ordinal());
+                }
                 else if(s.liveDigging!=null&&LiveDiggingIngress.supports(id))s.liveDigging.receive(packet,outputs::add,s.view::sent);
                   else if(s.stockOwner!=null&&id==PlayHeldInputPackets.CARRIED)
                       s.stockOwner.select(packet,s.motion.snapshot());

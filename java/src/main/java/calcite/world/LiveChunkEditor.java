@@ -24,6 +24,16 @@ public final class LiveChunkEditor {
         public Edit { changes = List.copyOf(changes); }
     }
 
+    /** Whether the ordinary editor can replace this block without a block-entity lifecycle. */
+    public static boolean canReplace(LoadedChunk middle, BlockPos pos, int state) {
+        if (middle == null || state < 0 || state >= LightStates.vanilla26_4_1().stateCount()
+                || !middle.position().equals(pos.chunk())
+                || pos.y() < middle.world().minY() || pos.y() >= middle.world().maxYExclusive()) return false;
+        int old = middle.world().block(pos.x() & 15, pos.y(), pos.z() & 15);
+        return old == state || !BlockEntityStates.hasBlockEntity(old) && !BlockEntityStates.hasBlockEntity(state)
+                && !middle.entityPositions().contains(pos);
+    }
+
     /**
      * The caller owns all nine mutable columns and must retain them until the resulting changes
      * have been persisted. Block-entity lifecycle belongs to the block-entity owner.
@@ -33,12 +43,9 @@ public final class LiveChunkEditor {
         Objects.requireNonNull(pos);
         var center = pos.chunk();
         var middle = neighborhood.get(center);
-        if (middle == null || state < 0 || state >= LightStates.vanilla26_4_1().stateCount()
-                || pos.y() < middle.world().minY() || pos.y() >= middle.world().maxYExclusive())
-            return Optional.empty();
+        if (!canReplace(middle, pos, state)) return Optional.empty();
         int old = middle.world().block(pos.x() & 15, pos.y(), pos.z() & 15);
-        if (old == state || BlockEntityStates.hasBlockEntity(old) || BlockEntityStates.hasBlockEntity(state)
-                || middle.entityPositions().contains(pos)) return Optional.empty();
+        if (old == state) return Optional.empty();
         var columns = new LinkedHashMap<ChunkPos, LoadedChunk>();
         for (int x = center.x() - 1; x <= center.x() + 1; x++) for (int z = center.z() - 1; z <= center.z() + 1; z++) {
             var at = new ChunkPos(x, z);

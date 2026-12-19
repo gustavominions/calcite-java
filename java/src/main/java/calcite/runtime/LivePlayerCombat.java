@@ -41,6 +41,12 @@ public final class LivePlayerCombat {
     }
     public void tick() { check(); attack.tick(); }
     public void reset() { check(); attack.reset(); }
+    /** Relative direction used by the clientbound hurt animation. */
+    public static float hurtYaw(Snapshot source, Snapshot target) {
+        double dx = source.position().x() - target.position().x();
+        double dz = source.position().z() - target.position().z();
+        return (float)(Math.toDegrees(Math.atan2(dz, dx)) - target.facing().yaw());
+    }
     /** The interaction has passed the plugin cancellation gate on this same owner. */
     public boolean interact(PlayPeerInteraction.Request request) throws ProtocolException {
         check();

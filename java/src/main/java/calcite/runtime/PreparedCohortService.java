@@ -52,6 +52,8 @@ public final class PreparedCohortService {
     }
     @FunctionalInterface public interface AfterTick {
         boolean continuePlaying(long tick,List<Player> players)throws IOException;
+        /** Called once on the tick owner after opening the shared world, before the first tick. */
+        default void worldOpened(TicketedWorld world)throws IOException {}
         default void beforeTick(long tick)throws IOException {}
         default void stopped()throws IOException {}
         default boolean allowPlayer(UUID id){return true;}
@@ -80,8 +82,14 @@ public final class PreparedCohortService {
         default calcite.wire.PlayLevelInfoPackets.Time time(PinnedVanillaRegistrySnapshot registry,String dimension,
                 calcite.wire.PlayLevelInfoPackets.Time fallback)throws IOException { return fallback; }
         default Optional<LiveSimulationHooks> liveHooks(String dimension)throws IOException { return Optional.empty(); }
+        /** Bind the cohort-wide entity ID allocator on the world owner before ticking. */
+        default void bindEntityIds(java.util.function.IntSupplier ids)throws IOException {}
+        default Optional<LiveItemEntities> liveItems(String dimension)throws IOException { return Optional.empty(); }
+        default void flushItemTransfers(String dimension)throws IOException {}
         /** Optional verified stock crafting catalog shared by all admitted players. */
         default Optional<StockCraftingRecipes> crafting() { return Optional.empty(); }
+        default Optional<StockBlockLoot> blockLoot() { return Optional.empty(); }
+        default Optional<StockMiningTools> miningTools() { return Optional.empty(); }
         /** Advance simulation after the ticket graph settles and before the peer turns. */
         void tick() throws IOException;
         @Override void close() throws IOException;
@@ -163,6 +171,7 @@ public final class PreparedCohortService {
         var loop=new AtomicReference<TickLoop>();
         var exits=new ArrayList<Exit>();
         var tracking=new PreparedPeerTracking();
+        var plates=new LivePressurePlates();
         var ticketed=new CompletableFuture<TicketedWorld>();
         try(listener;var world=SavedWorldStart.openWithPlayerPoseContinuity(path);
             var storage=Executors.newSingleThreadExecutor(Thread.ofPlatform().name("calcite-cohort-storage").factory());
@@ -218,11 +227,11 @@ public final class PreparedCohortService {
                                                 !target.dimension().equals(source.dimension()))continue;
                                         if(inReach(source.motion(),target.motion())){
                                             var interaction=new Interaction(player(source),player(target),request);
-                                            if(afterTick.allowInteraction(interaction)&&owner.attackPlayer(other.owner,request)){
-                                                byte[] hurt=calcite.wire.PlayJoinBootstrap.writeEntityEvent(
-                                                        new calcite.wire.PlayJoinBootstrap.EntityEvent(target.entity(),(byte)2));
-                                                for(var viewer:gates.snapshot())if(viewer.owner!=null&&!viewer.closed&&
-                                                        viewer.owner.seesPeer(target))viewer.owner.sendPeer(List.of(hurt));
+                                            if(afterTick.allowInteraction(interaction)){
+                                                var hurt=owner.attackPlayer(other.owner,request);
+                                                if(hurt.isPresent())for(var viewer:gates.snapshot())if(viewer.owner!=null&&!viewer.closed&&
+                                                        viewer.owner!=other.owner&&viewer.owner.seesPeer(target))
+                                                    viewer.owner.sendPeer(List.of(hurt.orElseThrow()));
                                             }
                                         }
                                         return;
@@ -246,12 +255,20 @@ public final class PreparedCohortService {
                 try{
                     if(acceptFailure.get()!=null)throw acceptFailure.get();
                     long number=current.completedTicks()+1;
-                    afterTick.beforeTick(number);
                     if(worldFactory!=null){
                         if(!ticketed.isDone()){
-                            try{ticketed.complete(Objects.requireNonNull(worldFactory.open(world)));}
+                            try{
+                                var opened=Objects.requireNonNull(worldFactory.open(world));
+                                try{opened.bindEntityIds(()->ids.updateAndGet(Math::incrementExact));}
+                                catch(IOException|RuntimeException failure){try{opened.close();}catch(IOException close){failure.addSuppressed(close);}throw failure;}
+                                ticketed.complete(opened);
+                            }
                             catch(IOException|RuntimeException failure){ticketed.completeExceptionally(failure);throw failure;}
+                            afterTick.worldOpened(ticketed.getNow(null));
                         }
+                    }
+                    afterTick.beforeTick(number);
+                    if(worldFactory!=null){
                         var shared=ticketed.getNow(null);
                         shared.level().settleBetweenTicks();
                         shared.tick();
@@ -288,7 +305,10 @@ public final class PreparedCohortService {
                                 if(!afterTick.allowPlayer(slot.owner.peerId())){slot.closeOwner();continue;}
                                 slot.owner.tick(TimeUnit.NANOSECONDS.toMillis(now));live.add(slot.owner);
                             }
-                            catch(RuntimeException failure){slot.failure=failure;slot.closeOwner();}
+                            catch(RuntimeException failure){
+                                if(failure instanceof calcite.plugin.CalciteV1WorldBlocks.CommitFailure)throw failure;
+                                slot.failure=failure;slot.closeOwner();
+                            }
                         }
                     }
                     if(publications!=null){
@@ -303,6 +323,7 @@ public final class PreparedCohortService {
                     var players=new ArrayList<Player>();
                     for(var owner:live)owner.peerState().ifPresent(p->players.add(
                             new Player(p.tab().id(),p.tab().name(),p.entity(),p.dimension(),p.motion())));
+                    if(worldFactory!=null)plates.update(ticketed.getNow(null),players);
                     for(var request:List.copyOf(afterTick.transfers(number,List.copyOf(players)))){
                         Slot selected=null;
                         for(var slot:gates.snapshot())if(slot.owner!=null&&!slot.finished&&!slot.closed&&slot.owner.peerId().equals(request.player())){

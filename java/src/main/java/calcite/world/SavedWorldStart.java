@@ -1174,6 +1174,9 @@ public final class SavedWorldStart implements AutoCloseable {
     }
 
     public final class Prepared implements PlayerPlacement.LevelAccess {
+        public boolean keepInventory() { active(); return keepInventory; }
+        public boolean immediateRespawn() { active(); return immediateRespawn; }
+        public boolean hardcore() { active(); return level.difficulty().hardcore(); }
         public boolean naturalHealthRegeneration() throws IOException {
             active();
             return flag(rule(rules,"natural_health_regeneration"),true);
@@ -1472,10 +1475,9 @@ public final class SavedWorldStart implements AutoCloseable {
             CompoundTag retained=vitals==null?data:vitals.saved(current,data);
             int selected=stock!=null&&stock.selection()>=0?stock.selection():joinedSelected;
             if(stock!=null){
-                if(!anchor.dimension().equals(current.dimension())||
-                        close.snapshot().profile().mode()!=AuthoritativeMovement.Mode.SURVIVAL||
+                if(close.snapshot().profile().mode()!=AuthoritativeMovement.Mode.SURVIVAL||
                         stock.cursor()!=null)
-                    throw new IOException("saved stock requires unchanged survival realm and an empty cursor");
+                    throw new IOException("saved stock requires survival and an empty cursor");
                 retained=StockPlayerSlots.write(data,stock.inventory(),selected);
                 if(stock.vitals()!=null)retained=calcite.runtime.StockPlayVitals.merge(retained,stock.vitals());
             }

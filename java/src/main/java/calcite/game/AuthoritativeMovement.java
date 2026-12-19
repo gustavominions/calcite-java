@@ -115,6 +115,14 @@ public final class AuthoritativeMovement {
     }
 
     public void profile(Profile next) { profile = Objects.requireNonNull(next); }
+    /** Enter the ordinary death screen while retaining the authoritative position. */
+    public void die() {
+        if(profile.mode()!=Mode.SURVIVAL||!profile.body().alive())throw new IllegalStateException("not a living survival player");
+        var b=profile.body();
+        profile=new Profile(profile.mode(),profile.abilities(),new Posture(false,true,false,false,false),
+                new Body(b.pose(),b.scale(),b.stepHeight(),b.noPhysics(),false,false,false,0,b.gravity(),false));
+        knownMovement=ZERO;floating=false;floatingTicks=0;
+    }
     public void updatePhysics(Physics state) { physics = Objects.requireNonNull(state); }
     public void markLoaded() { loadTimer = 0; }
     public void resetClientLoadTimer() { loadTimer = 60; }

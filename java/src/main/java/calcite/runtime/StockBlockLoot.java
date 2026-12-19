@@ -1,0 +1,452 @@
+package calcite.runtime;
+
+import calcite.data.JsonReader;
+import calcite.wire.ConfigurationPackets;
+import calcite.wire.PinnedVanillaRegistrySnapshot;
+import calcite.wire.ScalarItemStacks;
+import calcite.wire.ScalarItemStacks.Stack;
+import calcite.wire.ScalarItemStacks.Component;
+import calcite.wire.StockEnchantmentRegistry;
+import calcite.wire.StockItemEnchantments;
+import calcite.world.StockItemData;
+import calcite.world.VanillaWorldRegistries;
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.DigestInputStream;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.zip.ZipFile;
+import java.util.zip.ZipInputStream;
+import java.util.random.RandomGenerator;
+
+/** Ordinary, non-explosive block loot. Unsupported tables are rejected before a block is changed. */
+public final class StockBlockLoot {
+    private static final String SHA = "ca9ff6a1b27e603d4abb3660eb00884019675471f8cfe99a4f4659d2c79ffa96";
+    private static final String SERVER = "META-INF/versions/26.4.1/server-26.4.1.jar";
+    private static final String TABLES = "data/minecraft/loot_table/";
+    private static final String PREDICATES = "data/minecraft/predicate/";
+    private final Map<String,Table> tables;
+    private final Map<String,String> rejected;
+    private final Map<String,Object> documents, predicates;
+    private final Map<String,Set<Integer>> itemTags, blockTags, enchantTags;
+    private final VanillaWorldRegistries blocks = VanillaWorldRegistries.v26_4_1();
+
+    public static final class UnsupportedLoot extends UnsupportedOperationException {
+        UnsupportedLoot(String message) { super(message); }
+    }
+    private StockBlockLoot(Map<String,Object> documents,Map<String,Object> predicates,
+            Map<String,Set<Integer>> items,Map<String,Set<Integer>> blocks,Map<String,Set<Integer>> enchantments) {
+        this.documents=Map.copyOf(documents);this.predicates=Map.copyOf(predicates);
+        itemTags=Map.copyOf(items);blockTags=Map.copyOf(blocks);enchantTags=Map.copyOf(enchantments);
+        var compiled=new HashMap<String,Table>();var invalid=new HashMap<String,String>();
+        for(var key:documents.keySet())if(key.startsWith("blocks/")){
+            try{compiled.put(key,table(key,new HashSet<>()));}
+            catch(UnsupportedLoot bad){invalid.put(key,bad.getMessage());}
+            catch(IllegalArgumentException bad){invalid.put(key,bad.getMessage());}
+        }
+        tables=Map.copyOf(compiled);rejected=Map.copyOf(invalid);
+    }
+
+    public static StockBlockLoot load(Path bundle,PinnedVanillaRegistrySnapshot registry)throws IOException {
+        if(!registry.verifiedExport())throw new IOException("block loot requires verified stock registries");
+        try{
+            var digest=MessageDigest.getInstance("SHA-256");
+            try(var in=new DigestInputStream(Files.newInputStream(bundle),digest)){in.transferTo(OutputStream.nullOutputStream());}
+            if(!SHA.equals(HexFormat.of().formatHex(digest.digest())))throw new IOException("unverified stock loot bundle");
+        }catch(NoSuchAlgorithmException impossible){throw new IllegalStateException(impossible);}
+        byte[] server;
+        try(var zip=new ZipFile(bundle.toFile())){
+            var entry=zip.getEntry(SERVER);if(entry==null)throw new IOException("stock server archive missing");
+            try(var in=zip.getInputStream(entry)){server=in.readNBytes((32<<20)+1);}
+        }
+        if(server.length>32<<20)throw new IOException("stock server archive exceeds limit");
+        var tables=new HashMap<String,Object>();var predicates=new HashMap<String,Object>();
+        try(var zip=new ZipInputStream(new ByteArrayInputStream(server))){
+            for(var entry=zip.getNextEntry();entry!=null;entry=zip.getNextEntry()){
+                String name=entry.getName();
+                String prefix=name.startsWith(TABLES)?TABLES:name.startsWith(PREDICATES)?PREDICATES:null;
+                if(prefix==null||!name.endsWith(".json"))continue;
+                byte[] bytes=zip.readNBytes((1<<20)+1);
+                if(bytes.length>1<<20)throw new IOException("stock loot document exceeds limit");
+                String key=name.substring(prefix.length(),name.length()-5);
+                try{
+                    Object doc=JsonReader.parseTree(new String(bytes,StandardCharsets.UTF_8));
+                    (prefix.equals(TABLES)?tables:predicates).put(key,doc);
+                }catch(IllegalArgumentException malformed){throw new IOException("invalid stock loot document "+name,malformed);}
+            }
+        }
+        if(tables.keySet().stream().noneMatch(k->k.startsWith("blocks/")))throw new IOException("stock block loot missing");
+        var items=new HashMap<String,Set<Integer>>();var blocks=new HashMap<String,Set<Integer>>();
+        var enchantments=new HashMap<String,Set<Integer>>();
+        for(var group:ConfigurationPackets.readTags(registry.tagPacket())){
+            var target=switch(group.registry()){
+                case "minecraft:item" -> items;
+                case "minecraft:block" -> blocks;
+                case "minecraft:enchantment" -> enchantments;
+                default -> null;
+            };
+            if(target!=null)for(var tag:group.tags())target.put(tag.name(),Set.copyOf(tag.ids()));
+        }
+        return new StockBlockLoot(tables,predicates,items,blocks,enchantments);
+    }
+
+    private record Context(int state,String block,Stack tool,RandomGenerator random) {}
+    private record Loot(int item,int count) {}
+    @FunctionalInterface private interface Condition { boolean test(Context c); }
+    @FunctionalInterface private interface IntValue { int get(Context c); }
+    @FunctionalInterface private interface Function { List<Loot> apply(List<Loot> in,Context c); }
+    @FunctionalInterface private interface Table { List<Loot> generate(Context c); }
+    @FunctionalInterface private interface Entry { Expansion expand(Context c); }
+    private record Candidate(int weight,Table output) {}
+    private record Expansion(boolean success,List<Candidate> choices) {}
+    private record Pool(IntValue rolls,Condition condition,List<Entry> entries,List<Function> functions) {}
+
+    /** Returns immutable stacks. An unsupported or absent table throws before any world mutation. */
+    public List<Stack> drops(int state,Stack tool,RandomGenerator random){
+        String text=blocks.commandText(state);int bracket=text.indexOf('[');
+        String block=bracket<0?text:text.substring(0,bracket);
+        String key="blocks/"+block.substring(block.indexOf(':')+1);
+        var table=tables.get(key);
+        if(table==null)throw new UnsupportedLoot("unsupported block loot "+block+": "+rejected.getOrDefault(key,"missing table"));
+        var loot=table.generate(new Context(state,block,tool,java.util.Objects.requireNonNull(random)));
+        var out=new ArrayList<Stack>();
+        for(var part:loot){
+            if(part.count()<0||part.count()>4096)throw bad("loot count limit");
+            var sample=new Stack(part.item(),1,List.of());
+            int max=ScalarItemStacks.builtin().effective(sample,Component.MAX_STACK_SIZE) instanceof ScalarItemStacks.NumberValue n?n.value():1;
+            for(int left=part.count();left>0;left-=max){
+                out.add(new Stack(part.item(),Math.min(left,max),List.of()));
+                if(out.size()>4096)throw bad("loot output limit");
+            }
+        }
+        return List.copyOf(out);
+    }
+    public boolean supports(int state){
+        String text=blocks.commandText(state);int b=text.indexOf('[');
+        String block=b<0?text:text.substring(0,b);
+        return tables.containsKey("blocks/"+block.substring(block.indexOf(':')+1));
+    }
+
+    private Table table(String key,Set<String> visiting){
+        if(!visiting.add("table:"+key))throw bad("recursive loot table "+key);
+        try{
+            var doc=map(documents.get(key));checkKeys(doc,Set.of("type","pools","functions","random_sequence"));
+            String type=optionalString(doc.get("type"),"minecraft:block");
+            if(!type.equals("minecraft:block")&&!type.equals("minecraft:generic"))throw bad("loot context "+type);
+            var pools=new ArrayList<Pool>();
+            for(var raw:list(doc.getOrDefault("pools",List.of()))){
+                var p=map(raw);checkKeys(p,Set.of("rolls","bonus_rolls","conditions","entries","functions"));
+                if(p.containsKey("bonus_rolls")&&number(p.get("bonus_rolls"))!=0)throw bad("nonzero bonus rolls");
+                var entries=new ArrayList<Entry>();
+                for(var e:list(p.get("entries")))entries.add(entry(e,visiting));
+                pools.add(new Pool(value(p.getOrDefault("rolls",new JsonReader.NumberToken("1"))),
+                        conditions(p.get("conditions"),visiting),List.copyOf(entries),functions(p.get("functions"))));
+            }
+            var functions=functions(doc.get("functions"));
+            return c->{
+                var out=new ArrayList<Loot>();
+                for(var p:pools)if(p.condition.test(c)){
+                    int rolls=p.rolls.get(c);if(rolls<0||rolls>1024)throw bad("loot roll limit");
+                    for(int i=0;i<rolls;i++){
+                        var choices=new ArrayList<Candidate>();
+                        for(var e:p.entries)choices.addAll(e.expand(c).choices);
+                        long total=0;for(var choice:choices)total+=choice.weight;
+                        if(total<=0)continue;
+                        long pick=c.random.nextLong(total);
+                        for(var choice:choices)if((pick-=choice.weight)<0){
+                            out.addAll(apply(choice.output.generate(c),p.functions,c));break;
+                        }
+                        if(out.size()>4096)throw bad("loot output limit");
+                    }
+                }
+                return apply(out,functions,c);
+            };
+        }finally{visiting.remove("table:"+key);}
+    }
+
+    private Entry entry(Object raw,Set<String> visiting){
+        var f=map(raw);
+        checkKeys(f,Set.of("type","name","value","children","conditions","condition","functions","function","weight","quality","expand"));
+        String type=string(f.get("type"));
+        Condition condition=conditions(f.get("conditions"),visiting);
+        if(f.containsKey("condition")){
+            var first=condition;var second=condition(f.get("condition"),visiting);
+            condition=c->first.test(c)&&second.test(c);
+        }
+        var functions=functions(f.get("functions"));
+        if(f.containsKey("function"))throw bad("singular entry function");
+        int weight=integer(f.getOrDefault("weight",new JsonReader.NumberToken("1")));
+        if(weight<0||integer(f.getOrDefault("quality",new JsonReader.NumberToken("0")))!=0)throw bad("entry weight or quality");
+        final Entry body;
+        switch(type){
+            case "minecraft:item" -> {
+                int id=itemId(string(f.get("name")));
+                body=c->new Expansion(true,List.of(new Candidate(weight,x->List.of(stack(id,1)))));
+            }
+            case "minecraft:empty" -> body=c->new Expansion(true,List.of(new Candidate(weight,x->List.of())));
+            case "minecraft:tag" -> {
+                var ids=tag(itemTags,string(f.get("name")));
+                boolean expand=bool(f.getOrDefault("expand",Boolean.FALSE));
+                var sorted=ids.stream().sorted().toList();
+                if(expand)body=c->new Expansion(true,sorted.stream().map(id->new Candidate(weight,x->List.of(stack(id,1)))).toList());
+                else body=c->new Expansion(true,List.of(new Candidate(weight,x->sorted.stream().map(id->stack(id,1)).toList())));
+            }
+            case "minecraft:loot_table" -> {
+                String key=local(string(f.containsKey("value")?f.get("value"):f.get("name")));
+                Table nested=table(key,visiting);
+                body=c->new Expansion(true,List.of(new Candidate(weight,nested)));
+            }
+            case "minecraft:alternatives","minecraft:sequence","minecraft:group" -> {
+                var children=new ArrayList<Entry>();
+                for(var child:list(f.get("children")))children.add(entry(child,visiting));
+                body=c->{
+                    var out=new ArrayList<Candidate>();
+                    for(var child:children){
+                        var e=child.expand(c);
+                        if(type.equals("minecraft:alternatives")){
+                            if(e.success)return e;
+                        }else{
+                            out.addAll(e.choices);
+                            if(type.equals("minecraft:sequence")&&!e.success)return new Expansion(false,out);
+                        }
+                    }
+                    return new Expansion(!type.equals("minecraft:alternatives"),out);
+                };
+            }
+            default -> throw bad("entry type "+type);
+        }
+        var gate=condition;
+        return c->{
+            if(!gate.test(c))return new Expansion(false,List.of());
+            var e=body.expand(c);
+            if(functions.isEmpty())return e;
+            return new Expansion(e.success,e.choices.stream().map(v->new Candidate(v.weight,
+                    x->apply(v.output.generate(x),functions,x))).toList());
+        };
+    }
+
+    private Condition conditions(Object raw,Set<String> visiting){
+        if(raw==null)return c->true;
+        var terms=new ArrayList<Condition>();
+        for(var one:list(raw))terms.add(condition(one,visiting));
+        return c->terms.stream().allMatch(t->t.test(c));
+    }
+    private Condition condition(Object raw,Set<String> visiting){
+        if(raw instanceof String ref)return predicate(ref,visiting);
+        var f=map(raw);
+        String type=string(f.containsKey("condition")?f.get("condition"):f.get("type"));
+        if(predicates.containsKey(local(type)))return predicate(type,visiting);
+        return switch(type){
+            case "minecraft:survives_explosion" -> c->true;
+            case "minecraft:reference" -> predicate(string(f.get("name")),visiting);
+            case "minecraft:inverted" -> {
+                var term=condition(f.get("term"),visiting);yield c->!term.test(c);
+            }
+            case "minecraft:any_of","minecraft:all_of" -> {
+                var terms=new ArrayList<Condition>();
+                for(var term:list(f.get("terms")))terms.add(condition(term,visiting));
+                yield type.equals("minecraft:any_of")?c->terms.stream().anyMatch(t->t.test(c)):
+                        c->terms.stream().allMatch(t->t.test(c));
+            }
+            case "minecraft:random_chance" -> {
+                double chance=number(f.get("chance"));if(chance<0||chance>1)throw bad("chance");
+                yield c->c.random.nextFloat()<chance;
+            }
+            case "minecraft:match_tool" -> toolPredicate(f.get("predicate"));
+            case "minecraft:block_state_property" -> {
+                String block=string(f.get("block"));
+                var props=map(f.getOrDefault("properties",Map.of()));
+                for(var value:props.values())if(!(value instanceof String))throw bad("block property range");
+                yield c->{
+                    if(!c.block.equals(block))return false;
+                    String text=blocks.commandText(c.state);
+                    for(var p:props.entrySet())if(!hasProperty(text,p.getKey(),(String)p.getValue()))return false;
+                    return true;
+                };
+            }
+            case "minecraft:table_bonus" -> {
+                String enchant=string(f.get("enchantment"));
+                var chances=list(f.get("chances")).stream().mapToDouble(StockBlockLoot::number).toArray();
+                if(chances.length==0)throw bad("empty table bonus");
+                yield c->c.random.nextFloat()<chances[Math.min(enchant(c.tool,enchant),chances.length-1)];
+            }
+            default -> throw bad("condition "+type);
+        };
+    }
+    private Condition predicate(String ref,Set<String> visiting){
+        String key=local(ref);
+        if(!visiting.add("predicate:"+key))throw bad("recursive predicate "+key);
+        try{return condition(predicates.get(key),visiting);}
+        finally{visiting.remove("predicate:"+key);}
+    }
+    private Condition toolPredicate(Object raw){
+        var f=map(raw);checkKeys(f,Set.of("items","predicates","components"));
+        if(f.containsKey("components")&&!map(f.get("components")).isEmpty())throw bad("tool components");
+        Set<Integer> allowed=f.containsKey("items")?itemSet(f.get("items")):null;
+        var checks=new ArrayList<Condition>();
+        if(f.containsKey("predicates")){
+            for(var p:map(f.get("predicates")).entrySet()){
+                if(!p.getKey().equals("minecraft:enchantments"))throw bad("tool predicate "+p.getKey());
+                for(var e:list(p.getValue())){
+                    var spec=map(e);checkKeys(spec,Set.of("enchantments","levels"));
+                    String name=string(spec.get("enchantments"));
+                    var levels=spec.containsKey("levels")?range(spec.get("levels")):(java.util.function.IntPredicate)n->true;
+                    if(name.startsWith("#")){
+                        var ids=tag(enchantTags,name.substring(1));
+                        checks.add(c->ids.stream().anyMatch(id->levels.test(enchant(c.tool,StockEnchantmentRegistry.builtin().name(id)))));
+                    }else checks.add(c->{int n=enchant(c.tool,name);return n>0&&levels.test(n);});
+                }
+            }
+        }
+        return c->c.tool!=null&&(allowed==null||allowed.contains(c.tool.item()))&&checks.stream().allMatch(t->t.test(c));
+    }
+
+    private List<Function> functions(Object raw){
+        if(raw==null)return List.of();
+        var out=new ArrayList<Function>();
+        for(var one:list(raw)){
+            var f=map(one);
+            String type=string(f.containsKey("function")?f.get("function"):f.get("type"));
+            Function operation=switch(type){
+                case "minecraft:explosion_decay" -> (in,c)->in;
+                case "minecraft:set_count" -> {
+                    var n=value(f.get("count"));boolean add=bool(f.getOrDefault("add",Boolean.FALSE));
+                    yield (in,c)->in.stream().map(s->stack(s.item(),add?s.count()+n.get(c):n.get(c))).toList();
+                }
+                case "minecraft:limit_count" -> {
+                    var limit=rangeBounds(f.get("limit"));
+                    yield (in,c)->in.stream().map(s->stack(s.item(),Math.clamp(s.count(),limit[0],limit[1]))).toList();
+                }
+                case "minecraft:apply_bonus" -> {
+                    String enchant=string(f.get("enchantment")), formula=string(f.get("formula"));
+                    var params=f.containsKey("parameters")?map(f.get("parameters")):Map.<String,Object>of();
+                    int multiplier=params.containsKey("bonusMultiplier")?integer(params.get("bonusMultiplier")):1;
+                    int extra=params.containsKey("extra")?integer(params.get("extra")):0;
+                    double probability=params.containsKey("probability")?number(params.get("probability")):0;
+                    if(!Set.of("minecraft:ore_drops","minecraft:uniform_bonus_count","minecraft:binomial_with_bonus_count").contains(formula)
+                            ||multiplier<0||multiplier>64||extra<0||extra>64||probability<0||probability>1)
+                        throw bad("bonus formula "+formula);
+                    yield (in,c)->{
+                        int level=enchant(c.tool,enchant);
+                        var result=new ArrayList<Loot>();
+                        for(var s:in){
+                            int count=s.count();
+                            if(formula.equals("minecraft:ore_drops")){
+                                if(level>0)count*=Math.max(0,c.random.nextInt(level+2)-1)+1;
+                            }else if(formula.equals("minecraft:uniform_bonus_count"))
+                                count+=c.random.nextInt(Math.addExact(Math.multiplyExact(multiplier,level),1));
+                            else for(int i=0;i<level+extra;i++)if(c.random.nextFloat()<probability)count++;
+                            result.add(stack(s.item(),count));
+                        }
+                        return result;
+                    };
+                }
+                default -> throw bad("function "+type);
+            };
+            if(f.containsKey("conditions")){
+                var gate=conditions(f.get("conditions"),new HashSet<>());var op=operation;
+                operation=(in,c)->gate.test(c)?op.apply(in,c):in;
+            }
+            out.add(operation);
+        }
+        return List.copyOf(out);
+    }
+    private static List<Loot> apply(List<Loot> in,List<Function> functions,Context c){
+        for(var fn:functions)in=fn.apply(in,c);
+        return in;
+    }
+    private static int enchant(Stack tool,String name){
+        var id=StockEnchantmentRegistry.builtin().index(name);
+        if(id<0)throw bad("unknown enchantment "+name);
+        return StockEnchantments.level(tool,name);
+    }
+    private IntValue value(Object raw){
+        if(raw instanceof JsonReader.NumberToken)return c->integer(raw);
+        var f=map(raw);String type=string(f.get("type"));
+        return switch(type){
+            case "minecraft:constant" -> {int n=integer(f.get("value"));yield c->n;}
+            case "minecraft:uniform" -> {
+                var min=value(f.get("min"));var max=value(f.get("max"));
+                yield c->{int a=min.get(c),b=max.get(c);if(b<a||b-a>4096)throw bad("uniform range");return a+c.random.nextInt(b-a+1);};
+            }
+            case "minecraft:binomial" -> {
+                var n=value(f.get("n"));double p=number(f.get("p"));
+                if(p<0||p>1)throw bad("binomial probability");
+                yield c->{int count=n.get(c);if(count<0||count>4096)throw bad("binomial count");
+                    int result=0;for(int i=0;i<count;i++)if(c.random.nextFloat()<p)result++;return result;};
+            }
+            default -> throw bad("number provider "+type);
+        };
+    }
+    private Set<Integer> itemSet(Object raw){
+        var out=new HashSet<Integer>();
+        if(raw instanceof List<?> l){for(var v:l)out.addAll(itemSet(v));}
+        else {String name=string(raw);if(name.startsWith("#"))out.addAll(tag(itemTags,name.substring(1)));else out.add(itemId(name));}
+        return Set.copyOf(out);
+    }
+    private static Set<Integer> tag(Map<String,Set<Integer>> tags,String name){
+        var ids=tags.get(name);if(ids==null)throw bad("unknown tag "+name);return ids;
+    }
+    private static int itemId(String name){
+        try{int id=StockItemData.id(name);if(id==0)throw bad("air item");return id;}
+        catch(IllegalArgumentException bad){throw bad("unknown item "+name);}
+    }
+    private static Loot stack(int id,int count){
+        if(count<0||count>4096)throw bad("loot count limit");
+        return new Loot(id,count);
+    }
+    private static boolean hasProperty(String text,String name,String value){
+        int start=text.indexOf('[');if(start<0)return false;
+        for(String pair:text.substring(start+1,text.length()-1).split(","))
+            if(pair.equals(name+"="+value))return true;
+        return false;
+    }
+    private static java.util.function.IntPredicate range(Object raw){
+        int[] r=rangeBounds(raw);return n->n>=r[0]&&n<=r[1];
+    }
+    private static int[] rangeBounds(Object raw){
+        if(raw instanceof JsonReader.NumberToken){int n=integer(raw);return new int[]{n,n};}
+        var f=map(raw);checkKeys(f,Set.of("min","max"));
+        int min=f.containsKey("min")?integer(f.get("min")):0,max=f.containsKey("max")?integer(f.get("max")):4096;
+        if(min<0||max<min||max>4096)throw bad("range");return new int[]{min,max};
+    }
+    private static String local(String name){
+        if(name.startsWith("minecraft:"))return name.substring(10);
+        if(name.indexOf(':')>=0)throw bad("foreign resource "+name);
+        return name;
+    }
+    private static Map<String,Object> map(Object o){
+        if(!(o instanceof Map<?,?> m))throw bad("expected object");
+        var out=new HashMap<String,Object>();
+        for(var e:m.entrySet()){if(!(e.getKey() instanceof String k))throw bad("object key");out.put(k,e.getValue());}
+        return out;
+    }
+    private static List<?> list(Object o){if(o instanceof List<?> l)return l;throw bad("expected list");}
+    private static String string(Object o){if(o instanceof String s)return s;throw bad("expected string");}
+    private static String optionalString(Object o,String fallback){return o==null?fallback:string(o);}
+    private static boolean bool(Object o){if(o instanceof Boolean b)return b;throw bad("expected boolean");}
+    private static double number(Object o){
+        if(o instanceof JsonReader.NumberToken n)try{
+            double d=Double.parseDouble(n.text());if(Double.isFinite(d))return d;
+        }catch(NumberFormatException ignored){}
+        throw bad("expected number");
+    }
+    private static int integer(Object o){
+        double n=number(o);if(n!=(int)n)throw bad("expected integer");return (int)n;
+    }
+    private static void checkKeys(Map<String,Object> f,Set<String> allowed){
+        for(var key:f.keySet())if(!allowed.contains(key))throw bad("unsupported field "+key);
+    }
+    private static UnsupportedLoot bad(String reason){return new UnsupportedLoot(reason);}
+}

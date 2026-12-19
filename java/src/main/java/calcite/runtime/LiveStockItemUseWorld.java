@@ -3,6 +3,7 @@ package calcite.runtime;
 import calcite.game.*;
 import calcite.game.PlayerBlockUse.Hand;
 import calcite.wire.PlaySoundPackets;
+import calcite.wire.ScalarItemStacks;
 import calcite.wire.ScalarItemStacks.Stack;
 import calcite.wire.ProtocolException;
 import java.io.UncheckedIOException;
@@ -15,7 +16,6 @@ final class LiveStockItemUseWorld extends StockItemUseWorld {
     private final StockPlayInventoryOwner inventory;
     private final StockPlayVitals vitals;
     private final ItemCooldowns cooldowns = new ItemCooldowns();
-    private final PlayerEffects<Stack> effects = new PlayerEffects<>();
     private final RandomGenerator random = RandomGenerator.getDefault();
     private final Consumer<byte[]> soundOutput;
     private final int entity;
@@ -24,21 +24,49 @@ final class LiveStockItemUseWorld extends StockItemUseWorld {
     LiveStockItemUseWorld(StockPlayInventoryOwner inventory, StockPlayVitals vitals, int entity, Consumer<byte[]> soundOutput) {
         super(inventory.inventory(), inventory::selected);
         this.inventory = inventory; this.vitals = vitals; this.entity = entity; this.soundOutput = soundOutput;
+        vitals.bindEffects(entity, soundOutput);
     }
     @Override public PlayerItemUse.Consumable consumable(Stack stack) {
         var use = super.consumable(stack);
-        if (use == null || use.food() == null || !use.effects().isEmpty()
-                || itemId(stack).equals("minecraft:suspicious_stew")) return null;
+        String id=itemId(stack);
+        boolean potion=id.equals("minecraft:potion");
+        if (use == null || use.food() == null && !id.equals("minecraft:milk_bucket") && !potion
+                || !LiveConsumableEffects.supports(use.effects())
+                || id.equals("minecraft:suspicious_stew")) return null;
+        if(potion){
+            var contents=ScalarItemStacks.builtin().effective(stack,ScalarItemStacks.Component.POTION_CONTENTS);
+            if(!(contents instanceof ScalarItemStacks.PotionValue value)
+                    ||value.effects().stream().anyMatch(e->!LiveConsumableEffects.supported(e.kind())))return null;
+        }
         return use;
     }
+    @Override public void otherConsumeListeners(Stack stack) {
+        if(!itemId(stack).equals("minecraft:potion"))return;
+        var contents=ScalarItemStacks.builtin().effective(stack,ScalarItemStacks.Component.POTION_CONTENTS);
+        if(!(contents instanceof ScalarItemStacks.PotionValue potion))throw new IllegalStateException("missing potion contents");
+        for(var entry:potion.effects()){
+            var effect=new MobEffects.Active(entry.kind(),entry.current(),java.util.List.of());
+            if(entry.kind().instantaneous())instantEffect(effect,stack);
+            else effects().add(effect,stack,effectState());
+        }
+    }
     public PlayerStatus status() { return vitals.status(); }
-    public PlayerEffects<Stack> effects() { return effects; }
+    public PlayerEffects<Stack> effects() { return vitals.effects().chain(); }
     public ItemCooldowns cooldowns() { return cooldowns; }
     public RandomGenerator random() { return random; }
     public boolean spectator() { return false; }
     public boolean invulnerable() { return false; }
     public boolean infiniteMaterials() { return false; }
-    public PlayerEffects.State effectState() { throw new IllegalStateException("food has no effect listeners"); }
+    public PlayerEffects.State effectState() { return vitals.effects(); }
+    @Override public void instantEffect(MobEffects.Active effect, Stack source) { vitals.effects().instant(effect); }
+    @Override public void setHeld(Hand hand, Stack stack) {
+        super.setHeld(hand, stack);
+        vitals.flushEffects();
+    }
+    @Override public void playSound(ConsumeEffects.Sound sound) {
+        try { LiveConsumableEffects.sound(entity, sound.name(), sound.range(), soundOutput); }
+        catch (ProtocolException failure) { throw new UncheckedIOException(failure); }
+    }
 
     @Override public boolean allowConsume(Hand hand, Stack stack) {
         remainderPlan = null;

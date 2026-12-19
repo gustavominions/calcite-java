@@ -56,6 +56,9 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
     private final TicketedStockSimulation simulation;
     private final TicketedStockSimulation.Hooks hooks;
     private final Timeline timeline;
+    private LiveItemEntities items;
+    private SavedWorldStart itemSave;
+    private int itemTicks;
     private boolean closed;
 
     public TicketedStockWorld(SavedWorldStart world, Spec spec) throws IOException {
@@ -155,6 +158,62 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
 
     private void tickAt(boolean normal)throws IOException {
         simulation.tickAt(normal,timeline.gameTime,spec.workPerTick());
+        if(items==null)return;
+        var full=level.fullDemand();
+        var ticking=full.stream().filter(level::ticking).toList();
+        if(normal)items.tick(ticking);
+        // Release only after persisting moved, merged or collected items.
+        var held=new java.util.HashSet<>(full);
+        if(items.hasColumnsOutside(held) || ++itemTicks>=600){
+            flushItems();
+            itemTicks=0;
+            for(var pos:items.loadedColumns())if(!held.contains(pos))items.unload(pos);
+        }
+    }
+
+    private void bindItems(SavedWorldStart save,java.util.function.IntSupplier ids)throws IOException {
+        check();
+        if(items!=null)throw new IllegalStateException("item owner already bound");
+        var storage=save.stockEntityStorage(spec.dimension());
+        int min=spec.dimension().equals("minecraft:overworld")?-64:0;
+        int max=spec.dimension().equals("minecraft:overworld")?320:256;
+        items=new LiveItemEntities(new LiveItemPhysics(level,calcite.game.MovementShapeCatalog.builtin(),min,max),
+                storage,ids,java.util.UUID::randomUUID);
+        itemSave=save;
+    }
+    private void flushItems()throws IOException {
+        if(items==null)return;
+        boolean[] started={false};
+        try{items.flush((int)(System.currentTimeMillis()/1000),()->started[0]=true);}
+        catch(IOException|RuntimeException failure){
+            if(started[0])throw itemSave.fenceStockEntityWrite(failure);
+            throw failure;
+        }
+    }
+    public void flushItemTransfers()throws IOException {
+        check();if(items!=null&&items.pendingTransfers())flushItems();
+    }
+    /** Replace a fluid-displaceable block only after reserving its ordinary drops. */
+    public boolean displaceFluid(calcite.game.BlockPos pos,int state,StockBlockLoot loot) {
+        check();
+        if(!(hooks instanceof LiveSimulationHooks live)||items==null)return false;
+        var world=live.world();
+        var before=world.state(pos);
+        if(before.isEmpty()||calcite.world.VanillaWorldRegistries.v26_4_1().hasBlockEntity(before.getAsInt()))return false;
+        var random=java.util.concurrent.ThreadLocalRandom.current();
+        try {
+            var drops=loot.drops(before.getAsInt(),null,random);
+            var reserved=drops.isEmpty()?null:items.prepareBlockDrops(pos,drops,random).orElse(null);
+            if(!drops.isEmpty()&&reserved==null)return false;
+            if(world.replace(pos,state).isEmpty())return false;
+            if(reserved!=null)reserved.commit();
+            return true;
+        } catch(UnsupportedOperationException unsupported){return false;}
+        catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
+    }
+    @Override public java.util.Optional<LiveItemEntities> liveItems(String dimension){
+        check();
+        return spec.dimension().equals(dimension)?java.util.Optional.ofNullable(items):java.util.Optional.empty();
     }
 
     /** Own all dimension frontiers and advance the global time once per server tick. */
@@ -187,6 +246,16 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         @Override public TicketedStockLevel level(){return level("minecraft:overworld");}
         @Override public TicketedStockLevel level(String dimension){return world(dimension).level;}
         public java.util.Optional<LiveSimulationHooks> liveHooks(String dimension){return world(dimension).liveHooks();}
+        public void bindItems(SavedWorldStart save,java.util.function.IntSupplier ids)throws IOException {
+            check();for(var world:dimensions.values())world.bindItems(save,ids);
+        }
+        @Override public java.util.Optional<LiveItemEntities> liveItems(String dimension){
+            check();return world(dimension).liveItems(dimension);
+        }
+        public void flushItemTransfers(String dimension)throws IOException {world(dimension).flushItemTransfers();}
+        public boolean displaceFluid(String dimension,calcite.game.BlockPos pos,int state,StockBlockLoot loot) {
+            return world(dimension).displaceFluid(pos,state,loot);
+        }
         @Override public calcite.wire.PlayLevelInfoPackets.Time time(calcite.wire.PinnedVanillaRegistrySnapshot registry,
                 String dimension,calcite.wire.PlayLevelInfoPackets.Time fallback)throws IOException {
             world(dimension);return timeline.time(registry,dimension);
@@ -224,6 +293,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
     @Override public void close() throws IOException {
         check();
         try {
+            flushItems();
             simulation.close();
         } finally {
             try { level.close(); }

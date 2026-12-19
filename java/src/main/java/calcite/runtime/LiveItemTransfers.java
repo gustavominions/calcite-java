@@ -1,0 +1,57 @@
+package calcite.runtime;
+
+import calcite.game.InventoryMenu;
+import calcite.game.Vec3;
+import calcite.wire.ScalarItemStacks.Stack;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.util.Objects;
+import java.util.UUID;
+import java.util.function.Supplier;
+
+/** Player-owned handoff from a menu or held slot to the dimension's physical item store. */
+public final class LiveItemTransfers {
+    public record Toss(Vec3 position, Vec3 velocity) {
+        public Toss { Objects.requireNonNull(position); Objects.requireNonNull(velocity); }
+    }
+    private final Thread owner=Thread.currentThread();
+    private final LiveItemEntities entities;
+    private final UUID player;
+    private final Supplier<Toss> toss;
+    public LiveItemTransfers(LiveItemEntities entities,UUID player,Supplier<Toss> toss){
+        this.entities=Objects.requireNonNull(entities);this.player=Objects.requireNonNull(player);
+        this.toss=Objects.requireNonNull(toss);
+    }
+    private void check(){if(Thread.currentThread()!=owner)throw new IllegalStateException("item transfer owner");}
+    /** Caller removes the cursor only after this accepts its exact stack. */
+    public boolean cursor(Stack stack){
+        check();
+        if(stack==null)return false;
+        var at=Objects.requireNonNull(toss.get());
+        try{return entities.drop(player,stack,at.position(),at.velocity(),40).isPresent();}
+        catch(IOException failure){throw new UncheckedIOException(failure);}
+    }
+    /** Bind to InventoryMenu.World.commitSlotThrow. A rejected drop leaves the slot unchanged. */
+    public boolean slot(InventoryMenu.World<Stack> menu,int slot,Stack before,Stack taken,Stack remainder){
+        check();
+        if(before==null||taken==null||!Objects.equals(menu.slot(slot),before)
+                ||before.item()!=taken.item()||!before.patch().equals(taken.patch())
+                ||taken.count()>before.count())return false;
+        int left=before.count()-taken.count();
+        if(left==0?remainder!=null:remainder==null||remainder.item()!=before.item()
+                ||remainder.count()!=left||!remainder.patch().equals(before.patch()))return false;
+        if(!cursor(taken))return false;
+        menu.removeForPickupAll(slot,before,taken,remainder);
+        menu.taken(slot,taken);
+        return true;
+    }
+    /** Vanilla-style forward toss, with the player's eye-height origin supplied by the caller. */
+    public static Toss forward(Vec3 origin,float yaw,float pitch,java.util.random.RandomGenerator random){
+        double y=Math.toRadians(yaw),p=Math.toRadians(pitch);
+        double spread=random.nextDouble()*Math.PI*2,amount=random.nextDouble()*.02;
+        var velocity=new Vec3(-Math.sin(y)*Math.cos(p)*.3+Math.cos(spread)*amount,
+                -Math.sin(p)*.3+.1+(random.nextDouble()-random.nextDouble())*.1,
+                Math.cos(y)*Math.cos(p)*.3+Math.sin(spread)*amount);
+        return new Toss(new Vec3(origin.x(),origin.y()-.3,origin.z()),velocity);
+    }
+}
