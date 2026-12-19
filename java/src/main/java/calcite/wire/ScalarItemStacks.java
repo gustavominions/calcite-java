@@ -90,7 +90,9 @@ public final class ScalarItemStacks {
         USE_EFFECTS("use_effects", true), MINIMUM_ATTACK_CHARGE("minimum_attack_charge", true),
         DAMAGE_TYPE("damage_type", true), GLIDER("glider", true), INTANGIBLE_PROJECTILE("intangible_projectile", true),
         LODESTONE_TRACKER("lodestone_tracker", true), DEBUG_STICK_STATE("debug_stick_state", true),
-        TOOLTIP_DISPLAY("tooltip_display", true);
+        TOOLTIP_DISPLAY("tooltip_display", true),
+        TRIM("trim", true), PROVIDES_TRIM_MATERIAL("provides_trim_material", true), INSTRUMENT("instrument", true),
+        JUKEBOX_PLAYABLE("jukebox_playable", true), BANNER_PATTERNS("banner_patterns", true), MAP_DECORATIONS("map_decorations", true);
 
         private final String key;
         private final boolean extendedOnly;
@@ -103,7 +105,7 @@ public final class ScalarItemStacks {
         public StockAnimalVariant variant() { return variant; }
         public String key() { return key; }
         public boolean enchantments() { return this == ENCHANTMENTS || this == STORED_ENCHANTMENTS; }
-        private boolean structured() { return enchantments() || this == BUNDLE_CONTENTS || this == CONTAINER || this == PROFILE || this == CUSTOM_NAME || this == LORE || this == FOOD || this == POTION_CONTENTS || this == BEES || this == WRITABLE_BOOK || this == WRITTEN_BOOK || presentation() || this == MAP_ID || this == FIREWORK_EXPLOSION || this == FIREWORKS || variant != null || modelData() || inertMetadata() || brewData() || tuning() || utility(); }
+        private boolean structured() { return enchantments() || this == BUNDLE_CONTENTS || this == CONTAINER || this == PROFILE || this == CUSTOM_NAME || this == LORE || this == FOOD || this == POTION_CONTENTS || this == BEES || this == WRITABLE_BOOK || this == WRITTEN_BOOK || presentation() || this == MAP_ID || this == FIREWORK_EXPLOSION || this == FIREWORKS || variant != null || modelData() || inertMetadata() || brewData() || tuning() || utility() || ornament(); }
         public boolean brewData() {
             return this == POTION_DURATION_SCALE || this == SUSPICIOUS_STEW_EFFECTS || this == OMINOUS_BOTTLE_AMPLIFIER;
         }
@@ -113,6 +115,10 @@ public final class ScalarItemStacks {
         }
         public boolean utility() {
             return this == LODESTONE_TRACKER || this == DEBUG_STICK_STATE || this == TOOLTIP_DISPLAY;
+        }
+        public boolean ornament() {
+            return this == TRIM || this == PROVIDES_TRIM_MATERIAL || this == INSTRUMENT
+                    || this == JUKEBOX_PLAYABLE || this == BANNER_PATTERNS || this == MAP_DECORATIONS;
         }
         private boolean modelData() { return this == CUSTOM_MODEL_DATA || this == TOOLTIP_STYLE || this == NOTE_BLOCK_SOUND; }
         public boolean inertMetadata() { return this == CUSTOM_DATA || this == BUCKET_ENTITY_DATA || this == BLOCK_STATE; }
@@ -129,7 +135,7 @@ public final class ScalarItemStacks {
         }
     }
 
-    public sealed interface Value permits NumberValue, FlagValue, UnitValue, EnchantmentValue, StockItemEnchantments.Levels, BundleValue, ContainerValue, DisplayProfile, ItemLiteral, ItemLore, StockItemLabel, StockItemLabel.Lore, FoodValue, PotionValue, HiveOccupants, WritableBook, WrittenBook, ItemName, ItemModel, ItemRarity, BreakSound, DyeColor, DyedColor, FireworkExplosion, Fireworks, StockAnimalVariant.Choice, StockModelData, PresentationId, StockItemMetadata, StockItemMetadata.Properties, StewEffects, DurationScale, StockItemTuning.DamageType, StockItemTuning.Charge, StockItemTuning.UseEffects, StockItemUtility.Lodestone, StockItemUtility.Tooltip, StockItemUtility.DebugProperties {}
+    public sealed interface Value permits NumberValue, FlagValue, UnitValue, EnchantmentValue, StockItemEnchantments.Levels, BundleValue, ContainerValue, DisplayProfile, ItemLiteral, ItemLore, StockItemLabel, StockItemLabel.Lore, FoodValue, PotionValue, HiveOccupants, WritableBook, WrittenBook, ItemName, ItemModel, ItemRarity, BreakSound, DyeColor, DyedColor, FireworkExplosion, Fireworks, StockAnimalVariant.Choice, StockModelData, PresentationId, StockItemMetadata, StockItemMetadata.Properties, StewEffects, DurationScale, StockItemTuning.DamageType, StockItemTuning.Charge, StockItemTuning.UseEffects, StockItemUtility.Lodestone, StockItemUtility.Tooltip, StockItemUtility.DebugProperties, StockItemOrnaments.Entry, StockItemOrnaments.Trim, StockItemOrnaments.Banner, StockItemOrnaments.MapMarks {}
     public enum FireworkShape { SMALL_BALL, LARGE_BALL, STAR, CREEPER, BURST;
         public String saved() { return name().toLowerCase(Locale.ROOT); }
         public static FireworkShape named(String name) {
@@ -578,6 +584,19 @@ public final class ScalarItemStacks {
             case LODESTONE_TRACKER -> StockItemUtility.Lodestone.read(r);
             case DEBUG_STICK_STATE -> StockItemUtility.DebugProperties.read(r);
             case TOOLTIP_DISPLAY -> StockItemUtility.Tooltip.read(r);
+            case TRIM -> new StockItemOrnaments.Trim(ornament(r, StockItemOrnaments.Registry.MATERIAL),
+                    ornament(r, StockItemOrnaments.Registry.PATTERN));
+            case PROVIDES_TRIM_MATERIAL -> ornament(r, StockItemOrnaments.Registry.MATERIAL);
+            case INSTRUMENT -> ornament(r, StockItemOrnaments.Registry.INSTRUMENT);
+            case JUKEBOX_PLAYABLE -> ornament(r, StockItemOrnaments.Registry.SONG);
+            case BANNER_PATTERNS -> {
+                int count = r.count(StockItemOrnaments.LIMIT);
+                var layers = new ArrayList<StockItemOrnaments.Layer>(count);
+                for (int i = 0; i < count; i++)
+                    layers.add(new StockItemOrnaments.Layer(ornament(r, StockItemOrnaments.Registry.BANNER), DyeColor.fromWire(r.varInt())));
+                yield new StockItemOrnaments.Banner(layers);
+            }
+            case MAP_DECORATIONS -> StockItemOrnaments.MapMarks.read(r);
             case GLINT_OVERRIDE -> new FlagValue(r.bool());
             case FOOD -> new FoodValue(r.varInt(), r.f32(), r.bool());
             case POTION_CONTENTS -> readPotion(r, view == View.STOCK_MODELS);
@@ -594,7 +613,7 @@ public final class ScalarItemStacks {
             }
             case FIREWORK_EXPLOSION -> readExplosion(r);
             case FIREWORKS -> {
-                int flight = r.u8(), count = r.count(256);
+                int flight = r.count(255), count = r.count(256);
                 var explosions = new ArrayList<FireworkExplosion>(count);
                 for (int i = 0; i < count; i++) explosions.add(readExplosion(r));
                 yield new Fireworks(flight, explosions);
@@ -657,6 +676,10 @@ public final class ScalarItemStacks {
                 yield new ItemLore(lines);
             }
         };
+    }
+
+    private StockItemOrnaments.Entry ornament(PacketReader r, StockItemOrnaments.Registry registry) throws ProtocolException {
+        return StockItemOrnaments.readEntry(this, r, registry);
     }
 
     private static Value readItemName(PacketReader r, boolean styled) throws ProtocolException {
@@ -907,13 +930,26 @@ public final class ScalarItemStacks {
             case StockItemUtility.Lodestone tracker -> tracker.write(w);
             case StockItemUtility.DebugProperties properties -> properties.write(w);
             case StockItemUtility.Tooltip tooltip -> tooltip.write(w);
+            case StockItemOrnaments.Entry entry -> StockItemOrnaments.writeEntry(this, w, entry);
+            case StockItemOrnaments.Trim trim -> {
+                StockItemOrnaments.writeEntry(this, w, trim.material());
+                StockItemOrnaments.writeEntry(this, w, trim.pattern());
+            }
+            case StockItemOrnaments.Banner banner -> {
+                w.varInt(banner.layers().size());
+                for (var layer : banner.layers()) {
+                    StockItemOrnaments.writeEntry(this, w, layer.pattern());
+                    w.varInt(layer.color().ordinal());
+                }
+            }
+            case StockItemOrnaments.MapMarks marks -> marks.write(w);
             case StewEffects stew -> {
                 w.varInt(stew.effects().size());
                 for (var effect : stew.effects()) w.varInt(effect.kind().id()).varInt(effect.duration());
             }
             case FireworkExplosion explosion -> writeExplosion(w, explosion);
             case Fireworks fireworks -> {
-                w.u8(fireworks.flight()).varInt(fireworks.explosions().size());
+                w.varInt(fireworks.flight()).varInt(fireworks.explosions().size());
                 for (var explosion : fireworks.explosions()) writeExplosion(w, explosion);
             }
             case HiveOccupants hive -> writeHive(w, hive);
@@ -991,6 +1027,12 @@ public final class ScalarItemStacks {
             case LODESTONE_TRACKER -> v instanceof StockItemUtility.Lodestone;
             case DEBUG_STICK_STATE -> v instanceof StockItemUtility.DebugProperties;
             case TOOLTIP_DISPLAY -> v instanceof StockItemUtility.Tooltip;
+            case TRIM -> v instanceof StockItemOrnaments.Trim;
+            case PROVIDES_TRIM_MATERIAL -> v instanceof StockItemOrnaments.Entry e && e.registry() == StockItemOrnaments.Registry.MATERIAL;
+            case INSTRUMENT -> v instanceof StockItemOrnaments.Entry e && e.registry() == StockItemOrnaments.Registry.INSTRUMENT;
+            case JUKEBOX_PLAYABLE -> v instanceof StockItemOrnaments.Named e && e.registry() == StockItemOrnaments.Registry.SONG;
+            case BANNER_PATTERNS -> v instanceof StockItemOrnaments.Banner;
+            case MAP_DECORATIONS -> v instanceof StockItemOrnaments.MapMarks;
             case GLINT_OVERRIDE -> v instanceof FlagValue;
             case ENCHANTMENTS, STORED_ENCHANTMENTS -> v instanceof StockItemEnchantments.Levels levels && levels.entries().size() > 1 || v instanceof EnchantmentValue e
                     && (e.empty() || e.index() >= 0 && e.index() < StockEnchantmentRegistry.builtin().size()
@@ -1070,7 +1112,7 @@ public final class ScalarItemStacks {
     }
 
     private static boolean allowed(Component c, View view) {
-        if (c.modelData() || c.inertMetadata() || c.brewData() || c.tuning() || c.utility()) return view == View.STOCK_MODELS;
+        if (c.modelData() || c.inertMetadata() || c.brewData() || c.tuning() || c.utility() || c.ornament()) return view == View.STOCK_MODELS;
         if (view == View.STOCK_MODELS) view = View.STOCK_VARIANTS;
         if (c.variant() != null) return view == View.STOCK_VARIANTS;
         if (view == View.STOCK_VARIANTS) view = View.STOCK_MAP;
@@ -1196,6 +1238,7 @@ public final class ScalarItemStacks {
                 if (!blockProperties.isEmpty()) defaults.put(Component.BLOCK_STATE,new StockItemMetadata.Properties(blockProperties));
                 defaults.put(Component.USE_EFFECTS, StockItemTuning.UseEffects.DEFAULT);
                 defaults.put(Component.TOOLTIP_DISPLAY, StockItemUtility.Tooltip.DEFAULT);
+                addOrnamentDefaults(i, key, defaults);
                 if (key.endsWith("_spear")) {
                     defaults.put(Component.USE_EFFECTS, new StockItemTuning.UseEffects(true, false, 1F));
                     defaults.put(Component.MINIMUM_ATTACK_CHARGE, new StockItemTuning.Charge(1F));
@@ -1234,6 +1277,29 @@ public final class ScalarItemStacks {
         } catch (IOException | IllegalArgumentException e) {
             throw new IllegalStateException("Pinned scalar item defaults did not load", e);
         }
+    }
+
+    private static void addOrnamentDefaults(int item, String key, Map<Component,Value> defaults) {
+        String material = switch (key) {
+            case "minecraft:amethyst_shard" -> "amethyst";
+            case "minecraft:iron_ingot" -> "iron";
+            case "minecraft:copper_ingot" -> "copper";
+            case "minecraft:gold_ingot" -> "gold";
+            case "minecraft:netherite_ingot" -> "netherite";
+            case "minecraft:lapis_lazuli" -> "lapis";
+            case "minecraft:resin_brick" -> "resin";
+            case "minecraft:diamond", "minecraft:emerald", "minecraft:redstone", "minecraft:quartz" -> key.substring(10);
+            default -> null;
+        };
+        if (material != null) defaults.put(Component.PROVIDES_TRIM_MATERIAL,
+                StockItemOrnaments.Named.parse(StockItemOrnaments.Registry.MATERIAL, material));
+        if (item >= 1262 && item <= 1278) defaults.put(Component.MAP_DECORATIONS, StockItemOrnaments.MapMarks.EMPTY);
+        if (item >= 1442 && item <= 1457 || key.equals("minecraft:shield"))
+            defaults.put(Component.BANNER_PATTERNS, StockItemOrnaments.Banner.EMPTY);
+        if (key.startsWith("minecraft:music_disc_"))
+            defaults.put(Component.JUKEBOX_PLAYABLE, StockItemOrnaments.Named.parse(StockItemOrnaments.Registry.SONG, key.substring(21)));
+        if (key.equals("minecraft:goat_horn"))
+            defaults.put(Component.INSTRUMENT, StockItemOrnaments.Named.parse(StockItemOrnaments.Registry.INSTRUMENT, "ponder_goat_horn"));
     }
 
     private static void readComponent(BufferedReader in, Component expected, int typeCount, Component[] byId,
@@ -1286,7 +1352,7 @@ public final class ScalarItemStacks {
             for (var key : List.of(Component.ITEM_NAME, Component.ITEM_MODEL, Component.RARITY, Component.BREAK_SOUND,
                     Component.DYE, Component.DYED_COLOR, Component.BASE_COLOR, Component.MAP_ID))
                 readComponent(in, key, typeCount, byId, ids);
-            for (var key : Component.values()) if (key.variant() != null || key.modelData() || key.brewData() || key.tuning() || key.utility()) readComponent(in, key, typeCount, byId, ids);
+            for (var key : Component.values()) if (key.variant() != null || key.modelData() || key.brewData() || key.tuning() || key.utility() || key.ornament()) readComponent(in, key, typeCount, byId, ids);
             var sounds = new ArrayList<String>(soundCount);
             var soundIds = new LinkedHashMap<String,Integer>();
             for (int i = 0; i < soundCount; i++) {

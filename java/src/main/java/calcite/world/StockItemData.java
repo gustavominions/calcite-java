@@ -19,6 +19,8 @@ import calcite.wire.StockItemLabel;
 import calcite.wire.StockItemMetadata;
 import calcite.wire.StockItemTuning;
 import calcite.wire.StockItemUtility;
+import calcite.wire.StockItemOrnaments;
+import calcite.wire.StockItemOrnaments.Registry;
 import calcite.wire.ScalarItemStacks.*;
 import java.math.BigDecimal;
 import java.util.ArrayList;
@@ -350,6 +352,11 @@ public final class StockItemData {
                     typed = StockItemTuning.DamageType.parse(name);
                     if (typed == null) why = "Failed to get element " + whole(name) + " from registry minecraft:damage_type";
                 }
+            } else if (type.ornament()) {
+                var ornament = readOrnament(type, value, nbt);
+                if (ornament == null) return Read.unsupported("ornament outside the bounded stock component subset");
+                typed = ornament.value();
+                why = ornament.error();
             } else if (type.utility()) {
                 var utility = readUtility(type, value, nbt);
                 if (utility == null) return Read.unsupported("utility data outside the bounded stock component subset");
@@ -438,7 +445,7 @@ public final class StockItemData {
     }
 
     private static boolean oracleOnly(Component type) {
-        return type.variant() != null || type.inertMetadata() || type.brewData() || type.tuning() || type.utility() || type == Component.CUSTOM_MODEL_DATA
+        return type.variant() != null || type.inertMetadata() || type.brewData() || type.tuning() || type.utility() || type.ornament() || type == Component.CUSTOM_MODEL_DATA
                 || type == Component.NOTE_BLOCK_SOUND || type == Component.TOOLTIP_STYLE;
     }
 
@@ -511,6 +518,131 @@ public final class StockItemData {
     }
 
     private record Utility(Value value, String error) {}
+
+    private static Utility readOrnament(Component type, Object raw, boolean nbt) {
+        try {
+            return switch (type) {
+                case TRIM -> {
+                    var map = record(raw);
+                    if (map == null || !map.keySet().equals(Set.of("material","pattern"))) yield null;
+                    var material = ornamentEntry(Registry.MATERIAL, map.get("material"), nbt);
+                    var pattern = ornamentEntry(Registry.PATTERN, map.get("pattern"), nbt);
+                    yield material == null || pattern == null ? null : new Utility(new StockItemOrnaments.Trim(material, pattern), null);
+                }
+                case PROVIDES_TRIM_MATERIAL, INSTRUMENT, JUKEBOX_PLAYABLE -> {
+                    var registry = switch (type) {
+                        case PROVIDES_TRIM_MATERIAL -> Registry.MATERIAL;
+                        case INSTRUMENT -> Registry.INSTRUMENT;
+                        default -> Registry.SONG;
+                    };
+                    var entry = ornamentEntry(registry, raw, nbt);
+                    yield entry == null ? null : new Utility(entry, null);
+                }
+                case BANNER_PATTERNS -> {
+                    List<?> entries = raw instanceof ListTag list ? list.elements() : raw instanceof List<?> list ? list : null;
+                    if (entries == null || entries.size() > StockItemOrnaments.LIMIT) yield null;
+                    var layers = new ArrayList<StockItemOrnaments.Layer>(entries.size());
+                    for (Object entry : entries) {
+                        var fields = record(entry);
+                        if (fields == null || !fields.keySet().equals(Set.of("pattern","color"))) yield null;
+                        var pattern = ornamentEntry(Registry.BANNER, fields.get("pattern"), nbt);
+                        String name = string(fields.get("color"));
+                        var color = name == null ? null : DyeColor.fromSaved(name);
+                        if (pattern == null || color == null) yield null;
+                        layers.add(new StockItemOrnaments.Layer(pattern, color));
+                    }
+                    yield new Utility(new StockItemOrnaments.Banner(layers), null);
+                }
+                case MAP_DECORATIONS -> {
+                    var map = record(raw);
+                    if (map == null || map.size() > StockItemOrnaments.LIMIT) yield null;
+                    var marks = new LinkedHashMap<String,StockItemOrnaments.Mark>();
+                    var failed = new LinkedHashMap<String,Object>();
+                    String errors = null;
+                    for (var entry : map.entrySet()) {
+                        if (!(entry.getKey() instanceof String label) || !ScalarItemStacks.itemLiteralAllowed(label)) yield null;
+                        var fields = record(entry.getValue());
+                        if (fields == null || !fields.keySet().equals(Set.of("type","x","z","rotation"))) yield null;
+                        String name = string(fields.get("type"));
+                        Double x = ornamentDouble(fields.get("x"), nbt), z = ornamentDouble(fields.get("z"), nbt);
+                        Object rawRotation = fields.get("rotation");
+                        Float rotation = rawRotation == null ? null : floatValue(rawRotation, nbt);
+                        if (name == null || x == null || z == null || rotation == null) yield null;
+                        var id = BlockEntitySaveOracle.parseId(name).id();
+                        if (id == null) yield null;
+                        if (!StockItemOrnaments.mapMarkType(id)) {
+                            failed.put(label, entry.getValue());
+                            errors = StockItemText.prepend(errors, unknownRegistry("map_decoration_type", id));
+                        } else marks.put(label, new StockItemOrnaments.Mark(id, x, z, rotation));
+                    }
+                    yield errors == null ? new Utility(new StockItemOrnaments.MapMarks(marks), null)
+                            : new Utility(null, errors + " missed input: " + displayMap(failed, nbt));
+                }
+                default -> null;
+            };
+        } catch (IllegalArgumentException outside) { return null; }
+    }
+
+    private static Double ornamentDouble(Object value, boolean nbt) {
+        if (value == null) return null;
+        return nbt ? nbtNumber(value) : value instanceof NumberToken token ? Double.valueOf(token.text()) : null;
+    }
+
+    private static StockItemOrnaments.Entry ornamentEntry(Registry registry, Object raw, boolean nbt) {
+        String name = string(raw);
+        if (name != null) return StockItemOrnaments.Named.parse(registry, BlockEntitySaveOracle.parseId(name).id());
+        var map = record(raw);
+        if (map == null) return null;
+        if (registry == Registry.BANNER) {
+            if (!map.keySet().equals(Set.of("asset_id","translation_key"))) return null;
+            String asset = string(map.get("asset_id"));
+            String key = string(map.get("translation_key"));
+            return asset == null || key == null ? null : new StockItemOrnaments.BannerPattern(whole(asset), key);
+        }
+        Object desc = map.get("description");
+        if (desc == null) return null;
+        var literal = StockItemText.read(desc, nbt);
+        StockItemLabel label;
+        if (literal != null && literal.error() == null) label = new StockItemLabel(literal.text().saved());
+        else {
+            var styled = StockItemText.styled(desc, nbt);
+            if (styled == null || styled.error() != null) return null;
+            label = new StockItemLabel(styled.tag());
+        }
+        return switch (registry) {
+            case MATERIAL -> {
+                String id = string(map.get("palette_id"));
+                yield id == null || !map.keySet().equals(Set.of("palette_id","description")) ? null
+                        : new StockItemOrnaments.Material(whole(id), label);
+            }
+            case PATTERN -> {
+                String asset = string(map.get("asset_id"));
+                Boolean decal = booleanField(map,"decal",nbt,false);
+                yield asset == null || decal == null || !map.keySet().stream().allMatch(Set.of("asset_id","description","decal")::contains) ? null
+                        : new StockItemOrnaments.Pattern(whole(asset), label, decal);
+            }
+            case INSTRUMENT -> {
+                if (!map.keySet().stream().allMatch(Set.of("sound_event","use_duration","range","durability_damage","description")::contains)) yield null;
+                String sound = string(map.get("sound_event"));
+                Object rawDuration = map.get("use_duration"), rawRange = map.get("range"), rawDamage = map.get("durability_damage");
+                Float duration = rawDuration == null ? null : floatValue(rawDuration, nbt);
+                Float range = rawRange == null ? null : floatValue(rawRange, nbt);
+                Integer damage = rawDamage == null ? (map.containsKey("durability_damage") ? null : 0) : intValue(rawDamage, nbt);
+                yield sound == null || REGISTRY.stockSoundId(whole(sound)) < 0 || duration == null || range == null || damage == null
+                        ? null : new StockItemOrnaments.Instrument(whole(sound), duration, range, damage, label);
+            }
+            default -> null;
+        };
+    }
+
+    private static int hashOrnament(StockItemOrnaments.Entry entry) {
+        if (!(entry.saved() instanceof CompoundTag compound)) return hashMetadata(entry.saved());
+        var fields = new ArrayList<HashEntry>();
+        compound.children().forEach((key, val) -> fields.add(new HashEntry(hashString(key),
+                key.equals("description") ? hashLabel(val) : key.equals("decal") && val instanceof ByteTag b
+                        ? hash(new FlagValue(b.value() != 0)) : hashMetadata(val))));
+        return hashMap(fields);
+    }
 
     private static Utility readUtility(Component type, Object value, boolean nbt) {
         var fields = record(value);
@@ -779,6 +911,10 @@ public final class StockItemData {
             case StockItemUtility.Lodestone tracker -> tracker.saved();
             case StockItemUtility.DebugProperties properties -> properties.saved();
             case StockItemUtility.Tooltip tooltip -> tooltip.saved();
+            case StockItemOrnaments.Entry entry -> entry.saved();
+            case StockItemOrnaments.Trim trim -> trim.saved();
+            case StockItemOrnaments.Banner banner -> banner.saved();
+            case StockItemOrnaments.MapMarks marks -> marks.saved();
             case StockItemTuning.Charge charge -> new FloatTag(charge.value());
             case StockItemTuning.DamageType type -> new StringTag(type.name());
             case StockItemTuning.UseEffects use -> {
@@ -1007,6 +1143,19 @@ public final class StockItemData {
             }
             case DurationScale scale -> { return hashFloat(scale.factor()); }
             case StockItemUtility.DebugProperties properties -> { return hashMetadata(properties.saved()); }
+            case StockItemOrnaments.MapMarks marks -> { return hashMetadata(marks.saved()); }
+            case StockItemOrnaments.Entry entry -> { return hashOrnament(entry); }
+            case StockItemOrnaments.Trim trim -> {
+                return hashMap(new ArrayList<>(List.of(new HashEntry(hashString("material"), hashOrnament(trim.material())),
+                        new HashEntry(hashString("pattern"), hashOrnament(trim.pattern())))));
+            }
+            case StockItemOrnaments.Banner banner -> {
+                h.update(4);
+                for (var layer : banner.layers()) littleInt(h, hashMap(new ArrayList<>(List.of(
+                        new HashEntry(hashString("pattern"), hashOrnament(layer.pattern())),
+                        new HashEntry(hashString("color"), hashString(layer.color().saved()))))));
+                h.update(5);
+            }
             case StockItemUtility.Lodestone tracker -> {
                 var fields = new ArrayList<HashEntry>();
                 if (tracker.target() != null) fields.add(new HashEntry(hashString("target"), hashMetadata(tracker.target().saved())));
