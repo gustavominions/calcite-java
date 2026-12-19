@@ -55,7 +55,8 @@ pub fn main() {
     let sounds = r.builtin[sound_index].entries.copy()
     let component_count = r.builtin[component_index].entries.len()
     println("R\t26.4.1\t{items.len()}\t{component_count}\t{sounds.len()}")
-    for name in ["minecraft:item_name", "minecraft:item_model", "minecraft:rarity", "minecraft:break_sound"] {
+    for name in ["minecraft:item_name", "minecraft:item_model", "minecraft:rarity", "minecraft:break_sound",
+            "minecraft:dye", "minecraft:dyed_color", "minecraft:base_color", "minecraft:map_id"] {
         let id = loaded.items.value.builtin_id("data_component_type", String(name)) else panic("missing component")
         println("C\t{id}\t{name}")
     }

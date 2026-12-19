@@ -6,6 +6,7 @@ C	84	minecraft:break_sound
 C	47	minecraft:dye
 C	48	minecraft:dyed_color
 C	76	minecraft:base_color
+C	49	minecraft:map_id
 S	0	minecraft:entity.allay.ambient_with_item
 S	1	minecraft:entity.allay.ambient_without_item
 S	2	minecraft:entity.allay.death

@@ -92,3 +92,17 @@ Against both original Calcite and official vanilla the sealed
 detached items comparison rises from 440 to 462/1,155 matches, with
 693 unsupported and no mismatch or error. The existing live and
 creative codecs and the default gate are unchanged.
+
+## Stock map IDs
+
+The detached item codec preserves the signed 32-bit `minecraft:map_id`
+as an NBT int and transmits it as a VarInt. Zero is a real ID, not an
+absent component. No non-air stock item has a map ID by default; removing
+it from a plain filled map is a no-op. This does not load map pixels or
+change live inventory, creative input, or the earlier presentation codec.
+
+`StockMapIdTest` checks native wire bytes and hashes for negative, zero
+and positive IDs, saved NBT round trips, removal and a mistyped ID.
+At original Calcite `faf2c24c`, the detached items probe matches 468 of
+1,155 sealed cases against both the native adapter and Vanilla (previously
+466); 687 remain unimplemented.

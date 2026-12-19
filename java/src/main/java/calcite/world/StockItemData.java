@@ -215,6 +215,10 @@ public final class StockItemData {
                     typed = DyeColor.fromSaved(color);
                     if (typed == null) why = "Unknown element name: " + color;
                 }
+            } else if (type == Component.MAP_ID) {
+                Integer id = intValue(value, nbt);
+                if (id == null) why = nbt ? "Not a number" : "Not a number: " + display(value, false);
+                else typed = new NumberValue(id);
             } else if (type == Component.DYED_COLOR) {
                 typed = readDyedColor(value, nbt);
                 if (typed == null) return Read.unsupported("dyed color requires a stock integer or RGB vector");
@@ -263,7 +267,7 @@ public final class StockItemData {
 
     private static boolean detachedOnly(Component type) {
         return switch (type) {
-            case FOOD, POTION_CONTENTS, BEES, WRITABLE_BOOK, WRITTEN_BOOK, ITEM_NAME, ITEM_MODEL, RARITY, BREAK_SOUND, DYE, DYED_COLOR, BASE_COLOR -> true;
+            case FOOD, POTION_CONTENTS, BEES, WRITABLE_BOOK, WRITTEN_BOOK, ITEM_NAME, ITEM_MODEL, RARITY, BREAK_SOUND, DYE, DYED_COLOR, BASE_COLOR, MAP_ID -> true;
             default -> false;
         };
     }
@@ -427,14 +431,14 @@ public final class StockItemData {
 
     static byte[] toClientboundStack(Stack stack, boolean detached) throws ProtocolException {
         var w = new PacketWriter();
-        (detached ? REGISTRY.stockPresentationCodec() : REGISTRY.stockLiteralCodec()).write(w, stack);
+        (detached ? REGISTRY.stockMapCodec() : REGISTRY.stockLiteralCodec()).write(w, stack);
         return w.toByteArray();
     }
 
     public static Stack fromClientboundStack(PacketReader r) throws ProtocolException { return fromClientboundStack(r, false); }
 
     static Stack fromClientboundStack(PacketReader r, boolean detached) throws ProtocolException {
-        return (detached ? REGISTRY.stockPresentationCodec() : REGISTRY.stockLiteralCodec()).read(r);
+        return (detached ? REGISTRY.stockMapCodec() : REGISTRY.stockLiteralCodec()).read(r);
     }
 
     private static Stack normalize(Stack raw, boolean detached) throws ProtocolException {

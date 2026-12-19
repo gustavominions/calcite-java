@@ -50,19 +50,19 @@ public final class ScalarItemStacks {
         BUNDLE_CONTENTS("bundle_contents", true), CONTAINER("container", true), PROFILE("profile", true),
         CUSTOM_NAME("custom_name", true), LORE("lore", true), FOOD("food", true), POTION_CONTENTS("potion_contents", true), BEES("bees", true), WRITABLE_BOOK("writable_book_content", true), WRITTEN_BOOK("written_book_content", true),
         ITEM_NAME("item_name", true), ITEM_MODEL("item_model", true), RARITY("rarity", true), BREAK_SOUND("break_sound", true),
-        DYE("dye", true), DYED_COLOR("dyed_color", true), BASE_COLOR("base_color", true);
+        DYE("dye", true), DYED_COLOR("dyed_color", true), BASE_COLOR("base_color", true), MAP_ID("map_id", true);
 
         private final String key;
         private final boolean extendedOnly;
         Component(String key, boolean extendedOnly) { this.key = "minecraft:" + key; this.extendedOnly = extendedOnly; }
         public String key() { return key; }
         public boolean enchantments() { return this == ENCHANTMENTS || this == STORED_ENCHANTMENTS; }
-        private boolean structured() { return enchantments() || this == BUNDLE_CONTENTS || this == CONTAINER || this == PROFILE || this == CUSTOM_NAME || this == LORE || this == FOOD || this == POTION_CONTENTS || this == BEES || this == WRITABLE_BOOK || this == WRITTEN_BOOK || presentation(); }
+        private boolean structured() { return enchantments() || this == BUNDLE_CONTENTS || this == CONTAINER || this == PROFILE || this == CUSTOM_NAME || this == LORE || this == FOOD || this == POTION_CONTENTS || this == BEES || this == WRITABLE_BOOK || this == WRITTEN_BOOK || presentation() || this == MAP_ID; }
         private boolean presentation() { return this == ITEM_NAME || this == ITEM_MODEL || this == RARITY || this == BREAK_SOUND
                     || this == DYE || this == DYED_COLOR || this == BASE_COLOR; }
     }
 
-    private enum View { BASIC, SCALAR_LIMITS, STOCK_ENCHANTMENT, STOCK_BUNDLE, STOCK_CONTAINER, STOCK_DISPLAY, STOCK_LITERAL, STOCK_FOOD, STOCK_POTION, STOCK_LABEL, STOCK_HIVE, STOCK_BOOK, STOCK_PRESENTATION }
+    private enum View { BASIC, SCALAR_LIMITS, STOCK_ENCHANTMENT, STOCK_BUNDLE, STOCK_CONTAINER, STOCK_DISPLAY, STOCK_LITERAL, STOCK_FOOD, STOCK_POTION, STOCK_LABEL, STOCK_HIVE, STOCK_BOOK, STOCK_PRESENTATION, STOCK_MAP }
 
     private static final class StockTree {
         private int nodes;
@@ -304,6 +304,9 @@ public final class ScalarItemStacks {
     /** Detached stock presentation fields; does not load models or play sounds. */
     public PlayContainerPackets.StackCodec<Stack> stockPresentationCodec() { return slotCodec(View.STOCK_PRESENTATION); }
 
+    /** Detached stock map IDs in addition to the presentation projection. */
+    public PlayContainerPackets.StackCodec<Stack> stockMapCodec() { return slotCodec(View.STOCK_MAP); }
+
     private PlayContainerPackets.StackCodec<Stack> slotCodec(View view) {
         return new PlayContainerPackets.StackCodec<>() {
             @Override public Stack read(PacketReader reader) throws ProtocolException {
@@ -391,7 +394,7 @@ public final class ScalarItemStacks {
                     case DAMAGE, REPAIR_COST, MAX_STACK_SIZE, MAX_DAMAGE -> 5;
                     case UNBREAKABLE, WAXED -> 0;
                     case GLINT_OVERRIDE -> 1;
-                    case ENCHANTMENTS, STORED_ENCHANTMENTS, BUNDLE_CONTENTS, CONTAINER, PROFILE, CUSTOM_NAME, LORE, FOOD, POTION_CONTENTS, BEES, WRITABLE_BOOK, WRITTEN_BOOK, ITEM_NAME, ITEM_MODEL, RARITY, BREAK_SOUND, DYE, DYED_COLOR, BASE_COLOR ->
+                    case ENCHANTMENTS, STORED_ENCHANTMENTS, BUNDLE_CONTENTS, CONTAINER, PROFILE, CUSTOM_NAME, LORE, FOOD, POTION_CONTENTS, BEES, WRITABLE_BOOK, WRITTEN_BOOK, ITEM_NAME, ITEM_MODEL, RARITY, BREAK_SOUND, DYE, DYED_COLOR, BASE_COLOR, MAP_ID ->
                             throw new ProtocolException("structured projection not allowed in creative frames");
                 };
                 var field = new PacketReader(r.bytes(r.count(maximum)));
@@ -408,7 +411,7 @@ public final class ScalarItemStacks {
     private Value readValue(PacketReader r, Component key, View view, StockTree budget, int depth)
             throws ProtocolException, UnsupportedStack {
         return switch (key) {
-            case DAMAGE, REPAIR_COST, MAX_STACK_SIZE, MAX_DAMAGE -> new NumberValue(r.varInt());
+            case DAMAGE, REPAIR_COST, MAX_STACK_SIZE, MAX_DAMAGE, MAP_ID -> new NumberValue(r.varInt());
             case UNBREAKABLE, WAXED -> UnitValue.INSTANCE;
             case GLINT_OVERRIDE -> new FlagValue(r.bool());
             case FOOD -> new FoodValue(r.varInt(), r.f32(), r.bool());
@@ -701,6 +704,7 @@ public final class ScalarItemStacks {
             case DAMAGE, REPAIR_COST -> v instanceof NumberValue n && n.value() >= 0;
             case MAX_STACK_SIZE -> v instanceof NumberValue n && n.value() >= 1 && n.value() <= 99;
             case MAX_DAMAGE -> v instanceof NumberValue n && n.value() >= 1;
+            case MAP_ID -> v instanceof NumberValue;
             case UNBREAKABLE, WAXED -> v == UnitValue.INSTANCE;
             case GLINT_OVERRIDE -> v instanceof FlagValue;
             case ENCHANTMENTS, STORED_ENCHANTMENTS -> v instanceof EnchantmentValue e
@@ -757,10 +761,12 @@ public final class ScalarItemStacks {
     }
 
     private static boolean composedLabels(View view) {
-        return view == View.STOCK_LABEL || view == View.STOCK_HIVE || view == View.STOCK_BOOK || view == View.STOCK_PRESENTATION;
+        return view == View.STOCK_LABEL || view == View.STOCK_HIVE || view == View.STOCK_BOOK || view == View.STOCK_PRESENTATION || view == View.STOCK_MAP;
     }
 
     private static boolean allowed(Component c, View view) {
+        if (c == Component.MAP_ID) return view == View.STOCK_MAP;
+        if (view == View.STOCK_MAP) view = View.STOCK_PRESENTATION;
         if (c.presentation()) return view == View.STOCK_PRESENTATION;
         if (view == View.STOCK_PRESENTATION) view = View.STOCK_BOOK;
         if (c == Component.WRITABLE_BOOK || c == Component.WRITTEN_BOOK) return view == View.STOCK_BOOK;
@@ -922,7 +928,7 @@ public final class ScalarItemStacks {
             require(header[0].equals("R") && header[1].equals("26.4.1") && Integer.parseInt(header[2]) == items
                     && Integer.parseInt(header[3]) == typeCount && soundCount == 2049, "stock presentation fixture version");
             for (var key : List.of(Component.ITEM_NAME, Component.ITEM_MODEL, Component.RARITY, Component.BREAK_SOUND,
-                    Component.DYE, Component.DYED_COLOR, Component.BASE_COLOR))
+                    Component.DYE, Component.DYED_COLOR, Component.BASE_COLOR, Component.MAP_ID))
                 readComponent(in, key, typeCount, byId, ids);
             var sounds = new ArrayList<String>(soundCount);
             var soundIds = new LinkedHashMap<String,Integer>();
@@ -1068,7 +1074,7 @@ public final class ScalarItemStacks {
                 require(s.equals("true") || s.equals("false"), "boolean item default");
                 yield new FlagValue(Boolean.parseBoolean(s));
             }
-            case ENCHANTMENTS, STORED_ENCHANTMENTS, BUNDLE_CONTENTS, CONTAINER, PROFILE, CUSTOM_NAME, LORE, FOOD, POTION_CONTENTS, BEES, WRITABLE_BOOK, WRITTEN_BOOK, ITEM_NAME, ITEM_MODEL, RARITY, BREAK_SOUND, DYE, DYED_COLOR, BASE_COLOR -> throw new IllegalArgumentException("not a scalar default column");
+            case ENCHANTMENTS, STORED_ENCHANTMENTS, BUNDLE_CONTENTS, CONTAINER, PROFILE, CUSTOM_NAME, LORE, FOOD, POTION_CONTENTS, BEES, WRITABLE_BOOK, WRITTEN_BOOK, ITEM_NAME, ITEM_MODEL, RARITY, BREAK_SOUND, DYE, DYED_COLOR, BASE_COLOR, MAP_ID -> throw new IllegalArgumentException("not a scalar default column");
         };
     }
 
