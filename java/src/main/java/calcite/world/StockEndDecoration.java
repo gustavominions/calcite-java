@@ -4,6 +4,7 @@ import calcite.wire.NbtCodec.StringTag;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -25,16 +26,42 @@ final class StockEndDecoration {
     private boolean rejected, consumed;
     private Map<ChunkPos, FeatureRegion.Decorated> lightColumns;
 
+    record Lit(ChunkPos position, int drainedEntries) {}
+
     static final class Initialized {
+        private final ChunkPos center;
+        private final List<ChunkPos> initialized;
         private final WorldLighting light;
         private final Optional<GeneratedPostMarks> unmarked;
+        private boolean holderFull, lit;
 
-        private Initialized(WorldLighting light, FeatureRegion.Decorated center) {
-            this.light = light;
-            unmarked = GeneratedPostMarks.withoutMarks(center, light);
+        private Initialized(ChunkPos center, Map<ChunkPos, WorldChunk> columns, FeatureRegion.Decorated middle) {
+            this.center = center;
+            // the pinned stock End dimension has skylight.
+            light = WorldLighting.initializeFreshNeighborhood(center, columns, true);
+            initialized = List.copyOf(columns.keySet());
+            unmarked = GeneratedPostMarks.withoutMarks(middle, light);
         }
 
-        WorldLighting light() { return light; }
+        List<ChunkPos> initializedColumns() { return initialized; }
+        boolean hasLightWork() { return light.hasLightWork(); }
+        boolean lightEnabled(ChunkPos position) { return light.lightEnabled(position); }
+        int lightValue(boolean sky, BlockPos position) { return light.lightValue(sky, position); }
+        ChunkPacket.Light lightData(ChunkPos position) { return light.lightData(position); }
+
+        /** Feed holder intent; this cohort has a complete initialized neighborhood only for its center. */
+        void holderFull(ChunkPos position, boolean full) {
+            if (center.equals(position)) holderFull = full;
+        }
+
+        /** One fresh center can be lit after its holder asks for it. This is not chunk admission. */
+        Optional<Lit> stepLight() {
+            if (!holderFull || lit) return Optional.empty();
+            light.propagateChunk(center);
+            int drained = light.runLightUpdates().drainedEntries();
+            lit = true;
+            return Optional.of(new Lit(center, drained));
+        }
 
         Optional<GeneratedPostMarks.Pending> takeUnmarkedTicks() {
             return unmarked.flatMap(GeneratedPostMarks::takeAfterMarks);
@@ -110,11 +137,12 @@ final class StockEndDecoration {
         if (lightColumns == null) return Optional.empty();
         var decorated = lightColumns;
         lightColumns = null;
-        var columns = new HashMap<ChunkPos, WorldChunk>();
-        decorated.forEach((pos, column) -> columns.put(pos, column.terrain().column()));
-        // the pinned stock End dimension has skylight. neighboring snapshots are not finished chunks.
-        return Optional.of(new Initialized(WorldLighting.initializeFreshNeighborhood(center, columns, true),
-                decorated.get(center)));
+        var columns = new LinkedHashMap<ChunkPos, WorldChunk>();
+        for (int dx = -1; dx <= 1; dx++) for (int dz = -1; dz <= 1; dz++) {
+            var pos = new ChunkPos(center.x() + dx, center.z() + dz);
+            columns.put(pos, decorated.get(pos).terrain().column());
+        }
+        return Optional.of(new Initialized(center, columns, decorated.get(center)));
     }
 
     private static List<ChunkPos> around(ChunkPos position, int radius) {

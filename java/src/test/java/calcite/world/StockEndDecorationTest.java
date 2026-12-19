@@ -7,12 +7,14 @@ import calcite.wire.NbtCodec.LongTag;
 import calcite.wire.PacketWriter;
 import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.util.Comparator;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 
@@ -77,26 +79,48 @@ public final class StockEndDecorationTest {
         // A former terrain copy cannot change the captured light input.
         columns.get(CENTER).store(new FeatureRegion.Pos(1024, 200, 0), SurfaceAssets.state("minecraft:glowstone"));
         checkLightAndPending(owner);
-        System.out.println("Stock End decoration: 441 checked starts, 351 chorus blocks, native light and pending queues");
+        System.out.println("Stock End decoration: 441 checked starts, 351 chorus blocks, native holder-gated light and pending queues");
     }
 
     private static void checkLightAndPending(StockEndDecoration owner) throws Exception {
         var initialized = owner.initializeLight().orElseThrow();
-        var light = initialized.light();
-        check(owner.initializeLight().isEmpty() && initialized.takeUnmarkedTicks().isEmpty(),
-                "fresh initialization was reused or yielded ticks");
+        var trace = new StringBuilder();
+        report(trace, "stock-init", initialized.initializedColumns(), Optional.empty());
+        check(owner.initializeLight().isEmpty() && initialized.stepLight().isEmpty()
+                && initialized.takeUnmarkedTicks().isEmpty(), "fresh initialization was reused, lit, or yielded ticks");
         var initial = new ByteArrayOutputStream();
-        writeLight(new DataOutputStream(initial), light);
+        writeLight(new DataOutputStream(initial), initialized);
         check(hash(initial).equals("a080ad9db11b39f993590ecf415b26c33e72b2c2c8ce079540dc2782e5c8d118"), "native initial light");
-        light.propagateChunk(CENTER);
-        check(initialized.takeUnmarkedTicks().isEmpty(), "undrained light yielded ticks");
+
+        initialized.holderFull(CENTER, true);
+        initialized.holderFull(CENTER, false);
+        var canceled = initialized.stepLight();
+        report(trace, "canceled", List.of(), canceled);
+        var edge = new ChunkPos(65, 0);
+        initialized.holderFull(edge, true);
+        var incomplete = initialized.stepLight();
+        report(trace, "edge", List.of(), incomplete);
+        check(canceled.isEmpty() && incomplete.isEmpty() && !initialized.lightEnabled(edge)
+                && initialized.takeUnmarkedTicks().isEmpty(), "an ineligible request lit terrain");
+
+        initialized.holderFull(CENTER, true);
+        check(initialized.takeUnmarkedTicks().isEmpty(), "holder intent alone yielded ticks");
+        var lit = initialized.stepLight();
+        report(trace, "center", List.of(), lit);
         var settled = new ByteArrayOutputStream();
         var out = new DataOutputStream(settled);
-        out.writeInt(light.runLightUpdates().drainedEntries());
-        writeLight(out, light);
+        out.writeInt(lit.orElseThrow().drainedEntries());
+        writeLight(out, initialized);
         var digest = hash(settled);
         check(digest.equals("e67104de16f288d979e53de33f44a0d97f2a9ae946948e86d2edeffe6bcc6fee"),
                 "native propagated light: " + digest);
+
+        initialized.holderFull(CENTER, true);
+        report(trace, "repeat", List.of(), initialized.stepLight());
+        check(initialized.stepLight().isEmpty(), "center did not stay drained");
+        try (var input = Objects.requireNonNull(StockEndDecorationTest.class.getResourceAsStream("stock-end-light-26.4.1.txt"))) {
+            check(new String(input.readAllBytes(), StandardCharsets.UTF_8).contentEquals(trace), trace.toString());
+        }
 
         var pending = initialized.takeUnmarkedTicks().orElseThrow();
         check(pending.position().equals(CENTER) && initialized.takeUnmarkedTicks().isEmpty(), "pending token escaped twice");
@@ -112,17 +136,27 @@ public final class StockEndDecorationTest {
         var key = new calcite.game.BlockPos.ChunkPos(CENTER.x(), CENTER.z());
         for (var queue : List.of(blocks, fluids)) {
             var bytes = new ByteArrayOutputStream();
-            var trace = new DataOutputStream(bytes);
+            var tickTrace = new DataOutputStream(bytes);
             check(queue.scheduled(key).isEmpty(), "stock handoff unpacked work");
-            trace.writeInt(queue.save(key, TIME).orElseThrow().size());
-            trace.writeInt(0); // no callback selected
-            trace.writeInt(queue.count(key));
+            tickTrace.writeInt(queue.save(key, TIME).orElseThrow().size());
+            tickTrace.writeInt(0); // no callback selected
+            tickTrace.writeInt(queue.count(key));
             check(hash(bytes).equals("15ec7bf0b50732b49f8228e07d24365338f9e3ab994b00af08e5a3bffe55fd8b"),
                     "native pending empty queue did not match");
         }
     }
 
-    private static void writeLight(DataOutputStream out, WorldLighting light) throws Exception {
+    private static void report(StringBuilder trace, String phase, List<ChunkPos> initialized,
+                               Optional<StockEndDecoration.Lit> lit) {
+        trace.append(phase).append(' ').append(keys(initialized)).append(' ')
+                .append(keys(lit.stream().map(StockEndDecoration.Lit::position).toList())).append('\n');
+    }
+
+    private static String keys(List<ChunkPos> positions) {
+        return positions.isEmpty() ? "-" : String.join(",", positions.stream().map(p -> p.x() + ":" + p.z()).toList());
+    }
+
+    private static void writeLight(DataOutputStream out, StockEndDecoration.Initialized light) throws Exception {
         out.writeBoolean(light.hasLightWork());
         for (int x = 63; x <= 65; x++) for (int z = -1; z <= 1; z++)
             out.writeBoolean(light.lightEnabled(new ChunkPos(x, z)));

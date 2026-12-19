@@ -54,15 +54,27 @@ marks, ticks, entities, block entities or POI edits. The test refuses an
 incomplete halo and an actual End city start at (124, 44).
 
 The successful cohort captures a separate 3×3 of ordinary columns for a
-one-time fresh light initialization. The test feeds the native decoration
-output back into the pinned `light` probe: the initialized neighborhood
-matches 60 bytes, and distinct center propagation and drain match 20,567
-bytes and 4,611 drained entries. Editing a returned detached body cannot
-change that captured input. Only the same center after drain may hand
-off unmarked pending ticks; a separate fixture refuses that path for
-actual marked blocks. The two queues are empty in this stock case and
-match native `ticks` before unpack or any tick callback. This does not
-light neighboring centers or make any chunk ready, admitted, or saved.
+one-time fresh light initialization. The pinned `light` probe matches the
+60-byte initialized neighborhood and the 20,567-byte settled output with
+4,611 drained entries. Editing a returned detached body cannot change
+that input. The stock cohort only propagates and drains the center when
+its holder asks: an absent or canceled request and a request for an
+edge without its own 3×3 yield no lit result. A repeated center request
+does not light it again. Only the same center after drain may yield
+unmarked pending ticks, which match native `ticks` before unpack or any
+tick callback. It does not make any chunk FULL, loaded, or entity-ready.
+
+To repeat the stock light service trace, run the native `features` probe
+with End settings, seed 42, level [0,256], source the_end, shared/final,
+and nine structured ops for x=63..65 then z=-1..1. From its final blob
+expand the block runs for that same 3×3 to unsigned big-endian 16-bit
+states (Y/Z/X within each chunk; X/Z chunk order). The result is
+1,179,648 bytes, SHA-256
+`4723515007fffbf45495e09a6300161140364f9099c16f86f94242dfb35404aa`.
+Build `tools/reference/fresh_light_ack_fixture.calx` under the pinned
+native checkout's src and run it with `--stock-light` and those bytes
+on stdin. It calls the original LightService and matches the five stock
+rows in `stock-end-light-26.4.1.txt`.
 
 `CurrentLightAcks` is a detached owner-side filter on typed terrain bodies,
 not a new light scheduler or a readiness signal. The caller provides the

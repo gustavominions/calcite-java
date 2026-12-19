@@ -5,6 +5,8 @@ import world.chunk.{BlockStates, Chunk}
 import world.flat.{FlatBlocks, FlatWorld}
 import world.light.{LightStates, SkySources}
 import world.pos.{ChunkPos}
+import std.io.{read_exact}
+import std.env.{args}
 
 struct Owner {
     light_sent: u64 = 0
@@ -66,7 +68,57 @@ fn report(owner: Owner, label: str, result: LightDone) {
     println("{label} {result.covered} {keys(result.initialized)} {keys(result.lit)} -> {keys(initialized)} {keys(lit)}")
 }
 
+// Nine YZX arrays of big-endian u16 states, from the pinned stock End features frame.
+fn stock_line(label: str, done: LightDone) {
+    println("{label} {keys(done.initialized)} {keys(done.lit)}")
+}
+
+fn stock_light() {
+    let table = BlockStates.new([], [], 1)
+    let states = LightStates.new()
+    var fw = FlatWorld.new(FlatBlocks { bedrock: 88, dirt: 10, grass_block: 9, biome: 0 }, table)
+    let flat = fw.take_chunk() else panic("no flat light lookup")
+    var service = LightService.new(0, 16, true, flat)
+    var owner = Owner {}
+    for x in 63..66 {
+        for z in -1..2 {
+            var encoded: List<u8> = []
+            assert(read_exact(mut encoded, 131072), "missing stock body")
+            var c = Chunk.new(table, 0, 16, 0)
+            for i in 0..65536usize {
+                let state = (u32(encoded[2*i]) << 8) | u32(encoded[2*i + 1])
+                if state != 0 {
+                    let at = i32.wrap(i)
+                    _ = c.set_block(table, at & 15, at >> 8, (at >> 4) & 15, state)
+                }
+            }
+            var sources = SkySources.new(0)
+            sources.fill_from(c, states)
+            owner.came(ChunkPos { x: x, z: z }.pack(), LightBody.Saved(c.into_shared(), sources), [], [], false)
+        }
+    }
+    let done = service.step(mut owner.asks, 9)!
+    stock_line("stock-init", done)
+    assert(service.step(mut owner.asks, 0) == none, "no holder requested propagation")
+    let center = ChunkPos { x: 64, z: 0 }.pack()
+    let edge = ChunkPos { x: 65, z: 0 }.pack()
+    owner.send_light(LightAsk.Full { k: center, full: true })
+    owner.send_light(LightAsk.Full { k: center, full: false })
+    stock_line("canceled", service.step(mut owner.asks, 2)!)
+    owner.send_light(LightAsk.Full { k: edge, full: true })
+    stock_line("edge", service.step(mut owner.asks, 1)!)
+    owner.send_light(LightAsk.Full { k: center, full: true })
+    stock_line("center", service.step(mut owner.asks, 1)!)
+    owner.send_light(LightAsk.Full { k: center, full: true })
+    stock_line("repeat", service.step(mut owner.asks, 1)!)
+    assert(service.step(mut owner.asks, 0) == none, "extra light completion")
+}
+
 fn main() {
+    if args().contains(String("--stock-light")) {
+        stock_light()
+        return
+    }
     let table = BlockStates.new([1], [1], 1)
     let states = LightStates.new()
     var fw = FlatWorld.new(FlatBlocks { bedrock: 88, dirt: 10, grass_block: 9, biome: 0 }, table)
