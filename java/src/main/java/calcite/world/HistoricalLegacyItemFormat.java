@@ -66,9 +66,19 @@ final class HistoricalLegacyItemFormat {
     /** Apply the ordered legacy block renames from the shared flattening table. */
     static String renameLegacyBlock(String id,int after,int upto) {
         String full=qualified(id),name=full;
-        for(Rename rename:Holder.DATA.blocks)
-            if(rename.key()>after&&rename.key()<=upto&&name.equals(rename.from()))name=rename.to();
+        name=renameTable(name,after,upto,Holder.DATA.blocks);
         return name.equals(full)?id:name;
+    }
+    private static String renameTable(String name,int after,int upto,List<Rename> table) {
+        // One rename per fix: an output of a table is not another input to that same fix.
+        int applied = after;
+        for (Rename rename : table) {
+            if (rename.key() > applied && rename.key() <= upto && name.equals(rename.from())) {
+                name = rename.to();
+                applied = rename.key();
+            }
+        }
+        return name;
     }
     private static String flatBlock(int number) {
         Tag name = HistoricalChunkPalette.legacyState(number).children().get("Name");
@@ -87,8 +97,7 @@ final class HistoricalLegacyItemFormat {
             }
         } else if (raw instanceof IntTag n && crosses(from,to,14514)) name = flatBlock(n.value());
         else return raw;
-        for (Rename r : Holder.DATA.blocks)
-            if (r.key() > 14514 && crosses(from,to,r.key()) && name.equals(r.from())) name = r.to();
+        name = renameTable(name,Math.max(14514,from*10),to*10,Holder.DATA.blocks);
         if (crosses(from,to,27000)) {
             if (name.equals("minecraft:cave_vines_head")) name = "minecraft:cave_vines";
             else if (name.equals("minecraft:cave_vines_body")) name = "minecraft:cave_vines_plant";

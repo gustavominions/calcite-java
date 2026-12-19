@@ -18,6 +18,14 @@ final class StructurePaletteDataFixOracle {
     private StructurePaletteDataFixOracle() {}
 
     static Map<String, Object> run(Map<String, Object> input, List<byte[]> blobs) {
+        try {
+            return paletteOnly(input,blobs);
+        } catch (UnsupportedOperationException outside) {
+            return HistoricalStructureDataFixOracle.run(input,blobs);
+        }
+    }
+
+    private static Map<String, Object> paletteOnly(Map<String, Object> input, List<byte[]> blobs) {
         if (!"structure".equals(input.get("type"))) throw outside();
         var decoded = SavedDataFixOracle.decode(input, blobs);
         int version = decoded.version();

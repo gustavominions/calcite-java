@@ -60,7 +60,7 @@ final class HistoricalTerrainDataFixOracle {
         return true;
     }
 
-    private static boolean supportedEntity(Tag item,int version) {
+    static boolean supportedEntity(Tag item,int version) {
         if (!HistoricalEraPipeline.readsEntity(item,version) || !(item instanceof CompoundTag entity)) return false;
         var fields = entity.children();
         // Legacy remainder rereads keep some of these original stacks; don't report partial conversions.
@@ -80,7 +80,7 @@ final class HistoricalTerrainDataFixOracle {
         return l.elements().stream().anyMatch(v -> !(v instanceof CompoundTag c) || !c.children().isEmpty());
     }
 
-    private static boolean interactive(Tag value) {
+    static boolean interactive(Tag value) {
         return switch (value) {
             case CompoundTag c -> c.children().keySet().stream().anyMatch(INTERACTIVE::contains)
                     || c.children().values().stream().anyMatch(HistoricalTerrainDataFixOracle::interactive);

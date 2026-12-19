@@ -1,0 +1,136 @@
+package calcite.oracle;
+
+import calcite.data.JsonReader;
+import calcite.wire.MinecraftProtocol;
+import calcite.wire.NbtCodec.*;
+import calcite.world.CommandSnbtPrefix;
+import calcite.world.HistoricalBlockState;
+import calcite.world.HistoricalStructureData;
+
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/** Detached templates with ordinary typed block entity or entity data. */
+final class HistoricalStructureDataFixOracle {
+    private static final Set<String> UNPORTABLE_BLOCKS = Set.of("skull","beehive","decorated_pot","end_gateway");
+    private HistoricalStructureDataFixOracle() {}
+
+    static Map<String,Object> run(Map<String,Object> input,List<byte[]> blobs) {
+        try {
+            var decoded = SavedDataFixOracle.decode(input,blobs);
+            var root = decoded.root();
+            var fields = root.children();
+            int from = decoded.version();
+            int to = MinecraftProtocol.DATA_VERSION;
+            if (from < HistoricalBlockState.FIRST_VERSION || from >= to
+                    || !triple(fields.get("size"),true) || !(fields.get("blocks") instanceof ListTag blocks)
+                    || HistoricalTerrainDataFixOracle.interactive(root)) throw outside();
+
+            int last = -1;
+            boolean nbt = false;
+            for (Tag value : blocks.elements()) {
+                if (!(value instanceof CompoundTag row) || !triple(row.children().get("pos"),false)
+                        || !(row.children().get("state") instanceof IntTag state) || state.value() < 0)
+                    throw outside();
+                last = Math.max(last,state.value());
+                if (row.children().containsKey("nbt")) {
+                    if (!(row.children().get("nbt") instanceof CompoundTag typed) || !supportedBlock(typed,from)) throw outside();
+                    nbt = true;
+                }
+            }
+            if (fields.containsKey("entities")) {
+                if (!(fields.get("entities") instanceof ListTag entities)) throw outside();
+                for (Tag value : entities.elements()) {
+                    if (!(value instanceof CompoundTag row) || !triple(row.children().get("blockPos"),false)
+                            || !supportedEntity(row.children().get("nbt"),from))
+                        throw outside();
+                    nbt = true;
+                }
+            }
+            if (!nbt) throw outside();
+            if (fields.containsKey("palettes")) {
+                if (!(fields.get("palettes") instanceof ListTag all) || all.elements().isEmpty()) throw outside();
+                for (Tag palette : all.elements()) if (!palette(palette,last)) throw outside();
+                if (fields.containsKey("palette") && !palette(fields.get("palette"),-1)) throw outside();
+            } else if (!palette(fields.get("palette"),last)) throw outside();
+
+            CompoundTag fixed = HistoricalStructureData.upgrade(root,from,to);
+            if (fixed.equals(root)) throw outside();
+            return Map.of("snbt",CommandSnbtPrefix.print(fixed));
+        } catch (IllegalArgumentException malformed) {
+            throw outside();
+        }
+    }
+
+    private static String id(CompoundTag record) {
+        if (!(record.children().get("id") instanceof StringTag name)) return "";
+        String id = name.value();
+        return id.startsWith("minecraft:") ? id.substring("minecraft:".length()) : id.startsWith(":") ? id.substring(1) : id;
+    }
+
+    private static boolean supportedBlock(CompoundTag block,int from) {
+        String kind = id(block);
+        if (kind.isEmpty() || kind.indexOf(':') >= 0 || UNPORTABLE_BLOCKS.contains(kind)) return false;
+        if (kind.equals("mob_spawner") && from < 2831) return false;
+        if ((kind.equals("chest") || kind.equals("trapped_chest")) && block.children().containsKey("Items"))
+            return false;
+        if (kind.equals("sign") || kind.equals("hanging_sign")) return simpleSign(block,from);
+        if (kind.equals("banner") && block.children().get("CustomName") instanceof StringTag name && from < 4290) {
+            try { JsonReader.parseTree(name.value()); }
+            catch (IllegalArgumentException invalid) { return false; }
+        }
+        return true;
+    }
+
+    private static boolean simpleSign(CompoundTag sign,int from) {
+        var fields = sign.children();
+        for (int i = 1; i <= 4; i++)
+            for (String key : List.of("Text"+i,"FilteredText"+i))
+                if (!simpleLine(fields.get(key),from)) return false;
+        for (String key : List.of("front_text","back_text")) {
+            if (!fields.containsKey(key)) continue;
+            if (!(fields.get(key) instanceof CompoundTag side)) return false;
+            for (String lines : List.of("messages","filtered_messages")) {
+                if (!side.children().containsKey(lines)) continue;
+                if (!(side.children().get(lines) instanceof ListTag list)) return false;
+                if (!list.elements().stream().allMatch(line -> simpleLine(line,from))) return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean simpleLine(Tag line,int from) {
+        if (line == null) return true;
+        if (from >= 4290) return line instanceof StringTag || line instanceof CompoundTag c
+                && c.children().size() == 1 && c.children().get("text") instanceof StringTag;
+        if (!(line instanceof StringTag text)) return false;
+        try {
+            Object value = JsonReader.parseTree(text.value());
+            return value instanceof String || value instanceof Map<?,?> map && map.size() == 1 && map.get("text") instanceof String;
+        } catch (IllegalArgumentException malformed) { return false; }
+    }
+
+    private static boolean supportedEntity(Tag raw,int from) {
+        if (!HistoricalTerrainDataFixOracle.supportedEntity(raw,from) || !(raw instanceof CompoundTag entity)) return false;
+        String kind = id(entity);
+        if (kind.equals("area_effect_cloud") || kind.equals("spawner_minecart") && from < 2831) return false;
+        if (kind.equals("frog") && from < 3087 && entity.children().get("Variant") instanceof IntTag n)
+            return n.value() >= 0 && n.value() <= 2;
+        return true;
+    }
+
+    private static boolean palette(Tag tag,int last) {
+        return tag instanceof ListTag list && last < list.elements().size()
+                && list.elements().stream().allMatch(v -> v instanceof CompoundTag);
+    }
+
+    private static boolean triple(Tag value,boolean positive) {
+        return value instanceof ListTag list && list.elements().size() == 3
+                && list.elements().stream().allMatch(x -> x instanceof IntTag n && (!positive || n.value() > 0));
+    }
+
+    private static UnsupportedOperationException outside() {
+        return new UnsupportedOperationException("outside the historical typed structure slice");
+    }
+}

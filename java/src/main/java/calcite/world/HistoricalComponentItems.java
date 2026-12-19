@@ -493,6 +493,11 @@ public final class HistoricalComponentItems {
             return (CompoundTag)HistoricalModernData.item(result,from,to);
         }
         int end = Math.min(to,4769);
+        if (from < 4541 && end >= 4541 && qualified(string(result.children().get("id"))).equals("minecraft:chain")) {
+            var named = new LinkedHashMap<>(result.children());
+            named.put("id",new StringTag("minecraft:iron_chain"));
+            result = new CompoundTag(named);
+        }
         if (result.children().get("components") instanceof CompoundTag components) {
             var c = new LinkedHashMap<>(components.children());
             if (end > from) {
