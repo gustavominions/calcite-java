@@ -23,11 +23,15 @@ parser.add_argument("schema", type=pathlib.Path, help="TOML schema path, or - to
 parser.add_argument("java", type=pathlib.Path)
 parser.add_argument("--check", action="store_true")
 parser.add_argument("--reference", choices=SCHEMA_HASHES, help="Verify the schema's pinned reference (requires --check)")
+parser.add_argument("--catalog", choices=("baseline", "synced"), default="baseline",
+                    help="Select the generated Java catalog class")
 args = parser.parse_args()
 if args.reference and not args.check:
     parser.error("--reference requires --check")
 raw = sys.stdin.buffer.read() if args.schema == pathlib.Path("-") else args.schema.read_bytes()
 schema_hash = hashlib.sha256(raw).hexdigest()
+if args.catalog == "synced" and schema_hash != SCHEMA_HASHES["faf2c24c"]:
+    raise SystemExit("Synced catalog requires the pinned faf2c24c schema")
 if args.reference:
     manifest, _ = load_manifest(args.reference)
     expected = SCHEMA_HASHES[args.reference]
@@ -121,6 +125,8 @@ j += '''
     }
 }
 '''
+if args.catalog == "synced":
+    j = j.replace("CalciteV1Catalog", "CalciteV1SyncedCatalog")
 if args.check:
     if not args.java.is_file() or args.java.read_text(encoding="utf-8") != j:
         reference = f" for reference {args.reference}" if args.reference else ""

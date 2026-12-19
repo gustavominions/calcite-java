@@ -350,3 +350,9 @@ calx build --release src/worldgen_density_1197.calx -o /tmp/worldgen-density-119
 
 This is a detached ABI slice, not native/Wasm loading, a live generation
 callback, custom data-pack evaluation or general named density support.
+
+The separately generated `CalciteV1SyncedCatalog` records the `faf2c24c`
+schema, including the moderation capability and functions 199 through 204.
+Generate it with `--catalog synced` and the pinned schema. The active runtime
+still uses `CalciteV1Catalog` and its baseline ABI. The additional metadata
+does not enable those calls.
