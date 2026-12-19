@@ -59,10 +59,15 @@ public final class CalciteV1EndpointSession implements AutoCloseable {
 
     /** Shared owner-thread services for explicitly bound global invocations. */
     public record Services(CalciteV1PermissionService permissions, CalciteV1DataService data,
-                           CalciteV1GlobalTaskService tasks, WorldLifecycleBinding worldLifecycle) {
+                           CalciteV1GlobalTaskService tasks, WorldLifecycleBinding worldLifecycle,
+                           CalciteV1Commands commands) {
         public Services(CalciteV1PermissionService permissions, CalciteV1DataService data,
                         CalciteV1GlobalTaskService tasks) {
-            this(permissions, data, tasks, null);
+            this(permissions, data, tasks, null, null);
+        }
+        public Services(CalciteV1PermissionService permissions, CalciteV1DataService data,
+                        CalciteV1GlobalTaskService tasks, WorldLifecycleBinding worldLifecycle) {
+            this(permissions, data, tasks, worldLifecycle, null);
         }
         public Services {
             Objects.requireNonNull(permissions); Objects.requireNonNull(data); Objects.requireNonNull(tasks);
@@ -70,8 +75,12 @@ public final class CalciteV1EndpointSession implements AutoCloseable {
     }
 
     /** The output is publishable data only; a negative status keeps logs but drops staged output. */
-    public record Result(int status, byte[] output, List<CalciteV1Core.Log> logs) {
-        public Result { output = output.clone(); logs = List.copyOf(logs); }
+    public record Result(int status, byte[] output, List<CalciteV1Core.Log> logs,
+                         List<CalciteV1Commands.Reply> replies) {
+        public Result(int status, byte[] output, List<CalciteV1Core.Log> logs) {
+            this(status, output, logs, List.of());
+        }
+        public Result { output = output.clone(); logs = List.copyOf(logs); replies = List.copyOf(replies); }
         @Override public byte[] output() { return output.clone(); }
     }
 
@@ -130,6 +139,28 @@ public final class CalciteV1EndpointSession implements AutoCloseable {
         require(State.LOADED);
         if (input.length > MAX_INPUT) throw new IllegalArgumentException("fixture endpoint input too large");
         return run(Phase.CALL, kind, target, input, hooks.call(), null, tick);
+    }
+
+    /** Invoke a committed command for a live player on that player's owning region. */
+    public Result playerCommand(CalciteV1AdmissionView.Region region, CalciteV1PlayerView players,
+                                long player, long target, byte[] input, long tick) {
+        require(State.LOADED);
+        var subject = Objects.requireNonNull(players).session(CalciteV1.Scope.REGION.code(), player);
+        if (subject == null || subject.departing() || !Objects.requireNonNull(region).owns(subject))
+            throw new IllegalArgumentException("command sender is outside the owning region");
+        if (!new CalciteV1.Handle(target).isKind(16) || input.length > MAX_INPUT)
+            throw new IllegalArgumentException("invalid command");
+        return run(Phase.CALL, 1, target, input, hooks.call(), null, tick,
+                new RegionBinding(players, new CalciteV1AdmissionView(region, null), null));
+    }
+
+    /** Global command invoked by a player, with the authoritative player directory. */
+    public Result globalPlayerCommand(CalciteV1PlayerView players, long player, long target, byte[] input, long tick) {
+        require(State.LOADED);
+        var subject = Objects.requireNonNull(players).session(CalciteV1.Scope.GLOBAL.code(), player);
+        if (subject == null || subject.departing() || !new CalciteV1.Handle(target).isKind(16) || input.length > MAX_INPUT)
+            throw new IllegalArgumentException("invalid global command sender");
+        return run(Phase.CALL, 1, target, input, hooks.call(), null, tick, new RegionBinding(players, null, null, true));
     }
 
     /** A single owner-region join or quit delivery. Edits publish only on successful return. */
@@ -207,7 +238,11 @@ public final class CalciteV1EndpointSession implements AutoCloseable {
     }
 
     private record RegionBinding(CalciteV1PlayerView players, CalciteV1AdmissionView admission,
-                                 CalciteV1Core.EventState edits) {}
+                                 CalciteV1Core.EventState edits, boolean global) {
+        private RegionBinding(CalciteV1PlayerView players, CalciteV1AdmissionView admission, CalciteV1Core.EventState edits) {
+            this(players, admission, edits, false);
+        }
+    }
 
     public Result unload() {
         return unload(0);
@@ -235,21 +270,23 @@ public final class CalciteV1EndpointSession implements AutoCloseable {
             retire();
             throw new IllegalStateException("fixture endpoint token budget exhausted");
         }
-        var token = CalciteV1.ContextToken.make(region == null ? CalciteV1.Scope.GLOBAL : CalciteV1.Scope.REGION,
+        var token = CalciteV1.ContextToken.make(region == null || region.global() ? CalciteV1.Scope.GLOBAL : CalciteV1.Scope.REGION,
                 phase == Phase.LOAD, ++serial, 0);
         var invocation = new CalciteV1.Invocation(token, granted, features);
-        var worlds = services == null || region != null ? null : services.worldLifecycle();
+        var worlds = services == null || region != null && !region.global() ? null : services.worldLifecycle();
         inCall = true;
         try (var permissions = services == null ? null : services.permissions().begin(invocation, plugin);
              var data = services == null ? null : openData(invocation,input);
              var tasks = services == null ? null : services.tasks().begin(invocation,plugin,tick,input);
+             var commands = services == null || services.commands() == null ? null : services.commands().begin(invocation, plugin);
              var lifecycle = worlds == null ? null : CalciteV1WorldLifecycle.begin(worlds.snapshot(), invocation, plugin);
              var core = CalciteV1Core.serviceLoan(invocation,plugin,input,targets,staged,
                      permissions==null?null:permissions.records(),data==null?null:data.records(),
                      tasks==null?null:tasks.records(), worlds==null?null:worlds.directory().get(),
                      region==null?null:region.players(), region==null?null:region.admission(),
-                     region!=null, region==null?null:region.edits())) {
+                     region!=null && region.edits()!=null, region==null?null:region.edits())) {
             if (lifecycle != null) core.bindWorldLifecycle(lifecycle);
+            if (commands != null) core.bindCommands(commands);
             int status = hook.invoke(new Invocation(phase, token, kind, target, input.length), core);
             if (phase == Phase.UNLOAD && status == CalciteV1.UNSUPPORTED) status = CalciteV1.OK;
             if (lifecycle != null) {
@@ -257,7 +294,8 @@ public final class CalciteV1EndpointSession implements AutoCloseable {
                 if (status >= 0 && !batch.proposals().isEmpty() && !worlds.accept(batch))
                     return new Result(-12, EMPTY, core.logs());
             }
-            var result=new Result(status,status>=0?core.output():EMPTY,core.logs());
+            var replies = commands == null ? List.<CalciteV1Commands.Reply>of() : commands.finish(status >= 0);
+            var result=new Result(status,status>=0?core.output():EMPTY,core.logs(),replies);
             if (status>=0 && services!=null) {
                 data.finish(true);
                 tasks.finish(true);
@@ -283,6 +321,7 @@ public final class CalciteV1EndpointSession implements AutoCloseable {
             services.tasks().forgetPlugin(plugin);
             services.permissions().forgetPlugin(plugin);
             services.data().forgetPlugin(plugin);
+            if (services.commands() != null) services.commands().forgetPlugin(plugin);
         }
     }
 

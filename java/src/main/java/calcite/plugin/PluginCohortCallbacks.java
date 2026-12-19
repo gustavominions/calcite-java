@@ -48,6 +48,8 @@ public final class PluginCohortCallbacks implements PreparedCohortService.AfterT
     @Override public Optional<List<byte[]>> command(PreparedCohortService.Player player, String command) throws IOException {
         return next.command(player, command);
     }
+    @Override public calcite.wire.CommandTreePacket.Tree commandTree(PreparedCohortService.Player player,
+            calcite.wire.CommandTreePacket.Tree stock) { return next.commandTree(player, stock); }
 
     @Override public boolean continuePlaying(long tick, List<PreparedCohortService.Player> players) throws IOException {
         var current = new LinkedHashMap<UUID, PreparedCohortService.Player>();

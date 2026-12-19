@@ -4,6 +4,7 @@ import calcite.command.StockCommandTree;
 import calcite.game.PlayerEffects;
 import calcite.plugin.PluginEvent;
 import calcite.plugin.PluginHost;
+import calcite.plugin.CohortPluginProvider;
 import calcite.runtime.LiveBlockPublications;
 import calcite.runtime.PlayerPlacement;
 import calcite.runtime.PreparedCohortService;
@@ -44,6 +45,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.ServiceLoader;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -55,16 +57,17 @@ import java.util.random.RandomGenerator;
 final class OnlineServer {
     static final String HELP = """
         java -jar calcite-java.jar --play --world DIR --assets DIR [--host HOST] [--port PORT]
-          [--players COUNT] [--ticks COUNT] [--trusted-plugin ID=JAR]...
+          [--players COUNT] [--ticks COUNT] [--trusted-plugin ID=JAR]... [--wasm-plugin ID=FILE]...
         Assets directory must contain registry-wire-779.bin, surface.json.gz, carvers.json.gz,
         features.gz, structures.json.gz, server-26.4.1.jar, recipe-properties.tsv,
         stonecutter.tsv and recipe-book.tsv. The world must already exist.
         Online authentication requires access to the Mojang session service.
         Plugins are trusted local Java code. Defaults are 127.0.0.1:25565 and 20 players.
+        WebAssembly plugins require the optional Chicory runtime and receive events, commands and persistence capabilities.
         """;
 
     private record Options(Path world, Path assets, String host, int port, int players, long ticks,
-                           Map<String, Path> plugins) {}
+                           Map<String, Path> plugins,Map<String,Path> wasm) {}
 
     private static Options options(String[] args) {
         Path world = null, assets = null;
@@ -72,10 +75,11 @@ final class OnlineServer {
         int port = 25565, players = 20;
         long ticks = Long.MAX_VALUE;
         var plugins = new LinkedHashMap<String, Path>();
+        var wasm = new LinkedHashMap<String,Path>();
         var seen = new HashSet<String>();
         for (int i = 0; i < args.length; i++) {
             String key = args[i];
-            if (!key.equals("--trusted-plugin") && !seen.add(key)) throw new IllegalArgumentException("duplicate " + key);
+            if (!key.equals("--trusted-plugin")&&!key.equals("--wasm-plugin") && !seen.add(key)) throw new IllegalArgumentException("duplicate " + key);
             if (++i >= args.length || args[i].isBlank() || args[i].startsWith("--"))
                 throw new IllegalArgumentException("missing value for " + key);
             String value = args[i];
@@ -86,10 +90,11 @@ final class OnlineServer {
                 case "--port" -> port = Integer.parseInt(value);
                 case "--players" -> players = Integer.parseInt(value);
                 case "--ticks" -> ticks = Long.parseLong(value);
-                case "--trusted-plugin" -> {
+                case "--trusted-plugin", "--wasm-plugin" -> {
                     int at = value.indexOf('=');
+                    var target=key.equals("--wasm-plugin")?wasm:plugins;
                     if (at <= 0 || at == value.length() - 1 ||
-                            plugins.putIfAbsent(value.substring(0, at), Path.of(value.substring(at + 1))) != null)
+                            target.putIfAbsent(value.substring(0, at), Path.of(value.substring(at + 1))) != null)
                         throw new IllegalArgumentException("expected unique ID=JAR");
                 }
                 default -> throw new IllegalArgumentException("unknown option " + key);
@@ -97,7 +102,9 @@ final class OnlineServer {
         }
         if (world == null || assets == null || port < 0 || port > 65535 || players < 2 || players > 64 || ticks < 1)
             throw new IllegalArgumentException("world, assets or limits invalid");
-        return new Options(world, assets, host, port, players, ticks, Map.copyOf(plugins));
+        if(wasm.keySet().stream().anyMatch(plugins::containsKey))throw new IllegalArgumentException("duplicate plugin ID");
+        return new Options(world, assets, host, port, players, ticks,
+                java.util.Collections.unmodifiableMap(plugins),java.util.Collections.unmodifiableMap(wasm));
     }
 
     static int run(String[] args) {
@@ -191,11 +198,19 @@ final class OnlineServer {
                         return Optional.of(List.copyOf(packets));
                     }
                 };
+                PreparedCohortService.AfterTick callbacks=observer;
+                if(!opts.wasm.isEmpty()){
+                    var providers=ServiceLoader.load(CohortPluginProvider.class).stream().toList();
+                    if(providers.size()!=1)throw new IOException("exactly one WebAssembly cohort provider is required");
+                    var modules=opts.wasm.entrySet().stream().map(e->new CohortPluginProvider.Module(
+                            e.getKey(),e.getValue(),(1L<<0)|(1L<<1)|(1L<<4),1L)).toList();
+                    callbacks=providers.getFirst().get().wrap(modules,opts.world.resolve("wasm-plugin-data"),observer);
+                }
                 PreparedJoinPresentation.OwnerSource presentation = (ack, placed) -> view(opts.players, count.get(), rate, update, catalog, placed);
                 plugins.dispatch(event("server_started", Map.of()));
                 System.out.println("Online server listening on " + listener.boundAddress());
                 var result = PreparedCohortService.runWithTicketedWorld(listener, opts.world, registry, verifier, policy,
-                        presentation, observer, factory, publications);
+                        presentation, callbacks, factory, publications);
                 System.out.println("Stopped after " + result.ticks() + " ticks.");
             }
         }

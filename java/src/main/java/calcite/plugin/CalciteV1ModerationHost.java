@@ -75,6 +75,8 @@ public final class CalciteV1ModerationHost {
             @Override public boolean allowPlayer(UUID id) { return !banned(id) && next.allowPlayer(id); }
             @Override public java.util.Optional<java.util.List<byte[]>> command(PreparedCohortService.Player player,
                     String command) throws IOException { return next.command(player, command); }
+            @Override public calcite.wire.CommandTreePacket.Tree commandTree(PreparedCohortService.Player player,
+                    calcite.wire.CommandTreePacket.Tree stock) { return next.commandTree(player, stock); }
             @Override public java.util.List<PreparedCohortService.Transfer> transfers(long tick,
                     List<PreparedCohortService.Player> players) throws IOException { return next.transfers(tick, players); }
             @Override public void transferred(PreparedCohortService.TransferResult result) throws IOException {

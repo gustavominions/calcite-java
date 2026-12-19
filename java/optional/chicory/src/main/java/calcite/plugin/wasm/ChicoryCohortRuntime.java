@@ -1,8 +1,11 @@
 package calcite.plugin.wasm;
 
 import calcite.plugin.*;
+import calcite.command.StockCommandTree;
 import calcite.runtime.PreparedCohortService;
 import calcite.wire.NbtCodec;
+import calcite.wire.PlayChatPresentation;
+import calcite.wire.CommandTreePacket;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.*;
@@ -19,6 +22,7 @@ public final class ChicoryCohortRuntime implements PreparedCohortService.AfterTi
     private long nextPlayer = 1;
     private ChicoryPluginHost host;
     private CalciteV1DataService data;
+    private Set<String> stockRoots;
     private Thread owner;
     private long tick;
     private boolean stopped;
@@ -46,7 +50,10 @@ public final class ChicoryCohortRuntime implements PreparedCohortService.AfterTi
             UUID id = identities.get(handle);
             return id == null ? null : new CalciteV1PermissionService.Subject(id, 0);
         }, null);
-        var services = new CalciteV1EndpointSession.Services(permissions, data, new CalciteV1GlobalTaskService(65536));
+        var commands = new CalciteV1Commands(permissions);
+        stockRoots = CalciteV1Commands.roots(StockCommandTree.ordinary(0));
+        var services = new CalciteV1EndpointSession.Services(permissions, data,
+                new CalciteV1GlobalTaskService(65536), null, commands);
         host = new ChicoryPluginHost(services);
         for (var module : modules) {
             try {
@@ -138,7 +145,38 @@ public final class ChicoryCohortRuntime implements PreparedCohortService.AfterTi
             List<PreparedCohortService.Player> players) throws IOException { return next.transfers(tick, players); }
     @Override public void transferred(PreparedCohortService.TransferResult result) throws IOException { next.transferred(result); }
     @Override public Optional<List<byte[]>> command(PreparedCohortService.Player player, String command) throws IOException {
+        if (host != null && online.containsKey(player.id())) {
+            var live = online.get(player.id());
+            long h = handle(live.id());
+            var region = CalciteV1AdmissionView.Region.forOwner(0, world(live.dimension()));
+            var delivery = host.command(command, CalciteV1Commands.Source.player(h), stockRoots, region, view(Set.of()), tick);
+            if (delivery.isPresent()) {
+                var packets = new ArrayList<byte[]>();
+                for (var reply : delivery.orElseThrow().replies()) {
+                    var tag = NbtCodec.readNetwork(reply.text());
+                    if (reply.failure()) {
+                        if (tag instanceof NbtCodec.StringTag s)
+                            tag = new NbtCodec.CompoundTag(Map.of("text", s, "color", new NbtCodec.StringTag("red")));
+                        else if (tag instanceof NbtCodec.ListTag l)
+                            tag = new NbtCodec.CompoundTag(Map.of("text", new NbtCodec.StringTag(""),
+                                    "color", new NbtCodec.StringTag("red"), "extra", l));
+                        else
+                            tag = new NbtCodec.CompoundTag(Map.of("text", new NbtCodec.StringTag(""),
+                                    "color", new NbtCodec.StringTag("red"),
+                                    "extra", new NbtCodec.ListTag(tag.type(), List.of(tag))));
+                    }
+                    packets.add(new PlayChatPresentation.SystemMessage(tag, false).encode());
+                }
+                return Optional.of(List.copyOf(packets));
+            }
+        }
         return next.command(player, command);
+    }
+
+    /** Merge commands into a stock tree before sending it to this live player. */
+    public CommandTreePacket.Tree commandTree(PreparedCohortService.Player player, CommandTreePacket.Tree stock) {
+        if (host == null) return stock;
+        return host.commandTree(stock, CalciteV1Commands.Source.player(handle(player.id())));
     }
 
     @Override public void stopped() throws IOException {

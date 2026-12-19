@@ -105,8 +105,15 @@ public final class CalciteV1Core implements AutoCloseable {
     }
 
     private PermissionRecords permissionRecords;
+    private CalciteV1Commands.Loan commands;
     private CalciteV1Moderation.Transaction moderation;
     private CalciteV1WorldLifecycle.Transaction worldLifecycle;
+
+    void bindCommands(CalciteV1Commands.Loan loan) {
+        requireActive();
+        if (commands != null) throw new IllegalStateException("commands already bound");
+        commands = Objects.requireNonNull(loan);
+    }
 
     /** Attach a trusted, invocation-bound dynamic world snapshot before entering the guest. */
     public void bindWorldLifecycle(CalciteV1WorldLifecycle.Transaction transaction) {
@@ -310,6 +317,7 @@ public final class CalciteV1Core implements AutoCloseable {
         if (id == 196 && !(eventEdits instanceof EventClock)) return CalciteV1.UNSUPPORTED;
         if (id >= 85 && id <= 87 && sessionRecords == null) return CalciteV1.UNSUPPORTED;
         if (id == 90 && taskRecords == null) return CalciteV1.UNSUPPORTED;
+        if ((id == 80 || id == 81) && commands == null) return CalciteV1.UNSUPPORTED;
         if ((id == 83 || id == 84 || id == 171) && permissionRecords == null) return CalciteV1.UNSUPPORTED;
         if (id >= 199 && id <= 201 && worldLifecycle == null) return CalciteV1.UNSUPPORTED;
         if (id >= 202 && id <= 204 && moderation == null) return CalciteV1.UNSUPPORTED;
@@ -320,7 +328,7 @@ public final class CalciteV1Core implements AutoCloseable {
             case 85, 86, 202 -> 7;
             case 90 -> 8;
             case 3, 5, 6, 7, 12, 33, 38, 67, 135, 170, 174, 196 -> 2;
-            case 4, 25, 26, 27, 28, 31, 36, 51, 52, 74, 83, 84, 171 -> 3;
+            case 4, 25, 26, 27, 28, 31, 36, 51, 52, 74, 80, 81, 83, 84, 171 -> 3;
             case 66, 69, 70, 77, 203, 204 -> 4;
             default -> -1;
         };
@@ -362,6 +370,8 @@ public final class CalciteV1Core implements AutoCloseable {
             case 76 -> eventEdits != null ? eventEdits.cancelled()
                     : joinQuitEvent ? 0 : CalciteV1.WRONG_PHASE;
             case 77 -> eventEdits == null ? CalciteV1.UNSUPPORTED : eventSetField(memory, args[0], args[1], args[2], args[3]);
+            case 80 -> commandRegister(memory, args[0], args[1], args[2]);
+            case 81 -> commandReply(memory, args[0], args[1], args[2]);
             case 83, 84, 171 -> permissionRecord(id, memory, args);
             case 85, 86, 87 -> sessionRecord(id, memory, args);
             case 90 -> scheduleTask(memory, args);
@@ -380,6 +390,21 @@ public final class CalciteV1Core implements AutoCloseable {
             case 202, 203, 204 -> moderationRecord(id, memory, args);
             default -> throw new AssertionError(id);
         };
+    }
+
+    private int commandRegister(byte[] memory, long pointer, long length, long out) {
+        if (!fits(memory, pointer, length) || !fits(memory, out, Long.BYTES) || length > 1_048_576)
+            return BAD_ARGUMENT;
+        byte[] spec = length == 0 ? new byte[0] : Arrays.copyOfRange(memory, (int) pointer, (int) (pointer + length));
+        var result = commands.register(spec);
+        if (result.status() >= 0) writeWord(memory, out, result.handle());
+        return result.status();
+    }
+
+    private int commandReply(byte[] memory, long pointer, long length, long failure) {
+        if (failure != 0 && failure != 1 || length > 1_048_576 || !fits(memory, pointer, length)) return BAD_ARGUMENT;
+        byte[] text = length == 0 ? new byte[0] : Arrays.copyOfRange(memory, (int) pointer, (int) (pointer + length));
+        return commands.reply(text, failure != 0);
     }
 
     private int moderationRecord(int id, byte[] memory, long[] args) {

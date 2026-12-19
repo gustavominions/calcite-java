@@ -40,6 +40,7 @@ import java.util.function.BooleanSupplier;
 import java.util.function.IntSupplier;
 import java.util.function.LongSupplier;
 import java.util.function.Predicate;
+import java.util.function.BiFunction;
 
 /** One explicit headless admission to a prepared saved Overworld. It never opens a listener. */
 public final class PreparedWorldPlay implements AutoCloseable {
@@ -96,6 +97,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
     private PreparedLocalPresence localPresence; // Configured only before local admission.
     private PeerInput peerInput;
     private PeerCommand peerCommand;
+    private BiFunction<PreparedCohortService.Player,calcite.wire.CommandTreePacket.Tree,calcite.wire.CommandTreePacket.Tree> commandTree;
     private PreparedCohortService.TicketedWorld ticketWorld;
     private TicketedStockLevel ticketLevel;
     private StockPlayInventoryOwner stockInventory;
@@ -266,6 +268,13 @@ public final class PreparedWorldPlay implements AutoCloseable {
         var position = PlayJoinBootstrap.readPosition(PlayMotionBinding.encodeTeleport(teleport));
         var presentation = Objects.requireNonNull(packets.snapshot(source, prepared, joined, position));
         var bootstrap = presentation.bootstrap();
+        if(commandTree!=null){
+            var player=new PreparedCohortService.Player(source.profile().id(),source.profile().name(),joined.entityId(),
+                    joined.dimension(),motion.snapshot());
+            var tree=Objects.requireNonNull(commandTree.apply(player,bootstrap.commands()));
+            bootstrap=new PlayJoinBootstrap.Bootstrap(bootstrap.prefix(),bootstrap.recipes(),bootstrap.permissions(),tree,
+                    bootstrap.bookSettings(),bootstrap.book(),bootstrap.position(),bootstrap.data());
+        }
         if (savedRecipes != null) {
             if (finalized.get() == null) throw new ProtocolException("saved recipe continuity requires verified Play");
             savedRecipeBook = PreparedSavedRecipeBook.restore(prepared, source, joined, savedRecipes.catalog());
@@ -586,6 +595,12 @@ public final class PreparedWorldPlay implements AutoCloseable {
     void withCohortCommand(PeerCommand command){
         if(peerUsed.get()||peerCommand!=null)throw new IllegalStateException("cohort command already bound");
         peerCommand=Objects.requireNonNull(command);
+    }
+
+    void withCohortCommandTree(BiFunction<PreparedCohortService.Player,calcite.wire.CommandTreePacket.Tree,
+            calcite.wire.CommandTreePacket.Tree> tree){
+        if(peerUsed.get()||commandTree!=null)throw new IllegalStateException("cohort command tree already bound");
+        commandTree=Objects.requireNonNull(tree);
     }
 
     void withCohortInput(PeerInput input){

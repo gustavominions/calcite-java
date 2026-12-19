@@ -61,6 +61,10 @@ public final class PreparedCohortService {
         default void transferred(TransferResult result)throws IOException {}
         /** Execute an unsigned command for this verified player on the world owner. */
         default Optional<List<byte[]>> command(Player player,String command)throws IOException { return Optional.empty(); }
+        /** Project the commands visible to a newly admitted player. Runs on the world owner. */
+        default calcite.wire.CommandTreePacket.Tree commandTree(Player player,calcite.wire.CommandTreePacket.Tree stock) {
+            return stock;
+        }
     }
 
     /** Created, ticked and closed on the shared world owner thread. */
@@ -217,6 +221,7 @@ public final class PreparedCohortService {
                                     var source=owner.peerState().orElse(null);
                                     return source==null?Optional.empty():afterTick.command(player(source),command);
                                 });
+                                owner.withCohortCommandTree(afterTick::commandTree);
                                 return owner;
                             })),owner->gates.publish(slot,owner));
                             connection.run(session,factory);

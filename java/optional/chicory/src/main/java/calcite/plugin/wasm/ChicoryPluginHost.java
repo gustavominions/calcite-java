@@ -48,6 +48,10 @@ public final class ChicoryPluginHost implements AutoCloseable {
         @Override public byte[] output() { return output.clone(); }
     }
 
+    public record CommandDelivery(int status, List<CalciteV1Commands.Reply> replies, List<CalciteV1Core.Log> logs) {
+        public CommandDelivery { replies = List.copyOf(replies); logs = List.copyOf(logs); }
+    }
+
     private record Loaded(ChicoryEndpoint endpoint, CalciteV1EventRegistration.Plan plan) {}
     private final Thread owner = Thread.currentThread();
     private final CalciteV1EndpointSession.Services services;
@@ -169,6 +173,39 @@ public final class ChicoryPluginHost implements AutoCloseable {
             }
             return cancelled;
         } finally { busy = false; }
+    }
+
+    /** Resolve against the current registrations and execute exactly one authorized command. */
+    public Optional<CommandDelivery> command(String line, CalciteV1Commands.Source source, Set<String> stockRoots,
+            CalciteV1AdmissionView.Region region, CalciteV1PlayerView players, long tick) {
+        idle();
+        if (!started || tick < now) throw new IllegalStateException("invalid command phase");
+        if (services.commands() == null) return Optional.empty();
+        var resolved = services.commands().resolve(line, source, stockRoots);
+        if (resolved.isEmpty()) return Optional.empty();
+        var command = resolved.orElseThrow();
+        var loaded = plugins.get(command.plugin());
+        if (loaded == null) return Optional.empty();
+        busy = true;
+        try {
+            now = tick;
+            var result = loaded.endpoint().command(command.global(), region, players, source.player(),
+                    command.handle(), command.input(), tick);
+            return Optional.of(new CommandDelivery(result.status(), result.replies(), result.logs()));
+        } catch (RuntimeException failure) {
+            plugins.remove(command.plugin());
+            try { loaded.endpoint().close(); }
+            catch (RuntimeException closeFailure) { failure.addSuppressed(closeFailure); }
+            return Optional.of(new CommandDelivery(-19, List.of(), List.of()));
+        } finally { busy = false; }
+    }
+
+    /** Project the active commands onto the stock tree for this sender. */
+    public calcite.wire.CommandTreePacket.Tree commandTree(calcite.wire.CommandTreePacket.Tree stock,
+                                                           CalciteV1Commands.Source source) {
+        idle();
+        if (!started || services.commands() == null) return stock;
+        return services.commands().merge(stock, source);
     }
 
     /** Dispatch join or quit and return the last accepted announcement component. */

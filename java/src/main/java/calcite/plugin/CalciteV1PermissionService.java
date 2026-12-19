@@ -47,6 +47,16 @@ public final class CalciteV1PermissionService {
 
     public long version() { requireOwner(); return permissions.version(); }
 
+    /** Resolve a live command sender using the same provider and defaults as permission_check. */
+    public boolean allows(long player, String node) {
+        requireIdle();
+        if (node == null || node.isEmpty()) return node != null;
+        if (!PluginPermissions.validNode(node)) return false;
+        Subject subject = players.apply(player);
+        return subject != null && permissions.allows(node, subject.operatorLevel(),
+                Objects.requireNonNull(provider.answer(player, subject.uuid(), node)));
+    }
+
     private void requireOwner() {
         if (Thread.currentThread() != owner) throw new IllegalStateException("permission service thread mismatch");
     }

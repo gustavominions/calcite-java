@@ -1,4 +1,14 @@
-# Experimental bounded calcite_v1 Wasm endpoint
+# Optional calcite_v1 Wasm runtime
+
+The optional module also provides the online cohort runtime through `ServiceLoader`.
+Put the module and its Chicory dependencies on the server classpath, then use
+`--play ... --wasm-plugin ID=FILE` for each explicitly approved module. The
+online entry grants events, commands and persistence with the core feature.
+The provider rejects oversized modules and unsupported command parsers. The
+command tree is projected for each player at join. World mutation and regional
+task ownership remain incomplete.
+
+## Endpoint fixtures
 
 This optional Java 21 module runs a small **straight-line** subset of calcite_v1 WebAssembly through the Chicory 1.7.5 interpreter. It is deliberately absent from the normal server build, has no plugin-directory scanner, and must not be used to accept untrusted production plugins. It neither loads native code nor replaces the upstream Wasmtime runtime.
 
