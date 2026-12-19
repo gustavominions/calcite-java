@@ -3,6 +3,10 @@ package calcite.runtime;
 import calcite.game.ChunkTickets;
 import calcite.game.ChunkTickets.Ticket;
 import calcite.game.ChunkTickets.Type;
+import calcite.game.ChunkDistanceManager;
+import calcite.wire.NbtCodec.*;
+import calcite.world.ChunkPos;
+import java.io.IOException;
 import java.util.*;
 
 /**
@@ -14,6 +18,38 @@ final class TicketSavedData {
     record Decoded(ChunkTickets data,boolean present,List<String> messages){}
     record Seq(char type,List<Object> items){}
     private static final String PREFIX="Failed to parse saved data for 'SavedDataType[minecraft:chunk_tickets]': ";
+    record StockForced(List<ChunkPos> positions,int skipped) {}
+
+    /** The standard persistent /forceload tickets from an already decoded saved-data envelope. */
+    static StockForced stockForced(CompoundTag data)throws IOException {
+        final int worldEdgeChunk=29_999_984>>4;
+        var entries=data.children().get("tickets");
+        if(entries==null)return new StockForced(List.of(),0);
+        if(!(entries instanceof ListTag list))return new StockForced(List.of(),1);
+        var deactivated=new ChunkTickets((simulation,chunk,level,decreased)->{});
+        var unique=new HashSet<Long>();
+        int skipped=0;
+        for(var entry:list.elements()){
+            if(!(entry instanceof CompoundTag ticket)){skipped++;continue;}
+            var fields=ticket.children();
+            if(!(fields.get("type") instanceof StringTag type)||
+                    !(type.value().equals("forced")||type.value().equals("minecraft:forced"))||
+                    !(fields.get("level") instanceof IntTag level)||level.value()!=ChunkDistanceManager.ENTITY_LEVEL||
+                    !(fields.get("chunk_pos") instanceof IntArrayTag array)){
+                skipped++;continue;
+            }
+            var coordinates=array.value();
+            if(coordinates.length!=2||Math.abs((long)coordinates[0])>=worldEdgeChunk||Math.abs((long)coordinates[1])>=worldEdgeChunk){
+                skipped++;continue;
+            }
+            long packed=new ChunkPos(coordinates[0],coordinates[1]).pack();
+            if(!unique.add(packed))continue;
+            if(unique.size()>256)throw new IOException("too many saved forced chunks for this stock runtime");
+            deactivated.restore(packed,new Ticket(Type.FORCED,level.value()));
+        }
+        return new StockForced(deactivated.chunks(true).stream().map(ChunkPos::unpack).toList(),skipped);
+    }
+
     private static final class Reader{
         final String text;int p,nodes;
         Reader(String text){this.text=text;if(text.length()>8_388_608)throw new IllegalArgumentException("SNBT too large");}

@@ -116,6 +116,11 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
                     () -> true, time -> {}));
         }
         var world = new TicketedStockWorld.MultiDimension(save, List.copyOf(specs));
+        try{world.restoreSavedTickets(save);}
+        catch(IOException|RuntimeException failure){
+            try{world.close();}catch(IOException|RuntimeException close){failure.addSuppressed(close);}
+            throw failure;
+        }
         return new PreparedCohortService.TicketedWorld() {
             public TicketedStockLevel level() { return world.level(); }
             public TicketedStockLevel level(String dimension) { return world.level(dimension); }

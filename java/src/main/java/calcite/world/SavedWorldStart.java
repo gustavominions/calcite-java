@@ -214,6 +214,14 @@ public final class SavedWorldStart implements AutoCloseable {
         return StockWorldGeneration.open(readData(settings,true),dimension,surfaces,carvers,featureFacts,structures);
     }
 
+    /** Read the dimension's saved ticket payload only under its existing exclusive storage lease. */
+    public synchronized CompoundTag stockChunkTickets(String dimension)throws IOException {
+        active();requireKnownSave();
+        if(lock.isShared()||!stockStorageOpened.contains(dimension))throw new IOException("stock chunk tickets are not owned");
+        var path=directory(dimensionPath(dimension)+"/data/minecraft",false).resolve("chunk_tickets.dat");
+        return readData(path,false,"forced_chunks");
+    }
+
     /** Shared sidecar owner for an already opened exclusive stock dimension. */
     public synchronized ItemEntityAnvil stockEntityStorage(String dimension)throws IOException {
         active();requireKnownSave();

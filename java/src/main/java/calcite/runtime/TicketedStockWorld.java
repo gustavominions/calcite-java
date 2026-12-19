@@ -305,6 +305,15 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         @Override public TicketedStockLevel level(){return level("minecraft:overworld");}
         @Override public TicketedStockLevel level(String dimension){return world(dimension).level;}
         public java.util.Optional<LiveSimulationHooks> liveHooks(String dimension){return world(dimension).liveHooks();}
+        public void restoreSavedTickets(SavedWorldStart save)throws IOException {
+            check();
+            for(var entry:dimensions.entrySet()){
+                var loaded=TicketSavedData.stockForced(save.stockChunkTickets(entry.getKey()));
+                entry.getValue().level.restoreForced(loaded.positions());
+                if(loaded.skipped()>0)System.err.println("Skipped "+loaded.skipped()+
+                        " unsupported saved chunk ticket entries in "+entry.getKey());
+            }
+        }
         public void bindItems(SavedWorldStart save,java.util.function.IntSupplier ids)throws IOException {
             check();for(var world:dimensions.values())world.bindItems(save,ids);
         }
