@@ -40,6 +40,9 @@ final class TextLiteralOracle {
     private static final Set<String> COMPLEX_KINDS = Set.of("score","selector","nbt","object");
     private static final Set<String> NBT_FIELDS = Set.of("type","nbt","source","entity","block","storage",
             "interpret","plain","separator");
+    private static final List<String> STYLE_FLAGS = List.of("obfuscated","strikethrough","underlined","italic","bold");
+    private static final Set<String> SIMPLE_STYLE_FIELDS = Set.of("type","text","keybind","color","shadow_color",
+            "obfuscated","strikethrough","underlined","italic","bold");
 
     private TextLiteralOracle() {}
 
@@ -65,6 +68,7 @@ final class TextLiteralOracle {
                 value=parsed.value();
                 String error=primitiveProblem(value);
                 if(error==null&&language!=null) error=contextSyntaxProblem(value,language);
+                if(error==null) error=simpleStyleProblem(value);
                 if(error!=null) return new Result(Map.of("error",error),List.of());
                 var simple=simpleJsonContents(value);
                 if(simple.error()!=null) return new Result(Map.of("error",simple.error()),List.of());
@@ -76,9 +80,19 @@ final class TextLiteralOracle {
             tag=fromJson(value,0,booleanArguments);
         } else if (input.get("snbt") instanceof String snbt && snbt.length() <= 16_384) {
             var read = CommandSnbtPrefix.read(snbt, 0).orElseThrow(TextLiteralOracle::outside);
-            if (read.value() == null || !snbt.substring(read.end()).chars().allMatch(c -> " \t\r\n".indexOf(c) >= 0))
+            if(read.value()==null) {
+                if(language==null||read.translation()==null) throw outside();
+                int at=read.end();
+                var args=read.argument()==null?List.<Tag>of():List.<Tag>of(new StringTag(read.argument()));
+                String error=localized(read.translation(),args,language)+" at position "+at+": "+(at>10?"...":"")
+                        +snbt.substring(Math.max(0,at-10),at)+"<--[HERE]";
+                return new Result(Map.of("exception","CommandSyntaxException","error",error),List.of());
+            }
+            if (!snbt.substring(read.end()).chars().allMatch(c -> " \t\r\n".indexOf(c) >= 0))
                 throw outside();
             tag = read.value();
+            String styleError=simpleSnbtStyleProblem(tag);
+            if(styleError!=null) return new Result(Map.of("error",styleError),List.of());
             if(numeric(tag)||tag instanceof CompoundTag map&&map.children().get("type") instanceof StringTag type
                     && Set.of("type","text").containsAll(map.children().keySet())&&!knownKind(type.value())) {
                 var invalid=BlockSavedText.read(tag);
@@ -134,6 +148,8 @@ final class TextLiteralOracle {
             return selectorProblem(map,selector,language);
         if(map.get("nbt") instanceof String path&&NBT_FIELDS.containsAll(map.keySet()))
             return nbtProblem(map,path,language);
+        if("score".equals(map.get("type"))&&Set.of("type","score").containsAll(map.keySet()))
+            return scoreProblem(map);
         if("object".equals(map.get("type"))&&Set.of("type","object","fallback").containsAll(map.keySet())
                 &&(map.get("fallback")==null||map.get("fallback") instanceof String)) {
             var kind=map.get("object");
@@ -149,6 +165,23 @@ final class TextLiteralOracle {
             return jsonMapProblem(map,problem);
         }
         return null;
+    }
+
+    private static String scoreProblem(Map<?,?> map) {
+        var score=map.get("score");
+        if(score==null) return jsonMapProblem(map,missingJsonField(map,"score"));
+        if(!(score instanceof Map<?,?> inner)) return jsonMapProblem(map,"Not a JSON object: "+displayJsonPrimitive(score));
+        var errors=new ArrayList<String>();
+        var objective=inner.get("objective");
+        if(objective==null) errors.add(missingJsonField(inner,"objective"));
+        else if(!(objective instanceof String)) errors.add("Not a string: "+displayJsonPrimitive(objective));
+        var name=inner.get("name");
+        if(name==null) errors.add(missingJsonField(inner,"name"));
+        else if(!(name instanceof String)) {
+            String typeError="Not a string: "+displayJsonPrimitive(name);
+            errors.add("Failed to parse either. First: "+typeError+"; Second: "+typeError);
+        }
+        return errors.isEmpty()?null:jsonMapProblem(map,String.join("; ",errors));
     }
 
     private static String selectorProblem(Map<?,?> map,String selector,Map<String,String> language) {
@@ -212,16 +245,58 @@ final class TextLiteralOracle {
     }
 
     private static String passiveSyntaxProblem(String kind,String pattern,Map<String,String> language) {
-        return BlockSavedText.passiveSyntaxProblem(kind,pattern,(key,args)->{
-            var out=new StringBuilder();
-            appendTranslation(language.getOrDefault(key,key),args,out,language,Set.of());
-            return out.toString();
-        });
+        return BlockSavedText.passiveSyntaxProblem(kind,pattern,(key,args)->localized(key,args,language));
+    }
+
+    private static String localized(String key,List<Tag> args,Map<String,String> language) {
+        var out=new StringBuilder();
+        appendTranslation(language.getOrDefault(key,key),args,out,language,Set.of());
+        return out.toString();
     }
 
     private static String jsonMapProblem(Map<?,?> map,String problem) {
         String view=displayJsonPrimitive(map);
         return jsonComponentError(view,"Not a json array: "+view,problem);
+    }
+
+    private static String simpleStyleProblem(Object value) {
+        if(!(value instanceof Map<?,?> map)||!SIMPLE_STYLE_FIELDS.containsAll(map.keySet())) return null;
+        var errors=new ArrayList<String>();
+        for(String flag:STYLE_FLAGS)
+            if(map.get(flag)!=null&&!(map.get(flag) instanceof Boolean))
+                errors.add("Not a boolean: "+displayJsonPrimitive(map.get(flag)));
+        var shadow=map.get("shadow_color");
+        if(shadow!=null&&!(shadow instanceof NumberToken||shadow instanceof List<?>)) {
+            String display=displayJsonPrimitive(shadow);
+            errors.add("Failed to parse either. First: Not a number: "+display+"; Second: Not a json array: "+display);
+        }
+        var color=map.get("color");
+        if(color instanceof String name) {
+            var tag=new CompoundTag(Map.of("text",new StringTag(""),"color",new StringTag(name)));
+            var diagnostic=BlockSavedText.read(tag).error();
+            if(diagnostic!=null) errors.add(diagnostic);
+        } else if(color!=null) errors.add("Not a string: "+displayJsonPrimitive(color));
+        if(errors.isEmpty()) return null;
+        Object type=map.get("type");
+        if(type==null) {
+            if(map.get("text") instanceof String||map.get("keybind") instanceof String) return String.join("; ",errors);
+            errors.add("No matching codec found");
+        } else if("text".equals(type)||"keybind".equals(type)) {
+            Object contents=map.get(type);
+            if(contents instanceof String) return String.join("; ",errors);
+            errors.add(contents==null?missingJsonField(map,(String)type):"Not a string: "+displayJsonPrimitive(contents));
+        } else return null;
+        return jsonMapProblem(map,String.join("; ",errors));
+    }
+
+    private static String simpleSnbtStyleProblem(Tag tag) {
+        if(!(tag instanceof CompoundTag map)||!SIMPLE_STYLE_FIELDS.containsAll(map.children().keySet())
+                ||map.children().containsKey("type")||!(map.children().get("text") instanceof StringTag)) return null;
+        var fields=map.children();
+        var errors=new ArrayList<String>();
+        for(String flag:STYLE_FLAGS) if(fields.containsKey(flag)&&!numeric(fields.get(flag))) errors.add("Not a number");
+        if(fields.get("color")!=null&&!(fields.get("color") instanceof StringTag)) errors.add("Not a string");
+        return errors.isEmpty()?null:String.join("; ",errors);
     }
 
     private record SimpleContents(Object value,String error) {}
