@@ -5,6 +5,7 @@ import calcite.world.CommandSnbtPrefix;
 import calcite.world.LegacyLevelMetadataPacking;
 import calcite.world.LegacyFlatOptions;
 import calcite.world.LegacyBuffetOptions;
+import calcite.world.HistoricalWorldgenSettings;
 import calcite.world.LegacyWorldgenSettings;
 import calcite.world.SplitLevelMetadataFileFix;
 
@@ -45,7 +46,8 @@ final class LegacyLevelFileFixOracle {
                     case "buffet" -> buffet(compound, from);
                     default -> LegacyWorldgenSettings.upgrade(compound, Math.max(1519, from));
                 });
-            } else if (raw instanceof CompoundTag compound) data.put(settings, NoiseWorldgenDataFixOracle.upgrade(compound, from));
+            } else if (raw instanceof CompoundTag compound)
+                data.put(settings, HistoricalWorldgenSettings.upgrade(compound, Math.max(2551, from), 4541));
             else diagnostics.add("ERROR Not a map: " + CommandSnbtPrefix.print(raw));
         }
         return new Result(SplitLevelMetadataFileFix.plan(new CompoundTag(Map.of("Data", new CompoundTag(data))), 0),

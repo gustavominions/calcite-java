@@ -115,7 +115,7 @@ public final class HistoricalBlockState {
         if (version < FIRST_VERSION) throw new IllegalArgumentException("legacy block name predates this slice");
         return renameBlockBetween(id,version*10,Integer.MAX_VALUE);
     }
-    private static String renameBlockBetween(String id,int after,int upto) {
+    static String renameBlockBetween(String id,int after,int upto) {
         String renamed=after<27000?HistoricalLegacyItemFormat.renameLegacyBlock(id,after,upto):id;
         String full = namespaced(renamed);
         if (!full.startsWith(STOCK)) return id;

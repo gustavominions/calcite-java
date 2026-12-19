@@ -15,6 +15,7 @@ import calcite.wire.NbtCodec.StringTag;
 import calcite.wire.NbtCodec.Tag;
 import calcite.world.CommandSnbtPrefix;
 import calcite.world.HistoricalBlockState;
+import calcite.world.HistoricalWorldgenSettings;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -49,7 +50,8 @@ final class NoiseWorldgenDataFixOracle {
     static Map<String, Object> run(SavedDataFixOracle.Input input) {
         CompoundTag changed;
         try {
-            changed = upgrade(input.root(), input.version());
+            if (input.version() < 2551 || input.version() >= 4541) throw outside();
+            changed = HistoricalWorldgenSettings.upgrade(input.root(), input.version(), 4541);
         } catch (UnsupportedOperationException unsupported) {
             throw outside();
         }
