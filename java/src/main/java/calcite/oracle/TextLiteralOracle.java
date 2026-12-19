@@ -232,6 +232,10 @@ final class TextLiteralOracle {
 
     private static SimpleContents simpleJsonContents(Object value) {
         if(!(value instanceof Map<?,?> map)) return new SimpleContents(value,null);
+        if(map.get("text") instanceof String&&map.containsKey("extra")
+                &&Set.of("type","text","extra").containsAll(map.keySet())
+                &&(map.get("type")==null||"text".equals(map.get("type"))))
+            return simpleJsonExtra(map);
         if(unknownComponentFields(map)) return new SimpleContents(null,jsonMapProblem(map,"No matching codec found"));
         if(!SIMPLE_FIELDS.containsAll(map.keySet())) return new SimpleContents(value,null);
         Object type=map.get("type");
@@ -246,22 +250,54 @@ final class TextLiteralOracle {
                         :missingJsonField(map,field);
                 return new SimpleContents(null,jsonMapProblem(map,problem));
             }
-            if(field.equals("translate")&&map.get("with")!=null&&!(map.get("with") instanceof List<?>))
-                return new SimpleContents(null,"Not a json array: "+displayJsonPrimitive(map.get("with")));
+            if(field.equals("translate")&&map.get("with")!=null) {
+                if(!(map.get("with") instanceof List<?> args))
+                    return new SimpleContents(null,"Not a json array: "+displayJsonPrimitive(map.get("with")));
+                var errors=simpleArgumentErrors(args);
+                if(errors!=null&&!errors.isEmpty()) return new SimpleContents(null,String.join("; ",errors));
+            }
             return new SimpleContents(simpleBody(map,field),null);
         }
         for(String field:List.of("text","translate","keybind")) {
             if(!(map.get(field) instanceof String)) continue;
             if(field.equals("translate")&&map.get("with")!=null) {
                 if(!(map.get("with") instanceof List<?> list)) continue;
-                if(list.stream().anyMatch(argument->argument instanceof Map<?,?> object&&unknownComponentFields(object)))
-                    continue;
-                if(list.stream().anyMatch(argument->!(argument instanceof String||argument instanceof Boolean||argument instanceof NumberToken)))
-                    return new SimpleContents(value,null);
+                var errors=simpleArgumentErrors(list);
+                if(errors==null) return new SimpleContents(value,null);
+                if(!errors.isEmpty()) continue;
             }
             return new SimpleContents(simpleBody(map,field),null);
         }
         return new SimpleContents(null,jsonMapProblem(map,"No matching codec found"));
+    }
+
+    private static SimpleContents simpleJsonExtra(Map<?,?> map) {
+        Object extra=map.get("extra");
+        if(extra==null) return new SimpleContents(Map.of("text",map.get("text")),null);
+        if(!(extra instanceof List<?> list)) return new SimpleContents(null,"Not a json array: "+displayJsonPrimitive(extra));
+        var errors=new ArrayList<String>();
+        for(int i=list.size()-1;i>=0;i--) {
+            Object item=list.get(i);
+            if(item instanceof Map<?,?>||item instanceof List<?>) return new SimpleContents(map,null);
+            String error=primitiveProblem(item);
+            if(error!=null) errors.add(error);
+        }
+        if(errors.size()==list.size()) errors.add("List must have contents");
+        return errors.isEmpty()?new SimpleContents(map,null):new SimpleContents(null,String.join("; ",errors));
+    }
+
+    private static List<String> simpleArgumentErrors(List<?> arguments) {
+        var errors=new ArrayList<String>();
+        for(int i=arguments.size()-1;i>=0;i--) {
+            var argument=arguments.get(i);
+            if(argument instanceof String||argument instanceof NumberToken||argument instanceof Boolean) continue;
+            String problem=argument instanceof Map<?,?> map&&unknownComponentFields(map)
+                    ?jsonMapProblem(map,"No matching codec found")
+                    :argument==null||argument instanceof List<?> list&&list.isEmpty()?primitiveProblem(argument):null;
+            if(problem==null) return null;
+            errors.add("Failed to parse either. First: This value needs to be parsed as component; Second: "+problem);
+        }
+        return errors;
     }
 
     private static boolean unknownComponentFields(Map<?,?> map) {
