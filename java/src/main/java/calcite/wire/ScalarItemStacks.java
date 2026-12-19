@@ -51,19 +51,41 @@ public final class ScalarItemStacks {
         CUSTOM_NAME("custom_name", true), LORE("lore", true), FOOD("food", true), POTION_CONTENTS("potion_contents", true), BEES("bees", true), WRITABLE_BOOK("writable_book_content", true), WRITTEN_BOOK("written_book_content", true),
         ITEM_NAME("item_name", true), ITEM_MODEL("item_model", true), RARITY("rarity", true), BREAK_SOUND("break_sound", true),
         DYE("dye", true), DYED_COLOR("dyed_color", true), BASE_COLOR("base_color", true), MAP_ID("map_id", true),
-        FIREWORK_EXPLOSION("firework_explosion", true), FIREWORKS("fireworks", true);
+        FIREWORK_EXPLOSION("firework_explosion", true), FIREWORKS("fireworks", true),
+        WOLF_COLLAR("wolf/collar", StockAnimalVariant.DYE),
+        FOX_VARIANT("fox/variant", StockAnimalVariant.FOX),
+        SALMON_SIZE("salmon/size", StockAnimalVariant.SALMON),
+        PARROT_VARIANT("parrot/variant", StockAnimalVariant.PARROT),
+        TROPICAL_FISH_PATTERN("tropical_fish/pattern", StockAnimalVariant.TROPICAL_FISH),
+        TROPICAL_FISH_BASE_COLOR("tropical_fish/base_color", StockAnimalVariant.DYE),
+        TROPICAL_FISH_PATTERN_COLOR("tropical_fish/pattern_color", StockAnimalVariant.DYE),
+        MOOSHROOM_VARIANT("mooshroom/variant", StockAnimalVariant.MOOSHROOM),
+        RABBIT_VARIANT("rabbit/variant", StockAnimalVariant.RABBIT),
+        HORSE_VARIANT("horse/variant", StockAnimalVariant.HORSE),
+        LLAMA_VARIANT("llama/variant", StockAnimalVariant.LLAMA),
+        AXOLOTL_VARIANT("axolotl/variant", StockAnimalVariant.AXOLOTL),
+        CAT_COLLAR("cat/collar", StockAnimalVariant.DYE),
+        SHEEP_COLOR("sheep/color", StockAnimalVariant.DYE),
+        SHULKER_COLOR("shulker/color", StockAnimalVariant.DYE),
+        CUSHION_COLOR("cushion/color", StockAnimalVariant.DYE);
 
         private final String key;
         private final boolean extendedOnly;
-        Component(String key, boolean extendedOnly) { this.key = "minecraft:" + key; this.extendedOnly = extendedOnly; }
+        private final StockAnimalVariant variant;
+        Component(String key, boolean extendedOnly) { this(key, extendedOnly, null); }
+        Component(String key, StockAnimalVariant variant) { this(key, true, variant); }
+        Component(String key, boolean extendedOnly, StockAnimalVariant variant) {
+            this.key = "minecraft:" + key; this.extendedOnly = extendedOnly; this.variant = variant;
+        }
+        public StockAnimalVariant variant() { return variant; }
         public String key() { return key; }
         public boolean enchantments() { return this == ENCHANTMENTS || this == STORED_ENCHANTMENTS; }
-        private boolean structured() { return enchantments() || this == BUNDLE_CONTENTS || this == CONTAINER || this == PROFILE || this == CUSTOM_NAME || this == LORE || this == FOOD || this == POTION_CONTENTS || this == BEES || this == WRITABLE_BOOK || this == WRITTEN_BOOK || presentation() || this == MAP_ID || this == FIREWORK_EXPLOSION || this == FIREWORKS; }
+        private boolean structured() { return enchantments() || this == BUNDLE_CONTENTS || this == CONTAINER || this == PROFILE || this == CUSTOM_NAME || this == LORE || this == FOOD || this == POTION_CONTENTS || this == BEES || this == WRITABLE_BOOK || this == WRITTEN_BOOK || presentation() || this == MAP_ID || this == FIREWORK_EXPLOSION || this == FIREWORKS || variant != null; }
         private boolean presentation() { return this == ITEM_NAME || this == ITEM_MODEL || this == RARITY || this == BREAK_SOUND
                     || this == DYE || this == DYED_COLOR || this == BASE_COLOR; }
     }
 
-    private enum View { BASIC, SCALAR_LIMITS, STOCK_ENCHANTMENT, STOCK_BUNDLE, STOCK_CONTAINER, STOCK_DISPLAY, STOCK_LITERAL, STOCK_FOOD, STOCK_POTION, STOCK_LABEL, STOCK_HIVE, STOCK_BOOK, STOCK_PRESENTATION, STOCK_MAP }
+    private enum View { BASIC, SCALAR_LIMITS, STOCK_ENCHANTMENT, STOCK_BUNDLE, STOCK_CONTAINER, STOCK_DISPLAY, STOCK_LITERAL, STOCK_FOOD, STOCK_POTION, STOCK_LABEL, STOCK_HIVE, STOCK_BOOK, STOCK_PRESENTATION, STOCK_MAP, STOCK_VARIANTS }
 
     private static final class StockTree {
         private int nodes;
@@ -72,7 +94,7 @@ public final class ScalarItemStacks {
         }
     }
 
-    public sealed interface Value permits NumberValue, FlagValue, UnitValue, EnchantmentValue, StockItemEnchantments.Levels, BundleValue, ContainerValue, DisplayProfile, ItemLiteral, ItemLore, FoodValue, PotionValue, HiveOccupants, WritableBook, WrittenBook, ItemName, ItemModel, ItemRarity, BreakSound, DyeColor, DyedColor, FireworkExplosion, Fireworks {}
+    public sealed interface Value permits NumberValue, FlagValue, UnitValue, EnchantmentValue, StockItemEnchantments.Levels, BundleValue, ContainerValue, DisplayProfile, ItemLiteral, ItemLore, FoodValue, PotionValue, HiveOccupants, WritableBook, WrittenBook, ItemName, ItemModel, ItemRarity, BreakSound, DyeColor, DyedColor, FireworkExplosion, Fireworks, StockAnimalVariant.Choice {}
     public enum FireworkShape { SMALL_BALL, LARGE_BALL, STAR, CREEPER, BURST;
         public String saved() { return name().toLowerCase(Locale.ROOT); }
         public static FireworkShape named(String name) {
@@ -360,6 +382,8 @@ public final class ScalarItemStacks {
         };
     }
 
+    public PlayContainerPackets.StackCodec<Stack> stockVariantCodec() { return slotCodec(View.STOCK_VARIANTS); }
+
     private PlayContainerPackets.StackCodec<Stack> slotCodec(View view) {
         return new PlayContainerPackets.StackCodec<>() {
             @Override public Stack read(PacketReader reader) throws ProtocolException {
@@ -447,8 +471,7 @@ public final class ScalarItemStacks {
                     case DAMAGE, REPAIR_COST, MAX_STACK_SIZE, MAX_DAMAGE -> 5;
                     case UNBREAKABLE, WAXED -> 0;
                     case GLINT_OVERRIDE -> 1;
-                    case ENCHANTMENTS, STORED_ENCHANTMENTS, BUNDLE_CONTENTS, CONTAINER, PROFILE, CUSTOM_NAME, LORE, FOOD, POTION_CONTENTS, BEES, WRITABLE_BOOK, WRITTEN_BOOK, ITEM_NAME, ITEM_MODEL, RARITY, BREAK_SOUND, DYE, DYED_COLOR, BASE_COLOR, MAP_ID, FIREWORK_EXPLOSION, FIREWORKS ->
-                            throw new ProtocolException("structured projection not allowed in creative frames");
+                    default -> throw new ProtocolException("structured projection not allowed in creative frames");
                 };
                 var field = new PacketReader(r.bytes(r.count(maximum)));
                 value = readValue(field, type, view, budget, depth);
@@ -483,6 +506,9 @@ public final class ScalarItemStacks {
             case ITEM_MODEL -> new ItemModel(r.string(MODEL_UNITS));
             case RARITY -> ItemRarity.fromWire(r.varInt());
             case DYE, BASE_COLOR -> DyeColor.fromWire(r.varInt());
+            case WOLF_COLLAR, FOX_VARIANT, SALMON_SIZE, PARROT_VARIANT, TROPICAL_FISH_PATTERN,
+                    TROPICAL_FISH_BASE_COLOR, TROPICAL_FISH_PATTERN_COLOR, MOOSHROOM_VARIANT, RABBIT_VARIANT,
+                    HORSE_VARIANT, LLAMA_VARIANT, AXOLOTL_VARIANT, CAT_COLLAR, SHEEP_COLOR, SHULKER_COLOR, CUSHION_COLOR -> key.variant().fromWire(r.varInt());
             case DYED_COLOR -> new DyedColor(r.i32());
             case BREAK_SOUND -> {
                 int holder = r.varInt();
@@ -747,6 +773,7 @@ public final class ScalarItemStacks {
                 try { w.raw(NbtCodec.writeNetwork(name.saved())); }
                 catch (IOException outsideStock) { throw new ProtocolException("cannot write stock item name"); }
             }
+            case StockAnimalVariant.Choice choice -> w.varInt(choice.wireId());
             case ItemModel model -> w.string(model.id(), MODEL_UNITS);
             case ItemRarity rarity -> w.varInt(rarity.ordinal());
             case DyeColor color -> w.varInt(color.ordinal());
@@ -820,6 +847,9 @@ public final class ScalarItemStacks {
             case ITEM_MODEL -> v instanceof ItemModel m && stockModelId(m.id());
             case RARITY -> v instanceof ItemRarity;
             case DYE, BASE_COLOR -> v instanceof DyeColor;
+            case WOLF_COLLAR, FOX_VARIANT, SALMON_SIZE, PARROT_VARIANT, TROPICAL_FISH_PATTERN,
+                    TROPICAL_FISH_BASE_COLOR, TROPICAL_FISH_PATTERN_COLOR, MOOSHROOM_VARIANT, RABBIT_VARIANT,
+                    HORSE_VARIANT, LLAMA_VARIANT, AXOLOTL_VARIANT, CAT_COLLAR, SHEEP_COLOR, SHULKER_COLOR, CUSHION_COLOR -> v instanceof StockAnimalVariant.Choice choice && choice.family() == type.variant();
             case DYED_COLOR -> v instanceof DyedColor;
             case BREAK_SOUND -> v instanceof BreakSound sound && sound.soundId() >= 0;
         };
@@ -856,10 +886,12 @@ public final class ScalarItemStacks {
     }
 
     private static boolean composedLabels(View view) {
-        return view == View.STOCK_LABEL || view == View.STOCK_HIVE || view == View.STOCK_BOOK || view == View.STOCK_PRESENTATION || view == View.STOCK_MAP;
+        return view == View.STOCK_LABEL || view == View.STOCK_HIVE || view == View.STOCK_BOOK || view == View.STOCK_PRESENTATION || view == View.STOCK_MAP || view == View.STOCK_VARIANTS;
     }
 
     private static boolean allowed(Component c, View view) {
+        if (c.variant() != null) return view == View.STOCK_VARIANTS;
+        if (view == View.STOCK_VARIANTS) view = View.STOCK_MAP;
         if (c == Component.MAP_ID || c == Component.FIREWORK_EXPLOSION || c == Component.FIREWORKS) return view == View.STOCK_MAP;
         if (view == View.STOCK_MAP) view = View.STOCK_PRESENTATION;
         if (c.presentation()) return view == View.STOCK_PRESENTATION;
@@ -930,7 +962,7 @@ public final class ScalarItemStacks {
             var hives = readHiveDefaults(count, typeCount, byId, ids);
             var writable = readBookDefaults(count, typeCount, byId, ids);
             var presentation = readPresentationDefaults(count, typeCount, byId, ids);
-            int dyes = 0;
+            int dyes = 0, cushions = 0;
             for (int i = 0; i < count; i++) {
                 var row = fields(in.readLine(), 9);
                 require(row[0].equals("I") && Integer.parseInt(row[1]) == i, "dense item network IDs");
@@ -969,10 +1001,15 @@ public final class ScalarItemStacks {
                     require(dye != null, "typed stock dye prototype");
                     defaults.put(Component.DYE, dye);
                     dyes++;
+                } else if (key.startsWith("minecraft:") && key.endsWith("_cushion")) {
+                    var color = StockAnimalVariant.DYE.fromSaved(key.substring(10, key.length() - "_cushion".length()));
+                    require(color != null, "typed stock cushion prototype");
+                    defaults.put(Component.CUSHION_COLOR, color);
+                    cushions++;
                 }
                 items[i] = new ItemFacts(row[2], maxStack, maxDamage, defaults);
             }
-            require(dyes == DyeColor.values().length && items[air].key().equals("minecraft:air")
+            require(dyes == DyeColor.values().length && cushions == DyeColor.values().length && items[air].key().equals("minecraft:air")
                     && in.readLine() == null, "item fixture end");
             return new ScalarItemStacks(items, byId, ids, air, hives.beeType(), presentation);
         } catch (IOException | IllegalArgumentException e) {
@@ -1030,6 +1067,7 @@ public final class ScalarItemStacks {
             for (var key : List.of(Component.ITEM_NAME, Component.ITEM_MODEL, Component.RARITY, Component.BREAK_SOUND,
                     Component.DYE, Component.DYED_COLOR, Component.BASE_COLOR, Component.MAP_ID))
                 readComponent(in, key, typeCount, byId, ids);
+            for (var key : Component.values()) if (key.variant() != null) readComponent(in, key, typeCount, byId, ids);
             var sounds = new ArrayList<String>(soundCount);
             var soundIds = new LinkedHashMap<String,Integer>();
             for (int i = 0; i < soundCount; i++) {
@@ -1174,7 +1212,7 @@ public final class ScalarItemStacks {
                 require(s.equals("true") || s.equals("false"), "boolean item default");
                 yield new FlagValue(Boolean.parseBoolean(s));
             }
-            case ENCHANTMENTS, STORED_ENCHANTMENTS, BUNDLE_CONTENTS, CONTAINER, PROFILE, CUSTOM_NAME, LORE, FOOD, POTION_CONTENTS, BEES, WRITABLE_BOOK, WRITTEN_BOOK, ITEM_NAME, ITEM_MODEL, RARITY, BREAK_SOUND, DYE, DYED_COLOR, BASE_COLOR, MAP_ID, FIREWORK_EXPLOSION, FIREWORKS -> throw new IllegalArgumentException("not a scalar default column");
+            default -> throw new IllegalArgumentException("not a scalar default column");
         };
     }
 

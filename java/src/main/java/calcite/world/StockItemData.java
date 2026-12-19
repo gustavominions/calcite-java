@@ -9,6 +9,7 @@ import calcite.wire.PacketWriter;
 import calcite.wire.PlayContainerPackets.HashedStack;
 import calcite.wire.ProtocolException;
 import calcite.wire.ScalarItemStacks;
+import calcite.wire.StockAnimalVariant;
 import calcite.wire.StockEnchantmentRegistry;
 import calcite.wire.StockItemEnchantments;
 import calcite.wire.StockPotionContents;
@@ -51,15 +52,21 @@ public final class StockItemData {
     static Read fromSaved(CompoundTag input, boolean detached) {
         var root = new LinkedHashMap<String, Object>();
         root.putAll(input.children());
-        return fromFields(root, true, detached, new StockTree(), 0);
+        return fromFields(root, true, detached, new StockTree(false), 0);
     }
 
     // Detached data pack format: original JsonOps reads only present, typed component entries.
     /** Read a pinned data-pack stack with the same bounded component projection as saved stock. */
-    public static Read fromDataPack(Map<?, ?> input) { return fromFields(input, false, true, new StockTree(), 0); }
+    public static Read fromDataPack(Map<?, ?> input) { return fromFields(input, false, true, new StockTree(false), 0); }
+
+    static Read fromOracleFields(Map<?, ?> input, boolean nbt) {
+        return fromFields(input, nbt, true, new StockTree(true), 0);
+    }
 
     private static final class StockTree {
+        private final boolean variants;
         private int nodes;
+        StockTree(boolean variants) { this.variants = variants; }
         boolean take(int depth) {
             return depth <= ScalarItemStacks.BUNDLE_DEPTH && ++nodes <= ScalarItemStacks.STOCK_TREE_NODES;
         }
@@ -101,7 +108,7 @@ public final class StockItemData {
             if (!(e.getKey() instanceof String key)) return Read.unsupported("component map key");
             boolean remove = key.startsWith("!");
             Component type = COMPONENTS.get(whole(remove ? key.substring(1) : key));
-            if (type == null || !detached && detachedOnly(type))
+            if (type == null || !detached && detachedOnly(type) || !tree.variants && type.variant() != null)
                 return Read.unsupported("stock item component is outside the scalar subset");
             if (!seen.add(type)) return Read.unsupported("ambiguous duplicate stock component");
             Object value = e.getValue();
@@ -222,6 +229,13 @@ public final class StockItemData {
                     typed = DyeColor.fromSaved(color);
                     if (typed == null) why = "Unknown element name: " + color;
                 }
+            } else if (type.variant() != null) {
+                String variant = string(value);
+                if (variant == null) why = nbt ? "Not a string" : "Not a string: " + display(value, false);
+                else {
+                    typed = type.variant().fromSaved(variant);
+                    if (typed == null) why = "Unknown element name: " + variant;
+                }
             } else if (type == Component.MAP_ID) {
                 Integer id = intValue(value, nbt);
                 if (id == null) why = nbt ? "Not a number" : "Not a number: " + display(value, false);
@@ -276,6 +290,7 @@ public final class StockItemData {
     }
 
     private static boolean detachedOnly(Component type) {
+        if (type.variant() != null) return true;
         return switch (type) {
             case FOOD, POTION_CONTENTS, BEES, WRITABLE_BOOK, WRITTEN_BOOK, ITEM_NAME, ITEM_MODEL, RARITY, BREAK_SOUND, DYE, DYED_COLOR, BASE_COLOR, MAP_ID, FIREWORK_EXPLOSION, FIREWORKS -> true;
             default -> false;
@@ -370,6 +385,7 @@ public final class StockItemData {
             case ItemName name -> name.saved();
             case ItemModel model -> new StringTag(model.id());
             case ItemRarity rarity -> new StringTag(rarity.saved());
+            case StockAnimalVariant.Choice choice -> new StringTag(choice.saved());
             case DyeColor color -> new StringTag(color.saved());
             case DyedColor color -> new IntTag(color.rgb());
             case BreakSound sound -> new StringTag(REGISTRY.stockBreakSoundName(sound.soundId()));
@@ -469,14 +485,14 @@ public final class StockItemData {
 
     static byte[] toClientboundStack(Stack stack, boolean detached) throws ProtocolException {
         var w = new PacketWriter();
-        (detached ? REGISTRY.stockMapCodec() : REGISTRY.stockLiteralCodec()).write(w, stack);
+        (detached ? REGISTRY.stockVariantCodec() : REGISTRY.stockLiteralCodec()).write(w, stack);
         return w.toByteArray();
     }
 
     public static Stack fromClientboundStack(PacketReader r) throws ProtocolException { return fromClientboundStack(r, false); }
 
     static Stack fromClientboundStack(PacketReader r, boolean detached) throws ProtocolException {
-        return (detached ? REGISTRY.stockMapCodec() : REGISTRY.stockLiteralCodec()).read(r);
+        return (detached ? REGISTRY.stockVariantCodec() : REGISTRY.stockLiteralCodec()).read(r);
     }
 
     private static Stack normalize(Stack raw, boolean detached) throws ProtocolException {
@@ -547,6 +563,7 @@ public final class StockItemData {
             }
             case ItemModel model -> { return hashString(model.id()); }
             case ItemRarity rarity -> { return hashString(rarity.saved()); }
+            case StockAnimalVariant.Choice choice -> { return hashString(choice.saved()); }
             case DyeColor color -> { return hashString(color.saved()); }
             case DyedColor color -> { return hash(new NumberValue(color.rgb())); }
             case BreakSound sound -> { return hashString(REGISTRY.stockBreakSoundName(sound.soundId())); }

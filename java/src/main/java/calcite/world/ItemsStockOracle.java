@@ -53,7 +53,7 @@ public final class ItemsStockOracle {
                     if (!(json instanceof Map<?,?> map)) {
                         return Result.yes(Map.of("error", "Not a JSON object: " + StockItemData.display(json, false), "partial", false), List.of());
                     }
-                    decoded = StockItemData.fromDataPack(map);
+                    decoded = StockItemData.fromOracleFields(map, false);
                 } else {
                     NbtCodec.Tag tag;
                     try { tag = SnbtInspection.parse(text, false); }
@@ -61,7 +61,7 @@ public final class ItemsStockOracle {
                     if (!(tag instanceof CompoundTag compound)) {
                         return Result.yes(Map.of("error", "Not a map: " + NbtInspection.print(tag), "partial", false), List.of());
                     }
-                    decoded = StockItemData.fromSaved(compound, true);
+                    decoded = StockItemData.fromOracleFields(compound.children(), true);
                 }
                 switch (decoded.status()) {
                     case UNSUPPORTED -> { return Result.no(decoded.diagnostic()); }
