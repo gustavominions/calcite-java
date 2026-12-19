@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Supplier;
 
 /** Explicitly placed simple blocks through the actual depth-first placement modifier chain. */
 final class PlacedBlockFeature {
@@ -19,14 +20,20 @@ final class PlacedBlockFeature {
     private final FeatureProviders providers;
     private final FeatureFacts facts;
     private final CarverProviders.Bounds bounds;
-    private final StockStructureTemplates templates;
+    private final Supplier<StockStructureTemplates> templates;
 
-    PlacedBlockFeature(Object raw,FeatureFacts facts,CarverProviders.Bounds bounds) { this(raw,facts,bounds,null,0); }
+    PlacedBlockFeature(Object raw,FeatureFacts facts,CarverProviders.Bounds bounds) { this(raw,facts,bounds,()->null,0); }
     PlacedBlockFeature(Object raw,FeatureFacts facts,CarverProviders.Bounds bounds,StockStructureTemplates templates) {
-        this(raw,facts,bounds,templates,0);
+        this(raw,facts,bounds,()->templates,0);
     }
 
-    private PlacedBlockFeature(Object raw,FeatureFacts facts,CarverProviders.Bounds bounds,StockStructureTemplates templates,int nesting) {
+    static PlacedBlockFeature withTemplateSource(Object raw,FeatureFacts facts,CarverProviders.Bounds bounds,
+                                                  Supplier<StockStructureTemplates> templates) {
+        return new PlacedBlockFeature(raw,facts,bounds,templates,0);
+    }
+
+    private PlacedBlockFeature(Object raw,FeatureFacts facts,CarverProviders.Bounds bounds,
+                               Supplier<StockStructureTemplates> templates,int nesting) {
         if(nesting>48) throw new IllegalArgumentException("placed feature nesting exceeded");
         this.bounds=bounds; this.facts=facts; this.templates=templates;
         predicates=new FeaturePredicates(facts,bounds); providers=new FeatureProviders(facts,predicates);

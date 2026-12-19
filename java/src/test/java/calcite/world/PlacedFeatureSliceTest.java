@@ -8,6 +8,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
 
 public final class PlacedFeatureSliceTest {
     private static final List<?> STEPS = List.of(
@@ -98,7 +99,7 @@ public final class PlacedFeatureSliceTest {
         retainedQuartsUsePreviousBlockBiomes();
         endSpikesHaveTheirOwnBoundedPort();
         caveRoomsUseTheStockPlacementChain();
-        if (args.length==1) {
+        if (args.length>=1) {
             var fixtures=(Map<?,?>)JsonReader.parseFrame(Files.readString(Path.of(args[0])));
             var selected=new HashSet<>();
             for (Object raw:(List<?>)fixtures.get("cases")) {
@@ -111,6 +112,7 @@ public final class PlacedFeatureSliceTest {
                     "feature-amethyst_geode","feature-lake_lava","feature-underwater_magma",
                     "feature-disk_clay","feature-disk_grass","feature-disk_gravel","feature-disk_sand")):selected;
         }
+        if(args.length==2) onlyChosenTemplateLoadsAssets(FeatureFacts.open(Path.of(args[1])));
         System.out.println("Detached feature selection: bounded direct placement and separate decoration shapes");
     }
 
@@ -181,6 +183,38 @@ public final class PlacedFeatureSliceTest {
         uniform.put("max_inclusive",Map.of("absolute",112L));
         input.put("feature",Map.of("feature","minecraft:tree","placement",steps));
         assert !PlacedFeatureSlice.supportsCaveRooms(input);
+    }
+
+    private static void onlyChosenTemplateLoadsAssets(FeatureFacts facts) {
+        var requests=new AtomicInteger();
+        java.util.function.Supplier<StockStructureTemplates> missing=()->{ requests.incrementAndGet(); return null; };
+        var level=new NoiseTerrain.Level(0,16);
+        var base=new NoiseTerrain.Chunk(level,new int[4096],new int[256],new int[256],List.of(List.of()));
+        var chunks=java.util.stream.IntStream.range(0,9).mapToObj(i->new FeatureRegion.Chunk(base)).toList();
+        var region=new FeatureRegion(0,0,facts,chunks,0L,null,null,0,16);
+        var bounds=new CarverProviders.Bounds(0,16,0);
+        var pos=new FeatureRegion.Pos(0,0,0);
+        var unchosen=PlacedBlockFeature.withTemplateSource(templateChoice(0.0),facts,bounds,missing);
+        var chosen=PlacedBlockFeature.withTemplateSource(templateChoice(1.0),facts,bounds,missing);
+        assert requests.get()==0;
+        assert unchosen.place(region,WorldgenRandom.xoroshiro(3L),pos);
+        assert requests.get()==0;
+        try {
+            chosen.place(region,WorldgenRandom.xoroshiro(3L),pos);
+            throw new AssertionError("missing selected template did not stop placement");
+        } catch(UnsupportedOperationException absent) {
+            assert absent.getMessage().contains("verified stock bundle");
+        }
+        assert requests.get()==1;
+    }
+
+    private static Map<String,?> templateChoice(double chance) {
+        var data=Map.of("id","minecraft:desert_well");
+        var template=Map.of("type","minecraft:template","templates",List.of(Map.of("weight",1L,"data",data)));
+        var candidate=Map.of("placement",List.of(),"feature",template);
+        var fallback=Map.of("placement",List.of(),"feature",Map.of("type","minecraft:no_op"));
+        return Map.of("placement",List.of(),"feature",Map.of("type","minecraft:random_selector",
+                "features",List.of(Map.of("feature",candidate,"chance",chance)),"default",fallback));
     }
 
     private static Map<String,Object> input(String name) {

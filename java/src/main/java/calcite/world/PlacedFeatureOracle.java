@@ -9,6 +9,7 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Supplier;
 
 /** An unadvertised slice of explicit features and stock unstructured biome decoration. */
 public final class PlacedFeatureOracle {
@@ -22,11 +23,11 @@ public final class PlacedFeatureOracle {
 
     static TerrainOracle.Result run(Map<?,?> input,SurfaceAssets surface,CarverAssets carvers,
                                     FeatureFacts facts) throws IOException {
-        return run(input,surface,carvers,facts,null);
+        return run(input,surface,carvers,facts,null,()->null);
     }
 
     static TerrainOracle.Result run(Map<?,?> input,SurfaceAssets surface,CarverAssets carvers,FeatureFacts facts,
-                                    StockWorldGeneration.Structures assets) throws IOException {
+                                    StockWorldGeneration.Structures assets,Supplier<StockStructureTemplates> templates) throws IOException {
         long seed=Long.parseLong(SurfaceAssets.text(input.get("seed")));
         String name=SurfaceAssets.text(input.get("settings"));
         var shape=ClimateRouter.list(input.get("level"));
@@ -46,8 +47,8 @@ public final class PlacedFeatureOracle {
         if(structured&&assets==null)throw new UnsupportedOperationException("structured decoration requires stock templates");
         var structuredTerrain=structured?FreshWorldTerrain.withStructures(name,seed,level,source,surface,carvers,
                 assets.assets(),assets.pools()):null;
-        var templates=assets==null?null:assets.templates();
-        var placed=input.containsKey("feature")?new PlacedBlockFeature(input.get("feature"),facts,generation,templates):null;
+        var placed=input.containsKey("feature")
+                ?PlacedBlockFeature.withTemplateSource(input.get("feature"),facts,generation,templates):null;
         var terrain=new CarverTerrain(surface,carvers,name,seed,source,null,null);
         var router=new ClimateRouter(name,seed);
         var biomes=source.resolver(router);
@@ -93,9 +94,9 @@ public final class PlacedFeatureOracle {
                     var rng=WorldgenRandom.xoroshiro(0L); rng.setSeed(Long.parseLong(SurfaceAssets.text(op.get(6))));
                     placed.place(region,rng,center);
                 } else {
-                    if(stock==null) stock=new StockDecorator(facts,source,router,generation,templates);
+                    if(stock==null) stock=StockDecorator.withTemplateSource(facts,source,router,generation,templates);
                     try {
-                        var placement=withStructures?structuredTerrain.detachedPlacement(centerChunk,templates,facts,region):null;
+                        var placement=withStructures?structuredTerrain.detachedPlacement(centerChunk,assets.templates(),facts,region):null;
                         java.util.function.IntConsumer atStep=placement==null?step->{}:placement::step;
                         if(biomeView==null)stock.decorate(region,cx,cz,seed,atStep);
                         else stock.place(region,cx,cz,seed,biomeView.present(),atStep);

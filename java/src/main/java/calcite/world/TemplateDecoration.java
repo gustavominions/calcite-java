@@ -7,22 +7,24 @@ import calcite.world.StockStructureTemplates.Template;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Supplier;
 
 /** Template and fossil features, including their processors and saved entities. */
 final class TemplateDecoration {
     private static final String[] ROTATIONS={"none","clockwise_90","180","counterclockwise_90"};
     private static final int[] WEST_X={-1,0,1,0},WEST_Z={0,-1,0,1};
     private static final int[] NORTH_X={0,1,0,-1},NORTH_Z={-1,0,1,0};
-    private final StockStructureTemplates templates;
+    private final Supplier<StockStructureTemplates> templates;
     private final FeatureFacts facts;
 
-    TemplateDecoration(StockStructureTemplates templates,FeatureFacts facts) {
+    TemplateDecoration(Supplier<StockStructureTemplates> templates,FeatureFacts facts) {
         this.templates=templates; this.facts=facts;
     }
 
     private StockStructureTemplates assets() {
-        if(templates==null)throw new IllegalStateException("template features require stock template assets");
-        return templates;
+        var assets=templates.get();
+        if(assets==null)throw new UnsupportedOperationException("template features require the verified stock bundle");
+        return assets;
     }
     private static int rotation(String name) {
         for(int i=0;i<ROTATIONS.length;i++)if(ROTATIONS[i].equals(name))return i;

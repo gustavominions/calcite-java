@@ -7,22 +7,33 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Supplier;
 
 /** Detached unstructured decoration with stock global ranks, biome eligibility and feature seeds. */
 final class StockDecorator {
     private final FeatureFacts facts;
     private final FeatureSchedule schedule;
     private final CarverProviders.Bounds bounds;
-    private final StockStructureTemplates templates;
+    private final Supplier<StockStructureTemplates> templates;
     private final ClimateBiomeSource.Resolver biomes;
     private final Map<String,PlacedBlockFeature> parsed=new HashMap<>();
     private final Map<ChunkPos,Set<String>> biomeCache=new HashMap<>();
 
     StockDecorator(FeatureFacts facts,ClimateBiomeSource source,ClimateRouter router,CarverProviders.Bounds bounds) {
-        this(facts,source,router,bounds,null);
+        this(facts,source,router,bounds,()->null);
     }
     StockDecorator(FeatureFacts facts,ClimateBiomeSource source,ClimateRouter router,CarverProviders.Bounds bounds,
                    StockStructureTemplates templates) {
+        this(facts,source,router,bounds,()->templates);
+    }
+
+    static StockDecorator withTemplateSource(FeatureFacts facts,ClimateBiomeSource source,ClimateRouter router,
+                                              CarverProviders.Bounds bounds,Supplier<StockStructureTemplates> templates) {
+        return new StockDecorator(facts,source,router,bounds,templates);
+    }
+
+    private StockDecorator(FeatureFacts facts,ClimateBiomeSource source,ClimateRouter router,CarverProviders.Bounds bounds,
+                           Supplier<StockStructureTemplates> templates) {
         this.facts=facts; this.bounds=bounds; this.templates=templates;
         schedule=FeatureSchedule.stock(facts,source.possibleBiomes());
         this.biomes=source.resolver(router);
@@ -75,7 +86,7 @@ final class StockDecorator {
             structures.accept(step);
             while(at<features.size()&&features.get(at).step()==step) {
                 var next=features.get(at++);
-                var placed=parsed.computeIfAbsent(next.key(),key->new PlacedBlockFeature(key,facts,bounds,templates));
+                var placed=parsed.computeIfAbsent(next.key(),key->PlacedBlockFeature.withTemplateSource(key,facts,bounds,templates));
                 random.setFeatureSeed(decorationSeed,next.index(),next.step());
                 placed.registered(region,random,origin,schedule,next.key());
             }

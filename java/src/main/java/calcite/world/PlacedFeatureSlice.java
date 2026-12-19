@@ -1,6 +1,7 @@
 package calcite.world;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
@@ -44,7 +45,8 @@ public final class PlacedFeatureSlice {
             "minecraft:projected_random_patchy_square","minecraft:fallen_tree","minecraft:tree","minecraft:simple_block",
             "minecraft:bonus_chest","minecraft:disk","minecraft:vegetation_patch","minecraft:waterlogged_vegetation_patch",
             "minecraft:root_system","minecraft:random_selector","minecraft:random_boolean_selector",
-            "minecraft:simple_random_selector","minecraft:weighted_random_selector","minecraft:sequence","minecraft:overlay");
+            "minecraft:simple_random_selector","minecraft:weighted_random_selector","minecraft:sequence","minecraft:overlay",
+            "minecraft:template","minecraft:fossil");
     private final SurfaceAssets surface;
     private final CarverAssets carvers;
     private final FeatureFacts facts;
@@ -52,6 +54,7 @@ public final class PlacedFeatureSlice {
     private final JigsawPools pools;
     private final Path bundle;
     private StockWorldGeneration.Structures structures;
+    private StockStructureTemplates templates;
 
     private PlacedFeatureSlice(SurfaceAssets surface,CarverAssets carvers,FeatureFacts facts,
                                StructureAssets definitions,JigsawPools pools,Path bundle) {
@@ -301,6 +304,15 @@ public final class PlacedFeatureSlice {
         return null;
     }
 
+    private StockStructureTemplates templates() {
+        if(bundle==null)return null;
+        if(templates==null) {
+            try { templates=StockStructureTemplates.open(bundle); }
+            catch(IOException failure) { throw new UncheckedIOException("cannot open verified feature templates",failure); }
+        }
+        return templates;
+    }
+
     public TerrainOracle.Result run(Map<?,?> input, List<byte[]> blobs) throws IOException {
         boolean decoration=supportsDecoration(input,definitions!=null&&pools!=null&&bundle!=null);
         if (!blobs.isEmpty()) throw new IllegalArgumentException("features takes no blobs");
@@ -309,8 +321,8 @@ public final class PlacedFeatureSlice {
             if(unread!=null)return unread;
             throw new UnsupportedOperationException("outside the detached stock feature placement slice");
         }
-        if(decoration&&definitions!=null&&pools!=null&&bundle!=null&&structures==null)
-            structures=new StockWorldGeneration.Structures(definitions,pools,StockStructureTemplates.open(bundle));
-        return PlacedFeatureOracle.run(input,surface,carvers,facts,decoration?structures:null);
+        boolean structured=decoration&&"structured".equals(((List<?>)((List<?>)input.get("ops")).getFirst()).getFirst());
+        if(structured&&structures==null)structures=new StockWorldGeneration.Structures(definitions,pools,templates());
+        return PlacedFeatureOracle.run(input,surface,carvers,facts,structured?structures:null,this::templates);
     }
 }
