@@ -64,6 +64,9 @@ public final class CalciteV1AdmissionView {
         boolean owns(CalciteV1PlayerView.Player player) {
             return region == player.region() && world == player.world();
         }
+        boolean owns(CalciteV1PlayerView.EntityLoan entity) {
+            return region == entity.region() && world == entity.world();
+        }
     }
 
     private final Region region;
@@ -72,6 +75,7 @@ public final class CalciteV1AdmissionView {
     public CalciteV1AdmissionView(Region region, Net net) { this.region = region; this.net = net; }
 
     boolean owns(CalciteV1PlayerView.Player player) { return region != null && region.owns(player); }
+    boolean owns(CalciteV1PlayerView.EntityLoan entity) { return region != null && region.owns(entity); }
     Region region() { return region; }
     Net net() { return net; }
 

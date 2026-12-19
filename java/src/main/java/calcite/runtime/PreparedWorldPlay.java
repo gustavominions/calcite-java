@@ -715,10 +715,10 @@ public final class PreparedWorldPlay implements AutoCloseable {
 
     record PeerState(int entity,String dimension,calcite.wire.PlayPlayerListPacket.Entry tab,
                      AuthoritativeMovement.Snapshot motion,java.util.Map<calcite.game.PlayerInventory.Equipment,Stack> equipment,
-                     LiveConsumableEffects.Presentation presentation,int level,int food,float saturation,int selectedSlot) {
+                     LiveConsumableEffects.Presentation presentation,int level,int food,float saturation,int selectedSlot,float health) {
         PeerState { equipment=java.util.Map.copyOf(equipment);Objects.requireNonNull(presentation); }
         PeerState(int entity,String dimension,calcite.wire.PlayPlayerListPacket.Entry tab,AuthoritativeMovement.Snapshot motion){
-            this(entity,dimension,tab,motion,java.util.Map.of(),LiveConsumableEffects.Presentation.EMPTY,0,-1,0,-1);
+            this(entity,dimension,tab,motion,java.util.Map.of(),LiveConsumableEffects.Presentation.EMPTY,0,-1,0,-1,Float.NaN);
         }
     }
 
@@ -1016,6 +1016,25 @@ public final class PreparedWorldPlay implements AutoCloseable {
         hit.run();stockInventory.wearHeld(stockInventory.held(),1);
         play.emitPreparedPeer(List.of(stockInventory.contentPacket()));
     }
+    void interactResident(int entity,int hand)throws IOException {
+        bindOwner();
+        if(stockInventory==null||residentTarget(entity).isEmpty())return;
+        var motion=entry.motion().snapshot();
+        if(motion.profile().mode()==AuthoritativeMovement.Mode.SPECTATOR)return;
+        var inv=stockInventory.inventory();
+        var off=calcite.game.PlayerInventory.Equipment.OFFHAND;
+        var stack=hand==1?inv.worn(off):stockInventory.held();
+        if(stack==null)return;
+        var items=ticketWorld.liveItems(currentDimension(entry.join().dimension())).orElseThrow();
+        var target=items.mobTarget(entity).orElseThrow();
+        if(!items.feedMob(target,stack,entry.join().player()))return;
+        if(motion.profile().mode()!=AuthoritativeMovement.Mode.CREATIVE){
+            if(hand==1)inv.setWorn(off,stack.count()==1?null:
+                    new calcite.wire.ScalarItemStacks.Stack(stack.item(),stack.count()-1,stack.patch()));
+            else if(!stockInventory.consumeHeld(stack))throw new IllegalStateException("held stack changed");
+            play.emitPreparedPeer(List.of(stockInventory.contentPacket()));
+        }
+    }
     Optional<byte[]> attackPlayer(PreparedWorldPlay target,calcite.wire.PlayPeerInteraction.Request request)throws IOException {
         bindOwner();
         if(combat==null||target.combat==null||stockInventory==null||target.stockInventory==null
@@ -1119,7 +1138,8 @@ public final class PreparedWorldPlay implements AutoCloseable {
                 entry.motion().snapshot(),stockInventory==null?java.util.Map.of():stockInventory.equipment(),
                 vitals==null?LiveConsumableEffects.Presentation.EMPTY:vitals.presentation(entry.motion().snapshot()),
                 vitals==null?0:vitals.status().experience().level(),vitals==null?-1:vitals.status().food(),
-                vitals==null?0:vitals.status().saturation(),stockInventory==null?-1:stockInventory.selected()));
+                vitals==null?0:vitals.status().saturation(),stockInventory==null?-1:stockInventory.selected(),
+                vitals==null?Float.NaN:vitals.status().health()));
     }
 
     boolean seesPeer(PeerState peer){

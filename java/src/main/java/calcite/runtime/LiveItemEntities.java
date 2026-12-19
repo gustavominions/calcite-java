@@ -254,19 +254,42 @@ public final class LiveItemEntities {
         check();
         return items.values().stream().filter(i->!i.data.removed()).map(this::view).toList();
     }
+    /** Owner-thread facts for an active entity, including nonliving item entities. */
+    public record EntityState(int entity,UUID uuid,String type,Vec3 position,Vec3 velocity,
+                              float yaw,float pitch,float health,int flags) {}
+    public Optional<EntityState> entityState(int entity) {
+        check();
+        for(var item:views())if(item.entity()==entity)return Optional.of(new EntityState(entity,item.uuid(),
+                "minecraft:item",item.position(),item.velocity(),item.yaw(),0,0,item.onGround()?1:0));
+        for(var orb:orbs.views())if(orb.entity()==entity)return Optional.of(new EntityState(entity,orb.uuid(),
+                "minecraft:experience_orb",orb.position(),orb.velocity(),orb.yaw(),0,0,orb.ground()?1:0));
+        for(var rocket:fireworks.views())if(rocket.entity()==entity)return Optional.of(new EntityState(entity,rocket.uuid(),
+                "minecraft:firework_rocket",rocket.position(),rocket.velocity(),rocket.yaw(),rocket.pitch(),0,0));
+        for(var ball:snowballs.views())if(ball.entity()==entity)return Optional.of(new EntityState(entity,ball.uuid(),
+                "minecraft:snowball",ball.position(),ball.velocity(),ball.yaw(),ball.pitch(),0,0));
+        for(var mob:mobs.views())if(mob.entity()==entity)return Optional.of(new EntityState(entity,mob.uuid(),
+                mob.type(),mob.position(),mob.velocity(),mob.yaw(),0,mob.health(),64|(mob.ground()?1:0)));
+        return Optional.empty();
+    }
     List<LiveExperienceOrbs.View> orbViews(){check();return orbs.views();}
     List<LiveFireworks.View> fireworkViews(){check();return fireworks.views();}
     List<LiveFireworks.Event> fireworkEvents(){check();return fireworks.events();}
     List<LiveSnowballs.View> snowballViews(){check();return snowballs.views();}
     List<LiveResidentMobs.View> mobViews(){check();return mobs.views();}
     Optional<LiveResidentMobs.Target> mobTarget(int entity){check();return mobs.target(entity);}
+    boolean feedMob(LiveResidentMobs.Target target,Stack stack,UUID player){
+        check();if(stack==null)return false;
+        boolean fed=mobs.feed(target,stack.item(),player);
+        if(fed)pendingTransfers=true;
+        return fed;
+    }
     /** Reserve ordinary drops and experience before applying a lethal resident strike. */
     Runnable prepareMobStrike(LiveResidentMobs.Target target,float damage,Vec3 source)throws IOException{
         check();if(damage<=0)return null;
         var at=target.position();var random=java.util.concurrent.ThreadLocalRandom.current();
         boolean lethal=mobs.afterArmor(target,damage)>=target.health();
         BlockDrops drops=null;Runnable xp=()->{};
-        if(lethal){
+        if(lethal&&!target.baby()){
             var loot=new ArrayList<Stack>();
             java.util.function.BiConsumer<String,Integer> add=(name,count)->{
                 if(count>0)loot.add(new Stack(StockItemData.id("minecraft:"+name),count,List.of()));
@@ -305,10 +328,14 @@ public final class LiveItemEntities {
         spawnSettings=Objects.requireNonNull(settings);spawning=new LiveNaturalSpawning(world,mobs,settings);
         spawning.gate(naturalSpawnGate);
     }
-    public record NaturalSpawn(int entity,UUID uuid,String type,calcite.game.Vec3 position,float yaw,float health) {}
+    public record NaturalSpawn(int entity,UUID uuid,String type,calcite.game.Vec3 position,float yaw,float health,
+                               boolean baby) {}
     public void naturalSpawn(java.util.function.Predicate<NaturalSpawn> gate){
         check();naturalSpawnGate=Objects.requireNonNull(gate);
         if(spawning!=null)spawning.gate(naturalSpawnGate);
+    }
+    public void breedingSpawn(java.util.function.Predicate<NaturalSpawn> gate){
+        check();mobs.breedingSpawn(gate);
     }
     List<LiveSnowballs.Burst> snowballBursts(){check();return snowballs.bursts();}
     boolean launchSnowball(UUID owner,Stack stack,calcite.game.AuthoritativeMovement.Snapshot player,
@@ -394,7 +421,7 @@ public final class LiveItemEntities {
         orbs.tick(ticking,gameTime,this::activate);
         fireworks.tick(ticking,this::activate);
         if(spawning!=null)spawning.tick(active,gameTime,difficulty,this::activate,this::untouchedCount);
-        mobs.tick(ticking,this::activate,difficulty);
+        mobs.tick(ticking,this::activate,difficulty,this);
         snowballs.tick(ticking,this::activate);
     }
     private long untouchedCount(String category){

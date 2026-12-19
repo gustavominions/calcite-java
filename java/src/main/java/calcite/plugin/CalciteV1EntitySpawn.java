@@ -10,11 +10,12 @@ final class CalciteV1EntitySpawn implements CalciteV1Core.EventEntity {
     private final byte[] input;
     private final boolean writable;
     private boolean cancelled;
-    CalciteV1EntitySpawn(CalciteV1EntitySnapshot snapshot,boolean cancelled,boolean writable) {
+    CalciteV1EntitySpawn(CalciteV1EntitySnapshot snapshot,int reason,boolean cancelled,boolean writable) {
+        if(reason<0||reason>9)throw new IllegalArgumentException("invalid spawn reason");
         this.snapshot=snapshot;this.cancelled=cancelled;this.writable=writable;
         var fields=new LinkedHashMap<String,NbtCodec.Tag>();
         fields.put("entity",new NbtCodec.LongTag(snapshot.entity()));
-        fields.put("reason",new NbtCodec.IntTag(0));
+        fields.put("reason",new NbtCodec.IntTag(reason));
         try{input=NbtCodec.writeNetwork(new NbtCodec.CompoundTag(fields));}
         catch(IOException impossible){throw new IllegalStateException(impossible);}
     }

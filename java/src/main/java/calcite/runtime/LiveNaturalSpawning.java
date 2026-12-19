@@ -73,10 +73,11 @@ final class LiveNaturalSpawning {
             if(category.equals("monster")&&(world.light(pos,false)>0||world.light(pos,true)>0))continue;
             var column=ChunkPos.containing(at.x(),at.z());
             if(!world.available(column))continue;
-            var reserved=mobs.reserve(selected.type(),at,random.nextFloat()*360,0);
+            boolean baby=category.equals("creature")&&made>0&&random.nextInt(20)==0;
+            var reserved=mobs.reserve(selected.type(),at,random.nextFloat()*360,0,baby);
             if(reserved==null||!gate.test(new LiveItemEntities.NaturalSpawn(
                     reserved.entity(),reserved.uuid(),reserved.type(),reserved.position(),reserved.yaw(),
-                    LiveResidentMobs.type(reserved.type()).health())))continue;
+                    LiveResidentMobs.type(reserved.type()).health(),reserved.baby())))continue;
             activate.at(column);
             if(mobs.spawn(reserved)){made++;count++;}
         }

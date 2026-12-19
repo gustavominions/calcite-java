@@ -180,7 +180,7 @@ public final class ChicoryPluginHost implements AutoCloseable {
     public record Placement(int state,boolean cancelled) {}
     /** Return whether the impact remains cancelled after all registered listeners. */
     public boolean entitySpawn(CalciteV1AdmissionView.Region region,CalciteV1PlayerView players,
-            calcite.plugin.CalciteV1EntitySnapshot snapshot,boolean cancelled,long tick) {
+            calcite.plugin.CalciteV1EntitySnapshot snapshot,int reason,boolean cancelled,long tick) {
         idle();
         if(!started||tick<now)throw new IllegalStateException("invalid spawn phase");
         busy=true;
@@ -192,7 +192,7 @@ public final class ChicoryPluginHost implements AutoCloseable {
                 var loaded=plugins.get(route.plugin());if(loaded==null)continue;
                 try {
                     int mask=loaded.plan().eventMasks().get(23L);
-                    var result=loaded.endpoint().entitySpawn(region,players,snapshot,route.priority(),mask,cancelled,tick);
+                    var result=loaded.endpoint().entitySpawn(region,players,snapshot,reason,route.priority(),mask,cancelled,tick);
                     if(result.result().status()>=0)cancelled=result.cancelled();
                 }catch(RuntimeException failure) {
                     if(failure instanceof CalciteV1WorldBlocks.CommitFailure)throw failure;

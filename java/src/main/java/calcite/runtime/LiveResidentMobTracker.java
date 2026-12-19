@@ -33,13 +33,17 @@ final class LiveResidentMobTracker {
                             new PlayEntityPackets.Angles(mob.yaw(),0,mob.yaw()),mob.ground())));
                 if(!old.velocity().equals(mob.velocity()))
                     out.add(PlayEntityPackets.write(new PlayEntityPackets.Velocity(mob.entity(),false,vec(mob.velocity()))));
-                if(old.health()!=mob.health()){
+                if(old.baby()!=mob.baby()||old.health()!=mob.health()){
                     out.add(metadata(mob));
+                }
+                if(old.health()!=mob.health()){
                     if(old.health()>0&&mob.health()<=0)out.add(PlayJoinBootstrap.writeEntityEvent(
                             new PlayJoinBootstrap.EntityEvent(mob.entity(),(byte)3)));
                     else if(mob.health()<old.health())out.add(PlayJoinBootstrap.writeEntityEvent(
                             new PlayJoinBootstrap.EntityEvent(mob.entity(),(byte)2)));
                 }
+                if(old.hearts()!=mob.hearts())out.add(PlayJoinBootstrap.writeEntityEvent(
+                        new PlayJoinBootstrap.EntityEvent(mob.entity(),(byte)18)));
             }
         }
         var removed=new ArrayList<Integer>();
@@ -50,6 +54,8 @@ final class LiveResidentMobTracker {
     private byte[] metadata(LiveResidentMobs.View mob)throws IOException{
         var fields=new ArrayList<PlayEntityMetadata.Field>();
         fields.add(new PlayEntityMetadata.Field(9,new PlayEntityMetadata.Decimal(mob.health())));
+        if(!mob.type().equals("minecraft:zombie")&&!mob.type().equals("minecraft:blaze"))
+            fields.add(new PlayEntityMetadata.Field(16,new PlayEntityMetadata.Flag(mob.baby())));
         if(mob.type().equals("minecraft:sheep"))fields.add(new PlayEntityMetadata.Field(17,new PlayEntityMetadata.Tiny((byte)mob.color())));
         return PlayEntityMetadata.write(new PlayEntityMetadata.Update(mob.entity(),fields));
     }

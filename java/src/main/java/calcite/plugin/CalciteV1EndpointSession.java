@@ -272,10 +272,10 @@ public final class CalciteV1EndpointSession implements AutoCloseable {
 
     /** Dispatch a natural spawn while its reserved identity is still owned by the world. */
     public EntitySpawnResult entitySpawn(CalciteV1AdmissionView.Region region,CalciteV1PlayerView directory,
-            CalciteV1EntitySnapshot snapshot,CalciteV1JoinQuit.Priority priority,int subscriptions,
+            CalciteV1EntitySnapshot snapshot,int reason,CalciteV1JoinQuit.Priority priority,int subscriptions,
             boolean cancelled,long tick) {
         require(State.LOADED);
-        var edits=new CalciteV1EntitySpawn(snapshot,cancelled,priority!=CalciteV1JoinQuit.Priority.OBSERVE);
+        var edits=new CalciteV1EntitySpawn(snapshot,reason,cancelled,priority!=CalciteV1JoinQuit.Priority.OBSERVE);
         long target=CalciteV1EventRegistration.target(23,priority,subscriptions);
         var result=run(Phase.CALL,0,target,edits.input(),hooks.call(),null,tick,
                 new RegionBinding(Objects.requireNonNull(directory),

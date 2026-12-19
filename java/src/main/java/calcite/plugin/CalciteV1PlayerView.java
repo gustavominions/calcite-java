@@ -15,6 +15,12 @@ public final class CalciteV1PlayerView {
     static final int INFO_BYTES = 88;
     private static final long FIRST_CACHED = 0x8000_0000L, LAST_INDEX = 0xffff_ffffL;
 
+    /** Owner-confined lookup, invoked only during a region callback. */
+    @FunctionalInterface public interface EntityLookup { EntityLoan find(long handle); }
+    public record EntityLoan(long region,long world,CalciteV1EntitySnapshot snapshot) {
+        public EntityLoan { Objects.requireNonNull(snapshot); }
+    }
+
     public record Identity(long handle, String name, UUID uuid) {
         public Identity {
             if (!new CalciteV1.Handle(handle).isKind(PLAYER_KIND)) throw new IllegalArgumentException("not a player handle");
@@ -95,15 +101,25 @@ public final class CalciteV1PlayerView {
     private final Directory net;
     private final Identity configuring;
     private final PermissionSubject permission;
+    private final EntityLookup entities;
 
     /** Null player lists are unavailable views, distinct from a published empty directory. */
     public CalciteV1PlayerView(List<Player> tick, List<Cached> tickCache,
                               List<Player> net, List<Cached> netCache, Identity configuring, PermissionSubject permission) {
+        this(tick,tickCache,net,netCache,configuring,permission,null);
+    }
+    public CalciteV1PlayerView(List<Player> tick, List<Cached> tickCache,
+                              List<Player> net, List<Cached> netCache, Identity configuring, PermissionSubject permission,
+                              EntityLookup entities) {
         this.tick = permission == null ? Directory.capture(tick, tickCache) : null;
         this.net = permission == null ? Directory.capture(net, netCache) : null;
         this.configuring = configuring;
         this.permission = permission;
+        this.entities=entities;
     }
+
+    boolean hasEntities(){return entities!=null;}
+    EntityLoan entity(long raw){return entities==null?null:entities.find(raw);}
 
     boolean available(int scope) { return directory(scope) != null; }
 

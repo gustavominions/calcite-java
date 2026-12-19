@@ -19,15 +19,17 @@ final class LiveResidentMobs {
             "minecraft:zombie",new Type(.6,1.95,20,false),
             "minecraft:blaze",new Type(.6,1.8,20,true));
     record View(int entity,UUID uuid,String type,Vec3 position,Vec3 velocity,float yaw,boolean ground,
-                float health,int color) {}
+                float health,int color,boolean baby,long hearts) {}
     record Hit(int entity,UUID uuid,double fraction) {}
-    record Target(int entity,UUID uuid,String type,Vec3 position,Aabb box,float health,int color,boolean sheared) {}
+    record Target(int entity,UUID uuid,String type,Vec3 position,Aabb box,float health,int color,boolean sheared,
+                  boolean baby) {}
     record Attack(long serial,int attacker,UUID target,Vec3 position,float damage) {}
-    record Spawn(int entity,UUID uuid,String type,Vec3 position,float yaw,int color) {}
+    record Spawn(int entity,UUID uuid,String type,Vec3 position,float yaw,int color,boolean baby) {}
     private record Player(int entity,Vec3 position,Aabb box) {}
     private static final class Mob {
         final int id;final UUID uuid;final String name;final Type type;final CompoundTag original;final int color;
-        Vec3 pos,velocity;float yaw,health;boolean ground;int age,death,wander,noAction;
+        Vec3 pos,velocity;float yaw,health;boolean ground;int age,death,wander,noAction,lifeAge,love,mateTicks;
+        long hearts;UUID mate,loveCause;
         double dx,dz;
         UUID target;
         int repath,attackDelay;
@@ -38,19 +40,27 @@ final class LiveResidentMobs {
         }
         ChunkPos column(){return ChunkPos.containing(pos.x(),pos.z());}
         boolean hostile(){return name.equals("minecraft:zombie")||name.equals("minecraft:blaze");}
+        boolean baby(){return !hostile()&&lifeAge<0;}
+        double width(){return type.width()*(baby()?.5:1);}
+        double height(){return type.height()*(baby()?.5:1);}
         boolean persistent(){
             var f=original.children();
             return f.get("PersistenceRequired") instanceof ByteTag p&&p.value()!=0
                     ||f.containsKey("Leash")||f.containsKey("leash")||f.containsKey("Vehicle");
         }
-        Aabb box(){double w=type.width()/2;return new Aabb(pos.x()-w,pos.y(),pos.z()-w,pos.x()+w,pos.y()+type.height(),pos.z()+w);}
-        View view(){return new View(id,uuid,name,pos,velocity,yaw,ground,health,color);}
+        Aabb box(){double w=width()/2;return new Aabb(pos.x()-w,pos.y(),pos.z()-w,pos.x()+w,pos.y()+height(),pos.z()+w);}
+        View view(){return new View(id,uuid,name,pos,velocity,yaw,ground,health,color,baby(),hearts);}
         CompoundTag save(){
             var f=new LinkedHashMap<String,Tag>(original.children());
             f.put("Pos",vector(pos));f.put("Motion",vector(velocity));
             f.put("Rotation",new ListTag(5,List.of(new FloatTag(yaw),new FloatTag(0))));
             f.put("Health",new FloatTag(health));f.put("OnGround",new ByteTag((byte)(ground?1:0)));
             f.put("DeathTime",new ShortTag((short)death));
+            if(!hostile()){
+                f.put("Age",new IntTag(lifeAge));f.put("InLove",new IntTag(love));
+                if(loveCause!=null)f.put("LoveCause",LiveItemEntities.uuidTag(loveCause));
+                else f.remove("LoveCause");
+            }
             return new CompoundTag(f);
         }
     }
@@ -64,16 +74,20 @@ final class LiveResidentMobs {
     private final Map<UUID,Player> nearbyPlayers=new LinkedHashMap<>();
     private final ArrayDeque<Attack> attacks=new ArrayDeque<>();
     private final LiveMobNavigation navigation;
+    private java.util.function.Predicate<LiveItemEntities.NaturalSpawn> breedingGate=ignored->true;
     private long serial;
     LiveResidentMobs(LiveItemEntities.World world,IntSupplier ids,java.util.function.Supplier<UUID> uuids,Set<ChunkPos> dirty){
         this.world=world;this.ids=ids;this.uuids=uuids;this.dirty=dirty;this.navigation=new LiveMobNavigation(world);
     }
     static Type type(String name){return TYPES.get(name);}
     Spawn reserve(String name,Vec3 pos,float yaw,int color)throws IOException{
+        return reserve(name,pos,yaw,color,false);
+    }
+    Spawn reserve(String name,Vec3 pos,float yaw,int color,boolean baby)throws IOException{
         if(type(name)==null)return null;
         UUID uuid=uuids.get();int id=ids.getAsInt();
         if(uuid==null||id<0||mobs.containsKey(uuid))throw new IOException("invalid spawned mob identity");
-        return new Spawn(id,uuid,name,pos,yaw,color);
+        return new Spawn(id,uuid,name,pos,yaw,color,baby);
     }
     boolean spawn(Spawn spawn){
         String name=spawn.type();Vec3 pos=spawn.position();float yaw=spawn.yaw();int color=spawn.color();
@@ -84,10 +98,11 @@ final class LiveResidentMobs {
         fields.put("Pos",vector(pos));fields.put("Motion",vector(new Vec3(0,0,0)));
         fields.put("Rotation",new ListTag(5,List.of(new FloatTag(yaw),new FloatTag(0))));
         fields.put("Health",new FloatTag(type.health()));fields.put("PersistenceRequired",new ByteTag((byte)0));
-        fields.put("OnGround",new ByteTag((byte)1));fields.put("Age",new IntTag(0));
+        fields.put("OnGround",new ByteTag((byte)1));fields.put("Age",new IntTag(spawn.baby()?-24000:0));
         if(name.equals("minecraft:sheep"))fields.put("Color",new ByteTag((byte)color));
         var m=new Mob(id,uuid,name,type,new CompoundTag(fields),pos,new Vec3(0,0,0),type.health(),color);
-        m.yaw=yaw;m.ground=true;mobs.put(uuid,m);dirty.add(m.column());return true;
+        m.yaw=yaw;m.ground=true;m.lifeAge=spawn.baby()?-24000:0;
+        mobs.put(uuid,m);dirty.add(m.column());return true;
     }
     List<Vec3> playerPositions(){return nearbyPlayers.values().stream().map(Player::position).toList();}
     long count(String category,StockSpawnSettings settings){
@@ -98,8 +113,8 @@ final class LiveResidentMobs {
         var f=root.children();
         if(!(f.get("id") instanceof StringTag name))return false;
         Type type=TYPES.get(name.value());
-        if(type==null||f.get("Age") instanceof IntTag a&&a.value()<0
-                ||f.get("IsBaby") instanceof ByteTag baby&&baby.value()!=0)return false;
+        if(type==null||(name.value().equals("minecraft:zombie")||name.value().equals("minecraft:blaze"))
+                &&f.get("IsBaby") instanceof ByteTag baby&&baby.value()!=0)return false;
         var pos=LiveItemEntities.vector(f.get("Pos"));var vel=LiveItemEntities.vector(f.get("Motion"));
         var uuid=LiveItemEntities.uuid(f.get("UUID"));
         if(pos==null||vel==null||uuid==null||!ChunkPos.containing(pos.x(),pos.z()).equals(column))return false;
@@ -108,6 +123,9 @@ final class LiveResidentMobs {
         int id=ids.getAsInt();if(id<0||mobs.containsKey(uuid))throw new IOException("duplicate resident mob");
         int color=f.get("Color") instanceof ByteTag c?Byte.toUnsignedInt(c.value())&15:0;
         var mob=new Mob(id,uuid,name.value(),type,root,pos,vel,health,color);
+        mob.lifeAge=f.get("Age") instanceof IntTag a?a.value():0;
+        mob.love=f.get("InLove") instanceof IntTag l?Math.max(0,l.value()):0;
+        mob.loveCause=LiveItemEntities.uuid(f.get("LoveCause"));
         if(f.get("Rotation") instanceof ListTag r&&!r.elements().isEmpty()&&r.elements().getFirst() instanceof FloatTag yaw)mob.yaw=yaw.value();
         mob.ground=f.get("OnGround") instanceof ByteTag g&&g.value()!=0;
         mobs.put(uuid,mob);return true;
@@ -123,7 +141,35 @@ final class LiveResidentMobs {
             players.put(id,new Player(entity,player.position(),player.box()));
     }
     List<Attack> attacks(){return List.copyOf(attacks);}
-    void tick(Collection<ChunkPos> active,LiveExperienceOrbs.Activate activate,int difficulty)throws IOException{
+    void breedingSpawn(java.util.function.Predicate<LiveItemEntities.NaturalSpawn> gate){
+        breedingGate=Objects.requireNonNull(gate);
+    }
+    boolean feed(Target target,int item,UUID player){
+        var mob=mobs.get(target.uuid());
+        if(mob==null||mob.health<=0||mob.hostile()||!food(mob.name,item))return false;
+        if(mob.baby()){
+            if(mob.original.children().get("AgeLocked") instanceof ByteTag lock&&lock.value()!=0)return false;
+            int seconds=Math.round((-mob.lifeAge/20)*.1f);
+            mob.lifeAge=Math.min(0,mob.lifeAge+Math.max(0,seconds)*20);
+        }else if(mob.lifeAge==0&&mob.love==0){
+            mob.love=600;mob.loveCause=player;mob.hearts++;
+        }else return false;
+        dirty.add(mob.column());return true;
+    }
+    private static boolean food(String type,int item){
+        String name=calcite.world.StockItemData.name(item);
+        return switch(type){
+            case "minecraft:cow","minecraft:sheep" -> name.equals("minecraft:wheat");
+            case "minecraft:pig" -> name.equals("minecraft:carrot")||name.equals("minecraft:potato")
+                    ||name.equals("minecraft:beetroot");
+            case "minecraft:chicken" -> Set.of("minecraft:wheat_seeds","minecraft:beetroot_seeds",
+                    "minecraft:melon_seeds","minecraft:pumpkin_seeds","minecraft:torchflower_seeds",
+                    "minecraft:pitcher_pod").contains(name);
+            default -> false;
+        };
+    }
+    void tick(Collection<ChunkPos> active,LiveExperienceOrbs.Activate activate,int difficulty,
+              LiveItemEntities owner)throws IOException{
         var ticking=Set.copyOf(active);
         for(var m:List.copyOf(mobs.values())){
             var from=m.column();if(!ticking.contains(from))continue;
@@ -135,7 +181,15 @@ final class LiveResidentMobs {
             if(despawn(m,difficulty)){
                 mobs.remove(m.uuid);dirty.add(from);continue;
             }
+            if(!m.hostile()){
+                if(!(m.original.children().get("AgeLocked") instanceof ByteTag lock&&lock.value()!=0)){
+                    if(m.lifeAge<0)m.lifeAge++;
+                    else if(m.lifeAge>0)m.lifeAge--;
+                }
+                if(m.love>0&&--m.love==0){m.loveCause=null;clearMate(m);}
+            }
             boolean pursuing=m.name.equals("minecraft:zombie")&&difficulty>0&&pursue(m);
+            if(!m.hostile())pursuing=breedMovement(m,ticking,activate,owner);
             if(!pursuing&&m.wander--<=0){
                 long seed=m.uuid.getLeastSignificantBits()^((long)m.age*0x9e3779b97f4a7c15L);
                 var random=new Random(seed);
@@ -149,7 +203,7 @@ final class LiveResidentMobs {
             double vy=m.type.flying()?Math.max(-.12,Math.min(.08,v.y()*.8+.015*Math.sin(m.age*.1))):v.y()-.08;
             if(pursuing&&m.ground&&!m.path.isEmpty()&&m.path.getFirst().y()>Math.floor(m.pos.y()+.01))vy=.42;
             var ask=new Vec3(v.x()*.5+m.dx,vy,v.z()*.5+m.dz);
-            var moved=world.moveBody(m.pos,ask,m.type.width(),m.type.height());
+            var moved=world.moveBody(m.pos,ask,m.width(),m.height());
             var to=ChunkPos.containing(moved.position().x(),moved.position().z());
             if(!world.available(to)){m.velocity=new Vec3(0,0,0);continue;}
             if(!from.equals(to))activate.at(to);
@@ -160,6 +214,79 @@ final class LiveResidentMobs {
             if(m.pos.y()<world.minY()-64){mobs.remove(m.uuid);deaths.addLast(m.id);}
         }
         players.clear();nearbyPlayers.clear();
+    }
+    private void clearMate(Mob mob){
+        var other=mobs.get(mob.mate);
+        if(other!=null&&mob.uuid.equals(other.mate)){
+            other.mate=null;other.mateTicks=0;other.path.clear();other.dx=other.dz=0;other.wander=0;
+        }
+        mob.mate=null;mob.mateTicks=0;mob.path.clear();mob.dx=mob.dz=0;mob.wander=0;
+    }
+    private boolean breedMovement(Mob mob,Set<ChunkPos> ticking,LiveExperienceOrbs.Activate activate,
+                                  LiveItemEntities owner)throws IOException{
+        if(mob.love<=0||mob.lifeAge!=0){if(mob.mate!=null)clearMate(mob);return false;}
+        Mob other=mobs.get(mob.mate);
+        if(other==null||other.health<=0||other.love<=0||other.lifeAge!=0
+                ||!ticking.contains(other.column())||distance(mob.pos,other.pos)>8){
+            if(mob.mate!=null)clearMate(mob);
+            other=null;double best=8;
+            for(var candidate:mobs.values()){
+                if(candidate==mob||candidate.health<=0||candidate.love<=0||candidate.lifeAge!=0
+                        ||!candidate.name.equals(mob.name)||candidate.mate!=null
+                        ||!ticking.contains(candidate.column()))continue;
+                double d=distance(mob.pos,candidate.pos);
+                if(d<best){best=d;other=candidate;}
+            }
+            if(other==null)return false;
+            mob.mate=other.uuid;other.mate=mob.uuid;mob.mateTicks=other.mateTicks=60;
+        }
+        if(--mob.mateTicks<=0){
+            if(distance(mob.pos,other.pos)<3){
+                int color=mob.color;
+                if(mob.name.equals("minecraft:sheep"))color=offspringColor(mob.color,other.color);
+                var child=reserve(mob.name,mob.pos,mob.yaw,color,true);
+                boolean accepted=child!=null&&breedingGate.test(new LiveItemEntities.NaturalSpawn(
+                        child.entity(),child.uuid(),child.type(),child.position(),child.yaw(),mob.type.health(),true));
+                if(accepted){
+                    var xp=owner.prepareExperience(mob.pos,java.util.concurrent.ThreadLocalRandom.current().nextInt(1,8));
+                    activate.at(mob.column());spawn(child);
+                    xp.run();mob.hearts++;other.hearts++;
+                }
+                mob.lifeAge=other.lifeAge=6000;mob.love=other.love=0;
+                mob.loveCause=other.loveCause=null;
+            }
+            clearMate(mob);return false;
+        }
+        double dx=other.pos.x()-mob.pos.x(),dz=other.pos.z()-mob.pos.z(),length=Math.hypot(dx,dz);
+        if(length<1e-6){mob.dx=mob.dz=0;return true;}
+        if(mob.repath--<=0||mob.path.isEmpty()){
+            mob.path=navigation.path(mob.pos,other.pos,mob.width(),mob.height());mob.repath=10;
+        }
+        while(!mob.path.isEmpty()){
+            var next=mob.path.getFirst();double nx=next.x()+.5-mob.pos.x(),nz=next.z()+.5-mob.pos.z();
+            if(nx*nx+nz*nz>.18)break;
+            mob.path.removeFirst();
+        }
+        if(!mob.path.isEmpty()){
+            var next=mob.path.getFirst();dx=next.x()+.5-mob.pos.x();dz=next.z()+.5-mob.pos.z();
+            length=Math.hypot(dx,dz);
+        }
+        mob.dx=length<1e-6?0:dx/length*.1;mob.dz=length<1e-6?0:dz/length*.1;
+        mob.yaw=(float)Math.toDegrees(Math.atan2(-dx,dz));return true;
+    }
+    private static int offspringColor(int a,int b){
+        if(a==b)return a;
+        int lo=Math.min(a,b),hi=Math.max(a,b);
+        // Vanilla two-dye recipes for common sheep colors.
+        if(lo==0){
+            int mixed=switch(hi){case 7->8;case 11->3;case 13->5;case 14->6;case 15->7;default->-1;};
+            if(mixed>=0)return mixed;
+        }
+        if(lo==4&&hi==14)return 1;
+        if(lo==11&&hi==14)return 10;
+        if(lo==6&&hi==10)return 2;
+        if(lo==11&&hi==13)return 9;
+        return java.util.concurrent.ThreadLocalRandom.current().nextBoolean()?a:b;
     }
     private boolean despawn(Mob mob,int difficulty){
         if(difficulty==0&&mob.hostile())return true;
@@ -242,7 +369,7 @@ final class LiveResidentMobs {
     Optional<Target> target(int id){
         for(var m:mobs.values())if(m.id==id&&m.health>0)
             return Optional.of(new Target(id,m.uuid,m.name,m.pos,m.box(),m.health,m.color,
-                    m.original.children().get("Sheared") instanceof ByteTag s&&s.value()!=0));
+                    m.original.children().get("Sheared") instanceof ByteTag s&&s.value()!=0,m.baby()));
         return Optional.empty();
     }
     float damage(Target target,float amount,Vec3 source){

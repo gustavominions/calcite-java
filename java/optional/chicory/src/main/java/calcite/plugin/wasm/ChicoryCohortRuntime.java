@@ -64,6 +64,10 @@ public final class ChicoryCohortRuntime implements PreparedCohortService.AfterTi
                     try{return allowNaturalSpawn(dimension,spawn);}
                     catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
                 });
+                items.breedingSpawn(spawn->{
+                    try{return allowBreedingSpawn(dimension,spawn);}
+                    catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
+                });
             }
         }
     }
@@ -156,6 +160,15 @@ public final class ChicoryCohortRuntime implements PreparedCohortService.AfterTi
 
     @Override public boolean allowNaturalSpawn(String dimension,calcite.runtime.LiveItemEntities.NaturalSpawn spawn)
             throws IOException {
+        return allowSpawn(dimension,spawn,0)&&next.allowNaturalSpawn(dimension,spawn);
+    }
+
+    @Override public boolean allowBreedingSpawn(String dimension,calcite.runtime.LiveItemEntities.NaturalSpawn spawn)
+            throws IOException {
+        return allowSpawn(dimension,spawn,3)&&next.allowBreedingSpawn(dimension,spawn);
+    }
+
+    private boolean allowSpawn(String dimension,calcite.runtime.LiveItemEntities.NaturalSpawn spawn,int reason) {
         if(host!=null) {
             long entity=CalciteV1.Handle.make(2,0x8000_0000L|Integer.toUnsignedLong(spawn.entity()),1).raw();
             int type=calcite.runtime.StatisticRegistry.VANILLA_26_4_1.entityTypeId(spawn.type());
@@ -163,9 +176,9 @@ public final class ChicoryCohortRuntime implements PreparedCohortService.AfterTi
             var snapshot=new calcite.plugin.CalciteV1EntitySnapshot(entity,type,spawn.uuid(),pos.x(),pos.y(),pos.z(),
                     0,0,0,spawn.yaw(),0,spawn.health(),1|64);
             var region=CalciteV1AdmissionView.Region.forOwner(0,world(dimension));
-            if(host.entitySpawn(region,view(Set.of()),snapshot,false,tick))return false;
+            if(host.entitySpawn(region,view(Set.of()),snapshot,reason,false,tick))return false;
         }
-        return next.allowNaturalSpawn(dimension,spawn);
+        return true;
     }
 
     @Override public boolean allowProjectileHit(String dimension,calcite.runtime.LiveItemEntities.ProjectileImpact impact)
@@ -195,7 +208,39 @@ public final class ChicoryCohortRuntime implements PreparedCohortService.AfterTi
                     mode, 0, new CalciteV1PlayerView.WireName(new byte[0], 0), 0, 0,
                     facing.yaw(), facing.pitch(), "", departing.contains(p.id()),p.food(),p.saturation(),p.selectedSlot()));
         }
-        return new CalciteV1PlayerView(players, List.of(), null, List.of(), null, null);
+        return new CalciteV1PlayerView(players, List.of(), null, List.of(), null, null,this::entityLoan);
+    }
+
+    private CalciteV1PlayerView.EntityLoan entityLoan(long raw) {
+        var handle=new CalciteV1.Handle(raw);
+        if(!handle.isKind(2))return null;
+        if(handle.index()<0x8000_0000L) {
+            long player=CalciteV1.Handle.make(1,handle.index(),handle.generation()).raw();
+            UUID id=identities.get(player);
+            var p=id==null?null:online.get(id);
+            if(p==null||!Float.isFinite(p.health()))return null;
+            var motion=p.motion();var pos=motion.position();var velocity=motion.physics().velocity();var facing=motion.facing();
+            int type=calcite.runtime.StatisticRegistry.VANILLA_26_4_1.entityTypeId("minecraft:player");
+            var snapshot=new CalciteV1EntitySnapshot(raw,type,id,pos.x(),pos.y(),pos.z(),velocity.x(),velocity.y(),velocity.z(),
+                    facing.yaw(),facing.pitch(),p.health(),64|128|(motion.physics().onGround()?1:0));
+            return new CalciteV1PlayerView.EntityLoan(0,world(p.dimension()),snapshot);
+        }
+        if(handle.generation()!=1||openedWorld==null)return null;
+        int entity=(int)(handle.index()&0x7fff_ffffL);
+        for(String dimension:List.of("minecraft:overworld","minecraft:the_nether","minecraft:the_end")) {
+            try {
+                var items=openedWorld.liveItems(dimension).orElse(null);
+                var state=items==null?null:items.entityState(entity).orElse(null);
+                if(state==null)continue;
+                var pos=state.position();var velocity=state.velocity();
+                int type=calcite.runtime.StatisticRegistry.VANILLA_26_4_1.entityTypeId(state.type());
+                var snapshot=new CalciteV1EntitySnapshot(raw,type,state.uuid(),pos.x(),pos.y(),pos.z(),
+                        velocity.x(),velocity.y(),velocity.z(),state.yaw(),state.pitch(),state.health(),state.flags());
+                return new CalciteV1PlayerView.EntityLoan(0,world(dimension),snapshot);
+            }catch(IllegalArgumentException absent){ /* Dimension not opened. */ }
+            catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
+        }
+        return null;
     }
 
     private void presence(PreparedCohortService.Player p, boolean quit) {

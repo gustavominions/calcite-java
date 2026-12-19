@@ -190,9 +190,9 @@ public final class ChicoryEndpoint implements AutoCloseable {
         return session.blockBreak(region,players,source,pos,state,drops,priority,subscriptions,cancelled,tick);
     }
     public CalciteV1EndpointSession.EntitySpawnResult entitySpawn(CalciteV1AdmissionView.Region region,
-            CalciteV1PlayerView players,calcite.plugin.CalciteV1EntitySnapshot snapshot,
+            CalciteV1PlayerView players,calcite.plugin.CalciteV1EntitySnapshot snapshot,int reason,
             CalciteV1JoinQuit.Priority priority,int subscriptions,boolean cancelled,long tick) {
-        return session.entitySpawn(region,players,snapshot,priority,subscriptions,cancelled,tick);
+        return session.entitySpawn(region,players,snapshot,reason,priority,subscriptions,cancelled,tick);
     }
 
     public CalciteV1EndpointSession.ProjectileResult projectileHit(CalciteV1AdmissionView.Region region,

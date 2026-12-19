@@ -36,9 +36,9 @@ public final class PreparedCohortService {
         }
     }
     public record Player(UUID id,String name,int entity,String dimension,AuthoritativeMovement.Snapshot motion,int level,
-                         int food,float saturation,int selectedSlot) {
+                         int food,float saturation,int selectedSlot,float health) {
         public Player(UUID id,String name,int entity,String dimension,AuthoritativeMovement.Snapshot motion,int level){
-            this(id,name,entity,dimension,motion,level,-1,0,-1);
+            this(id,name,entity,dimension,motion,level,-1,0,-1,Float.NaN);
         }
         public Player(UUID id,String name,int entity,String dimension,AuthoritativeMovement.Snapshot motion){
             this(id,name,entity,dimension,motion,0);
@@ -94,6 +94,7 @@ public final class PreparedCohortService {
         /** Return false to let the projectile pass through the proposed hit. */
         default boolean allowProjectileHit(String dimension,LiveItemEntities.ProjectileImpact impact)throws IOException { return true; }
         default boolean allowNaturalSpawn(String dimension,LiveItemEntities.NaturalSpawn spawn)throws IOException { return true; }
+        default boolean allowBreedingSpawn(String dimension,LiveItemEntities.NaturalSpawn spawn)throws IOException { return true; }
         default List<Transfer> transfers(long tick,List<Player> players)throws IOException { return List.of(); }
         default void transferred(TransferResult result)throws IOException {}
         /** Execute an unsigned command for this verified player on the world owner. */
@@ -288,14 +289,15 @@ public final class PreparedCohortService {
                                     return afterTick.blockBreak(new BlockBreak(player(source),pos,state,drops,false,false));
                                 });
                                 owner.withCohortInput((source,request)->{
-                                    if(request.kind()==calcite.wire.PlayPeerInteraction.Kind.ATTACK){
-                                        var resident=owner.residentTarget(request.entity());
-                                        if(resident.isPresent()){
-                                            if(afterTick.allowResidentInteraction(new ResidentInteraction(
-                                                    player(source),resident.orElseThrow(),request)))
+                                    var resident=owner.residentTarget(request.entity());
+                                    if(resident.isPresent()){
+                                        if(afterTick.allowResidentInteraction(new ResidentInteraction(
+                                                player(source),resident.orElseThrow(),request))){
+                                            if(request.kind()==calcite.wire.PlayPeerInteraction.Kind.ATTACK)
                                                 owner.attackResident(request.entity());
-                                            return;
+                                            else owner.interactResident(request.entity(),request.hand());
                                         }
+                                        return;
                                     }
                                     if(!tracking.paired(source.entity(),request.entity()))return;
                                     for(var other:gates.snapshot()){
@@ -434,7 +436,7 @@ public final class PreparedCohortService {
                     var players=new ArrayList<Player>();
                     for(var owner:live)owner.peerState().ifPresent(p->players.add(
                             new Player(p.tab().id(),p.tab().name(),p.entity(),p.dimension(),p.motion(),p.level(),
-                                    p.food(),p.saturation(),p.selectedSlot())));
+                                    p.food(),p.saturation(),p.selectedSlot(),p.health())));
                     if(worldFactory!=null)plates.update(ticketed.getNow(null),players);
                     for(var request:List.copyOf(afterTick.transfers(number,List.copyOf(players)))){
                         Slot selected=null;
@@ -520,7 +522,7 @@ public final class PreparedCohortService {
 
     private static Player player(PreparedWorldPlay.PeerState state){
         return new Player(state.tab().id(),state.tab().name(),state.entity(),state.dimension(),state.motion(),state.level(),
-                state.food(),state.saturation(),state.selectedSlot());
+                state.food(),state.saturation(),state.selectedSlot(),state.health());
     }
 
     /** Called on the world owner, using only authoritative player boxes in the same dimension. */

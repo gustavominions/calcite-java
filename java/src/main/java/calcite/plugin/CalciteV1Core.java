@@ -802,9 +802,15 @@ public final class CalciteV1Core implements AutoCloseable {
     private int entitySnapshot(byte[] memory,long raw,long ptr,long capacity) {
         if(!new CalciteV1.Handle(raw).isKind(2))return BAD_HANDLE;
         if(!fits(memory,ptr,capacity))return BAD_ARGUMENT;
-        if(!(eventEdits instanceof EventEntity entities))return CalciteV1.UNSUPPORTED;
-        byte[] snapshot=entities.entitySnapshot(raw);
-        return snapshot==null?STALE_HANDLE:give(memory,ptr,capacity,snapshot);
+        if(eventEdits instanceof EventEntity entities) {
+            byte[] snapshot=entities.entitySnapshot(raw);
+            if(snapshot!=null)return give(memory,ptr,capacity,snapshot);
+        }
+        if(playerView==null||!playerView.hasEntities())return CalciteV1.UNSUPPORTED;
+        var loan=playerView.entity(raw);
+        if(loan==null)return STALE_HANDLE;
+        if(admission==null||!admission.owns(loan))return CalciteV1AdmissionView.OUT_OF_REGION;
+        return give(memory,ptr,capacity,loan.snapshot().bytes());
     }
 
     private int entityTypeName(byte[] memory,long raw,long ptr,long capacity) {

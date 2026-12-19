@@ -65,6 +65,9 @@ public final class PluginCohortCallbacks implements PreparedCohortService.AfterT
     @Override public boolean allowNaturalSpawn(String dimension,calcite.runtime.LiveItemEntities.NaturalSpawn spawn)throws IOException {
         return next.allowNaturalSpawn(dimension,spawn);
     }
+    @Override public boolean allowBreedingSpawn(String dimension,calcite.runtime.LiveItemEntities.NaturalSpawn spawn)throws IOException {
+        return next.allowBreedingSpawn(dimension,spawn);
+    }
     @Override public Optional<List<byte[]>> command(PreparedCohortService.Player player,String command,
             List<PreparedCohortService.Player> players,PreparedCohortService.CommandAccess access)throws IOException {
         return next.command(player,command,players,access);
