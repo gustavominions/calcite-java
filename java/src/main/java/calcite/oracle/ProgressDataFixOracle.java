@@ -79,7 +79,9 @@ final class ProgressDataFixOracle {
 
         var source = copy(root);
         if (!statistics) source.remove("DataVersion");
-        Map<String, Object> changed = statistics ? stats(source, from) : advancements(source, from);
+        Map<String, Object> changed;
+        try { changed = statistics ? stats(source, from) : advancements(source, from); }
+        catch (DuplicateAdvancementName rejected) { return Map.of("loads", false); }
         if (changed.equals(source)) throw outside();
         return Map.of("json", WorldFolderProgress.encode(sorted(changed), false));
     }
@@ -102,11 +104,8 @@ final class ProgressDataFixOracle {
     private static Map<String, Object> stats(Map<String, Object> root, int from) {
         Map<String, Object> document = root;
         boolean raw = from * 10 < LegacyProgressTables.GROUPED_COUNTERS;
-        if (raw) {
-            if (root.containsKey("stats")) throw outside();
-            document = LegacyProgressTables.groupCounters(root);
-        }
-        if (!(document.get("stats") instanceof Map<?, ?> groups) || raw && groups.isEmpty()) throw outside();
+        if (raw) document = LegacyProgressTables.groupCounters(root);
+        if (!(document.get("stats") instanceof Map<?, ?> groups)) throw outside();
         var fixed = copy(groups);
         for (var group : fixed.entrySet()) {
             String kind = group.getKey();
@@ -193,8 +192,12 @@ final class ProgressDataFixOracle {
     }
 
     private static void put(Map<String, Object> target, String key, Object value, boolean distinct) {
-        if (distinct && target.containsKey(key)) throw outside();
+        if (distinct && target.containsKey(key)) throw new DuplicateAdvancementName(key);
         target.put(key, value);
+    }
+
+    private static final class DuplicateAdvancementName extends IllegalArgumentException {
+        DuplicateAdvancementName(String name) { super("duplicate historical advancement field " + name); }
     }
 
     private static String catTexture(String name) {
