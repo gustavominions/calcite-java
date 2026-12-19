@@ -2,6 +2,7 @@ package calcite.runtime;
 
 import calcite.game.AuthoritativeMovement;
 import calcite.game.PlayerEffects;
+import calcite.game.PlayerHurt;
 import calcite.game.PlayerStatus;
 import calcite.game.PreparedRegeneration;
 import calcite.game.Vec3;
@@ -84,6 +85,7 @@ public final class PlayPlayerStatus {
     static final class Vitals {
         private final boolean regenerates;
         private final PlayerStatus vitals;
+        private final PlayerHurt hurt;
         private final PreparedRegeneration regeneration;
         private int ticks;
         private boolean showedEffectParticles, ambientEffects;
@@ -91,6 +93,7 @@ public final class PlayPlayerStatus {
         Vitals(CompoundTag saved, boolean regenerates, boolean withRegeneration) throws ProtocolException {
             this.regenerates = regenerates;
             vitals = PlayerStatus.read(saved, MAX_HEALTH);
+            hurt = PlayerHurt.read(saved, vitals);
             if (!(vitals.health() > 0F) || vitals.food() < 1 || vitals.food() > 20
                     || !Float.isFinite(vitals.saturation()) || vitals.saturation() < 0F || vitals.saturation() > 20F
                     || !Float.isFinite(vitals.exhaustion()) || vitals.exhaustion() < 0F || vitals.exhaustion() > 40F
@@ -110,6 +113,7 @@ public final class PlayPlayerStatus {
         }
 
         private PlayerTurn tickPlayer(EffectNotice tellEffect) throws ProtocolException {
+            hurt.tick();
             var events = regeneration == null ? List.<PlayerEffects.Event<Void>>of() : regeneration.tickPlayer();
             for (var event : events) tellEffect.tell(event);
             vitals.tickRegeneration(++ticks, true, regenerates, MAX_HEALTH);
@@ -171,9 +175,16 @@ public final class PlayPlayerStatus {
         }
 
         CompoundTag saved(CompoundTag retained) {
-            var updated = vitals.write(retained);
+            var updated = hurt.write(vitals.write(retained));
             return regeneration == null ? updated : regeneration.writeEffects(updated);
         }
+
+        PlayerHurt.Result hurt(float amount, boolean bypassCooldown, float maxAbsorption,
+                               float exhaustion, PlayerHurt.Reduction reduction) {
+            return hurt.apply(amount, bypassCooldown, maxAbsorption, exhaustion, reduction);
+        }
+
+        Optional<PlayRespawnPackets.Health> pollHealth() { return vitals.pollHealth(false); }
     }
 
     void attach(PlaySavedRealmTransfer.Anchor anchor, AuthoritativeMovement.Snapshot initial) throws ProtocolException {
@@ -199,6 +210,16 @@ public final class PlayPlayerStatus {
     public CompoundTag saved(PlaySavedRealmTransfer.Anchor anchor, CompoundTag retained) throws ProtocolException {
         checkOwner(anchor);
         return state.saved(retained);
+    }
+
+    /** Apply owner-authorized incoming damage. The level owns source validation, death and tracker events. */
+    public PlayerHurt.Result hurt(PlaySavedRealmTransfer.Anchor anchor, float amount, boolean bypassCooldown,
+                                  float maxAbsorption, float exhaustion, PlayerHurt.Reduction reduction,
+                                  Consumer<byte[]> send) throws ProtocolException {
+        checkOwner(anchor);
+        var result = state.hurt(amount, bypassCooldown, maxAbsorption, exhaustion, reduction);
+        if (result.accepted()) state.pollHealth().ifPresent(health -> send.accept(PlayRespawnPackets.writeHealth(health)));
+        return result;
     }
 
     private void checkOwner(PlaySavedRealmTransfer.Anchor anchor) throws ProtocolException {
