@@ -27,6 +27,7 @@ import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.BooleanSupplier;
 
 /**
  * One explicit post-bootstrap Play transcript. Run only after authenticated join packet delivery,
@@ -93,6 +94,7 @@ public final class BoundedPlayTranscript {
         private SavedDistanceOwner.Member distance;
         private final PlaySavedRespawn respawn;
         private PlayPlayerStatus vitals;
+        private BooleanSupplier preparedRegenerationTracker;
         private PreparedOrdinaryHelp ordinaryHelp;
         private PreparedWorldEdit localEdit;
         private boolean localPeerPlacement;
@@ -214,6 +216,21 @@ public final class BoundedPlayTranscript {
 
         /** opt an admitted stationary peaceful saved player into the original food and vitals tick */
         public Session withPlayerStatus(PlayPlayerStatus status)throws ProtocolException{
+            if(Objects.requireNonNull(status).hasPreparedRegeneration())
+                throw new ProtocolException("prepared regeneration needs its own tracker gate");
+            return bindPlayerStatus(status);
+        }
+
+        Session withPreparedRegeneration(PlayPlayerStatus status,BooleanSupplier trackerEligible)throws ProtocolException{
+            if(!Objects.requireNonNull(status).hasPreparedRegeneration()||distance!=null||motion.ownsOnFootInput())
+                throw new ProtocolException("regeneration requires the stationary prepared local owner");
+            Objects.requireNonNull(trackerEligible);
+            bindPlayerStatus(status);
+            preparedRegenerationTracker=trackerEligible;
+            return this;
+        }
+
+        private Session bindPlayerStatus(PlayPlayerStatus status)throws ProtocolException{
             if(view.layout().isPresent()||vitals!=null||localEdit!=null||realm==null||optionsSetup!=null||inventory!=null||
                     held!=null||digging!=null||orb!=null||respawn!=null)
                 throw new ProtocolException("saved peaceful vitals require a clean fixed-realm Play owner");
@@ -339,6 +356,19 @@ public final class BoundedPlayTranscript {
         this.inboundCount=inboundCount;this.outboundGroups=outboundGroups;drainNanos=drainTimeout.toNanos();
     }
     public boolean connected(){return lease.get()!=null;}
+
+    private Exchange activePreparedPlay(){
+        if(Thread.currentThread()!=owner.get())throw new IllegalStateException("prepared Play time is owner only");
+        var e=lease.get();
+        return e!=null&&e.session!=null&&e.canTrack()&&e.session.awaitingRealmAck<0?e:null;
+    }
+
+    boolean hasActivePreparedPlay(){return activePreparedPlay()!=null;}
+
+    void emitPreparedWorldAge(byte[] body)throws IOException{
+        var e=activePreparedPlay();
+        if(e!=null)e.emit(List.of(body));
+    }
 
     /** Only the current owner may resolve an expressly chosen tracking recipient. */
     public Optional<SwingViewer> swingViewer(){
@@ -502,6 +532,11 @@ public final class BoundedPlayTranscript {
             if(s.awaitingRealmAck>=0){
                 if(s.realmAckBegan==Long.MIN_VALUE)s.realmAckBegan=now;
                 else if(now-s.realmAckBegan>=ConnectionKeepAlive.PERIOD_MILLIS)throw new ProtocolException("saved realm teleport acknowledgement timed out");
+            }
+            // Native level tracking precedes the connection's doTick and is not a client ACK.
+            if(s.preparedRegenerationTracker!=null&&e.canTrack()&&s.preparedRegenerationTracker.getAsBoolean()){
+                var metadata=s.vitals.trackPreparedRegeneration();
+                if(metadata.isPresent())e.emit(List.of(metadata.orElseThrow()));
             }
             var outputs=new TickOutput();s.motion.beginOwnerTick();
             if(s.digging!=null)s.digging.beginNetworkTick(outputs::add,s.view::sent);

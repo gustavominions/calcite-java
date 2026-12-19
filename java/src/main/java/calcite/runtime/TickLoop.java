@@ -62,6 +62,11 @@ public final class TickLoop implements AutoCloseable {
         this(rate, phases, overload, System::nanoTime, LockSupport::parkNanos);
     }
 
+    public TickLoop(TickRate rate, Phases phases, Consumer<OverloadWarning> overload,
+                    Runnable stopOnOwner) {
+        this(rate, afterPackets(rate, phases), overload, System::nanoTime, LockSupport::parkNanos, true, stopOnOwner);
+    }
+
     TickLoop(TickRate rate, Phases phases, Consumer<OverloadWarning> overload,
              LongSupplier nanoTime, LongConsumer park) {
         this(rate, afterPackets(rate, phases), overload, nanoTime, park, true, () -> {});

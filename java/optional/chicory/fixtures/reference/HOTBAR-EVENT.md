@@ -53,3 +53,15 @@ calx build src/hotbar_registration_reference.calx -o /tmp/hotbar-registration-re
 ```
 
 It does not execute a host, guest, loader, or regional dispatch.
+
+## Authored guest at the selection owner
+
+The optional Chicory test runs only the exact `hotbar-guest.wat` fixture and
+its three `calcite_v1` imports. The guest registers event 55 in a GLOBAL load,
+then reads the native reference frame and proposes cancellation in a REGION
+loan. The real `PlayerHeldInput.select` method keeps the previous slot and
+sends its correction before activity is marked, without advancing the hand
+epoch or stopping item use. A normal allow and a veto followed by a negative
+return both apply the requested slot. Invalid or unchanged slots do not enter
+the guest. The test uses a small owner adapter, not the default server or a
+public guest loader; the normal Chicory endpoint does not gain these imports.

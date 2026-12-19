@@ -66,14 +66,35 @@ public final class CalciteV1HotbarDispatch {
         public Outcome { disabledPlugins = Set.copyOf(disabledPlugins); visits = List.copyOf(visits); }
     }
 
+    @FunctionalInterface
+    interface OwnerHook {
+        int invoke(CalciteV1Core core, CalciteV1.ContextToken token, long target, int inputLength);
+    }
+
+    /** Narrow owner loan for one committed route. The caller owns the actual slot change. */
+    static boolean cancelSelection(RegionScheduler.Turn<?> turn, CalciteV1ChunkView.World world,
+                                   CalciteV1PlayerView directory, long subject, int current, int requested,
+                                   CalciteV1EventRegistration.ActiveBuiltIns hooks, CalciteV1.Invocation invocation,
+                                   OwnerHook backend) {
+        var admission = ownerAdmission(turn, world, directory, subject);
+        var token = invocation.token();
+        var routes = hooks.routes(EVENT);
+        if (!validSlot(current) || !validSlot(requested) || current == requested || !validRegionToken(token)
+                || routes.size() != 1)
+            throw new IllegalArgumentException("selection needs a changed slot and one active region route");
+        var route = routes.getFirst();
+        byte[] input = frame(subject, current, requested);
+        var stage = new Stage(input, false, route.priority() != CalciteV1JoinQuit.Priority.OBSERVE);
+        try (var core = loan(invocation, route, directory, admission, stage)) {
+            return backend.invoke(core, token, route.target(), input.length) >= 0 && stage.cancelled;
+        }
+    }
+
     public static Outcome replay(RegionScheduler.Turn<?> turn, CalciteV1ChunkView.World world,
                                  CalciteV1PlayerView directory, long subject, int current, int requested,
                                  boolean usingMainHand, CalciteV1EventRegistration.ActiveBuiltIns hooks,
                                  List<Reply> replies) {
-        var region = CalciteV1AdmissionView.Region.forTurn(turn, world);
-        var player = Objects.requireNonNull(directory).session(CalciteV1.Scope.REGION.code(), subject);
-        if (player == null || player.departing() || !region.owns(player))
-            throw new IllegalArgumentException("hotbar subject not lent by this owning region");
+        var admission = ownerAdmission(turn, world, directory, subject);
         if (!validSlot(current)) throw new IllegalArgumentException("invalid owner hotbar snapshot");
         if (replies.size() > MAX_ROUTES) throw new IllegalArgumentException("too many hotbar replies");
         replies = List.copyOf(replies);
@@ -92,8 +113,7 @@ public final class CalciteV1HotbarDispatch {
         for (Reply reply : replies) {
             steps += reply.steps().size();
             var token = reply.invocation().token();
-            if (steps > MAX_TOTAL_STEPS || token.raw() == 0 || token.inLoad()
-                    || token.scope() != CalciteV1.Scope.REGION.code() || !tokens.add(token.raw())
+            if (steps > MAX_TOTAL_STEPS || !validRegionToken(token) || !tokens.add(token.raw())
                     || byRoute.putIfAbsent(reply.route(), reply) != null)
                 throw new IllegalArgumentException("duplicate or invalid hotbar reply");
         }
@@ -101,7 +121,6 @@ public final class CalciteV1HotbarDispatch {
             throw new IllegalArgumentException("hotbar replies do not cover selected routes");
 
         byte[] frame = routes.isEmpty() ? EMPTY : frame(subject, current, requested);
-        var admission = new CalciteV1AdmissionView(region, null);
         var disabled = new HashSet<String>();
         var visits = new ArrayList<Visit>();
         boolean cancelled = false, skipped = false, unjudged = false;
@@ -121,8 +140,7 @@ public final class CalciteV1HotbarDispatch {
                 case RETURNED -> {
                     var event = new Stage(frame, initial, writable);
                     var token = reply.invocation().token();
-                    try (var core = new CalciteV1Core(reply.invocation(), route.plugin(), frame, EMPTY, null, null,
-                            null, directory, admission, false, event)) {
+                    try (var core = loan(reply.invocation(), route, directory, admission, event)) {
                         for (var step : reply.steps()) results.add(invoke(core, token, step, frame.length));
                     }
                     if (reply.status() >= 0) cancelled = event.cancelled;
@@ -135,6 +153,25 @@ public final class CalciteV1HotbarDispatch {
         if (cancelled || unjudged)
             return new Outcome(Decision.KEEP, current, OptionalInt.of(current), true, false, false, skipped, disabled, visits);
         return new Outcome(Decision.APPLY, requested, OptionalInt.empty(), true, true, usingMainHand, skipped, disabled, visits);
+    }
+
+    private static CalciteV1AdmissionView ownerAdmission(RegionScheduler.Turn<?> turn, CalciteV1ChunkView.World world,
+                                                         CalciteV1PlayerView directory, long subject) {
+        var region = CalciteV1AdmissionView.Region.forTurn(turn, world);
+        var player = Objects.requireNonNull(directory).session(CalciteV1.Scope.REGION.code(), subject);
+        if (player == null || player.departing() || !region.owns(player))
+            throw new IllegalArgumentException("hotbar subject not lent by this owning region");
+        return new CalciteV1AdmissionView(region, null);
+    }
+
+    private static boolean validRegionToken(CalciteV1.ContextToken token) {
+        return token.raw() != 0 && !token.inLoad() && token.scope() == CalciteV1.Scope.REGION.code();
+    }
+
+    private static CalciteV1Core loan(CalciteV1.Invocation invocation, CalciteV1EventRegistration.Route route,
+                                       CalciteV1PlayerView directory, CalciteV1AdmissionView admission, Stage stage) {
+        return new CalciteV1Core(invocation, route.plugin(), stage.input, EMPTY, null, null,
+                null, directory, admission, false, stage);
     }
 
     private static boolean validSlot(int slot) { return slot >= 0 && slot < 9; }

@@ -2,6 +2,7 @@ package calcite.runtime;
 
 import calcite.game.AuthoritativeMovement;
 import calcite.game.PlayMotionBinding;
+import calcite.game.PlayerEffects;
 import calcite.game.Vec3;
 import calcite.wire.LoginConfigurationSession;
 import calcite.wire.LoginConfigurationSession.Result;
@@ -30,6 +31,7 @@ import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
+import java.util.function.BooleanSupplier;
 import java.util.function.IntSupplier;
 import java.util.function.LongSupplier;
 
@@ -63,6 +65,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
                          PlayContainerPackets.ContentUpdate<Stack> stock, List<byte[]> beforeChunks,
                          PreparedFreshRecipeBook freshBook, PreparedOrdinaryHelp ordinaryHelp) {}
     private record FreshRecipes(PinnedStockRecipeUpdate update, PinnedStockRecipeBook catalog) {}
+    private record Regeneration(BooleanSupplier tracker, Consumer<PlayerEffects.Changed<Void>> criteria) {}
     private enum VerifiedInput { NONE, CLIENT_OPTIONS, ORDINARY_HELP }
     private record VerifiedJoin(VerifiedFinish finish, VerifiedInput input) {
         Result result() { return finish.result(); }
@@ -85,11 +88,23 @@ public final class PreparedWorldPlay implements AutoCloseable {
     private volatile boolean stopped;
     private final AtomicReference<Thread> owner = new AtomicReference<>();
     private Entry entry;
+    private Regeneration regeneration;
+    private SavedWorldStart.Prepared.StatusAdmission stagedRegeneration;
 
     /** Reserve and decode on the caller's storage lane, before starting any owner or peer work. */
     public static PreparedWorldPlay prepare(SavedWorldStart world, Result admitted, LongSupplier random,
                                             IntSupplier entityIds, JoinPackets packets) throws IOException {
         return prepare(world, admitted, random, entityIds, packets, null, false, false);
+    }
+
+    /** Local-only proof: admit finite regeneration and let the level owner select eligible tracker turns. */
+    static PreparedWorldPlay prepareLocalRegeneration(SavedWorldStart world, Result admitted, LongSupplier random,
+            IntSupplier entityIds, JoinPackets packets, BooleanSupplier tracker,
+            Consumer<PlayerEffects.Changed<Void>> criteria) throws IOException {
+        var mode=new Regeneration(Objects.requireNonNull(tracker),Objects.requireNonNull(criteria));
+        var play=prepare(world,admitted,random,entityIds,packets);
+        play.regeneration=mode;
+        return play;
     }
 
     /** Check the fixed cohort before admitting dry on-foot input for this pose-only session. */
@@ -219,6 +234,14 @@ public final class PreparedWorldPlay implements AutoCloseable {
         if (acknowledged != null && acknowledged.input() == VerifiedInput.CLIENT_OPTIONS &&
                 (editable != null || tail.self().hat() != ((source.clientInformation().modelCustomisation() & 64) != 0)))
             throw new IOException("prepared client options require a pose-only join with the acknowledged hat");
+        if (regeneration != null) {
+            if (acknowledged != null || !tail.activeEffects().isEmpty() || !tail.postEffects().isEmpty())
+                throw new IOException("prepared regeneration requires a local owner and an empty effect envelope");
+            stagedRegeneration = prepared.stagePreparedRegeneration(source, joined, regeneration.criteria());
+            var effects = stagedRegeneration.status().initialEffects(stagedRegeneration.anchor());
+            tail = new PlayPreChunkJoin(tail.others(),tail.self(),tail.border(),tail.time(),tail.spawn(),tail.weather(),
+                    tail.ticking(),tail.steps(),tail.view(),effects.active(),effects.post(),tail.inventory());
+        }
         PlayContainerPackets.ContentUpdate<Stack> stock = null;
         if (editable != null) {
             editable.prepareCommitted(joined, motion);
@@ -273,7 +296,8 @@ public final class PreparedWorldPlay implements AutoCloseable {
         var chunks = new SavedChunkViewSource(p -> Optional.ofNullable(columns.get(p)), 1);
         try {
             var view = new PlayerChunkView(chunks, PlayerChunkView.Rate.vanilla(), PlayerChunkView.DEFAULT_BYTES_PER_TICK);
-            var anchor = editable == null ? prepared.realmAnchor(source, joined) : editable.activate(joined);
+            var anchor = stagedRegeneration != null ? stagedRegeneration.anchor()
+                    : editable == null ? prepared.realmAnchor(source, joined) : editable.activate(joined);
             var binding = editable == null ? new PlayMotionBinding(motion, () -> AuthoritativeMovement.Rules.DEFAULT, () -> true, dryWalking)
                     : editable.movement();
             var session = new BoundedPlayTranscript.Session(binding, view, chunks, VIEW_RADIUS, 1, motion.snapshot(),
@@ -284,6 +308,10 @@ public final class PreparedWorldPlay implements AutoCloseable {
                 session.withPreparedClientOptions(acknowledged.finish(), joined);
             if (entry.ordinaryHelp() != null) session.withPreparedOrdinaryHelp(entry.ordinaryHelp());
             chunks.seedPrepared(center);
+            if (stagedRegeneration != null) {
+                session.withPreparedRegeneration(stagedRegeneration.status(),regeneration.tracker());
+                prepared.activatePreparedRegeneration(source,joined,stagedRegeneration);
+            }
             return session;
         } catch (IOException | RuntimeException e) { chunks.close(); throw e; }
     }
@@ -397,6 +425,16 @@ public final class PreparedWorldPlay implements AutoCloseable {
     }
 
     public boolean playing() { return play.connected(); }
+
+    void requireLocalClockCohort() throws IOException {
+        if (regeneration != null)
+            throw new IOException("prepared clock preview cannot share the regeneration owner");
+        prepared.requireLocalClockCohort();
+    }
+
+    boolean hasActiveLocalPlay() { return play.hasActivePreparedPlay(); }
+
+    void emitLocalWorldAge(byte[] body) throws IOException { play.emitPreparedWorldAge(body); }
 
     boolean belongsTo(SavedWorldStart save) { return world == save; }
 

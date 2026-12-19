@@ -154,8 +154,19 @@ of the pinned original checkout and run
 the projection from `effect_packet` and `tell_effects`. It checks the
 change notices before food/health/XP, including expiry and a hidden
 promotion that also triggers the periodic refresh. It leaves metadata
-for the tracker. This test supplies the criterion callback and does not
-admit active effects on a running session or implement advancement rewards.
+for the tracker.
+
+`PreparedRegenerationContinuityTest` also joins through an explicit
+local-only prepared route. It preflights the current saved player and
+uses one state for join effect bodies, ticks and saving. It checks
+refresh and expiration while teleport and PlayerLoaded are pending,
+preserves post effect names, and reopens the saved duration after a
+clean drain. It exercises enabled and skipped tracker turns before
+connection ticks, and refuses non-peaceful admission, unsupported
+effects and a failed join without changing the player file. The
+fixture supplies tracker eligibility and observes the criterion;
+it does not port the advancement owner or enable effects on the
+default listener.
 
 A bounded first integration can verify an ordinary consumed potion's
 count, remainder, effect update, countdown and saved reconnect, plus a

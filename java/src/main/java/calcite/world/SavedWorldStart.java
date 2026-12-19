@@ -28,6 +28,7 @@ import java.time.Clock;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.*;
+import java.util.function.Consumer;
 import java.util.function.LongSupplier;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.zip.GZIPInputStream;
@@ -56,6 +57,8 @@ public final class SavedWorldStart implements AutoCloseable {
     private final List<Realm> realms;
     private final PlayJoinPackets.Difficulty difficulty;
     private final List<PinnedJoinWire.NamedClock> clocks;
+    private final CompoundTag rawClocks;
+    private final boolean advanceTime;
     private final Map<String,PlayLevelInfoPackets.Border> borders;
     private final Map<String,BlockRaycast.Border> collisionBorders;
     private MovementShapeCatalog movementShapes;
@@ -147,7 +150,9 @@ public final class SavedWorldStart implements AutoCloseable {
         realms=dimensionSettings(readData(storage.resolve("world_gen_settings.dat"),true));
         if(realm(level.spawn().dimension()).isEmpty())throw new IOException("saved world spawn dimension is not loaded");
         rules=readData(storage.resolve("game_rules.dat"),false);
-        clocks=readClocks(readData(storage.resolve("world_clocks.dat"),false),flag(rule(rules,"advance_time"),true));
+        rawClocks=readData(storage.resolve("world_clocks.dat"),false);
+        advanceTime=flag(rule(rules,"advance_time"),true);
+        clocks=readClocks(rawClocks,advanceTime);
         borders=readRealmBorders(storage);
         var edges=new HashMap<String,BlockRaycast.Border>();
         for(var entry:borders.entrySet()){
@@ -208,6 +213,32 @@ public final class SavedWorldStart implements AutoCloseable {
     }
     public List<Realm> realms(){return realms;}
     public List<PinnedJoinWire.NamedClock> clocks(){return clocks;}
+
+    public record LocalClockStart(LevelData metadata, SavedWorldClocks clocks, boolean advanceTime) {}
+
+    /** Snapshot for the clock-only local owner. Never rewrites level data, clocks or schedules. */
+    public LocalClockStart localClockStart()throws IOException{
+        active();
+        if(!poseContinuity||editableContinuity||!level.spawn().dimension().equals(OVERWORLD))
+            throw new IOException("local clock preview requires a pose-only Overworld");
+        var storage=directory("data/minecraft",true);
+        // Missing schedules are safe; a present file must encode an empty queue.
+        var schedule=storage.resolve("scheduled_events.dat");
+        try {
+            var scheduled=SavedScheduledFunctions.load(Optional.of(readData(schedule,true)));
+            if(!scheduled.ids().isEmpty())throw new IOException("local clock preview does not run saved functions");
+        }catch(NoSuchFileException missing){
+            if(Files.exists(schedule,NOFOLLOW_LINKS))throw missing;
+        }catch(IllegalArgumentException invalid){throw new IOException("invalid saved function schedule",invalid);}
+        for(var realm:realms){
+            var border=directory(dimensionPath(realm.name())+"/data/minecraft",false).resolve("world_border.dat");
+            var data=readData(border,false,"world_border");
+            if(data.children().get("calcite:world_settings") instanceof CompoundTag settings&&settings.children().containsKey("clocks"))
+                throw new IOException("local clock preview does not support saved realm clock overrides");
+        }
+        try{return new LocalClockStart(level,SavedWorldClocks.load(Optional.of(rawClocks)),advanceTime);}
+        catch(IllegalArgumentException invalid){throw new IOException("invalid saved clock state",invalid);}
+    }
     /** Frozen saved rule for the prepared player's command-success feedback. */
     public boolean commandFeedback()throws IOException {return flag(rule(rules,"send_command_feedback"),true);}
     public PlayLevelInfoPackets.Border border(){return border(level.spawn().dimension());}
@@ -794,6 +825,7 @@ public final class SavedWorldStart implements AutoCloseable {
         private int joinedSelected;
         private EditableCohort editable;
         private PlayPlayerStatus vitals;
+        private StatusAdmission stagedRegeneration;
 
         private Prepared(LoginPackets.Profile owner,Realm realm,Optional<PlayerSaveFiles.Loaded> original,LoadedColumns loaded,
                          MovementShapeCatalog shapes,PlayerSession continuity){
@@ -805,6 +837,21 @@ public final class SavedWorldStart implements AutoCloseable {
                 return c==null?null:c.terrain();
             });
         }
+        /** The clock-only preview never dispatches saved block or fluid work. Check before handoff. */
+        public void requireLocalClockCohort()throws IOException{
+            active();
+            if(coordinator.get()!=null||!realm.name().equals(OVERWORLD))
+                throw new IOException("local clocks require an unused saved Overworld cohort");
+            for(var column:chunks.values()){
+                var fields=column.loaded().originalDocument().tag().children();
+                for(var key:List.of("block_ticks","fluid_ticks")){
+                    var tag=fields.get(key);
+                    if(tag!=null&&(!(tag instanceof ListTag ticks)||!ticks.elements().isEmpty()))
+                        throw new IOException("local clock preview does not run saved "+key);
+                }
+            }
+        }
+
         public PlayerPlacement begin(Result authenticated,LongSupplier random)throws IOException{
             active();
             if(!authenticated.profile().equals(owner))throw new IOException("prepared save does not belong to the authenticated profile");
@@ -888,6 +935,7 @@ public final class SavedWorldStart implements AutoCloseable {
 
         /** Grant one owner-thread realm capability for this saved player, after placement commits. */
         public PlaySavedRealmTransfer.Anchor realmAnchor(Result verified,PlayerPlacement.Join joined)throws ProtocolException{
+            if(stagedRegeneration!=null)throw new ProtocolException("prepared regeneration requires its staged admission");
             checkAnchor(verified,joined);
             return activateAnchor(joined,new PlaySavedRealmTransfer.Anchor(SavedWorldStart.this,realm.name(),joined.entityId()));
         }
@@ -911,6 +959,43 @@ public final class SavedWorldStart implements AutoCloseable {
 
         /** Bind a persisted vitals snapshot to the checked idle peaceful owner before activating its lease. */
         public StatusAdmission realmAnchorWithPlayerStatus(Result verified,PlayerPlacement.Join joined)throws IOException{
+            if(stagedRegeneration!=null)throw new ProtocolException("prepared regeneration requires its staged admission");
+            var feet=checkStatusAdmission(verified,joined,false);
+            var checked=new PlaySavedRealmTransfer.Anchor(SavedWorldStart.this,realm.name(),joined.entityId());
+            var status=new PlayPlayerStatus(checked,feet,data,flag(rule(rules,"natural_health_regeneration"),true));
+            activateAnchor(joined,checked);
+            vitals=status;
+            return new StatusAdmission(checked,status);
+        }
+
+        /** Stage the same owner that will continue the saved effect; no lease is activated during join encoding. */
+        public StatusAdmission stagePreparedRegeneration(Result verified,PlayerPlacement.Join joined,
+                Consumer<PlayerEffects.Changed<Void>> criteria)throws IOException{
+            if(stagedRegeneration!=null)throw new ProtocolException("prepared regeneration already staged");
+            var feet=checkStatusAdmission(verified,joined,true);
+            if(verified!=continuity.verified)
+                throw new ProtocolException("prepared regeneration requires the bound local admission");
+            if(original.isEmpty()||original.orElseThrow().from()!=PlayerSaveFiles.From.CURRENT)
+                throw new ProtocolException("prepared regeneration requires a current player save");
+            var checked=new PlaySavedRealmTransfer.Anchor(SavedWorldStart.this,realm.name(),joined.entityId());
+            var status=PlayPlayerStatus.preparedRegeneration(checked,feet,data,
+                    flag(rule(rules,"natural_health_regeneration"),true),criteria);
+            return stagedRegeneration=new StatusAdmission(checked,status);
+        }
+
+        /** Last step of installing the exact staged local owner, after fallible join/session setup. */
+        public void activatePreparedRegeneration(Result verified,PlayerPlacement.Join joined,StatusAdmission staged)
+                throws ProtocolException{
+            checkAnchor(verified,joined);
+            if(staged==null||staged!=stagedRegeneration||verified!=continuity.verified||
+                    staged.anchor().entity()!=joined.entityId())
+                throw new ProtocolException("wrong staged regeneration admission");
+            activateAnchor(joined,staged.anchor());
+            vitals=staged.status();
+            stagedRegeneration=null;
+        }
+
+        private Vec3 checkStatusAdmission(Result verified,PlayerPlacement.Join joined,boolean regeneration)throws IOException{
             checkAnchor(verified,joined);
             if(continuity==null||continuity.editing||!owner.equals(verified.profile())||
                     joined.mode()!=PlayJoinPackets.GameMode.SURVIVAL||level.difficulty().hardcore()||
@@ -919,6 +1004,7 @@ public final class SavedWorldStart implements AutoCloseable {
             var fields=data.children();
             for(String key:List.of("Inventory","equipment","attributes","Attributes","active_effects","post_effects",
                     "RootVehicle","EnderItems","SelectedItem","ShoulderEntityLeft","ShoulderEntityRight")){
+                if(regeneration&&(key.equals("active_effects")||key.equals("post_effects")))continue;
                 Tag value=fields.get(key);
                 if(value!=null&&!(value instanceof ListTag ls&&ls.elements().isEmpty())&&
                         !(value instanceof CompoundTag cp&&cp.children().isEmpty()))
@@ -936,12 +1022,7 @@ public final class SavedWorldStart implements AutoCloseable {
                     column.block(x&15,y-1,z&15)!=stone||column.block(x&15,y,z&15)!=air||
                     column.block(x&15,y+1,z&15)!=air)
                 throw new ProtocolException("saved vitals require idle feet over a clear stone floor");
-            var checked=new PlaySavedRealmTransfer.Anchor(SavedWorldStart.this,realm.name(),joined.entityId());
-            var status=new PlayPlayerStatus(checked,new Vec3(p.x(),p.y(),p.z()),data,
-                    flag(rule(rules,"natural_health_regeneration"),true));
-            activateAnchor(joined,checked);
-            vitals=status;
-            return new StatusAdmission(checked,status);
+            return new Vec3(p.x(),p.y(),p.z());
         }
 
         /** Freeze the coordinator's clean close pose. Call write() later on the serialized storage lane. */

@@ -6,6 +6,7 @@ import calcite.game.PlayerStatus;
 import calcite.game.PreparedRegeneration;
 import calcite.game.Vec3;
 import calcite.wire.NbtCodec.CompoundTag;
+import calcite.wire.PlayEntityMetadata;
 import calcite.wire.PlayEntityMetadata.Decimal;
 import calcite.wire.PlayEntityMetadata.EntityEffectParticles;
 import calcite.wire.PlayEntityMetadata.Field;
@@ -14,6 +15,7 @@ import calcite.wire.PlayMobEffectPackets;
 import calcite.wire.PlayRespawnPackets;
 import calcite.wire.PlayerEffectPresentation;
 import calcite.wire.ProtocolException;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -27,13 +29,44 @@ public final class PlayPlayerStatus {
     private final PlaySavedRealmTransfer.Anchor admission;
     private final Vec3 feet;
     private final Vitals state;
+    private final Consumer<PlayerEffects.Changed<Void>> criteria;
     private Thread owner;
 
     public PlayPlayerStatus(PlaySavedRealmTransfer.Anchor admission, Vec3 feet, CompoundTag saved, boolean regenerates)
             throws ProtocolException {
+        this(admission, feet, saved, regenerates, null);
+    }
+
+    private PlayPlayerStatus(PlaySavedRealmTransfer.Anchor admission, Vec3 feet, CompoundTag saved, boolean regenerates,
+                            Consumer<PlayerEffects.Changed<Void>> criteria) throws ProtocolException {
         this.admission = Objects.requireNonNull(admission);
         this.feet = Objects.requireNonNull(feet);
-        state = new Vitals(saved, regenerates, false);
+        this.criteria = criteria;
+        state = new Vitals(saved, regenerates, criteria != null);
+    }
+
+    /** Only the explicit prepared owner may provide the effect notices' observer. */
+    public static PlayPlayerStatus preparedRegeneration(PlaySavedRealmTransfer.Anchor admission, Vec3 feet,
+            CompoundTag saved, boolean regenerates, Consumer<PlayerEffects.Changed<Void>> criteria)
+            throws ProtocolException {
+        return new PlayPlayerStatus(admission, feet, saved, regenerates, Objects.requireNonNull(criteria));
+    }
+
+    boolean hasPreparedRegeneration() { return criteria != null; }
+
+    PlayerEffectPresentation.Snapshot initialEffects(PlaySavedRealmTransfer.Anchor anchor) throws ProtocolException {
+        if (owner != null || admission != anchor)
+            throw new ProtocolException("initial effects require the exact staged placement");
+        return state.effects();
+    }
+
+    Optional<byte[]> trackPreparedRegeneration() throws IOException {
+        checkOwner(admission);
+        if (!hasPreparedRegeneration())
+            throw new ProtocolException("prepared tracker requires admitted regeneration");
+        var fields = state.takeTrackedMetadata();
+        return fields.isEmpty() ? Optional.empty()
+                : Optional.of(PlayEntityMetadata.write(new PlayEntityMetadata.Update(admission.entity(), fields)));
     }
 
     /** Base effect events precede the resulting health and XP observations, not tracker metadata. */
@@ -158,7 +191,7 @@ public final class PlayPlayerStatus {
         checkOwner(admission);
         checkPose(snapshot);
         // doTick runs for admitted survival, not just after the motion load/teleport acknowledgements
-        state.sendPlayerTurn(admission.entity(), send, changed -> {
+        state.sendPlayerTurn(admission.entity(), send, criteria != null ? criteria : changed -> {
             throw new AssertionError("stationary vitals do not admit active effects");
         });
     }

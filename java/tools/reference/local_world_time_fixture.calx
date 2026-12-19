@@ -1,0 +1,48 @@
+module local_world_time_fixture
+
+import nbt.snbt.{parse_compound}
+import nbt.tag.{Tag}
+import protocol.play.{ClientboundSetTime}
+import protocol.state.{State}
+import protocol.wire.{Writer, write_packet}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import server.tick_rate.{TickRate}
+import storage.level.{LevelData}
+import world.clocks.{Clocks}
+
+pub fn main() {
+    let Tag.Compound(level) = parse_compound(#"{Time:12345L}"#)! else panic("level")
+    var age = LevelData.parse(level).time
+    let Tag.Compound(root) = parse_compound(#"{data:{overworld:{total_ticks:6000L,partial_tick:0.25f,rate:2.5f},the_end:{total_ticks:120L,partial_tick:0.75f,paused:1b}}}"#)! else panic("clocks")
+    let names: List<Identifier> = [Identifier {namespace:"minecraft",path:"overworld"}, Identifier {namespace:"minecraft",path:"the_end"}]
+    var logs = List<Entry>()
+    var clocks = Clocks.load(names,root,mut logs)
+    assert(logs.is_empty())
+    var rate = TickRate {}
+    let digits = "0123456789abcdef"
+    for tick in 1..61 {
+        rate.tick()
+        if rate.runs { clocks.tick(true) }
+        // Global phase sends the previous level age. The level then increments it only if running.
+        if tick % 20 == 0 {
+            var writer = Writer.new()
+            write_packet(ClientboundSetTime { game_time: age, clocks: [] }, State.Play, mut writer)
+            var hex = String()
+            for b in writer.into_bytes() {
+                hex.push_str(digits[usize(b / 16)..usize(b / 16) + 1])
+                hex.push_str(digits[usize(b % 16)..usize(b % 16) + 1])
+            }
+            println("wire {hex}")
+        }
+        if rate.runs { age += 1 }
+        if tick == 1 or tick == 19 or tick == 20 or tick == 22 or tick == 23 or tick == 24 or tick == 40 or tick == 41 or tick == 60 {
+            let c = clocks.clocks[0].copy()
+            let e = clocks.clocks[1].copy()
+            println("owner {tick} {age} {rate.runs} {c.total_ticks} {c.partial_tick} {e.total_ticks} {e.partial_tick}")
+        }
+        if tick == 19 { rate.frozen = true }
+        if tick == 22 { assert(rate.step(1)) }
+        if tick == 40 { rate.frozen = false }
+    }
+}
