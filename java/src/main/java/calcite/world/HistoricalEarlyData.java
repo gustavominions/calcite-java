@@ -82,7 +82,20 @@ final class HistoricalEarlyData {
             int origin = split && original.children().get("Equipment") instanceof ListTag ? FIRST : Math.max(100,from);
             stacks(out,key,origin,to);
         }
-        if (Set.of("minecraft:villager","minecraft:zombie_villager").contains(kind)) stacks(out,"Inventory",from,to);
+        if (Set.of("minecraft:villager","minecraft:zombie_villager").contains(kind)) {
+            stacks(out,"Inventory",from,to);
+            if (out.get("Offers") instanceof CompoundTag offers && offers.children().get("Recipes") instanceof ListTag recipes) {
+                var changed = mapList(recipes,v -> {
+                    if (!(v instanceof CompoundTag trade)) return v;
+                    var fields = new LinkedHashMap<>(trade.children());
+                    for (String side : List.of("buy","buyB","sell")) stack(fields,side,from,to);
+                    return update(trade,fields);
+                });
+                var fields = new LinkedHashMap<>(offers.children());
+                fields.put("Recipes",changed);
+                out.put("Offers",update(offers,fields));
+            }
+        }
         if (Set.of("minecraft:chest_minecart","minecraft:hopper_minecart","minecraft:donkey","minecraft:mule").contains(kind)
                 || id.equals("Minecart") || id.equals("EntityHorse")) stacks(out,"Items",from,to);
         if (kind.equals("minecraft:item") || kind.equals("minecraft:item_frame")) stack(out,"Item",from,to);

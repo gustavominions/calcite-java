@@ -153,20 +153,23 @@ public final class HistoricalBlockFormatFix {
             return HistoricalTrialSpawner.upgrade(new CompoundTag(m),from,to);
         return new CompoundTag(m);
     }
-    private static Tag arrow(Tag raw) {
+    private static Tag arrow(Tag raw,boolean componentize) {
         if (!(raw instanceof CompoundTag c)) return raw;
         var m = new LinkedHashMap<>(c.children());
         if (!m.containsKey("Potion") && !m.containsKey("custom_potion_effects") && !m.containsKey("Color")) return raw;
         Tag potion = m.remove("Potion"), effects = m.remove("custom_potion_effects"), color = m.remove("Color");
-        if (m.remove("item") instanceof CompoundTag item) {
+        Tag rawItem = m.remove("item");
+        if (rawItem instanceof CompoundTag item) {
             var stack = new LinkedHashMap<>(item.children());
             var tag = stack.remove("tag") instanceof CompoundTag t
                     ? new LinkedHashMap<>(t.children()) : new LinkedHashMap<String,Tag>();
             if (potion != null) tag.put("Potion",potion);
             if (effects != null) tag.put("custom_potion_effects",effects);
             if (color != null) tag.put("CustomPotionColor",color);
-            stack.put("tag",new CompoundTag(tag)); m.put("item",new CompoundTag(stack));
-        }
+            stack.put("tag",new CompoundTag(tag));
+            var merged = new CompoundTag(stack);
+            m.put("item",componentize ? HistoricalComponentItems.selected(merged,3818,3819,0) : merged);
+        } else if (rawItem != null) m.put("item",rawItem);
         return new CompoundTag(m);
     }
     public static Tag entity(Tag raw,int from,int to) { range(from,to); return entity(raw,from,to,0); }
@@ -175,7 +178,8 @@ public final class HistoricalBlockFormatFix {
         if (!(raw instanceof CompoundTag c) || !(c.children().get("id") instanceof StringTag name)) return raw;
         String kind = qualified(name.value());
         if (!HistoricalEntityIds.ALL.contains(kind)) return raw;
-        Tag fixed = crosses(from,to,38182) && kind.equals("minecraft:arrow") ? arrow(raw) : raw;
+        Tag fixed = crosses(from,to,38182) && kind.equals("minecraft:arrow")
+                ? arrow(raw,crosses(from,to,38185)) : raw;
         var m = new LinkedHashMap<>(((CompoundTag)fixed).children());
         if (kind.equals("minecraft:area_effect_cloud")) HistoricalParticleFix.upgrade(m,from,to);
         if (crosses(from,to,38186) && kind.equals("minecraft:area_effect_cloud")) {

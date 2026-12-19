@@ -78,7 +78,10 @@ final class HistoricalLegacyTrees {
         } else if (SINGLE.contains(kind)) field(m,"Item",stack);
         if (kind.equals("minecraft:ominous_item_spawner") || kind.equals("minecraft:item_display")) field(m,"item",stack);
         if (kind.equals("minecraft:trident") && from < 3685) field(m,"Trident",stack);
-        if (from >= 3685 && Set.of("minecraft:arrow","minecraft:spectral_arrow","minecraft:trident").contains(kind))
+        boolean pendingArrowPotion = crosses(from,to,38182) && kind.equals("minecraft:arrow")
+                && (m.containsKey("Potion") || m.containsKey("custom_potion_effects") || m.containsKey("Color"));
+        if (!pendingArrowPotion && from >= 3685
+                && Set.of("minecraft:arrow","minecraft:spectral_arrow","minecraft:trident").contains(kind))
             field(m,"item",stack);
         if (kind.equals("minecraft:firework_rocket") || kind.equals("minecraft:fireworks_rocket"))
             field(m,"FireworksItem",stack);
@@ -109,12 +112,17 @@ final class HistoricalLegacyTrees {
         UnaryOperator<Tag> entity = v -> entityItems(v,from,to,depth + 1);
         if (from < 2831) {
             field(m,"SpawnData",entity);
-            field(m,"SpawnPotentials",v -> list(v,e -> compound(e,p -> { field(p,"Entity",entity); return p; })));
+            field(m,"SpawnPotentials",v -> oldSpawnEntries(v,from,entity));
         } else {
             UnaryOperator<Tag> data = v -> compound(v,d -> { field(d,"entity",entity); return d; });
             field(m,"SpawnData",data);
             field(m,"SpawnPotentials",v -> list(v,e -> compound(e,p -> { field(p,"data",data); return p; })));
         }
+    }
+    private static Tag oldSpawnEntries(Tag raw,int from,UnaryOperator<Tag> entity) {
+        if (!(raw instanceof ListTag entries) || !ChunkSidecarNbt.elements(entries).stream().allMatch(e ->
+                e instanceof CompoundTag entry && HistoricalEraPipeline.readsEntity(entry.children().get("Entity"),from))) return raw;
+        return list(entries,e -> compound(e,p -> { field(p,"Entity",entity); return p; }));
     }
     private static Tag blockItems(Tag raw,int from,int to,int depth) {
         budget(depth);
@@ -206,7 +214,7 @@ final class HistoricalLegacyTrees {
         if (kind.equals("minecraft:mob_spawner")) {
             UnaryOperator<Tag> entity = e -> HistoricalEraPipeline.entity(e,from,to);
             field(m,"SpawnData",entity);
-            field(m,"SpawnPotentials",v -> list(v,e -> compound(e,p -> { field(p,"Entity",entity); return p; })));
+            field(m,"SpawnPotentials",v -> oldSpawnEntries(v,from,entity));
         }
         return new CompoundTag(m);
     }

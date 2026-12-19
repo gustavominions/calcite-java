@@ -62,6 +62,7 @@ public final class HistoricalStructureData {
                 var fields = new LinkedHashMap<>(upgraded.children());
                 for (String key : List.of("HandItems","ArmorItems")) {
                     if (old.children().containsKey(key)) fields.put(key,old.children().get(key));
+                    else if (from < 100 && old.children().get("Equipment") instanceof ListTag) fields.remove(key);
                 }
                 return new CompoundTag(fields);
             },from,to,false)));
@@ -139,11 +140,12 @@ public final class HistoricalStructureData {
     /** A registered entity spelling that was not yet, or no longer, a source-schema choice. */
     public static boolean unreadEarlyEntity(Tag tag,int from) {
         if (from >= HistoricalEarlyData.LAST || HistoricalEarlyData.readsEntity(tag,from)
-                || !(tag instanceof CompoundTag record) || !(record.children().get("id") instanceof StringTag name))
+                || !(tag instanceof CompoundTag record) || record.children().containsKey("calcite:unread")
+                || !(record.children().get("id") instanceof StringTag name))
             return false;
         String id = name.value();
         String qualified = id.startsWith(":") ? "minecraft"+id : id.indexOf(':') < 0 ? "minecraft:"+id : id;
-        return HistoricalEarlyTables.ENTITIES.containsKey(id)
+        return HistoricalEarlyTables.ENTITIES.containsKey(id) || HistoricalFlattenedEntities.registered(id)
                 || HistoricalFlattenedEntities.known(qualified,705);
     }
 

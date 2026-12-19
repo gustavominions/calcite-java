@@ -15,7 +15,6 @@ import java.util.Set;
 
 /** Detached templates with ordinary typed block entity or entity data. */
 final class HistoricalStructureDataFixOracle {
-    private static final Set<String> EARLY_REMAINDERS = Set.of("Riding","Offers","Equipment","SpawnData","SpawnPotentials","TileEntityData");
     private HistoricalStructureDataFixOracle() {}
 
     static Map<String,Object> run(Map<String,Object> input,List<byte[]> blobs) {
@@ -85,7 +84,7 @@ final class HistoricalStructureDataFixOracle {
         String kind = id(block);
         if (from < 1343) {
             return HistoricalStructureData.supportedEarlyBlock(block,from)
-                    && ordinaryItems(block,from) && simpleEarlyTags(block)
+                    && ordinaryItems(block,from) && simpleEarlyTags(block,from)
                     && (!kind.equalsIgnoreCase("sign") || simpleSign(block,from));
         }
         if (kind.isEmpty()) return block.children().keySet().equals(Set.of("CustomName"))
@@ -150,8 +149,9 @@ final class HistoricalStructureDataFixOracle {
         return from < 1343 && !(line instanceof ListTag || line instanceof CompoundTag);
     }
 
-    private static boolean simpleEarlyTags(Tag raw) {
+    private static boolean simpleEarlyTags(Tag raw,int from) {
         if (raw instanceof CompoundTag c) {
+            if (id(c).equalsIgnoreCase("sign") && !simpleSign(c,from)) return false;
             if (c.children().containsKey("tag")) {
                 if (!(c.children().get("id") instanceof StringTag item)
                         || !(c.children().get("tag") instanceof CompoundTag tag)) return false;
@@ -168,18 +168,16 @@ final class HistoricalStructureDataFixOracle {
                     if (!potion && !shulker && !book) return false;
                 }
             }
-            return c.children().values().stream().allMatch(HistoricalStructureDataFixOracle::simpleEarlyTags);
+            return c.children().values().stream().allMatch(v -> simpleEarlyTags(v,from));
         }
-        return !(raw instanceof ListTag list) || list.elements().stream().allMatch(HistoricalStructureDataFixOracle::simpleEarlyTags);
+        return !(raw instanceof ListTag list) || list.elements().stream().allMatch(v -> simpleEarlyTags(v,from));
     }
 
     private static boolean supportedEntity(Tag raw,int from) {
         if (HistoricalStructureData.supportsPigEquipment(raw,from)) return true;
         if (from < 1343) {
             if (HistoricalStructureData.unreadEarlyEntity(raw,from)) return true;
-            return HistoricalStructureData.readsEarlyEntity(raw,from) && raw instanceof CompoundTag entity
-                    && entity.children().keySet().stream().noneMatch(EARLY_REMAINDERS::contains)
-                    && simpleEarlyTags(entity);
+            return HistoricalStructureData.readsEarlyEntity(raw,from) && simpleEarlyTags(raw,from);
         }
         if (!(raw instanceof CompoundTag entity)) return false;
         if (!HistoricalEraPipeline.readsEntity(raw,from))

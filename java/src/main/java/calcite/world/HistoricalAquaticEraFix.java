@@ -128,13 +128,13 @@ public final class HistoricalAquaticEraFix {
         if (depth > 64) throw new IllegalArgumentException("historical spawner tree exceeds depth budget");
         boolean old = from < 2831;
         if (old) {
-            if (fields.containsKey("SpawnData") && hasId(fields.get("SpawnData"))) {
+            if (HistoricalEraPipeline.readsEntity(fields.get("SpawnData"),from)) {
                 Tag value = entity(fields.get("SpawnData"),from,to,depth + 1);
                 fields.put("SpawnData",crosses(from,to,2831) ? new CompoundTag(Map.of("entity",value)) : value);
             }
             Tag raw = fields.get("SpawnPotentials");
             if (raw instanceof ListTag entries && ChunkSidecarNbt.elements(entries).stream().allMatch(v ->
-                    v instanceof CompoundTag c && hasId(c.children().get("Entity")))) {
+                    v instanceof CompoundTag c && HistoricalEraPipeline.readsEntity(c.children().get("Entity"),from))) {
                 fields.put("SpawnPotentials",list(raw,v -> {
                     var entry = new LinkedHashMap<>(((CompoundTag)v).children());
                     Tag mob = entity(entry.get("Entity"),from,to,depth + 1);
