@@ -11,6 +11,7 @@ import calcite.game.Vec3;
 import calcite.wire.LoginConfigurationSession.Result;
 import calcite.wire.NbtCodec.StringTag;
 import calcite.wire.PlayBlockUsePackets;
+import calcite.wire.ProtocolException;
 import calcite.wire.PlayContainerPackets;
 import calcite.wire.PlayJoinPackets;
 import calcite.wire.PlayLevelInfoPackets;
@@ -61,6 +62,7 @@ public final class PreparedWorldEdit implements AutoCloseable {
     private IOException failure;
     private boolean closed;
     private StagedUse queuedUse, activeUse;
+    private boolean peerUseReceived;
     private Stack lastSent;
     private int contentState;
 
@@ -168,6 +170,19 @@ public final class PreparedWorldEdit implements AutoCloseable {
 
     void beginPlayback(Consumer<byte[]> out, Predicate<ChunkPos> sent) {
         dig.beginNetworkTick(out, sent);
+        peerUseReceived = false;
+    }
+
+    void receivePeerPlacement(byte[] body, Consumer<byte[]> out, Predicate<ChunkPos> sent) throws IOException {
+        live();
+        var current = motion.snapshot();
+        if (!current.loaded() || current.awaitingTeleport() || !sent.test(center)) {
+            PlayBlockUsePackets.read(body);
+            return;
+        }
+        if (peerUseReceived) throw new ProtocolException("multiple uses in one prepared owner turn");
+        peerUseReceived = true;
+        dig.receive(PlayBlockUsePackets.USE_ITEM_ON_PACKET_ID, body, out, sent);
     }
 
     void applyStaged(Consumer<byte[]> out, Predicate<ChunkPos> sent) throws IOException {

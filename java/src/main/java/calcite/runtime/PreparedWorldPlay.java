@@ -68,6 +68,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
     private final SavedWorldStart.Prepared prepared;
     private final PreparedWorldEdit editable;
     private final boolean dryWalking;
+    private final boolean peerPlacement;
     private final ConfigSpawnBridge spawn;
     private final BoundedPlayTranscript play;
     private final AtomicBoolean peerUsed = new AtomicBoolean();
@@ -80,43 +81,53 @@ public final class PreparedWorldPlay implements AutoCloseable {
     /** Reserve and decode on the caller's storage lane, before starting any owner or peer work. */
     public static PreparedWorldPlay prepare(SavedWorldStart world, Result admitted, LongSupplier random,
                                             IntSupplier entityIds, JoinPackets packets) throws IOException {
-        return prepare(world, admitted, random, entityIds, packets, null, false);
+        return prepare(world, admitted, random, entityIds, packets, null, false, false);
     }
 
     /** Check the fixed cohort before admitting dry on-foot input for this pose-only session. */
     public static PreparedWorldPlay prepareDryWalking(SavedWorldStart world, Result admitted, LongSupplier random,
                                                        IntSupplier entityIds, JoinPackets packets) throws IOException {
-        return prepare(world, admitted, random, entityIds, packets, null, true);
+        return prepare(world, admitted, random, entityIds, packets, null, true, false);
     }
 
     /** One headless lease owns both join and editing. The caller supplies an empty inventory envelope with state 1. */
     public static PreparedWorldPlay prepareEditable(SavedWorldStart world, Result admitted, LongSupplier random,
                                                     IntSupplier entityIds, JoinPackets packets,
                                                     SavedOrdinaryPlacement.Site approvedSite) throws IOException {
-        return prepare(world, admitted, random, entityIds, packets, Objects.requireNonNull(approvedSite), false);
+        return prepare(world, admitted, random, entityIds, packets, Objects.requireNonNull(approvedSite), false, false);
+    }
+
+    /** Opt in the already admitted prepared peer to one fixed-stock block use per owner turn. */
+    public static PreparedWorldPlay prepareEditableWithPeerPlacement(SavedWorldStart world, Result admitted,
+            LongSupplier random, IntSupplier entityIds, JoinPackets packets, SavedOrdinaryPlacement.Site approvedSite)
+            throws IOException {
+        return prepare(world, admitted, random, entityIds, packets, Objects.requireNonNull(approvedSite), false, true);
     }
 
     private static PreparedWorldPlay prepare(SavedWorldStart world, Result admitted, LongSupplier random,
                                              IntSupplier entityIds, JoinPackets packets,
-                                             SavedOrdinaryPlacement.Site approvedSite, boolean dryWalking) throws IOException {
+                                             SavedOrdinaryPlacement.Site approvedSite, boolean dryWalking,
+                                             boolean peerPlacement) throws IOException {
         Objects.requireNonNull(random); Objects.requireNonNull(entityIds); Objects.requireNonNull(packets);
         var lease = approvedSite == null ? world.reservePlayer(admitted) : world.reserveEditablePlayer(admitted);
         try {
             var prepared=lease.prepare();
             if(dryWalking)prepared.requireDryWalkingCohort();
-            return new PreparedWorldPlay(world, admitted, lease, prepared, random, entityIds, packets, approvedSite, dryWalking);
+            return new PreparedWorldPlay(world, admitted, lease, prepared, random, entityIds, packets, approvedSite,
+                    dryWalking, peerPlacement);
         }
         catch (IOException | RuntimeException e) { lease.close(); throw e; }
     }
 
     private PreparedWorldPlay(SavedWorldStart world, Result admitted, SavedWorldStart.PlayerSession lease, SavedWorldStart.Prepared prepared,
                               LongSupplier random, IntSupplier entityIds, JoinPackets packets, SavedOrdinaryPlacement.Site approvedSite,
-                              boolean dryWalking) {
+                              boolean dryWalking, boolean peerPlacement) {
         this.world = world;
         this.admitted = admitted;
         this.lease = lease;
         this.prepared = prepared;
         this.dryWalking = dryWalking;
+        this.peerPlacement = peerPlacement;
         editable = approvedSite == null ? null : new PreparedWorldEdit(world, admitted, lease, prepared, approvedSite);
         spawn = new ConfigSpawnBridge(new ConfigSpawnBridge.Host() {
             @Override public PlayerPlacement begin(Result source) throws IOException { return prepared.begin(source, random); }
@@ -228,7 +239,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
                     : editable.movement();
             var session = new BoundedPlayTranscript.Session(binding, view, chunks, VIEW_RADIUS, 1, motion.snapshot(),
                     (ignored, reply) -> {}, null, null, null, null, anchor);
-            if (editable != null) session.withPreparedLocalEdit(editable);
+            if (editable != null) session.withPreparedLocalEdit(editable, peerPlacement);
             var acknowledged = finalized.get();
             if (acknowledged != null && acknowledged.clientOptions())
                 session.withPreparedClientOptions(acknowledged.finish(), joined);
@@ -344,7 +355,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
 
     /** Stage a trusted local action for the next owner turn, not a peer packet route. */
     public void placeOnNextTick(PlayBlockUsePackets.UseItemOn use) {
-        if (Thread.currentThread() != owner.get() || stopped || editable == null)
+        if (Thread.currentThread() != owner.get() || stopped || editable == null || peerPlacement)
             throw new IllegalStateException("placement requires the active local editable owner");
         editable.stage(use);
     }

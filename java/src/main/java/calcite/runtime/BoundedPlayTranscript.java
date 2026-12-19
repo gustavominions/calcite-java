@@ -11,6 +11,7 @@ import calcite.wire.MinecraftProtocol;
 import calcite.wire.NbtCodec;
 import calcite.wire.PacketReader;
 import calcite.wire.PacketRegistry;
+import calcite.wire.PlayBlockUsePackets;
 import calcite.wire.PlayEntityMetadata;
 import calcite.wire.PlayHeldInputPackets;
 import calcite.wire.PlayPlayerAbilitiesRequest;
@@ -93,6 +94,7 @@ public final class BoundedPlayTranscript {
         private final PlaySavedRespawn respawn;
         private PlayPlayerStatus vitals;
         private PreparedWorldEdit localEdit;
+        private boolean localPeerPlacement;
         private boolean didRespawn,sameRealmRespawnPending,anchorLive;
         private PlaySavedRealmTransfer.Anchor realm;
         private int awaitingRealmAck=-1;
@@ -219,13 +221,14 @@ public final class BoundedPlayTranscript {
             return this;
         }
 
-        /** A typed headless owner may stage placement; the peer's packet dispatch remains unchanged. */
-        Session withPreparedLocalEdit(PreparedWorldEdit edit) throws ProtocolException {
+        /** Reuse the same fixed editable owner for staged use or its single opted-in peer. */
+        Session withPreparedLocalEdit(PreparedWorldEdit edit, boolean peerPlacement) throws ProtocolException {
             if(view.layout().isPresent()||realm==null||localEdit!=null||vitals!=null||distance!=null||
                     optionsSetup!=null||inventory!=null||held!=null||digging!=null||orb!=null||respawn!=null)
                 throw new ProtocolException("prepared local editing requires a fixed headless session");
             edit.installProjection(realm,motion,saved);
             localEdit=edit;
+            localPeerPlacement=peerPlacement;
             return this;
         }
 
@@ -542,6 +545,8 @@ public final class BoundedPlayTranscript {
                 else if(s.inventory!=null&&PlayInventoryIngress.supports(id))s.inventory.receive(id,packet,outputs::add);
                 else if(s.held!=null&&PlayHeldIngress.supports(id))s.held.receive(packet,outputs::add,e.viewer);
                 else if(s.digging!=null&&s.digging.supports(id))s.digging.receive(id,packet,outputs::add,s.view::sent);
+                else if(s.localPeerPlacement&&id==PlayBlockUsePackets.USE_ITEM_ON_PACKET_ID)
+                    s.localEdit.receivePeerPlacement(packet,outputs::add,s.view::sent);
                 else throw new ProtocolException("unsupported Play transcript packet "+id);
             }
             if(s.held!=null)s.held.tick();

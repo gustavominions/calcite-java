@@ -61,6 +61,18 @@ slot update uses the same stock snapshot, and the acknowledgement goes out
 on the next turn. No menu, realm transfer, registry reload or listener is
 opened by this mode.
 
+`prepareEditableWithPeerPlacement` instead takes `use_item_on` from the
+already prepared peer. It uses the same owner, selected stack, approved
+site and save lease. Its center must have been sent and the peer must have
+finished the initial teleport and loaded the player before one use can
+reach the owner per turn. This does not enable hotbar changes, digging,
+or local staged actions. It does not change the login, loopback service
+or launcher.
+
 `PreparedWorldLifecycleTest` verifies that same join through movement,
 placement, slot debit, block/light update, ACK, owner drain, explicit
 storage flush and reopen. It also continues to test the unedited route.
+`PreparedVerifiedEditTest` compares the peer-input and staged packet bodies,
+checks that the ACK is on the following turn, reopens the edited block and
+light with the consumed stock, and refuses early use and hotbar input. Its
+peer is a local post-verifier fixture, not the official client.

@@ -4,6 +4,7 @@ import calcite.runtime.PlayerSaveFiles;
 import calcite.runtime.PreparedWorldPlay;
 import calcite.runtime.SavedPlayerPosition.Position;
 import calcite.runtime.SavedPlayerPosition.Rotation;
+import calcite.runtime.SavedOrdinaryPlacement;
 import calcite.runtime.StockPlayerSlots;
 import calcite.wire.LoginConfigurationSession.PreparedScope;
 import calcite.wire.LoginConfigurationSession.Result;
@@ -29,6 +30,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.util.Arrays;
+import java.util.BitSet;
 import java.util.Comparator;
 import java.util.HexFormat;
 import java.util.List;
@@ -37,6 +39,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.Semaphore;
@@ -58,29 +61,17 @@ public final class PreparedVerifiedEditTest {
     private static final ScalarItemStacks.Stack TWO = new ScalarItemStacks.Stack(
             StockItemData.id("minecraft:glowstone"), 2, List.of());
     private static final int PLACED = REGISTRIES.blockStates().decode(new StringTag("minecraft:glowstone"));
+    private enum Route { STAGED, PEER, REJECT_HELD }
 
     public static void main(String[] args) throws Exception {
         Path root = Files.createTempDirectory("calcite-verified-edit");
         try {
-            var regions = root.resolve("dimensions/minecraft/overworld/region");
-            var player = root.resolve("players/data/" + ID + ".dat");
-            var region = regions.resolve("r.0.0.mca");
-            seed(root, regions);
-            byte[] initialPlayer = Files.readAllBytes(player), initialRegion = Files.readAllBytes(region);
-            exercise(root, player, region, initialPlayer, initialRegion);
-            bytes(initialPlayer, Files.readAllBytes(player.resolveSibling(ID + ".dat_old")));
-            try (var world = SavedWorldStart.open(root)) {
-                var plan = world.prepare(ADMITTED).begin(ADMITTED, () -> 17);
-                equal(calcite.runtime.PlayerPlacement.State.READY, plan.tick());
-                var reopened = plan.commit(() -> 702);
-                equal(ID, reopened.player());
-                equal(1, StockPlayerSlots.restore(reopened.savedData()).selected(SLOT).count());
-            }
-            try (var file = AnvilRegionFile.openReadOnly(regions, 0, 0)) {
-                var doc = ChunkNbtDocument.readFrom(file, TARGET.chunk()).orElseThrow();
-                equal(PLACED, palette(doc, TARGET).get(TARGET.x() & 15, TARGET.y() & 15, TARGET.z() & 15));
-            }
-            System.out.println("Prepared verified edit: initial stock, owner placement, debit, ACK and clean reopen");
+            var staged = replay(Files.createDirectory(root.resolve("staged")), Route.STAGED);
+            var peer = replay(Files.createDirectory(root.resolve("peer")), Route.PEER);
+            equal(staged.size(), peer.size());
+            for (int i = 0; i < staged.size(); i++) bytes(staged.get(i), peer.get(i));
+            equal(List.of(), replay(Files.createDirectory(root.resolve("rejected")), Route.REJECT_HELD));
+            System.out.println("Prepared verified edit: peer and staged placement match, including light, stock, ACK and reopen");
         } finally {
             try (var paths = Files.walk(root)) {
                 for (var path : paths.sorted(Comparator.reverseOrder()).toList()) Files.delete(path);
@@ -88,8 +79,50 @@ public final class PreparedVerifiedEditTest {
         }
     }
 
-    private static void exercise(Path root, Path player, Path region, byte[] initialPlayer, byte[] initialRegion)
+    private static List<byte[]> replay(Path root, Route route) throws Exception {
+        var regions = root.resolve("dimensions/minecraft/overworld/region");
+        var player = root.resolve("players/data/" + ID + ".dat");
+        var region = regions.resolve("r.0.0.mca");
+        seed(root, regions);
+        byte[] initialPlayer = Files.readAllBytes(player), initialRegion = Files.readAllBytes(region);
+        var frames = exercise(root, player, region, initialPlayer, initialRegion, route);
+        if (route == Route.REJECT_HELD) {
+            equal(false, Files.exists(player.resolveSibling(ID + ".dat_old")));
+            return frames;
+        }
+        bytes(initialPlayer, Files.readAllBytes(player.resolveSibling(ID + ".dat_old")));
+        try (var world = SavedWorldStart.open(root)) {
+            var prepared = world.prepare(ADMITTED);
+            var plan = prepared.begin(ADMITTED, () -> 17);
+            equal(calcite.runtime.PlayerPlacement.State.READY, plan.tick());
+            var reopened = plan.commit(() -> 702);
+            equal(ID, reopened.player());
+            equal(1, StockPlayerSlots.restore(reopened.savedData()).selected(SLOT).count());
+            var light = prepared.packet(TARGET.chunk()).orElseThrow().light();
+            var update = ChunkPacket.LightUpdate.decode(frames.stream()
+                    .filter(body -> FixturePipe.nameOf(body).equals("light_update")).findFirst().orElseThrow()).light();
+            var savedBlockMask = BitSet.valueOf(light.blockMask());
+            var updatedBlockMask = BitSet.valueOf(update.blockMask());
+            var emittedBlock = update.block();
+            equal(true, !emittedBlock.isEmpty());
+            equal(updatedBlockMask.cardinality(), emittedBlock.size());
+            int index = 0;
+            for (int y = updatedBlockMask.nextSetBit(0); y >= 0; y = updatedBlockMask.nextSetBit(y + 1)) {
+                equal(true, savedBlockMask.get(y));
+                bytes(light.block().get(savedBlockMask.get(0, y).cardinality()), emittedBlock.get(index++));
+            }
+        }
+        try (var file = AnvilRegionFile.openReadOnly(regions, 0, 0)) {
+            var doc = ChunkNbtDocument.readFrom(file, TARGET.chunk()).orElseThrow();
+            equal(PLACED, palette(doc, TARGET).get(TARGET.x() & 15, TARGET.y() & 15, TARGET.z() & 15));
+        }
+        return frames;
+    }
+
+    private static List<byte[]> exercise(Path root, Path player, Path region, byte[] initialPlayer,
+                                         byte[] initialRegion, Route route)
             throws Exception {
+        boolean peer = route != Route.STAGED;
         var active = new AtomicReference<PreparedWorldPlay>();
         var pipe = new FixturePipe();
         try (var world = SavedWorldStart.openWithEditablePlayerContinuity(root);
@@ -97,13 +130,18 @@ public final class PreparedVerifiedEditTest {
              var reader = Executors.newSingleThreadExecutor()) {
             var setup = PreparedWorldPlay.verifiedPreparation(receipt -> {
                 try {
-                    return storage.submit(() -> PreparedWorldPlay.prepareEditable(world, receipt.result(), () -> 17, () -> 701,
-                            (result, saved, joined, position) -> {
-                                if (result != FINISHED) throw new AssertionError("editable presentation used the prepare snapshot");
-                                return PreparedWorldLifecycleTest.presentation(world, result, saved, joined, position, null, true);
-                            },
-                            (click, to, box) -> click.hit().pos().pack() == SUPPORT.pack() && to.equals(TARGET)))
-                            .get(5, TimeUnit.SECONDS);
+                    return storage.submit(() -> {
+                        PreparedWorldPlay.JoinPackets packets = (result, saved, joined, position) -> {
+                            if (result != FINISHED) throw new AssertionError("editable presentation used the prepare snapshot");
+                            return PreparedWorldLifecycleTest.presentation(world, result, saved, joined, position, null, true);
+                        };
+                        SavedOrdinaryPlacement.Site site = (click, to, box) ->
+                                click.hit().pos().pack() == SUPPORT.pack() && to.equals(TARGET);
+                        return peer
+                                ? PreparedWorldPlay.prepareEditableWithPeerPlacement(world, receipt.result(), () -> 17,
+                                        () -> 701, packets, site)
+                                : PreparedWorldPlay.prepareEditable(world, receipt.result(), () -> 17, () -> 701, packets, site);
+                    }).get(5, TimeUnit.SECONDS);
                 } catch (Exception failure) {
                     if (failure instanceof InterruptedException) Thread.currentThread().interrupt();
                     throw new IOException("fixture editable preparation failed", failure);
@@ -134,6 +172,13 @@ public final class PreparedVerifiedEditTest {
                 var content = PlayContainerPackets.readContent(stock, ScalarItemStacks.builtin().stockLiteralCodec());
                 equal(TWO, content.slots().get(INVENTORY_SLOT));
                 var warp = PlayJoinBootstrap.readPosition(pipe.await("player_position"));
+                if (peer) {
+                    pipe.send(PlayBlockUsePackets.write(click(22)));
+                    owner.tick(25);
+                    equal(0L, pipe.count("block_update"));
+                    equal(0L, pipe.count("container_set_slot"));
+                    equal(0L, pipe.count("block_changed_ack"));
+                }
                 pipe.send(new PlayMovementPackets.TeleportAccepted(warp.teleportId(), warp.x(), warp.y(), warp.z(),
                         warp.yaw(), warp.pitch()));
                 pipe.send(new PlayMovementPackets.PlayerLoaded());
@@ -142,8 +187,26 @@ public final class PreparedVerifiedEditTest {
                 equal(true, state.loaded() && !state.awaitingTeleport());
                 pipe.await("chunk_batch_finished");
 
-                owner.placeOnNextTick(new PlayBlockUsePackets.UseItemOn(0, SUPPORT.pack(), 1, .5f, 1f, .5f,
-                        false, false, 23));
+                if (route == Route.REJECT_HELD) {
+                    pipe.send(PlayHeldInputPackets.write(new PlayHeldInputPackets.Carried((short) 3)));
+                    owner.tick(100);
+                    try {
+                        running.get(5, TimeUnit.SECONDS);
+                        throw new AssertionError("prepared placement enabled a different packet");
+                    } catch (ExecutionException failure) {
+                        Throwable cause = failure;
+                        while (cause != null && !(cause instanceof ProtocolException)) cause = cause.getCause();
+                        if (cause == null || !cause.getMessage().startsWith("unsupported Play transcript packet"))
+                            throw failure;
+                    }
+                    equal(0L, pipe.count("block_update"));
+                    equal(0L, pipe.count("container_set_slot"));
+                    bytes(initialPlayer, Files.readAllBytes(player));
+                    bytes(initialRegion, Files.readAllBytes(region));
+                    return List.of();
+                }
+                if (peer) pipe.send(PlayBlockUsePackets.write(click(23)));
+                else owner.placeOnNextTick(click(23));
                 owner.tick(100);
                 equal(new PlayBlockActionPackets.Update(TARGET.pack(), PLACED),
                         PlayBlockActionPackets.readResponse(pipe.await("block_update")));
@@ -165,6 +228,12 @@ public final class PreparedVerifiedEditTest {
             bytes(initialRegion, Files.readAllBytes(region));
             storage.submit(() -> { active.get().flush(); return null; }).get(5, TimeUnit.SECONDS);
         }
+        return pipe.sent.stream().filter(body -> List.of("block_update", "light_update",
+                "container_set_slot", "block_changed_ack").contains(FixturePipe.nameOf(body))).toList();
+    }
+
+    private static PlayBlockUsePackets.UseItemOn click(int sequence) {
+        return new PlayBlockUsePackets.UseItemOn(0, SUPPORT.pack(), 1, .5f, 1f, .5f, false, false, sequence);
     }
 
     private static void seed(Path root, Path regions) throws Exception {
@@ -242,8 +311,11 @@ public final class PreparedVerifiedEditTest {
             }
         };
         void send(PlayMovementPackets.Inbound body) throws IOException, InterruptedException {
+            send(PlayMovementPackets.write(body));
+        }
+        void send(byte[] body) throws IOException, InterruptedException {
             var wire = new ByteArrayOutputStream();
-            frames.write(wire, PlayMovementPackets.write(body));
+            frames.write(wire, body);
             pending.add(wire.toByteArray());
             equal(true, reading.tryAcquire(5, TimeUnit.SECONDS));
         }
