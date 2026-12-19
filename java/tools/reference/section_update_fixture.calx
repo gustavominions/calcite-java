@@ -1,0 +1,54 @@
+module section_update_fixture
+
+import protocol.play.{ClientboundBlockUpdate, ClientboundSectionBlocksUpdate}
+import protocol.state.{State}
+import protocol.wire.{Writer, write_packet}
+import world.pos.{BlockPos}
+
+fn emit(w: own Writer) {
+    if let problem=w.problem() { panic(problem) }
+    let digits:[rune;16]=['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f']
+    var line=String()
+    for b in w.into_bytes() {
+        line.push(digits[usize(b/16)])
+        line.push(digits[usize(b&15)])
+    }
+    println(line)
+}
+
+// Same key as world.poi.section_key, without importing the full world owner.
+fn section_key(x: i32, y: i32, z: i32) -> i64 {
+    return ((i64(x)&0x3fffff)<<42)|(i64(y)&0xfffff)|((i64(z)&0x3fffff)<<20)
+}
+
+fn section(x: i32, y: i32, z: i32, updates: List<(i16,i32)>) {
+    var places=OpenHashSet<i16>()
+    var states=OpenHashMap<i16,i32>()
+    for (place,state) in updates {
+        places.insert(place)
+        states.insert(place,state)
+    }
+    var blocks=List<i64>()
+    for place in places {
+        blocks.push((i64(states[place])<<12)|i64(place))
+    }
+    var w=Writer.new()
+    write_packet(ClientboundSectionBlocksUpdate{section:section_key(x,y,z),blocks:blocks},State.Play,mut w)
+    emit(w)
+}
+
+fn one(x: i32, y: i32, z: i32, state: i32) {
+    var w=Writer.new()
+    write_packet(ClientboundBlockUpdate{pos:BlockPos{x:x,y:y,z:z},state:state},State.Play,mut w)
+    emit(w)
+}
+
+pub fn main() {
+    var updates:List<(i16,i32)>=[(271i16,29),(0i16,1),(389i16,170),(4095i16,65536)]
+    for i in 0..35 { updates.push((i16.wrap((i*193+19)&4095),200000+i)) }
+    updates.push((271i16,400000))
+    section(-2,-4,3,updates)
+    one(-17,33,50,14)
+    one(91,-2,-11,501)
+    section(-2097152,-524288,2097151,[(4095i16,2147483647),(0i16,0)])
+}

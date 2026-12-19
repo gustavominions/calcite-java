@@ -20,6 +20,8 @@ public final class PlayWorldPackets {
     private static final int BIOMES = id(CLIENTBOUND,"chunks_biomes");
     private static final int FORGET = id(CLIENTBOUND,"forget_level_chunk");
     private static final int TRANSIENT = id(CLIENTBOUND,"add_transient_block");
+    private static final int SECTION_BLOCKS = id(CLIENTBOUND,"section_blocks_update");
+    private static final int SECTION_VOLUME = 4096;
     private PlayWorldPackets() {}
     public record ChunkCenter(int x, int z) {}
     /** A temporary rendered block, not a change to the saved chunk. */
@@ -27,6 +29,34 @@ public final class PlayWorldPackets {
         public TransientBlock {
             Objects.requireNonNull(position);
             if(stateId<0)throw new IllegalArgumentException("negative transient block state ID");
+        }
+    }
+    public record SectionPosition(int x,int y,int z) {
+        public SectionPosition {
+            if(x<-(1<<21)||x>=(1<<21)||z<-(1<<21)||z>=(1<<21)||y<-(1<<19)||y>=(1<<19))
+                throw new IllegalArgumentException("section position exceeds packed bounds");
+        }
+        long pack(){return ((long)x&0x3fffffL)<<42|((long)z&0x3fffffL)<<20|((long)y&0xfffffL);}
+        static SectionPosition unpack(long raw){
+            return new SectionPosition((int)(raw>>42),(int)(raw<<44>>44),(int)(raw<<22>>42));
+        }
+        public BlockPos block(int index) {
+            return new BlockPos(x*16+(index>>8&15),y*16+(index&15),z*16+(index>>4&15));
+        }
+    }
+    public record SectionBlock(int index,int stateId) {
+        public SectionBlock {
+            if(index<0||index>=SECTION_VOLUME||stateId<0)throw new IllegalArgumentException("section block outside bounds");
+        }
+        public static int index(BlockPos pos){
+            return (pos.x()&15)<<8|(pos.z()&15)<<4|(pos.y()&15);
+        }
+    }
+    public record SectionUpdate(SectionPosition position,List<SectionBlock> blocks) {
+        public SectionUpdate {
+            Objects.requireNonNull(position);
+            if(blocks.size()>SECTION_VOLUME)throw new IllegalArgumentException("too many section blocks");
+            blocks=List.copyOf(blocks);
         }
     }
     public record BiomeData(ChunkPos position, byte[] sections) {
@@ -96,6 +126,25 @@ public final class PlayWorldPackets {
         if(state<0)throw new ProtocolException("negative transient block state ID");
         r.finish();
         return new TransientBlock(pos,state);
+    }
+    public static byte[] writeSectionBlocks(SectionUpdate update){
+        var w=new PacketWriter().varInt(SECTION_BLOCKS).i64(update.position().pack()).varInt(update.blocks().size());
+        for(var block:update.blocks())w.varLong((long)block.stateId()<<12|block.index());
+        return w.toByteArray();
+    }
+    public static SectionUpdate readSectionBlocks(byte[] body)throws ProtocolException {
+        var r=expect(body,SECTION_BLOCKS);
+        var pos=SectionPosition.unpack(r.i64());
+        int n=count(r,SECTION_VOLUME,1);
+        var blocks=new ArrayList<SectionBlock>(n);
+        for(int i=0;i<n;i++){
+            long bits=r.varLong();
+            long state=bits>>>12;
+            if(state>Integer.MAX_VALUE)throw new ProtocolException("section block state ID outside bounds");
+            blocks.add(new SectionBlock((int)bits&4095,(int)state));
+        }
+        r.finish();
+        return new SectionUpdate(pos,blocks);
     }
     public static byte[] writeChunkRadius(int radius) { return number(RADIUS,radius); }
     public static int readChunkRadius(byte[] p) throws ProtocolException { return number(p,RADIUS); }
