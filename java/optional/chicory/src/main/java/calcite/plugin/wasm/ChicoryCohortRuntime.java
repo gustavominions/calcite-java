@@ -195,6 +195,10 @@ public final class ChicoryCohortRuntime implements PreparedCohortService.AfterTi
     }
 
     private CalciteV1PlayerView view(Set<UUID> departing) {
+        return view(departing, null);
+    }
+
+    private CalciteV1PlayerView view(Set<UUID> departing, CalciteV1PlayerView.EntityLoan resident) {
         var players = new ArrayList<CalciteV1PlayerView.Player>();
         for (var p : online.values()) {
             long h = handle(p.id());
@@ -208,7 +212,8 @@ public final class ChicoryCohortRuntime implements PreparedCohortService.AfterTi
                     mode, 0, new CalciteV1PlayerView.WireName(new byte[0], 0), 0, 0,
                     facing.yaw(), facing.pitch(), "", departing.contains(p.id()),p.food(),p.saturation(),p.selectedSlot()));
         }
-        return new CalciteV1PlayerView(players, List.of(), null, List.of(), null, null,this::entityLoan);
+        return new CalciteV1PlayerView(players, List.of(), null, List.of(), null, null,
+                raw -> resident != null && resident.snapshot().entity() == raw ? resident : entityLoan(raw));
     }
 
     private CalciteV1PlayerView.EntityLoan entityLoan(long raw) {
@@ -228,19 +233,25 @@ public final class ChicoryCohortRuntime implements PreparedCohortService.AfterTi
         if(handle.generation()!=1||openedWorld==null)return null;
         int entity=(int)(handle.index()&0x7fff_ffffL);
         for(String dimension:List.of("minecraft:overworld","minecraft:the_nether","minecraft:the_end")) {
-            try {
-                var items=openedWorld.liveItems(dimension).orElse(null);
-                var state=items==null?null:items.entityState(entity).orElse(null);
-                if(state==null)continue;
-                var pos=state.position();var velocity=state.velocity();
-                int type=calcite.runtime.StatisticRegistry.VANILLA_26_4_1.entityTypeId(state.type());
-                var snapshot=new CalciteV1EntitySnapshot(raw,type,state.uuid(),pos.x(),pos.y(),pos.z(),
-                        velocity.x(),velocity.y(),velocity.z(),state.yaw(),state.pitch(),state.health(),state.flags());
-                return new CalciteV1PlayerView.EntityLoan(0,world(dimension),snapshot);
-            }catch(IllegalArgumentException absent){ /* Dimension not opened. */ }
-            catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
+            var loan = residentLoan(dimension,entity,raw);
+            if (loan != null) return loan;
         }
         return null;
+    }
+
+    private CalciteV1PlayerView.EntityLoan residentLoan(String dimension,int entity,long raw) {
+        if (openedWorld == null) return null;
+        try {
+            var items=openedWorld.liveItems(dimension).orElse(null);
+            var state=items==null?null:items.entityState(entity).orElse(null);
+            if(state==null)return null;
+            var pos=state.position();var velocity=state.velocity();
+            int type=calcite.runtime.StatisticRegistry.VANILLA_26_4_1.entityTypeId(state.type());
+            var snapshot=new CalciteV1EntitySnapshot(raw,type,state.uuid(),pos.x(),pos.y(),pos.z(),
+                    velocity.x(),velocity.y(),velocity.z(),state.yaw(),state.pitch(),state.health(),state.flags());
+            return new CalciteV1PlayerView.EntityLoan(0,world(dimension),snapshot);
+        }catch(IllegalArgumentException absent){return null;}
+        catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
     }
 
     private void presence(PreparedCohortService.Player p, boolean quit) {
@@ -281,6 +292,23 @@ public final class ChicoryCohortRuntime implements PreparedCohortService.AfterTi
             }
         }
         next.interacted(interaction);
+    }
+
+    @Override public boolean allowResidentInteraction(PreparedCohortService.ResidentInteraction interaction) throws IOException {
+        var source = interaction.source();
+        var request = interaction.request();
+        if (host != null && host.listensForInteraction() && request.kind() == calcite.wire.PlayPeerInteraction.Kind.INTERACT
+                && online.containsKey(source.id())) {
+            online.put(source.id(), source);
+            long raw = entityHandle(source.dimension(), request.entity());
+            var loan = residentLoan(source.dimension(), request.entity(), raw);
+            if (loan == null || !loan.snapshot().uuid().equals(interaction.target())
+                    || new CalciteV1.Handle(raw).index() < 0x8000_0000L) return false;
+            var region = CalciteV1AdmissionView.Region.forOwner(0, world(source.dimension()));
+            if (host.interactEntity(region, view(Set.of(), loan), handle(source.id()), raw, request.hand(), tick))
+                return false;
+        }
+        return next.allowResidentInteraction(interaction);
     }
 
     @Override public boolean allowInteraction(PreparedCohortService.Interaction interaction) throws IOException {

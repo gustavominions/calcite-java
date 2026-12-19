@@ -147,6 +147,10 @@ public final class ChicoryPluginHost implements AutoCloseable {
         return List.copyOf(results);
     }
 
+    boolean listensForInteraction() {
+        return plugins.values().stream().anyMatch(p -> p.plan().eventMasks().getOrDefault(13L, 0) != 0);
+    }
+
     /** Synchronous region decision, in the same priority and load order as global events. */
     public boolean interactEntity(CalciteV1AdmissionView.Region region, CalciteV1PlayerView players,
                                   long source, long target, int hand, long tick) {

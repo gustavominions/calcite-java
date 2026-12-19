@@ -329,7 +329,7 @@ public final class CalciteV1Core implements AutoCloseable {
         if (id == 196 && !(eventEdits instanceof EventClock)) return CalciteV1.UNSUPPORTED;
         if (id >= 85 && id <= 87 && sessionRecords == null) return CalciteV1.UNSUPPORTED;
         if (id == 90 && taskRecords == null) return CalciteV1.UNSUPPORTED;
-        if ((id == 55 || id >= 58 && id <= 61 || id == 64 || id == 65) && worldBlocks == null)
+        if ((id == 55 || id >= 58 && id <= 62 || id == 64 || id == 65) && worldBlocks == null)
             return CalciteV1.UNSUPPORTED;
         if ((id == 80 || id == 81) && commands == null) return CalciteV1.UNSUPPORTED;
         if ((id == 83 || id == 84 || id == 171) && permissionRecords == null) return CalciteV1.UNSUPPORTED;
@@ -338,7 +338,7 @@ public final class CalciteV1Core implements AutoCloseable {
         int arity = switch (id) {
             case 0, 1, 2, 9, 29, 68, 75, 91, 199, 200, 201 -> 1;
             case 76 -> 0;
-            case 8, 55, 59, 60, 87, 109 -> 5;
+            case 8, 55, 59, 60, 62, 87, 109 -> 5;
             case 61, 64 -> 6;
             case 65 -> 7;
             case 58 -> 4;
@@ -379,7 +379,7 @@ public final class CalciteV1Core implements AutoCloseable {
             case 198 -> playerSelectedSlot(memory, args[0], args[1]);
             case 51 -> worldByName(memory, args[0], args[1], args[2]);
             case 52 -> worldName(memory, args[0], args[1], args[2]);
-            case 55, 58, 60, 64 -> worldBlocksRead(id, memory, args);
+            case 55, 58, 60, 62, 64 -> worldBlocksRead(id, memory, args);
             case 59, 61, 65 -> worldBlocksWrite(id, memory, args);
             case 66 -> chunkAt(memory, args[0], (int)args[1], (int)args[2], args[3]);
             case 67 -> chunkNbtRead(memory, args[0], args[1]);
@@ -426,12 +426,13 @@ public final class CalciteV1Core implements AutoCloseable {
             System.arraycopy(read.bytes(), 0, memory, (int)args[4], Integer.BYTES);
             return 0;
         }
-        if (id == 58 || id == 60) {
-            int size = id == 58 ? 12 : 24;
+        if (id == 58 || id == 60 || id == 62) {
+            int size = id == 60 ? 24 : 12;
             if (args[2] != size) return BAD_LAYOUT;
             if (!fits(memory, args[1], size) || !fits(memory, args[3], id == 58 ? 4 : args[4])) return BAD_ARGUMENT;
             var pos = ByteBuffer.wrap(memory, (int)args[1], size).order(ByteOrder.LITTLE_ENDIAN);
             if (id == 58) read = worldBlocks.block(args[0], pos.getInt(), pos.getInt(), pos.getInt());
+            else if (id == 62) read = worldBlocks.blockEntity(args[0], pos.getInt(), pos.getInt(), pos.getInt());
             else read = worldBlocks.box(args[0], pos.getInt(), pos.getInt(), pos.getInt(),
                     pos.getInt(), pos.getInt(), pos.getInt());
         } else {
@@ -443,7 +444,7 @@ public final class CalciteV1Core implements AutoCloseable {
             System.arraycopy(read.bytes(), 0, memory, (int)args[3], Integer.BYTES);
             return 0;
         }
-        return id == 60 ? give(memory, args[3], args[4], read.bytes()) : give(memory, args[4], args[5], read.bytes());
+        return id == 60 || id == 62 ? give(memory, args[3], args[4], read.bytes()) : give(memory, args[4], args[5], read.bytes());
     }
 
     private int worldBlocksWrite(int id, byte[] memory, long[] args) {

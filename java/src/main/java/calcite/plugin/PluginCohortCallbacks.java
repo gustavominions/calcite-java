@@ -110,6 +110,11 @@ public final class PluginCohortCallbacks implements PreparedCohortService.AfterT
         return !cancelled(interaction) && next.allowInteraction(interaction);
     }
 
+    @Override public boolean allowResidentInteraction(PreparedCohortService.ResidentInteraction interaction) throws IOException {
+        return !useCancelled(interaction.source().id(), interaction.target(), interaction.request())
+                && next.allowResidentInteraction(interaction);
+    }
+
     /** Dispatch a use event. Attacks remain on the downstream path. */
     public boolean cancelled(PreparedCohortService.Interaction interaction) {
         Objects.requireNonNull(interaction);
@@ -119,10 +124,14 @@ public final class PluginCohortCallbacks implements PreparedCohortService.AfterT
         if (request.entity() != target.entity() || source.id().equals(target.id())
                 || !source.dimension().equals(target.dimension()))
             throw new IllegalArgumentException("inconsistent paired interaction");
+        return useCancelled(source.id(), target.id(), request);
+    }
+
+    private boolean useCancelled(UUID source, UUID target, PlayPeerInteraction.Request request) {
         if (request.kind() != PlayPeerInteraction.Kind.INTERACT) return false;
         if (request.hand() != 0 && request.hand() != 1) throw new IllegalArgumentException("invalid hand");
         // Java SPI fields use UUIDs as two little-endian i64 words and hand as a little-endian i32.
-        var fields = Map.of("player", uuid(source.id()), "entity", uuid(target.id()), "hand",
+        var fields = Map.of("player", uuid(source), "entity", uuid(target), "hand",
                 ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(request.hand()).array());
         return plugins.dispatch(new PluginEvent("player_interact_entity", PluginEvent.Scope.REGION,
                 true, false, fields, Set.of())).cancelled();

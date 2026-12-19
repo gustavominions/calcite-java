@@ -198,18 +198,30 @@ public final class CalciteV1EndpointSession implements AutoCloseable {
         return new JoinQuitResult(result, changed, Optional.ofNullable(changed ? edits.message() : message));
     }
 
-    /** Dispatch a paired interaction before the server applies its effects. */
+    /** Dispatch a use on a peer or an owner-captured resident before applying its effects. */
     public InteractionResult interactEntity(CalciteV1AdmissionView.Region region, CalciteV1PlayerView directory,
-            long source, long targetPlayer, int hand, CalciteV1JoinQuit.Priority priority,
+            long source, long subject, int hand, CalciteV1JoinQuit.Priority priority,
             int subscriptions, boolean cancelled, long tick) {
         require(State.LOADED);
-        if (hand < 0 || hand > 1 || source == targetPlayer) throw new IllegalArgumentException("invalid interaction");
+        if (hand < 0 || hand > 1 || source == subject) throw new IllegalArgumentException("invalid interaction");
         var from = directory.session(CalciteV1.Scope.REGION.code(), source);
-        var to = directory.session(CalciteV1.Scope.REGION.code(), targetPlayer);
-        if (from == null || to == null || !region.owns(from) || !region.owns(to))
-            throw new IllegalArgumentException("interaction is outside the owning region");
-        var edits = new InteractionState(source, CalciteV1AdmissionView.kindOf(targetPlayer, 2), hand,
-                cancelled, priority != CalciteV1JoinQuit.Priority.OBSERVE);
+        if (from == null || !region.owns(from))
+            throw new IllegalArgumentException("interaction source is outside the owning region");
+        var handle = new CalciteV1.Handle(subject);
+        long entity;
+        if (handle.isKind(2) && handle.index() >= 0x8000_0000L) {
+            var loan = directory.entity(subject);
+            if (loan == null || !region.owns(loan) || loan.snapshot().entity() != subject)
+                throw new IllegalArgumentException("interaction resident is outside the owning region");
+            entity = subject;
+        } else {
+            var to = directory.session(CalciteV1.Scope.REGION.code(), subject);
+            if (to == null || !region.owns(to))
+                throw new IllegalArgumentException("interaction peer is outside the owning region");
+            entity = CalciteV1AdmissionView.kindOf(subject, 2);
+        }
+        var edits = new InteractionState(source, entity, hand, cancelled,
+                priority != CalciteV1JoinQuit.Priority.OBSERVE);
         long target = CalciteV1EventRegistration.target(13, priority, subscriptions);
         var result = run(Phase.CALL, 0, target, edits.input(), hooks.call(), null, tick,
                 new RegionBinding(directory, new CalciteV1AdmissionView(region, null), edits));

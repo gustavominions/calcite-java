@@ -9,7 +9,8 @@ import calcite.world.ChunkProperties;
 import calcite.world.VanillaWorldRegistries;
 import calcite.world.WorldChunk;
 import calcite.world.SavedChunkFeed.LoadedChunk;
-import calcite.wire.NbtCodec.StringTag;
+import calcite.wire.NbtCodec;
+import static calcite.wire.NbtCodec.*;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -27,7 +28,7 @@ import java.util.function.Supplier;
  */
 public final class CalciteV1WorldBlocks {
     private static final int BAD_ARGUMENT = -1, STALE = -3, NOT_FOUND = -9, OUT_OF_REGION = -11,
-            IO_ERROR = -17, BUDGET = -15, UNSUPPORTED = -4;
+            IO_ERROR = -17, BUDGET = -15, UNSUPPORTED = -4, INTERNAL = -19;
     private static final int MAX_WRITES = 32768, MAX_LIVE_CHANGES = 256;
     private static final int VOID_AIR = VanillaWorldRegistries.v26_4_1().blockStates().decode(new StringTag("minecraft:void_air"));
     private static final ChunkProperties PROPERTIES = ChunkProperties.vanilla26_4_1();
@@ -196,6 +197,57 @@ public final class CalciteV1WorldBlocks {
                 var c = chunk(w, x >> 4, z >> 4);
                 return c == null ? Read.fail(NOT_FOUND) : word(c.world().block(x & 15, y, z & 15));
             } catch (IOException e) { return Read.fail(IO_ERROR); }
+        }
+        Read blockEntity(long raw, int x, int y, int z) {
+            int status = check(raw);
+            if (status < 0) return Read.fail(status);
+            var w = world(raw);
+            if (y < w.minY() || y >= w.maxY()) return Read.fail(BAD_ARGUMENT);
+            LoadedChunk c;
+            try { c = chunk(w, x >> 4, z >> 4); }
+            catch (IOException failed) { return Read.fail(IO_ERROR); }
+            if (c == null || !c.entityPositions().contains(new calcite.world.BlockPos(x,y,z)))
+                return Read.fail(NOT_FOUND);
+            if (c.originalDocument() == null) return Read.fail(UNSUPPORTED);
+            if (!(c.originalDocument().tag().children().get("block_entities") instanceof ListTag entities))
+                return Read.fail(UNSUPPORTED);
+
+            // The last saved record at a position wins. Never use the smaller client projection.
+            for (int i = entities.elements().size() - 1; i >= 0; i--) {
+                if (!(entities.elements().get(i) instanceof CompoundTag tag)) continue;
+                var fields = tag.children();
+                if (!new IntTag(x).equals(fields.get("x")) || !new IntTag(y).equals(fields.get("y"))
+                        || !new IntTag(z).equals(fields.get("z"))) continue;
+                if (!(fields.get("id") instanceof StringTag kind)) return Read.fail(UNSUPPORTED);
+                String state = VanillaWorldRegistries.v26_4_1().commandText(c.world().block(x & 15,y,z & 15));
+                int properties = state.indexOf('[');
+                if (!kind.value().equals(properties < 0 ? state : state.substring(0,properties)))
+                    return Read.fail(UNSUPPORTED);
+                if (fields.containsKey("keepPacked") && !new ByteTag((byte)0).equals(fields.get("keepPacked")))
+                    return Read.fail(UNSUPPORTED);
+                if (fields.containsKey("components") && !(fields.get("components") instanceof CompoundTag comp
+                        && comp.children().isEmpty())) return Read.fail(UNSUPPORTED);
+
+                var saved = new HashMap<String,Tag>();
+                switch (kind.value()) {
+                    case "minecraft:bell", "minecraft:daylight_detector", "minecraft:end_portal",
+                            "minecraft:ender_chest" -> { }
+                    case "minecraft:comparator", "minecraft:potent_sulfur" -> {
+                        boolean comparator = kind.value().equals("minecraft:comparator");
+                        String name = comparator ? "OutputSignal" : "countdown";
+                        Tag value = fields.getOrDefault(name, new IntTag(comparator ? 0 : -1));
+                        if (!(value instanceof IntTag)) return Read.fail(UNSUPPORTED);
+                        saved.put(name, value);
+                    }
+                    default -> { return Read.fail(UNSUPPORTED); }
+                }
+                // Calx block_data_order: metadata is inserted last; keepPacked is storage-only.
+                saved.put("components",new CompoundTag(Map.of()));
+                for (String key : List.of("id","x","y","z")) saved.put(key,fields.get(key));
+                try { return Read.ok(NbtCodec.writeNetwork(new CompoundTag(saved))); }
+                catch (IOException malformed) { return Read.fail(INTERNAL); }
+            }
+            return Read.fail(NOT_FOUND);
         }
         Read box(long raw, int x0, int y0, int z0, int x1, int y1, int z1) {
             long dx = (long)x1 - x0 + 1, dy = (long)y1 - y0 + 1, dz = (long)z1 - z0 + 1;

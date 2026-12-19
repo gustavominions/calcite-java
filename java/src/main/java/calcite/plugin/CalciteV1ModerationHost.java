@@ -104,6 +104,9 @@ public final class CalciteV1ModerationHost {
             @Override public void interacted(PreparedCohortService.Interaction interaction) throws IOException {
                 next.interacted(interaction);
             }
+            @Override public boolean allowResidentInteraction(PreparedCohortService.ResidentInteraction interaction)throws IOException {
+                return next.allowResidentInteraction(interaction);
+            }
             @Override public boolean allowInteraction(PreparedCohortService.Interaction interaction)throws IOException {
                 return next.allowInteraction(interaction);
             }
