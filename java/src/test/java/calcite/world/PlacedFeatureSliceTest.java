@@ -118,6 +118,7 @@ public final class PlacedFeatureSliceTest {
             plantEdgesRetainNativeStatesAndTicks(facts);
             plantBodiesUseOneRegionRandom(facts);
             templateJoinsRunSharedPlantTopology(facts);
+            caveJoinsKeepNativeThicknessAndTicks(facts);
         }
         System.out.println("Detached feature selection: bounded direct placement and separate decoration shapes");
     }
@@ -356,6 +357,65 @@ public final class PlacedFeatureSliceTest {
         assert chunks.get(4).blocksScheduled.values().stream().anyMatch(t->t.pos().equals(coralPos)&&t.kind()==FeatureFacts.blockId(coral));
         expected.nextInt(40);
         assert world.regionRandom().nextLong()==expected.nextLong();
+    }
+
+    private static void caveJoinsKeepNativeThicknessAndTicks(FeatureFacts facts) {
+        var level=new NoiseTerrain.Level(0,16);
+        var terrain=new NoiseTerrain.Chunk(level,new int[4096],new int[256],new int[256],List.of(List.of()));
+        var chunks=java.util.stream.IntStream.range(0,9).mapToObj(i->new FeatureRegion.Chunk(terrain)).toList();
+        var world=new FeatureRegion(0,0,facts,chunks,81L,null,null,0,16);
+        var predicates=new FeaturePredicates(facts,new CarverProviders.Bounds(0,16,0));
+        var at=new FeatureRegion.Pos(3,5,3);
+        int stone=SurfaceAssets.state("minecraft:stone"),water=SurfaceAssets.state("minecraft:water");
+        int source=SurfaceAssets.state("minecraft:pointed_dripstone");
+        int up=FeatureFacts.property(source,"vertical_direction","up");
+        int tip=FeatureFacts.property(up,"thickness","tip");
+        var front=at.move(0,1,0);
+        world.set(at,tip,19);
+        world.set(at.move(0,-1,0),stone,19);
+        world.set(front,tip,19);
+        assert updateCave(predicates,world,at,tip,1,tip)==FeatureFacts.property(up,"thickness","frustum");
+        int ahead=FeatureFacts.property(up,"thickness","frustum");
+        world.set(front,ahead,19);
+        assert updateCave(predicates,world,at,tip,1,ahead)==FeatureFacts.property(up,"thickness","base");
+        int opposing=FeatureFacts.property(FeatureFacts.property(source,"vertical_direction","down"),"thickness","tip_merge");
+        world.set(front,opposing,19);
+        assert updateCave(predicates,world,at,tip,1,opposing)==FeatureFacts.property(up,"thickness","tip_merge");
+
+        var hanging=new FeatureRegion.Pos(5,7,5);
+        world.set(hanging,opposing,19);
+        assert updateCave(predicates,world,hanging,opposing,1,FeatureRegion.AIR)==opposing;
+        assert world.hasBlockTick(FeatureFacts.blockId(opposing),hanging);
+        assert updateCave(predicates,world,hanging,opposing,0,FeatureRegion.AIR)==opposing;
+
+        var sulfur=new FeatureRegion.Pos(7,5,7);
+        int dry=FeatureFacts.property(SurfaceAssets.state("minecraft:potent_sulfur"),"potent_sulfur_state","dry");
+        int magma=SurfaceAssets.state("minecraft:magma_block");
+        world.set(sulfur,dry,19);
+        world.set(sulfur.move(0,1,0),water,19);
+        world.set(sulfur.move(0,-1,0),magma,19);
+        assert updateCave(predicates,world,sulfur,dry,1,water)==FeatureFacts.property(dry,"potent_sulfur_state","dormant");
+        var blockEntities=FeatureRegion.blockEntityTags(chunks.get(4));
+        assert blockEntities.size()==1;
+        assert new calcite.wire.NbtCodec.IntTag(-1).equals(blockEntities.getFirst().children().get("countdown"));
+        int flowing=FeatureFacts.property(SurfaceAssets.state("minecraft:lava"),"level","1");
+        world.set(sulfur.move(0,-1,0),flowing,19);
+        assert updateCave(predicates,world,sulfur,dry,0,flowing)==FeatureFacts.property(dry,"potent_sulfur_state","wet");
+
+        var powderPos=new FeatureRegion.Pos(11,5,11);
+        int powder=SurfaceAssets.state("minecraft:white_concrete_powder");
+        world.set(powderPos,powder,19);
+        world.set(powderPos.move(0,-1,0),water,19);
+        assert updateCave(predicates,world,powderPos,powder,0,water)==powder;
+        world.set(powderPos.move(1,0,0),water,19);
+        var joins=new StockTemplateJoins(world,3);
+        joins.placed(powderPos);
+        joins.finish();
+        assert world.state(powderPos)==SurfaceAssets.state("minecraft:white_concrete");
+    }
+
+    private static int updateCave(FeaturePredicates predicates,FeatureRegion region,FeatureRegion.Pos pos,int state,int face,int neighbor) {
+        return CaveNeighborTopology.update(region.facts().shape(state),predicates,region,pos,state,face,neighbor);
     }
 
     private static Map<String,Object> input(String name) {

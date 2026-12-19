@@ -321,6 +321,21 @@ final class FeatureRegion {
         c.blockEntities.put(p,new BlockEntity(new CompoundTag(fields),true));
     }
 
+    void resetSulfurCountdown(Pos p) {
+        var c=resolve(p.x,p.z);
+        if(c==null||!FeatureFacts.block(state(p)).equals("minecraft:potent_sulfur"))return;
+        var entry=c.blockEntities.get(p);
+        if(entry==null)return;
+        var fields=new HashMap<String,Tag>();
+        if(entry.real) {
+            if(!(entry.data instanceof CompoundTag compound)
+                    ||!new StringTag("minecraft:potent_sulfur").equals(compound.children().get("id")))return;
+            fields.putAll(compound.children());
+        }
+        fields.put("countdown",new IntTag(-1));
+        setBlockEntity(p,"minecraft:potent_sulfur",fields);
+    }
+
     void gatewayExit(Pos p,int[] exit,boolean exact) {
         if(!blockEntity(p,"minecraft:end_gateway")) return;
         var tags=new HashMap<String,Tag>();
@@ -472,6 +487,11 @@ final class FeatureRegion {
     void schedule(boolean fluid,int kind,Pos at,int priority) {
         var c=chunk(at.x,at.z);
         if(c!=null) (fluid?c.fluidsScheduled:c.blocksScheduled).putIfAbsent(new TickKey(kind,at),new Tick(kind,at,priority));
+    }
+
+    boolean hasBlockTick(int kind,Pos at) {
+        var c=chunk(at.x,at.z);
+        return c!=null&&c.blocksScheduled.containsKey(new TickKey(kind,at));
     }
 
     /** Materializes an unstructured column after all contributing feature passes, without ticking it. */

@@ -646,6 +646,7 @@ final class TreeDecoration {
         var facts=world.facts();
         String shape=facts.shape(state);
         if(PlantNeighborTopology.handles(shape))return PlantNeighborTopology.update(shape,predicates,world,p,state,direction,neighbor);
+        if(CaveNeighborTopology.handles(shape))return CaveNeighborTopology.update(shape,predicates,world,p,state,direction,neighbor);
         return switch(shape) {
             case "BlockBehaviour" -> state;
             case "BeehiveBlock" -> {
@@ -660,10 +661,6 @@ final class TreeDecoration {
                 yield state;
             }
             case "BaseTorchBlock" -> direction==0&&!predicates.survives(world,p,state)?FeatureRegion.AIR:state;
-            case "FallingBlock","BrushableBlock" -> {
-                world.schedule(false,FeatureFacts.blockId(state),p,0);
-                yield state;
-            }
             case "MangroveRootsBlock","SlabBlock","ChainBlock","TrapDoorBlock","BaseRailBlock","EnderChestBlock",
                     "BarrierBlock","CandleBlock","ConduitBlock","CopperGolemStatueBlock","DecoratedPotBlock",
                     "DriedGhastBlock","HeavyCoreBlock","LightBlock","LightningRodBlock","SculkSensorBlock",
@@ -674,16 +671,6 @@ final class TreeDecoration {
             case "CampfireBlock" -> {
                 tickWater(world,p,state);
                 yield direction==0?FeatureFacts.property(state,"signal_fire",Boolean.toString(FeatureFacts.block(neighbor).equals("minecraft:hay_block"))):state;
-            }
-            case "LiquidBlock" -> {
-                if(facts.fluidSource(state)||facts.fluidSource(neighbor)) world.schedule(true,facts.fluid(state),p,0);
-                if(direction==0&&facts.fluid(state)==1&&facts.fluidSource(state)&&facts.fluidAmount(state)==8) {
-                    String support=FeatureFacts.block(neighbor);
-                    if(facts.resolve("block","#minecraft:enables_bubble_column_drag_down").contains(support)||
-                            facts.resolve("block","#minecraft:enables_bubble_column_push_up").contains(support))
-                        world.schedule(false,FeatureFacts.blockId(state),p,0);
-                }
-                yield state;
             }
             default -> throw new UnsupportedOperationException("tree neighbor shape not yet ported: "+facts.shape(state));
         };
