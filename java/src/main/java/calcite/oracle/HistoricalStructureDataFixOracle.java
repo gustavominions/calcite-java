@@ -30,6 +30,7 @@ final class HistoricalStructureDataFixOracle {
 
             int last = -1;
             boolean nbt = false;
+            boolean unsupportedChoice = false;
             for (Tag value : blocks.elements()) {
                 if (!(value instanceof CompoundTag row) || !triple(row.children().get("pos"),false)
                         || !(row.children().get("state") instanceof IntTag state) || state.value() < 0)
@@ -44,9 +45,9 @@ final class HistoricalStructureDataFixOracle {
             if (fields.containsKey("entities")) {
                 if (!(fields.get("entities") instanceof ListTag entities)) throw outside();
                 for (Tag value : entities.elements()) {
-                    if (!(value instanceof CompoundTag row) || !triple(row.children().get("blockPos"),false)
-                            || !supportedEntity(row.children().get("nbt"),from))
+                    if (!(value instanceof CompoundTag row) || !triple(row.children().get("blockPos"),false))
                         throw outside();
+                    unsupportedChoice |= !supportedEntity(row.children().get("nbt"),from);
                     nbt = true;
                 }
             }
@@ -58,7 +59,13 @@ final class HistoricalStructureDataFixOracle {
             } else if (!palette(fields.get("palette"),last)) throw outside();
 
             CompoundTag fixed;
-            try { fixed = HistoricalStructureData.upgrade(root,from,to); }
+            try {
+                if (unsupportedChoice) {
+                    HistoricalStructureData.requireReadableEarlyItems(root,from,to);
+                    throw outside();
+                }
+                fixed = HistoricalStructureData.upgrade(root,from,to);
+            }
             catch (HistoricalStructureData.UnloadableTemplate malformed) { return Map.of("loads",false); }
             if (fixed.equals(root)) throw outside();
             return Map.of("snbt",CommandSnbtPrefix.print(fixed));
@@ -145,7 +152,10 @@ final class HistoricalStructureDataFixOracle {
                     boolean shulker = kind.equals("shulker_box") && tag.children().keySet().equals(Set.of("BlockEntityTag"))
                             && tag.children().get("BlockEntityTag") instanceof CompoundTag box
                             && box.children().keySet().equals(Set.of("Color"));
-                    if (!potion && !shulker) return false;
+                    boolean book = kind.equals("written_book")
+                            && Set.of("title","author","resolved","generation","pages").containsAll(tag.children().keySet())
+                            && tag.children().get("pages") instanceof ListTag;
+                    if (!potion && !shulker && !book) return false;
                 }
             }
             return c.children().values().stream().allMatch(HistoricalStructureDataFixOracle::simpleEarlyTags);

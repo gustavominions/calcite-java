@@ -264,7 +264,7 @@ final class HistoricalEarlyData {
         if (owner.containsKey(key)) owner.put(key,item(owner.get(key),from,to));
     }
 
-    private static Tag item(Tag raw,int from,int to) {
+    static Tag item(Tag raw,int from,int to) {
         if (from >= to || !(raw instanceof CompoundTag value) || !value.children().containsKey("id")) return raw;
         var out = new LinkedHashMap<>(value.children());
         Tag id = out.get("id");

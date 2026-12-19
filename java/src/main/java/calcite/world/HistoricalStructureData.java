@@ -21,6 +21,7 @@ public final class HistoricalStructureData {
         if (from < HistoricalEarlyData.FIRST || to < from || to > MinecraftProtocol.DATA_VERSION)
             throw new IllegalArgumentException("outside the historical template schema range");
         if (from == to) return root;
+        requireReadableEarlyItems(root,from,to);
         var m = new LinkedHashMap<>(root.children());
         if (m.get("blocks") instanceof ListTag blocks)
             m.put("blocks",map(blocks,entry -> entry(entry,v -> {
@@ -59,6 +60,33 @@ public final class HistoricalStructureData {
         if (m.get("palettes") instanceof ListTag palettes)
             m.put("palettes",map(palettes,p -> p instanceof ListTag list ? palette(list,from,to) : p));
         return m.equals(root.children()) ? root : new CompoundTag(m);
+    }
+
+    /** Validate the owned item drop/frame fields even when a sibling choice has no Java reader. */
+    public static void requireReadableEarlyItems(CompoundTag root,int from,int to) {
+        if (from < HistoricalEarlyData.FIRST || from >= HistoricalEarlyData.LAST || to < 4290
+                || !(root.children().get("entities") instanceof ListTag entities)) return;
+        for (Tag raw : ChunkSidecarNbt.elements(entities)) {
+            if (!(raw instanceof CompoundTag entry) || !(entry.children().get("nbt") instanceof CompoundTag entity)
+                    || !HistoricalEarlyData.readsEntity(entity,from)
+                    || !(entity.children().get("id") instanceof StringTag kind)
+                    || !List.of("Item","ItemFrame","item","item_frame",":item",":item_frame",
+                            "minecraft:item","minecraft:item_frame").contains(kind.value())
+                    || !(entity.children().get("Item") instanceof CompoundTag stack)
+                    || ChunkSidecarNbt.number(stack.children().get("Count")) == null
+                    || !(stack.children().get("id") instanceof StringTag id)
+                    || !List.of("written_book",":written_book","minecraft:written_book").contains(id.value())
+                    || !(stack.children().get("tag") instanceof CompoundTag tag)
+                    || !(tag.children().get("pages") instanceof ListTag)) continue;
+
+            var early = (CompoundTag)HistoricalEarlyData.item(stack,from,HistoricalEarlyData.LAST);
+            // A raw written page becomes a text component at 4290, while its title stays a string.
+            var migratedTag = (CompoundTag)early.children().get("tag");
+            for (Tag page : ChunkSidecarNbt.elements(migratedTag.children().get("pages"))) {
+                if (HistoricalItemText.rejectedPrimitive(page,3819,to))
+                    throw new UnloadableTemplate("written book page does not read as a text component");
+            }
+        }
     }
 
     public static boolean supportedEarlyBlock(Tag tag,int from) {
