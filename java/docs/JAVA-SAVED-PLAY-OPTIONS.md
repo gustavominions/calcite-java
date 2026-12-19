@@ -52,3 +52,20 @@ hand/skin packets go only to this connection's existing writer.
 checks the pinned native hat and metadata bodies, an unchanged repeat, and
 the lack of an options route without the explicit opt-in. No launcher or
 default packet policy changes, and client preferences are not saved to disk.
+
+## Setup for a stock-like prepared loopback
+
+`PreparedLoopbackService.runWithDryWalkingAndOptions` composes the existing
+verified client-options receipt and the checked dry saved-world walking owner
+in one explicit local TCP lease. It uses the post-Configuration settings for
+the initial hat and the same trusted placement for walking, applies later
+options without widening the fixed prepared view, and saves only the pose
+after a clean writer drain. Options are negotiated again on reconnect.
+
+`PreparedDryOptionsTcpTest` uses a local test verifier, encrypted and
+compressed frames, the recorded options/hat/metadata packets, the ordinary
+teleport and loaded acknowledgements, chunk-batch acknowledgement, crouch
+and movement, a normal 15-second keepalive, and a fresh encrypted reconnect.
+Set `CALCITE_TEST_REGISTRY_SNAPSHOT` for the test to use the exact pinned
+registry. No Mojang account, public listener, signed chat, command, edit,
+recipe, or reload path is enabled by this explicit walking route.

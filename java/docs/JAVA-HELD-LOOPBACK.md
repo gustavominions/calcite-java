@@ -33,3 +33,20 @@ new connection. An injected identity authority, item-component lookup and
 tracking policy make the transcript deterministic. This does not enable the
 default listener, implement general entity tracking or verify production
 authentication, loaded-world crouching physics, combat or item registry parity.
+
+## Opt-in prepared local selected slot
+
+A separate editable `PreparedWorldPlay.LocalPeer` fixture admits only the
+carried-slot packet on the selected-slot lane. It keeps the saved realm
+anchor, stock checks, and existing owner/writer/save fence. It does not
+accept block-use packets or offer the slot route to verified TCP or default
+prepared sessions. The carried-slot packet has no signature: the owner
+checks the same admitted profile and ready saved placement before dispatch.
+
+`PreparedLocalSlotTest` drives the live prepared packet queue. Its fixed
+trusted ABI script registers event 55, checks the event frame and stages a
+veto. The local peer gets the current-slot correction, a successful change
+updates the selected stock slot, and a veto followed by a failed callback
+does not stick. Only the accepted slot is persisted after writer drain.
+The optional Chicory guest separately checks the same scoped ABI callback;
+this local service does not load Wasm or native artifacts.

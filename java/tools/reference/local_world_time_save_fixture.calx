@@ -1,0 +1,52 @@
+module local_world_time_save_fixture
+
+import nbt.snbt.{parse_compound}
+import nbt.tag.{Tag}
+import protocol.ids.{DATA_VERSION}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import server.tick_rate.{TickRate}
+import storage.level.{LevelData}
+import world.clocks.{Clocks}
+
+fn emit(label: str, tag: Tag) {
+    let digits = "0123456789abcdef"
+    var bytes = List<u8>()
+    tag.write_unnamed(mut bytes)
+    var hex = String()
+    for b in bytes {
+        hex.push_str(digits[usize(b / 16)..usize(b / 16) + 1])
+        hex.push_str(digits[usize(b % 16)..usize(b % 16) + 1])
+    }
+    println("{label} {hex}")
+}
+
+pub fn main() {
+    let Tag.Compound(level) = parse_compound(#"{Time:12345L}"#)! else panic("level")
+    var metadata = LevelData.parse(level)
+    let Tag.Compound(root) = parse_compound(#"{data:{overworld:{total_ticks:6000L,partial_tick:0.25f,rate:2.5f},the_end:{total_ticks:120L,partial_tick:0.75f,paused:1b}}}"#)! else panic("clocks")
+    let names: List<Identifier> = [Identifier {namespace:"minecraft",path:"overworld"}, Identifier {namespace:"minecraft",path:"the_end"}]
+    var logs = List<Entry>()
+    var clocks = Clocks.load(names,root,mut logs)
+    assert(logs.is_empty())
+    var rate = TickRate {}
+    for tick in 1..7 {
+        rate.tick()
+        if rate.runs {
+            clocks.tick(true)
+            metadata.time += 1
+        }
+        if tick == 2 { rate.frozen = true }
+        if tick == 4 { assert(rate.step(1)) }
+    }
+    assert(clocks.dirty)
+    let Tag.Compound(saved) = metadata.write(123456789) else panic("saved metadata")
+    var level_fields = JavaHashMap<String, Tag>()
+    level_fields.insert(String("Time"), saved["Time"].copy())
+    level_fields.insert(String("LastPlayed"), saved["LastPlayed"].copy())
+    emit("level", Tag.Compound(level_fields))
+    var clock_fields = JavaHashMap<String, Tag>()
+    clock_fields.insert(String("data"), clocks.pack())
+    clock_fields.insert(String("DataVersion"), Tag.Int(DATA_VERSION))
+    emit("clocks", Tag.Compound(clock_fields))
+}

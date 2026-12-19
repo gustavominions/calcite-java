@@ -6,6 +6,7 @@ import calcite.world.SavedWorldClocks;
 import calcite.world.SavedWorldStart;
 import java.io.IOException;
 import java.nio.file.Path;
+import java.time.Clock;
 import java.util.Objects;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
@@ -32,6 +33,22 @@ public final class PreparedLocalService {
 
     public record WorldTimeTurn(long serverTick,long gameTime,SavedWorldClocks clocks,boolean runsNormally) {}
 
+    /** One post-drain authorization minted only by the single local owner service. */
+    public static final class ClockSavePermit {
+        private final PreparedWorldPlay owner;
+        private final WorldTimeTurn turn;
+        private final long lastPlayed;
+
+        private ClockSavePermit(PreparedWorldPlay owner,WorldTimeTurn turn,long lastPlayed){
+            this.owner=owner;this.turn=turn;this.lastPlayed=lastPlayed;
+        }
+        public boolean belongsTo(SavedWorldStart world){return owner.belongsTo(world);}
+        public long gameTime(){return turn.gameTime();}
+        public SavedWorldClocks clocks(){return turn.clocks();}
+        public long lastPlayed(){return lastPlayed;}
+        public void flushPose()throws IOException{owner.flush();}
+    }
+
     @FunctionalInterface public interface AfterWorldTimeTick {
         boolean continuePlaying(PreparedWorldPlay play, WorldTimeTurn time) throws IOException;
     }
@@ -40,17 +57,26 @@ public final class PreparedLocalService {
     public static long runWithWorldTime(Path path, Prepare prepare, PreparedWorldPlay.LocalPeer peer,
             int tickBudget, TickRate rate, AfterWorldTimeTick step) throws IOException, InterruptedException {
         return run(path, Access.POSE, prepare, peer, tickBudget, null,
-                Objects.requireNonNull(rate), Objects.requireNonNull(step));
+                Objects.requireNonNull(rate), Objects.requireNonNull(step), null);
+    }
+
+    /** Explicit continuation for one prepared local peer. Writes the final clock state only after clean drain. */
+    public static long runWithSavedWorldTime(Path path, Prepare prepare, PreparedWorldPlay.LocalPeer peer,
+            int tickBudget, TickRate rate, AfterWorldTimeTick step, Clock wallClock)
+            throws IOException, InterruptedException {
+        return run(path, Access.POSE, prepare, peer, tickBudget, null,
+                Objects.requireNonNull(rate), Objects.requireNonNull(step), Objects.requireNonNull(wallClock));
     }
 
     /** Start only through a local caller. Flush only after the owner and peer have stopped cleanly. */
     public static long run(Path path, Access access, Prepare prepare, PreparedWorldPlay.LocalPeer peer,
                            int tickBudget, AfterTick step) throws IOException, InterruptedException {
-        return run(path, access, prepare, peer, tickBudget, Objects.requireNonNull(step), new TickRate(), null);
+        return run(path, access, prepare, peer, tickBudget, Objects.requireNonNull(step), new TickRate(), null, null);
     }
 
     private static long run(Path path, Access access, Prepare prepare, PreparedWorldPlay.LocalPeer peer,
-            int tickBudget, AfterTick step, TickRate rate, AfterWorldTimeTick timedStep) throws IOException, InterruptedException {
+            int tickBudget, AfterTick step, TickRate rate, AfterWorldTimeTick timedStep, Clock saveClock)
+            throws IOException, InterruptedException {
         Objects.requireNonNull(access); Objects.requireNonNull(prepare);
         Objects.requireNonNull(peer);
         if (tickBudget < 1) throw new IllegalArgumentException("prepared local tick budget must be positive");
@@ -58,7 +84,9 @@ public final class PreparedLocalService {
                                                   : SavedWorldStart.openWithPlayerPoseContinuity(path);
              var storage = Executors.newSingleThreadExecutor(Thread.ofPlatform().name("calcite-local-storage").factory());
              var localPeer = Executors.newSingleThreadExecutor(Thread.ofPlatform().name("calcite-local-peer").factory())) {
-            var time = timedStep == null ? null : await(storage.submit(world::localClockStart), "clock preparation");
+            var save = saveClock == null ? null : await(storage.submit(world::prepareLocalClockSave), "clock save preparation");
+            var time = timedStep == null ? null : save != null ? save.start()
+                    : await(storage.submit(world::localClockStart), "clock preparation");
             var owner = await(storage.submit(() -> {
                 var prepared = prepare.world(world);
                 if (prepared == null || !prepared.belongsTo(world))
@@ -69,6 +97,7 @@ public final class PreparedLocalService {
             var exchange = localPeer.submit(() -> { owner.runLocal(peer); return null; });
             var failed = new AtomicReference<IOException>();
             var loop = new AtomicReference<TickLoop>();
+            var last = new AtomicReference<WorldTimeTurn>();
             try (var ticks = time == null ? new TickLoop(rate, nanos -> {
                 var current = loop.get();
                 if (exchange.isDone()) {
@@ -86,7 +115,7 @@ public final class PreparedLocalService {
                     current.requestStop();
                     return false;
                 }
-            }, ignored -> {}, owner::close) : timedLoop(rate, time, owner, exchange, loop, failed, tickBudget, timedStep)) {
+            }, ignored -> {}, owner::close) : timedLoop(rate, time, owner, exchange, loop, failed, tickBudget, timedStep, last)) {
                 loop.set(ticks);
                 ticks.start();
                 ticks.awaitStopped();
@@ -97,7 +126,12 @@ public final class PreparedLocalService {
                     failed.get().addSuppressed(peerFailure);
                 }
                 if (failed.get() != null) throw failed.get();
-                awaitStorageWrite(storage.submit(() -> { owner.flush(); return null; }));
+                var snapshot = last.get();
+                awaitStorageWrite(storage.submit(() -> {
+                    if (save == null || snapshot == null) owner.flush();
+                    else save.flush(new ClockSavePermit(owner,snapshot,saveClock.millis()));
+                    return null;
+                }));
                 return ticks.completedTicks();
             } finally {
                 if (!exchange.isDone()) exchange.cancel(true);
@@ -107,7 +141,7 @@ public final class PreparedLocalService {
 
     private static TickLoop timedLoop(TickRate rate, SavedWorldStart.LocalClockStart start, PreparedWorldPlay owner,
             Future<?> exchange, AtomicReference<TickLoop> loop, AtomicReference<IOException> failed,
-            int budget, AfterWorldTimeTick step) {
+            int budget, AfterWorldTimeTick step, AtomicReference<WorldTimeTurn> last) {
         var world = new PreparedOverworldTick(start.metadata(), start.clocks(), new ScheduledBlockTicks(), new ScheduledBlockTicks());
         return new TickLoop(rate, new TickLoop.Phases() {
             private long attempts, serverTick;
@@ -140,6 +174,7 @@ public final class PreparedLocalService {
                 try {
                     var snapshot = new WorldTimeTurn(serverTick, world.gameTime(), world.clocks(), rate.runs());
                     if (!step.continuePlaying(owner, snapshot) || exchange.isDone()) loop.get().requestStop();
+                    last.set(snapshot);
                 } catch (IOException | RuntimeException error) { fail(error); }
             }
         }, ignored -> {}, owner::close);

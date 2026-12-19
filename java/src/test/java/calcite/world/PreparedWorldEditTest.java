@@ -248,7 +248,7 @@ public final class PreparedWorldEditTest {
         catch (IOException invalid) { throw new AssertionError(invalid); }
     }
 
-    static void seed(Path root, UUID player) throws Exception {
+    public static void seed(Path root, UUID player) throws Exception {
         SavedWorldStartTest.setUp(root);
         var states = VanillaWorldRegistries.v26_4_1().blockStates();
         try (var region = AnvilRegionFile.open(regions(root), CHUNK.regionX(), CHUNK.regionZ(), false)) {

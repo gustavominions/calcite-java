@@ -172,3 +172,30 @@ A bounded first integration can verify an ordinary consumed potion's
 count, remainder, effect update, countdown and saved reconnect, plus a
 cancelled use with no change. Unsupported effects, damage and other
 routes remain out of scope until their own owners are ported.
+
+## Prepared ordinary experience orb
+
+The explicit `reserveOrdinaryOrbPlayer` / `realmAnchorWithOrdinaryOrb`
+route owns one canonical airborne orb in the already decoded flat
+Overworld. Every other sidecar slot in the prepared FULL neighborhood
+must be absent or canonically empty. The owner checks real saved terrain,
+the border and a swept air box away from its one stationary player.
+The existing saved distance graph supplies holder and simulation
+readiness. A new ready resident installs after its first level pass;
+frozen or unready passes cannot age it. No default admission or broader
+entity loading, pickup, collisions, attraction or tracking is enabled.
+
+The normal clean drain freezes the orb alongside the pose. The storage
+lane revalidates the exact neighborhood before writing and only updates
+the existing orb slot. Expiration clears the slot, rather than writing
+an empty entity list. The regression checks actual Anvil read/write and
+byte-for-byte native NBT from pinned upstream `faf2c24c2`, including
+fall distance computed from the rounded position change.
+
+To regenerate `src/test/resources/calcite/game/prepared-orb-anvil-calcite.txt`,
+run `python3 tools/reference/build-prepared-orb-anvil-fixture.py <upstream-checkout>`
+from the Java directory and save its output as
+`src/rig/prepared_orb_anvil_fixture.calx` in the pinned upstream checkout.
+Then run `calx run src/rig/prepared_orb_anvil_fixture.calx` there. The probe
+uses the original orb loader, tick, saved entity codec and Anvil NBT
+framing, not a Java-generated expected value.

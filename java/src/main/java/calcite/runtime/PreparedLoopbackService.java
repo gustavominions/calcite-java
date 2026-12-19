@@ -40,6 +40,7 @@ public final class PreparedLoopbackService {
 
     public record Completion(long completedTicks,boolean poseSaved) {}
     private record RecipeAssets(PinnedStockRecipeUpdate update,PinnedStockRecipeBook catalog) {}
+    private enum Route { POSE, DRY_WALK_WITH_OPTIONS }
 
     @FunctionalInterface public interface AfterTick {
         /** Called on the owner after a Play turn; false stops input and drains the existing writer. */
@@ -50,7 +51,7 @@ public final class PreparedLoopbackService {
     public static Completion run(PreparedLoopbackLauncher launcher,Path save,PinnedVanillaRegistrySnapshot registries,
             LoginConfigurationSession.SessionVerifier verifier,Policy policy,PreparedJoinPresentation.OwnerSource presentation,
             AfterTick afterTick)throws IOException,InterruptedException {
-        return run(launcher,save,registries,verifier,policy,presentation,afterTick,null);
+        return run(launcher,save,registries,verifier,policy,presentation,afterTick,null,Route.POSE);
     }
 
     /** Explicit continuity for an existing supported saved recipe book. No crafting or reload path. */
@@ -58,17 +59,24 @@ public final class PreparedLoopbackService {
             LoginConfigurationSession.SessionVerifier verifier,Policy policy,PreparedJoinPresentation.OwnerSource presentation,
             AfterTick afterTick,PinnedStockRecipeUpdate update,PinnedStockRecipeBook catalog)throws IOException,InterruptedException {
         return run(launcher,save,registries,verifier,policy,presentation,afterTick,
-                new RecipeAssets(Objects.requireNonNull(update),Objects.requireNonNull(catalog)));
+                new RecipeAssets(Objects.requireNonNull(update),Objects.requireNonNull(catalog)),Route.POSE);
+    }
+
+    /** Opt in to ordinary dry walking and bounded Play client options on the same verified loopback owner. */
+    public static Completion runWithDryWalkingAndOptions(PreparedLoopbackLauncher launcher,Path save,
+            PinnedVanillaRegistrySnapshot registries,LoginConfigurationSession.SessionVerifier verifier,Policy policy,
+            PreparedJoinPresentation.OwnerSource presentation,AfterTick afterTick)throws IOException,InterruptedException {
+        return run(launcher,save,registries,verifier,policy,presentation,afterTick,null,Route.DRY_WALK_WITH_OPTIONS);
     }
 
     private static Completion run(PreparedLoopbackLauncher launcher,Path save,PinnedVanillaRegistrySnapshot registries,
             LoginConfigurationSession.SessionVerifier verifier,Policy policy,PreparedJoinPresentation.OwnerSource presentation,
-            AfterTick afterTick,RecipeAssets assets)throws IOException,InterruptedException {
+            AfterTick afterTick,RecipeAssets assets,Route route)throws IOException,InterruptedException {
         Objects.requireNonNull(launcher);
         try(launcher;var world=SavedWorldStart.openWithPlayerPoseContinuity(save)) {
             var session=new LoginConfigurationSession(verifier,world.configuration(registries,policy.brand()),policy.sessionId(),
                     policy.compressionThreshold(),policy.verifyAddress());
-            return drive(world,registries,policy,presentation,afterTick,prep->launcher.run(session,prep),launcher::close,assets);
+            return drive(world,registries,policy,presentation,afterTick,prep->launcher.run(session,prep),launcher::close,assets,route);
         }
     }
 
@@ -79,13 +87,14 @@ public final class PreparedLoopbackService {
     private static Completion drive(SavedWorldStart world,PinnedVanillaRegistrySnapshot registries,Policy policy,
             PreparedJoinPresentation.OwnerSource presentation,AfterTick afterTick,VerifyAndPlay connection,
             Closeable abort)throws IOException,InterruptedException {
-        return drive(world,registries,policy,presentation,afterTick,connection,abort,null);
+        return drive(world,registries,policy,presentation,afterTick,connection,abort,null,Route.POSE);
     }
 
     private static Completion drive(SavedWorldStart world,PinnedVanillaRegistrySnapshot registries,Policy policy,
             PreparedJoinPresentation.OwnerSource presentation,AfterTick afterTick,VerifyAndPlay connection,
-            Closeable abort,RecipeAssets assets)throws IOException,InterruptedException {
+            Closeable abort,RecipeAssets assets,Route route)throws IOException,InterruptedException {
         Objects.requireNonNull(presentation);Objects.requireNonNull(afterTick);
+        if(assets!=null&&route!=Route.POSE)throw new IllegalArgumentException("prepared recipes require the pose route");
         var gate=new OwnerGate();
         var packets=new PreparedJoinPresentation(registries,(ack,placed)->{
             var view=presentation.capture(ack,placed);
@@ -96,10 +105,16 @@ public final class PreparedLoopbackService {
         });
         try(var storage=Executors.newSingleThreadExecutor(Thread.ofPlatform().name("calcite-verified-storage").factory());
                 var reader=Executors.newThreadPerTaskExecutor(Thread.ofVirtual().name("calcite-verified-peer").factory())) {
-            var preparation=PreparedWorldPlay.verifiedPreparationWithOrdinaryHelp(receipt->storageResult(storage.submit(()->
-                    assets==null ? PreparedWorldPlay.prepare(world,receipt.result(),policy.spawnRandom(),policy.entityIds(),packets)
-                            : PreparedWorldPlay.prepareWithSavedRecipes(world,receipt.result(),policy.spawnRandom(),
-                                    policy.entityIds(),packets,assets.update(),assets.catalog()))),gate::publish);
+            PreparedWorldPlay.VerifiedOwner factory = receipt -> storageResult(storage.submit(() -> {
+                if(route==Route.DRY_WALK_WITH_OPTIONS)return PreparedWorldPlay.prepareDryWalking(world,receipt.result(),
+                        policy.spawnRandom(),policy.entityIds(),packets);
+                if(assets!=null)return PreparedWorldPlay.prepareWithSavedRecipes(world,receipt.result(),policy.spawnRandom(),
+                        policy.entityIds(),packets,assets.update(),assets.catalog());
+                return PreparedWorldPlay.prepare(world,receipt.result(),policy.spawnRandom(),policy.entityIds(),packets);
+            }));
+            var preparation=route==Route.DRY_WALK_WITH_OPTIONS
+                    ? PreparedWorldPlay.verifiedPreparationWithClientOptions(factory,gate::publish)
+                    : PreparedWorldPlay.verifiedPreparationWithOrdinaryHelp(factory,gate::publish);
             var exchange=reader.submit(()->{connection.run(preparation);return null;});
             var loop=new AtomicReference<TickLoop>();
             var failed=new AtomicReference<IOException>();

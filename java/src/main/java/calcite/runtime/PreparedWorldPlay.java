@@ -28,6 +28,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
@@ -54,6 +55,11 @@ public final class PreparedWorldPlay implements AutoCloseable {
         void acknowledgePreparedSpawn() throws IOException;
         /** The complete join bodies are ready before this callback; chunk streaming starts after it returns. */
         void joined(PlayJoinBootstrap.Bootstrap bootstrap, List<byte[]> beforeChunks) throws IOException;
+    }
+
+    /** Only trusted prepared callers may settle a changed slot inside this owner's active turn. */
+    @FunctionalInterface interface LocalSlotVeto {
+        boolean keep(UUID player, int entity, AuthoritativeMovement.Snapshot snapshot, int oldSlot, int requested);
     }
 
     @FunctionalInterface public interface VerifiedOwner {
@@ -128,6 +134,15 @@ public final class PreparedWorldPlay implements AutoCloseable {
             LongSupplier random, IntSupplier entityIds, JoinPackets packets, SavedOrdinaryPlacement.Site approvedSite)
             throws IOException {
         return prepare(world, admitted, random, entityIds, packets, Objects.requireNonNull(approvedSite), false, true);
+    }
+
+    /** Single explicitly authorized local selection lane. It cannot accept peer or staged block use. */
+    static PreparedWorldPlay prepareEditableWithLocalSlot(SavedWorldStart world, Result admitted, LongSupplier random,
+            IntSupplier entityIds, JoinPackets packets, LocalSlotVeto veto) throws IOException {
+        Objects.requireNonNull(veto);
+        var prepared = prepareEditable(world, admitted, random, entityIds, packets, (click, to, box) -> false);
+        prepared.editable.optIntoLocalSlot(veto);
+        return prepared;
     }
 
     private static PreparedWorldPlay prepare(SavedWorldStart world, Result admitted, LongSupplier random,
@@ -322,7 +337,12 @@ public final class PreparedWorldPlay implements AutoCloseable {
                     : editable.movement();
             var session = new BoundedPlayTranscript.Session(binding, view, chunks, VIEW_RADIUS, 1, motion.snapshot(),
                     (ignored, reply) -> {}, null, null, null, null, anchor);
-            if (editable != null) session.withPreparedLocalEdit(editable, peerPlacement);
+            if (editable != null) {
+                if (editable.localSlotEnabled() && (finalized.get() != null || source != admitted
+                        || !source.profile().id().equals(joined.player())))
+                    throw new ProtocolException("local selected slot does not belong to the prepared admission");
+                session.withPreparedLocalEdit(editable, peerPlacement);
+            }
             var acknowledged = finalized.get();
             if (acknowledged != null && acknowledged.input() == VerifiedInput.CLIENT_OPTIONS)
                 session.withPreparedClientOptions(acknowledged.finish(), joined);
@@ -379,6 +399,10 @@ public final class PreparedWorldPlay implements AutoCloseable {
                 if (!used.compareAndSet(false, true)) throw new IOException("verified preparation already used");
                 var play = Objects.requireNonNull(factory.prepare(verified));
                 if (play.admitted != verified.result()) throw new IOException("prepared owner did not use the verified admission");
+                if (play.editable != null && play.editable.localSlotEnabled()) {
+                    play.lease.close();
+                    throw new IOException("prepared selected slot requires a local peer");
+                }
                 play.claimPeer();
                 try {
                     publishOwner.accept(play);
@@ -461,7 +485,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
 
     /** Stage a trusted local action for the next owner turn, not a peer packet route. */
     public void placeOnNextTick(PlayBlockUsePackets.UseItemOn use) {
-        if (Thread.currentThread() != owner.get() || stopped || editable == null || peerPlacement)
+        if (Thread.currentThread() != owner.get() || stopped || editable == null || peerPlacement || editable.localSlotEnabled())
             throw new IllegalStateException("placement requires the active local editable owner");
         editable.stage(use);
     }

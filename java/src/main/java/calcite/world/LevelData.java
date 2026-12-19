@@ -104,6 +104,11 @@ public record LevelData(String name, int gameType, Difficulty difficulty, boolea
                 dataPacks(data.get("DataPacks")), features(data.get("enabled_features")));
     }
 
+    LevelData withTime(long gameTime) {
+        return new LevelData(name, gameType, difficulty, allowCommands, gameTime, spawn, initialized,
+                brands, modded, removedFeatures, versionHistory, player, packs, features);
+    }
+
     /** Canonical write of the Data compound; LastPlayed comes from the caller, not an ambient clock. */
     public CompoundTag write(long lastPlayed) {
         // Insertion order before HashMap bucket iteration is observable in file bytes.

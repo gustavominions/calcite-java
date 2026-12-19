@@ -48,6 +48,20 @@ public final class ExperienceOrb {
     private Player following;
     private BlockPos support;
 
+    /** Verified owner path for the bounded air-only saved orb; no new spawn random is consumed. */
+    public static ExperienceOrb restoreAirborne(int id,UUID uuid,float spin,Vec3 position,Vec3 motion,
+                                                Saved ticks,boolean noGravity) {
+        return new ExperienceOrb(id,uuid,spin,position,motion,ticks,noGravity);
+    }
+
+    private ExperienceOrb(int id,UUID uuid,float spin,Vec3 position,Vec3 motion,Saved ticks,
+                          boolean noGravity) {
+        this.id=id;this.uuid=Objects.requireNonNull(uuid);this.spin=spin;
+        this.position=Objects.requireNonNull(position);this.velocity=Objects.requireNonNull(motion);
+        this.noGravity=noGravity;this.syncRequired=true;
+        restoreFields(ticks);
+    }
+
     public ExperienceOrb(int id, long seed, Vec3 position, int value) {
         this(id, seed, position, value, new Vec3(0, 0, 0));
     }

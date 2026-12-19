@@ -13,6 +13,7 @@ import calcite.wire.NbtCodec.StringTag;
 import calcite.wire.PlayBlockUsePackets;
 import calcite.wire.ProtocolException;
 import calcite.wire.PlayContainerPackets;
+import calcite.wire.PlayHeldInputPackets;
 import calcite.wire.PlayJoinPackets;
 import calcite.wire.PlayLevelInfoPackets;
 import calcite.wire.PlayMovementPackets;
@@ -65,6 +66,7 @@ public final class PreparedWorldEdit implements AutoCloseable {
     private boolean peerUseReceived;
     private Stack lastSent;
     private int contentState;
+    private PreparedWorldPlay.LocalSlotVeto localSlotVeto;
 
     /** Claim and read the editable cohort on the storage lane. Never opens a connection or verifies a profile. */
     public static PreparedWorldEdit prepare(SavedWorldStart world, Result admission, SavedOrdinaryPlacement.Site approvedSite)
@@ -171,6 +173,33 @@ public final class PreparedWorldEdit implements AutoCloseable {
     void beginPlayback(Consumer<byte[]> out, Predicate<ChunkPos> sent) {
         dig.beginNetworkTick(out, sent);
         peerUseReceived = false;
+    }
+
+    void optIntoLocalSlot(PreparedWorldPlay.LocalSlotVeto veto) {
+        if (owner.get() != null || localSlotVeto != null) throw new IllegalStateException("local slot route already bound");
+        localSlotVeto = Objects.requireNonNull(veto);
+    }
+
+    boolean localSlotEnabled() { return localSlotVeto != null; }
+
+    void receiveLocalSlot(Result source, byte[] body, Consumer<byte[]> out, Predicate<ChunkPos> sent) throws IOException {
+        live();
+        if (localSlotVeto == null || source != admission)
+            throw new ProtocolException("local selected slot is not authorized by this owner");
+        if (!(PlayHeldInputPackets.read(body) instanceof PlayHeldInputPackets.Carried carried))
+            throw new ProtocolException("prepared selected slot requires a carried-item packet");
+        var current = motion.snapshot();
+        if (!current.loaded() || current.awaitingTeleport() || !sent.test(center)) return;
+        checkCenter(current);
+        int previous = hand.selected(), requested = carried.slot();
+        if (requested < 0 || requested >= PlayerInventory.HOTBAR_SLOTS || previous == requested) return;
+        if (localSlotVeto.keep(admission.profile().id(), anchor.entity(), current, previous, requested)) {
+            out.accept(PlayJoinPackets.writeHeldSlot(previous));
+            return;
+        }
+        if (!hand.select(requested)) throw new IllegalStateException("validated local slot was refused");
+        // Only selection changed; the complete stock was already sent and no block use is admitted here.
+        lastSent = stock.selected(requested);
     }
 
     void receivePeerPlacement(byte[] body, Consumer<byte[]> out, Predicate<ChunkPos> sent) throws IOException {

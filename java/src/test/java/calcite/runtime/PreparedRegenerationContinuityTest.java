@@ -1,7 +1,10 @@
 package calcite.runtime;
 
+import calcite.game.AuthoritativeMovement;
 import calcite.game.MobEffects;
 import calcite.game.PlayerEffects;
+import calcite.game.PlayerInventory;
+import calcite.game.Vec3;
 import calcite.wire.ConfigurationPackets;
 import calcite.wire.LoginConfigurationSession.Result;
 import calcite.wire.LoginPackets.Profile;
@@ -18,6 +21,7 @@ import calcite.wire.PlayJoinBootstrap;
 import calcite.wire.PlayLevelInfoPackets;
 import calcite.wire.PlayMobEffectPackets;
 import calcite.wire.PlayRespawnPackets;
+import calcite.wire.ProtocolException;
 import calcite.world.LevelDatFile;
 import calcite.world.LevelData;
 import calcite.world.PreparedWorldLifecycleTest;
@@ -79,6 +83,12 @@ public final class PreparedRegenerationContinuityTest {
 
             rejectClockComposition(expiring);
 
+            var stockDrain = Files.createDirectory(root.resolve("stock-drain"));
+            seed(stockDrain,MobEffects.Kind.REGENERATION,601,19F,9,true);
+            rejectLegacyStockDrain(stockDrain);
+            checkSave(stockDrain,19F+5F/6F,600);
+            equal(List.of(effect(600)),play(stockDrain,true).join());
+
             var poisoned=Files.createDirectory(root.resolve("poison"));
             seed(poisoned,MobEffects.Kind.POISON,601,19F,9,true);
             reject(poisoned,false,"finite regeneration");
@@ -91,6 +101,37 @@ public final class PreparedRegenerationContinuityTest {
     }
 
     private record Visit(List<PlayMobEffectPackets.Update> join,List<Object> notices,List<Integer> criteria) {}
+
+    private static void rejectLegacyStockDrain(Path root)throws Exception{
+        try(var world=SavedWorldStart.openWithPlayerPoseContinuity(root);
+            var storage=Executors.newSingleThreadExecutor();
+            var lease=world.reservePlayer(ADMITTED)){
+            var prepared=storage.submit(lease::prepare).get(10,TimeUnit.SECONDS);
+            var placement=prepared.begin(ADMITTED,()->17);
+            equal(PlayerPlacement.State.READY,placement.tick());
+            var joined=placement.commit(()->ENTITY);
+            var p=joined.position();
+            var motion=new AuthoritativeMovement(prepared.collision(ADMITTED,joined),new Vec3(p.x(),p.y(),p.z()),
+                    new AuthoritativeMovement.Angles(90,0));
+            var staged=prepared.stagePreparedRegeneration(ADMITTED,joined,ignored->{});
+            var snapshot=motion.snapshot();
+            staged.status().attach(staged.anchor(),snapshot);
+            prepared.activatePreparedRegeneration(ADMITTED,joined,staged);
+            staged.status().tick(snapshot,ignored->{});
+            var close=new BoundedPlayTranscript.CloseInfo(BoundedPlayTranscript.CloseReason.OWNER_SHUTDOWN,snapshot,
+                    Optional.empty(),Optional.of(staged.anchor()));
+            try{
+                lease.drainedStock(ADMITTED,close,new PlayerInventory<>(),null);
+                throw new AssertionError("legacy stock drain silently replaced advanced regeneration");
+            }catch(ProtocolException expected){
+                if(!expected.getMessage().contains("saved stock drain"))throw expected;
+            }
+            equal(false,lease.hasDetachedWrite());
+            lease.drained(ADMITTED,close);
+            equal(true,lease.hasDetachedWrite());
+            storage.submit(()->{lease.flush();return null;}).get(10,TimeUnit.SECONDS);
+        }
+    }
 
     private static Visit play(Path root,boolean... trackers)throws Exception {
         var allowed=new AtomicBoolean();

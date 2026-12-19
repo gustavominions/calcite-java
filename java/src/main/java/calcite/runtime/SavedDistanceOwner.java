@@ -123,6 +123,15 @@ public final class SavedDistanceOwner {
     }
     public int holders(){check();return graph.activeChunks().size();}
 
+    /** Entity residency uses this exact prepared cohort's holder and simulation range, not chunk sends. */
+    public boolean preparedEntityReady(SavedWorldStart.Prepared source,ChunkPos at)throws ProtocolException{
+        check();
+        if(source==null||source!=initialCohort)throw new ProtocolException("entity readiness belongs to another prepared cohort");
+        var levels=levels(at);
+        return first.entered&&!first.ended&&ready.containsKey(at)&&levels.simulation()<=ChunkDistanceManager.ENTITY_LEVEL&&
+                levels.holder().map(h->h.readiness()==ChunkDistanceManager.EntityReadiness.READY).orElse(false);
+    }
+
     public void settleBetweenTicks(){
         check();
         // No independent disk or generation jobs can change this immutable cohort's readiness.

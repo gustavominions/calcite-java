@@ -608,6 +608,8 @@ public final class BoundedPlayTranscript {
                 else if(s.inventory!=null&&PlayInventoryIngress.supports(id))s.inventory.receive(id,packet,outputs::add);
                 else if(s.held!=null&&PlayHeldIngress.supports(id))s.held.receive(packet,outputs::add,e.viewer);
                 else if(s.digging!=null&&s.digging.supports(id))s.digging.receive(id,packet,outputs::add,s.view::sent);
+                else if(s.localEdit!=null&&s.localEdit.localSlotEnabled()&&id==PlayHeldInputPackets.CARRIED)
+                    s.localEdit.receiveLocalSlot(e.authenticated,packet,outputs::add,s.view::sent);
                 else if(s.localPeerPlacement&&id==PlayBlockUsePackets.USE_ITEM_ON_PACKET_ID)
                     s.localEdit.receivePeerPlacement(packet,outputs::add,s.view::sent);
                 else throw new ProtocolException("unsupported Play transcript packet "+id);

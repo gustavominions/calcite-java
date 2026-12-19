@@ -23,16 +23,16 @@ public final class OrdinaryOrbSection {
     public sealed interface Evidence permits Status, Orb {}
     public enum Status implements Evidence { ABSENT, UNREADABLE, EMPTY, INCOMPATIBLE_SECTION, OUTSIDE_PROFILE }
     public record Orb(ChunkPos section, UUID uuid, Vec3 position, Vec3 motion, float yaw, float pitch,
-                      boolean noGravity, ExperienceOrb.Saved tickFields, CompoundTag original) implements Evidence {}
+                      boolean noGravity, double fallDistance, ExperienceOrb.Saved tickFields, CompoundTag original) implements Evidence {}
 
     private static final Set<String> ENVELOPE = Set.of("DataVersion", "Position", "Entities");
     private static final Map<String, Tag> DEFAULT_BODY = Map.of(
-            "fall_distance", new DoubleTag(0), "Fire", new ShortTag((short) 0), "Air", new ShortTag((short) 300),
+            "Fire", new ShortTag((short) 0), "Air", new ShortTag((short) 300),
             "OnGround", new ByteTag((byte) 0), "Invulnerable", new ByteTag((byte) 0), "PortalCooldown", new IntTag(0));
     private static final Set<String> FIELDS;
     static {
         var required = new HashSet<>(DEFAULT_BODY.keySet());
-        required.addAll(Set.of("id", "Pos", "Motion", "Rotation", "UUID", "Health", "Age", "Value", "Count"));
+        required.addAll(Set.of("id", "Pos", "Motion", "Rotation", "UUID", "Health", "Age", "Value", "Count", "fall_distance"));
         FIELDS = Set.copyOf(required);
     }
 
@@ -64,7 +64,9 @@ public final class OrdinaryOrbSection {
         if (fields.size() != FIELDS.size() + (floating ? 1 : 0) || !fields.keySet().containsAll(FIELDS)
                 || !new StringTag("minecraft:experience_orb").equals(fields.get("id"))
                 || (floating && !new ByteTag((byte) 1).equals(fields.get("NoGravity")))
-                || !fields.entrySet().containsAll(DEFAULT_BODY.entrySet())) return Status.OUTSIDE_PROFILE;
+                || !fields.entrySet().containsAll(DEFAULT_BODY.entrySet())
+                || !(fields.get("fall_distance") instanceof DoubleTag fall) || !Double.isFinite(fall.value())
+                || fall.value()<0 || fall.value()>20_000_000) return Status.OUTSIDE_PROFILE;
 
         var position = vector(fields.get("Pos"));
         var motion = vector(fields.get("Motion"));
@@ -84,7 +86,7 @@ public final class OrdinaryOrbSection {
         var bits = uuid.value();
         var identity = new UUID((long) bits[0] << 32 | Integer.toUnsignedLong(bits[1]),
                 (long) bits[2] << 32 | Integer.toUnsignedLong(bits[3]));
-        return new Orb(expected, identity, position, motion, yaw, pitch, floating,
+        return new Orb(expected, identity, position, motion, yaw, pitch, floating, fall.value(),
                 new ExperienceOrb.Saved(health.value(), age.value(), value.value(), count.value()), entity);
     }
 
