@@ -63,6 +63,13 @@ final class HistoricalLegacyItemFormat {
     static String earlyItemName(int number) {
         return Holder.DATA.ids.getOrDefault(number,"minecraft:air");
     }
+    static boolean namedLegacyItem(String id) {
+        return Holder.DATA.ids.containsValue(id);
+    }
+    static String flattenedItem(String name, int damage) {
+        String exact = Holder.DATA.flat.get(name + "." + damage);
+        return exact == null ? Holder.DATA.flat.get(name + ".0") : exact;
+    }
     static int legacyBlockIndex(String name) {
         return Holder.DATA.blockIds.getOrDefault(qualified(name), 0);
     }

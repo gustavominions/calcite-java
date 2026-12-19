@@ -59,10 +59,11 @@ final class WorldFolderPlayers {
 
     private CompoundTag player(CompoundTag data) {
         var fields=fresh(data.children());
-        if(version<3818) WorldFolderLegacyItems.readWarnings(fields,warnings,version);
+        if(version<3818) WorldFolderLegacyItems.readWarnings(fields,warnings,version,version);
         if(version<108) WorldFolderLegacyItems.readEntityUuidFields(fields);
-        if(version<135 && target>=135) WorldFolderLegacyItems.readWarnings(fields,warnings,135);
-        if(version<1022 && target>=1022) WorldFolderLegacyItems.readWarnings(fields,warnings,1022);
+        if(version<135 && target>=135) WorldFolderLegacyItems.readWarnings(fields,warnings,135,version);
+        if(version<1022 && target>=1022) WorldFolderLegacyItems.readWarnings(fields,warnings,1022,version);
+        if(version<1458 && target>=1458) WorldFolderLegacyItems.rereadNamesAt1458(fields,warnings,version);
         for(String key:UNPORTABLE_PLAYER) if(fields.containsKey(key)) throw unported("player field "+key);
         if(version>=1519 && version<2537) {
             fields=fresh(HistoricalVillageEraFix.player(new CompoundTag(fields),version,2537).children());

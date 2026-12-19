@@ -6,6 +6,7 @@ package calcite.oracle;
 
 import calcite.data.JsonReader;
 import calcite.wire.NbtCodec.*;
+import calcite.world.HistoricalEraPipeline;
 import calcite.wire.MinecraftProtocol;
 import calcite.world.HistoricalItemAttributes;
 import calcite.world.HistoricalItemTooltips;
@@ -56,23 +57,66 @@ final class WorldFolderLegacyItems {
     private WorldFolderLegacyItems() {}
 
     /** The input hook emits its warnings before the first sequential datafix runs. */
-    static void readWarnings(Map<String,Tag> player,List<String> warnings,int version) {
-        for(String field:List.of("Inventory","EnderItems")) if(player.get(field) instanceof ListTag list)
-            for(Tag tag:list.elements()) if(tag instanceof CompoundTag stack)
-                inspect(stack,warnings,version,0);
+    static void readWarnings(Map<String,Tag> player,List<String> warnings,int version,int original) {
+        visitPlayer(player,warnings,version,original,false);
     }
-    private static void inspect(CompoundTag stack,List<String> warnings,int version,int depth) {
-        if(depth>16) throw unsupported("legacy warning traversal depth");
-        if(!(stack.children().get("id") instanceof StringTag item) || !(stack.children().get("tag") instanceof CompoundTag tag)) return;
-        String key=whole(item.value());
-        if(tag.children().containsKey("BlockEntityTag") && !key.equals(M+"air")) {
-            boolean resolved=Set.of(M+"chest",M+"trapped_chest",M+"banner").contains(key)
-                    || version>=704 && key.equals(M+"shulker_box")
-                    || version>=813 && shulkerItem(key);
-            if(!resolved) warnings.add("Unable to resolve BlockEntity for ItemStack: "+key);
-            if(tag.children().get("BlockEntityTag") instanceof CompoundTag e && e.children().get("Items") instanceof ListTag nested)
-                for(Tag t:nested.elements()) if(t instanceof CompoundTag child) inspect(child,warnings,version,depth+1);
+
+    static void rereadNamesAt1458(Map<String,Tag> player,List<String> warnings,int original) {
+        visitPlayer(player,warnings,1458,original,true);
+    }
+
+    private static void visitPlayer(Map<String,Tag> player,List<String> warnings,int version,int original,boolean namesOnly) {
+        if (version>=135) {
+            if (player.get("RootVehicle") instanceof CompoundTag vehicle)
+                visitEntity(vehicle.children().get("Entity"),warnings,version,original,0,namesOnly);
+            if (player.get("ender_pearls") instanceof ListTag pearls)
+                for (Tag pearl:pearls.elements()) visitEntity(pearl,warnings,version,original,0,namesOnly);
         }
+        for (String field:List.of("Inventory","EnderItems")) visitItems(player.get(field),warnings,version,original,0,namesOnly);
+        if (version>=1022) for (String field:List.of("ShoulderEntityLeft","ShoulderEntityRight"))
+            visitEntity(player.get(field),warnings,version,original,0,namesOnly);
+    }
+
+    private static void visitItems(Tag value,List<String> warnings,int version,int original,int depth,boolean namesOnly) {
+        if (value instanceof ListTag list && list.elements().stream().allMatch(CompoundTag.class::isInstance))
+            for (Tag raw:list.elements()) inspect((CompoundTag)raw,warnings,version,original,depth,namesOnly);
+    }
+
+    private static void visitEntity(Tag raw,List<String> warnings,int version,int original,int depth,boolean namesOnly) {
+        if (depth>16) throw unsupported("legacy entity warning traversal depth");
+        if (!(raw instanceof CompoundTag entity) || !HistoricalEraPipeline.readsEntity(entity,version)) return;
+        var fields = entity.children();
+        if (version<135) visitEntity(fields.get("Riding"),warnings,version,original,depth+1,namesOnly);
+        else if (fields.get("Passengers") instanceof ListTag riders)
+            for (Tag rider:riders.elements()) visitEntity(rider,warnings,version,original,depth+1,namesOnly);
+        boolean filter = namesOnly && !new StringTag("").equals(fields.get("CustomName"));
+        for (String field:version<100 ? List.of("Equipment") : List.of("ArmorItems","HandItems","Items"))
+            visitItems(fields.get(field),warnings,version,original,depth+1,filter);
+        if (fields.get("Item") instanceof CompoundTag stack) inspect(stack,warnings,version,original,depth+1,filter);
+    }
+
+    private static void inspect(CompoundTag stack,List<String> warnings,int version,int original,int depth,boolean namesOnly) {
+        if(depth>16) throw unsupported("legacy warning traversal depth");
+        if ((namesOnly || version!=original) && !stack.children().containsKey("Count")) return;
+        if (!(stack.children().get("tag") instanceof CompoundTag tag)) return;
+        Tag item = stack.children().get("id");
+        String key = item instanceof StringTag name ? whole(name.value())
+                : original < 102 && version >= 102 && numeric(item)
+                ? HistoricalEraPipeline.numericItemName(value(item, 0)) : null;
+        if (key == null) return;
+        boolean resolved=Set.of(M+"chest",M+"trapped_chest",M+"banner").contains(key)
+                || version>=704 && key.equals(M+"shulker_box")
+                || version>=813 && shulkerItem(key);
+        if (!namesOnly && tag.children().containsKey("BlockEntityTag") && !key.equals(M+"air") && !resolved)
+            warnings.add("Unable to resolve BlockEntity for ItemStack: "+key);
+        visitEntity(tag.children().get("EntityTag"),warnings,version,original,depth+1,namesOnly);
+        if(tag.children().get("BlockEntityTag") instanceof CompoundTag e) {
+            String kind = resolved ? key : e.children().get("id") instanceof StringTag id ? whole(id.value()) : "";
+            boolean named = kind.startsWith(M) && (NAMEABLE_BE.contains(kind.substring(10)) || shulkerItem(kind));
+            visitItems(e.children().get("Items"),warnings,version,original,depth+1,namesOnly && !named && !kind.isEmpty());
+        }
+        for (String field:List.of("Items","ChargedProjectiles"))
+            visitItems(tag.children().get(field),warnings,version,original,depth+1,namesOnly);
     }
 
     // V99's read hook has already visited every item. The 108 UUID pass runs on typed
@@ -107,9 +151,17 @@ final class WorldFolderLegacyItems {
     static Tag componentize(CompoundTag raw,int version,int depth,int target) {
         if(depth>16) throw unsupported("legacy item component depth");
         var fields=fresh(raw.children());
-        if(!(fields.get("id") instanceof StringTag id) || !fields.containsKey("Count"))
-            throw unsupported("missing pre-component item identity/count");
-        String item=whole(id.value());
+        Tag savedId = fields.get("id");
+        String item = savedId instanceof StringTag id ? whole(id.value()) : version < 102 && numeric(savedId)
+                ? HistoricalEraPipeline.numericItemName(value(savedId, 0)) : null;
+        if (item == null) throw unsupported("missing pre-component item identity");
+        if (!numeric(fields.get("Count"))) {
+            if (fields.get("tag") instanceof CompoundTag data && data.children().keySet().equals(Set.of("BlockEntityTag"))
+                    && !(data.children().get("BlockEntityTag") instanceof CompoundTag be && be.children().containsKey("id"))
+                    && HistoricalEraPipeline.namedLegacyItem(item))
+                return new CompoundTag(with(fields,"id",new StringTag(item)));
+            throw unsupported("missing pre-component item count");
+        }
         int rawCount=value(fields.get("Count"),1);
         var stack=new OldStack(fields.get("tag"));
         int hideFlags=value(stack.take("HideFlags"),0);
@@ -148,9 +200,15 @@ final class WorldFolderLegacyItems {
             } else throw unsupported("legacy egg item without a recognized entity type");
         } else {
             if(item.equals(M+"fireworks") && version<1452) item=M+"firework_rocket";
-            if(!item.startsWith(M) || !KNOWN_PLAIN.contains(item.substring(10)) && !shulkerItem(item))
+            boolean ordinary = stack.tag.isEmpty() || stack.tag.keySet().equals(Set.of("BlockEntityTag"));
+            String flattened = ordinary ? HistoricalEraPipeline.flattenedItemName(item,itemDamage) : null;
+            if ((!item.startsWith(M) || !KNOWN_PLAIN.contains(item.substring(10)) && !shulkerItem(item))
+                    && !(ordinary && (item.equals(M) || flattened != null || HistoricalEraPipeline.namedLegacyItem(item))))
                 throw unsupported("legacy item name "+item);
-            if(itemDamage!=0) throw unsupported("legacy nonzero base item damage");
+            if(itemDamage!=0) {
+                if (!ordinary || version>=1452 || target<1452 || flattened==null) throw unsupported("legacy nonzero base item damage");
+                item=flattened;
+            }
             numberComponent(stack,"Damage","damage");
             numberComponent(stack,"RepairCost","repair_cost");
             if(stack.tag.containsKey("EntityTag")) throw unsupported("entity tag on a non-egg legacy item");
@@ -230,8 +288,10 @@ final class WorldFolderLegacyItems {
     }
 
     private static String block(OldStack stack,String item,int version,int depth,int target) {
-        if(!(stack.tag.get("BlockEntityTag") instanceof CompoundTag map))
-            throw unsupported("legacy item block entity is not a map");
+        if(!(stack.tag.get("BlockEntityTag") instanceof CompoundTag map)) {
+            stack.put("block_entity_data",stack.take("BlockEntityTag"));
+            return item;
+        }
         var e=fresh(map.children());
         if (version < 813 && item.equals(M+"shulker_box") && e.containsKey("Color")) {
             boolean typed = e.get("id") instanceof StringTag id && whole(id.value()).equals(M+"shulker_box");
@@ -286,10 +346,15 @@ final class WorldFolderLegacyItems {
             e.put("id",new StringTag(item.equals(M+"trapped_chest")?M+"chest"
                     :shulkerItem(item)?M+"shulker_box":item));
             if(e.size()>1) stack.put("block_entity_data",new CompoundTag(e));
-        } else throw unsupported("legacy item block entity type "+item);
+        } else {
+            if (e.containsKey("id") || e.containsKey("Lock") || e.containsKey("LootTable"))
+                throw unsupported("legacy item block entity type "+item);
+            if (!e.isEmpty()) stack.put("block_entity_data",new CompoundTag(e));
+        }
         stack.take("BlockEntityTag");
         return item.equals(M+"silver_shulker_box") ? M+"light_gray_shulker_box" : item;
     }
+
 
     private static ListTag numericEnchantments(ListTag list) {
         var out=new ArrayList<Tag>();

@@ -205,6 +205,19 @@ public final class HistoricalEraPipeline {
         return result;
     }
 
+    /** The 102 numeric item names and 1451.4 metadata variants, shared with old player saves. */
+    public static String numericItemName(int id) {
+        return HistoricalLegacyItemFormat.earlyItemName(id);
+    }
+
+    public static String flattenedItemName(String name, int damage) {
+        return HistoricalLegacyItemFormat.flattenedItem(name, damage);
+    }
+
+    public static boolean namedLegacyItem(String name) {
+        return HistoricalLegacyItemFormat.namedLegacyItem(name);
+    }
+
     /** Applies selected item fields, including componentization and the modern item stages. */
     public static CompoundTag item(CompoundTag input,int from,int to) {
         if (from < 1519 || to > MOUNTS_END) return HistoricalComponentItems.selectedStages(input,from,to);
