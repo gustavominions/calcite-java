@@ -1,8 +1,11 @@
 package calcite.pack;
 
 import calcite.data.JsonReader;
+import calcite.registry.RegistryTagDeclarations;
+import calcite.registry.RegistryTags;
 import calcite.wire.PinnedVanillaRegistrySnapshot;
 import calcite.wire.RegistrySnapshotOracle;
+import calcite.world.VanillaWorldRegistries;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -18,6 +21,7 @@ import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
@@ -25,12 +29,16 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.TreeSet;
+import java.util.stream.IntStream;
 import java.util.zip.ZipInputStream;
 
 /** The stock packs witness for captured directories and stock resource listings. */
 public final class DirectoryPackProbe {
     private static final String DATA = "data/";
     private static final Set<String> GROUPS = Set.of("dimension_type", "worldgen");
+    private static final List<String> TAG_GROUPS = List.of("block", "painting_variant", "timeline", "worldgen/structure");
+    private static final PackResourceStacks.Id ROOT = new PackResourceStacks.Id("minecraft","root");
     private static final String BUNDLED = "data/minecraft/datapacks/";
     private static final String META = "pack.mcmeta";
     private static final String NESTED = "META-INF/versions/26.4.1/server-26.4.1.jar";
@@ -43,19 +51,22 @@ public final class DirectoryPackProbe {
     private static final boolean WINDOWS = File.separatorChar == '\\';
     private final List<Found> builtins;
     private final Set<String> changesSynced;
+    private final PackResourceStacks.Pack<byte[]> stockTags;
 
     private record MetadataDocument(PackMetadata.Result decoded, Map<?, ?> fields) {}
     private record InvalidPath(String namespace, String path, boolean archive) {}
     private record RegistrySource(String pack,byte[] bytes,int order) {}
+    private record RegistryProblem(PackResourceStacks.Id group,PackResourceStacks.Id element,String error) {}
 
     private record Found(String id, PackOrder.Source source, PackMetadata meta, PackResourceStacks.Pack<byte[]> resources,
                          List<PackOrder.Line> namespaceWarnings, List<InvalidPath> invalidPaths, Map<?, ?> fields) {
         PackOrder.Found descriptor() { return new PackOrder.Found(id, source, meta.features()); }
     }
 
-    private DirectoryPackProbe(List<Found> builtins,Set<String> changesSynced) {
+    private DirectoryPackProbe(List<Found> builtins,Set<String> changesSynced,PackResourceStacks.Pack<byte[]> stockTags) {
         this.builtins=List.copyOf(builtins);
         this.changesSynced=Set.copyOf(changesSynced);
+        this.stockTags=stockTags;
     }
 
     /** No JAR is loaded as executable code. Parse the exact bytes that were checked. */
@@ -77,6 +88,7 @@ public final class DirectoryPackProbe {
         var normal = new LinkedHashMap<String, byte[]>();
         var bundles = new TreeMap<String, Map<String, byte[]>>();
         var changesSynced=new HashSet<String>();
+        var tags=new ArrayList<PackResourceStacks.Entry<byte[]>>();
         try (var zip = new ZipInputStream(new ByteArrayInputStream(nested))) {
             for (var entry = zip.getNextEntry(); entry != null; entry = zip.getNextEntry()) {
                 if (entry.isDirectory()) continue;
@@ -92,6 +104,12 @@ public final class DirectoryPackProbe {
                         bundles.computeIfAbsent(pack, ignored -> new LinkedHashMap<>())
                                 .put(file, bounded(zip, MAX_META));
                 } else if (listedResource(name)) normal.put(name, bounded(zip, MAX_META));
+                else if(name.startsWith(DATA)&&name.endsWith(".json")){
+                    int slash=name.indexOf('/',DATA.length());
+                    if(slash>0&&tagGroup(name.substring(slash+1))!=null)
+                        tags.add(new PackResourceStacks.Entry<>(new PackResourceStacks.Id(
+                                name.substring(DATA.length(),slash),name.substring(slash+1)),bounded(zip,MAX_META)));
+                }
             }
         }
         if (normal.size() != 1_199 || bundles.size() != Integer.bitCount(PackFeatures.ALL) - 1)
@@ -113,7 +131,7 @@ public final class DirectoryPackProbe {
             if(document.fields.containsKey("filter"))changesSynced.add(id);
             found.add(new Found(id, PackOrder.Source.FEATURE, meta, resources(bundle.getValue()), List.of(), List.of(), document.fields));
         }
-        return new DirectoryPackProbe(found,changesSynced);
+        return new DirectoryPackProbe(found,changesSynced,PackResourceStacks.index(tags,List.of(),List.of()));
     }
 
     /** The captured fixture is virtual. None of its names are ever resolved on the host filesystem. */
@@ -247,25 +265,32 @@ public final class DirectoryPackProbe {
     private void loadRegistries(DataOutputStream out,Snapshot world,List<Found> found,PackOrder.Selection selection,
                                 RegistrySnapshotOracle stock)throws IOException {
         var files=new TreeMap<String,TreeMap<PackResourceStacks.Id,RegistrySource>>();
+        var names=new ArrayList<String>();
+        var tags=new ArrayList<PackResourceStacks.Pack<byte[]>>();
+        var changedTags=new HashSet<String>();
         int vanilla=-1, order=0;
         for(int i:selection.order()){
             var pack=found.get(i);
             if(pack.source()==PackOrder.Source.BUILT_IN&&pack.id().equals("vanilla")){
                 if(vanilla>=0)throw outside("registry load needs one stock pack");
                 vanilla=order;
+                tags.add(stockTags);
             }else if(pack.source()==PackOrder.Source.WORLD){
-                registryFiles(world,pack,order,files);
+                tags.add(registryFiles(world,pack,order,files,changedTags));
             }else if(pack.source()!=PackOrder.Source.FEATURE||changesSynced.contains(pack.id())){
                 throw outside("registry load with an unsupported selected pack");
-            }
+            }else tags.add(PackResourceStacks.index(List.of(),List.of(),List.of()));
+            names.add(pack.id());
             order++;
         }
         if(vanilla<0)throw outside("registry load needs one stock pack");
         var overrides=new LinkedHashMap<String,Map<PackResourceStacks.Id,byte[]>>();
-        var errors=new StringBuilder();
+        var rejected=new HashSet<PackResourceStacks.Id>();
+        var logs=new ArrayList<PackOrder.Line>();
+        var problems=new ArrayList<RegistryProblem>();
         for(var group:files.entrySet()){
             var decoded=new LinkedHashMap<PackResourceStacks.Id,byte[]>();
-            boolean heading=false;
+            var registry=new PackResourceStacks.Id("minecraft",group.getKey());
             for(var entry:group.getValue().entrySet()){
                 var source=entry.getValue();
                 var id=entry.getKey();
@@ -273,20 +298,58 @@ public final class DirectoryPackProbe {
                 if(source.order()<vanilla&&stock.entryNames("minecraft:"+group.getKey()).contains(element))continue;
                 var result=OrdinaryRegistryCodec.read(group.getKey(),source.bytes(),stock);
                 if(result.error()==null){decoded.put(id,result.packet());continue;}
-                if(!heading){errors.append("> Errors in registry minecraft:").append(group.getKey()).append(":\n");heading=true;}
-                errors.append(">> Errors in element ").append(element).append(":\n")
-                        .append("java.lang.IllegalStateException: Failed to parse ").append(element)
-                        .append(" from pack ").append(source.pack()).append("\nCaused by: ").append(result.error()).append('\n');
-                if(errors.length()>MAX_TRANSCRIPT/2)throw outside("registry error transcript size");
+                if(group.getKey().equals("painting_variant"))rejected.add(id);
+                problems.add(new RegistryProblem(registry,id,"java.lang.IllegalStateException: Failed to parse "+element
+                        +" from pack "+source.pack()+"\nCaused by: "+result.error()));
             }
             overrides.put("minecraft:"+group.getKey(),decoded);
         }
-        if(!errors.isEmpty()){
-            lines(out,List.of(new PackOrder.Line(PackOrder.Level.ERROR,"Registry loading errors:\n"+errors)));
+        for(String group:TAG_GROUPS){
+            if(!changedTags.contains(group))continue;
+            var registered=switch(group){
+                case "block" -> {
+                    var blocks=VanillaWorldRegistries.v26_4_1();
+                    yield IntStream.range(0,blocks.blockTypeCount()).mapToObj(i->key(blocks.blockName(i))).toList();
+                }
+                case "worldgen/structure" -> PackResourceStacks.list(List.of(builtins.getFirst().resources()),group,".json")
+                        .stream().map(e->new PackResourceStacks.Id(e.id().namespace(),
+                                e.id().path().substring(group.length()+1,e.id().path().length()-5))).toList();
+                default -> {
+                    var members=new TreeSet<PackResourceStacks.Id>();
+                    String name="minecraft:"+group;
+                    stock.entryNames(name).stream().map(DirectoryPackProbe::key).forEach(members::add);
+                    members.addAll(overrides.getOrDefault(name,Map.of()).keySet());
+                    if(group.equals("painting_variant"))members.removeAll(rejected);
+                    yield List.copyOf(members);
+                }
+            };
+            var binding=bindTags(group,tags,names,registered,logs);
+            if(!binding.unbound().isEmpty()){
+                String name="minecraft:"+group;
+                problems.add(new RegistryProblem(ROOT,key(name),"java.lang.IllegalStateException: Unbound values in registry "
+                        +"ResourceKey[minecraft:root / "+name+"]: "+binding.unbound().stream().distinct().sorted()
+                        .map(DirectoryPackProbe::idText).toList()));
+            }
+        }
+        if(!problems.isEmpty()){
+            problems.sort(Comparator.comparing(RegistryProblem::group).thenComparing(RegistryProblem::element));
+            var errors=new StringBuilder("Registry loading errors:\n");
+            PackResourceStacks.Id previous=null;
+            for(var problem:problems){
+                if(!problem.group().equals(previous)){
+                    errors.append("> Errors in registry ").append(idText(problem.group())).append(":\n");
+                    previous=problem.group();
+                }
+                errors.append(">> Errors in element ").append(idText(problem.element())).append(":\n")
+                        .append(problem.error()).append('\n');
+                if(errors.length()>MAX_TRANSCRIPT/2)throw outside("registry error transcript size");
+            }
+            logs.add(new PackOrder.Line(PackOrder.Level.ERROR,errors.toString()));
+            lines(out,logs);
             out.writeByte(0);
             return;
         }
-        lines(out,List.of());
+        lines(out,logs);
         out.writeByte(1);
         for(var table:stock.knownRegistries()){
             text(out,table.name());
@@ -313,12 +376,37 @@ public final class DirectoryPackProbe {
         }
     }
 
-    private static void registryFiles(Snapshot world,Found pack,int order,
-            Map<String,TreeMap<PackResourceStacks.Id,RegistrySource>> files){
+    private static RegistryTags.Binding bindTags(String group,List<PackResourceStacks.Pack<byte[]>> packs,
+            List<String> names,List<PackResourceStacks.Id> entries,List<PackOrder.Line> logs){
+        String folder="tags/"+group;
+        var collected=RegistryTagDeclarations.collect(folder,PackResourceStacks.stacks(packs,folder,".json"),names::get);
+        var binding=collected.tags().bind(entries,!group.equals("block"));
+        for(String error:collected.errors())logs.add(new PackOrder.Line(PackOrder.Level.ERROR,error));
+        for(String error:binding.errors())logs.add(new PackOrder.Line(PackOrder.Level.ERROR,error));
+        return binding;
+    }
+
+    private static PackResourceStacks.Id key(String id){
+        int colon=id.indexOf(':');
+        return colon<0?new PackResourceStacks.Id("minecraft",id):
+                new PackResourceStacks.Id(id.substring(0,colon),id.substring(colon+1));
+    }
+
+    private static String idText(PackResourceStacks.Id id){return id.namespace()+":"+id.path();}
+
+    private static String tagGroup(String path){
+        for(String group:TAG_GROUPS)
+            if(path.startsWith("tags/"+group+"/")&&path.length()>group.length()+11)return group;
+        return null;
+    }
+
+    private static PackResourceStacks.Pack<byte[]> registryFiles(Snapshot world,Found pack,int order,
+            Map<String,TreeMap<PackResourceStacks.Id,RegistrySource>> files,Set<String> changedTags){
         String root=DATAPACKS+"/"+pack.id().substring("file/".length());
         if(!Boolean.TRUE.equals(world.paths.get(root))||!world.links.isEmpty()||pack.fields().containsKey("filter")||
                 !pack.meta().overlays().isEmpty()||!pack.namespaceWarnings().isEmpty())
             throw outside("ordinary directory registry load");
+        var tags=new ArrayList<PackResourceStacks.Entry<byte[]>>();
         for(var entry:world.files.entrySet()){
             String name=entry.getKey();
             if(!name.startsWith(root+"/"))continue;
@@ -330,14 +418,22 @@ public final class DirectoryPackProbe {
             int groupEnd=file.indexOf('/',namespaceEnd+1);
             if(groupEnd<0)throw outside("missing registry name");
             String namespace=file.substring(DATA.length(),namespaceEnd);
+            String resource=file.substring(namespaceEnd+1);
+            if(!namespace.matches("[a-z0-9_.-]+")||!resource.matches("[a-z0-9_./-]+"))
+                throw outside("invalid custom registry entry name");
+            String tagGroup=tagGroup(resource);
+            if(tagGroup!=null){
+                changedTags.add(tagGroup);
+                tags.add(new PackResourceStacks.Entry<>(new PackResourceStacks.Id(namespace,resource),entry.getValue()));
+                continue;
+            }
             String group=file.substring(namespaceEnd+1,groupEnd);
             if(!OrdinaryRegistryCodec.supports(group)||groupEnd>=file.length()-5)throw outside("custom registry "+group);
             String path=file.substring(groupEnd+1,file.length()-5);
-            if(!namespace.matches("[a-z0-9_.-]+")||!path.matches("[a-z0-9_./-]+"))
-                throw outside("invalid custom registry entry name");
             files.computeIfAbsent(group,ignored->new TreeMap<>()).put(new PackResourceStacks.Id(namespace,path),
                     new RegistrySource(pack.id(),entry.getValue(),order));
         }
+        return PackResourceStacks.index(tags,List.of(),List.of());
     }
 
     private static boolean syncedEntry(String file){
