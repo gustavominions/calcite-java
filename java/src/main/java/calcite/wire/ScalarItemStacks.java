@@ -84,7 +84,9 @@ public final class ScalarItemStacks {
         PAINTING_VARIANT("painting/variant", StockAnimalVariant.PAINTING_VARIANT),
         PROVIDES_POTTERY_PATTERN("provides_pottery_pattern", StockAnimalVariant.PROVIDES_POTTERY_PATTERN),
         CUSTOM_MODEL_DATA("custom_model_data", true), TOOLTIP_STYLE("tooltip_style", true), NOTE_BLOCK_SOUND("note_block_sound", true),
-        CUSTOM_DATA("custom_data", true), BUCKET_ENTITY_DATA("bucket_entity_data", true), BLOCK_STATE("block_state", true);
+        CUSTOM_DATA("custom_data", true), BUCKET_ENTITY_DATA("bucket_entity_data", true), BLOCK_STATE("block_state", true),
+        POTION_DURATION_SCALE("potion_duration_scale", true), SUSPICIOUS_STEW_EFFECTS("suspicious_stew_effects", true),
+        OMINOUS_BOTTLE_AMPLIFIER("ominous_bottle_amplifier", true);
 
         private final String key;
         private final boolean extendedOnly;
@@ -97,7 +99,10 @@ public final class ScalarItemStacks {
         public StockAnimalVariant variant() { return variant; }
         public String key() { return key; }
         public boolean enchantments() { return this == ENCHANTMENTS || this == STORED_ENCHANTMENTS; }
-        private boolean structured() { return enchantments() || this == BUNDLE_CONTENTS || this == CONTAINER || this == PROFILE || this == CUSTOM_NAME || this == LORE || this == FOOD || this == POTION_CONTENTS || this == BEES || this == WRITABLE_BOOK || this == WRITTEN_BOOK || presentation() || this == MAP_ID || this == FIREWORK_EXPLOSION || this == FIREWORKS || variant != null || modelData() || inertMetadata(); }
+        private boolean structured() { return enchantments() || this == BUNDLE_CONTENTS || this == CONTAINER || this == PROFILE || this == CUSTOM_NAME || this == LORE || this == FOOD || this == POTION_CONTENTS || this == BEES || this == WRITABLE_BOOK || this == WRITTEN_BOOK || presentation() || this == MAP_ID || this == FIREWORK_EXPLOSION || this == FIREWORKS || variant != null || modelData() || inertMetadata() || brewData(); }
+        public boolean brewData() {
+            return this == POTION_DURATION_SCALE || this == SUSPICIOUS_STEW_EFFECTS || this == OMINOUS_BOTTLE_AMPLIFIER;
+        }
         private boolean modelData() { return this == CUSTOM_MODEL_DATA || this == TOOLTIP_STYLE || this == NOTE_BLOCK_SOUND; }
         public boolean inertMetadata() { return this == CUSTOM_DATA || this == BUCKET_ENTITY_DATA || this == BLOCK_STATE; }
         private boolean presentation() { return this == ITEM_NAME || this == ITEM_MODEL || this == RARITY || this == BREAK_SOUND
@@ -113,7 +118,7 @@ public final class ScalarItemStacks {
         }
     }
 
-    public sealed interface Value permits NumberValue, FlagValue, UnitValue, EnchantmentValue, StockItemEnchantments.Levels, BundleValue, ContainerValue, DisplayProfile, ItemLiteral, ItemLore, StockItemLabel, StockItemLabel.Lore, FoodValue, PotionValue, HiveOccupants, WritableBook, WrittenBook, ItemName, ItemModel, ItemRarity, BreakSound, DyeColor, DyedColor, FireworkExplosion, Fireworks, StockAnimalVariant.Choice, StockModelData, PresentationId, StockItemMetadata, StockItemMetadata.Properties {}
+    public sealed interface Value permits NumberValue, FlagValue, UnitValue, EnchantmentValue, StockItemEnchantments.Levels, BundleValue, ContainerValue, DisplayProfile, ItemLiteral, ItemLore, StockItemLabel, StockItemLabel.Lore, FoodValue, PotionValue, HiveOccupants, WritableBook, WrittenBook, ItemName, ItemModel, ItemRarity, BreakSound, DyeColor, DyedColor, FireworkExplosion, Fireworks, StockAnimalVariant.Choice, StockModelData, PresentationId, StockItemMetadata, StockItemMetadata.Properties, StewEffects, DurationScale {}
     public enum FireworkShape { SMALL_BALL, LARGE_BALL, STAR, CREEPER, BURST;
         public String saved() { return name().toLowerCase(Locale.ROOT); }
         public static FireworkShape named(String name) {
@@ -198,14 +203,33 @@ public final class ScalarItemStacks {
                 throw new IllegalArgumentException("effect amplifier outside stock potion bounds");
         }
     }
-    public record PotionValue(String potion,List<PotionEffect> effects) implements Value {
+    public record PotionValue(String potion, Integer customColor, List<PotionEffect> effects, String customName) implements Value {
         public static final PotionValue EMPTY = new PotionValue(List.of());
-        public PotionValue(List<PotionEffect> effects) { this(null,effects); }
+        public PotionValue(List<PotionEffect> effects) { this(null, effects); }
+        public PotionValue(String potion, List<PotionEffect> effects) { this(potion, null, effects, null); }
+        public boolean hasPresentation() { return customColor != null || customName != null; }
         public PotionValue {
             if(potion!=null&&StockPotionContents.index(potion)<0)
                 throw new IllegalArgumentException("unknown stock potion");
+            if (customName != null && customName.length() > ITEM_LITERAL_UNITS)
+                throw new IllegalArgumentException("stock potion name outside bounds");
             effects = List.copyOf(effects);
             if (effects.size() > POTION_EFFECTS) throw new IllegalArgumentException("too many stock potion effects");
+        }
+    }
+    public record StewEffect(Kind kind, int duration) {
+        public StewEffect { Objects.requireNonNull(kind); }
+    }
+    public record StewEffects(List<StewEffect> effects) implements Value {
+        public static final StewEffects EMPTY = new StewEffects(List.of());
+        public StewEffects {
+            effects = List.copyOf(effects);
+            if (effects.size() > POTION_EFFECTS) throw new IllegalArgumentException("too many stock stew effects");
+        }
+    }
+    public record DurationScale(float factor) implements Value {
+        public DurationScale {
+            if (factor < 0 || !Float.isFinite(factor)) throw new IllegalArgumentException("stock potion duration factor outside bounds");
         }
     }
     public record BeeOccupant(int ticksInHive, int minTicksInHive) {}
@@ -452,6 +476,8 @@ public final class ScalarItemStacks {
                 throw new ProtocolException("styled item labels only belong to the detached projection");
             if (!composedLabels(view) && c.value() instanceof ItemLiteral label && !label.siblings().isEmpty())
                 throw new ProtocolException("item name siblings outside the selected item projection");
+            if (view != View.STOCK_MODELS && c.value() instanceof PotionValue potion && potion.hasPresentation())
+                throw new ProtocolException("custom potion appearance only belongs to the detached projection");
             if (view != View.BASIC) checkValue(c.component(), c.value());
             changes.put(c.component(), c.value());
         }
@@ -524,11 +550,22 @@ public final class ScalarItemStacks {
     private Value readValue(PacketReader r, Component key, View view, StockTree budget, int depth)
             throws ProtocolException, UnsupportedStack {
         return switch (key) {
-            case DAMAGE, REPAIR_COST, MAX_STACK_SIZE, MAX_DAMAGE, MAP_ID -> new NumberValue(r.varInt());
+            case DAMAGE, REPAIR_COST, MAX_STACK_SIZE, MAX_DAMAGE, MAP_ID, OMINOUS_BOTTLE_AMPLIFIER -> new NumberValue(r.varInt());
             case UNBREAKABLE, WAXED -> UnitValue.INSTANCE;
             case GLINT_OVERRIDE -> new FlagValue(r.bool());
             case FOOD -> new FoodValue(r.varInt(), r.f32(), r.bool());
-            case POTION_CONTENTS -> readPotion(r);
+            case POTION_CONTENTS -> readPotion(r, view == View.STOCK_MODELS);
+            case POTION_DURATION_SCALE -> {
+                float scale = r.f32();
+                if (scale < 0 || !Float.isFinite(scale)) throw new ProtocolException("stock potion duration factor outside bounds");
+                yield new DurationScale(scale);
+            }
+            case SUSPICIOUS_STEW_EFFECTS -> {
+                int count = r.count(POTION_EFFECTS);
+                var effects = new ArrayList<StewEffect>(count);
+                for (int n = 0; n < count; n++) effects.add(new StewEffect(readPotionKind(r), r.varInt()));
+                yield new StewEffects(effects);
+            }
             case FIREWORK_EXPLOSION -> readExplosion(r);
             case FIREWORKS -> {
                 int flight = r.u8(), count = r.count(256);
@@ -655,28 +692,41 @@ public final class ScalarItemStacks {
         w.bool(explosion.trail()).bool(explosion.twinkle());
     }
 
-    private static PotionValue readPotion(PacketReader r) throws ProtocolException {
+    private static PotionValue readPotion(PacketReader r, boolean display) throws ProtocolException {
         String potion=null;
         if(r.bool()){
             potion=StockPotionContents.name(r.varInt());
             if(potion==null)throw new ProtocolException("unknown stock potion");
         }
-        if (r.bool()) throw new ProtocolException("custom potion colors are outside the stock effect projection");
+        Integer color = null;
+        if (r.bool()) {
+            if (!display) throw new ProtocolException("custom potion colors are outside the stock effect projection");
+            color = r.i32();
+        }
         var effects = new ArrayList<PotionEffect>();
         int count = r.count(POTION_EFFECTS);
         for (int n = 0; n < count; n++) {
-            int type = r.varInt();
-            if (type < 0 || type >= MobEffects.REGISTRY.size()) throw new ProtocolException("unknown stock potion effect");
+            var kind = readPotionKind(r);
             var current = readPotionDetails(r);
             // the original normalizes the potion after reading the whole wire chain
             for (int stages = 1; r.bool(); stages++) {
                 if (stages == EFFECT_STAGES) throw new ProtocolException("stock potion effect chain exceeds bounds");
                 readPotionDetails(r);
             }
-            effects.add(new PotionEffect(MobEffects.REGISTRY.get(type), current));
+            effects.add(new PotionEffect(kind, current));
         }
-        if (r.bool()) throw new ProtocolException("custom potion names are outside the stock effect projection");
-        return new PotionValue(potion,effects);
+        String name = null;
+        if (r.bool()) {
+            if (!display) throw new ProtocolException("custom potion names are outside the stock effect projection");
+            name = r.string(ITEM_LITERAL_UNITS);
+        }
+        return new PotionValue(potion, color, effects, name);
+    }
+
+    private static Kind readPotionKind(PacketReader r) throws ProtocolException {
+        int type = r.varInt();
+        if (type < 0 || type >= MobEffects.REGISTRY.size()) throw new ProtocolException("unknown stock potion effect");
+        return MobEffects.REGISTRY.get(type);
     }
 
     private static Details readPotionDetails(PacketReader r) throws ProtocolException {
@@ -687,13 +737,16 @@ public final class ScalarItemStacks {
     private static void writePotion(PacketWriter w, PotionValue potion) {
         w.bool(potion.potion()!=null);
         if(potion.potion()!=null)w.varInt(StockPotionContents.index(potion.potion()));
-        w.bool(false).varInt(potion.effects().size());
+        w.bool(potion.customColor() != null);
+        if (potion.customColor() != null) w.i32(potion.customColor());
+        w.varInt(potion.effects().size());
         for (var effect : potion.effects()) {
             var d = effect.current();
             w.varInt(effect.kind().id()).varInt(d.amplifier()).varInt(d.duration())
                     .bool(d.ambient()).bool(d.visible()).bool(d.showIcon()).bool(false);
         }
-        w.bool(false);
+        w.bool(potion.customName() != null);
+        if (potion.customName() != null) w.string(potion.customName(), ITEM_LITERAL_UNITS);
     }
 
     private static ItemLiteral readItemLabel(PacketReader reader) throws ProtocolException {
@@ -815,6 +868,11 @@ public final class ScalarItemStacks {
             case FlagValue flag -> w.bool(flag.value());
             case FoodValue food -> w.varInt(food.nutrition()).f32(food.saturation()).bool(food.canAlwaysEat());
             case PotionValue potion -> writePotion(w, potion);
+            case DurationScale scale -> w.f32(scale.factor());
+            case StewEffects stew -> {
+                w.varInt(stew.effects().size());
+                for (var effect : stew.effects()) w.varInt(effect.kind().id()).varInt(effect.duration());
+            }
             case FireworkExplosion explosion -> writeExplosion(w, explosion);
             case Fireworks fireworks -> {
                 w.u8(fireworks.flight()).varInt(fireworks.explosions().size());
@@ -902,6 +960,9 @@ public final class ScalarItemStacks {
                     && p.lines().stream().allMatch(ScalarItemStacks::itemLiteralAllowed);
             case FOOD -> v instanceof FoodValue p && p.nutrition() >= 0 && Float.isFinite(p.saturation());
             case POTION_CONTENTS -> v instanceof PotionValue;
+            case POTION_DURATION_SCALE -> v instanceof DurationScale;
+            case SUSPICIOUS_STEW_EFFECTS -> v instanceof StewEffects;
+            case OMINOUS_BOTTLE_AMPLIFIER -> v instanceof NumberValue amplifier && amplifier.value() >= 0 && amplifier.value() <= 4;
             case FIREWORK_EXPLOSION -> v instanceof FireworkExplosion;
             case FIREWORKS -> v instanceof Fireworks;
             case BEES -> v instanceof HiveOccupants;
@@ -965,7 +1026,7 @@ public final class ScalarItemStacks {
     }
 
     private static boolean allowed(Component c, View view) {
-        if (c.modelData() || c.inertMetadata()) return view == View.STOCK_MODELS;
+        if (c.modelData() || c.inertMetadata() || c.brewData()) return view == View.STOCK_MODELS;
         if (view == View.STOCK_MODELS) view = View.STOCK_VARIANTS;
         if (c.variant() != null) return view == View.STOCK_VARIANTS;
         if (view == View.STOCK_VARIANTS) view = View.STOCK_MAP;
@@ -1089,6 +1150,12 @@ public final class ScalarItemStacks {
                     default -> Map.of();
                 };
                 if (!blockProperties.isEmpty()) defaults.put(Component.BLOCK_STATE,new StockItemMetadata.Properties(blockProperties));
+                switch (key) {
+                    case "minecraft:lingering_potion" -> defaults.put(Component.POTION_DURATION_SCALE, new DurationScale(0.25F));
+                    case "minecraft:tipped_arrow" -> defaults.put(Component.POTION_DURATION_SCALE, new DurationScale(0.125F));
+                    case "minecraft:suspicious_stew" -> defaults.put(Component.SUSPICIOUS_STEW_EFFECTS, StewEffects.EMPTY);
+                    case "minecraft:ominous_bottle" -> defaults.put(Component.OMINOUS_BOTTLE_AMPLIFIER, new NumberValue(0));
+                }
                 if (key.endsWith("_pottery_sherd")) {
                     var pattern = StockAnimalVariant.PROVIDES_POTTERY_PATTERN.fromSaved(
                             key.substring(10, key.length() - "_pottery_sherd".length()));
@@ -1166,7 +1233,7 @@ public final class ScalarItemStacks {
             for (var key : List.of(Component.ITEM_NAME, Component.ITEM_MODEL, Component.RARITY, Component.BREAK_SOUND,
                     Component.DYE, Component.DYED_COLOR, Component.BASE_COLOR, Component.MAP_ID))
                 readComponent(in, key, typeCount, byId, ids);
-            for (var key : Component.values()) if (key.variant() != null || key.modelData()) readComponent(in, key, typeCount, byId, ids);
+            for (var key : Component.values()) if (key.variant() != null || key.modelData() || key.brewData()) readComponent(in, key, typeCount, byId, ids);
             var sounds = new ArrayList<String>(soundCount);
             var soundIds = new LinkedHashMap<String,Integer>();
             for (int i = 0; i < soundCount; i++) {

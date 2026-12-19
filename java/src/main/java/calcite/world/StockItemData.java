@@ -316,8 +316,24 @@ public final class StockItemData {
                 typed = type == Component.FIREWORK_EXPLOSION ? parseExplosion(value, nbt) : parseFireworks(value, nbt);
                 if (typed == null) return Read.unsupported("unsupported stock firework component");
             } else if (type == Component.POTION_CONTENTS) {
-                typed = parsePotion(value, nbt);
-                if (typed == null) return Read.unsupported("only bounded stock custom potion effects are projected");
+                typed = parsePotion(value, nbt, tree.extended);
+                if (typed == null) {
+                    why = tree.extended ? potionDiagnostic(value, nbt) : null;
+                    if (why == null) return Read.unsupported("only bounded stock custom potion effects are projected");
+                }
+            } else if (type == Component.OMINOUS_BOTTLE_AMPLIFIER) {
+                Integer amplifier = intValue(value, nbt);
+                if (amplifier == null) why = numberError(value, nbt);
+                else if (amplifier < 0 || amplifier > 4) why = "Value must be within range [0;4]: " + amplifier;
+                else typed = new NumberValue(amplifier);
+            } else if (type == Component.POTION_DURATION_SCALE) {
+                Float scale = floatValue(value, nbt);
+                if (scale == null) why = numberError(value, nbt);
+                else if (scale < 0 || !Float.isFinite(scale)) why = "Value must be non-negative: " + scale;
+                else typed = new DurationScale(scale);
+            } else if (type == Component.SUSPICIOUS_STEW_EFFECTS) {
+                typed = parseStew(value, nbt);
+                if (typed == null) return Read.unsupported("only bounded stock stew effects are projected");
             } else if (type == Component.FOOD) {
                 typed = parseFood(value, nbt);
                 if (typed == null) return Read.unsupported("food requires stock nutrition, saturation and optional always-eat flag");
@@ -346,7 +362,7 @@ public final class StockItemData {
     }
 
     private static boolean oracleOnly(Component type) {
-        return type.variant() != null || type.inertMetadata() || type == Component.CUSTOM_MODEL_DATA
+        return type.variant() != null || type.inertMetadata() || type.brewData() || type == Component.CUSTOM_MODEL_DATA
                 || type == Component.NOTE_BLOCK_SOUND || type == Component.TOOLTIP_STYLE;
     }
 
@@ -588,16 +604,20 @@ public final class StockItemData {
                 yield new CompoundTag(fields);
             }
             case PotionValue potion -> {
-                if (potion.effects().isEmpty()&&potion.potion()==null) yield emptyCompound();
-                var fields=new LinkedHashMap<String,Tag>();
-                if(potion.potion()!=null)fields.put("potion",new StringTag(potion.potion()));
+                var fields = new HashMap<String,Tag>();
+                if (potion.potion() != null) fields.put("potion", new StringTag(potion.potion()));
+                if (potion.customColor() != null) fields.put("custom_color", new IntTag(potion.customColor()));
                 var effects = new ArrayList<Tag>();
                 for (var effect : potion.effects()) {
                     effects.add(new MobEffects.Active(effect.kind(), effect.current(), List.of()).saved());
                 }
-                if(!effects.isEmpty())fields.put("custom_effects",new ListTag(10,effects));
+                if (!effects.isEmpty()) fields.put("custom_effects", new ListTag(10,effects));
+                if (potion.customName() != null) fields.put("custom_name", new StringTag(potion.customName()));
                 yield new CompoundTag(fields);
             }
+            case DurationScale scale -> new FloatTag(scale.factor());
+            case StewEffects stew -> new ListTag(stew.effects().isEmpty() ? 0 : 10,
+                    stew.effects().stream().map(e -> (Tag) savedStewEffect(e)).toList());
             case FoodValue food -> {
                 var fields = new HashMap<String,Tag>();
                 fields.put("nutrition", new IntTag(food.nutrition()));
@@ -802,15 +822,31 @@ public final class StockItemData {
                 return hashMap(fields);
             }
             case PotionValue potion -> {
-                if (potion.effects().isEmpty()&&potion.potion()==null) return hash(UnitValue.INSTANCE);
                 var effects = new CRC32C();
                 effects.update(4);
                 for (var effect : potion.effects()) littleInt(effects, hashPotionEffect(effect));
                 effects.update(5);
                 var fields = new ArrayList<HashEntry>();
-                if(potion.potion()!=null)fields.add(new HashEntry(hashString("potion"),hashString(potion.potion())));
-                if(!potion.effects().isEmpty())fields.add(new HashEntry(hashString("custom_effects"), (int) effects.getValue()));
+                if (potion.potion() != null) fields.add(new HashEntry(hashString("potion"), hashString(potion.potion())));
+                if (potion.customColor() != null) fields.add(new HashEntry(hashString("custom_color"), hash(new NumberValue(potion.customColor()))));
+                if (!potion.effects().isEmpty()) fields.add(new HashEntry(hashString("custom_effects"), (int) effects.getValue()));
+                if (potion.customName() != null) fields.add(new HashEntry(hashString("custom_name"), hashString(potion.customName())));
                 return hashMap(fields);
+            }
+            case DurationScale scale -> {
+                h.update(10);
+                littleInt(h, Float.floatToRawIntBits(scale.factor()));
+            }
+            case StewEffects stew -> {
+                h.update(4);
+                for (var effect : stew.effects()) {
+                    var fields = new ArrayList<HashEntry>();
+                    fields.add(new HashEntry(hashString("id"), hashString("minecraft:" + effect.kind().path())));
+                    if (effect.duration() != 160)
+                        fields.add(new HashEntry(hashString("duration"), hash(new NumberValue(effect.duration()))));
+                    littleInt(h, hashMap(fields));
+                }
+                h.update(5);
             }
             case FoodValue food -> {
                 var fields = new ArrayList<HashEntry>();
@@ -1035,14 +1071,62 @@ public final class StockItemData {
         return hashMap(fields);
     }
 
-    private static PotionValue parsePotion(Object value, boolean nbt) {
+    private static CompoundTag savedStewEffect(StewEffect effect) {
+        var fields = new HashMap<String,Tag>();
+        fields.put("id", new StringTag("minecraft:" + effect.kind().path()));
+        if (effect.duration() != 160) fields.put("duration", new IntTag(effect.duration()));
+        return new CompoundTag(fields);
+    }
+
+    private static StewEffects parseStew(Object raw, boolean nbt) {
+        List<?> entries = raw instanceof ListTag tag ? tag.elements() : raw instanceof List<?> list ? list : null;
+        if (entries == null || entries.size() > ScalarItemStacks.POTION_EFFECTS) return null;
+        var effects = new ArrayList<StewEffect>(entries.size());
+        for (Object entry : entries) {
+            var fields = record(entry);
+            if (fields == null || !fields.keySet().stream().allMatch(Set.of("id","duration")::contains)) return null;
+            String id = string(fields.get("id"));
+            var kind = id == null ? null : MobEffects.find(id).orElse(null);
+            if (kind == null) return null;
+            Integer duration = fields.get("duration") == null ? null : intValue(fields.get("duration"), nbt);
+            effects.add(new StewEffect(kind, duration == null ? 160 : duration));
+        }
+        return new StewEffects(effects);
+    }
+
+    private static String numberError(Object value, boolean nbt) {
+        return nbt ? "Not a number" : "Not a number: " + display(value, false);
+    }
+
+    private static String potionDiagnostic(Object value, boolean nbt) {
+        var fields = record(value);
+        if (fields == null || !fields.keySet().equals(Set.of("custom_effects"))) return null;
+        Object raw = fields.get("custom_effects");
+        List<?> effects = raw instanceof ListTag tag ? tag.elements() : raw instanceof List<?> list ? list : null;
+        if (effects == null || effects.size() != 1) return null;
+        var stage = record(effects.getFirst());
+        if (stage == null) return null;
+        String id = string(stage.get("id"));
+        if (id == null) return null;
+        if (stage.size() == 1 && MobEffects.find(id).isEmpty() && ScalarItemStacks.stockModelId(whole(id)))
+            return "Unknown registry key in ResourceKey[minecraft:root / minecraft:mob_effect]: " + whole(id);
+        var hidden = record(stage.get("hidden_effect"));
+        if (hidden == null || !hidden.keySet().equals(Set.of("duration")) || MobEffects.find(id).isEmpty()) return null;
+        var outer = new HashMap<>(stage);
+        outer.remove("hidden_effect");
+        return effectDetails(outer, nbt, true) != null && (hidden.get("duration") == null || intValue(hidden.get("duration"), nbt) == null)
+                ? numberError(hidden.get("duration"), nbt) : null;
+    }
+
+    private static PotionValue parsePotion(Object value, boolean nbt, boolean display) {
         String alone=string(value);
         if(alone!=null){
             String name=whole(alone);
             return StockPotionContents.index(name)<0?null:new PotionValue(name,List.of());
         }
         var fields = record(value);
-        if (fields == null || !fields.keySet().stream().allMatch(Set.of("potion","custom_effects")::contains)) return null;
+        var keys = display ? Set.of("potion", "custom_effects", "custom_color", "custom_name") : Set.of("potion", "custom_effects");
+        if (fields == null || !fields.keySet().stream().allMatch(keys::contains)) return null;
         if (fields.isEmpty()) return PotionValue.EMPTY;
         String potion=null;
         if(fields.containsKey("potion")){
@@ -1050,7 +1134,11 @@ public final class StockItemData {
             if(raw==null||StockPotionContents.index(whole(raw))<0)return null;
             potion=whole(raw);
         }
-        if(!fields.containsKey("custom_effects"))return new PotionValue(potion,List.of());
+        Integer color = fields.get("custom_color") == null ? null : intValue(fields.get("custom_color"), nbt);
+        if (fields.containsKey("custom_color") && color == null) return null;
+        String name = string(fields.get("custom_name"));
+        if (fields.containsKey("custom_name") && (name == null || name.length() > ScalarItemStacks.ITEM_LITERAL_UNITS)) return null;
+        if (!fields.containsKey("custom_effects")) return new PotionValue(potion, color, List.of(), name);
         var raw = fields.get("custom_effects");
         List<?> entries = raw instanceof ListTag tag ? tag.elements() : raw instanceof List<?> list ? list : null;
         if (entries == null || entries.size() > ScalarItemStacks.POTION_EFFECTS) return null;
@@ -1072,7 +1160,7 @@ public final class StockItemData {
             }
             effects.add(new PotionEffect(kind, first));
         }
-        return new PotionValue(potion,effects);
+        return new PotionValue(potion, color, effects, name);
     }
 
     private static Map<?,?> record(Object value) {

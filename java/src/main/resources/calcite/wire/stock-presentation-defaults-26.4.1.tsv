@@ -41,6 +41,9 @@ C	118	minecraft:provides_pottery_pattern
 C	17	minecraft:custom_model_data
 C	35	minecraft:tooltip_style
 C	74	minecraft:note_block_sound
+C	55	minecraft:potion_duration_scale
+C	56	minecraft:suspicious_stew_effects
+C	66	minecraft:ominous_bottle_amplifier
 S	0	minecraft:entity.allay.ambient_with_item
 S	1	minecraft:entity.allay.ambient_without_item
 S	2	minecraft:entity.allay.death
