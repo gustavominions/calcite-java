@@ -1,5 +1,6 @@
 package calcite.wire;
 
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -12,12 +13,14 @@ import static calcite.wire.PacketRegistry.Direction.CLIENTBOUND;
 import static calcite.wire.PacketRegistry.Direction.SERVERBOUND;
 import static calcite.wire.PlayPacketSupport.*;
 
-/** Pinned protocol 779 click prediction and incremental inventory repair bodies. */
+/** Pinned protocol 779 menu presentation and incremental inventory repair bodies. */
 public final class PlayContainerPackets {
     public static final int CLICK_ID = id(SERVERBOUND, "container_click");
     public static final int CLOSE_ID = id(SERVERBOUND, "container_close");
     private static final int CONTENT = id(CLIENTBOUND, "container_set_content");
     private static final int SLOT = id(CLIENTBOUND, "container_set_slot");
+    private static final int DATA = id(CLIENTBOUND,"container_set_data");
+    private static final int OPEN = id(CLIENTBOUND,"open_screen");
     private static final int CURSOR = id(CLIENTBOUND, "set_cursor_item");
     private static final int MAX_SLOTS = 128, MAX_COMPONENTS = 256;
 
@@ -67,6 +70,59 @@ public final class PlayContainerPackets {
         void write(PacketWriter writer, S value) throws ProtocolException;
     }
     public record SlotUpdate<S>(int container, int state, short slot, S stack) {}
+    /** Menu property IDs and values are signed shorts, not inventory state numbers. */
+    public record DataSlotUpdate(int container,short property,short value) {}
+
+    /** Only static title text: no style, commands, events, or contextual selectors. */
+    public sealed interface ScreenTitle permits LiteralTitle,TranslatedTitle {}
+    public record LiteralTitle(String text) implements ScreenTitle {
+        public LiteralTitle { Objects.requireNonNull(text); }
+    }
+    public record TranslatedTitle(String key) implements ScreenTitle {
+        public TranslatedTitle { Objects.requireNonNull(key); }
+    }
+    public record OpenScreen(int container,int menu,ScreenTitle title) {
+        public OpenScreen {
+            if(container<0||menu<0)throw new IllegalArgumentException("negative screen id");
+            Objects.requireNonNull(title);
+        }
+    }
+
+    public static byte[] writeOpenScreen(OpenScreen packet)throws ProtocolException {
+        NbtCodec.Tag title=switch(packet.title()){
+            case LiteralTitle t -> new NbtCodec.StringTag(t.text());
+            case TranslatedTitle t -> new NbtCodec.CompoundTag(Map.of("translate",new NbtCodec.StringTag(t.key())));
+        };
+        try{
+            return finish(new PacketWriter().varInt(OPEN).varInt(packet.container()).varInt(packet.menu())
+                    .raw(NbtCodec.writeNetwork(title)));
+        }catch(IOException failure){throw new ProtocolException("screen title encoding failed",failure);}
+    }
+
+    public static OpenScreen readOpenScreen(byte[] body)throws IOException {
+        var r=expect(body,OPEN);
+        int container=r.varInt(),menu=r.varInt();
+        if(container<0||menu<0)throw new ProtocolException("negative screen id");
+        var data=NbtCodec.readNetwork(r,NbtCodec.DEFAULT_LIMITS);
+        ScreenTitle title;
+        if(data instanceof NbtCodec.StringTag s)title=new LiteralTitle(s.value());
+        else if(data instanceof NbtCodec.CompoundTag c&&c.children().size()==1
+                &&c.children().get("translate") instanceof NbtCodec.StringTag key)title=new TranslatedTitle(key.value());
+        else throw new ProtocolException("unsupported screen title shape");
+        r.finish();
+        return new OpenScreen(container,menu,title);
+    }
+
+    public static byte[] writeDataSlot(DataSlotUpdate packet){
+        return new PacketWriter(10).varInt(DATA).varInt(packet.container()).i16(packet.property()).i16(packet.value()).toByteArray();
+    }
+
+    public static DataSlotUpdate readDataSlot(byte[] body)throws ProtocolException{
+        var r=expect(body,DATA);
+        var data=new DataSlotUpdate(r.varInt(),r.i16(),r.i16());
+        r.finish();
+        return data;
+    }
 
     /** Complete server-owned content; null denotes an empty stack. */
     public record ContentUpdate<S>(int container, int state, List<S> slots, S cursor) {

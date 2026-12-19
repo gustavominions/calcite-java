@@ -1,0 +1,31 @@
+module menu_presentation_fixture
+
+import chat.component.{Component}
+import protocol.play.{ClientboundContainerSetData, ClientboundOpenScreen}
+import protocol.state.{State}
+import protocol.wire.{Writer, write_packet}
+
+fn emit(w: own Writer) {
+    if let problem=w.problem() { panic(problem) }
+    let digits:[rune;16]=['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f']
+    var line=String()
+    for b in w.into_bytes() {
+        line.push(digits[usize(b/16)])
+        line.push(digits[usize(b&15)])
+    }
+    println(line)
+}
+
+pub fn main() {
+    var w=Writer.new()
+    write_packet(ClientboundOpenScreen{container_id:7,menu_type:13,title:Component.translatable("container.crafting",[])},State.Play,mut w)
+    emit(w)
+    var w2=Writer.new()
+    write_packet(ClientboundOpenScreen{container_id:300,menu_type:64,title:Component.literal("Cobblestone 🧱")},State.Play,mut w2)
+    emit(w2)
+    for (container,slot,value) in [(7,0i16,0i16),(300,3i16,700i16),(300,1i16,-1i16),(300,0i16,-32768i16)] {
+        var packet=Writer.new()
+        write_packet(ClientboundContainerSetData{container_id:container,slot:slot,value:value},State.Play,mut packet)
+        emit(packet)
+    }
+}
