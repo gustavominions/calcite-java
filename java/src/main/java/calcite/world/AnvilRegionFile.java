@@ -154,6 +154,25 @@ public final class AnvilRegionFile implements AutoCloseable {
         }
         return Optional.of(compression.decompress(body));
     }
+    /** Exact inline Anvil framing, for the detached stock recovery preflight and readback. */
+    synchronized Optional<byte[]> readInlineRecord(ChunkPos pos) throws IOException {
+        ensureOpen();
+        int location = locations[checkedSlot(pos)];
+        if (location == 0) return Optional.empty();
+        long start = (long) (location >>> 8) * SECTOR_BYTES;
+        var prefix = ByteBuffer.allocate(5);
+        readFully(file, prefix, start);
+        int bytes = prefix.getInt(0), codec = Byte.toUnsignedInt(prefix.get(4));
+        if ((codec & EXTERNAL_FLAG) != 0) throw new IOException("external Anvil record outside stock replay at " + pos);
+        if (bytes < 1 || bytes > (location & 255) * SECTOR_BYTES - 4)
+            throw new IOException("invalid inline Anvil record length at " + pos);
+        AnvilCompression.fromId(codec);
+        var record = ByteBuffer.allocate(bytes + 4);
+        record.put(prefix.array());
+        readFully(file, record, start + 5);
+        return Optional.of(record.array());
+    }
+
     synchronized Optional<byte[]> readFixture(ChunkPos pos) throws IOException {
         ensureOpen();
         if (fixtureDiagnostics == null) throw new IllegalStateException("not an isolated compatibility fixture");

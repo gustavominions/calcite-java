@@ -75,3 +75,20 @@ python3 tools/reference/verify-saved-writeback.py \
 This is a focused integration fixture, not the complete published
 `chunk_nbt` probe. No reference binaries, raw outputs or real save files
 are included.
+
+### Offline stock rescue replay
+
+`StockRescueReplay` is a package-private Linux test boundary, not a server
+startup path or CLI. It requires an exclusive existing `session.lock` on a
+private copy. The plan is rebuilt from the copy's current level and those
+same journal bytes on each open. Only existing private Anvil regions and
+inline effects are covered. Edited slots with external sidecars are refused
+before publication.
+
+The replay writes exact journal file payloads before region edits, checks
+the result by reopening the affected records, and leaves the journal and
+`.dat_old` untouched. Tests interrupt after an actual player-file replacement
+and after an actual terrain write. A fresh lease can continue those cases
+using the original journals. This does not verify power-loss durability,
+whole-region binary identity, rollback, journal retirement, or recovery
+at server startup.

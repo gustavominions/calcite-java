@@ -1,0 +1,194 @@
+package calcite.world;
+
+import calcite.wire.MinecraftProtocol;
+import calcite.wire.NbtCodec;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.HexFormat;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.TreeMap;
+
+import static calcite.wire.NbtCodec.*;
+
+public final class StockRescueReplayTest {
+    private static final String PLAYER = "players/data/0b4f7c5e-2c51-4d6e-9a43-3d2a5f1e6b70.dat";
+    private static final String ROOT = "dimensions/minecraft/overworld/";
+    private static final String SAVER = "journal-2.bin", THREAD = "entities-minecraft_overworld-1.bin";
+    private static final ChunkPos A = new ChunkPos(-3, 40), C = new ChunkPos(33, 7), E = new ChunkPos(1, 1),
+            F = new ChunkPos(2, 2), NEIGHBOR = new ChunkPos(34, 7), EMPTY_TERRAIN = new ChunkPos(0, 0);
+
+    public static void main(String[] args) throws Exception {
+        if (!Files.getFileStore(Path.of(System.getProperty("java.io.tmpdir"))).supportsFileAttributeView("unix")) {
+            System.out.println("stock rescue replay fixture needs Unix link counts");
+            System.exit(77);
+        }
+        var fixture = fixtures();
+        var journals = Map.of(SAVER, fixture.get(SAVER), THREAD, fixture.get(THREAD));
+        Path sandbox = Files.createTempDirectory("stock-rescue-copy-");
+        try {
+            Path world = seed(sandbox.resolve("world"), fixture);
+            var before = snapshot(world);
+            Path region = world.resolve(ROOT + "region");
+            byte[] rawNeighbor = readRecord(region, NEIGHBOR);
+            Path late = region.resolve(A.externalFilename());
+            Files.createDirectory(late);
+            try (var locked = StockRescueReplay.lockPrivateCopy(world)) {
+                refuses("session.lock is already held", () -> StockRescueReplay.lockPrivateCopy(world).close());
+                refuses("external Anvil path", () -> locked.apply("world", journals, 57));
+                sameTree(before, snapshot(world), "later sidecar refused before files or regions change");
+            }
+            Files.delete(late);
+            var linked = sandbox.resolve("linked-private-test-region.mca");
+            Files.createLink(linked, filename(region, A));
+            try (var locked = StockRescueReplay.lockPrivateCopy(world)) {
+                refuses("shared files", () -> locked.apply("world", journals, 57));
+                sameTree(before, snapshot(world), "hard-linked region refused before writes");
+            }
+            Files.delete(linked);
+            try (var locked = StockRescueReplay.lockPrivateCopy(world)) {
+                refuses("player UUID", () -> locked.apply("world", Map.of(SAVER, fixture.get("bad-player")), 57));
+                sameTree(before, snapshot(world), "unrelated valid plan records cannot hide bad early player data");
+                refuses("injected after first terrain record", () -> locked.apply("world", journals, 57, path -> {
+                    if (path.equals(ROOT + "region/r.1.0.mca")) throw new IOException("injected after first terrain record");
+                }));
+                refuses("close and inspect", () -> locked.apply("world", journals, 57));
+            }
+            same(fixture.get("level"), Files.readAllBytes(world.resolve("level.dat")), "level after interruption");
+            same(fixture.get("terrain-c"), readRecord(region, C), "first terrain record persisted");
+            require(!Arrays.equals(fixture.get("terrain-a"), readRecord(region, A)), "last region still unchanged");
+            try (var locked = StockRescueReplay.lockPrivateCopy(world)) {
+                require(locked.apply("world", journals, 57).equals(new StockRescueReplay.Applied(0, 1)),
+                        "reopen rereads actual level and replays only outstanding region");
+            }
+            same(fixture.get("player"), Files.readAllBytes(world.resolve(PLAYER)), "exact native player gzip");
+            same(fixture.get("level"), Files.readAllBytes(world.resolve("level.dat")), "exact native level gzip");
+            same(fixture.get("terrain-a"), readRecord(region, A), "exact native compressed terrain A");
+            same(fixture.get("terrain-c"), readRecord(region, C), "exact native compressed terrain C");
+            same(fixture.get("entity-e"), readRecord(world.resolve(ROOT + "entities"), E), "exact entity tie winner");
+            require(readRecord(world.resolve(ROOT + "entities"), F) == null, "entity deletion");
+            same(before.get(PLAYER + "_old"), Files.readAllBytes(world.resolve(PLAYER + "_old")),
+                    "native primary replay does not rotate player backup");
+            same(before.get("players/previous.dat"), Files.readAllBytes(world.resolve("players/previous.dat")),
+                    "unrelated player file");
+            same(before.get(ROOT + "region/r.0.0.mca"), Files.readAllBytes(filename(region, EMPTY_TERRAIN)),
+                    "entire empty-terrain region left untouched");
+            same(rawNeighbor, readRecord(region, NEIGHBOR), "same-region neighbor encoded bytes");
+            try (var file = AnvilRegionFile.openReadOnly(region, NEIGHBOR.regionX(), NEIGHBOR.regionZ())) {
+                same(terrain(NEIGHBOR), file.read(NEIGHBOR).orElseThrow(), "same-region neighbor contents");
+                require(file.timestamp(NEIGHBOR) == 21 && file.timestamp(C) == 57, "same-region neighbor timestamp");
+            }
+            var recovered = snapshot(world);
+            try (var locked = StockRescueReplay.lockPrivateCopy(world)) {
+                require(locked.apply("world", journals, 99).equals(new StockRescueReplay.Applied(0, 0)),
+                        "already applied stock records not republished");
+            }
+            sameTree(recovered, snapshot(world), "second reopen keeps all files unchanged");
+            same(before.get("journal-2.bin"), recovered.get("journal-2.bin"), "journal not retired or overwritten");
+            same(before.get(THREAD), recovered.get(THREAD), "thread journal not retired or overwritten");
+            Path fileCut = seed(sandbox.resolve("file-cut"), fixture);
+            try (var locked = StockRescueReplay.lockPrivateCopy(fileCut)) {
+                refuses("injected after player rename", () -> locked.apply("world", journals, 57, path -> {
+                    if (path.equals(PLAYER)) throw new IOException("injected after player rename");
+                }));
+            }
+            same(fixture.get("base"), Files.readAllBytes(fileCut.resolve("level.dat")), "base level remains after first rename");
+            same(fixture.get("player"), Files.readAllBytes(fileCut.resolve(PLAYER)), "player rename committed before terrain");
+            try (var locked = StockRescueReplay.lockPrivateCopy(fileCut)) {
+                require(locked.apply("world", journals, 57).equals(new StockRescueReplay.Applied(1, 4)),
+                        "same journal replays level, both region payloads and entity edits from base level");
+            }
+            same(fixture.get("terrain-a"), readRecord(fileCut.resolve(ROOT + "region"), A), "file-cut replay terrain");
+            System.out.println("StockRescueReplayTest: locked offline replay, native framed bytes, neighbor preservation and reopen after injected interruption");
+        } finally {
+            try (var files = Files.walk(sandbox)) {
+                for (var file : files.sorted(Comparator.reverseOrder()).toList()) Files.delete(file);
+            }
+        }
+    }
+
+    private static Map<String, byte[]> fixtures() throws IOException {
+        var result = new LinkedHashMap<String, byte[]>();
+        try (var in = StockRescueReplayTest.class.getResourceAsStream("rescue-plan-5141.txt")) {
+            for (var row : new String(in.readAllBytes(), StandardCharsets.US_ASCII).lines().toList()) {
+                int split = row.indexOf('=');
+                result.put(row.substring(0, split), HexFormat.of().parseHex(row.substring(split + 1)));
+            }
+        }
+        return result;
+    }
+
+    private static Path seed(Path world, Map<String, byte[]> fixture) throws IOException {
+        Files.createDirectories(world.resolve("players/data"));
+        Files.createFile(world.resolve("session.lock"));
+        Files.write(world.resolve("level.dat"), fixture.get("base"));
+        Files.write(world.resolve(SAVER), fixture.get(SAVER));
+        Files.write(world.resolve(THREAD), fixture.get(THREAD));
+        var first = RescueJournalFrames.read(fixture.get(SAVER)).batches().getFirst().records().getFirst();
+        require(first.key().equals(PLAYER), "pinned pre-replay player");
+        Files.write(world.resolve(PLAYER), first.payload());
+        Files.write(world.resolve(PLAYER + "_old"), first.payload());
+        Files.write(world.resolve("players/previous.dat"), fixture.get("player"));
+        var region = world.resolve(ROOT + "region");
+        for (var position : new ChunkPos[] {A, C, NEIGHBOR, EMPTY_TERRAIN}) write(region, position, terrain(position));
+        for (var position : new ChunkPos[] {E, F}) write(world.resolve(ROOT + "entities"), position,
+                NbtCodec.writeNamed(new Named("",new CompoundTag(Map.of(
+                        "Position", new IntArrayTag(new int[] {position.x(), position.z()}),
+                        "DataVersion", new IntTag(MinecraftProtocol.DATA_VERSION))))));
+        return world;
+    }
+
+    private static byte[] terrain(ChunkPos p) throws IOException {
+        return NbtCodec.writeNamed(new Named("", new CompoundTag(Map.of("DataVersion", new IntTag(MinecraftProtocol.DATA_VERSION),
+                "xPos", new IntTag(p.x()), "zPos", new IntTag(p.z()), "LastUpdate", new LongTag(1000)))));
+    }
+
+    private static Path filename(Path dir, ChunkPos p) {
+        return dir.resolve("r." + p.regionX() + "." + p.regionZ() + ".mca");
+    }
+
+    private static void write(Path dir, ChunkPos p, byte[] bytes) throws IOException {
+        try (var file = AnvilRegionFile.open(dir, p.regionX(), p.regionZ(), true)) {
+            file.write(p, bytes, AnvilCompression.STORED, 21);
+        }
+    }
+
+    private static byte[] readRecord(Path dir, ChunkPos p) throws IOException {
+        try (var file = AnvilRegionFile.openReadOnly(dir, p.regionX(), p.regionZ())) {
+            return file.readInlineRecord(p).orElse(null);
+        }
+    }
+
+    private static Map<String, byte[]> snapshot(Path world) throws IOException {
+        var result = new TreeMap<String, byte[]>();
+        try (var files = Files.walk(world)) {
+            for (var file : files.filter(Files::isRegularFile).toList())
+                result.put(world.relativize(file).toString(), Files.readAllBytes(file));
+        }
+        return result;
+    }
+
+    private static void sameTree(Map<String, byte[]> expected, Map<String, byte[]> actual, String message) {
+        require(expected.keySet().equals(actual.keySet()), message + " file set");
+        expected.forEach((key, bytes) -> same(bytes, actual.get(key), message + " at " + key));
+    }
+    private static void same(byte[] expected, byte[] actual, String message) {
+        require(Arrays.equals(expected, actual), message);
+    }
+    private static void require(boolean yes, String message) {
+        if (!yes) throw new AssertionError(message);
+    }
+    @FunctionalInterface private interface Attempt { void call() throws IOException; }
+    private static void refuses(String pattern, Attempt action) throws IOException {
+        try { action.call(); }
+        catch (IOException refused) {
+            require(refused.getMessage().contains(pattern), "unexpected refusal " + refused);
+            return;
+        }
+        throw new AssertionError("did not refuse " + pattern);
+    }
+}
