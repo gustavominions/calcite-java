@@ -191,6 +191,7 @@ final class FeatureRegion {
     FeatureFacts facts() { return facts; }
     boolean cold(String biome,Pos at) { return SurfaceTemperatures.at(surface,biome,at.x,at.y,at.z,sea)<.15f; }
     long seed() { return seed; }
+    int seaLevel() { return sea; }
     int nextStructureMobOrdinal(long position,int type) {
         return structureMobCounts.merge(new StructureMobKey(position,type),1,Integer::sum)-1;
     }

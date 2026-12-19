@@ -101,7 +101,7 @@ public final class JigsawPools {
                     if (liquid!=null) result.put("override_liquid_settings",new StringTag(liquid));
                 }
                 case FEATURE -> {
-                    result.put("feature",new StringTag(location));
+                    result.put("feature",processors==null?new StringTag(location):processors);
                     result.put("projection",projection);
                 }
                 case LIST -> {
@@ -281,7 +281,11 @@ public final class JigsawPools {
             default -> throw new IllegalArgumentException("pool projection");
         };
         if (map.containsKey("corner_constraint")) throw new IllegalArgumentException("corner constraints outside abandoned camp scope");
-        if (kind==Kind.FEATURE) return new Element(kind,id(map.get("feature")),End.INSTANCE,rigid,null,List.of());
+        if (kind==Kind.FEATURE) {
+            Object feature=map.get("feature");
+            if(feature instanceof String)return new Element(kind,id(feature),null,rigid,null,List.of());
+            return new Element(kind,null,FeaturePoolData.encode(feature),rigid,null,List.of());
+        }
         if (kind==Kind.LIST) {
             List<Element> children=list(map.get("elements")).stream().map(JigsawPools::element).map(child -> child.projected(rigid)).toList();
             if (children.isEmpty()) throw new IllegalArgumentException("empty list element");

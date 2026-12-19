@@ -18,10 +18,12 @@ final class TreeDecoration {
     private final int base,randA,randB,height,limit,upperLimit,lower,upper,middle,clipped;
     private final boolean bush,fancyCanopy,fancyTrunk,forking,acacia,spruce,pine,ignoreVines,three;
     private final CarverProviders.IntDraw radius,offset,canopyHeight;
-    private final List<Float> nests;
+    private final List<Map<?,?>> decorators;
+    private final FeatureProviders providers;
+    private final FeatureFacts facts;
 
     TreeDecoration(Map<?,?> raw,FeatureProviders providers,FeaturePredicates predicates,FeatureFacts facts) {
-        this.predicates=predicates;
+        this.predicates=predicates;this.providers=providers;this.facts=facts;
         var tr=SurfaceAssets.map(raw.get("trunk_placer"));
         var fo=SurfaceAssets.map(raw.get("foliage_placer"));
         var size=SurfaceAssets.map(raw.get("minimum_size"));
@@ -56,15 +58,13 @@ final class TreeDecoration {
         logs=Set.copyOf(facts.resolve("block","#minecraft:logs"));
         keepsLeaves=Set.copyOf(facts.resolve("block","#minecraft:prevents_nearby_leaf_decay"));
         snow=Set.copyOf(facts.resolve("block","#minecraft:snow"));
-        var bees=new ArrayList<Float>();
+        var parsed=new ArrayList<Map<?,?>>();
         for(var item:ClimateRouter.list(raw.get("decorators"))) {
             var dec=SurfaceAssets.map(item);
-            if(!kind(dec).equals("minecraft:beehive")) throw new UnsupportedOperationException("tree decorator not yet ported: "+kind(dec));
-            float chance=(float)SurfaceAssets.number(dec.get("probability"));
-            if(!Float.isFinite(chance)||chance<0||chance>1) throw new IllegalArgumentException("invalid hive chance");
-            bees.add(chance);
+            TreeDecorators.validate(kind(dec));
+            parsed.add(dec);
         }
-        nests=List.copyOf(bees);
+        decorators=List.copyOf(parsed);
     }
 
     boolean place(FeatureRegion world,WorldgenRandom random,Pos p) {
@@ -111,7 +111,11 @@ final class TreeDecoration {
         }
         if(trunks.isEmpty()&&leaves.isEmpty()) return false;
         trunks.sort(Comparator.comparingInt(Pos::y));
-        for(float chance:nests) beehive(world,random,chance,trunks,leaves,decorations);
+        for(var decorator:decorators) {
+            if(kind(decorator).equals("minecraft:beehive"))
+                beehive(world,random,TreeDecorators.chance(decorator,"probability"),trunks,leaves,decorations);
+            else TreeDecorators.place(decorator,providers,facts,world,random,trunks,leaves,decorations);
+        }
         finish(world,trunks,leaves,decorations);
         return true;
     }

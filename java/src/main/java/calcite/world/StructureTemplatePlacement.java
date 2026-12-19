@@ -20,6 +20,7 @@ final class StructureTemplatePlacement {
     private final FeatureFacts facts;
     private final FeatureRegion region;
     private final int cx,cz;
+    private final Map<String,PlacedBlockFeature> features=new HashMap<>();
 
     private record BlockAt(FeatureRegion.Pos pos,int state,CompoundTag data) {
         BlockAt(FeatureRegion.Pos pos,int state){this(pos,state,null);}
@@ -211,6 +212,17 @@ final class StructureTemplatePlacement {
         String kind=string(fields.get("element_type"));
         switch(kind) {
             case "minecraft:empty_pool_element" -> { return; }
+            case "minecraft:feature_pool_element" -> {
+                Tag feature=fields.get("feature");
+                Object definition=feature instanceof StringTag s?s.value():FeaturePoolData.decode(feature);
+                var level=region.level();
+                var bounds=new CarverProviders.Bounds(level.minY(),level.height(),region.seaLevel());
+                var placed=feature instanceof StringTag s
+                        ?features.computeIfAbsent(s.value(),key->new PlacedBlockFeature(key,facts,bounds))
+                        :new PlacedBlockFeature(definition,facts,bounds);
+                placed.place(region,random,new FeatureRegion.Pos(x,y,z));
+                return;
+            }
             case "minecraft:list_pool_element" -> {
                 for(Tag child:list(fields.get("elements"))) element(compound(child),x,y,z,turn,ignoreWater,random);
                 return;

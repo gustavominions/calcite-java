@@ -127,6 +127,13 @@ final class FeaturePredicates {
         String behavior=facts.survive(state);
         if("BlockBehaviour".equals(behavior)) return true;
         return switch(behavior) {
+            case "MossyCarpetBlock" -> {
+                int below=w.state(pos.move(0,-1,0));
+                if(FeatureFacts.property(state,"bottom","true")==state)
+                    yield !ChunkProperties.vanilla26_4_1().air(below);
+                yield FeatureFacts.blockId(below)==FeatureFacts.blockId(state)
+                        &&FeatureFacts.property(below,"bottom","true")==below;
+            }
             case "VegetationBlock" -> plantSoil(w,pos,state);
             case "DoublePlantBlock" -> {
                 int below=w.state(pos.move(0,-1,0));

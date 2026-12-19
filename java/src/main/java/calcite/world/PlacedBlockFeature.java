@@ -61,8 +61,11 @@ final class PlacedBlockFeature {
                     int state=provider.get(w,r,p);
                     if(state<0||!predicates.survives(w,p,state)) return false;
                     String block=FeatureFacts.block(state);
-                    if(block.equals("minecraft:pale_moss_carpet"))
-                        throw new UnsupportedOperationException("pale moss carpet feature placement not ported");
+                    if(block.equals("minecraft:pale_moss_carpet")) {
+                        MossCarpetPlacement.place(w,r,p);
+                        if(scheduled)w.schedule(false,FeatureFacts.blockId(w.state(p)),p,0);
+                        return true;
+                    }
                     int lower=FeatureFacts.property(state,"half","lower"),upper=FeatureFacts.property(state,"half","upper");
                     if(lower>=0&&upper>=0) {
                         var above=p.move(0,1,0);
