@@ -23,20 +23,34 @@ final class DensityExtended {
         if (cell <= 0) throw new IllegalArgumentException("positive surface cell height required");
         var upperRange=upper.range();
         TerrainNoise.Range range=upperRange==null?null:new TerrainNoise.Range(lower,Math.max((float)lower,upperRange.max()));
-        return new DirectDensitySlice.Root((density.axes()|upper.axes())&~2, range, (x, y, z) -> {
-            float u = upper.sampler().sample(x, y, z);
-            int top = (int) Math.floor((double) (u / (float) cell)) * cell;
-            if (top <= lower) return lower;
-            long steps = ((long) top - lower) / cell + 1;
-            if (steps > 2_000_000) throw new IllegalArgumentException("surface search exceeds limit");
-            for (long at = top; at >= lower; at -= cell)
-                if (density.sampler().sample(x, (int) at, z) > 0) return (float) at;
-            return lower;
-        });
+        return projectUniformAxes(new DirectDensitySlice.Root((density.axes()|upper.axes())&~2,range,new DirectDensitySlice.Sampler() {
+            @Override public float sample(int x,int y,int z) {
+                return search(x,z,upper.sampler().sample(x,y,z));
+            }
+
+            @Override public void beginVolume(TerrainNoise.Volume volume) {
+                if(volume.height()!=1) throw new IllegalArgumentException("Cannot sample with sizeY="+volume.height());
+                upper.sampler().beginVolume(volume);
+            }
+
+            @Override public float inVolume(int x,int y,int z) {
+                return search(x,z,upper.sampler().inVolume(x,y,z));
+            }
+
+            private float search(int x,int z,float upperY) {
+                int top=(int)Math.floor((double)(upperY/(float)cell))*cell;
+                if(top<=lower) return lower;
+                long steps=((long)top-lower)/cell+1;
+                if(steps>2_000_000) throw new IllegalArgumentException("surface search exceeds limit");
+                for(long at=top;at>=lower;at-=cell)
+                    if(density.sampler().sample(x,(int)at,z)>0) return (float)at;
+                return lower;
+            }
+        }));
     }
 
     static DirectDensitySlice.Root cache(DirectDensitySlice.Root child) {
-        return new DirectDensitySlice.Root(child.axes(), child.range(), new DirectDensitySlice.Sampler() {
+        return projectUniformAxes(new DirectDensitySlice.Root(child.axes(), child.range(), new DirectDensitySlice.Sampler() {
             private long key;
             private float held = Float.NaN;
             private TerrainNoise.Volume volume;
@@ -77,7 +91,7 @@ final class DensityExtended {
                 int i = index(x, y, z);
                 return i >= 0 ? values[i] : sample(x, y, z);
             }
-        });
+        }));
     }
 
     private enum Mode {
@@ -132,7 +146,10 @@ final class DensityExtended {
             range=modifyRange(range,ax);
             range=modifyRange(range,ay);
         }
-        var root=new DirectDensitySlice.Root(child.axes(),range,new UpscaleSampler(child.sampler(),ax,ay,az));
+        return projectUniformAxes(new DirectDensitySlice.Root(child.axes(),range,new UpscaleSampler(child.sampler(),ax,ay,az)));
+    }
+
+    private static DirectDensitySlice.Root projectUniformAxes(DirectDensitySlice.Root root) {
         // A uniform axis is sliced before interpolation, not averaged over equal coefficients.
         if((root.axes()&1)==0) root=DensityAxisSlice.Axis.X.compile(root,0);
         if((root.axes()&4)==0) root=DensityAxisSlice.Axis.Z.compile(root,0);
