@@ -32,8 +32,6 @@ public final class LegacyWorldgenSettings {
         if (from < 1519 || from >= 2550 || source.containsKey("dimensions") || source.containsKey("seed")
                 || source.containsKey("WorldGenSettings")) throw outside();
         String name = source.get("generatorName") instanceof StringTag text ? text.value().toLowerCase(Locale.ROOT) : "";
-        if (name.equals("buffet")) throw outside();
-
         Number oldSeed = number(source.get("RandomSeed"));
         var seed = new LongTag(oldSeed == null ? 0L : oldSeed.longValue());
         String setting = switch (name) {
@@ -42,13 +40,16 @@ public final class LegacyWorldgenSettings {
             default -> OVERWORLD;
         };
         // The 2832 biome fix consumes the old default/version and large-biome layer flags.
-        var overworld = name.equals("flat") ? LegacyFlatSettings.generator(source.get("generatorOptions"))
+        var buffet = name.equals("buffet") ? LegacyBuffetSettings.generator(seed.value(), source.get("generatorOptions")) : null;
+        var overworld = buffet != null ? buffet.generator()
+                : name.equals("flat") ? LegacyFlatSettings.generator(source.get("generatorOptions"))
                 : name.equals("debug_all_block_states") ? compound(Map.of("type", value("minecraft:debug")))
                 : noise(seed, setting, compound(Map.of("type", value(MULTI_NOISE), "preset", value(OVERWORLD))));
         var nether = noise(seed, "minecraft:nether",
                 compound(Map.of("type", value(MULTI_NOISE), "seed", seed, "preset", value("minecraft:nether"))));
         var end = noise(seed, "minecraft:end", compound(Map.of("type", value(END), "seed", seed)));
-        var dimensions = compound(Map.of(OVERWORLD, dimension(OVERWORLD, overworld),
+        var dimensions = compound(Map.of(OVERWORLD, dimension(buffet != null && buffet.caves()
+                        ? "minecraft:overworld_caves" : OVERWORLD, overworld),
                 NETHER, dimension(NETHER, nether), END, dimension(END, end)));
         var rebuilt = new LinkedHashMap<String, Tag>();
         rebuilt.put("seed", seed);

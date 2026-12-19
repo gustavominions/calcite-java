@@ -11,6 +11,7 @@ import java.util.TreeMap;
 /** The 1650 sign and written-book strict JSON fixes. */
 final class HistoricalLenientText {
     private HistoricalLenientText() {}
+    static Object parse(String text) { return new Reader(text).read(); }
     private static boolean crosses(int from,int to) { return from*10<1650&&to*10>=1650; }
 
     static void sign(Map<String,Tag> fields,int from,int to) {

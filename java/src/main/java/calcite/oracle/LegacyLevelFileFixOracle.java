@@ -4,6 +4,7 @@ import calcite.wire.NbtCodec.*;
 import calcite.world.CommandSnbtPrefix;
 import calcite.world.LegacyLevelMetadataPacking;
 import calcite.world.LegacyFlatOptions;
+import calcite.world.LegacyBuffetOptions;
 import calcite.world.LegacyWorldgenSettings;
 import calcite.world.SplitLevelMetadataFileFix;
 
@@ -12,12 +13,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
 
 /** Adds the supported boss label and stock worldgen datafixes before the metadata split. */
 final class LegacyLevelFileFixOracle {
-    private static final Set<String> LEGACY_PRESETS = Set.of("default", "default_1_1", "largebiomes", "amplified", "debug_all_block_states");
-
     private LegacyLevelFileFixOracle() {}
 
     record Result(SplitLevelMetadataFileFix.Plan plan, List<String> diagnostics) {}
@@ -40,13 +38,11 @@ final class LegacyLevelFileFixOracle {
                 var preset = compound.children().get("generatorName");
                 if (preset != null && !(preset instanceof StringTag)) throw outside();
                 String name = preset instanceof StringTag text ? text.value().toLowerCase(Locale.ROOT) : "default";
-                if ((!name.equals("flat") && !name.equals("buffet") && !LEGACY_PRESETS.contains(name))
-                        || compound.children().containsKey("legacy_custom_options")) throw outside();
                 // The 2550 preset is built after level preparation; its generate_features field is not renamed.
                 data.remove(settings);
                 data.put("world_gen_settings", switch (name) {
                     case "flat" -> flat(compound, from);
-                    case "buffet" -> LegacyBuffetWorldgen.level(compound, from);
+                    case "buffet" -> buffet(compound, from);
                     default -> LegacyWorldgenSettings.upgrade(compound, Math.max(1519, from));
                 });
             } else if (raw instanceof CompoundTag compound) data.put(settings, NoiseWorldgenDataFixOracle.upgrade(compound, from));
@@ -65,6 +61,17 @@ final class LegacyLevelFileFixOracle {
             input = FlatWorldgenDataFixOracle.with(input, "generatorOptions", LegacyFlatOptions.decode(text, from));
         } else if (raw != null && !(raw instanceof CompoundTag)) throw outside();
         return LegacyWorldgenSettings.upgrade(input, 1519);
+    }
+
+    private static CompoundTag buffet(CompoundTag input, int from) {
+        if (from < 1506 && input.children().get("generatorOptions") instanceof StringTag options) {
+            Tag decoded = LegacyBuffetOptions.decode(options.value());
+            var fields = new LinkedHashMap<>(input.children());
+            if (decoded == null) fields.remove("generatorOptions");
+            else fields.put("generatorOptions", decoded);
+            input = new CompoundTag(fields);
+        }
+        return LegacyWorldgenSettings.upgrade(input, Math.max(1519, from));
     }
 
     private static Tag boss(Tag tag, int from) {
