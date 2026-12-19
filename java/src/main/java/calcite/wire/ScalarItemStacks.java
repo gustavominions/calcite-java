@@ -49,7 +49,8 @@ public final class ScalarItemStacks {
         ENCHANTMENTS("enchantments", true), STORED_ENCHANTMENTS("stored_enchantments", true),
         BUNDLE_CONTENTS("bundle_contents", true), CONTAINER("container", true), PROFILE("profile", true),
         CUSTOM_NAME("custom_name", true), LORE("lore", true), FOOD("food", true), POTION_CONTENTS("potion_contents", true), BEES("bees", true), WRITABLE_BOOK("writable_book_content", true), WRITTEN_BOOK("written_book_content", true),
-        ITEM_NAME("item_name", true), ITEM_MODEL("item_model", true), RARITY("rarity", true), BREAK_SOUND("break_sound", true);
+        ITEM_NAME("item_name", true), ITEM_MODEL("item_model", true), RARITY("rarity", true), BREAK_SOUND("break_sound", true),
+        DYE("dye", true), DYED_COLOR("dyed_color", true), BASE_COLOR("base_color", true);
 
         private final String key;
         private final boolean extendedOnly;
@@ -57,7 +58,8 @@ public final class ScalarItemStacks {
         public String key() { return key; }
         public boolean enchantments() { return this == ENCHANTMENTS || this == STORED_ENCHANTMENTS; }
         private boolean structured() { return enchantments() || this == BUNDLE_CONTENTS || this == CONTAINER || this == PROFILE || this == CUSTOM_NAME || this == LORE || this == FOOD || this == POTION_CONTENTS || this == BEES || this == WRITABLE_BOOK || this == WRITTEN_BOOK || presentation(); }
-        private boolean presentation() { return this == ITEM_NAME || this == ITEM_MODEL || this == RARITY || this == BREAK_SOUND; }
+        private boolean presentation() { return this == ITEM_NAME || this == ITEM_MODEL || this == RARITY || this == BREAK_SOUND
+                    || this == DYE || this == DYED_COLOR || this == BASE_COLOR; }
     }
 
     private enum View { BASIC, SCALAR_LIMITS, STOCK_ENCHANTMENT, STOCK_BUNDLE, STOCK_CONTAINER, STOCK_DISPLAY, STOCK_LITERAL, STOCK_FOOD, STOCK_POTION, STOCK_LABEL, STOCK_HIVE, STOCK_BOOK, STOCK_PRESENTATION }
@@ -69,7 +71,7 @@ public final class ScalarItemStacks {
         }
     }
 
-    public sealed interface Value permits NumberValue, FlagValue, UnitValue, EnchantmentValue, BundleValue, ContainerValue, DisplayProfile, ItemLiteral, ItemLore, FoodValue, PotionValue, HiveOccupants, WritableBook, WrittenBook, ItemName, ItemModel, ItemRarity, BreakSound {}
+    public sealed interface Value permits NumberValue, FlagValue, UnitValue, EnchantmentValue, BundleValue, ContainerValue, DisplayProfile, ItemLiteral, ItemLore, FoodValue, PotionValue, HiveOccupants, WritableBook, WrittenBook, ItemName, ItemModel, ItemRarity, BreakSound, DyeColor, DyedColor {}
     /** The stock projection supports empty or a single stock entry; larger maps remain unsupported. */
     public record EnchantmentValue(int index, int level) implements Value {
         public static final EnchantmentValue EMPTY = new EnchantmentValue(-1, 0);
@@ -174,6 +176,22 @@ public final class ScalarItemStacks {
         }
     }
     public record BreakSound(int soundId) implements Value {}
+
+    public enum DyeColor implements Value {
+        WHITE, ORANGE, MAGENTA, LIGHT_BLUE, YELLOW, LIME, PINK, GRAY,
+        LIGHT_GRAY, CYAN, PURPLE, BLUE, BROWN, GREEN, RED, BLACK;
+
+        public String saved() { return name().toLowerCase(Locale.ROOT); }
+        public static DyeColor fromSaved(String name) {
+            for (var color : values()) if (color.saved().equals(name)) return color;
+            return null;
+        }
+        static DyeColor fromWire(int id) throws ProtocolException {
+            if (id < 0 || id >= values().length) throw new ProtocolException("unknown stock dye color");
+            return values()[id];
+        }
+    }
+    public record DyedColor(int rgb) implements Value {}
 
     public record FoodValue(int nutrition, float saturation, boolean canAlwaysEat) implements Value {}
     public record NumberValue(int value) implements Value {}
@@ -373,7 +391,7 @@ public final class ScalarItemStacks {
                     case DAMAGE, REPAIR_COST, MAX_STACK_SIZE, MAX_DAMAGE -> 5;
                     case UNBREAKABLE, WAXED -> 0;
                     case GLINT_OVERRIDE -> 1;
-                    case ENCHANTMENTS, STORED_ENCHANTMENTS, BUNDLE_CONTENTS, CONTAINER, PROFILE, CUSTOM_NAME, LORE, FOOD, POTION_CONTENTS, BEES, WRITABLE_BOOK, WRITTEN_BOOK, ITEM_NAME, ITEM_MODEL, RARITY, BREAK_SOUND ->
+                    case ENCHANTMENTS, STORED_ENCHANTMENTS, BUNDLE_CONTENTS, CONTAINER, PROFILE, CUSTOM_NAME, LORE, FOOD, POTION_CONTENTS, BEES, WRITABLE_BOOK, WRITTEN_BOOK, ITEM_NAME, ITEM_MODEL, RARITY, BREAK_SOUND, DYE, DYED_COLOR, BASE_COLOR ->
                             throw new ProtocolException("structured projection not allowed in creative frames");
                 };
                 var field = new PacketReader(r.bytes(r.count(maximum)));
@@ -401,6 +419,8 @@ public final class ScalarItemStacks {
             case ITEM_NAME -> readItemName(r);
             case ITEM_MODEL -> new ItemModel(r.string(MODEL_UNITS));
             case RARITY -> ItemRarity.fromWire(r.varInt());
+            case DYE, BASE_COLOR -> DyeColor.fromWire(r.varInt());
+            case DYED_COLOR -> new DyedColor(r.i32());
             case BREAK_SOUND -> {
                 int holder = r.varInt();
                 if (holder <= 0 || holder > presentation.sounds().size())
@@ -634,6 +654,8 @@ public final class ScalarItemStacks {
             }
             case ItemModel model -> w.string(model.id(), MODEL_UNITS);
             case ItemRarity rarity -> w.varInt(rarity.ordinal());
+            case DyeColor color -> w.varInt(color.ordinal());
+            case DyedColor color -> w.i32(color.rgb());
             case BreakSound sound -> {
                 if (sound.soundId() < 0 || sound.soundId() >= presentation.sounds().size())
                     throw new ProtocolException("break sound is not a named stock registry entry");
@@ -698,6 +720,8 @@ public final class ScalarItemStacks {
             case ITEM_NAME -> v instanceof ItemName n && itemNameAllowed(n);
             case ITEM_MODEL -> v instanceof ItemModel m && stockModelId(m.id());
             case RARITY -> v instanceof ItemRarity;
+            case DYE, BASE_COLOR -> v instanceof DyeColor;
+            case DYED_COLOR -> v instanceof DyedColor;
             case BREAK_SOUND -> v instanceof BreakSound sound && sound.soundId() >= 0;
         };
     }
@@ -800,6 +824,7 @@ public final class ScalarItemStacks {
             var hives = readHiveDefaults(count, typeCount, byId, ids);
             var writable = readBookDefaults(count, typeCount, byId, ids);
             var presentation = readPresentationDefaults(count, typeCount, byId, ids);
+            int dyes = 0;
             for (int i = 0; i < count; i++) {
                 var row = fields(in.readLine(), 9);
                 require(row[0].equals("I") && Integer.parseInt(row[1]) == i, "dense item network IDs");
@@ -831,9 +856,18 @@ public final class ScalarItemStacks {
                 defaults.put(Component.ITEM_MODEL, style.model());
                 defaults.put(Component.RARITY, style.rarity());
                 defaults.put(Component.BREAK_SOUND, style.sound());
+                // the pinned prototypes give each of the sixteen dye items its own color
+                var key = row[2];
+                if (key.startsWith("minecraft:") && key.endsWith("_dye")) {
+                    var dye = DyeColor.fromSaved(key.substring(10, key.length() - 4));
+                    require(dye != null, "typed stock dye prototype");
+                    defaults.put(Component.DYE, dye);
+                    dyes++;
+                }
                 items[i] = new ItemFacts(row[2], maxStack, maxDamage, defaults);
             }
-            require(items[air].key().equals("minecraft:air") && in.readLine() == null, "item fixture end");
+            require(dyes == DyeColor.values().length && items[air].key().equals("minecraft:air")
+                    && in.readLine() == null, "item fixture end");
             return new ScalarItemStacks(items, byId, ids, air, hives.beeType(), presentation);
         } catch (IOException | IllegalArgumentException e) {
             throw new IllegalStateException("Pinned scalar item defaults did not load", e);
@@ -887,7 +921,8 @@ public final class ScalarItemStacks {
             int soundCount = Integer.parseInt(header[4]);
             require(header[0].equals("R") && header[1].equals("26.4.1") && Integer.parseInt(header[2]) == items
                     && Integer.parseInt(header[3]) == typeCount && soundCount == 2049, "stock presentation fixture version");
-            for (var key : List.of(Component.ITEM_NAME, Component.ITEM_MODEL, Component.RARITY, Component.BREAK_SOUND))
+            for (var key : List.of(Component.ITEM_NAME, Component.ITEM_MODEL, Component.RARITY, Component.BREAK_SOUND,
+                    Component.DYE, Component.DYED_COLOR, Component.BASE_COLOR))
                 readComponent(in, key, typeCount, byId, ids);
             var sounds = new ArrayList<String>(soundCount);
             var soundIds = new LinkedHashMap<String,Integer>();
@@ -1033,7 +1068,7 @@ public final class ScalarItemStacks {
                 require(s.equals("true") || s.equals("false"), "boolean item default");
                 yield new FlagValue(Boolean.parseBoolean(s));
             }
-            case ENCHANTMENTS, STORED_ENCHANTMENTS, BUNDLE_CONTENTS, CONTAINER, PROFILE, CUSTOM_NAME, LORE, FOOD, POTION_CONTENTS, BEES, WRITABLE_BOOK, WRITTEN_BOOK, ITEM_NAME, ITEM_MODEL, RARITY, BREAK_SOUND -> throw new IllegalArgumentException("not a scalar default column");
+            case ENCHANTMENTS, STORED_ENCHANTMENTS, BUNDLE_CONTENTS, CONTAINER, PROFILE, CUSTOM_NAME, LORE, FOOD, POTION_CONTENTS, BEES, WRITABLE_BOOK, WRITTEN_BOOK, ITEM_NAME, ITEM_MODEL, RARITY, BREAK_SOUND, DYE, DYED_COLOR, BASE_COLOR -> throw new IllegalArgumentException("not a scalar default column");
         };
     }
 

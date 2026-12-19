@@ -208,6 +208,16 @@ public final class StockItemData {
                 if (rarity == null) return Read.unsupported("item rarity requires a stock enum name");
                 typed = ItemRarity.fromSaved(rarity);
                 if (typed == null) why = "Unknown element name: " + rarity;
+            } else if (type == Component.DYE || type == Component.BASE_COLOR) {
+                String color = string(value);
+                if (color == null) why = nbt ? "Not a string" : "Not a string: " + display(value, false);
+                else {
+                    typed = DyeColor.fromSaved(color);
+                    if (typed == null) why = "Unknown element name: " + color;
+                }
+            } else if (type == Component.DYED_COLOR) {
+                typed = readDyedColor(value, nbt);
+                if (typed == null) return Read.unsupported("dyed color requires a stock integer or RGB vector");
             } else if (type == Component.BREAK_SOUND) {
                 String sound = string(value);
                 int id = sound == null ? -1 : REGISTRY.stockBreakSoundId(whole(sound));
@@ -253,9 +263,25 @@ public final class StockItemData {
 
     private static boolean detachedOnly(Component type) {
         return switch (type) {
-            case FOOD, POTION_CONTENTS, BEES, WRITABLE_BOOK, WRITTEN_BOOK, ITEM_NAME, ITEM_MODEL, RARITY, BREAK_SOUND -> true;
+            case FOOD, POTION_CONTENTS, BEES, WRITABLE_BOOK, WRITTEN_BOOK, ITEM_NAME, ITEM_MODEL, RARITY, BREAK_SOUND, DYE, DYED_COLOR, BASE_COLOR -> true;
             default -> false;
         };
+    }
+
+    private static DyedColor readDyedColor(Object raw, boolean nbt) {
+        Integer number = intValue(raw, nbt);
+        if (number != null) return new DyedColor(number);
+        List<?> channels = raw instanceof ListTag list ? list.elements() : raw instanceof List<?> list ? list : null;
+        if (channels == null || channels.size() != 3) return null;
+        int rgb = 0xff000000;
+        for (int i = 0; i < 3; i++) {
+            Float channel = floatValue(channels.get(i), nbt);
+            if (channel == null) return null;
+            float scaled = channel * 255.0f;
+            if (!Float.isFinite(scaled) || Math.abs(scaled) > 65535.0f) return null;
+            rgb |= ((int) Math.floor(scaled) & 255) << (16 - i * 8);
+        }
+        return new DyedColor(rgb);
     }
 
     private static ItemName readItemName(Object value) {
@@ -315,6 +341,8 @@ public final class StockItemData {
                     case ItemName name -> name.saved();
                     case ItemModel model -> new StringTag(model.id());
                     case ItemRarity rarity -> new StringTag(rarity.saved());
+                    case DyeColor color -> new StringTag(color.saved());
+                    case DyedColor color -> new IntTag(color.rgb());
                     case BreakSound sound -> new StringTag(REGISTRY.stockBreakSoundName(sound.soundId()));
                     case ItemLore lore -> {
                         var entries = new ArrayList<Tag>(lore.lines().size());
@@ -465,6 +493,8 @@ public final class StockItemData {
             }
             case ItemModel model -> { return hashString(model.id()); }
             case ItemRarity rarity -> { return hashString(rarity.saved()); }
+            case DyeColor color -> { return hashString(color.saved()); }
+            case DyedColor color -> { return hash(new NumberValue(color.rgb())); }
             case BreakSound sound -> { return hashString(REGISTRY.stockBreakSoundName(sound.soundId())); }
             case ItemLiteral text -> {
                 if (text.siblings().isEmpty()) return hashString(text.text());

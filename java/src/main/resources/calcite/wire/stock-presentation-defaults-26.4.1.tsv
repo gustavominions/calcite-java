@@ -3,6 +3,9 @@ C	9	minecraft:item_name
 C	10	minecraft:item_model
 C	12	minecraft:rarity
 C	84	minecraft:break_sound
+C	47	minecraft:dye
+C	48	minecraft:dyed_color
+C	76	minecraft:base_color
 S	0	minecraft:entity.allay.ambient_with_item
 S	1	minecraft:entity.allay.ambient_without_item
 S	2	minecraft:entity.allay.death
