@@ -13,7 +13,7 @@ public final class PlayParticlePackets {
 
     public enum Layout {
         SIMPLE, BLOCK, INTEGER, DECIMAL, COLOR, GEYSER_IMPULSE, SPELL, DUST, DUST_TRANSITION,
-        BLOCK_VIBRATION, TRAIL, SHRIEK, ITEM_TEMPLATE
+        VIBRATION, TRAIL, SHRIEK, ITEM_TEMPLATE
     }
 
     /** Ordinals match the pinned original's stock particle_type registry. */
@@ -57,7 +57,7 @@ public final class PlayParticlePackets {
                 case EFFECT, INSTANT_EFFECT -> Layout.SPELL;
                 case DUST -> Layout.DUST;
                 case DUST_COLOR_TRANSITION -> Layout.DUST_TRANSITION;
-                case VIBRATION -> Layout.BLOCK_VIBRATION;
+                case VIBRATION -> Layout.VIBRATION;
                 case TRAIL -> Layout.TRAIL;
                 case SHRIEK -> Layout.SHRIEK;
                 case ITEM -> Layout.ITEM_TEMPLATE;
@@ -78,7 +78,7 @@ public final class PlayParticlePackets {
     public enum Randomization { DEFAULT, ALTERNATIVE, ALTERNATIVE_WITH_SPEED }
     private static final Randomization[] RANDOMIZATION = Randomization.values();
     public sealed interface Options permits Simple, Block, IntegerOption, Decimal, Color, GeyserImpulse,
-            Spell, Dust, DustTransition, BlockVibration, Trail, Shriek, ItemTemplate {}
+            Spell, Dust, DustTransition, BlockVibration, EntityVibration, Trail, Shriek, ItemTemplate {}
     public enum Simple implements Options { INSTANCE }
     /** A global block state ID, not a block type ID. */
     public record Block(int state) implements Options {
@@ -95,6 +95,7 @@ public final class PlayParticlePackets {
     public record BlockVibration(BlockPos target, int arrivalTicks) implements Options {
         public BlockVibration { Objects.requireNonNull(target); }
     }
+    public record EntityVibration(int entityId, float yOffset, int arrivalTicks) implements Options {}
     public record Trail(double targetX, double targetY, double targetZ, int color, int duration) implements Options {}
     public record Shriek(int delay) implements Options {}
     public record ItemTemplate(ScalarItemStacks.Stack stack) implements Options {
@@ -153,10 +154,11 @@ public final class PlayParticlePackets {
             case SPELL -> new Spell(r.i32(), r.f32());
             case DUST -> new Dust(r.i32(), r.f32());
             case DUST_TRANSITION -> new DustTransition(r.i32(), r.i32(), r.f32());
-            case BLOCK_VIBRATION -> {
-                if (r.varInt() != 0) throw new ProtocolException("unsupported vibration position source");
-                yield new BlockVibration(BlockPos.unpack(r.i64()), r.varInt());
-            }
+            case VIBRATION -> switch(r.varInt()) {
+                case 0 -> new BlockVibration(BlockPos.unpack(r.i64()),r.varInt());
+                case 1 -> new EntityVibration(r.varInt(),r.f32(),r.varInt());
+                default -> throw new ProtocolException("unknown vibration position source");
+            };
             case TRAIL -> new Trail(r.f64(), r.f64(), r.f64(), r.i32(), r.varInt());
             case SHRIEK -> new Shriek(r.varInt());
             case ITEM_TEMPLATE -> new ItemTemplate(ScalarItemStacks.builtin().stockTemplateCodec().read(r));
@@ -173,7 +175,8 @@ public final class PlayParticlePackets {
             case Spell ignored -> Layout.SPELL;
             case Dust ignored -> Layout.DUST;
             case DustTransition ignored -> Layout.DUST_TRANSITION;
-            case BlockVibration ignored -> Layout.BLOCK_VIBRATION;
+            case BlockVibration ignored -> Layout.VIBRATION;
+            case EntityVibration ignored -> Layout.VIBRATION;
             case Trail ignored -> Layout.TRAIL;
             case Shriek ignored -> Layout.SHRIEK;
             case ItemTemplate ignored -> Layout.ITEM_TEMPLATE;
@@ -191,6 +194,7 @@ public final class PlayParticlePackets {
             case Dust d -> w.i32(d.color()).f32(d.scale());
             case DustTransition d -> w.i32(d.from()).i32(d.to()).f32(d.scale());
             case BlockVibration v -> w.varInt(0).i64(v.target().pack()).varInt(v.arrivalTicks());
+            case EntityVibration v -> w.varInt(1).varInt(v.entityId()).f32(v.yOffset()).varInt(v.arrivalTicks());
             case Trail t -> w.f64(t.targetX()).f64(t.targetY()).f64(t.targetZ()).i32(t.color()).varInt(t.duration());
             case Shriek s -> w.varInt(s.delay());
             case ItemTemplate t -> ScalarItemStacks.builtin().stockTemplateCodec().write(w, t.stack());

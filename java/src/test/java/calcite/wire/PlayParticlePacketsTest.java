@@ -43,6 +43,7 @@ public final class PlayParticlePacketsTest {
         list.add(update(SCULK_CHARGE, new Decimal(-.25f), 10));
         list.add(update(CURRENT_DOWN, new Decimal(.5f), 10));
         list.add(update(BUBBLE_COLUMN_UP, new Decimal(.25f), 10));
+        list.add(update(VIBRATION, new EntityVibration(300,-.375f,145), 1));
         return List.copyOf(list);
     }
 
@@ -60,7 +61,7 @@ public final class PlayParticlePacketsTest {
                 .getResourceAsStream("/wire/particles-779.hex")), StandardCharsets.US_ASCII))) {
             nativeBodies = reader.lines().map(HexFormat.of()::parseHex).toList();
         }
-        check(nativeBodies.size() == 26 && typed.size() == 26, "native particle body count");
+        check(nativeBodies.size() == 27 && typed.size() == 27, "native particle body count");
         var types = java.util.EnumSet.noneOf(Type.class);
         for (int i = 0; i < typed.size(); i++) {
             var expected = typed.get(i); var data = nativeBodies.get(i);
@@ -88,6 +89,7 @@ public final class PlayParticlePacketsTest {
         denied(() -> decode(new PacketWriter().varInt(LEVEL).varInt(ITEM.ordinal()).toByteArray()));
         denied(() -> decode(new PacketWriter().varInt(LEVEL).varInt(BLOCK.ordinal()).varInt(-1).toByteArray()));
         denied(() -> decode(new PacketWriter().varInt(LEVEL).varInt(VIBRATION.ordinal()).varInt(1).toByteArray()));
+        denied(() -> decode(new PacketWriter().varInt(LEVEL).varInt(VIBRATION.ordinal()).varInt(2).toByteArray()));
         var invalidMode = nativeBodies.getFirst().clone();
         invalidMode[invalidMode.length - 1] = 3;
         denied(() -> decode(invalidMode));
@@ -96,7 +98,11 @@ public final class PlayParticlePacketsTest {
         var raw = update(SCULK_CHARGE, new Decimal(Float.intBitsToFloat(0x7fc12345)), 0);
         var preserved = (Decimal)decode(raw.encode()).particle().options();
         check(Float.floatToRawIntBits(preserved.value()) == 0x7fc12345, "raw option float bits");
-        System.out.println("Particles: 26 exact original bodies, " + simple + " no-option types, all stock IDs, 3 randomization modes");
+        var entityRaw=update(VIBRATION,new EntityVibration(128,Float.intBitsToFloat(0x80000000),0),1);
+        var entity=(EntityVibration)decode(entityRaw.encode()).particle().options();
+        check(entity.entityId()==128&&entity.arrivalTicks()==0&&Float.floatToRawIntBits(entity.yOffset())==0x80000000,
+                "raw entity offset and VarInt position-source fields");
+        System.out.println("Particles: 27 exact original bodies, " + simple + " no-option types, all stock IDs, 3 randomization modes");
     }
     private static Update update(Type t, Options o, int count) { return update(t, o, Randomization.DEFAULT, false, false, count); }
     private static Update update(Type t, Options o, Randomization r, boolean overrideLimiter, boolean always, int count) {

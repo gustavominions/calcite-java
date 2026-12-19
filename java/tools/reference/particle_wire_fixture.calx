@@ -70,4 +70,11 @@ pub fn main() {
     emit("sculk_charge",decimal(-0.25f32),0,false,false,10)
     emit("current_down",decimal(0.5f32),0,false,false,10)
     emit("bubble_column_up",decimal(0.25f32),0,false,false,10)
+    // EntityPositionSource option, as level.send_entity_vibration writes it.
+    var entity=Writer.new()
+    entity.varint(1)
+    entity.varint(300)
+    entity.f32(-0.375f32)
+    entity.varint(145)
+    emit("vibration",entity,0,false,false,1)
 }

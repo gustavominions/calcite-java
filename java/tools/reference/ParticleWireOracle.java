@@ -21,6 +21,7 @@ import net.minecraft.network.protocol.game.GameProtocols;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.gameevent.BlockPositionSource;
+import net.minecraft.world.level.gameevent.EntityPositionSource;
 
 public final class ParticleWireOracle {
     public static void main(String[] args) throws Exception {
@@ -42,9 +43,9 @@ public final class ParticleWireOracle {
                 Type.GEYSER,Type.GEYSER_PLUME,Type.GEYSER_BASE,Type.GEYSER_POOF,Type.DRAGON_BREATH,
                 Type.DUST,Type.DUST_COLOR_TRANSITION,Type.EFFECT,Type.INSTANT_EFFECT,
                 Type.ENTITY_EFFECT,Type.TINTED_LEAVES,Type.FLASH,Type.VIBRATION,Type.TRAIL,Type.SHRIEK,
-                Type.SCULK_CHARGE,Type.CURRENT_DOWN,Type.BUBBLE_COLUMN_UP));
+                Type.SCULK_CHARGE,Type.CURRENT_DOWN,Type.BUBBLE_COLUMN_UP,Type.VIBRATION));
         for (var t : Type.values()) if(t.layout() == Layout.SIMPLE) order.add(t);
-        int[] counts = {0,17,250,1,1,1,1,1,2,2,2,2,3,3,4,4,5,6,6,6,7,8,9,10,10,10};
+        int[] counts = {0,17,250,1,1,1,1,1,2,2,2,2,3,3,4,4,5,6,6,6,7,8,9,10,10,10,1};
         try (var in = new DataInputStream(Files.newInputStream(Path.of(args[0])))) {
             for (int i = 0; i < order.size(); i++) {
                 int n = in.readInt(); check(n > 32 && n < 256, "bounded fixture");
@@ -70,7 +71,7 @@ public final class ParticleWireOracle {
             }
             check(in.read() == -1, "no unexpected frames");
         }
-        stdout.println("Official 26.4.1 particles: " + registry.size() + " exact stock IDs, 26 native and "
+        stdout.println("Official 26.4.1 particles: " + registry.size() + " exact stock IDs, 27 native and "
                 + simple + " exhaustive simple packet bodies re-emitted unchanged.");
     }
     private static void options(int i, Type t, ParticleOptions p) {
@@ -84,8 +85,10 @@ public final class ParticleWireOracle {
             case DUST -> p instanceof DustParticleOptions q && q.getScale() == 1.25f;
             case DUST_TRANSITION -> p instanceof DustColorTransitionOptions q && q.getScale() == 2.5f;
             case COLOR -> p instanceof ColorParticleOption q && q.getBlue() == 1.0f;
-            case BLOCK_VIBRATION -> p instanceof VibrationParticleOption q && q.getArrivalInTicks() == 101
-                    && q.getDestination() instanceof BlockPositionSource source && source.pos().equals(new BlockPos(-8,-4,19));
+            case VIBRATION -> p instanceof VibrationParticleOption q && (i==26
+                    ? q.getArrivalInTicks()==145 && q.getDestination() instanceof EntityPositionSource
+                    : q.getArrivalInTicks()==101 && q.getDestination() instanceof BlockPositionSource source
+                            && source.pos().equals(new BlockPos(-8,-4,19)));
             case TRAIL -> p instanceof TrailParticleOption q && q.duration() == 47 && q.color() == 0x00998877
                     && q.target().x() == 10.125 && q.target().y() == 73.75 && q.target().z() == -11.5;
             case SHRIEK -> p instanceof ShriekParticleOption q && q.getDelay() == 130;
