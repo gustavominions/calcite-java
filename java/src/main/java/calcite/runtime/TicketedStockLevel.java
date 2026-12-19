@@ -29,6 +29,12 @@ public final class TicketedStockLevel implements AutoCloseable {
 
     public SavedChunkViewSource view(){check();return SavedChunkViewSource.ticketed(chunks);}
     boolean owns(SavedChunkViewSource view){check();return view.uses(chunks);}
+    java.util.List<ChunkPos> fullDemand(){
+        check();return graph.activeChunks().stream().filter(k->graph.fullDemand(k).isPresent()).map(ChunkPos::unpack).toList();
+    }
+    boolean ticking(ChunkPos at){check();return graph.tickingDemand(at.pack()).isPresent()&&chunks.full(at).isPresent();}
+    java.util.Optional<calcite.world.FreshStockLighting.Full> full(ChunkPos at){check();return chunks.full(at);}
+    boolean startWork(ChunkPos at,boolean start)throws java.io.IOException{check();return chunks.advance(at,start);}
 
     void enter(int entity,AuthoritativeMovement.Snapshot player){
         check();var at=position(player);

@@ -1,0 +1,82 @@
+package calcite.runtime;
+
+import calcite.game.BlockPos.ChunkPos;
+import calcite.game.ScheduledBlockTicks;
+import calcite.game.ScheduledBlockTicks.Owned;
+import calcite.game.ScheduledBlockTicks.Tick;
+import calcite.world.LevelData;
+import calcite.world.PreparedOverworldTick;
+import calcite.world.PreparedTickChecks;
+import calcite.world.SavedChunkTicks;
+import calcite.world.SavedWorldClocks;
+import java.io.IOException;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Objects;
+import java.util.Set;
+
+/** Owner-thread scheduled work for a ticketed level. Block and fluid callbacks mutate the live level. */
+public final class TicketedStockSimulation implements AutoCloseable {
+    public interface Hooks {
+        void block(Owned tick);
+        void fluid(Owned tick);
+        /** Persist dirty world data and these queues before the holder is released. */
+        void save(ChunkPos chunk,SavedChunkTicks.Queues queues,long gameTime)throws IOException;
+        default void beforeUnpack(ChunkPos chunk) {}
+        default void unavailable(calcite.world.ChunkPos chunk,IOException failure) {}
+    }
+    private final Thread owner=Thread.currentThread();
+    private final TicketedStockLevel level;
+    private final Hooks hooks;
+    private final ScheduledBlockTicks blocks=new ScheduledBlockTicks(),fluids=new ScheduledBlockTicks();
+    private final PreparedTickChecks checks=new PreparedTickChecks(blocks,fluids);
+    private final PreparedOverworldTick clock;
+    private final Set<ChunkPos> registered=new LinkedHashSet<>();
+    private boolean closed;
+
+    public TicketedStockSimulation(TicketedStockLevel level,LevelData metadata,SavedWorldClocks clocks,Hooks hooks){
+        this.level=Objects.requireNonNull(level);this.hooks=Objects.requireNonNull(hooks);
+        clock=new PreparedOverworldTick(metadata,clocks,blocks,fluids);
+    }
+    public long gameTime(){check();return clock.gameTime();}
+    public boolean scheduleBlock(Tick tick){check();return blocks.schedule(tick);}
+    public boolean scheduleFluid(Tick tick){check();return fluids.schedule(tick);}
+
+    /** Run once after the shared ticket graph settles and before connection ticks. */
+    public void tick(boolean runsNormally,boolean advanceTime,int newWorkBudget,java.util.function.LongConsumer functions)throws IOException{
+        check();if(newWorkBudget<0)throw new IllegalArgumentException("negative chunk work budget");
+        clock.advanceClocks(runsNormally,advanceTime);
+        clock.tickTime(runsNormally,functions);
+        var full=new LinkedHashSet<ChunkPos>();
+        for(var at:level.fullDemand()){
+            try{
+                if(level.startWork(at,newWorkBudget>0))newWorkBudget--;
+                if(level.full(at).isPresent())full.add(new ChunkPos(at.x(),at.z()));
+            }catch(IOException unavailable){hooks.unavailable(at,unavailable);}
+        }
+        for(var old:List.copyOf(registered))if(!full.contains(old))release(old);
+        for(var at:full)if(!registered.contains(at))checks.note(at);
+        checks.check(clock.gameTime(),new PreparedTickChecks.Work(){
+            public java.util.Optional<SavedChunkTicks.Queues> fullTicks(ChunkPos at){
+                return level.full(new calcite.world.ChunkPos(at.x(),at.z())).map(g->g.ticks());
+            }
+            public boolean sendable(ChunkPos at){return full.contains(at);}
+            public void registered(ChunkPos at){registered.add(at);}
+            public void beforeUnpack(ChunkPos at){hooks.beforeUnpack(at);}
+        });
+        var ticking=new HashSet<ChunkPos>();
+        for(var at:full)if(level.ticking(new calcite.world.ChunkPos(at.x(),at.z())))ticking.add(at);
+        clock.runScheduled(runsNormally,()->ticking,hooks::block,hooks::fluid);
+    }
+    private void release(ChunkPos at)throws IOException{
+        var b=blocks.save(at,clock.gameTime()).orElseThrow();
+        var f=fluids.save(at,clock.gameTime()).orElseThrow();
+        hooks.save(at,new SavedChunkTicks.Queues(b,f),clock.gameTime());
+        blocks.unload(at,clock.gameTime());fluids.unload(at,clock.gameTime());registered.remove(at);
+    }
+    private void check(){if(Thread.currentThread()!=owner||closed)throw new IllegalStateException("simulation owner scope");}
+    @Override public void close()throws IOException{
+        check();for(var at:List.copyOf(registered))release(at);closed=true;
+    }
+}

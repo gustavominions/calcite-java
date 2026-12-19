@@ -56,7 +56,8 @@ public final class FreshStockLighting {
             throw new IllegalArgumentException("invalid stock block entity coordinates");
         String kind=id.value();
         // These inventories and their loot seeds are never sent in chunk updates.
-        if(kind.equals("minecraft:chest")||kind.equals("minecraft:beehive"))return java.util.Optional.empty();
+        if(kind.equals("minecraft:chest")||kind.equals("minecraft:beehive")||kind.equals("minecraft:dispenser"))
+            return java.util.Optional.empty();
         var update=new LinkedHashMap<String,Tag>();
         switch(kind){
             case "minecraft:brushable_block" -> {if(f.containsKey("item"))update.put("item",f.get("item"));}
