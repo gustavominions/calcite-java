@@ -25,7 +25,8 @@ final class LiveResidentMobs {
             "minecraft:blaze",new Type(.6,1.8,20,true));
     record View(int entity,UUID uuid,String type,Vec3 position,Vec3 velocity,float yaw,boolean ground,
                 float health,int color,boolean sheared,boolean ageLocked,boolean baby,long hearts,long grazing,
-                long growthSequence,List<AnimalGrowth.Particle> growthParticles) {}
+                long growthSequence,List<AnimalGrowth.Particle> growthParticles,
+                long eggSequence,LiveItemEntities.ResidentSound eggSound) {}
     record Hit(int entity,UUID uuid,double fraction) {}
     record Target(int entity,UUID uuid,String type,Vec3 position,Aabb box,float health,int color,boolean sheared,
                   boolean baby) {}
@@ -38,10 +39,13 @@ final class LiveResidentMobs {
         final AnimalGrowth growth;
         final Random growthRandom;
         final SheepGrazing grazing;
+        final String chickenEgg;
+        final boolean jockey,silent;
         WorldgenRandom.Legacy sheepRandom;
-        Vec3 pos,velocity;float yaw,health;boolean ground;int age,death,wander,noAction,mateTicks;
-        long hearts,grazes,growthSequence;UUID mate;
+        Vec3 pos,velocity;float yaw,health;boolean ground;int age,death,wander,noAction,mateTicks,eggTime;
+        long hearts,grazes,growthSequence,eggSequence;UUID mate;
         List<AnimalGrowth.Particle> growthParticles=List.of();
+        LiveItemEntities.ResidentSound eggSound;
         double dx,dz;
         UUID target;
         int repath,attackDelay;
@@ -54,6 +58,11 @@ final class LiveResidentMobs {
             grazing=name.equals("minecraft:sheep")?new SheepGrazing():null;
             if(grazing!=null)sheepRandom=new WorldgenRandom.Legacy(uuid.getLeastSignificantBits());
             sheared=grazing!=null&&EntityNumbers.byteOr(original.children().get("Sheared"),0)!=0;
+            var fields=original.children();
+            chickenEgg=name.equals("minecraft:chicken")?eggFor(fields.get("variant")):null;
+            jockey=chickenEgg!=null&&EntityNumbers.byteOr(fields.get("IsChickenJockey"),0)!=0;
+            silent=EntityNumbers.byteOr(fields.get("Silent"),0)!=0;
+            if(chickenEgg!=null)eggTime=EntityNumbers.intOr(fields.get("EggLayTime"),6000+growthRandom.nextInt(6000));
         }
         ChunkPos column(){return ChunkPos.containing(pos.x(),pos.z());}
         boolean hostile(){return name.equals("minecraft:zombie")||name.equals("minecraft:blaze");}
@@ -68,7 +77,7 @@ final class LiveResidentMobs {
         }
         Aabb box(){double w=width()/2;return new Aabb(pos.x()-w,pos.y(),pos.z()-w,pos.x()+w,pos.y()+height(),pos.z()+w);}
         View view(){return new View(id,uuid,name,pos,velocity,yaw,ground,health,color,sheared,
-                growth!=null&&growth.locked(),baby(),hearts,grazes,growthSequence,growthParticles);}
+                growth!=null&&growth.locked(),baby(),hearts,grazes,growthSequence,growthParticles,eggSequence,eggSound);}
         CompoundTag save(){
             var f=new LinkedHashMap<String,Tag>(original.children());
             f.put("Pos",vector(pos));f.put("Motion",vector(velocity));
@@ -79,7 +88,19 @@ final class LiveResidentMobs {
                 f.put("Sheared",new ByteTag((byte)(sheared?1:0)));f.put("Color",new ByteTag((byte)color));
             }
             if(growth!=null)growth.saveFields(f);
+            if(chickenEgg!=null){
+                f.put("IsChickenJockey",new ByteTag((byte)(jockey?1:0)));
+                f.put("EggLayTime",new IntTag(eggTime));
+            }
             return new CompoundTag(f);
+        }
+        private static String eggFor(Tag variant){
+            String name=variant instanceof StringTag key?key.value():"minecraft:temperate";
+            return switch(name){
+                case "warm","minecraft:warm" -> "minecraft:brown_egg";
+                case "cold","minecraft:cold" -> "minecraft:blue_egg";
+                default -> "minecraft:egg";
+            };
         }
     }
     private final LiveItemEntities.World world;
@@ -217,6 +238,7 @@ final class LiveResidentMobs {
         var ticking=Set.copyOf(active);
         for(var m:List.copyOf(mobs.values())){
             m.growthParticles=List.of();
+            m.eggSound=null;
             var from=m.column();if(!ticking.contains(from))continue;
             if(m.health<=0){
                 dirty.add(from);
@@ -244,23 +266,32 @@ final class LiveResidentMobs {
             var ask=new Vec3(v.x()*.5+m.dx,vy,v.z()*.5+m.dz);
             var moved=world.moveBody(m.pos,ask,m.width(),m.height());
             var to=ChunkPos.containing(moved.position().x(),moved.position().z());
-            if(!world.available(to)){m.velocity=new Vec3(0,0,0);tickGrowth(m);m.age++;dirty.add(from);continue;}
+            if(!world.available(to)){m.velocity=new Vec3(0,0,0);tickAnimal(m,owner);m.age++;dirty.add(from);continue;}
             if(!from.equals(to))activate.at(to);
             m.pos=moved.position();m.ground=moved.onGround();
             var mv=moved.velocity();
             m.velocity=new Vec3(mv.x()*.91,m.ground?0:mv.y()*.98,mv.z()*.91);
-            tickGrowth(m);
+            tickAnimal(m,owner);
             m.age++;dirty.add(from);dirty.add(to);
             if(m.pos.y()<world.minY()-64){mobs.remove(m.uuid);deaths.addLast(m.id);}
         }
         players.clear();nearbyPlayers.clear();
     }
-    private void tickGrowth(Mob mob){
+    private void tickAnimal(Mob mob,LiveItemEntities owner)throws IOException{
         if(mob.growth==null)return;
         var tick=mob.growth.tick(true,mob.pos,(float)mob.width(),(float)mob.height(),mob.growthRandom);
         mob.growthParticles=tick.particles();
         if(!mob.growthParticles.isEmpty())mob.growthSequence++;
         if(mob.mate!=null&&!mob.canBreed())clearMate(mob);
+        if(mob.chickenEgg==null)return;
+        var v=mob.velocity;
+        if(!mob.ground&&v.y()<0)mob.velocity=new Vec3(v.x(),v.y()*.6,v.z());
+        if(mob.baby()||mob.jockey)return;
+        if(mob.eggTime>0&&--mob.eggTime>0)return;
+        if(!owner.layEgg(mob.pos,mob.chickenEgg))return;
+        float pitch=(mob.growthRandom.nextFloat()-mob.growthRandom.nextFloat())*.2f+1;
+        if(!mob.silent){mob.eggSound=owner.eggSound(mob.pos,pitch);mob.eggSequence++;}
+        mob.eggTime=6000+mob.growthRandom.nextInt(6000);
     }
     private boolean grazing(Mob mob,boolean breeding)throws IOException{
         var goal=mob.grazing;if(goal==null)return false;

@@ -60,6 +60,8 @@ final class LiveResidentMobTracker {
                 out.add(new PlayParticlePackets.Update(new PlayParticlePackets.Particle(type,PlayParticlePackets.Simple.INSTANCE),
                         false,false,at.x(),at.y(),at.z(),0,0,0,0,0,0,1,PlayParticlePackets.Randomization.DEFAULT).encode());
             }
+            if(mob.eggSound()!=null&&(old==null||old.eggSequence()!=mob.eggSequence())&&mob.eggSound().audible(viewer))
+                out.add(mob.eggSound().packet());
         }
         var removed=new ArrayList<Integer>();
         for(var old:known.values())if(!visible.containsKey(old.uuid()))removed.add(old.entity());

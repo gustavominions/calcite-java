@@ -182,6 +182,18 @@ public final class LiveItemEntities {
         return new Item(id,uuid,new CompoundTag(initial),new DroppedItem(saved,5,0,pickupDelay,owner,thrower),
                 position,velocity,(float)(Integer.toUnsignedLong((int)uuid.getLeastSignificantBits()) * (360.0 / 4294967296.0)),false,false);
     }
+    boolean layEgg(Vec3 at,String name)throws IOException{
+        check();
+        var column=columnOf(at);if(!world.available(column))return false;
+        var saved=StockItemData.toSavedPlay(new Stack(StockItemData.id(name),1,List.of()));
+        if(saved==null)return false;
+        activate(column);
+        var egg=createItem(null,saved,at,new Vec3(0,0,0),10);
+        var random=new WorldgenRandom.Legacy(egg.uuid.getLeastSignificantBits());
+        egg.velocity=new Vec3(random.nextDouble()*.2-.1,.2,random.nextDouble()*.2-.1);
+        items.put(egg.uuid,egg);dirty.add(column);pendingTransfers=true;
+        return true;
+    }
     /** Reserve all loot before the block edit, then publish it in the same owner turn. */
     final class BlockDrops {
         private final ChunkPos column;
@@ -328,10 +340,16 @@ public final class LiveItemEntities {
     ResidentSound milkSound(Vec3 player)throws IOException{
         check();return residentSoundAt(player,"minecraft:entity.cow.milk");
     }
+    ResidentSound eggSound(Vec3 at,float pitch)throws IOException{
+        check();return residentSoundAt(at,"minecraft:entity.chicken.egg",PlaySoundPackets.Source.NEUTRAL,pitch);
+    }
     private ResidentSound residentSoundAt(Vec3 at,String sound)throws IOException{
+        return residentSoundAt(at,sound,PlaySoundPackets.Source.PLAYERS,1);
+    }
+    private ResidentSound residentSoundAt(Vec3 at,String sound,PlaySoundPackets.Source source,float pitch)throws IOException{
         var holder=new PlaySoundPackets.Registered(ScalarItemStacks.builtin().stockBreakSoundId(sound));
-        var packet=new PlaySoundPackets.At(holder,PlaySoundPackets.Source.PLAYERS,
-                PlaySoundPackets.Position.fromBlocks(at.x(),at.y(),at.z()),1,1,nextResidentSoundSeed()).encode();
+        var packet=new PlaySoundPackets.At(holder,source,
+                PlaySoundPackets.Position.fromBlocks(at.x(),at.y(),at.z()),1,pitch,nextResidentSoundSeed()).encode();
         return new ResidentSound(at,packet);
     }
     ResidentSound shearSheep(LiveResidentMobs.Target target)throws IOException{
