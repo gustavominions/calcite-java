@@ -362,6 +362,13 @@ python3 tools/merge_parity_inventory.py --upstream "$PINNED_UPSTREAM" \
   --gate native-full linux-report.json windows-report.json
 ```
 
+For a single operating system, `--single-platform-inventory` joins
+disjoint probe reports without collapsing the per-case failure reasons or
+platform exclusions. Every sealed probe must be present exactly once, with
+the same recorded inputs and verified native receipt. It only reports
+observations; use the cross-platform merger above for parity gates.
+
+
 The merge counts a portable case only when both systems show a match, and
 a system-specific case only on its sealed system. It does not count an
 exclusion, an unselected probe or missing native evidence as a match. A

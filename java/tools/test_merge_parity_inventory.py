@@ -11,7 +11,7 @@ from merge_parity_inventory import (
     ARITHMETIC_DENSITY, ASSETS, AXES, DIRECT_DENSITY, FLAGS, FLAT_WORLDGEN_DATAFIX,
     LEGACY_PROGRESS_DATAFIX, LEGACY_WORLDGEN_DATAFIX, LITERAL_TEXT, MAP_DATAFIX, NOISE_WORLDGEN_DATAFIX,
     POST_LAYOUT_FILEFIX, POWER_DENSITY, PROGRESS_DATAFIX, ROUNDING_DENSITY, SAVED_DATAFIX, SCOREBOARD_DATAFIX,
-    SELECTOR_DENSITY, STRUCTURE_PALETTE_DATAFIX, SYSTEMS, UNARY_DENSITY, main, merge,
+    SELECTOR_DENSITY, STRUCTURE_PALETTE_DATAFIX, SYSTEMS, UNARY_DENSITY, main, merge, single_platform_inventory,
 )
 from parity_inventory import Axis, VERSION, sha
 
@@ -52,6 +52,38 @@ class MergeInventoryTest(unittest.TestCase):
         for axis in self.merged(self.report("linux"), self.report("windows")).values():
             self.assertTrue(axis["full_match"])
             self.assertEqual(axis["totals"], {"match": 3})
+
+    def test_single_platform_inventory_keeps_exact_counts_and_requires_complete_disjoint_shards(self):
+        probes = {**self.probes, "world": {"probe_version": 1, "hashes": {"chunk": "digest"}}}
+        scopes = {**self.scopes, ("world", "chunk"): SYSTEMS}
+
+        def shard(selected):
+            report = self.report("linux")
+            report["java_adapter"]["probes"]["world"] = 1
+            report["native_adapter"]["probes"]["world"] = 1
+            report["selected_probes"] = report["selected_native_probes"] = [selected]
+            axis = Axis()
+            for (probe, case), systems in scopes.items():
+                status = ("not_selected" if probe != selected else "platform_excluded" if "linux" not in systems
+                          else "match" if probe == "demo" else "java_unimplemented")
+                axis.add(probe, case, status)
+            report["axes"] = {axis_name: axis.report(4) for axis_name in AXES}
+            return report
+
+        demo, world = shard("demo"), shard("world")
+        result = single_platform_inventory([demo, world], {}, probes, scopes)
+        self.assertEqual(result["selected_probes"], ["demo", "world"])
+        self.assertFalse(result["server_parity_claim"])
+        for axis in result["axes"].values():
+            self.assertEqual(axis["totals"], {"match": 2, "java_unimplemented": 1, "platform_excluded": 1})
+            self.assertFalse(axis["full_match"])
+        with self.assertRaisesRegex(ValueError, "omit sealed probes"):
+            single_platform_inventory([demo], {}, probes, scopes)
+        with self.assertRaisesRegex(ValueError, "disjoint"):
+            single_platform_inventory([demo, demo, world], {}, probes, scopes)
+        wrong = dict(world, native_receipt_sha256="f" * 64)
+        with self.assertRaisesRegex(ValueError, "different replay metadata"):
+            single_platform_inventory([demo, wrong], {}, probes, scopes)
 
     def test_a_match_does_not_hide_a_same_platform_failure(self):
         for axis in self.merged(self.report("windows"), self.report("linux"),

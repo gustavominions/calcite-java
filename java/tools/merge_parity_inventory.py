@@ -188,10 +188,55 @@ def merge(reports, reference, expected, scopes):
             "axes": results, "server_parity_claim": False}
 
 
+def single_platform_inventory(reports, reference, expected, scopes):
+    """Rebuild one complete observed inventory from disjoint probe reports."""
+    reports = list(reports)
+    variable = {"axes", "selected_probes", "selected_native_probes", "verified_upstream_differences",
+                "gates", "requested_gate"}
+    common = None
+    seen = set()
+    axes = {axis: {"by_probe": {}, "remaining_cases": {}} for axis in AXES}
+    differences = []
+    for report in reports:
+        selected = set(report["selected_probes"])
+        require(selected and not selected & seen, "inventory shards must select disjoint probes")
+        require(set(report["selected_native_probes"]) == selected and report["native_build_receipt_verified"] is True
+                and digest(report.get("native_receipt_sha256")), "inventory shard needs a verified native receipt")
+        stable = {key: value for key, value in report.items() if key not in variable}
+        require(common is None or stable == common, "inventory shards have different replay metadata")
+        common = stable
+        system = report["replay_inputs"]["system"]
+        for axis, result in axes.items():
+            for probe in selected:
+                counts = report["axes"][axis]["by_probe"][probe]
+                expected_exclusions = sum(system not in scopes[probe, case] for case in expected[probe]["hashes"])
+                require(counts.get("platform_excluded", 0) == expected_exclusions, "inventory platform scope differs")
+                result["by_probe"][probe] = counts
+                if probe in report["axes"][axis]["remaining_cases"]:
+                    result["remaining_cases"][probe] = report["axes"][axis]["remaining_cases"][probe]
+        differences.extend(report.get("verified_upstream_differences", []))
+        seen.update(selected)
+    require(seen == expected.keys() and common is not None, "inventory shards omit sealed probes")
+    verified = merge(reports, reference, expected, scopes)
+    for axis, result in axes.items():
+        totals = Counter()
+        for counts in result["by_probe"].values():
+            totals.update(counts)
+        require(totals.get("not_selected", 0) == 0 and sum(totals.values()) == len(scopes)
+                and totals.get("match", 0) == verified["axes"][axis]["by_platform"][system].get("match", 0),
+                "inventory shard accounting differs")
+        result.update(totals=dict(totals), full_match=False, slice_match=False)
+    return {**common, "axes": axes, "selected_probes": sorted(seen), "selected_native_probes": sorted(seen),
+            "verified_upstream_differences": differences, "requested_gate": "observe", "gates": {"observe": True},
+            "server_parity_claim": False}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--upstream", type=Path, required=True)
     parser.add_argument("--gate", choices=("observe", "native-full", "vanilla-full"), default="observe")
+    parser.add_argument("--single-platform-inventory", action="store_true",
+                        help="Join complete disjoint probe shards and preserve observed case counts")
     parser.add_argument("reports", type=Path, nargs="+")
     args = parser.parse_args()
     try:
@@ -211,7 +256,10 @@ def main():
                 with opentext(path, "rt", encoding="utf-8") as src:
                     yield json.load(src)
 
-        result = merge(reports(), reference, expected, scopes)
+        require(not args.single_platform_inventory or args.gate == "observe",
+                "a single-platform inventory is observational; use the cross-platform merge for gates")
+        reducer = single_platform_inventory if args.single_platform_inventory else merge
+        result = reducer(reports(), reference, expected, scopes)
         print(json.dumps(result, indent=2, sort_keys=True))
         if args.gate == "observe":
             return 0
