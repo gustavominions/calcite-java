@@ -5,6 +5,7 @@ import calcite.wire.NbtCodec.CompoundTag;
 import calcite.wire.NbtCodec.IntTag;
 import calcite.world.CommandSnbtPrefix;
 import calcite.world.HistoricalPlayerMigration;
+import calcite.world.HistoricalScoreboard;
 import calcite.world.LegacyLevelMetadataPacking;
 import calcite.world.LegacyBuffetOptions;
 import calcite.world.LegacyFlatOptions;
@@ -40,8 +41,8 @@ final class SavedDataFixOracle {
             if (HistoricalTerrainDataFixOracle.interactive(decoded.root()))
                 throw new UnsupportedOperationException("interactive metadata is outside the logical level migration");
             try {
-                var fixed = LegacyLevelMetadataPacking.upgradeLevelFields(decoded.root(),decoded.version());
-                if (!fixed.equals(decoded.root())) return Map.of("snbt",CommandSnbtPrefix.print(fixed));
+                var fixed = LegacyLevelMetadataPacking.upgradeLogicalLevelFields(decoded.root(),decoded.version());
+                if (fixed.endOptions() || !fixed.data().equals(decoded.root())) return Map.of("snbt",fixed.snbt());
                 throw new UnsupportedOperationException("no logical level migration");
             } catch (LegacyBuffetOptions.MalformedOptions | LegacyFlatOptions.MalformedOptions malformed) {
                 return Map.of("loads",false);
@@ -95,8 +96,10 @@ final class SavedDataFixOracle {
         if (!type.startsWith(PREFIX) || !SavedDataMigration.supports(type.substring(PREFIX.length())))
             throw new UnsupportedOperationException("outside the SNBT saved-data migration slice");
         var decoded = decode(input, blobs);
-        var fixed = SavedDataMigration.upgrade(type.substring(PREFIX.length()), decoded.root(), decoded.version(), MinecraftProtocol.DATA_VERSION);
-        return Map.of("snbt", CommandSnbtPrefix.print(fixed.data()));
+        try {
+            var fixed = SavedDataMigration.upgrade(type.substring(PREFIX.length()), decoded.root(), decoded.version(), MinecraftProtocol.DATA_VERSION);
+            return Map.of("snbt", CommandSnbtPrefix.print(fixed.data()));
+        } catch (HistoricalScoreboard.LoadFailure rejected) { return Map.of("loads",false); }
     }
 
     private static CompoundTag bossLabels(Input input) {

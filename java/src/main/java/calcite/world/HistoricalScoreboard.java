@@ -25,6 +25,10 @@ public final class HistoricalScoreboard {
 
     private HistoricalScoreboard() {}
 
+    public static final class LoadFailure extends UnsupportedOperationException {
+        private LoadFailure(String message) { super(message); }
+    }
+
     /** Upgrade saved scoreboard fields to the current format. */
     public static CompoundTag upgrade(CompoundTag root, int version, int to) {
         int from = Math.max(1343, version);
@@ -49,8 +53,12 @@ public final class HistoricalScoreboard {
 
     private static CompoundTag labels(CompoundTag data, int from, String... keys) {
         var fields = new LinkedHashMap<>(data.children());
-        for (String key : keys) fields.computeIfPresent(key, (ignored, tag) -> HistoricalTextLabels.upgrade(tag, from,
-                from < 1514 && key.equals("DisplayName")));
+        for (String key : keys) fields.computeIfPresent(key, (ignored, tag) -> {
+            boolean literal = from < 1514 && key.equals("DisplayName");
+            if (!literal && HistoricalItemText.rejectedPrimitive(tag,from,5125))
+                throw new LoadFailure("legacy scoreboard label does not read as text");
+            return HistoricalTextLabels.upgrade(tag,from,literal);
+        });
         return new CompoundTag(fields);
     }
 
@@ -124,7 +132,7 @@ public final class HistoricalScoreboard {
         if (!(data instanceof CompoundTag slots)) return data;
         var changed = new LinkedHashMap<String, Tag>();
         slots.children().forEach((key, value) -> {
-            if (changed.put(slotName(key), value) != null) throw outside();
+            if (changed.put(slotName(key), value) != null) throw new LoadFailure("duplicate historical scoreboard display slot");
         });
         return new CompoundTag(changed);
     }
@@ -135,7 +143,4 @@ public final class HistoricalScoreboard {
         return key;
     }
 
-    private static UnsupportedOperationException outside() {
-        return new UnsupportedOperationException("outside the historical scoreboard migration slice");
-    }
 }

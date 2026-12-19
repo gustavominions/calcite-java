@@ -186,6 +186,19 @@ final class NbtInspection {
     }
 
     private static void print(Tag tag, StringBuilder out) {
+        print(tag,out,null,null);
+    }
+
+    /** Only an inspection result can show an End member; it never enters a CompoundTag. */
+    static String printLogicalEndMember(CompoundTag root,String compound,String member) {
+        if (!(root.children().get(compound) instanceof CompoundTag nested) || nested.children().containsKey(member))
+            throw new IllegalArgumentException("cannot render logical End member");
+        var out = new StringBuilder();
+        print(root,out,compound,member);
+        return out.toString();
+    }
+
+    private static void print(Tag tag,StringBuilder out,String compound,String member) {
         switch (tag) {
             case End ignored -> out.append("END");
             case ByteTag b -> out.append(b.value()).append('b');
@@ -206,7 +219,9 @@ final class NbtInspection {
             case CompoundTag map -> {
                 out.append('{');
                 boolean comma = false;
-                for (var entry : new TreeMap<>(map.children()).entrySet()) {
+                var ordered = new TreeMap<>(map.children());
+                if (member != null && compound == null) ordered.put(member,End.INSTANCE);
+                for (var entry : ordered.entrySet()) {
                     if (comma) out.append(',');
                     comma = true;
                     String key = entry.getKey();
@@ -214,7 +229,8 @@ final class NbtInspection {
                         out.append(key);
                     else quote(out,key);
                     out.append(':');
-                    print(entry.getValue(),out);
+                    if (key.equals(compound)) print(entry.getValue(),out,null,member);
+                    else print(entry.getValue(),out);
                 }
                 out.append('}');
             }

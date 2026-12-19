@@ -17,8 +17,16 @@ public final class LegacyBuffetOptions {
     }
 
     public static Tag decode(String text) {
+        return decode(text,false);
+    }
+
+    static Tag decodeLogical(String text) {
+        return decode(text,true);
+    }
+
+    private static Tag decode(String text,boolean logical) {
         Object value;
-        try { value = HistoricalLenientText.parse(text); }
+        try { value = logical ? HistoricalLenientText.parseExact(text) : HistoricalLenientText.parse(text); }
         catch (HistoricalLenientText.Failure failed) {
             if (failed.syntax() == null) throw failed;
             throw new MalformedOptions("com.google.gson.JsonSyntaxException: "+failed.syntax());

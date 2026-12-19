@@ -57,8 +57,23 @@ public final class LegacyLevelMetadataPacking {
 
     /** The logical level migration; leaves the source DataVersion and embedded player unchanged. */
     public static CompoundTag upgradeLevelFields(CompoundTag input,int from) {
-        if (from >= SAVED_DATA_PREPARATION) return input;
+        var fixed = upgradeLogicalLevelFields(input,from);
+        if (fixed.endOptions()) throw new UnsupportedOperationException("level buffet options need a logical End member");
+        return fixed.data();
+    }
+
+    public record LogicalLevel(CompoundTag data,boolean endOptions) {
+        public String snbt() {
+            return endOptions ? NbtInspection.printLogicalEndMember(data,"world_gen_settings","generatorOptions")
+                    : NbtInspection.print(data);
+        }
+    }
+
+    /** Detached level migration which can display a logical End without writing invalid NBT. */
+    public static LogicalLevel upgradeLogicalLevelFields(CompoundTag input,int from) {
+        if (from >= SAVED_DATA_PREPARATION) return new LogicalLevel(input,false);
         CompoundTag source = input;
+        boolean endOptions = false;
         if (from < 1506 && input.children().get("generatorName") instanceof StringTag generator) {
             var fields = new HashMap<>(input.children());
             Tag options = fields.get("generatorOptions");
@@ -66,18 +81,16 @@ public final class LegacyLevelMetadataPacking {
                 String text = options instanceof StringTag flat ? flat.value() : "";
                 fields.put("generatorOptions",LegacyFlatOptions.decode(text,Math.max(1343,from)));
             } else if (generator.value().equalsIgnoreCase("buffet") && options instanceof StringTag buffet) {
-                // The logical native compound can render End here; normal file NBT cannot hold End as a member.
-                if (buffet.value().isBlank())
-                    throw new UnsupportedOperationException("level buffet options need a logical End member");
                 Tag decoded;
-                try { decoded = LegacyBuffetOptions.decode(buffet.value()); }
+                try { decoded = LegacyBuffetOptions.decodeLogical(buffet.value()); }
                 catch (LegacyBuffetOptions.MalformedOptions malformed) { throw malformed; }
                 catch (IllegalArgumentException unsupported) {
                     throw new UnsupportedOperationException("outside the logical buffet parser");
                 }
-                if (decoded == null)
-                    throw new UnsupportedOperationException("level buffet options need a logical End member");
-                fields.put("generatorOptions",decoded);
+                if (decoded == null) {
+                    fields.remove("generatorOptions");
+                    endOptions = true;
+                } else fields.put("generatorOptions",decoded);
             }
             source = new CompoundTag(fields);
         }
@@ -85,7 +98,12 @@ public final class LegacyLevelMetadataPacking {
         if (level.get("CustomBossEvents") instanceof CompoundTag events)
             level.put("CustomBossEvents", SavedBossEventsMigration.upgradeEvents(events, from, SAVED_DATA_PREPARATION));
         SplitLevelMetadataFileFix.prepare(level);
-        return new CompoundTag(level);
+        if (endOptions && level.get("world_gen_settings") instanceof CompoundTag worldgen) {
+            var settings = new HashMap<>(worldgen.children());
+            settings.remove("generatorOptions");
+            level.put("world_gen_settings",new CompoundTag(settings));
+        } else endOptions = false;
+        return new LogicalLevel(new CompoundTag(level),endOptions);
     }
 
     private static Map<String, Tag> packFields(CompoundTag input, int from) {
