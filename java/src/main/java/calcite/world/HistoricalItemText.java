@@ -49,6 +49,17 @@ public final class HistoricalItemText {
         throw new UnsupportedOperationException("unknown JSON text value");
     }
 
+    /** 4290 rejects flattened numeric and boolean text without evaluating text events. */
+    public static boolean rejectedPrimitive(Tag raw,int from,int to) {
+        if (!crosses(from,to,4290) || !(raw instanceof StringTag text)) return false;
+        try {
+            Object parsed = HistoricalLenientText.parse(text.value());
+            return parsed instanceof JsonReader.NumberToken || parsed instanceof Boolean;
+        } catch (IllegalArgumentException invalidJson) {
+            return false;
+        }
+    }
+
     /** Upgrade one text value, retaining the source where JSON cannot be read. */
     public static Tag text(Tag raw,int from,int to) {
         if (to < 4290 || to == from) return raw;

@@ -2,6 +2,7 @@ package calcite.oracle;
 
 import calcite.wire.NbtCodec.CompoundTag;
 import calcite.wire.NbtCodec.IntTag;
+import calcite.wire.NbtCodec.LongTag;
 import calcite.world.LegacyBuffetOptions;
 import calcite.world.LegacyFlatOptions;
 import calcite.world.CommandSnbtPrefix;
@@ -108,15 +109,33 @@ final class PostLayoutFileFixOracle {
         try {
             packed = LegacyLevelFileFixOracle.pack(fixture.files.get(backup ? BACKUP : LEVEL));
         } catch (LegacyBuffetOptions.MalformedOptions | LegacyFlatOptions.MalformedOptions rejected) {
-            fixture.files.forEach((name,tag) -> put(fixture.tree,name,tag));
-            fixture.tree.put("world/session.lock", Map.of("path","world/session.lock","text","☃"));
-            var lines = new ArrayList<>(startup);
-            lines.add("INFO Starting upgrade for world \"world\"");
-            return Map.of("threw",rejected.getMessage(),"lines",lines,"tree",List.copyOf(fixture.tree.values()));
+            return failure(fixture,startup,List.of(),rejected.getMessage());
+        } catch (EmbeddedLevelPlayerOracle.Failure rejected) {
+            return failure(fixture,startup,rejected.lines(),rejected.getMessage());
         }
         var plan = packed.plan();
         plan.savedData().forEach((name, tag) -> put(fixture.tree, name, tag));
         return upgrade(fixture.tree, plan.level(), plan.info(), startup, packed.diagnostics());
+    }
+
+    private static Map<String,Object> failure(Fixture fixture,List<String> startup,List<String> diagnostics,String message) {
+        fixture.files.forEach((name,tag) -> {
+            // filefix's on-disk transcript normalizes the current level's clock even if it rolls back.
+            if (name.equals(LEVEL) && tag.children().get("Data") instanceof CompoundTag level
+                    && level.children().containsKey("LastPlayed")) {
+                var fields = new LinkedHashMap<>(level.children());
+                fields.put("LastPlayed",new LongTag(0));
+                var root = new LinkedHashMap<>(tag.children());
+                root.put("Data",new CompoundTag(fields));
+                tag = new CompoundTag(root);
+            }
+            put(fixture.tree,name,tag);
+        });
+        fixture.tree.put("world/session.lock", Map.of("path","world/session.lock","text","☃"));
+        var lines = new ArrayList<>(startup);
+        lines.add("INFO Starting upgrade for world \"world\"");
+        lines.addAll(diagnostics);
+        return Map.of("threw",message,"lines",lines,"tree",List.copyOf(fixture.tree.values()));
     }
 
     private static Fixture readLegacy(Map<String, Object> input, List<byte[]> blobs) {

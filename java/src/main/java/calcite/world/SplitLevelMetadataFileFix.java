@@ -9,6 +9,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.Function;
 
 /** Metadata preparation (4771) and extraction (4772). */
 public final class SplitLevelMetadataFileFix {
@@ -33,8 +34,18 @@ public final class SplitLevelMetadataFileFix {
         }
     }
 
+    public record PlayerExtraction(Tag uuid, Optional<CompoundTag> nilFile) {}
+
     /** Plans replacement tags only, given the decoded level file and no existing sidecar files. */
     public static Plan plan(CompoundTag levelFile, long now) {
+        return plan(levelFile, now, player -> {
+            var extracted = EmbeddedPlayerFileFix.plan(player);
+            return new PlayerExtraction(extracted.uuid(), extracted.nilFile());
+        });
+    }
+
+    /** The embedded player uses its own version, regardless of the enclosing level. */
+    public static Plan plan(CompoundTag levelFile, long now, Function<Tag, PlayerExtraction> playerMigration) {
         if (!(levelFile.children().get("Data") instanceof CompoundTag original)) throw outside();
         int from = ChunkSidecarNbt.version(original, -1);
         if (from < 4770 || from >= LAYOUT) throw outside();
@@ -55,7 +66,7 @@ public final class SplitLevelMetadataFileFix {
         }
         var player = level.remove("Player");
         if (player != null) {
-            var extracted = EmbeddedPlayerFileFix.plan(player);
+            var extracted = playerMigration.apply(player);
             level.put("singleplayer_uuid", extracted.uuid());
             extracted.nilFile().ifPresent(state -> saved.put(EmbeddedPlayerFileFix.NIL_PATH, state));
         }

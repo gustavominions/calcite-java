@@ -51,6 +51,8 @@ final class WorldFolderLegacyItems {
     private static final Set<String> KNOWN_PLAIN=Set.of("stone","stick","firework_rocket","written_book","writable_book","enchanted_book",
             "chest","trapped_chest","shulker_box","banner","air");
     private static final Set<String> UNSUPPORTED_TAGS=Set.of("BlockStateTag","ChargedProjectiles","CustomModelData");
+    private static final Set<String> NAMEABLE_BE=Set.of("banner","beacon","brewing_stand","chest","dispenser","dropper",
+            "enchanting_table","furnace","hopper","shulker_box","trapped_chest");
     private WorldFolderLegacyItems() {}
 
     /** The input hook emits its warnings before the first sequential datafix runs. */
@@ -65,7 +67,8 @@ final class WorldFolderLegacyItems {
         String key=whole(item.value());
         if(tag.children().containsKey("BlockEntityTag") && !key.equals(M+"air")) {
             boolean resolved=Set.of(M+"chest",M+"trapped_chest",M+"banner").contains(key)
-                    || version>=704 && key.equals(M+"shulker_box");
+                    || version>=704 && key.equals(M+"shulker_box")
+                    || version>=813 && shulkerItem(key);
             if(!resolved) warnings.add("Unable to resolve BlockEntity for ItemStack: "+key);
             if(tag.children().get("BlockEntityTag") instanceof CompoundTag e && e.children().get("Items") instanceof ListTag nested)
                 for(Tag t:nested.elements()) if(t instanceof CompoundTag child) inspect(child,warnings,version,depth+1);
@@ -86,12 +89,22 @@ final class WorldFolderLegacyItems {
                     checkedUuid(uuid.value());
             }
     }
-    private static void checkedUuid(String value) {
-        try { UUID.fromString(value); }
-        catch(IllegalArgumentException bad) { throw new OriginalFailure("java.lang.IllegalArgumentException: Invalid UUID string: "+value); }
+    private static UUID checkedUuid(String value) {
+        try { return UUID.fromString(value); }
+        catch(NumberFormatException bad) {
+            // The datafix's historical substring parser names an empty group explicitly.
+            if (bad.getMessage() == null || bad.getMessage().isEmpty())
+                throw new OriginalFailure("java.lang.NumberFormatException: For input string: \"\" under radix 16");
+            throw new OriginalFailure(bad.toString());
+        }
+        catch(IllegalArgumentException bad) { throw new OriginalFailure(bad.toString()); }
     }
 
     static Tag componentize(CompoundTag raw,int version,int depth) {
+        return componentize(raw,version,depth,MinecraftProtocol.DATA_VERSION);
+    }
+
+    static Tag componentize(CompoundTag raw,int version,int depth,int target) {
         if(depth>16) throw unsupported("legacy item component depth");
         var fields=fresh(raw.children());
         if(!(fields.get("id") instanceof StringTag id) || !fields.containsKey("Count"))
@@ -115,26 +128,34 @@ final class WorldFolderLegacyItems {
             if(stack.take("EntityTag") instanceof CompoundTag entity && entity.children().get("id") instanceof StringTag e) {
                 var body=fresh(entity.children());
                 String name=whole(e.value().toLowerCase(java.util.Locale.ROOT));
-                if(version<108 && body.get("UUID") instanceof StringTag oldUuid) {
-                    checkedUuid(oldUuid.value());
-                    throw unsupported("legacy egg entity UUID conversion");
-                }
-                if(!name.startsWith(M) || !CLASSIC_EGGS.containsValue(name.substring(10)) || body.size()!=1)
+                if(!name.startsWith(M) || !CLASSIC_EGGS.containsValue(name.substring(10))
+                        || body.size()!=1 && !(version<108 && body.size()==2 && body.get("UUID") instanceof StringTag))
                     throw unsupported("older egg entity payload");
+                if(version<108 && body.get("UUID") instanceof StringTag oldUuid) {
+                    UUID parsed=checkedUuid(oldUuid.value());
+                    long most=parsed.getMostSignificantBits(),least=parsed.getLeastSignificantBits();
+                    body.remove("UUID");
+                    if (most!=0 && least!=0) body.put("UUID",new IntArrayTag(new int[] {
+                            (int)(most>>>32),(int)most,(int)(least>>>32),(int)least}));
+                    else {
+                        body.put("UUIDMost",new LongTag(most));
+                        body.put("UUIDLeast",new LongTag(least));
+                    }
+                }
                 item=name+"_spawn_egg";
                 body.put("id",new StringTag(name));
                 stack.put("entity_data",new CompoundTag(body));
             } else throw unsupported("legacy egg item without a recognized entity type");
         } else {
             if(item.equals(M+"fireworks") && version<1452) item=M+"firework_rocket";
-            if(!item.startsWith(M) || !KNOWN_PLAIN.contains(item.substring(10)))
+            if(!item.startsWith(M) || !KNOWN_PLAIN.contains(item.substring(10)) && !shulkerItem(item))
                 throw unsupported("legacy item name "+item);
             if(itemDamage!=0) throw unsupported("legacy nonzero base item damage");
             numberComponent(stack,"Damage","damage");
             numberComponent(stack,"RepairCost","repair_cost");
             if(stack.tag.containsKey("EntityTag")) throw unsupported("entity tag on a non-egg legacy item");
             if(stack.tag.containsKey("BlockEntityTag"))
-                item=block(stack,item,version,depth);
+                item=block(stack,item,version,depth,target);
             if(item.equals(M+"written_book")||item.equals(M+"writable_book")) book(stack,item,version);
             if(item.equals(M+"firework_rocket")) fireworks(stack);
         }
@@ -164,10 +185,10 @@ final class WorldFolderLegacyItems {
         Tag attributes=stack.take("AttributeModifiers");
         if(attributes!=null) {
             for(var entry:HistoricalItemAttributes.legacy(attributes,version,(hideFlags & 2)!=0,
-                    MinecraftProtocol.DATA_VERSION).entrySet())
+                    target).entrySet())
                 stack.components=with(stack.components,entry.getKey(),entry.getValue());
         }
-        stack.components=fresh(HistoricalItemTooltips.upgrade(stack.components,3818,MinecraftProtocol.DATA_VERSION));
+        stack.components=fresh(HistoricalItemTooltips.upgrade(stack.components,3818,target));
         if(stack.tag.keySet().stream().anyMatch(UNSUPPORTED_TAGS::contains))
             throw unsupported("unported historical item tag");
         if(stack.odd!=null) stack.put("custom_data",stack.odd);
@@ -182,10 +203,45 @@ final class WorldFolderLegacyItems {
         return new CompoundTag(copy(fields));
     }
 
-    private static String block(OldStack stack,String item,int version,int depth) {
+    private static boolean shulkerItem(String id) {
+        if(id.equals(M+"shulker_box") || id.equals(M+"silver_shulker_box")) return true;
+        return COLORS.stream().anyMatch(color -> id.equals(M+color+"_shulker_box"));
+    }
+
+    /** 1458 re-reads an entity with an empty name and visits its typed legacy block-entity items. */
+    static boolean holdsNameableBlockEntity(Tag tag,int depth) {
+        if (depth>16) throw unsupported("legacy nameable block entity tree depth");
+        if (tag instanceof ListTag list) {
+            for (Tag element:list.elements()) if(holdsNameableBlockEntity(element,depth+1)) return true;
+        } else if (tag instanceof CompoundTag map) {
+            var fields=map.children();
+            if (fields.containsKey("calcite:unread")) return false;
+            if (fields.get("id") instanceof StringTag item && fields.containsKey("Count")
+                    && fields.get("tag") instanceof CompoundTag data
+                    && data.children().get("BlockEntityTag") instanceof CompoundTag block) {
+                String kind=block.children().get("id") instanceof StringTag id ? whole(id.value()) : whole(item.value());
+                if (shulkerItem(kind)) kind=M+"shulker_box";
+                if (kind.startsWith(M) && NAMEABLE_BE.contains(kind.substring(M.length()))) return true;
+            }
+            for (var e:fields.entrySet())
+                if (!e.getKey().startsWith("calcite:") && holdsNameableBlockEntity(e.getValue(),depth+1)) return true;
+        }
+        return false;
+    }
+
+    private static String block(OldStack stack,String item,int version,int depth,int target) {
         if(!(stack.tag.get("BlockEntityTag") instanceof CompoundTag map))
             throw unsupported("legacy item block entity is not a map");
         var e=fresh(map.children());
+        if (version < 813 && item.equals(M+"shulker_box") && e.containsKey("Color")) {
+            boolean typed = e.get("id") instanceof StringTag id && whole(id.value()).equals(M+"shulker_box");
+            if (typed || version >= 704) {
+                int index = value(e.remove("Color"),0) % 16;
+                if (index < 0) throw new OriginalFailure(
+                        "java.lang.ArrayIndexOutOfBoundsException: Index "+index+" out of bounds for length 16");
+                item = M+(index==8?"silver":color(index))+"_shulker_box";
+            }
+        }
         if(item.equals(M+"banner")) {
             int base=value(e.remove("Base"),0);
             int dye=version<1452?15-(base&15):base;
@@ -206,14 +262,14 @@ final class WorldFolderLegacyItems {
                 }
                 stack.put("banner_patterns",tags(patterns));
             }
-        } else if(item.equals(M+"chest") || item.equals(M+"trapped_chest") || item.equals(M+"shulker_box")) {
+        } else if(item.equals(M+"chest") || item.equals(M+"trapped_chest") || shulkerItem(item)) {
             if(e.remove("Items") instanceof ListTag list) {
                 var kept=new ArrayList<Tag>();
                 for(Tag raw:list.elements()) {
                     if(!(raw instanceof CompoundTag prior)) throw unsupported("legacy nested item shape");
                     var itemFields=fresh(prior.children());
                     int slot=value(itemFields.remove("Slot"),0)&255;
-                    Tag nested=componentize(new CompoundTag(itemFields),version,depth+1);
+                    Tag nested=componentize(new CompoundTag(itemFields),version,depth+1,target);
                     var slotted=new HashMap<String,Tag>();slotted.put("slot",new IntTag(slot));slotted.put("item",nested);
                     kept.add(new CompoundTag(slotted));
                 }
@@ -227,11 +283,12 @@ final class WorldFolderLegacyItems {
             if(e.get("CustomName") instanceof StringTag name) e.put("CustomName",text(name,version<1458));
             if(e.keySet().stream().anyMatch(k -> Set.of("LootTable","LootTableSeed").contains(k)))
                 throw unsupported("legacy item container loot");
-            e.put("id",new StringTag(item.equals(M+"trapped_chest")?M+"chest":item));
+            e.put("id",new StringTag(item.equals(M+"trapped_chest")?M+"chest"
+                    :shulkerItem(item)?M+"shulker_box":item));
             if(e.size()>1) stack.put("block_entity_data",new CompoundTag(e));
         } else throw unsupported("legacy item block entity type "+item);
         stack.take("BlockEntityTag");
-        return item;
+        return item.equals(M+"silver_shulker_box") ? M+"light_gray_shulker_box" : item;
     }
 
     private static ListTag numericEnchantments(ListTag list) {

@@ -52,8 +52,8 @@ final class LegacyLevelFileFixOracle {
                 data.put(settings, HistoricalWorldgenSettings.upgrade(compound, Math.max(2551, from), 4541));
             } else diagnostics.add("ERROR Not a map: " + CommandSnbtPrefix.print(raw));
         }
-        return new Result(SplitLevelMetadataFileFix.plan(new CompoundTag(Map.of("Data", new CompoundTag(data))), 0),
-                List.copyOf(diagnostics));
+        return new Result(SplitLevelMetadataFileFix.plan(new CompoundTag(Map.of("Data", new CompoundTag(data))), 0,
+                player -> EmbeddedLevelPlayerOracle.extract(player,diagnostics)), List.copyOf(diagnostics));
     }
 
     private static List<String> dimensionsReadError(CompoundTag settings) {

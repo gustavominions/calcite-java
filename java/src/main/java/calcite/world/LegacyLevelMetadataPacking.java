@@ -27,12 +27,16 @@ public final class LegacyLevelMetadataPacking {
                 var options = data.children().get("generatorOptions");
                 if (version < 1506 ? options instanceof StringTag : options == null || options instanceof CompoundTag) return version;
             }
-            if (version >= 1343 && version < 1519 && data.children().get("generatorName") instanceof StringTag name) {
+            // A non-compound player is rejected at extraction, including from ordinary old levels.
+            Tag player = data.children().get("Player");
+            boolean cannotReadPlayer = player != null && !(player instanceof CompoundTag);
+            if ((version >= 1343 || cannotReadPlayer && version >= 99)
+                    && version < 1519 && data.children().get("generatorName") instanceof StringTag name) {
                 var options = data.children().get("generatorOptions");
-                if (name.value().equalsIgnoreCase("flat")
+                if (version >= 1343 && name.value().equalsIgnoreCase("flat")
                         && (options == null || version < 1506 && options instanceof StringTag
                         || version >= 1506 && options instanceof CompoundTag)) return version;
-                if (name.value().equalsIgnoreCase("default") && !data.children().containsKey("Player")
+                if (name.value().equalsIgnoreCase("default") && (player == null || cannotReadPlayer)
                         && (options == null || options instanceof StringTag text && text.value().isEmpty())) return version;
             }
         }

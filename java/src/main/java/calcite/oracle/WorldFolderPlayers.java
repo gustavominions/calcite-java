@@ -10,6 +10,7 @@ import calcite.world.HistoricalEquipmentFix;
 import calcite.world.HistoricalAttributeFix;
 import calcite.world.HistoricalVillageEraFix;
 import calcite.world.HistoricalItemAttributes;
+import calcite.world.HistoricalItemText;
 import calcite.world.HistoricalItemTooltips;
 import calcite.world.HistoricalModernData;
 import calcite.world.HistoricalEraPipeline;
@@ -33,18 +34,22 @@ final class WorldFolderPlayers {
     private static final Set<String> UNPORTABLE_ENTITY=Set.of("AttributesModifiers",
             "Riding","ActiveEffects","CustomPotionEffects","Effects","Armor","Trident","BoundingBox");
 
-    private final int version;
+    private final int version, target;
     private final List<String> warnings=new ArrayList<>();
-    private WorldFolderPlayers(int version) { this.version=version; }
+    private WorldFolderPlayers(int version,int target) { this.version=version; this.target=target; }
 
     static Upgrade upgrade(CompoundTag data) {
+        return upgrade(data,MinecraftProtocol.DATA_VERSION);
+    }
+
+    static Upgrade upgrade(CompoundTag data,int target) {
         if(data==null) return unchanged(null);
         var fields=data.children();
         int version=WorldFolderOracle.rawInt(fields.get("DataVersion"),-1);
-        if(version>=MinecraftProtocol.DATA_VERSION) return unchanged(data);
+        if(version>=target) return unchanged(data);
         if(version>=5023 && fields.keySet().stream().noneMatch(TYPED::contains) && !fields.containsKey("abilities"))
             return unchanged(data);
-        var converter=new WorldFolderPlayers(Math.max(version,99));
+        var converter=new WorldFolderPlayers(Math.max(version,99),target);
         try {
             return new Upgrade(converter.player(data),List.copyOf(converter.warnings),null,null);
         } catch(OriginalFailure failure) {
@@ -56,14 +61,16 @@ final class WorldFolderPlayers {
         var fields=fresh(data.children());
         if(version<3818) WorldFolderLegacyItems.readWarnings(fields,warnings,version);
         if(version<108) WorldFolderLegacyItems.readEntityUuidFields(fields);
+        if(version<135 && target>=135) WorldFolderLegacyItems.readWarnings(fields,warnings,135);
+        if(version<1022 && target>=1022) WorldFolderLegacyItems.readWarnings(fields,warnings,1022);
         for(String key:UNPORTABLE_PLAYER) if(fields.containsKey(key)) throw unported("player field "+key);
         if(version>=1519 && version<2537) {
             fields=fresh(HistoricalVillageEraFix.player(new CompoundTag(fields),version,2537).children());
         } else if(version<2514) {
-            fields=fresh(HistoricalEntityUuids.player(new CompoundTag(fields),version,MinecraftProtocol.DATA_VERSION).children());
+            fields=fresh(HistoricalEntityUuids.player(new CompoundTag(fields),version,target).children());
         }
         fields=fresh(HistoricalAttributeFix.upgrade(new CompoundTag(fields),null,
-                version>=1519&&version<2537?2537:version,MinecraftProtocol.DATA_VERSION).children());
+                version>=1519&&version<2537?2537:version,target).children());
         if(version<2537 && fields.get("Dimension") instanceof IntTag d) {
             fields.put("Dimension",new StringTag(d.value()==-1?"minecraft:the_nether":d.value()==1?"minecraft:the_end":"minecraft:overworld"));
         }
@@ -93,7 +100,7 @@ final class WorldFolderPlayers {
         for(String slotList:List.of("Inventory","EnderItems"))
             if(fields.containsKey(slotList)) fields.put(slotList,mapped(fields.get(slotList),v -> item(v,0)));
         if(version<4312)
-            fields=fresh(HistoricalEquipmentFix.player(new CompoundTag(fields),version,MinecraftProtocol.DATA_VERSION).children());
+            fields=fresh(HistoricalEquipmentFix.player(new CompoundTag(fields),version,target).children());
         if(version<4888 || fields.keySet().stream().anyMatch(TYPED::contains)) fields=copy(fields);
         return new CompoundTag(fields);
     }
@@ -101,7 +108,7 @@ final class WorldFolderPlayers {
     private Tag entity(Tag raw,int depth) {
         if(depth>16) throw unported("entity tree depth");
         if(version>=4769) {
-            Tag fixed=HistoricalModernData.entity(raw,version,MinecraftProtocol.DATA_VERSION);
+            Tag fixed=HistoricalModernData.entity(raw,version,target);
             return modernEntityRecord(fixed,depth);
         }
         if(!(raw instanceof CompoundTag entity)) return raw;
@@ -139,14 +146,18 @@ final class WorldFolderPlayers {
             if(m.get("id") instanceof StringTag renamed)id=renamed.value();
             remainingVersion=2537;
         } else if(version<2516)
-            m=fresh(HistoricalEntityUuids.entity(new CompoundTag(m),id,version,MinecraftProtocol.DATA_VERSION).children());
-        m=fresh(HistoricalAttributeFix.upgrade(new CompoundTag(m),id,remainingVersion,MinecraftProtocol.DATA_VERSION).children());
+            m=fresh(HistoricalEntityUuids.entity(new CompoundTag(m),id,version,target).children());
+        m=fresh(HistoricalAttributeFix.upgrade(new CompoundTag(m),id,remainingVersion,target).children());
         if(version<4290 && m.get("CustomName") instanceof StringTag custom) {
+            if (version<1458 && target>=1458 && custom.value().isEmpty()
+                    && WorldFolderLegacyItems.holdsNameableBlockEntity(new CompoundTag(m),0))
+                throw new OriginalFailure("java.lang.ClassCastException: class com.mojang.datafixers.util.Pair cannot be cast to class com.mojang.serialization.Dynamic (com.mojang.datafixers.util.Pair and com.mojang.serialization.Dynamic are in unnamed module of loader 'app')");
+            rejectPrimitiveText(custom);
             if(custom.value().isEmpty()) m.remove("CustomName");
             else m.put("CustomName",text(custom,version<1458));
         }
         if(version<4301) {
-            m=fresh(HistoricalEquipmentFix.entity(new CompoundTag(m),id,version,MinecraftProtocol.DATA_VERSION,
+            m=fresh(HistoricalEquipmentFix.entity(new CompoundTag(m),id,version,target,
                     value -> item(value,depth+1)).children());
             if(m.get("equipment") instanceof CompoundTag gear)
                 m.put("equipment",new CompoundTag(typedRecord(gear.children(),SLOTS)));
@@ -167,9 +178,9 @@ final class WorldFolderPlayers {
         return new CompoundTag(writtenChoice(m,List.of("CustomName","equipment","Passengers")));
     }
 
-    private static Tag modernEntityRecord(Tag fixed,int depth) {
+    private Tag modernEntityRecord(Tag fixed,int depth) {
         if (depth>16) throw new UnsupportedOperationException("historical entity tree depth");
-        if (!(fixed instanceof CompoundTag entity) || !HistoricalEraPipeline.readsEntity(entity,MinecraftProtocol.DATA_VERSION))
+        if (!(fixed instanceof CompoundTag entity) || !HistoricalEraPipeline.readsEntity(entity,target))
             return fixed;
         var fields=fresh(entity.children());
         if (fields.containsKey("Passengers"))
@@ -179,14 +190,16 @@ final class WorldFolderPlayers {
 
     private Tag item(Tag raw,int depth) {
         if(depth>16) throw unported("item recursion");
-        if(version>=4769)return HistoricalModernData.item(raw,version,MinecraftProtocol.DATA_VERSION);
+        if(version>=4769)return HistoricalModernData.item(raw,version,target);
         if(!(raw instanceof CompoundTag stack) || stack.children().isEmpty()) return raw;
-        if(version<3818) return WorldFolderLegacyItems.componentize(stack,version,depth);
+        if(version<3818) return WorldFolderLegacyItems.componentize(stack,version,depth,target);
         var map=fresh(stack.children());
         if(map.get("components") instanceof CompoundTag patches) {
+            rejectPrimitiveText(patches.children().get("minecraft:custom_name"));
+            rejectPrimitiveText(patches.children().get("minecraft:item_name"));
             var parts=fresh(HistoricalItemTooltips.upgrade(
-                    HistoricalItemAttributes.upgrade(patches.children(),version,MinecraftProtocol.DATA_VERSION),
-                    version,MinecraftProtocol.DATA_VERSION));
+                    HistoricalItemAttributes.upgrade(patches.children(),version,target),
+                    version,target));
             if(parts.containsKey("minecraft:entity_data"))
                 parts.put("minecraft:entity_data",entity(parts.get("minecraft:entity_data"),depth+1));
             if(parts.containsKey("minecraft:bees")) parts.put("minecraft:bees",mapped(parts.get("minecraft:bees"),v -> {
@@ -232,7 +245,7 @@ final class WorldFolderPlayers {
                 "minecraft:brushable_block","minecraft:suspicious_sand").contains(kind))
             throw unported("historical typed item block entity "+kind);
         return HistoricalBlockEntities.upgrade(new CompoundTag(writtenChoice(fields,List.of("components"))),
-                kind,version,MinecraftProtocol.DATA_VERSION);
+                kind,version,target);
     }
 
     private Tag spawn(Tag raw,int depth) {
@@ -257,6 +270,11 @@ final class WorldFolderPlayers {
         if(!(map.get(x) instanceof IntTag a) || !(map.get(y) instanceof IntTag b) || !(map.get(z) instanceof IntTag c)) return map;
         map=with(map,x,null);map=with(map,y,null);map=with(map,z,null);
         return with(map,name,new IntArrayTag(new int[]{a.value(),b.value(),c.value()}));
+    }
+
+    private void rejectPrimitiveText(Tag raw) {
+        if (version>=1458 && HistoricalItemText.rejectedPrimitive(raw,version,target))
+            throw new OriginalFailure("net.minecraft.ReportedException: Reading type");
     }
 
     private static Tag icon(Tag raw) {
