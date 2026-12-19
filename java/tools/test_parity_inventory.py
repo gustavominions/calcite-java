@@ -12,7 +12,7 @@ from unittest.mock import patch
 from contextlib import contextmanager
 
 sys.dont_write_bytecode = True
-from parity_inventory import Axis, ReplayAdapterBatches, SweepProgress, annotate_divergences, checked_file, java_launch_inputs, native_receipt_hash, sha, slice_match, sweep, verify_native_receipt
+from parity_inventory import Axis, ReplayAdapterBatches, SweepProgress, annotate_divergences, checked_file, java_launch_inputs, main, native_receipt_hash, sha, slice_match, sweep, verify_native_receipt
 from score_oracle import digest
 from oracle_unordered import sorted_registry_contents
 from test_unordered_registry_nbt import compound, frame, entry, record
@@ -296,6 +296,53 @@ class InventoryTest(unittest.TestCase):
                         java_launch_inputs("./launcher", root)
                     self.assertNotIn("sensitive-options", str(refusal.exception))
                     del os.environ[key]
+
+    def test_inventory_cannot_record_changed_native_game_data(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp)
+            bundle = root / "native-data.jar"
+            native = root / "native"
+            native.write_bytes(b"dummy binary, never executed")
+            manifest = {"recorded_cases": 0, "source_commit": "pinned", "config": "strict",
+                        "optional_game_data": {"path": bundle.name, "sha1": "fixture",
+                                               "sha256": sha(b"pinned fixture")}, "fixture_files": {}}
+            before = {"probes": {}}
+
+            @contextmanager
+            def adapter(*args):
+                yield None, before
+
+            for action in ("remove", "replace", "introduce", "keep"):
+                with self.subTest(action=action):
+                    bundle.unlink(missing_ok=True)
+                    if action != "introduce":
+                        bundle.write_bytes(b"pinned fixture")
+                    report = root / f"{action}.json"
+
+                    def sweep_fixture(*args, **kwargs):
+                        if action == "remove":
+                            bundle.unlink()
+                        if action == "replace":
+                            bundle.write_bytes(b"other")
+                        if action == "introduce":
+                            bundle.write_bytes(b"pinned fixture")
+                        return Axis(), Axis()
+
+                    argv = ["parity_inventory", "--upstream", str(root), "--native-adapter", str(native),
+                            "--gate", "observe", "--report", str(report)]
+                    with patch.object(sys, "argv", argv), patch("sys.stdout", io.StringIO()), \
+                            patch("sys.stderr", io.StringIO()) as stderr, \
+                            patch("parity_inventory.load_reference", return_value=(manifest, {}, 0, "pin")), \
+                            patch("parity_inventory.adapter", side_effect=adapter), \
+                            patch("parity_inventory.sweep", side_effect=sweep_fixture):
+                        status = main()
+                    if action == "keep":
+                        self.assertEqual(status, 0)
+                        self.assertTrue(json.loads(report.read_text())["native_local_game_data"]["present"])
+                    else:
+                        self.assertEqual(status, 2)
+                        self.assertIn("local game data", stderr.getvalue())
+                        self.assertFalse(report.exists())
 
     def test_receipt_cannot_be_applied_to_a_mutated_binary(self):
         with tempfile.TemporaryDirectory() as temp:

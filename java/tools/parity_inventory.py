@@ -573,6 +573,9 @@ def main():
             gold, original = sweep(upstream, expected, selected, jp, j_hello, native, n_hello,
                                    selected_native, progress, before_case, fixture_files=manifest["fixture_files"])
         require(inputs is None or inputs == replay_inputs(a), "replay inputs changed while the inventory was running")
+        if native_binary is not None:
+            require(local_game_data == check_local_game_data(upstream, manifest),
+                    "native local game data presence changed while the inventory was running")
         gv = gold.report(denominator)
         nv = original.report(denominator)
         differences = annotate_divergences(gv, nv, json.loads(DIVERGENCES.read_text()), native_verified)
