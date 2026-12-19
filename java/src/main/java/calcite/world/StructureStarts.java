@@ -106,7 +106,7 @@ final class StructureStarts {
         var references=new StructureReferences(assets,this,cx,cz);
         references.write(out);
         var deformation=references.adjustment();
-        var filled=deformation.affected()==null?terrain.chunk(cx,cz,level):terrain.chunk(cx,cz,level,deformation::value);
+        var filled=terrain.stoneChunk(cx,cz,level,deformation.affected()==null?null:deformation::value);
         TerrainOracle.writeChunk(filled,out);
     }
 

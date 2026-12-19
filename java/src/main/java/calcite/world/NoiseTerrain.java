@@ -105,6 +105,15 @@ public final class NoiseTerrain {
     }
 
     Chunk chunk(int chunkX,int chunkZ,Level level,DensityAdjustment adjustment) {
+        return fill(chunkX,chunkZ,level,adjustment,solid);
+    }
+
+    /** The detached noise probes use a stone-only BlockRule instead of the preset material rule. */
+    Chunk stoneChunk(int chunkX,int chunkZ,Level level,DensityAdjustment adjustment) {
+        return fill(chunkX,chunkZ,level,adjustment,STONE);
+    }
+
+    private Chunk fill(int chunkX,int chunkZ,Level level,DensityAdjustment adjustment,int defaultSolid) {
         int bx=chunkX<<4, bz=chunkZ<<4;
         int[] blocks=new int[level.height*256];
         if (AIR!=0) Arrays.fill(blocks,AIR);
@@ -131,10 +140,10 @@ public final class NoiseTerrain {
                     float d=samples[part][(x*16+z)*Math.min(segmentHeight,h-part*segmentHeight)+local];
                     // In each pinned graph the beardifier is added at the final density root, before the aquifer.
                     if(adjustment!=null) d+=adjustment.sample(bx+x,y,bz+z);
-                    int id=aquatic==null?material(y,d):aquatic.substance(bx+x,y,bz+z,d);
+                    int id=aquatic==null?material(y,d,defaultSolid):aquatic.substance(bx+x,y,bz+z,d);
                     blocks[((y-level.minY)<<8)|c]=id;
                     if(id!=AIR) surface[c]=Math.max(surface[c],y+1);
-                    if(id==solid) floor[c]=Math.max(floor[c],y+1);
+                    if(id==defaultSolid) floor[c]=Math.max(floor[c],y+1);
                     if(aquatic!=null&&aquatic.marksFluid())
                         marks.get((y-level.minY)>>4).add(x|((y&15)<<4)|(z<<8));
                 }
@@ -152,7 +161,7 @@ public final class NoiseTerrain {
             TerrainAquifer aquatic=settings.localAquifer?aquifer(blockX,low,blockZ,blockX,high-1,blockZ):null;
             float[] samples=density.densityForBaseTerrain(density.context(),new TerrainNoise.Volume(1,high-low,1,blockX,low,blockZ,1,1,1));
             for(int y=low;y<high;y++) {
-                int id=aquatic==null?material(y,samples[y-low]):aquatic.substance(blockX,y,blockZ,samples[y-low]);
+                int id=aquatic==null?material(y,samples[y-low],solid):aquatic.substance(blockX,y,blockZ,samples[y-low]);
                 blocks[y-low]=id;
                 if(id!=AIR) surface=y+1;
                 if(id==solid) floor=y+1;
@@ -166,7 +175,7 @@ public final class NoiseTerrain {
         CarveFluids(int bx,int low,int bz,int high) {
             local=settings.localAquifer?aquifer(bx,low,bz,bx+15,high-1,bz+15):null;
         }
-        int at(int x,int y,int z) { return local==null?material(y,0f):local.substance(x,y,z,0f); }
+        int at(int x,int y,int z) { return local==null?material(y,0f,solid):local.substance(x,y,z,0f); }
         boolean marks() { return local!=null&&local.marksFluid(); }
     }
 
@@ -176,8 +185,8 @@ public final class NoiseTerrain {
         return new TerrainAquifer(density,seed,settings.sea,AIR,fluid,LAVA,STONE,minX,minY,minZ,maxX,maxY,maxZ);
     }
 
-    private int material(int y,float d) {
-        if (d>0f) return solid;
+    private int material(int y,float d,int defaultSolid) {
+        if (d>0f) return defaultSolid;
         if (y<Math.min(-54,settings.sea)) return LAVA;
         return y<settings.sea?fluid:AIR;
     }

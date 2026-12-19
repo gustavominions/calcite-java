@@ -44,7 +44,7 @@ public final class TerrainOracle {
         ByteArrayOutputStream sink=new ByteArrayOutputStream();
         try (DataOutputStream out=new DataOutputStream(sink)) {
             for (var op:ops) {
-                if (op.fill) writeChunk(terrain.chunk(op.x,op.z,level),out);
+                if (op.fill) writeChunk(terrain.stoneChunk(op.x,op.z,level,null),out);
                 else writeColumn(terrain.column(op.x,op.z,level),out);
             }
         } catch(TerrainAquifer.Limit error) {
