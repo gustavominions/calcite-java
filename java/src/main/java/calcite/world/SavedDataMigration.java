@@ -12,7 +12,8 @@ import java.util.Set;
 
 public final class SavedDataMigration {
     private static final Map<String,Integer> LAST_FIX=Map.of("raids",4309,"forced_chunks",4309,
-            "random_sequences",3565,"world_border",4657,"map_index",1925,"world_gen_settings",4541);
+            "random_sequences",3565,"world_border",4657,"map_index",1925,"world_gen_settings",4541,
+            "map_data",4292,"custom_boss_events",4292);
     private static final Set<String> PLAIN_KINDS=Set.of("command_storage", "ender_dragon_fight", "game_rules",
             "scheduled_events", "stopwatches", "wandering_trader", "weather", "world_clocks");
     private static final Set<String> PLAIN_PATHS=Set.of("custom_boss_events", "ender_dragon_fight", "game_rules",
@@ -54,6 +55,8 @@ public final class SavedDataMigration {
         if (PLAIN_KINDS.contains(kind)) return new Result(root,List.of());
         int from=Math.max(1343,version);
         if(version>=to||from>=LAST_FIX.get(kind)) return new Result(root,List.of());
+        if(kind.equals("map_data")) return new Result(SavedMapMigration.upgrade(root,from,to),List.of());
+        if(kind.equals("custom_boss_events")) return new Result(SavedBossEventsMigration.upgrade(root,from,to),List.of());
         if(kind.equals("map_index")) return to >= 1925
                 ? new Result(new CompoundTag(Map.of("data",root)),List.of()) : new Result(root,List.of());
 

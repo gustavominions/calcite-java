@@ -18,11 +18,19 @@ import java.util.function.UnaryOperator;
 public final class SavedMapMigration {
     private SavedMapMigration() {}
 
+    public static CompoundTag upgrade(CompoundTag root, int from, int to) {
+        return upgrade(root, from, to, label -> HistoricalTextLabels.upgrade(label, from, to, false));
+    }
+
     public static CompoundTag upgrade(CompoundTag root, int version, UnaryOperator<Tag> label) {
+        return upgrade(root, version, Integer.MAX_VALUE, label);
+    }
+
+    private static CompoundTag upgrade(CompoundTag root, int version, int to, UnaryOperator<Tag> label) {
         int from = Math.max(1343, version);
         if (from >= 4292 || !(root.children().get("data") instanceof CompoundTag data)) return root;
         var fields = new LinkedHashMap<>(data.children());
-        Number dimension = from < 2537 ? ChunkSidecarNbt.number(fields.get("dimension")) : null;
+        Number dimension = from < 2537 && to >= 2537 ? ChunkSidecarNbt.number(fields.get("dimension")) : null;
         if (dimension != null) {
             String name = switch (dimension.intValue()) {
                 case -1 -> "minecraft:the_nether";
@@ -31,13 +39,13 @@ public final class SavedMapMigration {
             };
             fields.put("dimension", new StringTag(name));
         }
-        if (from <= 3807 && compoundList(fields.get("banners")))
+        if (from <= 3807 && to >= 3808 && compoundList(fields.get("banners")))
             fields.computeIfPresent("banners", (key, tag) -> map(tag, SavedMapMigration::bannerPosition));
-        if (from < 3813) {
+        if (from < 3813 && to >= 3813) {
             fields.computeIfPresent("frames", (key, tag) -> map(tag, SavedMapMigration::frameFields));
             fields.computeIfPresent("banners", (key, tag) -> map(tag, SavedMapMigration::bannerFields));
         }
-        if (compoundList(fields.get("banners"))) fields.computeIfPresent("banners", (key, tag) -> map(tag, banner -> {
+        if (from < 4292 && to >= 4290 && compoundList(fields.get("banners"))) fields.computeIfPresent("banners", (key, tag) -> map(tag, banner -> {
             var marker = new LinkedHashMap<>(((CompoundTag)banner).children());
             marker.computeIfPresent("name", (name, text) -> label.apply(text));
             return new CompoundTag(marker);

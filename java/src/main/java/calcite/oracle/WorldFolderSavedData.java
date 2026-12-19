@@ -21,13 +21,9 @@ final class WorldFolderSavedData {
         if(version>=MinecraftProtocol.DATA_VERSION||!id.startsWith("minecraft:")) return unchanged;
         String path=id.substring("minecraft:".length());
         if(UNCHANGED.contains(path)) return unchanged;
-        String kind=switch(path) {
-            case "chunk_tickets" -> "forced_chunks";
-            case "maps/last_id" -> "map_index";
-            default -> path;
-        };
-        if(SavedDataMigration.supports(kind)) return SavedDataMigration.upgrade(kind,root,version,MinecraftProtocol.DATA_VERSION);
-        if(path.startsWith("maps/") || Set.of("scoreboard","custom_boss_events","world_gen_settings").contains(path))
+        String kind=SavedDataMigration.kind("minecraft",path);
+        if(kind!=null&&SavedDataMigration.supports(kind)) return SavedDataMigration.upgrade(kind,root,version,MinecraftProtocol.DATA_VERSION);
+        if(Set.of("scoreboard").contains(path))
             throw new UnsupportedOperationException("historical saved-data migration "+id);
         return unchanged;
     }
