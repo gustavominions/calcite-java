@@ -21,15 +21,12 @@ final class DesertPyramidPlacement {
     private final ScatteredStructurePlacement chests;
     private final int cx,cz;
     private final long seed;
-    private final WorldgenRandom.Xoroshiro regionRandom;
     private StructureStarts.Box box;
     private int facing;
 
     DesertPyramidPlacement(FeatureRegion region,FeatureFacts facts,int cx,int cz,long seed) {
         this.region=region; this.cx=cx; this.cz=cz; this.seed=seed;
         chests=new ScatteredStructurePlacement(region,facts,cx,cz);
-        var root=new WorldgenRandom.Xoroshiro(seed).forkPositional();
-        regionRandom=root.fromHashOf("minecraft:worldgen_region_random").forkPositional().at(cx<<4,0,cz<<4);
     }
 
     StructureStarts.Piece place(StructureStarts.Piece piece,WorldgenRandom random) {
@@ -177,6 +174,7 @@ final class DesertPyramidPlacement {
         int stairs=StructureTemplatePlacement.rotate(STAIRS,3);
         blocks(stairs,13,-1,17,14,-2,17,15,-3,17);
         blocks(SAND,12,0,17,13,0,17,14,0,17,15,0,17,16,0,17,14,-1,17);
+        var regionRandom=region.regionRandom();
         boolean variant=regionRandom.nextBoolean();
         put(variant?SAND:STONE,15,-1,17); put(variant?STONE:SAND,16,-1,17);
         put(SAND,15,-2,17); put(STONE,16,-2,17); put(SAND,16,-3,17);

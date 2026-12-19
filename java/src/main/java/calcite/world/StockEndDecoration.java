@@ -116,7 +116,7 @@ final class StockEndDecoration {
             var position = new ChunkPos(center.x() + dx, center.z() + dz);
             var neighborhood = around(position, 1);
             var region = FeatureRegion.withRetainedBiomes(position.x(), position.z(), facts, neighborhood.stream().map(bodies::get).toList(),
-                    seed, retained, surfaces, settings.sea(), settings.height()).withSkyLight(false);
+                    seed, retained, surfaces, settings.sea(), settings.height(), settings.legacy()).withSkyLight(false);
             stock.decorateRetained(region, position.x(), position.z(), seed, neighborhood.stream().map(quarts::get).toList());
             if (!region.poiChanges().isEmpty()) return Optional.empty();
         }

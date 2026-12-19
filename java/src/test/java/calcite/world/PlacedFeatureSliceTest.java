@@ -116,6 +116,7 @@ public final class PlacedFeatureSliceTest {
             var facts=FeatureFacts.open(Path.of(args[1]));
             onlyChosenTemplateLoadsAssets(facts);
             plantEdgesRetainNativeStatesAndTicks(facts);
+            plantBodiesUseOneRegionRandom(facts);
         }
         System.out.println("Detached feature selection: bounded direct placement and separate decoration shapes");
     }
@@ -273,6 +274,40 @@ public final class PlacedFeatureSliceTest {
 
     private static int updatePlant(FeaturePredicates predicates,FeatureRegion region,FeatureRegion.Pos pos,int state,int face,int neighbor) {
         return PlantNeighborTopology.update(region.facts().shape(state),predicates,region,pos,state,face,neighbor);
+    }
+
+    private static void plantBodiesUseOneRegionRandom(FeatureFacts facts) {
+        var level=new NoiseTerrain.Level(0,16);
+        var base=new NoiseTerrain.Chunk(level,new int[4096],new int[256],new int[256],List.of(List.of()));
+        var predicates=new FeaturePredicates(facts,new CarverProviders.Bounds(0,16,0));
+        long seed=17321;
+        int cx=-2,cz=5;
+        var vinePos=new FeatureRegion.Pos(-24,6,87);
+        var kelpPos=new FeatureRegion.Pos(-22,9,83);
+        int cave=SurfaceAssets.state("minecraft:cave_vines"),kelp=SurfaceAssets.state("minecraft:kelp");
+        int vine=FeatureFacts.property(SurfaceAssets.state("minecraft:cave_vines_plant"),"berries","true");
+        int kelpBody=SurfaceAssets.state("minecraft:kelp_plant");
+        for(boolean legacy:new boolean[]{false,true}) {
+            var chunks=java.util.stream.IntStream.range(0,9).mapToObj(i->new FeatureRegion.Chunk(base)).toList();
+            var world=new FeatureRegion(cx,cz,facts,chunks,seed,null,null,0,16,legacy);
+            String key="minecraft:worldgen_region_random";
+            WorldgenRandomBits reference=legacy
+                    ?new WorldgenRandom.Legacy(seed).forkPositional().fromHashOf(key).forkPositional().at(cx*16,0,cz*16)
+                    :new WorldgenRandom.Xoroshiro(seed).forkPositional().fromHashOf(key).forkPositional().at(cx*16,0,cz*16);
+            world.set(vinePos,vine,19);
+            world.set(kelpPos,kelpBody,19);
+            assert updatePlant(predicates,world,vinePos,vine,1,FeatureRegion.AIR)==vine;
+            assert chunks.get(4).blocksScheduled.values().stream().anyMatch(t->t.pos().equals(vinePos));
+            assert updatePlant(predicates,world,kelpPos,kelpBody,1,kelp)==kelpBody;
+            assert chunks.get(4).fluidsScheduled.values().stream().anyMatch(t->t.pos().equals(kelpPos));
+            int converted=updatePlant(predicates,world,vinePos,vine,0,FeatureRegion.AIR);
+            assert converted==FeatureFacts.property(FeatureFacts.property(cave,"berries","true"),
+                    "age",Integer.toString(reference.nextInt(25)));
+            assert world.regionRandom().nextBoolean()==reference.nextBoolean();
+            assert updatePlant(predicates,world,kelpPos,kelpBody,1,FeatureRegion.AIR)
+                    ==FeatureFacts.property(kelp,"age",Integer.toString(reference.nextInt(25)));
+            assert world.regionRandom().nextLong()==reference.nextLong();
+        }
     }
 
     private static Map<String,Object> input(String name) {

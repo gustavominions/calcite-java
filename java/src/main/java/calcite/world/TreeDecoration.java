@@ -696,7 +696,7 @@ final class TreeDecoration {
                 yield state;
             }
             case "CactusBlock","FrogspawnBlock","SeaPickleBlock","BubbleColumnBlock","ChorusFlowerBlock","ChorusPlantBlock",
-                    "GrowingPlantHeadBlock","AttachedStemBlock","FarmlandBlock","CreakingHeartBlock" ->
+                    "GrowingPlantHeadBlock","GrowingPlantBodyBlock","AttachedStemBlock","FarmlandBlock","CreakingHeartBlock" ->
                     PlantNeighborTopology.update(shape,predicates,world,p,state,direction,neighbor);
             case "HangingRootsBlock","SporeBlossomBlock" -> {
                 if(direction==1&&!predicates.survives(world,p,state)) yield FeatureRegion.AIR;

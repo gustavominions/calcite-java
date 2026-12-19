@@ -52,6 +52,8 @@ final class FeatureRegion {
     private final SurfaceAssets surface;
     private final int sea,genDepth;
     private final long seed;
+    private final boolean legacyRegionRandom;
+    private WorldgenRandomBits regionRandom;
     private record StructureMobKey(long position,int type) {}
     private final Map<StructureMobKey,Integer> structureMobCounts=new HashMap<>();
     private final NoiseTerrain.Level level;
@@ -177,17 +179,29 @@ final class FeatureRegion {
     }
 
     FeatureRegion(int cx,int cz,FeatureFacts facts,List<Chunk> chunks,long seed,ClimateBiomeSource.Resolver biomes,SurfaceAssets surface,int sea,int genDepth) {
-        this(cx,cz,facts,chunks,seed,biomes==null?null:biomes::biomeAtQuart,surface,sea,genDepth);
+        this(cx,cz,facts,chunks,seed,biomes,surface,sea,genDepth,false);
+    }
+
+    FeatureRegion(int cx,int cz,FeatureFacts facts,List<Chunk> chunks,long seed,ClimateBiomeSource.Resolver biomes,
+                  SurfaceAssets surface,int sea,int genDepth,boolean legacyRegionRandom) {
+        this(cx,cz,facts,chunks,seed,biomes==null?null:biomes::biomeAtQuart,surface,sea,genDepth,legacyRegionRandom);
     }
 
     static FeatureRegion withRetainedBiomes(int cx,int cz,FeatureFacts facts,List<Chunk> chunks,long seed,
                                             QuartBiomes biomes,SurfaceAssets surface,int sea,int genDepth) {
-        return new FeatureRegion(cx,cz,facts,chunks,seed,biomes,surface,sea,genDepth);
+        return withRetainedBiomes(cx,cz,facts,chunks,seed,biomes,surface,sea,genDepth,false);
     }
 
-    private FeatureRegion(int cx,int cz,FeatureFacts facts,List<Chunk> chunks,long seed,QuartBiomes biomes,SurfaceAssets surface,int sea,int genDepth) {
+    static FeatureRegion withRetainedBiomes(int cx,int cz,FeatureFacts facts,List<Chunk> chunks,long seed,
+                                            QuartBiomes biomes,SurfaceAssets surface,int sea,int genDepth,boolean legacyRegionRandom) {
+        return new FeatureRegion(cx,cz,facts,chunks,seed,biomes,surface,sea,genDepth,legacyRegionRandom);
+    }
+
+    private FeatureRegion(int cx,int cz,FeatureFacts facts,List<Chunk> chunks,long seed,QuartBiomes biomes,
+                          SurfaceAssets surface,int sea,int genDepth,boolean legacyRegionRandom) {
         if(chunks.size()!=9) throw new IllegalArgumentException("a feature region needs nine freshly generated chunks");
         this.cx=cx; this.cz=cz; this.facts=facts; this.surface=surface; this.sea=sea; this.seed=seed; this.genDepth=genDepth; this.chunks=List.copyOf(chunks); this.biomes=biomes; zoom=BiomeZoom.forSeed(seed);
+        this.legacyRegionRandom=legacyRegionRandom;
         level=chunks.getFirst().level;
         for(var c:chunks) if(!level.equals(c.level)) throw new IllegalArgumentException("feature chunk heights differ");
     }
@@ -210,6 +224,15 @@ final class FeatureRegion {
     }
 
     NoiseTerrain.Level level() { return level; }
+    WorldgenRandomBits regionRandom() {
+        if(regionRandom==null) {
+            String name="minecraft:worldgen_region_random";
+            regionRandom=legacyRegionRandom
+                    ?new WorldgenRandom.Legacy(seed).forkPositional().fromHashOf(name).forkPositional().at(cx<<4,0,cz<<4)
+                    :new WorldgenRandom.Xoroshiro(seed).forkPositional().fromHashOf(name).forkPositional().at(cx<<4,0,cz<<4);
+        }
+        return regionRandom;
+    }
     FeatureRegion withSkyLight(boolean enabled) { skyLight=enabled;return this; }
     // Fresh generation regions have no initialized light data yet.
     int rawBrightness(Pos p) { return skyLight ? 15 : 0; }

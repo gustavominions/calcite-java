@@ -85,8 +85,8 @@ public final class PlacedFeatureOracle {
                     }));
                     else chunks.add(new FeatureRegion.Chunk(base.computeIfAbsent(k,generate)));
                 }
-                var region=(biomeView==null?new FeatureRegion(cx,cz,facts,chunks,seed,biomes,surface,settings.sea(),settings.height())
-                        :FeatureRegion.withRetainedBiomes(cx,cz,facts,chunks,seed,biomeView::at,surface,settings.sea(),settings.height()))
+                var region=(biomeView==null?new FeatureRegion(cx,cz,facts,chunks,seed,biomes,surface,settings.sea(),settings.height(),settings.legacy())
+                        :FeatureRegion.withRetainedBiomes(cx,cz,facts,chunks,seed,biomeView::at,surface,settings.sea(),settings.height(),settings.legacy()))
                         .withSkyLight(!name.equals("minecraft:nether")&&!name.equals("minecraft:end"));
                 if(place) {
                     if(placed==null) throw new IllegalStateException("no feature");
