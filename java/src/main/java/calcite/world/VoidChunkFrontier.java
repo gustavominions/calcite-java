@@ -35,6 +35,7 @@ public final class VoidChunkFrontier {
 
     private record Plan(Completion kind, Map<ChunkPos, ChunkNbtDocument> parked,
                         Map<ChunkPos, String> snapshots, byte[] compressed) {}
+    private record Checked(ChunkNbtDocument document, ChunkPacket packet) {}
 
     VoidChunkFrontier(SavedWorldStart world, VoidChunkGeneration generation) {
         this.world = world;
@@ -119,6 +120,17 @@ public final class VoidChunkFrontier {
         }
     }
 
+    /** Owner-only, read-only reopen. It never requests or generates a missing column. */
+    public Optional<ChunkPacket> reopenSaved(ChunkPos at) throws IOException {
+        owner();
+        synchronized (world) {
+            var paths = world.voidFrontierPaths(this, generation);
+            var raw = read(paths.region(), at);
+            if (raw.isEmpty()) return Optional.empty();
+            return Optional.of(decodeFull(paths, at, raw.orElseThrow()).packet());
+        }
+    }
+
     private static Map<ChunkPos, String> inspectFrontier(SavedWorldStart.VoidFrontierPaths paths, ChunkPos target,
                                                          Map<ChunkPos, ChunkNbtDocument> parked) throws IOException {
         if (read(paths.region(), target).isPresent()) throw new IOException("Void frontier target already exists");
@@ -149,12 +161,15 @@ public final class VoidChunkFrontier {
 
     private static ChunkNbtDocument validateFull(SavedWorldStart.VoidFrontierPaths paths, ChunkPos at,
                                                  byte[] bytes) throws IOException {
+        return decodeFull(paths, at, bytes).document();
+    }
+
+    private static Checked decodeFull(SavedWorldStart.VoidFrontierPaths paths, ChunkPos at, byte[] bytes) throws IOException {
         try {
             var document = ChunkNbtDocument.read(bytes);
             if (!document.position().equals(at)) throw new IOException("Void frontier saved chunk position differs");
             var feed = SavedChunkFeed.vanilla(paths.region(), VOID, (ignored, entity) -> Optional.empty());
-            feed.fromDocument(document);
-            return document;
+            return new Checked(document, feed.fromDocument(document));
         } catch (IllegalArgumentException malformed) {
             throw new IOException("invalid Void frontier saved chunk: " + at, malformed);
         }

@@ -16,6 +16,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.function.LongPredicate;
 
 /**
@@ -24,8 +25,8 @@ import java.util.function.LongPredicate;
  * and does not pretend that a newly scheduled holder is ready to tick or save.
  */
 public final class ChunkDistanceManager {
-    public static final int ENTITY_LEVEL = 31, BLOCK_LEVEL = 32, MAX_LOADED = 44;
-    private static final int NO_TICKET = MAX_LOADED + 1, NOT_SIMULATED = 33, SPAWN_RADIUS = 8,
+    public static final int ENTITY_LEVEL = 31, BLOCK_LEVEL = 32, FULL_LEVEL = 33, MAX_LOADED = 44;
+    private static final int NO_TICKET = MAX_LOADED + 1, NOT_SIMULATED = FULL_LEVEL, SPAWN_RADIUS = 8,
             PLAYER_RADIUS = 32, MAX_COORDINATE = 2_097_061;
     static final int QUEUE_LEVELS = 46;
 
@@ -34,12 +35,14 @@ public final class ChunkDistanceManager {
 
     private static final class MutableHolder {
         final long serial;
+        long fullEpoch, blockEpoch;
         int level, previous = NO_TICKET, waiting;
         EntityReadiness readiness = EntityReadiness.UNLOADED;
         MutableHolder(long serial, int level) { this.serial = serial; this.level = level; }
         Holder snapshot() { return new Holder(serial,level,readiness,waiting); }
     }
     public record Holder(long serial,int level,EntityReadiness readiness,int waiting) {}
+    public record Demand(long holderSerial, long epoch) {}
     private record Unload(long chunk,long serial) {}
 
     private final class Holders implements ChunkLevelTracker.LevelStore {
@@ -49,7 +52,7 @@ public final class ChunkDistanceManager {
         final LinkedHashSet<Long> changed = new LinkedHashSet<>();
         final LinkedHashSet<Long> waitingOrder = new LinkedHashSet<>();
         final ArrayDeque<Unload> unloads = new ArrayDeque<>();
-        long serial;
+        long serial, demandEpoch;
         boolean modified;
 
         @Override public int level(long chunk) {
@@ -83,6 +86,10 @@ public final class ChunkDistanceManager {
 
         void updateFuture(long chunk) {
             var holder = active.get(chunk);
+            // The loading graph can assign temporary levels while propagating. Only the
+            // published transition to the holder's futures can start a new demand.
+            if (holder.previous > FULL_LEVEL && holder.level <= FULL_LEVEL) holder.fullEpoch = ++demandEpoch;
+            if (holder.previous > BLOCK_LEVEL && holder.level <= BLOCK_LEVEL) holder.blockEpoch = ++demandEpoch;
             boolean was = holder.previous <= ENTITY_LEVEL, now = holder.level <= ENTITY_LEVEL;
             if (!was && now) {
                 if (holder.readiness != EntityReadiness.UNLOADED)
@@ -251,6 +258,20 @@ public final class ChunkDistanceManager {
     }
     public int loadingLevel(long chunk) { return holders.level(chunk); }
     public int simulationLevel(long chunk) { return simulated.level(chunk); }
+
+    /** The current uninterrupted full-chunk demand, not a claim that its body has arrived. */
+    public Optional<Demand> fullDemand(long chunk) {
+        if (holders.level(chunk) > FULL_LEVEL) return Optional.empty();
+        var holder = holders.active.get(chunk);
+        return Optional.of(new Demand(holder.serial, holder.fullEpoch));
+    }
+
+    /** A fresh demand after crossing back to 32, even when the FULL demand was never lost. */
+    public Optional<Demand> tickingDemand(long chunk) {
+        if (holders.level(chunk) > BLOCK_LEVEL) return Optional.empty();
+        var holder = holders.active.get(chunk);
+        return Optional.of(new Demand(holder.serial, holder.blockEpoch));
+    }
 
     /** Begin the level's distance pass; frozen simulation updates holders but does not age tickets. */
     public boolean beginTicketPass(boolean runsNormally, LongPredicate mayExpire) {

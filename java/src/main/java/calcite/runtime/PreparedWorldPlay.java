@@ -66,6 +66,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
                          PreparedFreshRecipeBook freshBook, PreparedOrdinaryHelp ordinaryHelp) {}
     private record FreshRecipes(PinnedStockRecipeUpdate update, PinnedStockRecipeBook catalog) {}
     private record Regeneration(BooleanSupplier tracker, Consumer<PlayerEffects.Changed<Void>> criteria) {}
+    private record SavedRecipes(PinnedStockRecipeUpdate update, PinnedStockRecipeBook catalog) {}
     private enum VerifiedInput { NONE, CLIENT_OPTIONS, ORDINARY_HELP }
     private record VerifiedJoin(VerifiedFinish finish, VerifiedInput input) {
         Result result() { return finish.result(); }
@@ -79,6 +80,8 @@ public final class PreparedWorldPlay implements AutoCloseable {
     private final boolean dryWalking;
     private final boolean peerPlacement;
     private final FreshRecipes freshRecipes;
+    private SavedRecipes savedRecipes; // Assigned only on the storage lane, before publishing this owner.
+    private PreparedSavedRecipeBook savedRecipeBook; // Owner-only.
     private volatile boolean localPlayDrained;
     private final ConfigSpawnBridge spawn;
     private final BoundedPlayTranscript play;
@@ -134,6 +137,15 @@ public final class PreparedWorldPlay implements AutoCloseable {
         return prepare(world, admitted, random, entityIds, packets, approvedSite, dryWalking, peerPlacement, null);
     }
 
+    static PreparedWorldPlay prepareWithSavedRecipes(SavedWorldStart world, Result admitted, LongSupplier random,
+            IntSupplier entityIds, JoinPackets packets, PinnedStockRecipeUpdate update, PinnedStockRecipeBook catalog)
+            throws IOException {
+        var assets = new SavedRecipes(Objects.requireNonNull(update), Objects.requireNonNull(catalog));
+        var owner = prepare(world, admitted, random, entityIds, packets);
+        owner.savedRecipes = assets;
+        return owner;
+    }
+
     /** Scope the initial book and its first save to this explicitly prepared ordinary local peer. */
     static PreparedWorldPlay prepareLocalFreshRecipeBook(SavedWorldStart world, Result admitted, LongSupplier random,
             IntSupplier entityIds, JoinPackets packets, PinnedStockRecipeUpdate update, PinnedStockRecipeBook catalog)
@@ -182,7 +194,8 @@ public final class PreparedWorldPlay implements AutoCloseable {
         play = new BoundedPlayTranscript(new BoundedPlayTranscript.Host() {
             @Override public BoundedPlayTranscript.Session open(Result source) throws IOException { return openPlay(source); }
             @Override public void closed(Result source, BoundedPlayTranscript.CloseInfo close) throws IOException {
-                if (entry.freshBook() != null) lease.drainedFreshRecipeBook(source, close, entry.freshBook());
+                if (savedRecipeBook != null) lease.drainedSavedRecipeBook(source, close, savedRecipeBook);
+                else if (entry.freshBook() != null) lease.drainedFreshRecipeBook(source, close, entry.freshBook());
                 else if (editable == null) lease.drained(source, close);
                 else editable.drainPlayback(source, close);
             }
@@ -209,6 +222,13 @@ public final class PreparedWorldPlay implements AutoCloseable {
         var position = PlayJoinBootstrap.readPosition(PlayMotionBinding.encodeTeleport(teleport));
         var presentation = Objects.requireNonNull(packets.snapshot(source, prepared, joined, position));
         var bootstrap = presentation.bootstrap();
+        if (savedRecipes != null) {
+            if (finalized.get() == null) throw new ProtocolException("saved recipe continuity requires verified Play");
+            savedRecipeBook = PreparedSavedRecipeBook.restore(prepared, source, joined, savedRecipes.catalog());
+            var recipes = savedRecipeBook.packets(savedRecipes.update());
+            bootstrap = new PlayJoinBootstrap.Bootstrap(bootstrap.prefix(), recipes.update(), bootstrap.permissions(),
+                    bootstrap.commands(), recipes.settings(), recipes.book(), bootstrap.position(), bootstrap.data());
+        }
         PreparedFreshRecipeBook freshBook = null;
         if (freshRecipes != null) {
             if (finalized.get() != null) throw new IOException("fresh recipe continuity is local only");
@@ -307,6 +327,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
             if (acknowledged != null && acknowledged.input() == VerifiedInput.CLIENT_OPTIONS)
                 session.withPreparedClientOptions(acknowledged.finish(), joined);
             if (entry.ordinaryHelp() != null) session.withPreparedOrdinaryHelp(entry.ordinaryHelp());
+            if (savedRecipeBook != null) session.withPreparedSavedRecipes(savedRecipeBook);
             chunks.seedPrepared(center);
             if (stagedRegeneration != null) {
                 session.withPreparedRegeneration(stagedRegeneration.status(),regeneration.tracker());

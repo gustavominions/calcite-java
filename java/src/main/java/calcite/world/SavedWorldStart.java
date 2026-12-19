@@ -11,6 +11,7 @@ import calcite.runtime.PlayerChunkView;
 import calcite.runtime.PlayRegistryResume;
 import calcite.runtime.PlayerSaveFiles;
 import calcite.runtime.PreparedFreshRecipeBook;
+import calcite.runtime.PreparedSavedRecipeBook;
 import calcite.runtime.SavedPlayerPosition;
 import calcite.runtime.StockPlayerSlots;
 import calcite.wire.ScalarItemStacks.Stack;
@@ -347,6 +348,9 @@ public final class SavedWorldStart implements AutoCloseable {
     }
 
     private record StockClose(PlayerInventory<Stack> inventory,Stack cursor,int selection) {}
+    @FunctionalInterface private interface RecipeClose {
+        CompoundTag capture(Prepared prepared, Result authenticated)throws ProtocolException;
+    }
 
     private enum PlayerSessionPhase { RESERVED, PREPARING, PREPARED, LIVE, DRAINED, FLUSHING, FAILED, RELEASED }
 
@@ -391,7 +395,14 @@ public final class SavedWorldStart implements AutoCloseable {
         public void drainedFreshRecipeBook(Result authenticated,BoundedPlayTranscript.CloseInfo close,
                                            PreparedFreshRecipeBook book)throws IOException{
             if(editing)throw new IOException("initial recipe book requires a pose-only owner");
-            capture(authenticated,close,null,Objects.requireNonNull(book));
+            capture(authenticated,close,null,Objects.requireNonNull(book)::boundPlayerData);
+        }
+
+        /** Freeze the current player's verified recipe settings in the same clean pose save. */
+        public void drainedSavedRecipeBook(Result authenticated,BoundedPlayTranscript.CloseInfo close,
+                PreparedSavedRecipeBook book)throws IOException {
+            if(editing)throw new IOException("saved recipe book requires a pose-only owner");
+            capture(authenticated,close,null,Objects.requireNonNull(book)::boundPlayerData);
         }
 
         /** Atomically retain owner-backed ordinary stock plus pose. No cursor, crafting grid or equipment is discarded. */
@@ -408,7 +419,7 @@ public final class SavedWorldStart implements AutoCloseable {
         }
 
         private void capture(Result authenticated,BoundedPlayTranscript.CloseInfo close,StockClose stock,
-                             PreparedFreshRecipeBook book)throws IOException{
+                             RecipeClose book)throws IOException{
             if(phase.get()!=PlayerSessionPhase.LIVE)throw new IOException("verified player session is not live");
             if(editing!=(stock!=null&&stock.selection()>=0))throw new IOException("saved edit owner requires its complete stock/pose close");
             try{detached=prepared.capturePose(authenticated,close,stock,book);}
@@ -1031,7 +1042,7 @@ public final class SavedWorldStart implements AutoCloseable {
             return capturePose(verified,close,null,null);
         }
         private Optional<PlayerPoseWrite> capturePose(Result verified,BoundedPlayTranscript.CloseInfo close,StockClose stock,
-                                                      PreparedFreshRecipeBook book)throws IOException{
+                                                      RecipeClose book)throws IOException{
             check();
             var current=close.savedRealm().orElse(null);
             if(detached||anchor==null||!anchor.sameAdmission(current)||!owner.equals(verified.profile()))
@@ -1061,7 +1072,7 @@ public final class SavedWorldStart implements AutoCloseable {
             }
             if(book!=null){
                 var fields=new LinkedHashMap<>(retained.children());
-                fields.put("recipeBook",book.boundPlayerData(this,verified).children().get("recipeBook"));
+                fields.put("recipeBook",book.capture(this,verified).children().get("recipeBook"));
                 retained=new CompoundTag(fields);
             }
             var pose=PlayerSaveFiles.withPose(retained,current.dimension(),new SavedPlayerPosition.Position(p.x(),p.y(),p.z()),

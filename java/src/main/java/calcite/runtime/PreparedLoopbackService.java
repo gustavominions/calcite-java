@@ -3,6 +3,8 @@ package calcite.runtime;
 import calcite.game.PlayerEffects;
 import calcite.wire.LoginConfigurationSession;
 import calcite.wire.LoginConfigurationSession.VerifiedSpawnPreparation;
+import calcite.wire.PinnedStockRecipeBook;
+import calcite.wire.PinnedStockRecipeUpdate;
 import calcite.wire.PinnedVanillaRegistrySnapshot;
 import calcite.wire.PreparedLoopbackLauncher;
 import calcite.wire.ProtocolException;
@@ -37,6 +39,7 @@ public final class PreparedLoopbackService {
     }
 
     public record Completion(long completedTicks,boolean poseSaved) {}
+    private record RecipeAssets(PinnedStockRecipeUpdate update,PinnedStockRecipeBook catalog) {}
 
     @FunctionalInterface public interface AfterTick {
         /** Called on the owner after a Play turn; false stops input and drains the existing writer. */
@@ -47,11 +50,25 @@ public final class PreparedLoopbackService {
     public static Completion run(PreparedLoopbackLauncher launcher,Path save,PinnedVanillaRegistrySnapshot registries,
             LoginConfigurationSession.SessionVerifier verifier,Policy policy,PreparedJoinPresentation.OwnerSource presentation,
             AfterTick afterTick)throws IOException,InterruptedException {
+        return run(launcher,save,registries,verifier,policy,presentation,afterTick,null);
+    }
+
+    /** Explicit continuity for an existing supported saved recipe book. No crafting or reload path. */
+    public static Completion runWithSavedRecipes(PreparedLoopbackLauncher launcher,Path save,PinnedVanillaRegistrySnapshot registries,
+            LoginConfigurationSession.SessionVerifier verifier,Policy policy,PreparedJoinPresentation.OwnerSource presentation,
+            AfterTick afterTick,PinnedStockRecipeUpdate update,PinnedStockRecipeBook catalog)throws IOException,InterruptedException {
+        return run(launcher,save,registries,verifier,policy,presentation,afterTick,
+                new RecipeAssets(Objects.requireNonNull(update),Objects.requireNonNull(catalog)));
+    }
+
+    private static Completion run(PreparedLoopbackLauncher launcher,Path save,PinnedVanillaRegistrySnapshot registries,
+            LoginConfigurationSession.SessionVerifier verifier,Policy policy,PreparedJoinPresentation.OwnerSource presentation,
+            AfterTick afterTick,RecipeAssets assets)throws IOException,InterruptedException {
         Objects.requireNonNull(launcher);
         try(launcher;var world=SavedWorldStart.openWithPlayerPoseContinuity(save)) {
             var session=new LoginConfigurationSession(verifier,world.configuration(registries,policy.brand()),policy.sessionId(),
                     policy.compressionThreshold(),policy.verifyAddress());
-            return drive(world,registries,policy,presentation,afterTick,prep->launcher.run(session,prep),launcher::close);
+            return drive(world,registries,policy,presentation,afterTick,prep->launcher.run(session,prep),launcher::close,assets);
         }
     }
 
@@ -62,6 +79,12 @@ public final class PreparedLoopbackService {
     private static Completion drive(SavedWorldStart world,PinnedVanillaRegistrySnapshot registries,Policy policy,
             PreparedJoinPresentation.OwnerSource presentation,AfterTick afterTick,VerifyAndPlay connection,
             Closeable abort)throws IOException,InterruptedException {
+        return drive(world,registries,policy,presentation,afterTick,connection,abort,null);
+    }
+
+    private static Completion drive(SavedWorldStart world,PinnedVanillaRegistrySnapshot registries,Policy policy,
+            PreparedJoinPresentation.OwnerSource presentation,AfterTick afterTick,VerifyAndPlay connection,
+            Closeable abort,RecipeAssets assets)throws IOException,InterruptedException {
         Objects.requireNonNull(presentation);Objects.requireNonNull(afterTick);
         var gate=new OwnerGate();
         var packets=new PreparedJoinPresentation(registries,(ack,placed)->{
@@ -74,7 +97,9 @@ public final class PreparedLoopbackService {
         try(var storage=Executors.newSingleThreadExecutor(Thread.ofPlatform().name("calcite-verified-storage").factory());
                 var reader=Executors.newThreadPerTaskExecutor(Thread.ofVirtual().name("calcite-verified-peer").factory())) {
             var preparation=PreparedWorldPlay.verifiedPreparationWithOrdinaryHelp(receipt->storageResult(storage.submit(()->
-                    PreparedWorldPlay.prepare(world,receipt.result(),policy.spawnRandom(),policy.entityIds(),packets))),gate::publish);
+                    assets==null ? PreparedWorldPlay.prepare(world,receipt.result(),policy.spawnRandom(),policy.entityIds(),packets)
+                            : PreparedWorldPlay.prepareWithSavedRecipes(world,receipt.result(),policy.spawnRandom(),
+                                    policy.entityIds(),packets,assets.update(),assets.catalog()))),gate::publish);
             var exchange=reader.submit(()->{connection.run(preparation);return null;});
             var loop=new AtomicReference<TickLoop>();
             var failed=new AtomicReference<IOException>();

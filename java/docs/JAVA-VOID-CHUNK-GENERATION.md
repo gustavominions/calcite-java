@@ -102,3 +102,31 @@ nine initialized columns and no lit center on canceled demand, then only
 the center lights when requested again. It distinguishes a newly lit
 packet from one constructed after reopening its stored chunk, because the
 empty-light masks available to the live engine aren't saved in Anvil.
+
+### Opt-in ticket and sender composition
+
+`TicketedVoidFrontier` composes a single chosen frontier with an explicit
+`ChunkDistanceManager`. After settling the graph, the owner stages and
+commits only a current level-33-or-better demand. The holder serial alone
+is not enough: a pending holder can return with the same serial. A separate
+epoch changes when its published hold crosses back into FULL range, so a
+lost demand discards both uncommitted work and delayed readback. If the
+first demand already committed, the next demand reopens its existing
+save instead of republishing it.
+
+Commit is not admission. The owner accepts a reopened saved packet only
+for the same FULL hold and independently attaches the eight FULL neighbors
+from their saved data. Level 32 plus those nine current bodies queues a
+saved-light answer. Another outside-tick boundary rechecks the same
+ticking demand and neighborhood before announcing readiness to
+`PlayerChunkView`. A demotion from 32 to 33 can invalidate this answer
+without invalidating the durable FULL load. `ready()` only reads the
+already admitted snapshot, never stages world generation or opens files.
+There is no entity attachment, dynamic light service, edit/clock
+integration, or change to the listener or its defaults.
+
+`TicketedVoidFrontierTest` uses real distance tickets, the locked Anvil
+writer, saved readback and the batch sender. It tests stale work even
+when the holder serial is reused, a stale neighbor load, an interrupted
+ticking hold, refusal to consume a second pass at the same boundary, and
+the exact native **reopened** packet as the only column in the batch.

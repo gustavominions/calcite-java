@@ -96,6 +96,7 @@ public final class BoundedPlayTranscript {
         private PlayPlayerStatus vitals;
         private BooleanSupplier preparedRegenerationTracker;
         private PreparedOrdinaryHelp ordinaryHelp;
+        private PreparedSavedRecipeBook savedRecipes;
         private PreparedWorldEdit localEdit;
         private boolean localPeerPlacement;
         private boolean didRespawn,sameRealmRespawnPending,anchorLive;
@@ -261,6 +262,13 @@ public final class BoundedPlayTranscript {
                     localEdit!=null||distance!=null||respawn!=null||inventory!=null||held!=null||digging!=null||orb!=null)
                 throw new ProtocolException("ordinary help requires the fixed prepared pose owner");
             ordinaryHelp=Objects.requireNonNull(help);
+        }
+
+        void withPreparedSavedRecipes(PreparedSavedRecipeBook book)throws ProtocolException {
+            if(view.layout().isPresent()||savedRecipes!=null||optionsSetup!=null||realm==null||vitals!=null||
+                    localEdit!=null||distance!=null||respawn!=null||inventory!=null||held!=null||digging!=null||orb!=null)
+                throw new ProtocolException("saved recipe settings require the fixed prepared pose owner");
+            savedRecipes=Objects.requireNonNull(book);
         }
 
         private void reenter(PlayRegistryResume.View next,AuthoritativeMovement.Snapshot snapshot,SavedDistanceOwner.Member arrived){
@@ -518,6 +526,8 @@ public final class BoundedPlayTranscript {
                 e.session=Objects.requireNonNull(host.open(e.authenticated));
                 if(e.session.ordinaryHelp!=null&&(!e.session.ordinaryHelp.matches(e.authenticated)||e.reload!=null||e.chatSetup!=null))
                     throw new ProtocolException("ordinary help requires the same authenticated prepared exchange");
+                if(e.session.savedRecipes!=null&&(!e.session.savedRecipes.matches(e.authenticated)||e.reload!=null))
+                    throw new ProtocolException("saved recipes require the same stable authenticated exchange");
                 e.latest=e.session.initial;
                 if(e.session.distance!=null)e.session.distance.enterInitial(e.latest,e.session.realm);
                 e.viewer=new SwingViewer(e,Thread.currentThread());
@@ -574,6 +584,8 @@ public final class BoundedPlayTranscript {
                         endWithTranslation(e,outputs.bodies,refusal,CloseReason.REJECTED_PACKET);
                         return;
                     }
+                }else if(s.savedRecipes!=null&&PreparedSavedRecipeBook.supports(id)){
+                    s.savedRecipes.receive(id,packet);
                 }else if(e.chat!=null&&AuthenticatedPlayChat.supportsPacketId(id)){
                     var step=e.chat.receive(packet);
                     for(var body:step.packets())outputs.add(body);
