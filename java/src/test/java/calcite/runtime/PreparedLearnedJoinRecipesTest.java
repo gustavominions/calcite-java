@@ -62,6 +62,7 @@ public final class PreparedLearnedJoinRecipesTest {
         cases.put("missing-list",player(Map.of("recipes",known)));
         cases.put("invalid-flag",player(Map.of("recipes",known,"toBeDisplayed",empty,"isGuiOpen",new StringTag("true"))));
         cases.put("absent-book",new CompoundTag(Map.of()));
+        cases.put("previous-absent-book",new CompoundTag(Map.of()));
         cases.put("unsaved",null);
 
         var root = Files.createTempDirectory("calcite-saved-recipe-join");
@@ -71,9 +72,14 @@ public final class PreparedLearnedJoinRecipesTest {
             var pose = new SavedPlayerPosition.Position(8.5,64,8.5);
             var rotation = new SavedPlayerPosition.Rotation(31,-9);
             int index = 0;
-            for (var data : cases.values()) {
+            for (var entry : cases.entrySet()) {
+                var data = entry.getValue();
                 var id = new UUID(91,++index);
                 if (data != null) store.save(id,PlayerSaveFiles.withPose(data,"minecraft:overworld",pose,rotation));
+                if (entry.getKey().equals("previous-absent-book")) {
+                    var folder = root.resolve("players/data");
+                    Files.move(folder.resolve(id+".dat"),folder.resolve(id+".dat_old"));
+                }
             }
             try (var world = SavedWorldStart.open(root)) {
                 index = 0;
@@ -83,6 +89,24 @@ public final class PreparedLearnedJoinRecipesTest {
                     var placement = saved.begin(result,()->17);
                     equal(PlayerPlacement.State.READY,placement.tick());
                     var placed = placement.commit(()->701);
+                    var fresh = PreparedFreshRecipeBook.fromNoFiles(stock,catalog,saved,result,placed);
+                    if (label.equals("unsaved")) {
+                        var detached = fresh.orElseThrow();
+                        bytes(nativeBook.get("fresh-saved"),NbtCodec.writeNetwork(detached.playerData()),label+" saved tag");
+                        bytes(update,PlayRecipePackets.writeUpdate(detached.packets().update()),label+" detached update");
+                        bytes(nativeBook.get("fresh-settings"),PlayRecipePackets.writeBookSettings(detached.packets().settings()),
+                                label+" detached settings");
+                        bytes(nativeBook.get("fresh-add"),PlayRecipePackets.writeBookAdd(detached.packets().book()),
+                                label+" detached book");
+                        rejects(()->PreparedFreshRecipeBook.fromNoFiles(stock,catalog,saved,
+                                admission(new UUID(92,1)),placed),"belongs to another profile");
+                        var forged = new PlayerPlacement.Join(placed.player(),placed.entityId(),placed.dimension(),placed.position(),
+                                placed.rotation(),placed.mode(),placed.previousMode(),placed.selectedSlot(),
+                                placed.abilities(),placed.mayBuild(),placed.savedData());
+                        rejects(()->PreparedFreshRecipeBook.fromNoFiles(stock,catalog,saved,result,forged),"committed placement");
+                    } else {
+                        equal(Optional.empty(),fresh);
+                    }
                     var pos = placed.position();
                     var face = placed.rotation();
                     var position = new PlayJoinBootstrap.PlayerPosition(1,pos.x(),pos.y(),pos.z(),0,0,0,face.yaw(),face.pitch(),0);
@@ -124,7 +148,7 @@ public final class PreparedLearnedJoinRecipesTest {
                 for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) Files.delete(path);
             }
         }
-        System.out.println("Prepared saved recipe join: four native sequences matched, six invalid saves and two wrong bindings refused");
+        System.out.println("Prepared saved recipe join: four native saved sequences and detached fresh native NBT/packets matched; seven invalid saves and wrong bindings refused");
     }
 
     private static Result admission(UUID player) {
