@@ -401,7 +401,7 @@ final class FeaturePredicates {
         };
     }
 
-    private boolean member(int state,String tag) {
+    boolean member(int state,String tag) {
         return facts.hasTag("block",tag)&&facts.resolve("block","#"+tag).contains(FeatureFacts.block(state));
     }
 

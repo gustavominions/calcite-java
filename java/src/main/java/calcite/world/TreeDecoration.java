@@ -646,7 +646,8 @@ final class TreeDecoration {
 
     private int update(FeatureRegion world,Pos p,int state,int direction,int neighbor) {
         var facts=world.facts();
-        return switch(facts.shape(state)) {
+        String shape=facts.shape(state);
+        return switch(shape) {
             case "BlockBehaviour" -> state;
             case "BeehiveBlock" -> {
                 if(FeatureFacts.block(neighbor).equals("minecraft:fire")&&world.blockEntity(p,"minecraft:bee_nest"))
@@ -694,6 +695,9 @@ final class TreeDecoration {
                 world.schedule(true,1,p,0);
                 yield state;
             }
+            case "CactusBlock","FrogspawnBlock","SeaPickleBlock","BubbleColumnBlock","ChorusFlowerBlock","ChorusPlantBlock",
+                    "GrowingPlantHeadBlock","AttachedStemBlock","FarmlandBlock","CreakingHeartBlock" ->
+                    PlantNeighborTopology.update(shape,predicates,world,p,state,direction,neighbor);
             case "HangingRootsBlock","SporeBlossomBlock" -> {
                 if(direction==1&&!predicates.survives(world,p,state)) yield FeatureRegion.AIR;
                 if(facts.shape(state).equals("HangingRootsBlock")) tickWater(world,p,state);
@@ -733,7 +737,6 @@ final class TreeDecoration {
                 yield state;
             }
             case "PathBlock","SugarCaneBlock","BambooStalkBlock" -> {
-                String shape=facts.shape(state);
                 if((!shape.equals("PathBlock")||direction==1)&&!predicates.survives(world,p,state))
                     world.schedule(false,FeatureFacts.blockId(state),p,0);
                 if(shape.equals("BambooStalkBlock")&&direction==1&&sameBlock(state,neighbor)

@@ -112,7 +112,11 @@ public final class PlacedFeatureSliceTest {
                     "feature-amethyst_geode","feature-lake_lava","feature-underwater_magma",
                     "feature-disk_clay","feature-disk_grass","feature-disk_gravel","feature-disk_sand")):selected;
         }
-        if(args.length==2) onlyChosenTemplateLoadsAssets(FeatureFacts.open(Path.of(args[1])));
+        if(args.length==2) {
+            var facts=FeatureFacts.open(Path.of(args[1]));
+            onlyChosenTemplateLoadsAssets(facts);
+            plantEdgesRetainNativeStatesAndTicks(facts);
+        }
         System.out.println("Detached feature selection: bounded direct placement and separate decoration shapes");
     }
 
@@ -215,6 +219,60 @@ public final class PlacedFeatureSliceTest {
         var fallback=Map.of("placement",List.of(),"feature",Map.of("type","minecraft:no_op"));
         return Map.of("placement",List.of(),"feature",Map.of("type","minecraft:random_selector",
                 "features",List.of(Map.of("feature",candidate,"chance",chance)),"default",fallback));
+    }
+
+    private static void plantEdgesRetainNativeStatesAndTicks(FeatureFacts facts) {
+        var level=new NoiseTerrain.Level(0,16);
+        var base=new NoiseTerrain.Chunk(level,new int[4096],new int[256],new int[256],List.of(List.of()));
+        var chunks=java.util.stream.IntStream.range(0,9).mapToObj(i->new FeatureRegion.Chunk(base)).toList();
+        var region=new FeatureRegion(0,0,facts,chunks,0L,null,null,0,16);
+        var predicates=new FeaturePredicates(facts,new CarverProviders.Bounds(0,16,0));
+        int stone=SurfaceAssets.state("minecraft:stone"),air=FeatureRegion.AIR;
+        var cactusPos=new FeatureRegion.Pos(2,4,2);
+        int cactus=SurfaceAssets.state("minecraft:cactus");
+        region.set(cactusPos,cactus,19);
+        region.set(cactusPos.move(0,-1,0),SurfaceAssets.state("minecraft:sand"),19);
+        region.set(cactusPos.move(1,0,0),stone,19);
+        assert updatePlant(predicates,region,cactusPos,cactus,5,stone)==cactus;
+        assert chunks.get(4).blocksScheduled.values().stream().anyMatch(t->t.pos().equals(cactusPos));
+
+        var vinePos=new FeatureRegion.Pos(4,6,4);
+        int head=FeatureFacts.property(SurfaceAssets.state("minecraft:cave_vines"),"berries","true");
+        int body=SurfaceAssets.state("minecraft:cave_vines_plant");
+        region.set(vinePos,head,19);
+        region.set(vinePos.move(0,-1,0),body,19);
+        assert updatePlant(predicates,region,vinePos,head,0,body)==FeatureFacts.property(body,"berries","true");
+        int kelp=SurfaceAssets.state("minecraft:kelp");
+        var kelpPos=new FeatureRegion.Pos(6,5,6);
+        region.set(kelpPos,kelp,19);
+        assert updatePlant(predicates,region,kelpPos,kelp,2,air)==kelp;
+        assert chunks.get(4).fluidsScheduled.values().stream().anyMatch(t->t.pos().equals(kelpPos)&&t.kind()==1);
+
+        var chorusPos=new FeatureRegion.Pos(8,4,8);
+        int chorus=SurfaceAssets.state("minecraft:chorus_plant"),endStone=SurfaceAssets.state("minecraft:end_stone");
+        region.set(chorusPos,chorus,19);
+        region.set(chorusPos.move(0,-1,0),endStone,19);
+        assert updatePlant(predicates,region,chorusPos,chorus,0,endStone)==FeatureFacts.property(chorus,"down","true");
+        int flower=SurfaceAssets.state("minecraft:chorus_flower");
+        assert updatePlant(predicates,region,chorusPos,chorus,5,flower)==FeatureFacts.property(chorus,"east","true");
+        assert updatePlant(predicates,region,chorusPos,chorus,5,air)==FeatureFacts.property(chorus,"east","false");
+
+        var stemPos=new FeatureRegion.Pos(10,4,10);
+        int stem=FeatureFacts.property(SurfaceAssets.state("minecraft:attached_melon_stem"),"facing","east");
+        region.set(stemPos,stem,19);
+        assert updatePlant(predicates,region,stemPos,stem,5,air)==FeatureFacts.property(SurfaceAssets.state("minecraft:melon_stem"),"age","7");
+        var seaPos=new FeatureRegion.Pos(12,4,12);
+        var pickle=FeatureFacts.property(SurfaceAssets.state("minecraft:sea_pickle"),"waterlogged","true");
+        region.set(seaPos,pickle,19);
+        assert updatePlant(predicates,region,seaPos,pickle,0,air)==air;
+        assert chunks.get(4).fluidsScheduled.values().stream().noneMatch(t->t.pos().equals(seaPos));
+        region.set(seaPos.move(0,-1,0),stone,19);
+        assert updatePlant(predicates,region,seaPos,pickle,0,stone)==pickle;
+        assert chunks.get(4).fluidsScheduled.values().stream().anyMatch(t->t.pos().equals(seaPos)&&t.kind()==1);
+    }
+
+    private static int updatePlant(FeaturePredicates predicates,FeatureRegion region,FeatureRegion.Pos pos,int state,int face,int neighbor) {
+        return PlantNeighborTopology.update(region.facts().shape(state),predicates,region,pos,state,face,neighbor);
     }
 
     private static Map<String,Object> input(String name) {
