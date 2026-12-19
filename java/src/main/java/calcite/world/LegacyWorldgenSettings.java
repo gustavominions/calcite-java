@@ -17,7 +17,7 @@ import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
 
-/** Rebuilds the three stock dimensions of a pre-2550 non-flat world. */
+/** Rebuilds the three stock dimensions of a pre-2550 world. */
 public final class LegacyWorldgenSettings {
     private static final String OVERWORLD = "minecraft:overworld";
     private static final String NETHER = "minecraft:the_nether";
@@ -32,7 +32,7 @@ public final class LegacyWorldgenSettings {
         if (from < 1519 || from >= 2550 || source.containsKey("dimensions") || source.containsKey("seed")
                 || source.containsKey("WorldGenSettings")) throw outside();
         String name = source.get("generatorName") instanceof StringTag text ? text.value().toLowerCase(Locale.ROOT) : "";
-        if (name.equals("flat") || name.equals("buffet")) throw outside();
+        if (name.equals("buffet")) throw outside();
 
         Number oldSeed = number(source.get("RandomSeed"));
         var seed = new LongTag(oldSeed == null ? 0L : oldSeed.longValue());
@@ -42,7 +42,8 @@ public final class LegacyWorldgenSettings {
             default -> OVERWORLD;
         };
         // The 2832 biome fix consumes the old default/version and large-biome layer flags.
-        var overworld = name.equals("debug_all_block_states") ? compound(Map.of("type", value("minecraft:debug")))
+        var overworld = name.equals("flat") ? LegacyFlatSettings.generator(source.get("generatorOptions"))
+                : name.equals("debug_all_block_states") ? compound(Map.of("type", value("minecraft:debug")))
                 : noise(seed, setting, compound(Map.of("type", value(MULTI_NOISE), "preset", value(OVERWORLD))));
         var nether = noise(seed, "minecraft:nether",
                 compound(Map.of("type", value(MULTI_NOISE), "seed", seed, "preset", value("minecraft:nether"))));

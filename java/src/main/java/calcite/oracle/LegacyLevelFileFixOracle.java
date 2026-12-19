@@ -56,10 +56,10 @@ final class LegacyLevelFileFixOracle {
     }
 
     private static CompoundTag flat(CompoundTag input, int from) {
-        if (from >= 1519) return LegacyFlatWorldgen.upgrade(input, from);
+        if (from >= 1519) return LegacyWorldgenSettings.upgrade(input, from);
         if (!(input.children().get("generatorOptions") instanceof StringTag options)) throw outside();
         // The typed options are equivalent to the 1519 input of the same 2550 preset rebuild.
-        return LegacyFlatWorldgen.upgrade(FlatWorldgenDataFixOracle.with(input, "generatorOptions",
+        return LegacyWorldgenSettings.upgrade(FlatWorldgenDataFixOracle.with(input, "generatorOptions",
                 LegacyTextFlatOptions.decode(options.value())), 1519);
     }
 

@@ -11,6 +11,34 @@ import java.util.Map;
 /** Biome palette renames at the two 1.18 chunk stages. */
 final class HistoricalChunkBiomes {
     private HistoricalChunkBiomes() {}
+    private static final Map<String,String> EARLY = Map.ofEntries(
+            Map.entry("extreme_hills","mountains"), Map.entry("swampland","swamp"),
+            Map.entry("hell","nether_wastes"), Map.entry("sky","the_end"), Map.entry("ice_flats","snowy_tundra"),
+            Map.entry("ice_mountains","snowy_mountains"), Map.entry("mushroom_island","mushroom_fields"),
+            Map.entry("mushroom_island_shore","mushroom_field_shore"), Map.entry("beaches","beach"),
+            Map.entry("forest_hills","wooded_hills"), Map.entry("smaller_extreme_hills","mountain_edge"),
+            Map.entry("stone_beach","stone_shore"), Map.entry("cold_beach","snowy_beach"),
+            Map.entry("roofed_forest","dark_forest"), Map.entry("taiga_cold","snowy_taiga"),
+            Map.entry("taiga_cold_hills","snowy_taiga_hills"), Map.entry("redwood_taiga","giant_tree_taiga"),
+            Map.entry("redwood_taiga_hills","giant_tree_taiga_hills"), Map.entry("extreme_hills_with_trees","wooded_mountains"),
+            Map.entry("savanna_rock","savanna_plateau"), Map.entry("mesa","badlands"),
+            Map.entry("mesa_rock","wooded_badlands_plateau"), Map.entry("mesa_clear_rock","badlands_plateau"),
+            Map.entry("sky_island_low","small_end_islands"), Map.entry("sky_island_medium","end_midlands"),
+            Map.entry("sky_island_high","end_highlands"), Map.entry("sky_island_barren","end_barrens"),
+            Map.entry("void","the_void"), Map.entry("mutated_plains","sunflower_plains"),
+            Map.entry("mutated_desert","desert_lakes"), Map.entry("mutated_extreme_hills","gravelly_mountains"),
+            Map.entry("mutated_forest","flower_forest"), Map.entry("mutated_taiga","taiga_mountains"),
+            Map.entry("mutated_swampland","swamp_hills"), Map.entry("mutated_ice_flats","ice_spikes"),
+            Map.entry("mutated_jungle","modified_jungle"), Map.entry("mutated_jungle_edge","modified_jungle_edge"),
+            Map.entry("mutated_birch_forest","tall_birch_forest"), Map.entry("mutated_birch_forest_hills","tall_birch_hills"),
+            Map.entry("mutated_roofed_forest","dark_forest_hills"), Map.entry("mutated_taiga_cold","snowy_taiga_mountains"),
+            Map.entry("mutated_redwood_taiga","giant_spruce_taiga"), Map.entry("mutated_redwood_taiga_hills","giant_spruce_taiga_hills"),
+            Map.entry("mutated_extreme_hills_with_trees","modified_gravelly_mountains"),
+            Map.entry("mutated_savanna","shattered_savanna"), Map.entry("mutated_savanna_rock","shattered_savanna_plateau"),
+            Map.entry("mutated_mesa","eroded_badlands"), Map.entry("mutated_mesa_rock","modified_wooded_badlands_plateau"),
+            Map.entry("mutated_mesa_clear_rock","modified_badlands_plateau"), Map.entry("warm_deep_ocean","deep_warm_ocean"),
+            Map.entry("lukewarm_deep_ocean","deep_lukewarm_ocean"), Map.entry("cold_deep_ocean","deep_cold_ocean"),
+            Map.entry("frozen_deep_ocean","deep_frozen_ocean"));
     private static final Map<String,String> RENAMES = Map.ofEntries(
             Map.entry("minecraft:badlands_plateau","minecraft:badlands"),
             Map.entry("minecraft:bamboo_jungle_hills","minecraft:bamboo_jungle"),
@@ -52,6 +80,20 @@ final class HistoricalChunkBiomes {
             Map.entry("minecraft:snowcapped_peaks","minecraft:frozen_peaks")
     );
 
+    static String rename(String raw, int from, int to) {
+        int colon = raw.indexOf(':');
+        String name = colon < 0 ? "minecraft:" + raw : raw.startsWith(":") ? "minecraft" + raw : raw;
+        if (name.startsWith("minecraft:")) {
+            String path = name.substring(10);
+            if (from < 2552 && to >= 2552 && path.equals("nether")) path = "nether_wastes";
+            if (from < 2553 && to >= 2553) path = EARLY.getOrDefault(path, path);
+            name = "minecraft:" + path;
+        }
+        if (from < 2838 && to >= 2838) name = RENAMES.getOrDefault(name, name);
+        if (from < 2843 && to >= 2843 && name.equals("minecraft:deep_warm_ocean")) name = "minecraft:warm_ocean";
+        return name;
+    }
+
     static void upgrade(Map<String,Tag> chunk,String sectionsKey,int version) {
         if (version != 2838 && version != 2843) throw new IllegalArgumentException("unknown biome stage");
         if (!(chunk.get(sectionsKey) instanceof ListTag sections)) return;
@@ -68,8 +110,7 @@ final class HistoricalChunkBiomes {
                     String name = s.value();
                     int colon = name.indexOf(':');
                     name = colon < 0 ? "minecraft:" + name : name.startsWith(":") ? "minecraft" + name : name;
-                    String renamed = version == 2838 ? RENAMES.getOrDefault(name,name)
-                            : name.equals("minecraft:deep_warm_ocean") ? "minecraft:warm_ocean" : name;
+                    String renamed = rename(name, version - 1, version);
                     names.add(new StringTag(renamed));
                 } else names.add(entry);
             }
