@@ -62,8 +62,11 @@ public final class CalciteV1Moderation {
 
     /** Bind one non-load GLOBAL command or task. Closing without finish(true) discards proposals. */
     public static Transaction begin(Snapshot snapshot, CalciteV1.Invocation invocation, String plugin) {
-        Objects.requireNonNull(snapshot); Objects.requireNonNull(invocation); Objects.requireNonNull(plugin);
-        var token = invocation.token();
+        return begin(snapshot,Objects.requireNonNull(invocation).token(),plugin);
+    }
+
+    public static Transaction begin(Snapshot snapshot, CalciteV1.ContextToken token, String plugin) {
+        Objects.requireNonNull(snapshot); Objects.requireNonNull(token); Objects.requireNonNull(plugin);
         if (token.raw() == 0 || token.inLoad() || token.scope() != CalciteV1.Scope.GLOBAL.code()
                 || !plugin.matches("[a-z][a-z0-9_-]{0,63}") || plugin.equals("minecraft") || plugin.equals("calcite"))
             throw new IllegalArgumentException("moderation requires a global command or task binding");
