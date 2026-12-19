@@ -134,7 +134,7 @@ pub fn zombies(ctx: RegionCtx, op: u32, input: List<u8>) -> List<u8> ! AbiError 
 
 当不再有插件替换某种类型，或由另一个插件接管时，这些生物会在下一个游戏刻开始时放弃插件给它们的目标；在此之前，在游戏刻中途被禁用的插件仍保有声明，但没有命令。只是某种类型的包装发生变化时，什么也不会放弃，因为它的 goal 仍在运行。插件给予的效果会保留，与 `/effect give` 相同。
 
-这两种调用都不能调用服务：`service_call` 返回 `denied`。
+`sense` 和 `act` 可以调用[只读查询服务](services.md)。普通服务返回 `denied`。
 
 ### 包装 {#wraps}
 
@@ -389,7 +389,7 @@ pub fn lamps(_ctx: RegionCtx, _op: u32, _input: List<u8>) -> List<u8> ! AbiError
 
 调用 `provider_call_vanilla`，或在最后一项声明中调用 `provider_call_next`，会返回单个零字节作为原版标记，而不是路径。插件可以转发或替换该标记，但不能查看或修改原版路径。调用链返回后，如果最终结果是该标记、调用发生故障或结果无效，服务端才执行一次不应用自定义代价的原版搜索。有效的替换结果不会触发搜索。`node_cost` 只为未被 `find_path` 拦截的搜索定价。
 
-以替换或包装模式为一种生物声明 `pathfinding`。用 `provider_claim_ops` 选择 `find_path`、`node_cost` 或两者。多目标搜索保持原版行为。
+以替换或包装模式为一种生物声明 `pathfinding`。用 `provider_claim_ops` 选择 `find_path`、`node_cost` 或两者。`find_path` 接收连续的一条或多条 `BlockPos` 目标记录，不含数量字段。替换路径采用与最后一个路径点曼哈顿距离最近的目标，距离相同时选择输入中靠前的目标。`node_cost` 仍只适用于单目标搜索。
 
 `find_path` 返回按顺序排列的 `BlockPos` 路径点；没有路径时返回空结果。`node_cost` 替换候选节点的原版惩罚值。负值会阻止经过该节点。要委托处理，请传入原始输入调用 `provider_call_next` 或 `provider_call_vanilla`。
 

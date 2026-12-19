@@ -20,7 +20,7 @@ pub const ABI_VERSION: u32 = 0x10001
 /// The first ID `event_define` gives a plugin event.
 pub const PLUGIN_EVENT_BASE: u32 = 65536
 /// How many functions the ABI has, which is also the native host table's slot count.
-pub const FN_COUNT: u32 = 199
+pub const FN_COUNT: u32 = 205
 /// How many events the ABI defines.
 pub const EVENT_COUNT: u32 = 58
 /// How many providers the ABI defines.
@@ -192,6 +192,8 @@ pub const CAP_SESSION_OP: u32 = 18
 /// The `management_rpc` capability's bit. Register methods on the management server's JSON-RPC API,
 /// which its clients call with the management secret.
 pub const CAP_MANAGEMENT_RPC: u32 = 19
+/// The `moderation` capability's bit. Read, create and conditionally remove player bans.
+pub const CAP_MODERATION: u32 = 20
 /// The capabilities granted on request, without the operator, as a bit set.
 pub const CAPS_GRANTED: u64 = 0x1ff
 
@@ -506,6 +508,9 @@ pub const CALL_KIND_CALLBACK: u32 = 11
 /// player (a Long player handle), button (an Int, zero-based) and fields (a compound of untrusted
 /// Strings). Its return value is a status, not a packet.
 pub const CALL_KIND_DIALOG: u32 = 12
+/// `CallKind.service_undo`: An opted-in service invocation was undone. Delivered after the
+/// outermost call ends, in the invocation's scope, with the original service handle and input.
+pub const CALL_KIND_SERVICE_UNDO: u32 = 13
 /// `BlockCallback.neighbor`: `neighborChanged`: a block beside it changed. After the template's
 /// own, while the block is still that state. Input `BlockNeighborCall`.
 pub const BLOCK_CALLBACK_NEIGHBOR: u32 = 1
@@ -526,15 +531,17 @@ pub const BLOCK_CALLBACK_BREAK: u32 = 16
 pub const BLOCK_CALLBACK_PLACE: u32 = 32
 /// `EntityCallback.tick`: Its tick, after the template's own. Input `EntityTickCall`.
 pub const ENTITY_CALLBACK_TICK: u32 = 1
-/// `EntityCallback.physics`: Its movement and physics. Input `EntityPhysicsCall`. Not called yet.
+/// `EntityCallback.physics`: Its movement and physics. Input `EntityPhysicsCall`. Runs after
+/// `tick`; answer with a `Vec3` for collision-aware movement or nothing to stay still.
 pub const ENTITY_CALLBACK_PHYSICS: u32 = 2
-/// `EntityCallback.collide`: Its collision with other entities. Input `EntityCollideCall`. Not
-/// called yet.
+/// `EntityCallback.collide`: Its collision with other entities. Input `EntityCollideCall`. Reports
+/// overlaps only, without pushes.
 pub const ENTITY_CALLBACK_COLLIDE: u32 = 4
 /// `EntityCallback.interact`: A player's interaction with it, before the template's own. Input
 /// `EntityInteractCall`.
 pub const ENTITY_CALLBACK_INTERACT: u32 = 8
-/// `EntityCallback.hurt`: Its hurt. Input `EntityHurtCall`. Not called yet.
+/// `EntityCallback.hurt`: Its hurt. Input `EntityHurtCall`. Runs after the combat chain; 1 accepts
+/// the hit, and 0 or no answer ignores it.
 pub const ENTITY_CALLBACK_HURT: u32 = 16
 /// `GoalSelector.goals`: Its goals, `goalSelector`.
 pub const GOAL_SELECTOR_GOALS: u32 = 0
@@ -959,10 +966,10 @@ pub const PROVIDER_MOB_AI_OP_ACT: u32 = 1
 pub const PROVIDER_MOB_AI_OP_GOAL: u32 = 2
 /// The `pathfinding` provider. Path searches and node costs for mobs.
 pub const PROVIDER_PATHFINDING: u32 = 3
-/// The `pathfinding` provider's `find_path` op. Replaces a single-goal search. Multi-goal searches
-/// stay vanilla. Delegation to vanilla returns a marker, not a path plugins can inspect or modify.
-/// After the chain returns, the server runs one unpriced vanilla search on the marker, a fault, or
-/// an invalid answer. A valid replacement skips the search.
+/// The `pathfinding` provider's `find_path` op. Replaces a single- or multi-goal search. Delegation
+/// to vanilla returns a marker, not a path plugins can inspect or modify. After the chain returns,
+/// the server runs one unpriced vanilla search on the marker, a fault, or an invalid answer. A
+/// valid replacement skips the search.
 pub const PROVIDER_PATHFINDING_OP_FIND_PATH: u32 = 0
 /// The `pathfinding` provider's `node_cost` op. Replaces the vanilla malus for a candidate node of
 /// a claimed mob's single-goal search, only if `find_path` does not intercept the search.
@@ -2669,7 +2676,8 @@ impl EntityInteractCall {
 /// The size of a `EntityPhysicsCall` record, in bytes.
 pub const ENTITY_PHYSICS_CALL_SIZE: usize = 72
 
-/// A custom entity's `physics` callback, after the 4-byte callback bit. Not called yet.
+/// A custom entity's `physics` callback, after the 4-byte callback bit. Runs after `tick`; answer
+/// with a `Vec3` for collision-aware movement or nothing to stay still.
 pub struct EntityPhysicsCall {
     /// The entity's handle.
     pub entity: u64 = 0
@@ -2756,7 +2764,8 @@ impl EntityPhysicsCall {
 /// The size of a `EntityCollideCall` record, in bytes.
 pub const ENTITY_COLLIDE_CALL_SIZE: usize = 32
 
-/// A custom entity's `collide` callback, after the 4-byte callback bit. Not called yet.
+/// A custom entity's `collide` callback, after the 4-byte callback bit. Reports overlaps only,
+/// without pushes.
 pub struct EntityCollideCall {
     /// The entity's handle.
     pub entity: u64 = 0
@@ -2825,7 +2834,8 @@ impl EntityCollideCall {
 /// The size of a `EntityHurtCall` record, in bytes.
 pub const ENTITY_HURT_CALL_SIZE: usize = 40
 
-/// A custom entity's `hurt` callback, after the 4-byte callback bit. Not called yet.
+/// A custom entity's `hurt` callback, after the 4-byte callback bit. Runs after the combat chain; 1
+/// accepts the hit, and 0 or no answer ignores it.
 pub struct EntityHurtCall {
     /// The entity's handle.
     pub entity: u64 = 0
@@ -5571,6 +5581,50 @@ fn do_player_selected_slot(token: u64, player: Player) -> u32 ! AbiError {
     return out
 }
 
+fn do_world_snapshot(token: u64, world: World) ! AbiError {
+    let status = abi.world_snapshot(token, world.raw)
+    if status < 0 {
+        fail AbiError { code: status }
+    }
+}
+
+fn do_world_rollback(token: u64, world: World) ! AbiError {
+    let status = abi.world_rollback(token, world.raw)
+    if status < 0 {
+        fail AbiError { code: status }
+    }
+}
+
+fn do_world_delete(token: u64, world: World) ! AbiError {
+    let status = abi.world_delete(token, world.raw)
+    if status < 0 {
+        fail AbiError { code: status }
+    }
+}
+
+fn do_player_ban_create(token: u64, uuid: Uuid, name: String, expires: i64, reason: String) ! AbiError {
+    let status = abi.player_ban_create(token, uuid.encode(), name, expires, reason)
+    if status < 0 {
+        fail AbiError { code: status }
+    }
+}
+
+fn do_player_ban_read(token: u64, uuid: Uuid) -> List<u8> ! AbiError {
+    var out: List<u8> = []
+    let status = abi.player_ban_read(token, uuid.encode(), mut out)
+    if status < 0 {
+        fail AbiError { code: status }
+    }
+    return out
+}
+
+fn do_player_ban_pardon(token: u64, uuid: Uuid, entry: String) ! AbiError {
+    let status = abi.player_ban_pardon(token, uuid.encode(), entry)
+    if status < 0 {
+        fail AbiError { code: status }
+    }
+}
+
 impl RegionCtx {
     /// The host's ABI version. A plugin built against a later minor version checks features before
     /// using functions added since.
@@ -5800,7 +5854,9 @@ impl RegionCtx {
     /// otherwise this returns `wrong_phase`. Returns `out_of_region` for another world or a
     /// position outside the calling region, `wrong_scope` in a global command's call, and `denied`
     /// for a type that can't be summoned or, on peaceful, one `/summon` refuses there. A call that
-    /// faults spawns nothing.
+    /// faults spawns nothing. In a `player_death` handler, spawning is allowed outside entity
+    /// turns. If a death occurs during an entity tick or while a cross-region entity effect is
+    /// delivered, the handler still runs but `entity_spawn` returns `wrong_phase`.
     pub fn entity_spawn(self, world: World, kind: RegistryEntry, at: Vec3, nbt: List<u8>) -> Entity ! AbiError {
         return try do_entity_spawn(self.token, world, kind, at, nbt)
     }
@@ -7148,6 +7204,43 @@ impl GlobalCtx {
     pub fn world_set_weather(self, world: World, weather: i32, ticks: i32) ! AbiError {
         try do_world_set_weather(self.token, world, weather, ticks)
     }
+
+    /// Unloads an empty dynamic Anvil world with a durable save and replaces its single snapshot
+    /// off-tick. Poll the same call after `pending`. Reopen the world by name after completion.
+    pub fn world_snapshot(self, world: World) ! AbiError {
+        try do_world_snapshot(self.token, world)
+    }
+
+    /// Unloads an empty dynamic Anvil world and restores its snapshot off-tick. Poll the same call
+    /// after `pending`. Reopen the world by name after completion.
+    pub fn world_rollback(self, world: World) ! AbiError {
+        try do_world_rollback(self.token, world)
+    }
+
+    /// Unloads and deletes an empty dynamic Anvil world and its snapshot off-tick. Poll the same
+    /// call after `pending`. The template is unchanged.
+    pub fn world_delete(self, world: World) ! AbiError {
+        try do_world_delete(self.token, world)
+    }
+
+    /// Creates a player ban after a successful global command or scheduled callback. An active ban
+    /// or another pending change for this player returns conflict.
+    pub fn player_ban_create(self, uuid: Uuid, name: String, expires: i64, reason: String) ! AbiError {
+        try do_player_ban_create(self.token, uuid, name, expires, reason)
+    }
+
+    /// Reads the current active player ban during a global command or scheduled callback, without
+    /// pending changes. Returns not_found if no ban is active.
+    pub fn player_ban_read(self, uuid: Uuid) -> List<u8> ! AbiError {
+        return try do_player_ban_read(self.token, uuid)
+    }
+
+    /// Removes a player ban after a successful global command or scheduled callback only if the
+    /// same entry is still active. Returns not_found for no active ban and conflict for a different
+    /// entry or another pending change.
+    pub fn player_ban_pardon(self, uuid: Uuid, entry: String) ! AbiError {
+        try do_player_ban_pardon(self.token, uuid, entry)
+    }
 }
 
 impl WorldgenCtx {
@@ -7331,8 +7424,8 @@ impl WorldgenCtx {
         try do_worldgen_add_block_entity(self.token, pos, nbt)
     }
 
-    /// Samples a density function, vanilla's or a data pack's, at a block, for generators that
-    /// build on vanilla's noise.
+    /// Samples a vanilla or data-pack density function at a block using the generating dimension's
+    /// seeded sampler. It does not advance the stage's random stream.
     pub fn worldgen_density(self, function: RegistryEntry, x: i32, y: i32, z: i32) -> f64 ! AbiError {
         return try do_worldgen_density(self.token, function, x, y, z)
     }

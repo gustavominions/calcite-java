@@ -167,6 +167,7 @@ El plugin solicita capacidades en `plugin.toml`. Las que se conceden al solicita
 | `modded_clients` | 17 | no | Registra canales de cargas personalizadas y tareas de configuración, envía cargas personalizadas, reasigna IDs de registro por conexión, registra objetos sin `base` que solo muestra un cliente con mods, registra bloques que se muestran de forma distinta en un cliente vanilla que en el servidor y registra entidades cuyas dimensiones difieren de su `template` vanilla. |
 | `session_op` | 18 | no | Anula los niveles de operador de los jugadores conectados hasta la desconexión. Requiere un permiso explícito, incluso para plugins de confianza. |
 | `management_rpc` | 19 | no | Registra métodos en la API JSON-RPC del servidor de administración. Sus clientes los llaman con el secreto de administración. |
+| `moderation` | 20 | no | Lee, crea y elimina condicionalmente vetos de jugadores. |
 
 ### Importaciones por capacidad {#imports-by-capability}
 
@@ -185,7 +186,7 @@ Un `plugin.wasm` que importe alguna de estas funciones de `calcite_v1` debe soli
 | `sqlite` | `async_sql` |
 | `registries` | `registry_register`, `block_states_register` |
 | `providers` | `provider_claim`, `permission_invalidate`, `mob_navigate`, `mob_stop`, `mob_look_at`, `mob_set_target`, `mob_attack`, `goal_remove`, `goal_move`, `goal_add`, `path_malus_set`, `path_block_type_set`, `provider_claim_ops`, `worldgen_claim` |
-| `dynamic_worlds` | `world_create`, `world_unload`, `storage_claim`, `world_open_state`, `storage_file_read`, `storage_file_replace`, `storage_file_rename`, `storage_file_remove`, `storage_file_sync` |
+| `dynamic_worlds` | `world_create`, `world_unload`, `storage_claim`, `world_open_state`, `storage_file_read`, `storage_file_replace`, `storage_file_rename`, `storage_file_remove`, `storage_file_sync`, `world_snapshot`, `world_rollback`, `world_delete` |
 | `console` | `command_run_console` |
 | `net_http` | `async_http` |
 | `sockets` | `async_socket` |
@@ -194,6 +195,7 @@ Un `plugin.wasm` que importe alguna de estas funciones de `calcite_v1` debe soli
 | `modded_clients` | `channel_register`, `custom_payload_send`, `config_task_register`, `config_task_finish`, `registry_remap` |
 | `session_op` | `player_set_op_level`, `player_clear_op_level` |
 | `management_rpc` | `rpc_register` |
+| `moderation` | `player_ban_create`, `player_ban_read`, `player_ban_pardon` |
 
 ## Exportaciones {#exports}
 

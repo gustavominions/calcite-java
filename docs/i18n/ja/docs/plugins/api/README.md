@@ -167,6 +167,7 @@ Calcite とプラグインの間の安定したフラットな ABI です。ネ�
 | `modded_clients` | 17 | いいえ | カスタムペイロードのチャンネルと設定タスクを登録し、カスタムペイロードを送信し、接続ごとにレジストリ ID を再割り当てします。また、MOD 入りのクライアントだけに表示される `base` のないアイテムや、バニラのクライアントにはサーバーと異なる形で表示されるブロック、バニラの `template` と寸法が異なるエンティティを登録します。 |
 | `session_op` | 18 | いいえ | オンラインプレイヤーのオペレーターレベルを切断まで上書きします。信頼済みプラグインでも明示的な許可が必要です。 |
 | `management_rpc` | 19 | いいえ | 管理サーバーの JSON-RPC API にメソッドを登録します。クライアントは管理用シークレットで呼び出します。 |
+| `moderation` | 20 | いいえ | プレイヤーの BAN を読み取り、作成し、条件付きで解除します。 |
 
 ### 権限別インポート {#imports-by-capability}
 
@@ -185,7 +186,7 @@ Calcite とプラグインの間の安定したフラットな ABI です。ネ�
 | `sqlite` | `async_sql` |
 | `registries` | `registry_register`, `block_states_register` |
 | `providers` | `provider_claim`, `permission_invalidate`, `mob_navigate`, `mob_stop`, `mob_look_at`, `mob_set_target`, `mob_attack`, `goal_remove`, `goal_move`, `goal_add`, `path_malus_set`, `path_block_type_set`, `provider_claim_ops`, `worldgen_claim` |
-| `dynamic_worlds` | `world_create`, `world_unload`, `storage_claim`, `world_open_state`, `storage_file_read`, `storage_file_replace`, `storage_file_rename`, `storage_file_remove`, `storage_file_sync` |
+| `dynamic_worlds` | `world_create`, `world_unload`, `storage_claim`, `world_open_state`, `storage_file_read`, `storage_file_replace`, `storage_file_rename`, `storage_file_remove`, `storage_file_sync`, `world_snapshot`, `world_rollback`, `world_delete` |
 | `console` | `command_run_console` |
 | `net_http` | `async_http` |
 | `sockets` | `async_socket` |
@@ -194,6 +195,7 @@ Calcite とプラグインの間の安定したフラットな ABI です。ネ�
 | `modded_clients` | `channel_register`, `custom_payload_send`, `config_task_register`, `config_task_finish`, `registry_remap` |
 | `session_op` | `player_set_op_level`, `player_clear_op_level` |
 | `management_rpc` | `rpc_register` |
+| `moderation` | `player_ban_create`, `player_ban_read`, `player_ban_pardon` |
 
 ## エクスポート {#exports}
 

@@ -34,7 +34,7 @@ extern "C" {
 #define CALCITE_V1_ABI_MAJOR 1u
 #define CALCITE_V1_ABI_MINOR 1u
 #define CALCITE_V1_ABI_VERSION 0x10001u
-#define CALCITE_V1_FN_COUNT 199u
+#define CALCITE_V1_FN_COUNT 205u
 #define CALCITE_V1_PLUGIN_EVENT_BASE 65536u
 
 /* The call succeeded. */
@@ -140,6 +140,7 @@ extern "C" {
 #define CALCITE_V1_CAP_MODDED_CLIENTS 17u
 #define CALCITE_V1_CAP_SESSION_OP 18u
 #define CALCITE_V1_CAP_MANAGEMENT_RPC 19u
+#define CALCITE_V1_CAP_MODERATION 20u
 
 #define CALCITE_V1_HANDLE_PLAYER 1u
 #define CALCITE_V1_HANDLE_ENTITY 2u
@@ -276,6 +277,7 @@ extern "C" {
 #define CALCITE_V1_CALL_KIND_RPC 10u
 #define CALCITE_V1_CALL_KIND_CALLBACK 11u
 #define CALCITE_V1_CALL_KIND_DIALOG 12u
+#define CALCITE_V1_CALL_KIND_SERVICE_UNDO 13u
 #define CALCITE_V1_BLOCK_CALLBACK_NEIGHBOR 1u
 #define CALCITE_V1_BLOCK_CALLBACK_TICK 2u
 #define CALCITE_V1_BLOCK_CALLBACK_RANDOM_TICK 4u
@@ -818,7 +820,9 @@ CALCITE_V1_STATIC_ASSERT(offsetof(CalciteV1EntityInteractCall, x) == 32, "Calcit
 CALCITE_V1_STATIC_ASSERT(offsetof(CalciteV1EntityInteractCall, y) == 40, "CalciteV1EntityInteractCall.y is at 40");
 CALCITE_V1_STATIC_ASSERT(offsetof(CalciteV1EntityInteractCall, z) == 48, "CalciteV1EntityInteractCall.z is at 48");
 
-/* A custom entity's `physics` callback, after the 4-byte callback bit. Not called yet. */
+/* A custom entity's `physics` callback, after the 4-byte callback bit. Runs after `tick`; answer
+ * with a `Vec3` for collision-aware movement or nothing to stay still.
+ */
 typedef struct CalciteV1EntityPhysicsCall {
     uint64_t entity;
     uint64_t world;
@@ -843,7 +847,9 @@ CALCITE_V1_STATIC_ASSERT(offsetof(CalciteV1EntityPhysicsCall, vz) == 56, "Calcit
 CALCITE_V1_STATIC_ASSERT(offsetof(CalciteV1EntityPhysicsCall, flags) == 64, "CalciteV1EntityPhysicsCall.flags is at 64");
 CALCITE_V1_STATIC_ASSERT(offsetof(CalciteV1EntityPhysicsCall, reserved) == 68, "CalciteV1EntityPhysicsCall.reserved is at 68");
 
-/* A custom entity's `collide` callback, after the 4-byte callback bit. Not called yet. */
+/* A custom entity's `collide` callback, after the 4-byte callback bit. Reports overlaps only,
+ * without pushes.
+ */
 typedef struct CalciteV1EntityCollideCall {
     uint64_t entity;
     uint64_t world;
@@ -856,7 +862,9 @@ CALCITE_V1_STATIC_ASSERT(offsetof(CalciteV1EntityCollideCall, world) == 8, "Calc
 CALCITE_V1_STATIC_ASSERT(offsetof(CalciteV1EntityCollideCall, other) == 16, "CalciteV1EntityCollideCall.other is at 16");
 CALCITE_V1_STATIC_ASSERT(offsetof(CalciteV1EntityCollideCall, other_kind) == 24, "CalciteV1EntityCollideCall.other_kind is at 24");
 
-/* A custom entity's `hurt` callback, after the 4-byte callback bit. Not called yet. */
+/* A custom entity's `hurt` callback, after the 4-byte callback bit. Runs after the combat chain; 1
+ * accepts the hit, and 0 or no answer ignores it.
+ */
 typedef struct CalciteV1EntityHurtCall {
     uint64_t entity;
     uint64_t world;
@@ -1302,6 +1310,12 @@ typedef struct CalciteHostV1 {
     int32_t (*world_set_time)(void* host, uint64_t ctx, uint64_t world, int32_t ticks);
     int32_t (*world_set_weather)(void* host, uint64_t ctx, uint64_t world, int32_t weather, int32_t ticks);
     int32_t (*player_selected_slot)(void* host, uint64_t ctx, uint64_t player, uint32_t* out);
+    int32_t (*world_snapshot)(void* host, uint64_t ctx, uint64_t world);
+    int32_t (*world_rollback)(void* host, uint64_t ctx, uint64_t world);
+    int32_t (*world_delete)(void* host, uint64_t ctx, uint64_t world);
+    int32_t (*player_ban_create)(void* host, uint64_t ctx, const uint8_t* uuid_ptr, size_t uuid_len, const uint8_t* name_ptr, size_t name_len, int64_t expires, const uint8_t* reason_ptr, size_t reason_len);
+    int32_t (*player_ban_read)(void* host, uint64_t ctx, const uint8_t* uuid_ptr, size_t uuid_len, uint8_t* out_ptr, size_t out_cap);
+    int32_t (*player_ban_pardon)(void* host, uint64_t ctx, const uint8_t* uuid_ptr, size_t uuid_len, const uint8_t* entry_ptr, size_t entry_len);
 } CalciteHostV1;
 
 /* The host's ABI version. A plugin built against a later minor version checks features before
@@ -1419,8 +1433,10 @@ CALCITE_V1_IMPORT("entity_snapshot") int32_t calcite_v1_entity_snapshot(uint64_t
  * spawns. Normal region events, tasks and commands can spawn when they can reserve IDs; otherwise
  * this returns `wrong_phase`. Returns `out_of_region` for another world or a position outside the
  * calling region, `wrong_scope` in a global command's call, and `denied` for a type that can't be
- * summoned or, on peaceful, one `/summon` refuses there. A call that faults spawns nothing. (ID
- * 41)
+ * summoned or, on peaceful, one `/summon` refuses there. A call that faults spawns nothing. In a
+ * `player_death` handler, spawning is allowed outside entity turns. If a death occurs during an
+ * entity tick or while a cross-region entity effect is delivered, the handler still runs but
+ * `entity_spawn` returns `wrong_phase`. (ID 41)
  */
 CALCITE_V1_IMPORT("entity_spawn") int32_t calcite_v1_entity_spawn(uint64_t ctx, uint64_t world, uint64_t kind, const uint8_t* at_ptr, size_t at_len, const uint8_t* nbt_ptr, size_t nbt_len, uint64_t* out);
 /* Removes an entity without killing it, dropping nothing. Normal region calls queue this
@@ -1681,8 +1697,8 @@ CALCITE_V1_IMPORT("worldgen_heightmap_write") int32_t calcite_v1_worldgen_height
 CALCITE_V1_IMPORT("worldgen_add_entity") int32_t calcite_v1_worldgen_add_entity(uint64_t ctx, uint64_t kind, const uint8_t* at_ptr, size_t at_len, const uint8_t* nbt_ptr, size_t nbt_len);
 /* Adds a block entity to the chunk being generated. (ID 108) */
 CALCITE_V1_IMPORT("worldgen_add_block_entity") int32_t calcite_v1_worldgen_add_block_entity(uint64_t ctx, const uint8_t* pos_ptr, size_t pos_len, const uint8_t* nbt_ptr, size_t nbt_len);
-/* Samples a density function, vanilla's or a data pack's, at a block, for generators that build on
- * vanilla's noise. (ID 109)
+/* Samples a vanilla or data-pack density function at a block using the generating dimension's
+ * seeded sampler. It does not advance the stage's random stream. (ID 109)
  */
 CALCITE_V1_IMPORT("worldgen_density") int32_t calcite_v1_worldgen_density(uint64_t ctx, uint64_t function, int32_t x, int32_t y, int32_t z, double* out);
 /* Creates a packet-only object, shown to no one yet. (ID 110) */
@@ -2079,6 +2095,32 @@ CALCITE_V1_IMPORT("world_set_weather") int32_t calcite_v1_world_set_weather(uint
  * `player_inventory`). (ID 198)
  */
 CALCITE_V1_IMPORT("player_selected_slot") int32_t calcite_v1_player_selected_slot(uint64_t ctx, uint64_t player, uint32_t* out);
+/* Unloads an empty dynamic Anvil world with a durable save and replaces its single snapshot
+ * off-tick. Poll the same call after `pending`. Reopen the world by name after completion. (ID
+ * 199)
+ */
+CALCITE_V1_IMPORT("world_snapshot") int32_t calcite_v1_world_snapshot(uint64_t ctx, uint64_t world);
+/* Unloads an empty dynamic Anvil world and restores its snapshot off-tick. Poll the same call
+ * after `pending`. Reopen the world by name after completion. (ID 200)
+ */
+CALCITE_V1_IMPORT("world_rollback") int32_t calcite_v1_world_rollback(uint64_t ctx, uint64_t world);
+/* Unloads and deletes an empty dynamic Anvil world and its snapshot off-tick. Poll the same call
+ * after `pending`. The template is unchanged. (ID 201)
+ */
+CALCITE_V1_IMPORT("world_delete") int32_t calcite_v1_world_delete(uint64_t ctx, uint64_t world);
+/* Creates a player ban after a successful global command or scheduled callback. An active ban or
+ * another pending change for this player returns conflict. (ID 202)
+ */
+CALCITE_V1_IMPORT("player_ban_create") int32_t calcite_v1_player_ban_create(uint64_t ctx, const uint8_t* uuid_ptr, size_t uuid_len, const uint8_t* name_ptr, size_t name_len, int64_t expires, const uint8_t* reason_ptr, size_t reason_len);
+/* Reads the current active player ban during a global command or scheduled callback, without
+ * pending changes. Returns not_found if no ban is active. (ID 203)
+ */
+CALCITE_V1_IMPORT("player_ban_read") int32_t calcite_v1_player_ban_read(uint64_t ctx, const uint8_t* uuid_ptr, size_t uuid_len, uint8_t* out_ptr, size_t out_cap);
+/* Removes a player ban after a successful global command or scheduled callback only if the same
+ * entry is still active. Returns not_found for no active ban and conflict for a different entry or
+ * another pending change. (ID 204)
+ */
+CALCITE_V1_IMPORT("player_ban_pardon") int32_t calcite_v1_player_ban_pardon(uint64_t ctx, const uint8_t* uuid_ptr, size_t uuid_len, const uint8_t* entry_ptr, size_t entry_len);
 
 /* Read before anything else. A plugin whose major version differs from the host's is refused with
  * a clear message (D35). Returns The ABI version the plugin was built against, as `major << 16 |

@@ -134,7 +134,7 @@ Las órdenes que se aplican al volver la llamada van en el orden de sus últimas
 
 Cuando ningún plugin reemplaza ya un tipo, u otro plugin se queda con él, sus mobs sueltan el objetivo que el plugin les dio al empezar el siguiente tick; hasta entonces, un plugin desactivado durante el tick conserva su reclamación, sin órdenes. Un cambio solo en los envoltorios de un tipo no suelta nada, porque sus metas siguen ejecutándose. Los efectos que dio un plugin persisten, como los deja `/effect give`.
 
-Ninguna de las dos llamadas puede llamar a un servicio: `service_call` devuelve `denied`.
+`sense` y `act` pueden llamar a [servicios de solo lectura](services.md). Los servicios normales devuelven `denied`.
 
 ### Envoltorios {#wraps}
 
@@ -389,7 +389,7 @@ Delegar en vanilla devuelve un marcador sin tocar el mundo. El servidor aplica l
 
 `provider_call_vanilla` y `provider_call_next` después de la última reclamación devuelven un único byte cero como marcador de vanilla, no una ruta. El plugin puede reenviar o reemplazar el marcador, pero no inspeccionar ni modificar la ruta vanilla. Cuando termina la cadena, el servidor ejecuta una sola búsqueda vanilla sin costes personalizados si la respuesta final es el marcador, la llamada falla o la respuesta no es válida. Una sustitución válida no ejecuta ninguna búsqueda. `node_cost` solo interviene en búsquedas que `find_path` no intercepta.
 
-Reclama `pathfinding` para un tipo de criatura en modo de reemplazo o envoltura. Usa `provider_claim_ops` para elegir `find_path`, `node_cost` o ambos. Las búsquedas con varios objetivos conservan el comportamiento vanilla.
+Reclama `pathfinding` para un tipo de criatura en modo de reemplazo o envoltura. Usa `provider_claim_ops` para elegir `find_path`, `node_cost` o ambos. `find_path` recibe uno o varios objetivos como registros `BlockPos` consecutivos sin contador. La ruta de sustitución se asocia al objetivo más cercano a su último punto por distancia Manhattan; en caso de empate se elige el primero. `node_cost` sigue limitado a búsquedas de un solo objetivo.
 
 `find_path` devuelve puntos `BlockPos` en orden o una respuesta vacía si no hay ruta. `node_cost` sustituye la penalización vanilla de un candidato. Un valor negativo bloquea el nodo. Para delegar, llama a `provider_call_next` o `provider_call_vanilla` con la entrada original.
 
