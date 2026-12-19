@@ -501,6 +501,15 @@ public final class BoundedPlayTranscript {
         return e!=null&&e.session.view.sent(chunk);
     }
 
+    boolean preparedPeerInRange(double x,double z){
+        var e=activePreparedPlay();
+        if(e==null)return false;
+        var position=e.session.motion.snapshot().position();
+        double dx=position.x()-x,dz=position.z()-z;
+        int range=Math.min(32,e.session.radius)*16;
+        return dx*dx+dz*dz<=range*range&&e.session.view.sent(ChunkPos.containing(x,z));
+    }
+
     /** A failed recipient never fails the source player or the shared world turn. */
     boolean emitPreparedPeer(List<byte[]> bodies){
         var e=activePreparedPlay();

@@ -11,6 +11,7 @@ import calcite.game.PlayerInventory.Equipment;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -43,18 +44,25 @@ final class PreparedPeerTracking {
 
     void update(List<PreparedWorldPlay> owners)throws IOException {
         var active=new LinkedHashMap<Integer,PreparedWorldPlay.PeerState>();
-        for(var owner:owners)owner.peerState().ifPresent(state->active.put(state.entity(),state));
-        viewers.keySet().retainAll(active.keySet());
+        var placed=new HashSet<Integer>();
+        for(var owner:owners){
+            owner.listedEntity().ifPresent(placed::add);
+            owner.peerState().ifPresent(state->{active.put(state.entity(),state);placed.add(state.entity());});
+        }
+        viewers.keySet().retainAll(placed);
+        for(int id:placed)if(!active.containsKey(id))resetSpawned(id);
         for(var viewer:owners){
             var self=viewer.peerState().orElse(null);
             if(self==null)continue;
-            var known=viewers.computeIfAbsent(self.entity(),ignored->new HashMap<>());
+            var known=viewers.computeIfAbsent(self.entity(),ignored->new LinkedHashMap<>());
             var packets=new ArrayList<byte[]>();
-            var next=new HashMap<Integer,Seen>();
+            var next=new LinkedHashMap<Integer,Seen>();
             for(var old:known.entrySet()){
                 if(active.containsKey(old.getKey()))continue;
-                if(old.getValue().spawned())packets.add(PlayEntityPackets.write(new PlayEntityPackets.Remove(List.of(old.getKey()))));
-                packets.add(PlayPlayerListPacket.writeRemove(List.of(old.getValue().state().tab().id())));
+                var seen=old.getValue();
+                if(seen.spawned())packets.add(PlayEntityPackets.write(new PlayEntityPackets.Remove(List.of(old.getKey()))));
+                if(placed.contains(old.getKey()))next.put(old.getKey(),new Seen(seen.state(),false));
+                else packets.add(PlayPlayerListPacket.writeRemove(List.of(seen.state().tab().id())));
             }
             for(var target:active.values()){
                 if(target.entity()==self.entity())continue;
@@ -63,11 +71,7 @@ final class PreparedPeerTracking {
                 boolean visible=viewer.seesPeer(target);
                 boolean spawned=previous!=null&&previous.spawned();
                 if(visible&&!spawned){
-                    packets.add(PlayEntityPackets.write(new PlayEntityPackets.Spawn(target.entity(),target.tab().id(),playerType,
-                            position(target),new PackedVelocity.Vec(0,0,0),pitch(target),yaw(target),yaw(target),0)));
-                    var equipment=equipment(target,null);
-                    if(!equipment.isEmpty())packets.add(PlayEquipmentPackets.write(target.entity(),equipment));
-                    presentation(packets,target.entity(),target.presentation(),null,target.equipment());
+                    pair(packets,target);
                 }else if(!visible&&spawned){
                     packets.add(PlayEntityPackets.write(new PlayEntityPackets.Remove(List.of(target.entity()))));
                 }else if(visible&&spawned&&changed(previous.state(),target)){
@@ -88,25 +92,40 @@ final class PreparedPeerTracking {
         }
     }
 
-    /** Pair current effects at spawn and send changes while the entity remains paired. */
+    private void pair(List<byte[]> packets,PreparedWorldPlay.PeerState target)throws IOException {
+        int entity=target.entity();
+        var now=target.presentation();
+        byte[] delimiter=PlayEntityPackets.write(new PlayEntityPackets.Bundle());
+        packets.add(delimiter);
+        packets.add(PlayEntityPackets.write(new PlayEntityPackets.Spawn(entity,target.tab().id(),playerType,
+                position(target),new PackedVelocity.Vec(0,0,0),pitch(target),yaw(target),yaw(target),0)));
+        if(!now.metadata().isEmpty())packets.add(PlayEntityMetadata.write(new PlayEntityMetadata.Update(entity,now.metadata())));
+        if(!now.attributes().isEmpty())packets.add(PlayAttributePackets.write(new PlayAttributePackets.Update(entity,now.attributes())));
+        var worn=equipment(target,null);
+        if(!worn.isEmpty())packets.add(PlayEquipmentPackets.write(entity,worn));
+        packets.add(delimiter);
+        for(var effect:now.effects().values())packets.add(LiveConsumableEffects.update(entity,effect.state()));
+    }
+
+    /** Send presentation changes while the entity remains paired. */
     private static void presentation(List<byte[]> packets,int entity,LiveConsumableEffects.Presentation now,
                                      LiveConsumableEffects.Presentation old,
                                      Map<Equipment,calcite.wire.ScalarItemStacks.Stack> nowEquipment)throws IOException {
-        if(old!=null)for(int id:old.effects().keySet())if(!now.effects().containsKey(id))
+        for(int id:old.effects().keySet())if(!now.effects().containsKey(id))
             packets.add(PlayMobEffectPackets.write(new PlayMobEffectPackets.Remove(entity,id)));
         for(var entry:now.effects().entrySet()){
-            var previous=old==null?null:old.effects().get(entry.getKey());
+            var previous=old.effects().get(entry.getKey());
             if(previous==null||previous.revision()!=entry.getValue().revision())
                 packets.add(LiveConsumableEffects.update(entity,entry.getValue().state()));
         }
-        if(old==null||!now.attributes().equals(old.attributes())){
+        if(!now.attributes().equals(old.attributes())){
             var attributes=new ArrayList<>(now.attributes());
-            if(old!=null)for(var prior:old.attributes())if(now.attributes().stream()
+            for(var prior:old.attributes())if(now.attributes().stream()
                     .noneMatch(a->a.networkId()==prior.networkId()))
                 attributes.add(LiveEffectAttributes.packet(prior.networkId(),nowEquipment, new LiveEffectAttributes()));
             if(!attributes.isEmpty())packets.add(PlayAttributePackets.write(new PlayAttributePackets.Update(entity,attributes)));
         }
-        if(!now.metadata().isEmpty()&&(old==null||!now.metadata().equals(old.metadata())))
+        if(!now.metadata().isEmpty()&&!now.metadata().equals(old.metadata()))
             packets.add(PlayEntityMetadata.write(new PlayEntityMetadata.Update(entity,now.metadata())));
     }
 

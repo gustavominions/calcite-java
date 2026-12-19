@@ -699,6 +699,10 @@ public final class PreparedWorldPlay implements AutoCloseable {
 
     java.util.OptionalInt listedLatency(){return entry==null?java.util.OptionalInt.empty():play.listedLatency();}
 
+    java.util.OptionalInt listedEntity(){
+        return listedLatency().isPresent()?java.util.OptionalInt.of(entry.join().entityId()):java.util.OptionalInt.empty();
+    }
+
     calcite.wire.PlayPlayerListPacket.Entry tabEntry(int latency){return entry.tail().self().withLatency(latency);}
 
 
@@ -1151,9 +1155,12 @@ public final class PreparedWorldPlay implements AutoCloseable {
 
     boolean seesPeer(PeerState peer){
         bindOwner();
+        if(entry==null||!currentDimension(entry.join().dimension()).equals(peer.dimension()))return false;
+        var viewer=entry.motion().snapshot().profile().mode();
+        if(viewer!=AuthoritativeMovement.Mode.SPECTATOR&&peer.motion().profile().mode()==AuthoritativeMovement.Mode.SPECTATOR)
+            return false;
         var pos=peer.motion().position();
-        return entry!=null&&currentDimension(entry.join().dimension()).equals(peer.dimension())&&
-                play.preparedViewContains(calcite.world.ChunkPos.containing(pos.x(),pos.z()));
+        return play.preparedPeerInRange(pos.x(),pos.z());
     }
 
     boolean seesChunk(String dimension,calcite.world.ChunkPos pos) {
