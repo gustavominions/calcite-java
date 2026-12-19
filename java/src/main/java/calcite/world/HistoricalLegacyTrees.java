@@ -129,7 +129,9 @@ final class HistoricalLegacyTrees {
         if (!(raw instanceof CompoundTag c) || c.children().containsKey("calcite:unread")) return raw;
         String kind = id(c.children());
         var m = new LinkedHashMap<>(c.children());
-        if (CONTAINERS.contains(kind)) field(m,"Items",v -> list(v,s -> item(s,from,to,depth)));
+        if (CONTAINERS.contains(kind) && m.get("Items") instanceof ListTag items
+                && ChunkSidecarNbt.elements(items).stream().allMatch(CompoundTag.class::isInstance))
+            m.put("Items",list(items,s -> item(s,from,to,depth)));
         if (kind.equals("minecraft:jukebox")) field(m,"RecordItem",v -> item(v,from,to,depth));
         if (kind.equals("minecraft:lectern")) field(m,"Book",v -> item(v,from,to,depth));
         if (kind.equals("minecraft:decorated_pot")) {

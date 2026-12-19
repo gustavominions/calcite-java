@@ -1,6 +1,5 @@
 package calcite.oracle;
 
-import calcite.data.JsonReader;
 import calcite.wire.MinecraftProtocol;
 import calcite.wire.NbtCodec.*;
 import calcite.world.CommandSnbtPrefix;
@@ -94,10 +93,8 @@ final class HistoricalStructureDataFixOracle {
         if (kind.equals("beehive") && !ordinaryBees(block,from)) return false;
         if ((kind.equals("chest") || kind.equals("trapped_chest")) && !ordinaryItems(block,from)) return false;
         if (kind.equals("sign") || kind.equals("hanging_sign")) return simpleSign(block,from);
-        if (kind.equals("banner") && block.children().get("CustomName") instanceof StringTag name && from >= 1458 && from < 4290) {
-            try { JsonReader.parseTree(name.value()); }
-            catch (IllegalArgumentException invalid) { return false; }
-        }
+        if (kind.equals("banner") && block.children().get("CustomName") instanceof StringTag name && from < 4290)
+            return HistoricalItemText.passiveFlattened(name.value());
         return true;
     }
 
@@ -112,16 +109,28 @@ final class HistoricalStructureDataFixOracle {
     }
 
     private static boolean ordinaryItems(Tag raw,int from) {
+        return ordinaryItems(raw,from,false);
+    }
+
+    private static boolean ordinaryItems(Tag raw,int from,boolean itemBlock) {
         if (raw instanceof CompoundTag compound) {
             var fields = compound.children();
             if (fields.containsKey("Items") && (!(fields.get("Items") instanceof ListTag items)
-                    || !items.elements().stream().allMatch(v -> v instanceof CompoundTag c
+                    || !itemBlock && !items.elements().stream().allMatch(v -> v instanceof CompoundTag c
                     && !c.children().containsKey("")))) return false;
-            // Old item-tag rereads involving embedded entity choices require their own migration.
-            if (fields.containsKey("EntityTag") && from >= 1458) return false;
-            return fields.values().stream().allMatch(v -> ordinaryItems(v,from));
+            if (fields.containsKey("EntityTag") && from >= 1458
+                    && (from < 1519 || !simpleItemEntity(fields.get("EntityTag"))))
+                return false;
+            return fields.entrySet().stream().allMatch(e -> ordinaryItems(e.getValue(),from,e.getKey().equals("BlockEntityTag")));
         }
-        return !(raw instanceof ListTag list) || list.elements().stream().allMatch(v -> ordinaryItems(v,from));
+        return !(raw instanceof ListTag list) || list.elements().stream().allMatch(v -> ordinaryItems(v,from,false));
+    }
+
+    private static boolean simpleItemEntity(Tag raw) {
+        if (!(raw instanceof CompoundTag entity)) return false;
+        var fields = entity.children();
+        return Set.of("id","Health","Invisible").containsAll(fields.keySet())
+                && (!fields.containsKey("id") || fields.get("id") instanceof StringTag);
     }
 
     private static boolean simpleSign(CompoundTag sign,int from) {

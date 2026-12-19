@@ -3,7 +3,6 @@ package calcite.world;
 // Typed paths from pinned Calcite datafix/fixes.calx (MIT).
 // Copyright (c) 2026 Aaen Studios. See META-INF/LICENSE-CALCITE.txt.
 
-import calcite.data.JsonReader;
 import calcite.wire.NbtCodec.*;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -155,7 +154,7 @@ public final class HistoricalTypedTrees {
         if (crosses(from,to,3820) && kind.equals("minecraft:skull")) HistoricalBlockFormatFix.skullOwner(m);
         if (crosses(from,to,3825) && kind.equals("minecraft:banner") && m.get("CustomName") instanceof StringTag text) {
             try {
-                Object parsed = JsonReader.parseTree(text.value());
+                Object parsed = HistoricalLenientText.parseExact(text.value());
                 if (parsed instanceof Map<?,?> t && "block.minecraft.ominous_banner".equals(t.get("translate"))) {
                     m.remove("CustomName");
                     m.put("components",new CompoundTag(Map.of("minecraft:item_name",text,
@@ -173,7 +172,7 @@ public final class HistoricalTypedTrees {
         if (crosses(from,to,4054) && kind.equals("minecraft:banner") && m.get("components") instanceof CompoundTag components
                 && components.children().get("minecraft:item_name") instanceof StringTag name) {
             try {
-                Object parsed = JsonReader.parseTree(name.value());
+                Object parsed = HistoricalLenientText.parseExact(name.value());
                 if (parsed instanceof Map<?,?> text && "block.minecraft.ominous_banner".equals(text.get("translate"))) {
                     var cpt = new LinkedHashMap<>(components.children());
                     cpt.put("minecraft:item_name",new StringTag("{\"translate\":\"block.minecraft.ominous_banner\"}"));

@@ -320,6 +320,8 @@ public final class HistoricalComponentItems {
             String inferred = itemEntityId(item);
             if (!inferred.isEmpty()) fields.put("id",new StringTag(inferred));
         }
+        if (fields.get("id") instanceof StringTag id && HistoricalFlattenedEntities.known(qualified(id.value()),from))
+            fields.put("id",new StringTag(qualified(id.value())));
         return HistoricalLegacyTrees.entity(new CompoundTag(fields),from,target,depth);
     }
     private static Tag prepareBlock(Tag raw,String item,int from,int target,int depth) {
