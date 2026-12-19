@@ -219,7 +219,7 @@ final class FeaturePredicates {
             case "BambooSaplingBlock","BambooStalkBlock" -> member(w.state(pos.move(0,-1,0)),"minecraft:supports_bamboo");
             case "ChorusFlowerBlock" -> chorusFlower(w,pos);
             case "ChorusPlantBlock" -> chorusPlant(w,pos,state);
-            case "VineBlock" -> vine(w,pos,state);
+            case "VineBlock" -> FeatureWallAttachments.vine(w,pos,state)!=FeatureRegion.AIR;
             case "MultifaceBlock" -> {
                 boolean any=false,valid=true;
                 for(int d=0;d<6;d++) if(property(state,DIRECTIONS[d],"true")) {
@@ -313,7 +313,7 @@ final class FeaturePredicates {
         return !(face==0&&member(state,"minecraft:unstable_bottom_center"))&&facts.sturdyCenter(state,face);
     }
     private boolean attaches(FeatureRegion w,Pos neighbor,int face) {
-        int s=w.state(neighbor);return facts.sturdy(s,face)||facts.collisionFace(s,face);
+        return FeatureWallAttachments.supports(facts,w.state(neighbor),face);
     }
     private boolean faceAttached(FeatureRegion w,Pos p,int d) { return facts.sturdy(w.state(step(p,d)),d^1); }
     private boolean lowerHalf(FeatureRegion w,Pos pos,int state) {
@@ -350,14 +350,6 @@ final class FeaturePredicates {
             }
         }
         return same(below,state)||member(below,"minecraft:supports_chorus_plant");
-    }
-    private boolean vine(FeatureRegion w,Pos p,int state) {
-        if(property(state,"up","true")&&attaches(w,step(p,1),0)) return true;
-        int above=w.state(step(p,1));
-        for(int d=2;d<6;d++) if(property(state,DIRECTIONS[d],"true")) {
-            if(attaches(w,step(p,d),d^1)||same(above,state)&&property(above,DIRECTIONS[d],"true")) return true;
-        }
-        return false;
     }
     private boolean growing(FeatureRegion w,Pos p,int state) {
         String name=FeatureFacts.block(state).substring("minecraft:".length());
