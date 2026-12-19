@@ -4,10 +4,18 @@ import calcite.game.PlayerCrafting;
 import calcite.game.PlayerCrafting.Ingredient;
 import calcite.game.PlayerCrafting.Recipe;
 import calcite.wire.ScalarItemStacks.Stack;
+import calcite.wire.ScalarItemStacks;
+import calcite.wire.ScalarItemStacks.Change;
+import calcite.wire.ScalarItemStacks.Component;
+import calcite.wire.ScalarItemStacks.NumberValue;
+import calcite.wire.ScalarItemStacks.EnchantmentValue;
+import calcite.wire.StockItemEnchantments;
+import calcite.wire.StockEnchantmentRegistry;
 import calcite.world.StockItemData;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.LinkedHashMap;
 import java.util.Set;
 import java.util.function.Predicate;
 
@@ -81,9 +89,58 @@ public final class StockPlayerRecipes {
     public static PlayerCrafting.Stacks<Stack> stacks(Predicate<Recipe<Stack>> enabled) {
         return new PlayerCrafting.Stacks<>() {
             @Override public Stack remainder(Stack stack) {
-                return stack.item() == id("honey_bottle") ? stack("glass_bottle", 1) : null;
+                return switch (StockItemData.name(stack.item())) {
+                    case "minecraft:water_bucket", "minecraft:lava_bucket", "minecraft:milk_bucket" -> stack("bucket", 1);
+                    case "minecraft:honey_bottle", "minecraft:dragon_breath" -> stack("glass_bottle", 1);
+                    default -> null;
+                };
             }
             @Override public boolean enabled(Recipe<Stack> recipe) { return enabled.test(recipe); }
+            @Override public Stack special(List<Stack> grid, int width, int height) {
+                return repair(grid);
+            }
         };
+    }
+
+    /** Two single damageable stacks of the same item, as in RepairItemRecipe. */
+    private static Stack repair(List<Stack> grid) {
+        Stack first = null, second = null;
+        for (Stack stack : grid) {
+            if (stack == null) continue;
+            if (first == null) first = stack;
+            else if (second == null) second = stack;
+            else return null;
+        }
+        if (second == null || first.item() != second.item() || first.count() != 1 || second.count() != 1) return null;
+        var items = ScalarItemStacks.builtin();
+        if (!(items.effective(first, Component.MAX_DAMAGE) instanceof NumberValue a)
+                || !(items.effective(second, Component.MAX_DAMAGE) instanceof NumberValue b)
+                || !(items.effective(first, Component.DAMAGE) instanceof NumberValue da)
+                || !(items.effective(second, Component.DAMAGE) instanceof NumberValue db)) return null;
+        int maximum = Math.max(a.value(), b.value());
+        if (maximum <= 0) return null;
+        long remaining = (long)a.value() - Math.clamp(da.value(), 0, a.value())
+                + b.value() - Math.clamp(db.value(), 0, b.value()) + (long)maximum * 5 / 100;
+        int damage = (int)Math.clamp(maximum - remaining, 0L, (long)maximum);
+        var patch = new ArrayList<Change>();
+        patch.add(new Change(Component.MAX_DAMAGE, new NumberValue(maximum)));
+        patch.add(new Change(Component.DAMAGE, new NumberValue(damage)));
+        var enchantments = StockEnchantmentRegistry.builtin();
+        Component kind = first.item() == id("enchanted_book") ? Component.STORED_ENCHANTMENTS : Component.ENCHANTMENTS;
+        var curses = new LinkedHashMap<Integer,Integer>();
+        for (Stack stack : List.of(first, second)) {
+            var value = items.effective(stack, kind);
+            if (value instanceof EnchantmentValue one && !one.empty()) {
+                mergeCurse(curses, enchantments, one.index(), one.level());
+            } else if (value instanceof StockItemEnchantments.Levels levels) {
+                levels.entries().forEach((key, level) -> mergeCurse(curses, enchantments, key, level));
+            }
+        }
+        if (!curses.isEmpty()) patch.add(new Change(kind, ScalarItemStacks.enchantments(new StockItemEnchantments.Levels(curses))));
+        return new Stack(first.item(), 1, patch);
+    }
+    private static void mergeCurse(LinkedHashMap<Integer,Integer> out, StockEnchantmentRegistry registry, int id, int level) {
+        String name = registry.name(id);
+        if (name.equals("minecraft:binding_curse") || name.equals("minecraft:vanishing_curse")) out.merge(id, level, Math::max);
     }
 }

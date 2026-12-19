@@ -4,13 +4,24 @@ import calcite.game.InventoryMenu.ActionOutcome;
 import calcite.game.InventoryMenu.World;
 import calcite.wire.PlayContainerPackets.Input;
 import java.util.ArrayList;
-import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.Predicate;
 
-/** Ordinary two-by-two player crafting. Recipe order is the loaded recipe manager's order. */
+/** Ordinary crafting on a positioned grid. Recipe order is the loaded recipe manager's order. */
 public final class PlayerCrafting<S> {
+    /** Slot zero is the result, followed by the grid and the ordinary inventory slots. */
+    public record Layout(int width, int height, int inventoryStart, int slotCount) {
+        public static final Layout PLAYER = new Layout(2, 2, 9, PlayerInventory.MENU_SLOTS);
+        public static final Layout TABLE = new Layout(3, 3, 10, 46);
+        public Layout {
+            if (width < 1 || width > 3 || height < 1 || height > 3 || inventoryStart < 1 + width * height
+                    || slotCount <= inventoryStart || slotCount > 64)
+                throw new IllegalArgumentException("invalid crafting layout");
+        }
+        int cells() { return width * height; }
+    }
     public record Ingredient<S>(Predicate<S> accepts) {
         public static <S> Ingredient<S> empty() { return new Ingredient<>(null); }
         public boolean matches(S stack) { return accepts == null ? stack == null : stack != null && accepts.test(stack); }
@@ -19,7 +30,7 @@ public final class PlayerCrafting<S> {
         public Recipe {
             ingredients = List.copyOf(ingredients);
             Objects.requireNonNull(result);
-            if (width < 1 || width > 2 || height < 1 || height > 2 || ingredients.size() != width * height
+            if (width < 1 || width > 3 || height < 1 || height > 3 || ingredients.size() != width * height
                     || ingredients.stream().allMatch(i -> i.accepts() == null))
                 throw new IllegalArgumentException("invalid player crafting recipe");
             if (shapeless && ingredients.stream().anyMatch(i -> i.accepts() == null))
@@ -30,51 +41,67 @@ public final class PlayerCrafting<S> {
     public interface Stacks<S> {
         S remainder(S stack);
         boolean enabled(Recipe<S> recipe);
+        /** Optional recipes whose result is computed from the occupied grid cells. */
+        default S special(List<S> grid, int width, int height) { return null; }
     }
     private final World<S> world;
     private final Stacks<S> stacks;
     private final List<Recipe<S>> recipes;
+    private final Layout layout;
 
     public PlayerCrafting(World<S> world, Stacks<S> stacks, List<Recipe<S>> recipes) {
+        this(world, stacks, recipes, Layout.PLAYER);
+    }
+    public PlayerCrafting(World<S> world, Stacks<S> stacks, List<Recipe<S>> recipes, Layout layout) {
         this.world = Objects.requireNonNull(world);
         this.stacks = Objects.requireNonNull(stacks);
         this.recipes = List.copyOf(recipes);
+        this.layout = Objects.requireNonNull(layout);
     }
 
-    private record Match<S>(Recipe<S> recipe, boolean[] used) {}
+    private record Match<S>(S result, boolean[] used) {}
 
     private Match<S> match(List<S> slots) {
         for (var recipe : recipes) {
-            if (!stacks.enabled(recipe)) continue;
+            if (!stacks.enabled(recipe) || (recipe.shapeless() ? recipe.ingredients().size() > layout.cells()
+                    : recipe.width() > layout.width() || recipe.height() > layout.height())) continue;
             if (recipe.shapeless()) {
-                boolean[] used = new boolean[4];
+                boolean[] used = new boolean[layout.cells()];
                 int present = 0;
-                for (int n = 1; n <= 4; n++) if (slots.get(n) != null) present++;
+                for (int n = 1; n <= layout.cells(); n++) if (slots.get(n) != null) present++;
                 if (present == recipe.ingredients().size() && assign(recipe, slots, 0, used))
-                    return new Match<>(recipe, used);
+                    return new Match<>(recipe.result(), used);
             } else {
-                for (int y = 0; y <= 2 - recipe.height(); y++) for (int x = 0; x <= 2 - recipe.width(); x++)
+                for (int y = 0; y <= layout.height() - recipe.height(); y++) for (int x = 0; x <= layout.width() - recipe.width(); x++)
                     for (boolean mirror : new boolean[]{false, true}) {
-                        boolean[] used = new boolean[4];
+                        boolean[] used = new boolean[layout.cells()];
                         boolean ok = true;
-                        for (int gy = 0; gy < 2 && ok; gy++) for (int gx = 0; gx < 2; gx++) {
-                            int rx = gx - x, ry = gy - y, slot = gy * 2 + gx;
+                        for (int gy = 0; gy < layout.height() && ok; gy++) for (int gx = 0; gx < layout.width(); gx++) {
+                            int rx = gx - x, ry = gy - y, slot = gy * layout.width() + gx;
                             Ingredient<S> ingredient = rx >= 0 && rx < recipe.width() && ry >= 0 && ry < recipe.height()
                                     ? recipe.ingredients().get(ry * recipe.width() + (mirror ? recipe.width() - 1 - rx : rx))
                                     : Ingredient.empty();
                             if (!ingredient.matches(slots.get(slot + 1))) { ok = false; break; }
                             used[slot] = ingredient.accepts() != null;
                         }
-                        if (ok) return new Match<>(recipe, used);
+                        if (ok) return new Match<>(recipe.result(), used);
                     }
             }
         }
-        return null;
+        var grid = new ArrayList<S>(layout.cells());
+        boolean[] used = new boolean[layout.cells()];
+        for (int i = 0; i < layout.cells(); i++) {
+            S stack = slots.get(i + 1);
+            grid.add(stack);
+            used[i] = stack != null;
+        }
+        S result = stacks.special(Collections.unmodifiableList(grid), layout.width(), layout.height());
+        return result == null ? null : new Match<>(result, used);
     }
     private boolean assign(Recipe<S> recipe, List<S> slots, int index, boolean[] used) {
         if (index == recipe.ingredients().size()) return true;
         var ingredient = recipe.ingredients().get(index);
-        for (int i = 0; i < 4; i++) {
+        for (int i = 0; i < layout.cells(); i++) {
             if (used[i] || !ingredient.matches(slots.get(i + 1))) continue;
             used[i] = true;
             if (assign(recipe, slots, index + 1, used)) return true;
@@ -83,14 +110,14 @@ public final class PlayerCrafting<S> {
         return false;
     }
     private List<S> snapshot() {
-        var slots = new ArrayList<S>(PlayerInventory.MENU_SLOTS);
-        for (int i = 0; i < PlayerInventory.MENU_SLOTS; i++) slots.add(world.slot(i));
+        var slots = new ArrayList<S>(layout.slotCount());
+        for (int i = 0; i < layout.slotCount(); i++) slots.add(world.slot(i));
         return slots;
     }
     /** Recompute the result after any grid edit and before broadcasting menu contents. */
     public void refresh() {
         var found = match(snapshot());
-        S result = found == null ? null : found.recipe().result();
+        S result = found == null ? null : found.result();
         if (!world.sameStack(world.slot(0), result)) {
             world.setSlot(0, result);
             world.changed(0);
@@ -110,14 +137,14 @@ public final class PlayerCrafting<S> {
             var next = snapshot();
             var match = match(next);
             if (match == null || !world.mayPickup(0)) break;
-            S result = match.recipe().result(), cursor = world.carried();
+            S result = match.result(), cursor = world.carried();
             if (input == Input.PICKUP) {
                 if (cursor != null && !world.sameComponents(cursor, result)) break;
                 if ((long)count(cursor) + count(result) > world.itemMaximum(result)) break;
                 cursor = size(result, count(cursor) + count(result));
             } else if (!insert(next, result)) break;
             boolean fits = true;
-            for (int i = 0; i < 4; i++) if (match.used()[i]) {
+            for (int i = 0; i < layout.cells(); i++) if (match.used()[i]) {
                 int n = i + 1;
                 S before = next.get(n), remainder = stacks.remainder(before);
                 next.set(n, size(before, count(before) - 1));
@@ -131,7 +158,7 @@ public final class PlayerCrafting<S> {
                 }
             }
             if (!fits) break;
-            for (int n = 1; n < PlayerInventory.MENU_SLOTS; n++) {
+            for (int n = 1; n < layout.slotCount(); n++) {
                 if (!world.sameStack(world.slot(n), next.get(n))) {
                     world.setSlot(n, next.get(n));
                     world.changed(n);
@@ -147,7 +174,9 @@ public final class PlayerCrafting<S> {
     private boolean insert(List<S> slots, S stack) {
         var planned = new ArrayList<>(slots);
         int left = count(stack);
-        for (int pass = 0; pass < 2; pass++) for (int n = 9; n <= 44 && left > 0; n++) {
+        for (int pass = 0; pass < 2; pass++) for (int n = layout.inventoryStart(); n < layout.slotCount() && left > 0; n++) {
+            // The player inventory ends at the offhand slot, which is not a normal crafting destination.
+            if (layout.equals(Layout.PLAYER) && n == PlayerInventory.MENU_SLOTS - 1) break;
             S current = planned.get(n);
             if (pass == 0 && (current == null || !world.sameComponents(current, stack))) continue;
             if (pass == 1 && current != null) continue;
@@ -160,7 +189,7 @@ public final class PlayerCrafting<S> {
             }
         }
         if (left != 0) return false;
-        for (int n = 9; n <= 44; n++) slots.set(n, planned.get(n));
+        for (int n = layout.inventoryStart(); n < layout.slotCount(); n++) slots.set(n, planned.get(n));
         return true;
     }
 }

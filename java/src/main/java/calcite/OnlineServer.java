@@ -219,13 +219,9 @@ final class OnlineServer {
     private static PreparedJoinPresentation.OwnerView view(int capacity, int count, TickRate rate,
             PinnedStockRecipeUpdate update, PinnedStockRecipeBook catalog, PlayerPlacement.Join placed) throws IOException {
         CompoundTag data = placed.savedData() == null ? new CompoundTag(Map.of()) : placed.savedData();
-        var inventory = StockPlayerSlots.restore(data);
         var slots = new ArrayList<PlayLevelInfoPackets.Stack>();
-        for (int i = 0; i < 46; i++) {
-            var stack = inventory.menuSlot(i);
-            if (stack != null && !stack.patch().isEmpty()) throw new ProtocolException("join requires an unmodified inventory stack");
-            slots.add(stack == null ? PlayLevelInfoPackets.Stack.empty() : new PlayLevelInfoPackets.Stack(stack.count(), stack.item()));
-        }
+        // The ticketed inventory owner supplies the actual stack codec and contents during Play preparation.
+        for (int i = 0; i < 46; i++) slots.add(PlayLevelInfoPackets.Stack.empty());
         var tab = new PlayRecipePackets.BookTab(false, false);
         var settings = new PlayRecipePackets.BookSettings(tab, tab, tab, tab);
         var book = PlayerRecipeBook.fromSaved(catalog.catalog(), data);
