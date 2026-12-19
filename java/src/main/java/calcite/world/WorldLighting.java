@@ -126,6 +126,29 @@ public final class WorldLighting {
         if (sky != null) sky.retainData(chunk, retain);
     }
 
+    /**
+     * Withdraw a column after its owner removes the chunk and its sky sources. Pending saved
+     * layers are cancelled; the next drain keeps only layers still referenced by nearby data.
+     */
+    public void forgetChunk(ChunkPos position) {
+        Objects.requireNonNull(position, "position");
+        if (chunks.get(position) != null || sky != null && sources.get(position) != null)
+            throw new IllegalStateException("remove the column and its sky sources before withdrawing light");
+        retainData(position, false);
+        setLightEnabled(position, false);
+        for (int y = minSection - 1; y <= minSection + sections; y++) {
+            var at = new Section(position.x(), y, position.z());
+            queueSectionData(false, at, null);
+            queueSectionData(true, at, null);
+        }
+        for (int y = minSection; y < minSection + sections; y++)
+            updateSectionStatus(new Section(position.x(), y, position.z()), true);
+        if (position.equals(freshCenter)) {
+            freshCenter = null;
+            freshPhase = null;
+        }
+    }
+
     public void checkBlock(BlockPos position) {
         block.checkBlock(position);
         if (sky != null) sky.checkBlock(position);
