@@ -3,6 +3,7 @@ package calcite.pack;
 import calcite.data.JsonReader;
 import calcite.registry.RegistryTagDeclarations;
 import calcite.registry.RegistryTags;
+import calcite.wire.NbtCodec;
 import calcite.wire.PinnedVanillaRegistrySnapshot;
 import calcite.wire.RegistrySnapshotOracle;
 import calcite.world.VanillaWorldRegistries;
@@ -31,6 +32,7 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.stream.IntStream;
+import java.util.stream.Collectors;
 import java.util.zip.ZipInputStream;
 
 /** The stock packs witness for captured directories and stock resource listings. */
@@ -285,9 +287,22 @@ public final class DirectoryPackProbe {
         }
         if(vanilla<0)throw outside("registry load needs one stock pack");
         var overrides=new LinkedHashMap<String,Map<PackResourceStacks.Id,byte[]>>();
-        var rejected=new HashSet<PackResourceStacks.Id>();
+        var rejected=new LinkedHashMap<String,Set<PackResourceStacks.Id>>();
         var logs=new ArrayList<PackOrder.Line>();
         var problems=new ArrayList<RegistryProblem>();
+        var unboundValues=new LinkedHashMap<String,Set<PackResourceStacks.Id>>();
+        var unboundTags=new LinkedHashMap<String,Set<PackResourceStacks.Id>>();
+        var deferred=new ArrayList<SavedDimensions.Reference>();
+        var boundTags=new LinkedHashMap<String,Set<String>>();
+        Set<String> blocks=Set.of();
+        if(changedTags.contains("block")||files.containsKey("dimension_type")){
+            var builtin=VanillaWorldRegistries.v26_4_1();
+            var ids=IntStream.range(0,builtin.blockTypeCount()).mapToObj(i->key(builtin.blockName(i))).toList();
+            var binding=bindTags("block",tags,names,ids,logs);
+            boundTags.put("block",boundNames(binding));
+            blocks=ids.stream().map(DirectoryPackProbe::idText).collect(Collectors.toUnmodifiableSet());
+        }
+        var bindings=new SavedDimensions.Bindings(boundTags.getOrDefault("block",Set.of())::contains,blocks,deferred);
         for(var group:files.entrySet()){
             var decoded=new LinkedHashMap<PackResourceStacks.Id,byte[]>();
             var registry=new PackResourceStacks.Id("minecraft",group.getKey());
@@ -296,41 +311,41 @@ public final class DirectoryPackProbe {
                 var id=entry.getKey();
                 String element=id.namespace()+":"+id.path();
                 if(source.order()<vanilla&&stock.entryNames("minecraft:"+group.getKey()).contains(element))continue;
-                var result=OrdinaryRegistryCodec.read(group.getKey(),source.bytes(),stock);
+                var result=OrdinaryRegistryCodec.read(group.getKey(),source.bytes(),stock,bindings);
                 if(result.error()==null){decoded.put(id,result.packet());continue;}
-                if(group.getKey().equals("painting_variant"))rejected.add(id);
+                rejected.computeIfAbsent(group.getKey(),ignored->new HashSet<>()).add(id);
                 problems.add(new RegistryProblem(registry,id,"java.lang.IllegalStateException: Failed to parse "+element
                         +" from pack "+source.pack()+"\nCaused by: "+result.error()));
             }
             overrides.put("minecraft:"+group.getKey(),decoded);
         }
         for(String group:TAG_GROUPS){
-            if(!changedTags.contains(group))continue;
-            var registered=switch(group){
-                case "block" -> {
-                    var blocks=VanillaWorldRegistries.v26_4_1();
-                    yield IntStream.range(0,blocks.blockTypeCount()).mapToObj(i->key(blocks.blockName(i))).toList();
-                }
-                case "worldgen/structure" -> PackResourceStacks.list(List.of(builtins.getFirst().resources()),group,".json")
+            if(group.equals("block")||!changedTags.contains(group))continue;
+            var registered=group.equals("worldgen/structure")
+                    ? PackResourceStacks.list(List.of(builtins.getFirst().resources()),group,".json")
                         .stream().map(e->new PackResourceStacks.Id(e.id().namespace(),
-                                e.id().path().substring(group.length()+1,e.id().path().length()-5))).toList();
-                default -> {
-                    var members=new TreeSet<PackResourceStacks.Id>();
-                    String name="minecraft:"+group;
-                    stock.entryNames(name).stream().map(DirectoryPackProbe::key).forEach(members::add);
-                    members.addAll(overrides.getOrDefault(name,Map.of()).keySet());
-                    if(group.equals("painting_variant"))members.removeAll(rejected);
-                    yield List.copyOf(members);
-                }
-            };
+                                e.id().path().substring(group.length()+1,e.id().path().length()-5))).toList()
+                    :List.copyOf(registryMembers(group,stock,overrides,rejected));
             var binding=bindTags(group,tags,names,registered,logs);
-            if(!binding.unbound().isEmpty()){
-                String name="minecraft:"+group;
-                problems.add(new RegistryProblem(ROOT,key(name),"java.lang.IllegalStateException: Unbound values in registry "
-                        +"ResourceKey[minecraft:root / "+name+"]: "+binding.unbound().stream().distinct().sorted()
-                        .map(DirectoryPackProbe::idText).toList()));
+            boundTags.put(group,boundNames(binding));
+            if(!binding.unbound().isEmpty())unboundValues.put(group,new TreeSet<>(binding.unbound()));
+        }
+        var members=new LinkedHashMap<String,Set<PackResourceStacks.Id>>();
+        for(var ref:deferred){
+            if(ref.tag()){
+                var namesForGroup=boundTags.get(ref.registry());
+                boolean present=namesForGroup!=null?namesForGroup.contains(ref.id()):stock.containsTag("minecraft:"+ref.registry(),ref.id());
+                if(!present)unboundTags.computeIfAbsent(ref.registry(),ignored->new TreeSet<>()).add(key(ref.id()));
+            }else if(!members.computeIfAbsent(ref.registry(),group->registryMembers(group,stock,overrides,rejected))
+                    .contains(key(ref.id()))){
+                unboundValues.computeIfAbsent(ref.registry(),ignored->new TreeSet<>()).add(key(ref.id()));
             }
         }
+        for(var missing:unboundValues.entrySet())problems.add(unboundProblem(missing.getKey(),"values",missing.getValue()));
+        for(var missing:unboundTags.entrySet())
+            if(!unboundValues.containsKey(missing.getKey()))problems.add(unboundProblem(missing.getKey(),"tags",missing.getValue()));
+        if(problems.isEmpty()&&overrides.containsKey("minecraft:timeline"))
+            checkClockMarkers(stock,overrides.get("minecraft:timeline"),problems);
         if(!problems.isEmpty()){
             problems.sort(Comparator.comparing(RegistryProblem::group).thenComparing(RegistryProblem::element));
             var errors=new StringBuilder("Registry loading errors:\n");
@@ -373,6 +388,45 @@ public final class DirectoryPackProbe {
                 out.writeByte(body==null?0:1);
                 if(body!=null){out.writeInt(body.length);out.write(body);}
             }
+        }
+    }
+
+    private static TreeSet<PackResourceStacks.Id> registryMembers(String group,RegistrySnapshotOracle stock,
+            Map<String,Map<PackResourceStacks.Id,byte[]>> overrides,Map<String,Set<PackResourceStacks.Id>> rejected){
+        String full="minecraft:"+group;
+        var members=new TreeSet<PackResourceStacks.Id>();
+        stock.entryNames(full).stream().map(DirectoryPackProbe::key).forEach(members::add);
+        members.addAll(overrides.getOrDefault(full,Map.of()).keySet());
+        members.removeAll(rejected.getOrDefault(group,Set.of()));
+        return members;
+    }
+
+    private static Set<String> boundNames(RegistryTags.Binding binding){
+        return binding.tags().stream().map(t->idText(t.name())).collect(Collectors.toUnmodifiableSet());
+    }
+
+    private static RegistryProblem unboundProblem(String group,String type,Set<PackResourceStacks.Id> missing){
+        String name="minecraft:"+group;
+        return new RegistryProblem(ROOT,key(name),"java.lang.IllegalStateException: Unbound "+type
+                +" in registry ResourceKey[minecraft:root / "+name+"]: "+missing.stream().map(DirectoryPackProbe::idText).toList());
+    }
+
+    private static void checkClockMarkers(RegistrySnapshotOracle stock,Map<PackResourceStacks.Id,byte[]> custom,
+            List<RegistryProblem> problems)throws IOException{
+        var entries=new TreeMap<PackResourceStacks.Id,NbtCodec.Tag>();
+        stock.entryData("minecraft:timeline").forEach((id,tag)->entries.put(key(id),tag));
+        for(var entry:custom.entrySet())entries.put(entry.getKey(),NbtCodec.readNetwork(entry.getValue()));
+        var seen=new HashSet<List<String>>();
+        for(var entry:entries.entrySet()){
+            if(!(entry.getValue() instanceof NbtCodec.CompoundTag compound)
+                    ||!(compound.children().get("clock") instanceof NbtCodec.StringTag clock)
+                    ||!(compound.children().get("time_markers") instanceof NbtCodec.CompoundTag markers))continue;
+            String duplicate=null;
+            for(var marker:markers.children().keySet())
+                if(!seen.add(List.of(clock.value(),marker)))duplicate=marker;
+            if(duplicate!=null)problems.add(new RegistryProblem(key("timeline"),entry.getKey(),
+                    "java.lang.IllegalStateException: ResourceKey[minecraft:clock_time_marker / "+duplicate
+                            +"] was defined multiple times in "+clock.value()));
         }
     }
 

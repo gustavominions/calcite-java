@@ -1,11 +1,14 @@
 package calcite.pack;
 
+import calcite.command.BlockSavedText;
 import calcite.data.JsonReader;
 import calcite.data.JsonReader.NumberToken;
 import calcite.wire.NbtCodec;
 import calcite.wire.NbtCodec.CompoundTag;
+import calcite.wire.NbtCodec.ByteTag;
 import calcite.wire.NbtCodec.FloatTag;
 import calcite.wire.NbtCodec.IntTag;
+import calcite.wire.NbtCodec.ListTag;
 import calcite.wire.NbtCodec.StringTag;
 import calcite.wire.NbtCodec.Tag;
 import calcite.wire.RegistrySnapshotOracle;
@@ -22,20 +25,29 @@ import java.util.Set;
 /** Network codecs for stock-shaped entries with no deferred holder references. */
 final class OrdinaryRegistryCodec {
     private record Field(String name,Value value,boolean required,Tag defaults) {}
-    private enum Value { STRING, IDENTIFIER, PAINTING_SIZE, FLOAT, DAMAGE_SCALING, DAMAGE_EFFECT, DEATH_MESSAGE, LITERAL }
+    private enum Value { STRING, IDENTIFIER, PAINTING_SIZE, FLOAT, DAMAGE_SCALING, DAMAGE_EFFECT, DEATH_MESSAGE,
+        LABEL, SOUND, POSITIVE_FLOAT, REDSTONE_LEVEL }
+    private static final Set<String> LABEL_STRINGS=Set.of("text","translate","fallback","color","font");
+    private static final Set<String> LABEL_FLAGS=Set.of("bold","italic","underlined","strikethrough","obfuscated");
+    private static final List<String> LABEL_WIRE_ORDER=List.of("text","translate","fallback","with","extra",
+            "color","bold","italic","underlined","strikethrough","obfuscated","font");
     private static final Map<String,List<Field>> SCHEMAS=Map.of(
             "painting_variant",List.of(required("width",Value.PAINTING_SIZE),required("height",Value.PAINTING_SIZE),
-                    required("asset_id",Value.IDENTIFIER),optional("title",Value.LITERAL),optional("author",Value.LITERAL)),
+                    required("asset_id",Value.IDENTIFIER),optional("title",Value.LABEL),optional("author",Value.LABEL)),
             "damage_type",List.of(required("message_id",Value.STRING),required("scaling",Value.DAMAGE_SCALING),
                     required("exhaustion",Value.FLOAT),defaults("effects",Value.DAMAGE_EFFECT,"hurt"),
                     defaults("death_message_type",Value.DEATH_MESSAGE,"default")),
             "banner_pattern",List.of(required("asset_id",Value.IDENTIFIER),required("translation_key",Value.STRING)),
             "decorated_pot_pattern",List.of(required("asset_id",Value.IDENTIFIER)),
+            "jukebox_song",List.of(required("sound_event",Value.SOUND),required("description",Value.LABEL),
+                    required("length_in_seconds",Value.POSITIVE_FLOAT),required("comparator_output",Value.REDSTONE_LEVEL)),
             "world_clock",List.of());
 
     private OrdinaryRegistryCodec() {}
 
-    static boolean supports(String registry){return SCHEMAS.containsKey(registry)||registry.equals("enchantment");}
+    static boolean supports(String registry){
+        return SCHEMAS.containsKey(registry)||registry.equals("enchantment")||SavedDimensions.supports(registry);
+    }
 
     private static Field required(String name,Value value){return new Field(name,value,true,null);}
     private static Field optional(String name,Value value){return new Field(name,value,false,null);}
@@ -43,7 +55,7 @@ final class OrdinaryRegistryCodec {
 
     record Decoded(byte[] packet,String error) {}
 
-    static Decoded read(String registry,byte[] bytes,RegistrySnapshotOracle stock)throws IOException {
+    static Decoded read(String registry,byte[] bytes,RegistrySnapshotOracle stock,SavedDimensions.Bindings bindings)throws IOException {
         var schema=SCHEMAS.get(registry);
         if(!supports(registry)||bytes.length>65536)throw new UnsupportedOperationException("outside the ordinary registry codec");
         String json=new String(bytes,StandardCharsets.UTF_8);
@@ -51,6 +63,7 @@ final class OrdinaryRegistryCodec {
         try{decoded=JsonReader.parseDocument(json);}
         catch(IllegalArgumentException syntax){return new Decoded(null,"com.google.gson.JsonSyntaxException");}
         if(!(decoded instanceof Map<?,?> fields))return rejected("Not a JSON object: "+show(decoded));
+        if(SavedDimensions.supports(registry))return SavedDimensions.read(registry,fields,bindings);
         if(registry.equals("enchantment")){
             try{return SavedEnchantmentCodec.read(fields,stock);}
             catch(IllegalArgumentException invalid){throw new UnsupportedOperationException("saved enchantment field diagnostic",invalid);}
@@ -91,11 +104,69 @@ final class OrdinaryRegistryCodec {
             case DAMAGE_SCALING -> name(value,Set.of("never","when_caused_by_living_non_player","always"));
             case DAMAGE_EFFECT -> name(value,Set.of("hurt","thorns","drowning","burning","poking","freezing"));
             case DEATH_MESSAGE -> name(value,Set.of("default","fall_variants","intentional_game_design"));
-            case LITERAL -> {
-                if(!(value instanceof String text))throw new UnsupportedOperationException("nonliteral registry label");
-                yield new StringTag(text);
+            case LABEL -> {
+                var saved=BlockSavedText.read(label(value,0));
+                if(saved.error()!=null)throw new UnsupportedOperationException("unsupported saved registry label");
+                yield labelWire(saved.tag());
             }
+            case SOUND -> sound(value);
+            case POSITIVE_FLOAT -> {
+                float result=SavedDimensions.finiteFloat(value);
+                if(result<=0.0f)throw new IllegalArgumentException("Value must be positive: "+result);
+                yield new FloatTag(result);
+            }
+            case REDSTONE_LEVEL -> SavedDimensions.boundedInt(value,0,15,"Value must be within range [0;15]: ");
         };
+    }
+
+    private static Tag sound(Object value){
+        if(value instanceof String name){
+            String id=identifier(name);
+            if(!BlockSavedText.builtInName("minecraft:sound_event",id))
+                throw new UnsupportedOperationException("unknown stock sound event");
+            return new StringTag(id);
+        }
+        if(!(value instanceof Map<?,?> fields)||!(fields.get("sound_id") instanceof String name))
+            throw new UnsupportedOperationException("unsupported inline sound event");
+        var out=new HashMap<String,Tag>();
+        out.put("sound_id",new StringTag(identifier(name)));
+        if(fields.get("range") instanceof NumberToken)out.put("range",new FloatTag(SavedDimensions.finiteFloat(fields.get("range"))));
+        return new CompoundTag(out);
+    }
+
+    private static Tag label(Object value,int depth){
+        if(depth>16)throw new UnsupportedOperationException("registry label depth");
+        if(value instanceof String text)return new StringTag(text);
+        if(value instanceof List<?> children){
+            if(children.size()>256)throw new UnsupportedOperationException("registry label width");
+            return BlockSavedText.list(children.stream().map(child->label(child,depth+1)).toList());
+        }
+        if(value instanceof Map<?,?> fields){
+            var out=new HashMap<String,Tag>();
+            for(var field:fields.entrySet()){
+                String key=(String)field.getKey();
+                Object child=field.getValue();
+                if(LABEL_STRINGS.contains(key)&&child instanceof String text)out.put(key,new StringTag(text));
+                else if(LABEL_FLAGS.contains(key)&&child instanceof Boolean flag)out.put(key,new ByteTag((byte)(flag?1:0)));
+                else if((key.equals("with")||key.equals("extra"))&&child instanceof List<?>)out.put(key,label(child,depth+1));
+                else throw new UnsupportedOperationException("unsupported registry label field");
+            }
+            return new CompoundTag(out);
+        }
+        throw new UnsupportedOperationException("unsupported registry label");
+    }
+
+    private static Tag labelWire(Tag value){
+        if(value instanceof ListTag list)
+            return new ListTag(list.elementType(),list.elements().stream().map(OrdinaryRegistryCodec::labelWire).toList());
+        if(!(value instanceof CompoundTag row))return value;
+        if(row.children().containsKey(""))return new CompoundTag(Map.of("",labelWire(row.children().get(""))));
+        var out=new HashMap<String,Tag>(16);
+        for(String key:LABEL_WIRE_ORDER){
+            Tag child=row.children().get(key);
+            if(child!=null)out.put(key,labelWire(child));
+        }
+        return new CompoundTag(out);
     }
 
     private static StringTag name(Object value,Set<String> known){

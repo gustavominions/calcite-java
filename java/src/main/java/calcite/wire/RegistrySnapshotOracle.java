@@ -6,6 +6,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -79,6 +80,15 @@ public final class RegistrySnapshotOracle {
 
     public boolean containsTag(String registry,String tag){
         return tags.getOrDefault(registry,List.of()).stream().anyMatch(entry->entry.getFirst().equals(tag));
+    }
+
+    public Map<String,NbtCodec.Tag> entryData(String registry)throws IOException{
+        var table=full.get(registry);
+        if(table==null)return Map.of();
+        var entries=new LinkedHashMap<String,NbtCodec.Tag>();
+        for(var entry:table.entries)
+            entries.put(entry.id,NbtCodec.readNetwork(Arrays.copyOfRange(table.packet,entry.firstByte,entry.endByte)));
+        return entries;
     }
 
     public Result run(Map<String,Object> input) throws IOException {
