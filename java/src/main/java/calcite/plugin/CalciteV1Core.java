@@ -105,6 +105,15 @@ public final class CalciteV1Core implements AutoCloseable {
     }
 
     private PermissionRecords permissionRecords;
+    private CalciteV1Moderation.Transaction moderation;
+
+    /** Attach a trusted, invocation-bound moderation snapshot before entering the guest. */
+    public void bindModeration(CalciteV1Moderation.Transaction transaction) {
+        requireActive();
+        if (moderation != null) throw new IllegalStateException("moderation already bound");
+        Objects.requireNonNull(transaction).attach(invocation.token(), pluginId);
+        moderation = transaction;
+    }
 
     static CalciteV1Core permissionLoan(CalciteV1.Invocation invocation, String pluginId, PermissionRecords records) {
         var core = new CalciteV1Core(invocation, pluginId, new byte[0]);
@@ -279,15 +288,16 @@ public final class CalciteV1Core implements AutoCloseable {
         if (id >= 85 && id <= 87 && sessionRecords == null) return CalciteV1.UNSUPPORTED;
         if (id == 90 && taskRecords == null) return CalciteV1.UNSUPPORTED;
         if ((id == 83 || id == 84 || id == 171) && permissionRecords == null) return CalciteV1.UNSUPPORTED;
+        if (id >= 202 && id <= 204 && moderation == null) return CalciteV1.UNSUPPORTED;
         int arity = switch (id) {
             case 0, 1, 2, 9, 29, 68, 75, 91 -> 1;
             case 76 -> 0;
             case 8, 87, 109 -> 5;
-            case 85, 86 -> 7;
+            case 85, 86, 202 -> 7;
             case 90 -> 8;
             case 3, 5, 6, 7, 12, 33, 38, 67, 135, 170, 174, 196 -> 2;
             case 4, 25, 26, 27, 28, 31, 36, 51, 52, 74, 83, 84, 171 -> 3;
-            case 66, 69, 70, 77 -> 4;
+            case 66, 69, 70, 77, 203, 204 -> 4;
             default -> -1;
         };
         if (arity < 0) return CalciteV1.UNSUPPORTED;
@@ -340,8 +350,31 @@ public final class CalciteV1Core implements AutoCloseable {
             case 135 -> take(memory, args[0], args[1]);
             case 170 -> worldOpenState(memory, args[0], args[1]);
             case 196 -> ((EventClock) eventEdits).proposeTime(args[0], (int) args[1]);
+            case 202, 203, 204 -> moderationRecord(id, memory, args);
             default -> throw new AssertionError(id);
         };
+    }
+
+    private int moderationRecord(int id, byte[] memory, long[] args) {
+        if (args[1] != 16) return BAD_LAYOUT;
+        if (!fits(memory, args[0], args[1])) return BAD_ARGUMENT;
+        var uuidBytes = ByteBuffer.wrap(memory, (int) args[0], 16).order(ByteOrder.LITTLE_ENDIAN);
+        UUID uuid = new UUID(uuidBytes.getLong(), uuidBytes.getLong());
+        if (id == 203) {
+            if (!fits(memory, args[2], args[3])) return BAD_ARGUMENT;
+            var read = moderation.read(uuid);
+            return read.status() < 0 ? read.status() : give(memory, args[2], args[3], read.bytes());
+        }
+        if (!fits(memory, args[2], args[3]) || args[3] > 4096) return BAD_ARGUMENT;
+        final String text;
+        try { text = decodeUtf8(memory, args[2], args[3]); }
+        catch (CharacterCodingException e) { return BAD_UTF8; }
+        if (id == 204) return moderation.pardon(uuid, text);
+        if (!fits(memory, args[5], args[6]) || args[6] > 4096) return BAD_ARGUMENT;
+        final String reason;
+        try { reason = decodeUtf8(memory, args[5], args[6]); }
+        catch (CharacterCodingException e) { return BAD_UTF8; }
+        return moderation.create(uuid, text, args[4], reason);
     }
 
     private int permissionRecord(int id, byte[] memory, long[] args) {

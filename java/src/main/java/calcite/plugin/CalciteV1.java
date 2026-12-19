@@ -67,6 +67,17 @@ public final class CalciteV1 {
      * and does not mean the Java port implements the function.
      */
     public static int checkCall(int id, ContextToken offered, Invocation invocation) {
+        if (id >= 202 && id <= 204) {
+            var f = CalciteV1SyncedCatalog.FUNCTIONS.get(id);
+            if (offered == null || invocation == null || !offered.equals(invocation.token())) return STALE_CONTEXT;
+            var token = invocation.token();
+            if ((f.scopesMask() & scopeBit(token.scope())) == 0) return WRONG_SCOPE;
+            if (f.loadOnly() && !token.inLoad()) return WRONG_PHASE;
+            if ((invocation.features() & (1L << f.featureBit())) == 0) return UNSUPPORTED;
+            if (f.capabilityBit() >= 0 && (invocation.granted() & (1L << f.capabilityBit())) == 0)
+                return MISSING_CAPABILITY;
+            return OK;
+        }
         var f = CalciteV1Catalog.function(id);
         if (f == null) return UNSUPPORTED;
         if (offered == null || invocation == null || !offered.equals(invocation.token())) return STALE_CONTEXT;
