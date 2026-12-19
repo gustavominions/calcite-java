@@ -40,14 +40,18 @@ public final class PackResourceStacks {
         }
 
         private boolean blocks(Id id) {
-            boolean namespace = false, path = false;
-            for (Block rule : filter) {
-                namespace |= rule.namespace() == null || rule.namespace().matcher(id.namespace()).find();
-                path |= rule.path() == null || rule.path().matcher(id.path()).find();
-                if (namespace && path) return true;
-            }
-            return false;
+            return matchesFilter(filter,id);
         }
+    }
+
+    static boolean matchesFilter(List<Block> bindings,Id id){
+        boolean namespace = false, path = false;
+        for (Block rule : bindings) {
+            namespace |= rule.namespace() == null || rule.namespace().matcher(id.namespace()).find();
+            path |= rule.path() == null || rule.path().matcher(id.path()).find();
+            if (namespace && path) return true;
+        }
+        return false;
     }
 
     /** Uses only the already active named overlays from metadata, in declaration order. */

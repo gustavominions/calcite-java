@@ -43,6 +43,7 @@ public final class DirectoryPackProbe {
             "worldgen/carver", "worldgen/placed_feature", "worldgen/structure");
     private static final List<String> WORLD_NAMES = List.of("worldgen/carver", "worldgen/placed_feature", "worldgen/structure");
     private static final Set<String> NAMED_ONLY = Set.of("worldgen/placed_feature");
+    private static final String PAINTINGS = "minecraft:painting_variant";
     private static final PackResourceStacks.Id ROOT = new PackResourceStacks.Id("minecraft","root");
     private static final String BUNDLED = "data/minecraft/datapacks/";
     private static final String META = "pack.mcmeta";
@@ -273,6 +274,7 @@ public final class DirectoryPackProbe {
         var names=new ArrayList<String>();
         var tags=new ArrayList<PackResourceStacks.Pack<byte[]>>();
         var changedTags=new HashSet<String>();
+        var hiddenStockPaintings=new HashSet<PackResourceStacks.Id>();
         int vanilla=-1, order=0;
         for(int i:selection.order()){
             var pack=found.get(i);
@@ -281,7 +283,17 @@ public final class DirectoryPackProbe {
                 vanilla=order;
                 tags.add(stockTags);
             }else if(pack.source()==PackOrder.Source.WORLD){
-                tags.add(registryFiles(world,pack,order,files,changedTags));
+                var filters=paintingFilters(pack);
+                if(!filters.isEmpty()){
+                    changedTags.add("painting_variant");
+                    for(var group:files.entrySet())
+                        group.getValue().keySet().removeIf(id->blocksRegistry(filters,group.getKey(),id));
+                    if(vanilla>=0)for(var raw:stock.entryNames(PAINTINGS)){
+                        var id=key(raw);
+                        if(blocksRegistry(filters,"painting_variant",id))hiddenStockPaintings.add(id);
+                    }
+                }
+                tags.add(registryFiles(world,pack,order,files,changedTags).withFilter(filters));
             }else if(pack.source()!=PackOrder.Source.FEATURE||changesSynced.contains(pack.id())){
                 throw outside("registry load with an unsupported selected pack");
             }else tags.add(PackResourceStacks.index(List.of(),List.of(),List.of()));
@@ -331,7 +343,7 @@ public final class DirectoryPackProbe {
         for(String group:TAG_GROUPS){
             if(group.equals("block")||!changedTags.contains(group)
                     &&!(WORLD_NAMES.contains(group)&&deferred.stream().anyMatch(r->r.tag()&&r.registry().equals(group))))continue;
-            var registered=List.copyOf(registryMembers(group,stock,overrides,rejected));
+            var registered=List.copyOf(registryMembers(group,stock,overrides,rejected,hiddenStockPaintings));
             var binding=bindTags(group,tags,names,registered,logs);
             boundTags.put(group,boundNames(binding));
             if(!binding.unbound().isEmpty())unboundValues.put(group,new TreeSet<>(binding.unbound()));
@@ -342,7 +354,7 @@ public final class DirectoryPackProbe {
                 var namesForGroup=boundTags.get(ref.registry());
                 boolean present=namesForGroup!=null?namesForGroup.contains(ref.id()):stock.containsTag("minecraft:"+ref.registry(),ref.id());
                 if(!present)unboundTags.computeIfAbsent(ref.registry(),ignored->new TreeSet<>()).add(key(ref.id()));
-            }else if(!members.computeIfAbsent(ref.registry(),group->registryMembers(group,stock,overrides,rejected))
+            }else if(!members.computeIfAbsent(ref.registry(),group->registryMembers(group,stock,overrides,rejected,hiddenStockPaintings))
                     .contains(key(ref.id()))){
                 unboundValues.computeIfAbsent(ref.registry(),ignored->new TreeSet<>()).add(key(ref.id()));
             }
@@ -350,6 +362,8 @@ public final class DirectoryPackProbe {
         for(var missing:unboundValues.entrySet())problems.add(unboundProblem(missing.getKey(),"values",missing.getValue()));
         for(var missing:unboundTags.entrySet())
             if(!unboundValues.containsKey(missing.getKey()))problems.add(unboundProblem(missing.getKey(),"tags",missing.getValue()));
+        if(problems.isEmpty()&&registryMembers("painting_variant",stock,overrides,rejected,hiddenStockPaintings).isEmpty())
+            problems.add(new RegistryProblem(ROOT,key(PAINTINGS),"java.lang.IllegalStateException: Registry must be non-empty: "+PAINTINGS));
         if(problems.isEmpty()&&overrides.containsKey("minecraft:timeline"))
             checkClockMarkers(stock,overrides.get("minecraft:timeline"),problems);
         if(!problems.isEmpty()){
@@ -375,17 +389,18 @@ public final class DirectoryPackProbe {
         for(var table:stock.knownRegistries()){
             text(out,table.name());
             var custom=overrides.get(table.name());
-            if(custom==null||custom.isEmpty()){
+            boolean filtered=table.name().equals(PAINTINGS)&&!hiddenStockPaintings.isEmpty();
+            if(!filtered&&(custom==null||custom.isEmpty())){
                 out.writeInt(table.entries().size());
                 for(var id:table.entries()){text(out,id);out.writeByte(0);}
                 continue;
             }
             var entries=new TreeMap<PackResourceStacks.Id,byte[]>();
-            for(var id:table.entries()){
-                int colon=id.indexOf(':');
-                entries.put(new PackResourceStacks.Id(id.substring(0,colon),id.substring(colon+1)),null);
+            for(var raw:table.entries()){
+                var id=key(raw);
+                if(!filtered||!hiddenStockPaintings.contains(id))entries.put(id,null);
             }
-            entries.putAll(custom);
+            if(custom!=null)entries.putAll(custom);
             out.writeInt(entries.size());
             for(var entry:entries.entrySet()){
                 var id=entry.getKey();
@@ -398,7 +413,8 @@ public final class DirectoryPackProbe {
     }
 
     private TreeSet<PackResourceStacks.Id> registryMembers(String group,RegistrySnapshotOracle stock,
-            Map<String,Map<PackResourceStacks.Id,byte[]>> overrides,Map<String,Set<PackResourceStacks.Id>> rejected){
+            Map<String,Map<PackResourceStacks.Id,byte[]>> overrides,Map<String,Set<PackResourceStacks.Id>> rejected,
+            Set<PackResourceStacks.Id> hiddenStockPaintings){
         String full="minecraft:"+group;
         var members=new TreeSet<PackResourceStacks.Id>();
         if(WORLD_NAMES.contains(group)){
@@ -406,9 +422,28 @@ public final class DirectoryPackProbe {
                 members.add(new PackResourceStacks.Id(e.id().namespace(),
                         e.id().path().substring(group.length()+1,e.id().path().length()-5)));
         }else stock.entryNames(full).stream().map(DirectoryPackProbe::key).forEach(members::add);
+        if(full.equals(PAINTINGS))members.removeAll(hiddenStockPaintings);
         members.addAll(overrides.getOrDefault(full,Map.of()).keySet());
         members.removeAll(rejected.getOrDefault(group,Set.of()));
         return members;
+    }
+
+    private static List<PackResourceStacks.Block> paintingFilters(Found pack){
+        if(!pack.fields().containsKey("filter"))return List.of();
+        var result=PackFilterSection.read(pack.id(),pack.fields());
+        if(!result.logs().isEmpty())throw outside("malformed registry pack filter");
+        for(var filter:result.blocks()){
+            String path=filter.path()==null?"":filter.path().pattern();
+            if(path.startsWith("^"))path=path.substring(1);
+            if(path.startsWith("(tags/)?"))path=path.substring("(tags/)?".length());
+            else if(path.startsWith("tags/"))path=path.substring("tags/".length());
+            if(!path.startsWith("painting_variant/"))throw outside("nonpainting registry pack filter");
+        }
+        return result.blocks();
+    }
+
+    private static boolean blocksRegistry(List<PackResourceStacks.Block> filters,String group,PackResourceStacks.Id id){
+        return PackResourceStacks.matchesFilter(filters,new PackResourceStacks.Id(id.namespace(),group+"/"+id.path()+".json"));
     }
 
     private static Set<String> boundNames(RegistryTags.Binding binding){
@@ -467,7 +502,7 @@ public final class DirectoryPackProbe {
     private static PackResourceStacks.Pack<byte[]> registryFiles(Snapshot world,Found pack,int order,
             Map<String,TreeMap<PackResourceStacks.Id,RegistrySource>> files,Set<String> changedTags){
         String root=DATAPACKS+"/"+pack.id().substring("file/".length());
-        if(!Boolean.TRUE.equals(world.paths.get(root))||!world.links.isEmpty()||pack.fields().containsKey("filter")||
+        if(!Boolean.TRUE.equals(world.paths.get(root))||!world.links.isEmpty()||
                 !pack.meta().overlays().isEmpty()||!pack.namespaceWarnings().isEmpty())
             throw outside("ordinary directory registry load");
         var tags=new ArrayList<PackResourceStacks.Entry<byte[]>>();
