@@ -90,7 +90,7 @@ public final class SavedStructureIndexMigration {
         return Map.copyOf(names);
     }
 
-    private static Tag village(Tag start) {
+    static Tag village(Tag start) {
         if (!(start instanceof CompoundTag compound)) return start;
         return switch (string(field(compound, "id"))) {
             case "new_village", ":new_village", "minecraft:new_village" -> with(compound, "id", new StringTag("minecraft:village"));
@@ -98,13 +98,13 @@ public final class SavedStructureIndexMigration {
         };
     }
 
-    private static Tag references(Tag start) {
+    static Tag references(Tag start) {
         if (!(start instanceof CompoundTag compound) || !compound.children().containsKey("references")) return start;
         Number value = ChunkSidecarNbt.number(field(compound, "references"));
         return with(compound, "references", new IntTag(Math.max(1, value == null ? 0 : value.intValue())));
     }
 
-    private static Tag featureStart(Tag start) {
+    static Tag featureStart(Tag start) {
         if (!(start instanceof CompoundTag compound) || !(field(compound, "Children") instanceof ListTag children)) return start;
         var fixed = ChunkSidecarNbt.elements(children).stream().map(SavedStructureIndexMigration::featurePiece).toList();
         return with(compound, "Children", ChunkSidecarNbt.mixedList(fixed));

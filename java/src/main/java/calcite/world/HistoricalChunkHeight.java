@@ -160,7 +160,7 @@ final class HistoricalChunkHeight {
         if (l.get("Heightmaps") instanceof CompoundTag heights) {
             var h = new LinkedHashMap<>(heights.children());
             for (String name : HEIGHTMAPS) if (h.containsKey(name)) {
-                long[] words = longs(h.get(name)), raised = new long[words.length];
+                long[] words = ChunkSidecarNbt.longStream(h.get(name)), raised = new long[words.length];
                 for (int i = 0; i < words.length; i++) for (int bit = 0; bit + 9 <= 64; bit += 9) {
                     long old = (words[i] >>> bit) & 511;
                     raised[i] |= (old == 0 ? 0 : Math.min(511,old + 64)) << bit;
@@ -287,7 +287,7 @@ final class HistoricalChunkHeight {
     private static CompoundTag optimized(ListTag palette,Tag data) {
         var entries = new ArrayList<>(ChunkSidecarNbt.elements(palette));
         if (entries.size() == 1) return new CompoundTag(Map.of("palette",palette));
-        int estimated = (int)((long)longs(data).length * 64 / 4096);
+        int estimated = (int)((long)ChunkSidecarNbt.longStream(data).length * 64 / 4096);
         if (estimated > ceilLog2(entries.size())) {
             if (estimated > 16) throw new IllegalArgumentException("oversized legacy block palette");
             int minimum = (1 << (estimated - 1)) + 1;
@@ -305,7 +305,7 @@ final class HistoricalChunkHeight {
         if (entries.size() > 1) {
             int bits = Math.max(4,ceilLog2(entries.size())), perLong = 64 / bits;
             if (perLong == 0) return null;
-            long[] data = longs(states.children().get("data"));
+            long[] data = ChunkSidecarNbt.longStream(states.children().get("data"));
             int pos = (y << 8) | (z << 4) | x;
             if (pos / perLong >= data.length) return null;
             index = (int)((data[pos / perLong] >>> ((pos % perLong) * bits)) & ((1L << bits) - 1));
@@ -343,20 +343,6 @@ final class HistoricalChunkHeight {
             out.add(n.intValue());
         }
         return out;
-    }
-
-    private static long[] longs(Tag tag) {
-        if (tag instanceof LongArrayTag a) return a.value();
-        if (!(tag instanceof ListTag || tag instanceof ByteArrayTag || tag instanceof IntArrayTag)) return new long[0];
-        var out = new ArrayList<Long>();
-        for (Tag item : ChunkSidecarNbt.elements(tag)) {
-            Number n = ChunkSidecarNbt.number(item);
-            if (n == null) return new long[0];
-            out.add(n.longValue());
-        }
-        long[] result = new long[out.size()];
-        for (int i = 0; i < result.length; i++) result[i] = out.get(i);
-        return result;
     }
 
     private static int integer(Tag tag,int fallback) {

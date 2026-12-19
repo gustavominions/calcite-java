@@ -136,6 +136,20 @@ final class ChunkSidecarNbt {
         };
     }
 
+    /** Numeric arrays or a list with only numbers, as the historical chunk fixes read them. */
+    static long[] longStream(Tag tag) {
+        if (tag instanceof LongArrayTag longs) return longs.value();
+        var items = elements(tag);
+        if (items == null) return new long[0];
+        var out = new long[items.size()];
+        for (int i = 0; i < out.length; i++) {
+            Number n = number(items.get(i));
+            if (n == null) return new long[0];
+            out[i] = n.longValue();
+        }
+        return out;
+    }
+
     static int version(CompoundTag tag, int fallback) {
         Number n = number(tag.children().get("DataVersion"));
         return n == null ? fallback : n.intValue();

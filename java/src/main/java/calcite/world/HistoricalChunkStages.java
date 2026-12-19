@@ -32,6 +32,10 @@ public final class HistoricalChunkStages {
     public static CompoundTag upgrade(CompoundTag root, int from, int to, String dimension, String generator) {
         if (to < from) throw new IllegalArgumentException("reversed chunk versions");
         if (to == from) return root;
+        if (from < 1343) {
+            CompoundTag before = crosses(Math.max(99,from),to,1125) ? injectBeds(root) : root;
+            return to <= 1343 ? before : upgrade(before,1343,to,dimension,generator);
+        }
         if (from >= 1343 && from < 2832 && to >= 2832) {
             CompoundTag before = from < 2831 ? upgrade(root,from,2831,dimension,generator) : root;
             CompoundTag height = HistoricalChunkHeight.upgrade(before,dimension,generator);
@@ -53,15 +57,7 @@ public final class HistoricalChunkStages {
         }
         if (from < 4996) throw new IllegalArgumentException("chunk predates the modern chunk-stage slice");
         var fields = new LinkedHashMap<>(root.children());
-        if (crosses(from,to,5006)) sections(fields, section -> {
-            var s = new LinkedHashMap<>(section.children());
-            if (s.get("block_states") instanceof CompoundTag blocks) {
-                var b = new LinkedHashMap<>(blocks.children());
-                mapList(b,"palette", value -> value instanceof CompoundTag state ? HistoricalBlockState.upgrade(state,from) : value);
-                s.put("block_states",new CompoundTag(b));
-            }
-            return new CompoundTag(s);
-        });
+        blockPalettes(fields,"sections",false,from,to);
         if (crosses(from,to,5009) && fields.get("blending_data") instanceof CompoundTag blending) {
             var b = new LinkedHashMap<>(blending.children());
             if (b.containsKey("heights")) {
@@ -95,6 +91,80 @@ public final class HistoricalChunkStages {
             fields.put("Heightmaps",new CompoundTag(h));
         }
         return fields.equals(root.children()) ? root : new CompoundTag(fields);
+    }
+
+    /** 1125 creates red bed entities after the old tile entities, without deduplicating positions. */
+    private static CompoundTag injectBeds(CompoundTag root) {
+        if (!(root.children().get("Level") instanceof CompoundTag level)) return root;
+        var sections = ChunkSidecarNbt.elements(level.children().get("Sections"));
+        if (sections == null) return root;
+        int cx = numberOrZero(level.children().get("xPos")), cz = numberOrZero(level.children().get("zPos"));
+        var beds = new ArrayList<Tag>();
+        for (Tag raw : sections) {
+            if (!(raw instanceof CompoundTag section)) continue;
+            var blocks = ChunkSidecarNbt.elements(section.children().get("Blocks"));
+            if (blocks == null) continue;
+            int y = numberOrZero(section.children().get("Y"));
+            for (int i = 0; i < blocks.size(); i++) {
+                if ((numberOrZero(blocks.get(i)) & 255) != 26) continue;
+                beds.add(new CompoundTag(Map.of("id",new StringTag("minecraft:bed"),"color",new ShortTag((short)14),
+                        "x",new IntTag((cx << 4) + (i & 15)), "z",new IntTag((cz << 4) + (i >> 4 & 15)),
+                        "y",new IntTag((y << 4) + (i >> 8 & 15)))));
+            }
+        }
+        if (beds.isEmpty()) return root;
+        var old = ChunkSidecarNbt.elements(level.children().get("TileEntities"));
+        if (old != null) beds.addAll(0,old);
+        var body = new LinkedHashMap<>(level.children());
+        body.put("TileEntities",ChunkSidecarNbt.mixedList(beds));
+        var fields = new LinkedHashMap<>(root.children());
+        fields.put("Level",new CompoundTag(body));
+        return new CompoundTag(fields);
+    }
+
+    private static int numberOrZero(Tag tag) {
+        Number n = ChunkSidecarNbt.number(tag);
+        return n == null ? 0 : n.intValue();
+    }
+
+    /** Section coordinates and packed indices stay untouched; only entries of a real palette are typed. */
+    static void blockPalettes(Map<String,Tag> root,String key,boolean beforeHeight,int from,int to) {
+        if (from >= HistoricalBlockState.LOWERCASE_FIELDS || !(root.get(key) instanceof ListTag sections)) return;
+        int after = from * 10, upto = Math.min(to,HistoricalBlockState.LOWERCASE_FIELDS) * 10;
+        var next = new ArrayList<Tag>();
+        boolean changed = false;
+        for (Tag raw : ChunkSidecarNbt.elements(sections)) {
+            Tag result = raw;
+            if (raw instanceof CompoundTag section) {
+                if (beforeHeight) result = fixPalette(section,"Palette",after,upto);
+                else if (section.children().get("block_states") instanceof CompoundTag blocks) {
+                    CompoundTag fixed = fixPalette(blocks,"palette",after,upto);
+                    if (fixed != blocks) {
+                        var fields = new LinkedHashMap<>(section.children());
+                        fields.put("block_states",fixed);
+                        result = new CompoundTag(fields);
+                    }
+                }
+            }
+            changed |= result != raw;
+            next.add(result);
+        }
+        if (changed) root.put(key,ChunkSidecarNbt.mixedList(next));
+    }
+
+    private static CompoundTag fixPalette(CompoundTag owner,String key,int after,int upto) {
+        if (!(owner.children().get(key) instanceof ListTag palette)) return owner;
+        var next = new ArrayList<Tag>();
+        boolean changed = false;
+        for (Tag raw : ChunkSidecarNbt.elements(palette)) {
+            Tag fixed = raw instanceof CompoundTag state ? HistoricalBlockState.upgradeBetween(state,after,upto) : raw;
+            changed |= !fixed.equals(raw);
+            next.add(fixed);
+        }
+        if (!changed) return owner;
+        var fields = new LinkedHashMap<>(owner.children());
+        fields.put(key,ChunkSidecarNbt.mixedList(next));
+        return new CompoundTag(fields);
     }
 
     private static boolean crosses(int from,int to,int step) { return from < step && to >= step; }

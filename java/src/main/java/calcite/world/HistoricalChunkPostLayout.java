@@ -19,6 +19,7 @@ final class HistoricalChunkPostLayout {
         if (from < 2843 || to < from || to > 4996)
             throw new IllegalArgumentException("outside the post-layout chunk slice");
         var fields = new LinkedHashMap<>(root.children());
+        HistoricalChunkStages.blockPalettes(fields,"sections",false,from,to);
         if (crosses(from,to,2970)) configuredStructures(fields);
         if (crosses(from,to,3077)) {
             Number lit = ChunkSidecarNbt.number(fields.get("isLightOn"));
@@ -104,14 +105,14 @@ final class HistoricalChunkPostLayout {
         if (s.get("References") instanceof CompoundTag references) {
             var out = new LinkedHashMap<String,Tag>();
             references.children().forEach((key,value) -> {
-                long[] refs = longs(value);
+                long[] refs = ChunkSidecarNbt.longStream(value);
                 if (refs.length == 0) return;
                 String name = configured(key,root);
                 if (name == null) return;
                 Tag previous = out.get(name);
                 if (previous == null) out.put(name,value);
                 else {
-                    long[] before = longs(previous), merged = java.util.Arrays.copyOf(before,before.length + refs.length);
+                    long[] before = ChunkSidecarNbt.longStream(previous), merged = java.util.Arrays.copyOf(before,before.length + refs.length);
                     System.arraycopy(refs,0,merged,before.length,refs.length);
                     out.put(name,new LongArrayTag(merged));
                 }
@@ -130,23 +131,6 @@ final class HistoricalChunkPostLayout {
             e.put("Passengers",ChunkSidecarNbt.mixedList(ChunkSidecarNbt.elements(list).stream()
                     .map(HistoricalChunkPostLayout::forgetEntityReads).toList()));
         return new CompoundTag(e);
-    }
-
-    private static long[] longs(Tag value) {
-        if (value instanceof LongArrayTag a) return a.value();
-        var out = new ArrayList<Long>();
-        if (value instanceof IntArrayTag a) for (int n : a.value()) out.add((long)n);
-        else if (value instanceof ByteArrayTag a) for (byte n : a.value()) out.add((long)n);
-        else if (value instanceof ListTag l) {
-            for (Tag t : ChunkSidecarNbt.elements(l)) {
-                Number n = ChunkSidecarNbt.number(t);
-                if (n == null) return new long[0];
-                out.add(n.longValue());
-            }
-        }
-        long[] result = new long[out.size()];
-        for (int i = 0; i < result.length; i++) result[i] = out.get(i);
-        return result;
     }
 
     private static final Set<String> TRIVIAL = Set.of("pillager_outpost","mansion","jungle_pyramid",

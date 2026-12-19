@@ -44,12 +44,10 @@ final class HistoricalLegacyChunkLevels {
                 fields.put("Biomes",new IntArrayTag(biomes));
             }
         }
-        if (crosses(from,to,2211)) starts(fields,start -> {
-            if (!start.containsKey("references")) return;
-            Number n = ChunkSidecarNbt.number(start.get("references"));
-            start.put("references",new IntTag(n == null || n.intValue() <= 0 ? 1 : n.intValue()));
-        });
+        if (crosses(from,to,2211)) starts(fields,SavedStructureIndexMigration::references);
         if (crosses(from,to,2527)) align(fields);
+        if (crosses(from,to,2701)) starts(fields,SavedStructureIndexMigration::featureStart);
+        HistoricalChunkStages.blockPalettes(fields,"Sections",true,from,to);
         var out = new LinkedHashMap<>(root.children());
         out.put("Level",new CompoundTag(fields));
         return new CompoundTag(out);
@@ -153,22 +151,14 @@ final class HistoricalLegacyChunkLevels {
             }
             level.put("Structures",new CompoundTag(s));
         }
-        starts(level,start -> {
-            if (start.get("id") instanceof StringTag id && namespaced(id.value()).equals("minecraft:new_village"))
-                start.put("id",new StringTag("minecraft:village"));
-        });
+        starts(level,SavedStructureIndexMigration::village);
     }
 
-    private static void starts(Map<String,Tag> level,java.util.function.Consumer<Map<String,Tag>> fix) {
+    private static void starts(Map<String,Tag> level,java.util.function.UnaryOperator<Tag> fix) {
         if (!(level.get("Structures") instanceof CompoundTag structures)
                 || !(structures.children().get("Starts") instanceof CompoundTag starts)) return;
         var all = new LinkedHashMap<>(starts.children());
-        all.replaceAll((key,value) -> {
-            if (!(value instanceof CompoundTag start)) return value;
-            var fields = new LinkedHashMap<>(start.children());
-            fix.accept(fields);
-            return new CompoundTag(fields);
-        });
+        all.replaceAll((key,value) -> fix.apply(value));
         var s = new LinkedHashMap<>(structures.children());
         s.put("Starts",new CompoundTag(all));
         level.put("Structures",new CompoundTag(s));
@@ -215,11 +205,5 @@ final class HistoricalLegacyChunkLevels {
             out[i / perWord] |= (value & mask) << ((i % perWord) * bits);
         }
         return out;
-    }
-
-    private static String namespaced(String id) {
-        if (id.equals("DUMMY")) return id;
-        int colon = id.indexOf(':');
-        return colon < 0 ? "minecraft:" + id : colon == 0 ? "minecraft" + id : id;
     }
 }

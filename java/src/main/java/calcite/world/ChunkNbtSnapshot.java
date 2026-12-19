@@ -430,7 +430,7 @@ final class ChunkNbtSnapshot {
         int value = nbtInt(tag);
         return (byte) (floating(tag) ? Math.clamp(value,Byte.MIN_VALUE,Byte.MAX_VALUE) : value);
     }
-    private static short nbtShort(Tag tag) {
+    static short nbtShort(Tag tag) {
         int value = nbtInt(tag);
         return (short) (floating(tag) ? Math.clamp(value,Short.MIN_VALUE,Short.MAX_VALUE) : value);
     }
