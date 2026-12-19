@@ -47,7 +47,7 @@ final class OrdinaryRegistryCodec {
 
     static boolean supports(String registry){
         return SCHEMAS.containsKey(registry)||registry.equals("enchantment")||SavedDimensions.supports(registry)
-                ||SavedWorldRegistries.supports(registry);
+                ||SavedWorldRegistries.supports(registry)||registry.equals("dialog");
     }
 
     private static Field required(String name,Value value){return new Field(name,value,true,null);}
@@ -66,6 +66,7 @@ final class OrdinaryRegistryCodec {
         if(!(decoded instanceof Map<?,?> fields))return rejected("Not a JSON object: "+show(decoded));
         if(SavedDimensions.supports(registry))return SavedDimensions.read(registry,fields,bindings);
         if(SavedWorldRegistries.supports(registry))return SavedWorldRegistries.read(registry,fields,bindings);
+        if(registry.equals("dialog"))return SavedNotices.read(fields,bindings);
         if(registry.equals("enchantment")){
             try{return SavedEnchantmentCodec.read(fields,stock);}
             catch(IllegalArgumentException invalid){throw new UnsupportedOperationException("saved enchantment field diagnostic",invalid);}
@@ -106,11 +107,7 @@ final class OrdinaryRegistryCodec {
             case DAMAGE_SCALING -> name(value,Set.of("never","when_caused_by_living_non_player","always"));
             case DAMAGE_EFFECT -> name(value,Set.of("hurt","thorns","drowning","burning","poking","freezing"));
             case DEATH_MESSAGE -> name(value,Set.of("default","fall_variants","intentional_game_design"));
-            case LABEL -> {
-                var saved=BlockSavedText.read(label(value,0));
-                if(saved.error()!=null)throw new UnsupportedOperationException("unsupported saved registry label");
-                yield labelWire(saved.tag());
-            }
+            case LABEL -> savedLabel(value);
             case SOUND -> sound(value);
             case POSITIVE_FLOAT -> {
                 float result=SavedDimensions.finiteFloat(value);
@@ -119,6 +116,12 @@ final class OrdinaryRegistryCodec {
             }
             case REDSTONE_LEVEL -> SavedDimensions.boundedInt(value,0,15,"Value must be within range [0;15]: ");
         };
+    }
+
+    static Tag savedLabel(Object value){
+        var saved=BlockSavedText.read(label(value,0));
+        if(saved.error()!=null)throw new UnsupportedOperationException("unsupported saved registry label");
+        return labelWire(saved.tag());
     }
 
     private static Tag sound(Object value){
