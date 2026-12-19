@@ -111,6 +111,16 @@ public final class HistoricalBlockState {
         return name.equals(base) ? id : STOCK + name;
     }
 
+    /** Flat jigsaw states carry an opaque property/SNBT suffix; only the leading block name changes. */
+    public static String renameFlatBlockState(String state, int version) {
+        int end = state.length();
+        int properties = state.indexOf('[');
+        int nbt = state.indexOf('{');
+        if (properties > 0) end = properties;
+        if (nbt > 0 && nbt < end) end = nbt;
+        return renameBlock(state.substring(0, end), version) + state.substring(end);
+    }
+
     private static CompoundTag olderProperties(String name, CompoundTag properties, int version) {
         var fields = new LinkedHashMap<>(properties.children());
         if (version < 2503 && name.startsWith(STOCK) && WALLS.contains(name.substring(STOCK.length()))) {

@@ -10,6 +10,7 @@ import calcite.world.SavedDataMigration;
 import calcite.world.SavedStructureIndexMigration;
 
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -40,6 +41,10 @@ final class SavedDataFixOracle {
                 throw new UnsupportedOperationException("no historical POI section or record migration");
             return Map.of("snbt", CommandSnbtPrefix.print(fixed));
         }
+        if (type.equals("saved_data_custom_boss_events")) {
+            var decoded = decode(input, blobs);
+            return Map.of("snbt", CommandSnbtPrefix.print(bossLabels(decoded)));
+        }
         if (type.equals("saved_data_structure_feature_indices")) {
             var decoded = decode(input, blobs);
             var fixed = SavedStructureIndexMigration.upgrade(decoded.root(), decoded.version(), MinecraftProtocol.DATA_VERSION);
@@ -52,6 +57,26 @@ final class SavedDataFixOracle {
         var decoded = decode(input, blobs);
         var fixed = SavedDataMigration.upgrade(type.substring(PREFIX.length()), decoded.root(), decoded.version(), MinecraftProtocol.DATA_VERSION);
         return Map.of("snbt", CommandSnbtPrefix.print(fixed.data()));
+    }
+
+    private static CompoundTag bossLabels(Input input) {
+        // The detached literal label slice covers JSON unflattening and the next two
+        // text-component migrations, but not typed items in hover events.
+        int from = input.version();
+        if (from < 4289 || from >= 4292 || !(input.root().children().get("data") instanceof CompoundTag data))
+            throw new UnsupportedOperationException("outside the historical boss-event label slice");
+        var events = new LinkedHashMap<>(data.children());
+        events.replaceAll((name, record) -> {
+            if (!(record instanceof CompoundTag event) || !event.children().containsKey("Name")) return record;
+            var fields = new LinkedHashMap<>(event.children());
+            fields.computeIfPresent("Name", (key, label) -> ScoreboardLabelFix.upgrade(label, from, false));
+            return new CompoundTag(fields);
+        });
+        if (events.equals(data.children()))
+            throw new UnsupportedOperationException("no historical boss-event label migration");
+        var root = new LinkedHashMap<>(input.root().children());
+        root.put("data", new CompoundTag(events));
+        return new CompoundTag(root);
     }
 
     static Input decode(Map<String, Object> input, List<byte[]> blobs) {

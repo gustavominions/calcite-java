@@ -168,10 +168,13 @@ the pinned reference checkout needs the verified local server bundle as above.
 ### Saved-data migration slice
 
 `--datafix-saved-slice` enables detached `datafix` v2 for SNBT compounds in
-six saved-data types, historical POI chunks and the level metadata tail from 4292.
-The six saved-data migrations preserve the payload's `DataVersion` and apply the rules using that version or
+seven saved-data types, historical POI chunks and the level metadata tail from 4292.
+The saved-data migrations preserve the payload's `DataVersion` and apply the rules using that version or
 an explicit override. The level slice prepares metadata through 4771; it does
-not extract sidecars or migrate items in boss labels. Legacy structure indexes
+not extract sidecars. For custom boss events from 4289 through 4291, the slice
+migrates supported literal names, including flags and text hover/click fields.
+Other event fields stay intact; unchanged labels and items in hover events
+remain outside this slice. Legacy structure indexes
 port igloo metadata, template names, village IDs, reference counts and jigsaw
 feature identifiers. An index that does not change stays outside this slice.
 The POI migration moves root section lists, renames bee hives, clears stale
@@ -185,10 +188,11 @@ python3 tools/parity_inventory.py --upstream "$PINNED_UPSTREAM" \
   --datafix-saved-slice --probe datafix --gate observe --report target/datafix-slice.json
 ```
 
-On the `faf2c24c` reference, all 73 accepted cases match both axes: 14 forced-chunk ticket cases,
+In the earlier `faf2c24c` replay, all 73 accepted cases matched both axes: 14 forced-chunk ticket cases,
 11 raids, 7 borders, 5 random-sequence files, 3 map indexes, 16 level metadata
-cases, 6 structure indexes and 11 POI chunks. The other 1,628 remain outside
-this slice.
+cases, 6 structure indexes and 11 POI chunks. A later targeted check added one
+sealed boss-event case on both axes; four unaffected version boundaries remain
+unsupported. It did not rerun the full inventory.
 This excludes compressed binary input, pre-4292 level data, file-layout
 changes and any live world migration.
 
@@ -260,9 +264,13 @@ cases, with 1,463 still unimplemented.
 `--datafix-structure-palette-slice` upgrades typed SNBT structure palettes
 from data versions 1519 through 5005. It preserves the template layout and
 the saved `DataVersion` while porting block names and properties, including
-walls, jigsaw orientation, redstone wire and cauldrons. It only reports
-success when a palette changes. Entity records, block-entity NBT, earlier
-numeric states and unchanged inputs remain outside this detached slice.
+walls, jigsaw orientation, redstone wire and cauldrons. In templates from
+2700 through 5005 it also upgrades the leading block name in a typed
+`minecraft:jigsaw` block entity's `final_state` string. Its property and
+SNBT suffixes and other fields stay intact. The adapter only reports success
+if a palette or jigsaw record changes. Entity records, other block-entity
+NBT, earlier numeric states and unchanged inputs remain outside the slice.
+This probe does not read or write live saves.
 
 ```sh
 python3 tools/parity_inventory.py --upstream "$PINNED_UPSTREAM" \
@@ -270,10 +278,12 @@ python3 tools/parity_inventory.py --upstream "$PINNED_UPSTREAM" \
   --datafix-structure-palette-slice --probe datafix --gate observe --report target/datafix-palette.json
 ```
 
-Both references match the same 26 migrated templates out of the 661
-structure cases. Neither adapter needs a local server bundle for these
-requests. With all three datafix flags, 90 of 1,701 cases match and 1,611
-remain unimplemented on each axis.
+A targeted run against synced Calcite `faf2c24c` and the sealed Vanilla
+hashes retained the 26 previously matched palettes and added all 18
+generated jigsaw templates. The 20 other jigsaw-bearing templates checked
+still fall outside the slice. Neither adapter needs a local server bundle
+for these requests. This run did not update the full datafix inventory
+or overall parity percentage.
 
 ### Historical player progress slice
 

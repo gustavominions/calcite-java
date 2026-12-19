@@ -5,10 +5,15 @@ import calcite.game.AuthoritativeMovement;
 import calcite.game.ChunkDistanceManager;
 import calcite.game.ExperienceOrb;
 import calcite.game.Vec3;
+import calcite.runtime.ExperienceOrbTracking;
+import calcite.runtime.PlayOrbTracking;
+import calcite.runtime.PlaySavedRealmTransfer;
 import calcite.runtime.SavedDistanceOwner;
 import calcite.runtime.WholeLevelTicks;
+import calcite.wire.LoginConfigurationSession.Result;
 import calcite.wire.NbtCodec.CompoundTag;
 import calcite.wire.NbtCodec.DoubleTag;
+import calcite.wire.PackedVelocity.Vec;
 import calcite.wire.ProtocolException;
 import java.io.IOException;
 import java.util.LinkedHashMap;
@@ -21,6 +26,8 @@ public final class PreparedOrdinaryOrb {
     private final Thread owner=Thread.currentThread();
     private final SavedWorldStart.Prepared prepared;
     private final OrdinaryOrbAnvil source;
+    private final Result verified;
+    private final PlaySavedRealmTransfer.Anchor admission;
     private final SavedDistanceOwner distances;
     private final AuthoritativeMovement player;
     private final Vec3 feet;
@@ -30,11 +37,15 @@ public final class PreparedOrdinaryOrb {
     private double fallDistance;
     private Optional<CompoundTag> entity;
     private boolean listed,dirty,failed,sealed;
+    private boolean boundTracking,wasListed,firstTrackerRun=true;
+    private long worldTurn,observedTurn;
     private long lastTime=Long.MIN_VALUE;
 
-    PreparedOrdinaryOrb(SavedWorldStart.Prepared prepared,OrdinaryOrbAnvil source,SavedDistanceOwner distances,
+    PreparedOrdinaryOrb(SavedWorldStart.Prepared prepared,OrdinaryOrbAnvil source,Result verified,PlaySavedRealmTransfer.Anchor admission,
+                        SavedDistanceOwner distances,
                         AuthoritativeMovement player,Vec3 feet,int entityId,Air air,int minimumY)throws IOException{
-        this.prepared=prepared;this.source=source;this.distances=distances;this.player=player;this.feet=feet;this.air=air;
+        this.prepared=prepared;this.source=source;this.verified=verified;this.admission=admission;this.distances=distances;
+        this.player=player;this.feet=feet;this.air=air;
         var saved=source.orb();
         orb=ExperienceOrb.restoreAirborne(entityId,saved.uuid(),saved.yaw(),saved.position(),saved.motion(),
                 saved.tickFields(),saved.noGravity());
@@ -60,6 +71,7 @@ public final class PreparedOrdinaryOrb {
             if(turn.gameTime()<lastTime||(turn.runsNormally()&&turn.gameTime()==lastTime))
                 throw new ProtocolException("orb tick did not advance authoritative time");
             lastTime=turn.gameTime();
+            worldTurn++;
             if(entity.isEmpty())return;
             boolean ready=distances.preparedEntityReady(prepared,source.orb().section());
             if(ready&&listed&&turn.runsNormally()){
@@ -78,7 +90,53 @@ public final class PreparedOrdinaryOrb {
                 dirty=true;
             }
             listed=ready;
+            wasListed|=listed;
         }catch(IOException|RuntimeException invalid){failed=true;throw invalid;}
+    }
+
+    /** One pairing lease for this exact saved anchor/distance owner; no caller-provided orb state. */
+    public PlayOrbTracking bindTracking(PlaySavedRealmTransfer.Anchor anchor,SavedDistanceOwner.Member distance)
+            throws ProtocolException {
+        check();
+        if(boundTracking||admission!=anchor||distances.member()!=distance||worldTurn!=0)
+            throw new ProtocolException("saved orb tracker requires its exact unused owner admission");
+        boundTracking=true;
+        // Pinned 26.4.1 static entity-type registry; verified by OrbViewOracle and the native packet fixture.
+        var tracker=new ExperienceOrbTracking(orb.id(),orb.uuid(),50,pose(),values());
+        return new PlayOrbTracking(tracker,this::observe,100);
+    }
+
+    /** The transport must hold the same result that admitted the saved owner, not just a UUID. */
+    public void verifyTrackingPeer(Result result)throws ProtocolException {
+        check();
+        if(!boundTracking||verified!=result)
+            throw new ProtocolException("saved orb tracker belongs to another prepared peer");
+    }
+
+    private Optional<PlayOrbTracking.Sample> observe(AuthoritativeMovement.Snapshot viewer)throws IOException{
+        check();
+        requireStationary(viewer);
+        if(!player.snapshot().equals(viewer))throw new ProtocolException("saved orb viewer differs from its owner motion");
+        if(!wasListed||worldTurn==observedTurn)return Optional.empty();
+        observedTurn=worldTurn;
+        if(entity.isEmpty())return Optional.of(new PlayOrbTracking.Removed());
+        boolean ready=listed&&distances.preparedEntityReady(prepared,source.orb().section());
+        boolean first=ready&&firstTrackerRun;
+        if(first)firstTrackerRun=false;
+        var frame=new ExperienceOrbTracking.Tick(pose(),values(),false,false,first&&orb.valueDirty(),
+                first&&orb.syncRequired(),false,false,false);
+        // The terrain is a real prepared FULL packet, so the viewer still needs its scheduled chunk first.
+        return Optional.of(new PlayOrbTracking.Present(frame,ready,ready,false,false,true));
+    }
+
+    private ExperienceOrbTracking.Pose pose(){
+        var p=orb.position();var v=orb.velocity();
+        return new ExperienceOrbTracking.Pose(new Vec(p.x(),p.y(),p.z()),new Vec(v.x(),v.y(),v.z()),
+                orb.spin(),source.orb().pitch(),orb.onGround());
+    }
+
+    private ExperienceOrbTracking.Values values(){
+        return new ExperienceOrbTracking.Values((byte)0,source.orb().noGravity(),0,orb.value());
     }
 
     private void requireStationary(AuthoritativeMovement.Snapshot p)throws ProtocolException{

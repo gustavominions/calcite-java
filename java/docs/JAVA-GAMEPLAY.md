@@ -183,7 +183,17 @@ the border and a swept air box away from its one stationary player.
 The existing saved distance graph supplies holder and simulation
 readiness. A new ready resident installs after its first level pass;
 frozen or unready passes cannot age it. No default admission or broader
-entity loading, pickup, collisions, attraction or tracking is enabled.
+entity loading, pickup, collisions or attraction is enabled.
+
+The prepared owner may also bind its one Play tracker to the exact
+same anchor and distance membership. It samples the authoritative saved
+entity once per eligible level turn and pairs only after the viewer's
+stored chunk batch. Expiration removes a paired orb once. This tracked
+admission does not transfer realms or replace the listener. The test
+compares the five Play bodies against the original tracker/encoder:
+copy `tools/reference/prepared_orb_pair_fixture.calx` into `src/rig/` of
+the pinned checkout and run `calx run src/rig/prepared_orb_pair_fixture.calx`
+to regenerate `src/test/resources/wire/prepared-orb-pair-779.hex`.
 
 The normal clean drain freezes the orb alongside the pose. The storage
 lane revalidates the exact neighborhood before writing and only updates

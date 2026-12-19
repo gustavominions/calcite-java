@@ -7,8 +7,11 @@ import calcite.game.Vec3;
 import calcite.wire.ConfigurationPackets;
 import calcite.wire.LoginConfigurationSession.Result;
 import calcite.wire.LoginPackets.Profile;
+import calcite.wire.MinecraftProtocol;
 import calcite.wire.NbtCodec;
 import calcite.wire.NbtCodec.*;
+import calcite.wire.PacketReader;
+import calcite.wire.PacketRegistry;
 import calcite.wire.ProtocolException;
 import calcite.world.AnvilCompression;
 import calcite.world.AnvilRegionFile;
@@ -54,6 +57,11 @@ public final class PreparedOrdinaryOrbContinuityTest {
             bytes(level,Files.readAllBytes(clean.resolve("level.dat")));
             bytes(terrain,Files.readAllBytes(terrainRegion(clean)));
 
+            var tracking=Files.createDirectory(root.resolve("tracking"));
+            seed(tracking,oracle[0]);
+            nativeTracking(visit(tracking,true,false,true));
+            equal(Optional.empty(),read(tracking,ORB));
+
             var wrong=Files.createDirectory(root.resolve("wrong"));
             seed(wrong,oracle[0]);
             var entity=EntityChunkData.readCurrent(ORB,decode(oracle[0])).entities().getFirst();
@@ -78,15 +86,20 @@ public final class PreparedOrdinaryOrbContinuityTest {
             refuses(()->{visit(stale,true,true);return null;},"saved orb neighborhood changed");
             bytes(player,Files.readAllBytes(playerPath(stale)));
             bytes(oracle[0],read(stale,ORB).orElseThrow());
-            System.out.println("Prepared ordinary orb: native Anvil bytes, real readiness and restore/expiry, unsafe neighborhood refused.");
+            System.out.println("Prepared ordinary orb: native Anvil, eligible pairing/removal, restore/expiry and refused neighborhoods.");
         }finally{
             try(var paths=Files.walk(root)){for(var path:paths.sorted(Comparator.reverseOrder()).toList())Files.delete(path);}
         }
     }
 
     private static void visit(Path root,boolean runOrb,boolean stale)throws Exception{
+        visit(root,runOrb,stale,false);
+    }
+
+    private static List<byte[]> visit(Path root,boolean runOrb,boolean stale,boolean track)throws Exception{
         var ready=new CountDownLatch(1);
         var finished=new CountDownLatch(1);
+        var packets=new ConcurrentLinkedQueue<byte[]>();
         try(var world=SavedWorldStart.openWithPlayerPoseContinuity(root);
             var storage=Executors.newSingleThreadExecutor();
             var transport=Executors.newSingleThreadExecutor();
@@ -105,8 +118,26 @@ public final class PreparedOrdinaryOrbContinuityTest {
             var view=new PlayerChunkView(chunks,PlayerChunkView.Rate.vanilla(),PlayerChunkView.DEFAULT_BYTES_PER_TICK);
             var play=new BoundedPlayTranscript(new BoundedPlayTranscript.Host(){
                 @Override public BoundedPlayTranscript.Session open(Result auth)throws IOException{
-                    return new BoundedPlayTranscript.Session(new PlayMotionBinding(motion,()->AuthoritativeMovement.Rules.DEFAULT,()->true),
+                    var session=new BoundedPlayTranscript.Session(new PlayMotionBinding(motion,()->AuthoritativeMovement.Rules.DEFAULT,()->true),
                             view,chunks,2,1,initial,(ignored,reply)->{},null,null,null,null,admission.anchor(),distances.member());
+                    if(!track)return session;
+                    var forged=new PlaySavedRealmTransfer.Anchor(world,DIM,joined.entityId());
+                    try{
+                        session.withPreparedOrdinaryOrb(new SavedWorldStart.Prepared.OrbAdmission(forged,admission.owner()));
+                        throw new AssertionError("forged orb tracking anchor");
+                    }catch(ProtocolException refused){
+                        if(!refused.getMessage().contains("fixed prepared saved owner"))throw refused;
+                    }
+                    session.withPreparedOrdinaryOrb(admission);
+                    try{
+                        var copy=new Result(auth.profile(),auth.clientInformation(),auth.clientBrand(),
+                                auth.acceptedAllKnownPacks(),auth.forwardedAddress());
+                        admission.owner().verifyTrackingPeer(copy);
+                        throw new AssertionError("a copied result claimed the orb's tracker");
+                    }catch(ProtocolException refused){
+                        if(!refused.getMessage().contains("another prepared peer"))throw refused;
+                    }
+                    return session;
                 }
                 @Override public void closed(Result auth,BoundedPlayTranscript.CloseInfo close)throws IOException{
                     try{
@@ -127,7 +158,7 @@ public final class PreparedOrdinaryOrbContinuityTest {
                         return null;
                     }catch(InterruptedException e){Thread.currentThread().interrupt();throw new IOException(e);}
                 }
-                @Override public void send(byte[] ignored){}
+                @Override public void send(byte[] packet){if(track)packets.add(packet);}
                 @Override public void stopReading(){finished.countDown();}
             });return null;});
             try{
@@ -139,13 +170,56 @@ public final class PreparedOrdinaryOrbContinuityTest {
                 distances.settleBetweenTicks();
                 equal(true,distances.preparedEntityReady(saved,ORB));
                 turn(ticks,admission.owner(),true); // newly ready arrives after this pass
+                if(track){
+                    chunks.seedPrepared(saved.packet(ORB).orElseThrow());
+                    view.readyAgain(ORB); // the detached ready center is published to the active request
+                    play.tick(50); // readiness alone cannot pair ahead of this pending batch
+                    equal(true,view.sent(ORB));
+                }
                 turn(ticks,admission.owner(),false); // listed but frozen
+                if(track){
+                    play.tick(100); // now the previously queued chunk is visible, no player ACK required
+                    equal(false,motion.snapshot().loaded());
+                    play.tick(150); // no second tracker phase, no repeat
+                }
                 if(runOrb)turn(ticks,admission.owner(),true);
+                if(track){
+                    play.tick(200);
+                    turn(ticks,admission.owner(),true); // expiration removes the previously paired orb
+                    play.tick(250);
+                    play.tick(300); // no repeat despawn
+                }
             }finally{play.shutdownOnCoordinator();}
             running.get(10,TimeUnit.SECONDS);
             if(stale)write(root,NEIGHBOR,encode(EntityChunkData.writeCurrent(NEIGHBOR,List.of())));
             storage.submit(()->{lease.flush();return null;}).get(10,TimeUnit.SECONDS);
         }
+        return List.copyOf(packets);
+    }
+
+    private static void nativeTracking(List<byte[]> packets)throws IOException{
+        var trace=new ArrayList<String>();
+        boolean sentChunk=false,finishedBatch=false;
+        for(var packet:packets){
+            int id=new PacketReader(packet).varInt();
+            if(id==packetId("level_chunk_with_light")&&calcite.world.ChunkPacket.decode(packet).position().equals(ORB))sentChunk=true;
+            if(sentChunk&&id==packetId("chunk_batch_finished"))finishedBatch=true;
+            if(id==packetId("bundle_delimiter")||id==packetId("add_entity")||id==packetId("set_entity_data")||
+                    id==packetId("remove_entities")||id==packetId("move_entity_pos")||id==packetId("add_entity_motion")){
+                equal(true,finishedBatch);
+                trace.add(HexFormat.of().formatHex(packet));
+            }
+        }
+        try(var nativeBodies=PreparedOrdinaryOrbContinuityTest.class.getResourceAsStream("/wire/prepared-orb-pair-779.hex")){
+            if(nativeBodies==null)throw new IOException("missing native saved orb packet fixture");
+            var expected=new String(nativeBodies.readAllBytes(),StandardCharsets.US_ASCII).lines().toList();
+            equal(5,expected.size());
+            equal(expected,trace);
+        }
+    }
+
+    private static int packetId(String name){
+        return PacketRegistry.id(MinecraftProtocol.State.PLAY,PacketRegistry.Direction.CLIENTBOUND,name);
     }
 
     private static void turn(WholeLevelTicks ticks,calcite.world.PreparedOrdinaryOrb orb,boolean runs)throws IOException{

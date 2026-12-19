@@ -1,0 +1,57 @@
+module rig.prepared_orb_pair_fixture
+
+import nbt.tag.{Tag}
+import protocol.play.{ClientboundBundleDelimiter,ClientboundAddEntity,ClientboundSetEntityData,ClientboundRemoveEntities}
+import protocol.state.{State}
+import protocol.wire.{Packet,Wire,Writer,write_packet}
+import registry.builtin.{builtin_entries}
+import world.body.{Body}
+import world.item_tracker.{Tracker,Sent}
+
+fn emit<T:Wire+Packet>(p:T) {
+    var w=Writer.new()
+    write_packet(p,State.Play,mut w)
+    if let problem=w.problem() { panic(problem) }
+    let digits:[rune;16]=['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f']
+    var line=String()
+    for b in w.into_bytes() {
+        line.push(digits[usize(b/16)])
+        line.push(digits[usize(b&15)])
+    }
+    println(line)
+}
+
+fn pair(tr:Tracker,e:Body) {
+    var kind=-1
+    let types=builtin_entries(7)
+    for i in 0..types.len() { if types[i]=="experience_orb" { kind=i32.wrap(i) } }
+    if kind<0 { panic("missing experience orb entity type") }
+    emit(ClientboundBundleDelimiter {})
+    emit(ClientboundAddEntity {entity_id:e.id,body:tr.add_entity_body(e,kind)})
+    if let Tag.Int(value)=tr.data {
+        var w=Writer.new()
+        w.u8(8)
+        w.varint(1)
+        w.varint(value)
+        w.u8(255u8)
+        emit(ClientboundSetEntityData {entity_id:e.id,items:w.into_bytes()})
+    }
+    emit(ClientboundBundleDelimiter {})
+}
+
+pub fn main() {
+    // Canonical saved body read from prepared-orb-anvil-calcite.txt's initial entry.
+    var e=Body.made(301,117,7.75,80.0,2.25,0.5f32,0.5f32,0.425f32,0.03)
+    e.uuid=(i64.wrap(0xb92dafb6b2fd4d55u64),i64.wrap(0xa6dd06e6b30adf02u64))
+    e.y_rot=34.0f32
+    e.x_rot=0.0f32
+    e.vx=0.125
+    e.vy=-0.0625
+    e.vz=0.0
+    var tr=Tracker.of_orb(e,Tag.Int(3))
+    // A ready but unsent chunk has no viewer. The original tracker still observes its first turn.
+    var unseen=List<Sent>()
+    tr.send_changes(mut e,none,([],[]),none,some(Tag.Int(3)),mut unseen)
+    pair(tr,e)
+    emit(ClientboundRemoveEntities {entity_ids:[e.id]})
+}

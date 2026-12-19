@@ -19,6 +19,8 @@ import calcite.wire.PlayPlayerListPacket;
 import calcite.wire.ProtocolException;
 import calcite.wire.RegistryReconfiguration;
 import calcite.world.ChunkPos;
+import calcite.world.PreparedOrdinaryOrb;
+import calcite.world.SavedWorldStart;
 import java.io.IOException;
 import java.io.InterruptedIOException;
 import java.lang.ref.WeakReference;
@@ -90,7 +92,8 @@ public final class BoundedPlayTranscript {
         private final PlayInventoryIngress inventory;
         private final PlayHeldIngress held;
         private final PlayDigIngress digging;
-        private final PlayOrbTracking orb;
+        private PlayOrbTracking orb;
+        private PreparedOrdinaryOrb preparedOrdinaryOrb;
         private SavedDistanceOwner.Member distance;
         private final PlaySavedRespawn respawn;
         private PlayPlayerStatus vitals;
@@ -251,6 +254,18 @@ public final class BoundedPlayTranscript {
             return this;
         }
 
+        /** Install only the tracker minted by this exact saved orb and distance admission. */
+        Session withPreparedOrdinaryOrb(SavedWorldStart.Prepared.OrbAdmission admission)throws ProtocolException{
+            if(view.layout().isPresent()||realm==null||realm!=admission.anchor()||distance==null||orb!=null||
+                    vitals!=null||localEdit!=null||optionsSetup!=null||ordinaryHelp!=null||savedRecipes!=null||
+                    inventory!=null||held!=null||digging!=null||respawn!=null||motion.ownsOnFootInput())
+                throw new ProtocolException("ordinary orb tracking requires its fixed prepared saved owner");
+            var tracking=admission.owner().bindTracking(realm,distance);
+            tracking.attach();
+            orb=tracking;preparedOrdinaryOrb=admission.owner();
+            return this;
+        }
+
         /** The placed player's current options, available only on this session's owner. */
         public Optional<ClientInformation> clientOptions(){
             view.layout();
@@ -390,7 +405,7 @@ public final class BoundedPlayTranscript {
         if(Thread.currentThread()!=owner.get())throw new IllegalStateException("registry reload is owner only");
         var e=lease.get();
         if(e==null||!e.canTrack()||e.session==null||e.session.awaitingRealmAck>=0||e.session.vitals!=null||
-                e.session.localEdit!=null||e.reload==null||
+                e.session.localEdit!=null||e.session.preparedOrdinaryOrb!=null||e.reload==null||
                 e.reload.machine().phase()!=RegistryReconfiguration.Phase.NEW)return false;
         if(e.session.distance!=null&&e.session.inventory!=null)return false; // Fixed saved inventory has no replacement-view proof.
         if(e.session.distance!=null&&!e.session.distance.mayResume(e.authenticated,e.reload,e.session.motion.snapshot()))return false;
@@ -410,7 +425,8 @@ public final class BoundedPlayTranscript {
         Objects.requireNonNull(requested);
         var e=lease.get();
         if(e==null||!e.canTrack()||e.session==null||e.session.realm==null||e.session.inventory!=null||
-                e.session.vitals!=null||e.session.localEdit!=null||e.session.optionsSetup!=null||e.session.awaitingRealmAck>=0)return false;
+                e.session.vitals!=null||e.session.localEdit!=null||e.session.optionsSetup!=null||
+                e.session.preparedOrdinaryOrb!=null||e.session.awaitingRealmAck>=0)return false;
         var s=e.session;var current=s.motion.snapshot();
         var prior=current.profile().abilities();var onto=requested.actor().abilities();var posture=current.profile().posture();
         if(!current.loaded()||current.awaitingTeleport()||!current.profile().body().alive()||
@@ -543,6 +559,10 @@ public final class BoundedPlayTranscript {
                 if(e.session.savedRecipes!=null&&(!e.session.savedRecipes.matches(e.authenticated)||e.reload!=null))
                     throw new ProtocolException("saved recipes require the same stable authenticated exchange");
                 e.latest=e.session.initial;
+                if(e.session.preparedOrdinaryOrb!=null){
+                    if(e.reload!=null||e.chatSetup!=null)throw new ProtocolException("saved orb requires its fixed prepared listener");
+                    e.session.preparedOrdinaryOrb.verifyTrackingPeer(e.authenticated);
+                }
                 if(e.session.distance!=null)e.session.distance.enterInitial(e.latest,e.session.realm);
                 e.viewer=new SwingViewer(e,Thread.currentThread());
                 e.liveness=new ConnectionKeepAlive(now);

@@ -1,5 +1,8 @@
 package calcite.oracle;
 
+import calcite.wire.NbtCodec.StringTag;
+import calcite.world.CommandSnbtPrefix;
+
 import java.util.List;
 import java.util.Map;
 
@@ -31,7 +34,31 @@ public final class StructurePaletteDataFixOracleTest {
         unsupported(fixture.replace("state:0", "state:0,nbt:{}"), "2502");
         unsupported(fixture.replace("entities:[]", "entities:[{}]"), "2502");
         unsupported(fixture.replace("Name:", "id:"), "2502");
-        System.out.println("Structure palette datafix: versioned material names, properties, palette lists and detached scope");
+        jigsaw("grass{from:\"old\"}", "2730", "minecraft:short_grass{from:\"old\"}");
+        jigsaw("chain[axis=x]{custom:1}", "3692", "minecraft:iron_chain[axis=x]{custom:1}");
+        jigsaw("chain[axis=x]", "4541", "chain[axis=x]");
+        jigsaw("grass", "3692", "grass");
+        jigsaw("mod:grass[broken", "2730", "mod:grass[broken");
+        jigsaw("[x]minecraft:grass", "2730", "[x]minecraft:grass");
+        jigsaw("minecraft:grass{custom:[1]", "2730", "minecraft:short_grass{custom:[1]");
+        unsupported(jigsawSnbt("grass"), "2699");
+        unsupported(jigsawSnbt("grass").replace("minecraft:jigsaw\",final_state", "minecraft:chest\",final_state"), "2730");
+        unsupported(jigsawSnbt("grass").replace("final_state:\"grass\"", "final_state:1"), "2730");
+        System.out.println("Structure palette datafix: versioned palette and jigsaw names, opaque suffixes and detached scope");
+    }
+
+    private static String jigsawSnbt(String state) {
+        return TEMPLATE.formatted("{Name:\"minecraft:jigsaw\"}").replace("state:0",
+                "state:0,nbt:{id:\"minecraft:jigsaw\",final_state:" + CommandSnbtPrefix.print(new StringTag(state))
+                        + ",pool:\"mod:keep\"}");
+    }
+
+    private static void jigsaw(String source, String version, String expectedState) {
+        String expected = "{DataVersion:2502,blocks:[{nbt:{final_state:"
+                + CommandSnbtPrefix.print(new StringTag(expectedState))
+                + ",id:\"minecraft:jigsaw\",pool:\"mod:keep\"},pos:[0,0,0],state:0}],entities:[],palette:[{id:\"minecraft:jigsaw\"}],size:[1,1,1]}";
+        var actual = run(jigsawSnbt(source), version);
+        if (!Map.of("snbt", expected).equals(actual)) throw new AssertionError("expected " + expected + ", got " + actual);
     }
 
     private static void check(String source, String version, String entries) {

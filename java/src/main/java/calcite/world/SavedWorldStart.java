@@ -934,6 +934,18 @@ public final class SavedWorldStart implements AutoCloseable {
                 return c==null?null:c.terrain();
             });
         }
+        /** Verify two detached read-only cohorts before any player can enter Play. */
+        public void requireDisjointLocalOverworld(Prepared other)throws IOException{
+            active();
+            if (other.localCohortWorld()!=SavedWorldStart.this||coordinator.get()!=null||other.coordinator.get()!=null||
+                    !realm.name().equals(OVERWORLD)||!other.realm.name().equals(OVERWORLD))
+                throw new IOException("local cohort requires two unused Overworld poses under the same lease");
+            if (chunks.keySet().stream().anyMatch(other.chunks::containsKey))
+                throw new IOException("prepared local player cohorts overlap");
+        }
+
+        private SavedWorldStart localCohortWorld(){return SavedWorldStart.this;}
+
         /** The clock-only preview never dispatches saved block or fluid work. Check before handoff. */
         public void requireLocalClockCohort()throws IOException{
             active();
@@ -1069,13 +1081,14 @@ public final class SavedWorldStart implements AutoCloseable {
                     ordinaryOrb.orb().uuid().equals(joined.player()))
                 throw new ProtocolException("orb requires a verified local ordinary survival admission");
             var p=joined.position();
-            var entrant=new PreparedOrdinaryOrb(this,ordinaryOrb,distances,motion,new Vec3(p.x(),p.y(),p.z()),entityId,
+            var capability=new PlaySavedRealmTransfer.Anchor(SavedWorldStart.this,realm.name(),joined.entityId());
+            var entrant=new PreparedOrdinaryOrb(this,ordinaryOrb,verified,capability,distances,motion,new Vec3(p.x(),p.y(),p.z()),entityId,
                     (x,y,z)->{
                         var column=chunks.get(new ChunkPos(x>>4,z>>4));
                         return column!=null&&y>=realm.bounds().minY()&&y<realm.bounds().maxY()&&
                                 column.terrain().block(x&15,y,z&15)==0&&SavedWorldStart.this.distanceToBorder(realm,x+.5,z+.5)>1;
                     },realm.bounds().minY());
-            var checked=activateAnchor(joined,new PlaySavedRealmTransfer.Anchor(SavedWorldStart.this,realm.name(),joined.entityId()));
+            var checked=activateAnchor(joined,capability);
             orbOwner=entrant;
             return new OrbAdmission(checked,entrant);
         }

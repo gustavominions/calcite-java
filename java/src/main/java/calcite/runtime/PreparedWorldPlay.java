@@ -88,6 +88,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
     private final FreshRecipes freshRecipes;
     private SavedRecipes savedRecipes; // Assigned only on the storage lane, before publishing this owner.
     private PreparedSavedRecipeBook savedRecipeBook; // Owner-only.
+    private PreparedLocalPresence localPresence; // Configured only before local admission.
     private volatile boolean localPlayDrained;
     private final ConfigSpawnBridge spawn;
     private final BoundedPlayTranscript play;
@@ -104,6 +105,14 @@ public final class PreparedWorldPlay implements AutoCloseable {
     public static PreparedWorldPlay prepare(SavedWorldStart world, Result admitted, LongSupplier random,
                                             IntSupplier entityIds, JoinPackets packets) throws IOException {
         return prepare(world, admitted, random, entityIds, packets, null, false, false);
+    }
+
+    static PreparedWorldPlay prepareWithLocalPresence(SavedWorldStart world, Result admitted, LongSupplier random,
+            IntSupplier entityIds, JoinPackets packets, Consumer<PreparedLocalPresence.Event> observer) throws IOException {
+        var presence = new PreparedLocalPresence(admitted, observer);
+        var play = prepare(world, admitted, random, entityIds, packets);
+        play.localPresence = presence;
+        return play;
     }
 
     /** Local-only proof: admit finite regeneration and let the level owner select eligible tracker turns. */
@@ -209,10 +218,14 @@ public final class PreparedWorldPlay implements AutoCloseable {
         play = new BoundedPlayTranscript(new BoundedPlayTranscript.Host() {
             @Override public BoundedPlayTranscript.Session open(Result source) throws IOException { return openPlay(source); }
             @Override public void closed(Result source, BoundedPlayTranscript.CloseInfo close) throws IOException {
-                if (savedRecipeBook != null) lease.drainedSavedRecipeBook(source, close, savedRecipeBook);
-                else if (entry.freshBook() != null) lease.drainedFreshRecipeBook(source, close, entry.freshBook());
-                else if (editable == null) lease.drained(source, close);
-                else editable.drainPlayback(source, close);
+                try {
+                    if (savedRecipeBook != null) lease.drainedSavedRecipeBook(source, close, savedRecipeBook);
+                    else if (entry.freshBook() != null) lease.drainedFreshRecipeBook(source, close, entry.freshBook());
+                    else if (editable == null) lease.drained(source, close);
+                    else editable.drainPlayback(source, close);
+                } finally {
+                    if (localPresence != null) localPresence.closed(source, close);
+                }
             }
         }, 8, 8, WAIT);
     }
@@ -353,6 +366,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
                 session.withPreparedRegeneration(stagedRegeneration.status(),regeneration.tracker());
                 prepared.activatePreparedRegeneration(source,joined,stagedRegeneration);
             }
+            if (localPresence != null) localPresence.arm(source, joined, anchor);
             return session;
         } catch (IOException | RuntimeException e) { chunks.close(); throw e; }
     }
@@ -402,6 +416,10 @@ public final class PreparedWorldPlay implements AutoCloseable {
                 if (play.editable != null && play.editable.localSlotEnabled()) {
                     play.lease.close();
                     throw new IOException("prepared selected slot requires a local peer");
+                }
+                if (play.localPresence != null) {
+                    play.lease.close();
+                    throw new IOException("prepared player presence requires a local peer");
                 }
                 play.claimPeer();
                 try {
@@ -467,9 +485,11 @@ public final class PreparedWorldPlay implements AutoCloseable {
     /** Drive at the caller's recorded owner time in milliseconds. */
     public void tick(long now) {
         bindOwner();
+        if (localPresence != null) localPresence.rejectReentry();
         if (stopped) throw new IllegalStateException("headless owner stopped");
         spawn.tick();
         play.tick(now);
+        if (localPresence != null && play.hasActivePreparedPlay()) localPresence.joined(entry.motion().snapshot());
     }
 
     public boolean playing() { return play.connected(); }
@@ -479,6 +499,12 @@ public final class PreparedWorldPlay implements AutoCloseable {
             throw new IOException("prepared clock preview cannot share the regeneration owner");
         prepared.requireLocalClockCohort();
     }
+
+    void requireIndependentLocalPair(PreparedWorldPlay other) throws IOException {
+        prepared.requireDisjointLocalOverworld(other.prepared);
+    }
+
+    boolean hasLocalPoseToSave() { return localPlayDrained&&lease.hasDetachedWrite(); }
 
     boolean hasActiveLocalPlay() { return play.hasActivePreparedPlay(); }
 
@@ -498,9 +524,14 @@ public final class PreparedWorldPlay implements AutoCloseable {
         return Optional.ofNullable(entry).map(e -> e.motion().snapshot());
     }
 
+    Optional<RuntimeException> localPresenceFault() {
+        return localPresence == null ? Optional.empty() : localPresence.fault();
+    }
+
     /** Stop and capture the owner snapshot without waiting for or writing on the storage lane. */
     @Override public void close() {
         bindOwner();
+        if (localPresence != null) localPresence.rejectReentry();
         if (stopped) return;
         stopped = true;
         try { spawn.shutdownOnCoordinator(); }
