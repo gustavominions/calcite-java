@@ -533,6 +533,16 @@ public final class SavedWorldStart implements AutoCloseable {
             return phase.get()==PlayerSessionPhase.DRAINED&&detached.isPresent();
         }
 
+        public boolean hasDrained(){return phase.get()==PlayerSessionPhase.DRAINED;}
+
+        /** Release a drained admission after its transport failed, without publishing its snapshot. */
+        public void discardDrained()throws IOException {
+            if(!phase.compareAndSet(PlayerSessionPhase.DRAINED,PlayerSessionPhase.RELEASED))
+                throw new IOException("verified player session is not drained");
+            detached=Optional.empty();
+            remove();
+        }
+
         /** Cancel unused/configuring claims. Does not discard a live or unflushed admission. */
         @Override public void close(){
             for(;;){

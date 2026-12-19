@@ -109,6 +109,18 @@ public final class BoundedPlayTranscript {
         private OptionsSetup optionsSetup;
         private PlayClientOptions options;
         private PlayOptionsAudience.Member optionsMember;
+        private PeerInput peerInput;
+
+        @FunctionalInterface interface PeerInput {
+            void receive(calcite.wire.PlayPeerInteraction.Request request)throws IOException;
+        }
+
+        Session withPreparedPeerInput(PeerInput input)throws ProtocolException{
+            if(view.layout().isPresent()||realm==null||peerInput!=null||localEdit!=null)
+                throw new ProtocolException("peer input requires the prepared pose owner");
+            peerInput=Objects.requireNonNull(input);
+            return this;
+        }
 
         /** Actual admitted snapshot and matching motion controller, not packet defaults. */
         public Session(PlayMotionBinding motion,PlayerChunkView view,SavedChunkViewSource saved,
@@ -393,6 +405,19 @@ public final class BoundedPlayTranscript {
         if(e!=null)e.emit(List.of(body));
     }
 
+    boolean preparedViewContains(ChunkPos chunk){
+        var e=activePreparedPlay();
+        return e!=null&&e.session.view.sent(chunk);
+    }
+
+    /** A failed recipient never fails the source player or the shared world turn. */
+    boolean emitPreparedPeer(List<byte[]> bodies){
+        var e=activePreparedPlay();
+        if(e==null)return false;
+        try{e.emit(bodies);return true;}
+        catch(IOException saturated){e.stopInput(saturated);return false;}
+    }
+
     /** Only the current owner may resolve an expressly chosen tracking recipient. */
     public Optional<SwingViewer> swingViewer(){
         if(Thread.currentThread()!=owner.get())throw new IllegalStateException("Play swing viewer is owner only");
@@ -646,6 +671,8 @@ public final class BoundedPlayTranscript {
                     s.localEdit.receiveLocalSlot(e.authenticated,packet,outputs::add,s.view::sent);
                 else if(s.localPeerPlacement&&id==PlayBlockUsePackets.USE_ITEM_ON_PACKET_ID)
                     s.localEdit.receivePeerPlacement(packet,outputs::add,s.view::sent);
+                else if(s.peerInput!=null&&calcite.wire.PlayPeerInteraction.supports(id))
+                    s.peerInput.receive(calcite.wire.PlayPeerInteraction.read(packet));
                 else throw new ProtocolException("unsupported Play transcript packet "+id);
             }
             if(s.held!=null)s.held.tick();

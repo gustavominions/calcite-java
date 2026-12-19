@@ -60,6 +60,12 @@ public final class StatisticRegistry {
 
     public record Ids(int type, int value) {}
 
+    int entityTypeId(String name){
+        int id=lookup("entity_type",identifier(name,':'));
+        if(id<0)throw new IllegalArgumentException("unknown entity type " + name);
+        return id;
+    }
+
     /** Numeric IDs from the corresponding base registries, with canonical full ID inputs. */
     public Optional<Ids> find(String type, String value) {
         int typeId = lookup("stat_type", type);

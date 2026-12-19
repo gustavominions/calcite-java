@@ -1,0 +1,258 @@
+package calcite.runtime;
+
+import calcite.game.AuthoritativeMovement;
+import calcite.wire.LoginConfigurationSession;
+import calcite.wire.PinnedVanillaRegistrySnapshot;
+import calcite.wire.PreparedCohortListener;
+import calcite.wire.ProtocolException;
+import calcite.world.SavedWorldStart;
+import java.io.IOException;
+import java.net.SocketTimeoutException;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.LongSupplier;
+
+/** Explicit loopback service with one world lease and one tick owner for all verified peers. */
+public final class PreparedCohortService {
+    private PreparedCohortService() {}
+
+    public record Policy(String brand,UUID sessionId,int compressionThreshold,boolean verifyAddress,
+                         TickRate rate,LongSupplier spawnRandom,int capacity,long tickBudget,Duration drainTimeout) {
+        public Policy {
+            Objects.requireNonNull(brand);Objects.requireNonNull(sessionId);Objects.requireNonNull(rate);
+            Objects.requireNonNull(spawnRandom);Objects.requireNonNull(drainTimeout);
+            if(capacity<2||capacity>64||tickBudget<1||drainTimeout.isNegative()||drainTimeout.isZero()||
+                    drainTimeout.compareTo(Duration.ofSeconds(30))>0)throw new IllegalArgumentException("invalid cohort policy");
+        }
+    }
+    public record Player(UUID id,int entity,String dimension,AuthoritativeMovement.Snapshot motion) {}
+    public record Interaction(Player source,Player target,calcite.wire.PlayPeerInteraction.Request request) {}
+    public record Exit(Optional<UUID> player,boolean saved,Optional<String> failure) {}
+    public record Completion(long ticks,List<Exit> exits) {
+        public Completion {exits=List.copyOf(exits);}
+    }
+    @FunctionalInterface public interface AfterTick {
+        boolean continuePlaying(long tick,List<Player> players)throws IOException;
+        /** Runs on the world owner for a paired, in-range player interaction. */
+        default void interacted(Interaction interaction)throws IOException {}
+    }
+
+    private static final class Slot {
+        final long sequence;
+        final PreparedCohortListener.Connection connection;
+        volatile PreparedWorldPlay owner;
+        volatile boolean finished;
+        volatile Throwable failure;
+        boolean closed;
+        Future<Boolean> write;
+        Slot(long sequence,PreparedCohortListener.Connection connection){this.sequence=sequence;this.connection=connection;}
+        void closeOwner(){
+            if(closed||owner==null)return;
+            closed=true;
+            try{owner.close();}catch(RuntimeException error){failure=error;}
+        }
+    }
+
+    private static final class Gates {
+        final LinkedHashMap<Long,Slot> slots=new LinkedHashMap<>();
+        boolean stopping;
+        long next;
+        synchronized Slot add(PreparedCohortListener.Connection connection){
+            if(stopping)return null;
+            var slot=new Slot(++next,connection);
+            slots.put(slot.sequence,slot);
+            return slot;
+        }
+        synchronized void publish(Slot slot,PreparedWorldPlay owner){
+            if(stopping||slot.owner!=null)throw new IllegalStateException("cohort owner is no longer available");
+            slot.owner=owner;
+        }
+        synchronized List<Slot> snapshot(){return List.copyOf(slots.values());}
+        synchronized void remove(Slot slot){slots.remove(slot.sequence);}
+        synchronized List<Slot> stop(){stopping=true;return snapshot();}
+        synchronized boolean stopping(){return stopping;}
+    }
+
+    public static Completion run(PreparedCohortListener listener,Path path,PinnedVanillaRegistrySnapshot registries,
+            LoginConfigurationSession.SessionVerifier verifier,Policy policy,PreparedJoinPresentation.OwnerSource presentation,
+            AfterTick afterTick)throws IOException,InterruptedException {
+        Objects.requireNonNull(listener);Objects.requireNonNull(verifier);Objects.requireNonNull(policy);
+        Objects.requireNonNull(presentation);Objects.requireNonNull(afterTick);
+        var gates=new Gates();
+        var permits=new Semaphore(policy.capacity());
+        var ids=new AtomicInteger();
+        var acceptFailure=new AtomicReference<IOException>();
+        var tickFailure=new AtomicReference<IOException>();
+        var loop=new AtomicReference<TickLoop>();
+        var exits=new ArrayList<Exit>();
+        var tracking=new PreparedPeerTracking();
+        try(listener;var world=SavedWorldStart.openWithPlayerPoseContinuity(path);
+            var storage=Executors.newSingleThreadExecutor(Thread.ofPlatform().name("calcite-cohort-storage").factory());
+            var peers=Executors.newThreadPerTaskExecutor(Thread.ofVirtual().name("calcite-cohort-connection-",0).factory())) {
+            var config=world.configuration(registries,policy.brand());
+            var packets=new PreparedJoinPresentation(registries,(ack,placed)->{
+                var view=presentation.capture(ack,placed);
+                if(!policy.rate().snapshot().equals(view.ticking())||!view.effects().active().isEmpty()||
+                        !calcite.game.PlayerEffects.read(placed.savedData()).effects().isEmpty())
+                    throw new ProtocolException("cohort presentation requires matching ticks and no active effects");
+                return view;
+            });
+            Thread accept=Thread.ofVirtual().name("calcite-cohort-accept").start(()->{
+                while(!gates.stopping()){
+                    try{
+                        permits.acquire();
+                    }catch(InterruptedException stop){Thread.currentThread().interrupt();return;}
+                    PreparedCohortListener.Connection connection;
+                    try{connection=listener.accept();}
+                    catch(SocketTimeoutException timeout){permits.release();continue;}
+                    catch(PreparedCohortListener.RejectedConnection rejected){permits.release();continue;}
+                    catch(IOException failure){
+                        permits.release();
+                        if(!gates.stopping()){
+                            acceptFailure.set(failure);
+                            var ticks=loop.get();if(ticks!=null)ticks.requestStop();
+                        }
+                        return;
+                    }
+                    var slot=gates.add(connection);
+                    if(slot==null){
+                        try{connection.close();}catch(IOException ignored){}
+                        permits.release();return;
+                    }
+                    peers.submit(()->{
+                        try{
+                            var session=new LoginConfigurationSession(verifier,config,policy.sessionId(),
+                                    policy.compressionThreshold(),policy.verifyAddress());
+                            var factory=PreparedWorldPlay.verifiedPreparation(receipt->storageResult(storage.submit(()->{
+                                var owner=PreparedWorldPlay.prepare(world,receipt.result(),policy.spawnRandom(),
+                                        ()->ids.updateAndGet(Math::incrementExact),packets);
+                                owner.withCohortInput((source,request)->{
+                                    if(!tracking.paired(source.entity(),request.entity()))return;
+                                    for(var other:gates.snapshot()){
+                                        if(other.owner==null||other.closed)continue;
+                                        var target=other.owner.peerState().orElse(null);
+                                        if(target==null||target.entity()!=request.entity()||
+                                                !target.dimension().equals(source.dimension()))continue;
+                                        if(inReach(source.motion(),target.motion()))
+                                            afterTick.interacted(new Interaction(player(source),player(target),request));
+                                        return;
+                                    }
+                                });
+                                return owner;
+                            })),owner->gates.publish(slot,owner));
+                            connection.run(session,factory);
+                        }catch(IOException|RuntimeException failure){slot.failure=failure;}
+                        finally{slot.finished=true;}
+                    });
+                }
+            });
+            try(var ticks=new TickLoop(policy.rate(),now->{
+                var current=loop.get();
+                try{
+                    if(acceptFailure.get()!=null)throw acceptFailure.get();
+                    long number=current.completedTicks()+1;
+                    var live=new ArrayList<PreparedWorldPlay>();
+                    for(var slot:gates.snapshot()){
+                        if(slot.finished){
+                            slot.closeOwner();
+                            if(slot.write==null){
+                                var owner=slot.owner;
+                                boolean allowed=slot.failure==null;
+                                slot.write=storage.submit(()->owner!=null&&owner.flushVerifiedPose(allowed));
+                            }
+                            if(slot.write.isDone()){
+                                collect(slot,exits);gates.remove(slot);permits.release();
+                            }
+                        }else if(slot.owner!=null&&!slot.closed){
+                            try{slot.owner.tick(TimeUnit.NANOSECONDS.toMillis(now));live.add(slot.owner);}
+                            catch(RuntimeException failure){slot.failure=failure;slot.closeOwner();}
+                        }
+                    }
+                    tracking.update(live);
+                    var players=new ArrayList<Player>();
+                    for(var owner:live)owner.peerState().ifPresent(p->players.add(
+                            new Player(p.tab().id(),p.entity(),p.dimension(),p.motion())));
+                    if(!afterTick.continuePlaying(number,List.copyOf(players)))current.requestStop();
+                    else if(number>=policy.tickBudget())throw new IOException("cohort tick budget exhausted");
+                    return true;
+                }catch(IOException|RuntimeException failure){
+                    tickFailure.set(failure instanceof IOException io?io:new IOException("cohort owner failed",failure));
+                    current.requestStop();return false;
+                }
+            },ignored->{},()->{
+                var slots=gates.stop();
+                try{listener.stopAccepting();}catch(IOException failure){acceptFailure.compareAndSet(null,failure);}
+                for(var slot:slots)slot.closeOwner();
+            })){
+                loop.set(ticks);ticks.start();ticks.awaitStopped();
+                if(ticks.failure().isPresent())throw new IOException("cohort owner stopped unexpectedly",ticks.failure().orElseThrow());
+                if(tickFailure.get()!=null)throw tickFailure.get();
+                if(acceptFailure.get()!=null)throw acceptFailure.get();
+                accept.interrupt();accept.join();
+                long deadline=System.nanoTime()+policy.drainTimeout().toNanos();
+                for(var slot:gates.snapshot()){
+                    while(!slot.finished&&System.nanoTime()<deadline)Thread.sleep(1);
+                    if(!slot.finished){
+                        slot.failure=new IOException("cohort connection did not drain");
+                        slot.connection.close();
+                    }
+                }
+                for(var slot:gates.snapshot()){
+                    while(!slot.finished&&System.nanoTime()<deadline+TimeUnit.SECONDS.toNanos(5))Thread.sleep(1);
+                    if(!slot.finished)throw new IOException("cohort connection did not stop after close");
+                    if(slot.write==null){
+                        var owner=slot.owner;boolean allowed=slot.failure==null;
+                        slot.write=storage.submit(()->owner!=null&&owner.flushVerifiedPose(allowed));
+                    }
+                    collect(slot,exits);
+                }
+                return new Completion(ticks.completedTicks(),exits);
+            }finally{
+                gates.stop();accept.interrupt();
+                try{listener.close();}finally{accept.join();}
+            }
+        }
+    }
+
+    private static void collect(Slot slot,List<Exit> exits)throws InterruptedException {
+        boolean saved=false;
+        try{saved=slot.write.get();}
+        catch(ExecutionException failure){slot.failure=failure.getCause();}
+        var state=slot.owner==null?Optional.<UUID>empty():Optional.of(slot.owner.peerId());
+        exits.add(new Exit(state,saved,Optional.ofNullable(slot.failure).map(Throwable::getMessage)));
+    }
+
+    private static Player player(PreparedWorldPlay.PeerState state){
+        return new Player(state.tab().id(),state.entity(),state.dimension(),state.motion());
+    }
+
+    private static boolean inReach(AuthoritativeMovement.Snapshot source,AuthoritativeMovement.Snapshot target){
+        var p=source.position();var body=source.profile().body();var b=target.box();
+        double eye=p.y()+body.pose().eyeHeight(body.scale());
+        double x=Math.max(0,Math.max(b.minX()-p.x(),p.x()-b.maxX()));
+        double y=Math.max(0,Math.max(b.minY()-eye,eye-b.maxY()));
+        double z=Math.max(0,Math.max(b.minZ()-p.z(),p.z()-b.maxZ()));
+        return x*x+y*y+z*z<36;
+    }
+
+    private static <T> T storageResult(Future<T> future)throws IOException {
+        boolean interrupted=false;
+        try{
+            for(;;)try{return future.get();}
+            catch(InterruptedException stop){interrupted=true;}
+            catch(ExecutionException failure){
+                if(failure.getCause() instanceof IOException io)throw io;
+                throw new IOException("cohort storage preparation failed",failure.getCause());
+            }
+        }finally{if(interrupted)Thread.currentThread().interrupt();}
+    }
+}

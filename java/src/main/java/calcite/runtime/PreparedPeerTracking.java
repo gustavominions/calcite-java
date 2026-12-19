@@ -1,0 +1,74 @@
+package calcite.runtime;
+
+import calcite.wire.PackedVelocity;
+import calcite.wire.PlayEntityPackets;
+import calcite.wire.PlayPlayerListPacket;
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/** Owner-thread pairing and position updates for the explicitly prepared peer cohort. */
+final class PreparedPeerTracking {
+    private record Seen(PreparedWorldPlay.PeerState state,boolean spawned) {}
+    private final Map<Integer,Map<Integer,Seen>> viewers=new HashMap<>();
+    private final int playerType=StatisticRegistry.VANILLA_26_4_1.entityTypeId("minecraft:player");
+
+    void update(List<PreparedWorldPlay> owners)throws IOException {
+        var active=new LinkedHashMap<Integer,PreparedWorldPlay.PeerState>();
+        for(var owner:owners)owner.peerState().ifPresent(state->active.put(state.entity(),state));
+        viewers.keySet().retainAll(active.keySet());
+        for(var viewer:owners){
+            var self=viewer.peerState().orElse(null);
+            if(self==null)continue;
+            var known=viewers.computeIfAbsent(self.entity(),ignored->new HashMap<>());
+            var packets=new ArrayList<byte[]>();
+            var next=new HashMap<Integer,Seen>();
+            for(var old:known.entrySet()){
+                if(active.containsKey(old.getKey()))continue;
+                if(old.getValue().spawned())packets.add(PlayEntityPackets.write(new PlayEntityPackets.Remove(List.of(old.getKey()))));
+                packets.add(PlayPlayerListPacket.writeRemove(List.of(old.getValue().state().tab().id())));
+            }
+            for(var target:active.values()){
+                if(target.entity()==self.entity())continue;
+                var previous=known.get(target.entity());
+                if(previous==null)packets.add(PlayPlayerListPacket.writeUpdate(new PlayPlayerListPacket.Update(255,List.of(target.tab()))));
+                boolean visible=viewer.seesPeer(target);
+                boolean spawned=previous!=null&&previous.spawned();
+                if(visible&&!spawned){
+                    packets.add(PlayEntityPackets.write(new PlayEntityPackets.Spawn(target.entity(),target.tab().id(),playerType,
+                            position(target),new PackedVelocity.Vec(0,0,0),pitch(target),yaw(target),yaw(target),0)));
+                }else if(!visible&&spawned){
+                    packets.add(PlayEntityPackets.write(new PlayEntityPackets.Remove(List.of(target.entity()))));
+                }else if(visible&&spawned&&changed(previous.state(),target)){
+                    var angles=target.motion().facing();
+                    packets.add(PlayEntityPackets.write(new PlayEntityPackets.Sync(target.entity(),
+                            new PlayEntityPackets.LinearPosition(position(target)),
+                            new PlayEntityPackets.Angles(angles.yaw(),angles.pitch(),angles.yaw()),target.motion().physics().onGround())));
+                    packets.add(PlayEntityPackets.write(new PlayEntityPackets.Head(target.entity(),yaw(target))));
+                }
+                next.put(target.entity(),new Seen(target,visible));
+            }
+            if(viewer.sendPeer(packets)){known.clear();known.putAll(next);}
+        }
+    }
+
+    boolean paired(int viewer,int target){
+        var known=viewers.get(viewer);
+        var seen=known==null?null:known.get(target);
+        return seen!=null&&seen.spawned();
+    }
+
+    private static boolean changed(PreparedWorldPlay.PeerState a,PreparedWorldPlay.PeerState b){
+        return !a.motion().position().equals(b.motion().position())||!a.motion().facing().equals(b.motion().facing())||
+                a.motion().physics().onGround()!=b.motion().physics().onGround();
+    }
+    private static PackedVelocity.Vec position(PreparedWorldPlay.PeerState p){
+        var v=p.motion().position();return new PackedVelocity.Vec(v.x(),v.y(),v.z());
+    }
+    private static byte yaw(PreparedWorldPlay.PeerState p){return PlayEntityPackets.packDegrees(p.motion().facing().yaw());}
+    private static byte pitch(PreparedWorldPlay.PeerState p){return PlayEntityPackets.packDegrees(p.motion().facing().pitch());}
+}

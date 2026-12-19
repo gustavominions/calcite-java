@@ -89,6 +89,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
     private SavedRecipes savedRecipes; // Assigned only on the storage lane, before publishing this owner.
     private PreparedSavedRecipeBook savedRecipeBook; // Owner-only.
     private PreparedLocalPresence localPresence; // Configured only before local admission.
+    private PeerInput peerInput;
     private volatile boolean localPlayDrained;
     private final ConfigSpawnBridge spawn;
     private final BoundedPlayTranscript play;
@@ -350,6 +351,8 @@ public final class PreparedWorldPlay implements AutoCloseable {
                     : editable.movement();
             var session = new BoundedPlayTranscript.Session(binding, view, chunks, VIEW_RADIUS, 1, motion.snapshot(),
                     (ignored, reply) -> {}, null, null, null, null, anchor);
+            if(peerInput!=null)session.withPreparedPeerInput(request->peerInput.receive(
+                    new PeerState(joined.entityId(),joined.dimension(),entry.tail().self(),motion.snapshot()),request));
             if (editable != null) {
                 if (editable.localSlotEnabled() && (finalized.get() != null || source != admitted
                         || !source.profile().id().equals(joined.player())))
@@ -524,6 +527,36 @@ public final class PreparedWorldPlay implements AutoCloseable {
         return Optional.ofNullable(entry).map(e -> e.motion().snapshot());
     }
 
+    record PeerState(int entity,String dimension,calcite.wire.PlayPlayerListPacket.Entry tab,
+                     AuthoritativeMovement.Snapshot motion) {}
+
+    @FunctionalInterface interface PeerInput {
+        void receive(PeerState source,calcite.wire.PlayPeerInteraction.Request request)throws IOException;
+    }
+
+    void withCohortInput(PeerInput input){
+        if(peerUsed.get())throw new IllegalStateException("cohort input must be installed before admission");
+        peerInput=Objects.requireNonNull(input);
+    }
+
+    UUID peerId(){return admitted.profile().id();}
+
+    Optional<PeerState> peerState(){
+        bindOwner();
+        if(entry==null||!play.hasActivePreparedPlay())return Optional.empty();
+        return Optional.of(new PeerState(entry.join().entityId(),entry.join().dimension(),entry.tail().self(),
+                entry.motion().snapshot()));
+    }
+
+    boolean seesPeer(PeerState peer){
+        bindOwner();
+        var pos=peer.motion().position();
+        return entry!=null&&entry.join().dimension().equals(peer.dimension())&&
+                play.preparedViewContains(calcite.world.ChunkPos.containing(pos.x(),pos.z()));
+    }
+
+    boolean sendPeer(List<byte[]> packets){bindOwner();return play.emitPreparedPeer(packets);}
+
     Optional<RuntimeException> localPresenceFault() {
         return localPresence == null ? Optional.empty() : localPresence.fault();
     }
@@ -553,9 +586,15 @@ public final class PreparedWorldPlay implements AutoCloseable {
 
     /** A closed configuration or an EOF before owner installation has no pose to persist. */
     boolean flushVerifiedPose() throws IOException {
-        if (!verifiedPlayDrained || !lease.hasDetachedWrite()) return false;
-        lease.flush();
-        return true;
+        return flushVerifiedPose(true);
+    }
+
+    boolean flushVerifiedPose(boolean allowed) throws IOException {
+        boolean save=allowed&&verifiedPlayDrained&&lease.hasDetachedWrite();
+        if(save)lease.flush();
+        else if(lease.hasDrained())lease.discardDrained();
+        else lease.close();
+        return save;
     }
 
     private void bindOwner() {
