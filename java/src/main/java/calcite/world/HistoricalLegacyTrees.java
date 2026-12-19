@@ -115,6 +115,10 @@ final class HistoricalLegacyTrees {
         if (CONTAINERS.contains(kind)) field(m,"Items",v -> list(v,s -> item(s,from,to,depth)));
         if (kind.equals("minecraft:jukebox")) field(m,"RecordItem",v -> item(v,from,to,depth));
         if (kind.equals("minecraft:lectern")) field(m,"Book",v -> item(v,from,to,depth));
+        if (kind.equals("minecraft:decorated_pot")) {
+            HistoricalDecoratedPotFix.legacyNames(m,from,to);
+            field(m,"item",v -> item(v,from,to,depth));
+        }
         if (kind.equals("minecraft:beehive")) {
             String key = from < 3818 ? "Bees" : "bees";
             String data = from < 3818 ? "EntityData" : "entity_data";

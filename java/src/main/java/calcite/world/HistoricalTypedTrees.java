@@ -30,6 +30,7 @@ public final class HistoricalTypedTrees {
             "minecraft:chest","minecraft:trapped_chest","minecraft:dispenser","minecraft:dropper","minecraft:enchanting_table",
             "minecraft:furnace","minecraft:hopper","minecraft:shulker_box","minecraft:barrel","minecraft:smoker",
             "minecraft:blast_furnace","minecraft:campfire","minecraft:crafter");
+    static boolean nameableBlock(String kind) { return NAMEABLE.contains(kind); }
     private static final Set<String> TRADERS = Set.of("minecraft:villager","minecraft:wandering_trader","minecraft:zombie_villager");
     private static final String[] SLOTS = {"mainhand","offhand","feet","legs","chest","head","body","saddle"};
 
@@ -88,7 +89,7 @@ public final class HistoricalTypedTrees {
             kind = id(m);
             visitEntityItems(m,kind,from,to,depth);
         }
-        if (m.containsKey("CustomName")) m.put("CustomName",HistoricalItemText.text(m.get("CustomName"),from,to));
+        HistoricalItemText.entityFields(m,kind,from,to);
         field(m,"Passengers",v -> {
             if (!(v instanceof ListTag passengers) || !ChunkSidecarNbt.elements(passengers).stream().allMatch(HistoricalTypedTrees::readsEntity))
                 return v;
@@ -196,7 +197,7 @@ public final class HistoricalTypedTrees {
             if (m.containsKey("lit_time_remaining")) m.put("lit_total_time",m.get("lit_time_remaining"));
         }
         field(m,"components",v -> components(v,from,to,depth + 1));
-        if (NAMEABLE.contains(kind)) field(m,"CustomName",v -> HistoricalItemText.text(v,from,to));
+        HistoricalItemText.blockFields(m,kind,from,to);
         if (CONTAINERS.contains(kind)) field(m,"Items",v -> list(v,x -> item(x,from,to)));
         if (kind.equals("minecraft:jukebox")) field(m,"RecordItem",v -> item(v,from,to));
         if (kind.equals("minecraft:lectern")) field(m,"Book",v -> item(v,from,to));

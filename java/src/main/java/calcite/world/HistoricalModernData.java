@@ -74,16 +74,7 @@ public final class HistoricalModernData {
                         &&qualified(name(block.children().get("id"))).equals("minecraft:bed"))c.remove("minecraft:block_entity_data");
             }
             if(crosses(from,to,4996)&&c.get("minecraft:pot_decorations") instanceof ListTag old) {
-                var values=ChunkSidecarNbt.elements(old);
-                var sides=new LinkedHashMap<String,Tag>();
-                String[] names={"back","left","right","front"};
-                boolean valid=true;
-                for(int i=0;i<4;i++) {
-                    String item=i<values.size()&&values.get(i) instanceof StringTag s?s.value():"minecraft:brick";
-                    if(item.isEmpty()){valid=false;break;}
-                    sides.put(names[i],new CompoundTag(Map.of("id",new StringTag(item))));
-                }
-                if(valid)c.put("minecraft:pot_decorations",new CompoundTag(sides));
+                c.put("minecraft:pot_decorations",HistoricalDecoratedPotFix.unpack(old));
             }
             for(String key:List.of("minecraft:bundle_contents","minecraft:charged_projectiles"))
                 field(c,key,v->list(v,x->item(x,from,to,depth+1)));
@@ -117,6 +108,7 @@ public final class HistoricalModernData {
             if(crosses(from,to,5016)&&id.equals("minecraft:map")&&c.get("minecraft:item_name") instanceof CompoundTag text
                     &&text.children().size()==1&&name(text.children().get("translate")).equals("filled_map.buried_treasure"))
                 c.put("minecraft:item_name",new CompoundTag(Map.of("translate",new StringTag("item.minecraft.buried_treasure_map"))));
+            c=new LinkedHashMap<>(HistoricalItemText.components(c,from,to));
             fields.put("components",new CompoundTag(c));return fields;
         });
     }
@@ -147,6 +139,7 @@ public final class HistoricalModernData {
         String kind=qualified(id.value());
         if(!HistoricalEntityIds.ALL.contains(kind))return raw;
         var m=new LinkedHashMap<>(HistoricalAttributeFix.upgrade(entity,kind,from,to).children());
+        HistoricalItemText.entityFields(m,kind,from,to);
         if(crosses(from,to,5016)&&kind.equals("minecraft:area_effect_cloud"))m.remove("calcite:untyped_custom_particle");
         if(kind.equals("minecraft:area_effect_cloud"))
             field(m,"custom_particle",v->compound(v,p->{field(p,"item",x->item(x,from,to,depth+1));return p;}));
@@ -181,19 +174,17 @@ public final class HistoricalModernData {
         if(!(raw instanceof CompoundTag entity)||!(entity.children().get("id") instanceof StringTag id))return raw;
         String kind=qualified(id.value());
         var m=new LinkedHashMap<>(entity.children());
+        HistoricalItemText.blockFields(m,kind,from,to);
         if(crosses(from,to,5002)&&(kind.equals("minecraft:sign")||kind.equals("minecraft:hanging_sign")))m.put("allow_op_features",new ByteTag((byte)1));
         if(crosses(from,to,4996)&&kind.equals("minecraft:decorated_pot")) {
-            Tag rawSherds=m.get("sherds");
-            if(rawSherds instanceof ListTag list) {
-                var values=ChunkSidecarNbt.elements(list);var p=new LinkedHashMap<String,Tag>();
-                String[] sides={"back","left","right","front"};boolean valid=true;
-                for(int i=0;i<4;i++) {
-                    String item=i<values.size()&&values.get(i) instanceof StringTag s?s.value():"minecraft:brick";
-                    if(item.isEmpty()){valid=false;break;}p.put(sides[i],new CompoundTag(Map.of("id",new StringTag(item))));
-                }
-                if(valid)m.put("sherds",new CompoundTag(p));
-            }
+            Tag rawSherds=m.getOrDefault("sherds",new ListTag(0,List.of()));
+            m.put("sherds",HistoricalDecoratedPotFix.unpack(rawSherds));
             m.remove("calcite:untyped");
+        }
+        if(kind.equals("minecraft:decorated_pot") && m.get("sherds") instanceof CompoundTag sides && to >= 4996) {
+            var p=new LinkedHashMap<>(sides.children());
+            for(String side:List.of("back","left","right","front"))field(p,side,v->item(v,from,to,depth+1));
+            m.put("sherds",new CompoundTag(p));
         }
         if(CONTAINERS.contains(kind))field(m,"Items",v->list(v,x->item(x,from,to,depth+1)));
         if(kind.equals("minecraft:jukebox"))field(m,"RecordItem",v->item(v,from,to,depth+1));
@@ -217,7 +208,7 @@ public final class HistoricalModernData {
         }));
         if(kind.equals("minecraft:beehive"))field(m,"bees",v->list(v,x->compound(x,b->{field(b,"entity_data",y->entity(y,from,to,depth+1));return b;})));
         if(kind.equals("minecraft:mob_spawner"))spawner(m,from,to,depth+1);
-        return new CompoundTag(m);
+        return HistoricalSignFix.upgrade(new CompoundTag(m),kind,from,to);
     }
     private static void spawner(Map<String,Tag> m,int from,int to,int depth) {
         UnaryOperator<Tag> spawn=v->compound(v,s->{field(s,"entity",x->entity(x,from,to,depth+1));return s;});

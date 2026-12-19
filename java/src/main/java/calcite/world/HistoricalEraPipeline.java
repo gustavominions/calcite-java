@@ -138,6 +138,11 @@ public final class HistoricalEraPipeline {
         if (from < MOUNTS_END && to > EFFECTS_END)
             result = HistoricalMountFix.block(result,blockId,Math.max(from,EFFECTS_END),Math.min(to,MOUNTS_END));
         if (to > MOUNTS_END) result = HistoricalBlockFormatFix.block(result,blockId,Math.max(from,MOUNTS_END),to);
+        if ("minecraft:decorated_pot".equals(blockId)) {
+            var fields = new LinkedHashMap<>(result.children());
+            HistoricalDecoratedPotFix.rename(fields,from,to);
+            result = new CompoundTag(fields);
+        }
         return HistoricalSignFix.upgrade(result,blockId,from,to);
     }
 

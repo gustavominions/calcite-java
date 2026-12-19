@@ -39,7 +39,7 @@ final class HistoricalSignFix {
                 for (String field : LEGACY) fields.remove(field);
             }
         }
-        if (to >= 4290 && from < 4292 && from != to) {
+        if (to >= 4290 && from != to) {
             for (String side : List.of("front_text","back_text")) {
                 if (!(fields.get(side) instanceof CompoundTag c)) continue;
                 var text = new LinkedHashMap<>(c.children());

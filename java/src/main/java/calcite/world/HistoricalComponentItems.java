@@ -172,6 +172,13 @@ public final class HistoricalComponentItems {
                 int n = base.intValue();
                 components.put("minecraft:base_color",new StringTag(COLORS.get(n >= 0 && n < COLORS.size() ? n : 0)));
             }
+        } else if (id.equals("minecraft:decorated_pot")) {
+            move(be,"sherds",components,"minecraft:pot_decorations");
+            if (be.containsKey("item")) {
+                Tag item = be.remove("item");
+                components.put("minecraft:container",ChunkSidecarNbt.mixedList(List.of(
+                        new CompoundTag(Map.of("slot",new IntTag(0),"item",item)))));
+            }
         } else if (id.equals("minecraft:beehive")) move(be,"bees",components,"minecraft:bees");
         else if (CONTAINERS.contains(id) && be.remove("Items") instanceof ListTag items) {
             var slots = new ArrayList<Tag>();
@@ -292,6 +299,7 @@ public final class HistoricalComponentItems {
         if (path.endsWith("_shulker_box")) return "minecraft:shulker_box";
         if (path.endsWith("_head") || path.endsWith("_skull")) return "minecraft:skull";
         if (path.equals("bee_nest")) return "minecraft:beehive";
+        if (path.equals("decorated_pot")) return item;
         return CONTAINERS.contains(item) || item.equals("minecraft:beehive") ? item : "";
     }
     private static String itemEntityId(String item) {

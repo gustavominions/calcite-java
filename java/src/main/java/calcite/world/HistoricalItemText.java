@@ -5,16 +5,14 @@ package calcite.world;
 
 import calcite.data.JsonReader;
 import calcite.wire.NbtCodec.*;
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 
-/** Selected item text stages. Text with interaction events needs a separate migration. */
+/** Selected item text stages, including typed interaction events. */
 public final class HistoricalItemText {
-    private static final Set<String> FLAGS = Set.of("bold","italic","underlined","strikethrough","obfuscated");
-    private static final Set<String> EVENTS = Set.of("hoverEvent","clickEvent","hover_event","click_event");
     private HistoricalItemText() {}
 
     private static boolean crosses(int from,int to,int version) { return from < version && to >= version; }
@@ -24,6 +22,17 @@ public final class HistoricalItemText {
         if (value == null) return null;
         if (value instanceof String s) return new StringTag(s);
         if (value instanceof Boolean b) return new ByteTag((byte)(b ? 1 : 0));
+        if (value instanceof JsonReader.NumberToken n) {
+            BigDecimal number = new BigDecimal(n.text());
+            try { return new ByteTag(number.byteValueExact()); } catch (ArithmeticException ignored) { }
+            try { return new ShortTag(number.shortValueExact()); } catch (ArithmeticException ignored) { }
+            try { return new IntTag(number.intValueExact()); } catch (ArithmeticException ignored) { }
+            try { return new LongTag(number.longValueExact()); } catch (ArithmeticException ignored) { }
+            double d = number.doubleValue();
+            if (!Double.isFinite(d)) throw new UnsupportedOperationException("text number exceeds NBT range");
+            float f = (float)d;
+            return (double)f == d ? new FloatTag(f) : new DoubleTag(d);
+        }
         if (value instanceof List<?> list) {
             var out = new ArrayList<Tag>();
             for (Object v : list) { Tag t = json(v); if (t == null) return null; out.add(t); }
@@ -37,32 +46,7 @@ public final class HistoricalItemText {
             }
             return new CompoundTag(out);
         }
-        throw new UnsupportedOperationException("numeric JSON text requires numeric NBT conversion");
-    }
-
-    private static void rejectEvents(Tag tag) {
-        if (tag instanceof CompoundTag c) {
-            for (var entry : c.children().entrySet()) {
-                if (EVENTS.contains(entry.getKey()))
-                    throw new UnsupportedOperationException("text interaction event requires its own migration");
-                rejectEvents(entry.getValue());
-            }
-        } else if (tag instanceof ListTag list)
-            for (Tag item : ChunkSidecarNbt.elements(list)) rejectEvents(item);
-    }
-
-    private static Tag flags(Tag tag) {
-        if (tag instanceof ListTag list) {
-            var out = new ArrayList<Tag>();
-            for (Tag item : ChunkSidecarNbt.elements(list)) out.add(flags(item));
-            return ChunkSidecarNbt.mixedList(out);
-        }
-        if (!(tag instanceof CompoundTag c)) return tag;
-        var out = new LinkedHashMap<>(c.children());
-        for (String flag : FLAGS) if (out.get(flag) instanceof StringTag s)
-            out.put(flag,new ByteTag((byte)(s.value().equalsIgnoreCase("true") ? 1 : 0)));
-        for (String key : List.of("extra","separator")) if (out.containsKey(key)) out.put(key,flags(out.get(key)));
-        return new CompoundTag(out);
+        throw new UnsupportedOperationException("unknown JSON text value");
     }
 
     /** Upgrade one text value, retaining the source where JSON cannot be read. */
@@ -79,8 +63,47 @@ public final class HistoricalItemText {
                 throw new UnsupportedOperationException("text does not read as a text component");
             result = converted;
         }
-        rejectEvents(result);
-        return crosses(from,to,4291) ? flags(result) : result;
+        if (crosses(from,to,4291)) {
+            result = HistoricalTextEvents.stage(result,1);
+            result = HistoricalTextEvents.stage(result,2);
+        }
+        if (crosses(from,to,4292)) result = HistoricalTextEvents.stage(result,3);
+        return HistoricalTextEvents.items(result,from,to);
+    }
+
+    static void entityFields(Map<String,Tag> fields,String kind,int from,int to) {
+        for (String key : switch (kind) {
+            case "minecraft:text_display" -> List.of("CustomName","text");
+            case "minecraft:command_block_minecart" -> List.of("CustomName","LastOutput");
+            default -> List.of("CustomName");
+        }) if (fields.containsKey(key)) fields.put(key,text(fields.get(key),from,to));
+    }
+
+    static void blockFields(Map<String,Tag> fields,String kind,int from,int to) {
+        List<String> keys = HistoricalTypedTrees.nameableBlock(kind) ? List.of("CustomName") : switch (kind) {
+            case "minecraft:skull" -> List.of("custom_name");
+            case "minecraft:command_block" -> List.of("CustomName","LastOutput");
+            default -> List.of();
+        };
+        for (String key : keys) if (fields.containsKey(key)) fields.put(key,text(fields.get(key),from,to));
+        if (kind.equals("minecraft:test_instance_block")) {
+            if (fields.get("data") instanceof CompoundTag data) {
+                var d = new LinkedHashMap<>(data.children());
+                if (d.containsKey("error_message")) d.put("error_message",text(d.get("error_message"),from,to));
+                fields.put("data",new CompoundTag(d));
+            }
+            if (fields.get("errors") instanceof ListTag errors) {
+                var out = new ArrayList<Tag>();
+                for (Tag e : ChunkSidecarNbt.elements(errors)) {
+                    if (e instanceof CompoundTag error && error.children().containsKey("text")) {
+                        var d = new LinkedHashMap<>(error.children());
+                        d.put("text",text(d.get("text"),from,to));
+                        out.add(new CompoundTag(d));
+                    } else out.add(e);
+                }
+                fields.put("errors",ChunkSidecarNbt.mixedList(out));
+            }
+        }
     }
 
     /** Apply text stages to the item components whose fields contain text. */
