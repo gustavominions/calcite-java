@@ -86,10 +86,13 @@ batches across signed coordinate limits.
 
 ## Framed direct density slice
 
-`--density-direct-slice` advertises density v1 for one direct gradient or
-one direct distance-to-point root using the default anchor context. Custom
-settings, unknown tiling or distance modes, nested expressions, router
-roots, other subtypes and multi-root requests are unimplemented. Without
+`--density-direct-slice` advertises density v1 for a direct gradient,
+distance-to-point or fixed axis slice with the default anchors. An axis
+slice can pin X, Y or Z over the bounded arithmetic inputs and a nested
+chain of slices. Its reported range is the child's range; it removes the
+pinned axis from the dependency mask. Point and volume sampling both use
+the pinned coordinate. Custom settings, cache wrappers, named functions,
+router roots and multi-root requests remain unimplemented here. Without
 an explicit density slice the adapter does not advertise `density`.
 
 ```sh
@@ -98,10 +101,9 @@ python3 tools/parity_inventory.py --upstream "$PINNED_UPSTREAM" \
   --density-direct-slice --probe density --gate observe --report target/density-slice.json
 ```
 
-The complete selected sweep classifies 842 sealed cases: 51 gradient and
-17 distance-to-point cases match on both references; 774 remain
-unimplemented. Four generated tree cases count because their entire
-function is a direct leaf. Java needs no local game data for this replay;
+The complete selected sweep classifies 842 sealed cases: 51 gradients,
+17 distance-to-point cases and 13 axis slices match on both references;
+761 remain unimplemented. Java needs no local game data for this replay;
 the original adapter needs the verified local bundle in its
 [reference checkout](JAVA-ORACLE.md#full-parity-inventory). This does not
 close a density gate or enable live terrain generation.

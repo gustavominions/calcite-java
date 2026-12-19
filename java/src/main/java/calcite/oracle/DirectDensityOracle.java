@@ -1,5 +1,6 @@
 package calcite.oracle;
 
+import calcite.world.DensityAxisSlice;
 import calcite.world.DensityDistanceSlice;
 import calcite.world.DensityGradientSlice;
 
@@ -28,6 +29,11 @@ final class DirectDensityOracle {
                 || !(function.get("type") instanceof String type)) throw outside();
 
         return switch (type) {
+            case "slice", "minecraft:slice" -> {
+                if (!ArithmeticDensityProfile.acceptsAxisSlice(function)) throw outside();
+                var result = DensityAxisSlice.run(input, blobs);
+                yield new Result(result.output(), result.blobs());
+            }
             case "gradient", "minecraft:gradient" -> {
                 if (!gradient(function)) throw outside();
                 var result = DensityGradientSlice.run(input, blobs);

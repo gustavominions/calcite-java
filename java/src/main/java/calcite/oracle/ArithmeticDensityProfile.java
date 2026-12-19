@@ -16,6 +16,8 @@ final class ArithmeticDensityProfile {
     private static final Set<String> BINARY = Set.of("add", "sub", "mul", "div", "min", "max");
     private static final Set<String> BINARY_FIELDS = Set.of("type", "left", "right");
     private static final Set<String> CLAMP_FIELDS = Set.of("type", "input", "min", "max");
+    private static final Set<String> SLICE_FIELDS = Set.of("type", "axis", "coordinate", "input");
+    private static final Set<String> AXES = Set.of("x", "y", "z");
     private static final Set<String> UNARY_FIELDS = Set.of("type", "input");
     private static final Set<String> ROUNDING = Set.of("floor", "round", "ceil", "truncate");
     private static final Set<String> ROUNDING_FIELDS = Set.of("type", "input", "multiple");
@@ -29,6 +31,21 @@ final class ArithmeticDensityProfile {
     static boolean accepts(Map<String, Object> input) {
         var root = root(input);
         return root != null && new ArithmeticDensityProfile().arithmetic(root, kind(root), 0);
+    }
+
+    static boolean acceptsAxisSlice(Map<?, ?> root) {
+        return new ArithmeticDensityProfile().axisSlice(root, 0);
+    }
+
+    private boolean axisSlice(Map<?, ?> node, int depth) {
+        if (depth >= 17 || !node.keySet().equals(SLICE_FIELDS)
+                || !(node.get("axis") instanceof String axis) || !AXES.contains(axis)
+                || !(node.get("coordinate") instanceof Long coordinate)
+                || coordinate < Integer.MIN_VALUE || coordinate > Integer.MAX_VALUE) return false;
+        var child = node.get("input");
+        if (child instanceof Map<?,?> nested && kind(nested).equals("slice"))
+            return axisSlice(nested, depth + 1);
+        return child(child, depth + 1);
     }
 
     static boolean acceptsRounding(Map<String, Object> input) {

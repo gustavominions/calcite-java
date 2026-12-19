@@ -27,6 +27,21 @@ final class DensitySliceReader {
         return arithmetic ? arithmetic(node, 0) : unary(node, 0);
     }
 
+    DirectDensitySlice.Root axisSlice(Map<?,?> node) {
+        return axisSlice(node, 0);
+    }
+
+    private DirectDensitySlice.Root axisSlice(Map<?,?> node, int depth) {
+        if (depth >= 17 || ++nodes > 2048) throw new IllegalArgumentException("density expression exceeds limits");
+        if (!kind(node).equals("slice"))
+            throw new UnsupportedOperationException("expected a stock axis slice");
+        int coordinate = DirectDensitySlice.integer(node.get("coordinate"));
+        var child = node.get("input");
+        var root = child instanceof Map<?,?> nested && kind(nested).equals("slice")
+                ? axisSlice(nested, depth + 1) : input(child, depth + 1);
+        return DensityAxisSlice.Axis.named(node.get("axis")).compile(root, coordinate);
+    }
+
     DirectDensitySlice.Root rounding(Map<?,?> node) {
         var operation = DensityRounding.named(kind(node));
         var value = input(node.get("input"), 1);
