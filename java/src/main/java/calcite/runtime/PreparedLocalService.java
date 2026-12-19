@@ -71,11 +71,28 @@ public final class PreparedLocalService {
                     failed.get().addSuppressed(peerFailure);
                 }
                 if (failed.get() != null) throw failed.get();
-                await(storage.submit(() -> { owner.flush(); return null; }), "storage flush");
+                awaitStorageWrite(storage.submit(() -> { owner.flush(); return null; }));
                 return ticks.completedTicks();
             } finally {
                 if (!exchange.isDone()) exchange.cancel(true);
             }
+        }
+    }
+
+    /** Once submitted, a write may publish even after interruption. Wait under the world lease. */
+    static void awaitStorageWrite(Future<?> task) throws IOException {
+        boolean interrupted = false;
+        try {
+            for (;;) {
+                try { task.get(); return; }
+                catch (InterruptedException stop) { interrupted = true; }
+                catch (ExecutionException failed) {
+                    if (failed.getCause() instanceof IOException io) throw io;
+                    throw new IOException("prepared local storage flush failed", failed.getCause());
+                }
+            }
+        } finally {
+            if (interrupted) Thread.currentThread().interrupt();
         }
     }
 

@@ -86,7 +86,8 @@ public final class PreparedLocalServiceTest {
                 equal(PreparedWorldEditTest.STATE, feed.readLoaded(at.chunk()).orElseThrow().world().block(at.x(), at.y(), at.z()));
             }
             refusePlayerEncodingBeforeTerrain(Files.createDirectory(root.resolve("unencodable")),registry);
-            System.out.println("Prepared local service: owner stop → peer drain → storage flush/reopen; tick and player-encoding failures leave both files unchanged"
+            refusePlayerBackupBeforeTerrain(Files.createDirectory(root.resolve("bad-backup")),registry);
+            System.out.println("Prepared local service: owner stop → peer drain → storage flush/reopen; prepublication failures leave both files unchanged"
                     + (args.length == 0 ? "" : " (production classes loaded from the packaged JAR)"));
         } finally {
             try (var files = Files.walk(root)) {
@@ -114,6 +115,20 @@ public final class PreparedLocalServiceTest {
             throw new AssertionError("unencodable player save was reported as saved");
         } catch(IOException expected) {
             equal("NBT tag or depth budget exceeded",expected.getMessage());
+        }
+        SavedWorldTcpAdmissionTest.checkSavedBytes(root,before);
+    }
+
+    private static void refusePlayerBackupBeforeTerrain(Path root,PinnedVanillaRegistrySnapshot registry)throws Exception {
+        PreparedWorldEditTest.seed(root,ID);
+        var backup=Files.createDirectory(root.resolve("players/data/"+ID+".dat_old"));
+        Files.writeString(backup.resolve("sentinel"),"leave this alone");
+        var before=SavedWorldTcpAdmissionTest.bytesByRelativePath(root);
+        try {
+            launch(root,registry,false);
+            throw new AssertionError("invalid player backup was reported as saved");
+        } catch(IOException expected) {
+            equal("expected a regular player file: "+ID+".dat_old",expected.getMessage());
         }
         SavedWorldTcpAdmissionTest.checkSavedBytes(root,before);
     }

@@ -44,9 +44,14 @@ public final class SavedWorldWritePlan {
     /**
      * Compare every existing chunk to its exact input bytes before writing any member.
      * Holds the region handles' locks across validation and publication. I/O failures can
-     * leave a partial multi-region commit; reopen and revalidate before retrying.
+     * leave a partial multi-region commit; inspect the affected save rather than replaying this plan.
      */
     public void writeTo(Map<Region, AnvilRegionFile> ownedRegions, AnvilCompression compression, int timestamp) throws IOException {
+        writeTo(ownedRegions, compression, timestamp, () -> {});
+    }
+
+    void writeTo(Map<Region, AnvilRegionFile> ownedRegions, AnvilCompression compression, int timestamp,
+                 Runnable beginWrite) throws IOException {
         Objects.requireNonNull(compression, "compression");
         var regions = Map.copyOf(ownedRegions);
         var ordered = entries.stream().map(e -> Region.containing(e.position)).distinct().sorted(
@@ -54,14 +59,14 @@ public final class SavedWorldWritePlan {
         for (var region : ordered) {
             if (!regions.containsKey(region)) throw new IOException("save is missing owned region " + region);
         }
-        acquire(ordered, 0, regions, compression, timestamp);
+        acquire(ordered, 0, regions, compression, timestamp, beginWrite);
     }
 
     private void acquire(List<Region> keys, int at, Map<Region, AnvilRegionFile> regions, AnvilCompression compression,
-                         int timestamp) throws IOException {
+                         int timestamp, Runnable beginWrite) throws IOException {
         if (at < keys.size()) {
             var file = regions.get(keys.get(at));
-            synchronized (file) { acquire(keys, at + 1, regions, compression, timestamp); }
+            synchronized (file) { acquire(keys, at + 1, regions, compression, timestamp, beginWrite); }
             return;
         }
         for (var entry : entries) {
@@ -78,6 +83,7 @@ public final class SavedWorldWritePlan {
             var pos = entries.get(i).position;
             regions.get(Region.containing(pos)).checkEncodedReplacePreflight(pos, payloads.get(i).length, compression);
         }
+        if (!entries.isEmpty()) beginWrite.run();
         for (int i = 0; i < entries.size(); i++) {
             var entry = entries.get(i);
             regions.get(Region.containing(entry.position)).writePreflightCompressed(entry.position, payloads.get(i), compression, timestamp);

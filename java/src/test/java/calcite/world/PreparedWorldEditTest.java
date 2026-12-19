@@ -55,6 +55,8 @@ public final class PreparedWorldEditTest {
     private static final Result LOCAL = new Result(new LoginPackets.Profile(ID, "PreparedEditor", List.of()),
             ConfigurationPackets.ClientInformation.defaults(), Optional.empty(), true);
 
+    private enum Finish { ABORT, FLUSH, PARTIAL_TERRAIN }
+
     public static void main(String[] args) throws Exception {
         Path root = Files.createTempDirectory("calcite-prepared-edit");
         try {
@@ -65,12 +67,12 @@ public final class PreparedWorldEditTest {
             byte[] oldPlayer = Files.readAllBytes(player), oldRegion = Files.readAllBytes(region), oldLevel = Files.readAllBytes(level);
             var feed = SavedChunkFeed.vanilla(regions(root), BOUNDS, (column, entity) -> Optional.empty());
             byte[] oldColumn = feed.read(CHUNK).orElseThrow().encode();
-            run(root, oldColumn, player, region, oldPlayer, oldRegion, false);
+            run(root, oldColumn, player, region, oldPlayer, oldRegion, Finish.ABORT);
             bytes(oldPlayer, Files.readAllBytes(player));
             bytes(oldRegion, Files.readAllBytes(region));
             equal(false, Files.exists(player.resolveSibling(ID + ".dat_old")));
 
-            run(root, oldColumn, player, region, oldPlayer, oldRegion, true);
+            run(root, oldColumn, player, region, oldPlayer, oldRegion, Finish.FLUSH);
             bytes(oldPlayer, Files.readAllBytes(player.resolveSibling(ID + ".dat_old")));
             bytes(oldLevel, Files.readAllBytes(level));
             try (var reopened = SavedWorldStart.open(root)) {
@@ -91,7 +93,8 @@ public final class PreparedWorldEditTest {
                 var layer = decoded.block().get((LIGHT.y() >> 4) - (BOUNDS.minSection() - 1));
                 equal(14, layer.get(LIGHT.x() & 15, LIGHT.y() & 15, LIGHT.z() & 15));
             }
-            System.out.println("Prepared edit: stock correction, owner placement, light and ACK; clean reopen preserves stock and pose");
+            refusesRetryAfterPartialTerrain(Files.createDirectory(root.resolve("partial")));
+            System.out.println("Prepared edit: stock correction, owner placement, light and ACK; clean reopen and partial terrain fence");
         } finally {
             try (var paths = Files.walk(root)) {
                 for (var p : paths.sorted(Comparator.reverseOrder()).toList()) Files.delete(p);
@@ -100,7 +103,7 @@ public final class PreparedWorldEditTest {
     }
 
     private static void run(Path root, byte[] originalColumn, Path playerFile, Path regionFile, byte[] oldPlayer,
-                            byte[] oldRegion, boolean save) throws Exception {
+                            byte[] oldRegion, Finish finish) throws Exception {
         try (var world = SavedWorldStart.openWithEditablePlayerContinuity(root);
              var storage = Executors.newSingleThreadExecutor();
              var edit = storage.submit(() -> PreparedWorldEdit.prepare(world, LOCAL, (click, dest, box) ->
@@ -109,7 +112,7 @@ public final class PreparedWorldEditTest {
             bytes(originalColumn, join.center().encode());
             var warp = join.teleport();
             var from = warp.position();
-            if (!save) {
+            if (finish == Finish.ABORT) {
                 var click = new PlayBlockUsePackets.UseItemOn(0, SUPPORT.pack(), 1, .5f, 1f, .5f,
                         false, false, 22);
                 try {
@@ -122,7 +125,7 @@ public final class PreparedWorldEditTest {
             equal(List.of(), edit.tick(List.of(new PlayMovementPackets.TeleportAccepted(warp.id(),
                     from.x(), from.y(), from.z(), warp.angles().yaw(), warp.angles().pitch()),
                     new PlayMovementPackets.PlayerLoaded()), Optional.empty()));
-            if (!save) cancelledInteraction(edit);
+            if (finish == Finish.ABORT) cancelledInteraction(edit);
             var use = new PlayBlockUsePackets.UseItemOn(0, SUPPORT.pack(), 1, .5f, 1f, .5f, false, false, 23);
             equal(2, edit.held().orElseThrow().count());
             var moved = new PlayMovementPackets.PositionRotation(MOVED.x(), MOVED.y(), MOVED.z(), LOOK.yaw(), LOOK.pitch(), 1);
@@ -138,11 +141,35 @@ public final class PreparedWorldEditTest {
             bytes(nativeBody("ack-23"), ack.getFirst());
             bytes(oldPlayer, Files.readAllBytes(playerFile));
             bytes(oldRegion, Files.readAllBytes(regionFile));
-            if (save) {
+            if (finish != Finish.ABORT) {
                 edit.close();
                 bytes(oldPlayer, Files.readAllBytes(playerFile));
                 bytes(oldRegion, Files.readAllBytes(regionFile));
-                storage.submit(() -> { edit.flush(); return null; }).get(10, TimeUnit.SECONDS);
+                var writing = storage.submit(() -> { edit.flush(); return null; });
+                if (finish == Finish.FLUSH) writing.get(10, TimeUnit.SECONDS);
+                else {
+                    try {
+                        writing.get(10, TimeUnit.SECONDS);
+                        throw new AssertionError("partial terrain save was reported complete");
+                    } catch (ExecutionException expected) {
+                        if (!(expected.getCause() instanceof SavedWorldStart.SaveWriteUncertain io)) throw expected;
+                        equal(SavedWorldStart.SaveWriteUncertain.Part.TERRAIN, io.part());
+                        equal(true, io.getCause() instanceof java.nio.file.DirectoryNotEmptyException);
+                    }
+                    var another = new Result(new LoginPackets.Profile(new UUID(501, 999), "OtherPlayer", List.of()),
+                            ConfigurationPackets.ClientInformation.defaults(), Optional.empty(), true);
+                    try (var unused = world.reservePlayer(another)) {
+                        throw new AssertionError("partial terrain did not fence unrelated admission");
+                    } catch (IOException expected) {
+                        equal("saved world is fenced after a possibly partial write", expected.getMessage());
+                    }
+                    try {
+                        storage.submit(() -> { edit.flush(); return null; }).get(10, TimeUnit.SECONDS);
+                        throw new AssertionError("partial edit was blindly retried");
+                    } catch (ExecutionException expected) {
+                        equal("verified player session has not drained", expected.getCause().getMessage());
+                    }
+                }
             } else {
                 try {
                     edit.abort();
@@ -164,6 +191,28 @@ public final class PreparedWorldEditTest {
                 }
             }
         }
+    }
+
+    private static void refusesRetryAfterPartialTerrain(Path root) throws Exception {
+        seed(root, ID);
+        var player = root.resolve("players/data/" + ID + ".dat");
+        var folder = regions(root);
+        var region = folder.resolve("r.0.0.mca");
+        var feed = SavedChunkFeed.vanilla(folder, BOUNDS, (column, entity) -> Optional.empty());
+        byte[] playerBefore = Files.readAllBytes(player), regionBefore = Files.readAllBytes(region);
+        byte[] columnBefore = feed.read(CHUNK).orElseThrow().encode();
+        // The Anvil writer switches the inline header before it removes an obsolete sidecar.
+        var sidecar = Files.createDirectory(folder.resolve(CHUNK.externalFilename()));
+        Files.writeString(sidecar.resolve("sentinel"), "leave this alone");
+
+        run(root, columnBefore, player, region, playerBefore, regionBefore, Finish.PARTIAL_TERRAIN);
+
+        bytes(playerBefore, Files.readAllBytes(player));
+        equal(false, Files.exists(player.resolveSibling(ID + ".dat_old")));
+        equal(false, Arrays.equals(regionBefore, Files.readAllBytes(region)));
+        var onDisk = feed.readLoaded(CHUNK).orElseThrow().world();
+        equal(STATE, onDisk.block(TARGET.x(), TARGET.y(), TARGET.z()));
+        equal("leave this alone", Files.readString(sidecar.resolve("sentinel")));
     }
 
     private static void cancelledInteraction(PreparedWorldEdit edit) throws IOException {

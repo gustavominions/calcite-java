@@ -62,6 +62,23 @@ public final class SavedWorldStart implements AutoCloseable {
     private final int searchRadius;
     private final boolean reducedDebug, immediateRespawn, limitedCrafting, keepInventory;
     private volatile boolean closed;
+    private volatile SaveWriteUncertain uncertainSave;
+
+    /** A save reached publication, so the disk may contain only some of its changes. */
+    public static final class SaveWriteUncertain extends IOException {
+        private static final long serialVersionUID=1L;
+        public enum Part { TERRAIN, PLAYER }
+        private final Part part;
+
+        private SaveWriteUncertain(Part part,Throwable cause){
+            super(switch(part){
+                case TERRAIN -> "terrain write may be partial; inspect the save before reopening";
+                case PLAYER -> "player write may be partial and terrain may already be saved; inspect the save before reopening";
+            },cause);
+            this.part=part;
+        }
+        public Part part(){return part;}
+    }
 
     public record Realm(String name,String type,SavedChunkFeed.Dimension bounds,boolean ceiling,boolean flat,int seaLevel) {}
     public record Preflight(String spawnDimension,int dimensions,int spawnColumns,long preparedBytes) {}
@@ -197,6 +214,7 @@ public final class SavedWorldStart implements AutoCloseable {
 
     private synchronized Prepared prepare(Result verified,PlayerSession session)throws IOException {
         active();
+        requireKnownSave();
         var profile=Objects.requireNonNull(verified).profile();
         var original=players.load(profile.id());
         var data=original.map(PlayerSaveFiles.Loaded::data).orElse(null);
@@ -247,6 +265,7 @@ public final class SavedWorldStart implements AutoCloseable {
         if(!poseContinuity)throw new IOException("verified player continuity was not enabled");
         synchronized(playerSessions){
             active();
+            requireKnownSave();
             var id=verified.profile().id();
             if(playerSessions.containsKey(id))throw new IOException("verified player session or pose write is still in progress");
             if(playerSessions.size()>=MAX_PLAYER_SESSIONS)throw new IOException("too many verified player continuity sessions");
@@ -333,7 +352,7 @@ public final class SavedWorldStart implements AutoCloseable {
         /**
          * Explicitly finish on a storage lane. Clean close writes verified authoritative pose only.
          * A failed Play close does not overwrite prior data. A failed storage write fences this UUID
-         * for the remaining world lease: an operator must reopen and check the store before retry.
+         * for the remaining world lease. A possibly partial write fences the world lease as well.
          */
         public void flush()throws IOException {
             if(phase.get()!=PlayerSessionPhase.DRAINED)throw new IOException("verified player session has not drained");
@@ -518,6 +537,7 @@ public final class SavedWorldStart implements AutoCloseable {
      */
     public synchronized void writeAnchorCharge(int timestamp)throws IOException {
         active();
+        requireKnownSave();
         var lease=netherAnchor.get();
         if(lease.stage()!=AnchorStage.DRAINED)throw new ProtocolException("committed anchor charge is not ready for one-shot save");
         var target=lease.installed();
@@ -1046,36 +1066,60 @@ public final class SavedWorldStart implements AutoCloseable {
             synchronized(SavedWorldStart.this){
                 if(closed||!lock.isValid())throw new IOException("world lease ended before player pose write");
                 if(used)throw new IOException("player pose write already used");
+                requireKnownSave();
                 used=true;
                 var current=players.load(id);
                 if((current.isPresent()&&current.get().from()!=PlayerSaveFiles.From.CURRENT)||
                         !before.equals(current.map(PlayerSaveFiles.Loaded::data)))
                     throw new IOException("player data changed after pose preparation");
                 var ready=PlayerSaveFiles.prepare(id,data);
-                if(terrain!=null&&!terrain.chunks().isEmpty())writeEditedTerrain(realm,terrain);
-                new PlayerSaveFiles(directory("players/data",false),Clock.systemUTC()).savePrepared(ready);
+                var playerFolder=directory("players/data",false);
+                players.checkSaveTargets(ready);
+                var publication=new SavePublication();
+                try{
+                    if(terrain!=null&&!terrain.chunks().isEmpty())
+                        writeEditedTerrain(realm,terrain,()->publication.part=SaveWriteUncertain.Part.TERRAIN);
+                    publication.part=SaveWriteUncertain.Part.PLAYER;
+                    new PlayerSaveFiles(playerFolder,Clock.systemUTC()).savePrepared(ready);
+                }catch(IOException|RuntimeException failure){
+                    if(publication.part==null)throw failure;
+                    var uncertain=new SaveWriteUncertain(publication.part,failure);
+                    uncertainSave=uncertain;
+                    throw uncertain;
+                }
             }
         }
     }
 
-    private void writeEditedTerrain(String realm,SavedWorldWritePlan plan)throws IOException{
+    private static final class SavePublication {
+        // Confined to the serialized writer. Null means no write has been attempted.
+        SaveWriteUncertain.Part part;
+    }
+
+    private void requireKnownSave()throws IOException{
+        var failed=uncertainSave;
+        if(failed!=null)throw new IOException("saved world is fenced after a possibly partial write",failed);
+    }
+
+    private void writeEditedTerrain(String realm,SavedWorldWritePlan plan,Runnable beginWrite)throws IOException{
         var folder=directory(dimensionPath(realm)+"/region",true);
         var keys=plan.chunks().stream().map(SavedWorldWritePlan.Region::containing).distinct().toList();
         long time=Clock.systemUTC().instant().getEpochSecond();
         if(time<0||time>0xffff_ffffL)throw new IOException("saved edit time is outside Anvil support");
-        writeEditedRegions(folder,keys,0,new HashMap<>(),plan,(int)time);
+        writeEditedRegions(folder,keys,0,new HashMap<>(),plan,(int)time,beginWrite);
     }
     private static void writeEditedRegions(Path folder,List<SavedWorldWritePlan.Region> keys,int index,
-                                           Map<SavedWorldWritePlan.Region,AnvilRegionFile> regions,SavedWorldWritePlan plan,int timestamp)throws IOException{
+                                           Map<SavedWorldWritePlan.Region,AnvilRegionFile> regions,SavedWorldWritePlan plan,
+                                           int timestamp,Runnable beginWrite)throws IOException{
         if(index==keys.size()){
-            plan.writeTo(regions,AnvilCompression.DEFLATE,timestamp);
+            plan.writeTo(regions,AnvilCompression.DEFLATE,timestamp,beginWrite);
             return;
         }
         var at=keys.get(index);
         if(!Files.readAttributes(folder.resolve("r."+at.x()+"."+at.z()+".mca"),BasicFileAttributes.class,NOFOLLOW_LINKS).isRegularFile())
             throw new IOException("saved edit region is not an existing regular file");
         try(var file=AnvilRegionFile.open(folder,at.x(),at.z(),true)){
-            regions.put(at,file);writeEditedRegions(folder,keys,index+1,regions,plan,timestamp);
+            regions.put(at,file);writeEditedRegions(folder,keys,index+1,regions,plan,timestamp,beginWrite);
         }
     }
 

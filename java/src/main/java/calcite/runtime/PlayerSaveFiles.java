@@ -114,6 +114,12 @@ public final class PlayerSaveFiles {
         publish(prepare(player,data));
     }
 
+    /** Refuse invalid destinations without making the directory or publishing anything. */
+    public synchronized void checkSaveTargets(PreparedSave ready)throws IOException {
+        regularIfPresent(file(ready.player,".dat"));
+        regularIfPresent(file(ready.player,".dat_old"));
+    }
+
     /** Publish the already encoded snapshot. The caller still owns its before-image checks. */
     public synchronized void savePrepared(PreparedSave ready)throws IOException {
         ensureWritable();
@@ -127,7 +133,7 @@ public final class PlayerSaveFiles {
     private void publish(PreparedSave ready)throws IOException {
         UUID player=ready.player;
         Path primary=file(player,".dat"),old=file(player,".dat_old");
-        regularIfPresent(primary);regularIfPresent(old);
+        checkSaveTargets(ready);
         var replacement=Files.createTempFile(folder,player+"-",".dat");
         try{
             putAndSync(replacement,ready.compressed);
