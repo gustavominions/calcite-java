@@ -90,6 +90,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
     private PreparedSavedRecipeBook savedRecipeBook; // Owner-only.
     private PreparedLocalPresence localPresence; // Configured only before local admission.
     private PeerInput peerInput;
+    private TicketedStockLevel ticketLevel;
     private volatile boolean localPlayDrained;
     private final ConfigSpawnBridge spawn;
     private final BoundedPlayTranscript play;
@@ -339,18 +340,21 @@ public final class PreparedWorldPlay implements AutoCloseable {
     private BoundedPlayTranscript.Session openPlay(Result source) throws IOException {
         var joined = entry.join();
         var motion = entry.motion();
-        var columns = prepared.distanceCohort(joined);
-        var center = columns.get(joined.chunk());
-        if (center == null) throw new IOException("prepared view has no admitted center");
-        var chunks = new SavedChunkViewSource(p -> Optional.ofNullable(columns.get(p)), 1);
+        var columns = ticketLevel == null ? prepared.distanceCohort(joined) : null;
+        var center = columns == null ? null : columns.get(joined.chunk());
+        if (ticketLevel == null && center == null) throw new IOException("prepared view has no admitted center");
+        var chunks = ticketLevel == null ? new SavedChunkViewSource(p -> Optional.ofNullable(columns.get(p)), 1)
+                : ticketLevel.view();
+        BoundedPlayTranscript.Session session = null;
         try {
             var view = new PlayerChunkView(chunks, PlayerChunkView.Rate.vanilla(), PlayerChunkView.DEFAULT_BYTES_PER_TICK);
             var anchor = stagedRegeneration != null ? stagedRegeneration.anchor()
                     : editable == null ? prepared.realmAnchor(source, joined) : editable.activate(joined);
             var binding = editable == null ? new PlayMotionBinding(motion, () -> AuthoritativeMovement.Rules.DEFAULT, () -> true, dryWalking)
                     : editable.movement();
-            var session = new BoundedPlayTranscript.Session(binding, view, chunks, VIEW_RADIUS, 1, motion.snapshot(),
+            session = new BoundedPlayTranscript.Session(binding, view, chunks, VIEW_RADIUS, 1, motion.snapshot(),
                     (ignored, reply) -> {}, null, null, null, null, anchor);
+            if (ticketLevel != null) session.withTicketedPlayer(ticketLevel, joined.entityId());
             if(peerInput!=null)session.withPreparedPeerInput(request->peerInput.receive(
                     new PeerState(joined.entityId(),joined.dimension(),entry.tail().self(),motion.snapshot()),request));
             if (editable != null) {
@@ -364,14 +368,17 @@ public final class PreparedWorldPlay implements AutoCloseable {
                 session.withPreparedClientOptions(acknowledged.finish(), joined);
             if (entry.ordinaryHelp() != null) session.withPreparedOrdinaryHelp(entry.ordinaryHelp());
             if (savedRecipeBook != null) session.withPreparedSavedRecipes(savedRecipeBook);
-            chunks.seedPrepared(center);
+            if (ticketLevel == null) chunks.seedPrepared(center);
             if (stagedRegeneration != null) {
                 session.withPreparedRegeneration(stagedRegeneration.status(),regeneration.tracker());
                 prepared.activatePreparedRegeneration(source,joined,stagedRegeneration);
             }
             if (localPresence != null) localPresence.arm(source, joined, anchor);
             return session;
-        } catch (IOException | RuntimeException e) { chunks.close(); throw e; }
+        } catch (IOException | RuntimeException e) {
+            if (session == null) chunks.close(); else session.close();
+            throw e;
+        }
     }
 
     /** The single local peer runs off the owner lane. No login, credentials or registry exchange. */
@@ -537,6 +544,12 @@ public final class PreparedWorldPlay implements AutoCloseable {
     void withCohortInput(PeerInput input){
         if(peerUsed.get())throw new IllegalStateException("cohort input must be installed before admission");
         peerInput=Objects.requireNonNull(input);
+    }
+
+    /** Bind on the storage lane before publishing the verified owner. The level is used only on the tick owner. */
+    void withTicketedLevel(TicketedStockLevel level) {
+        if (peerUsed.get() || ticketLevel != null) throw new IllegalStateException("ticket level already bound");
+        ticketLevel = Objects.requireNonNull(level);
     }
 
     UUID peerId(){return admitted.profile().id();}

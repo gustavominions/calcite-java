@@ -46,6 +46,18 @@ public final class PreparedCohortService {
         default void interacted(Interaction interaction)throws IOException {}
     }
 
+    /** Created, ticked and closed on the shared world owner thread. */
+    public interface TicketedWorld extends AutoCloseable {
+        TicketedStockLevel level();
+        /** Advance simulation after the ticket graph settles and before the peer turns. */
+        void tick() throws IOException;
+        @Override void close() throws IOException;
+    }
+
+    @FunctionalInterface public interface TicketedWorldFactory {
+        TicketedWorld open(SavedWorldStart world) throws IOException;
+    }
+
     private static final class Slot {
         final long sequence;
         final PreparedCohortListener.Connection connection;
@@ -85,6 +97,19 @@ public final class PreparedCohortService {
     public static Completion run(PreparedCohortListener listener,Path path,PinnedVanillaRegistrySnapshot registries,
             LoginConfigurationSession.SessionVerifier verifier,Policy policy,PreparedJoinPresentation.OwnerSource presentation,
             AfterTick afterTick)throws IOException,InterruptedException {
+        return run(listener,path,registries,verifier,policy,presentation,afterTick,null);
+    }
+
+    /** Route every admitted peer through one ticketed world and its simulation owner. */
+    public static Completion runWithTicketedWorld(PreparedCohortListener listener,Path path,PinnedVanillaRegistrySnapshot registries,
+            LoginConfigurationSession.SessionVerifier verifier,Policy policy,PreparedJoinPresentation.OwnerSource presentation,
+            AfterTick afterTick,TicketedWorldFactory factory)throws IOException,InterruptedException {
+        return run(listener,path,registries,verifier,policy,presentation,afterTick,Objects.requireNonNull(factory));
+    }
+
+    private static Completion run(PreparedCohortListener listener,Path path,PinnedVanillaRegistrySnapshot registries,
+            LoginConfigurationSession.SessionVerifier verifier,Policy policy,PreparedJoinPresentation.OwnerSource presentation,
+            AfterTick afterTick,TicketedWorldFactory worldFactory)throws IOException,InterruptedException {
         Objects.requireNonNull(listener);Objects.requireNonNull(verifier);Objects.requireNonNull(policy);
         Objects.requireNonNull(presentation);Objects.requireNonNull(afterTick);
         var gates=new Gates();
@@ -95,6 +120,7 @@ public final class PreparedCohortService {
         var loop=new AtomicReference<TickLoop>();
         var exits=new ArrayList<Exit>();
         var tracking=new PreparedPeerTracking();
+        var ticketed=new CompletableFuture<TicketedWorld>();
         try(listener;var world=SavedWorldStart.openWithPlayerPoseContinuity(path);
             var storage=Executors.newSingleThreadExecutor(Thread.ofPlatform().name("calcite-cohort-storage").factory());
             var peers=Executors.newThreadPerTaskExecutor(Thread.ofVirtual().name("calcite-cohort-connection-",0).factory())) {
@@ -135,6 +161,10 @@ public final class PreparedCohortService {
                             var factory=PreparedWorldPlay.verifiedPreparation(receipt->storageResult(storage.submit(()->{
                                 var owner=PreparedWorldPlay.prepare(world,receipt.result(),policy.spawnRandom(),
                                         ()->ids.updateAndGet(Math::incrementExact),packets);
+                                if(worldFactory!=null){
+                                    try{owner.withTicketedLevel(storageResult(ticketed).level());}
+                                    catch(IOException|RuntimeException failure){owner.close();throw failure;}
+                                }
                                 owner.withCohortInput((source,request)->{
                                     if(!tracking.paired(source.entity(),request.entity()))return;
                                     for(var other:gates.snapshot()){
@@ -159,6 +189,15 @@ public final class PreparedCohortService {
                 var current=loop.get();
                 try{
                     if(acceptFailure.get()!=null)throw acceptFailure.get();
+                    if(worldFactory!=null){
+                        if(!ticketed.isDone()){
+                            try{ticketed.complete(Objects.requireNonNull(worldFactory.open(world)));}
+                            catch(IOException|RuntimeException failure){ticketed.completeExceptionally(failure);throw failure;}
+                        }
+                        var shared=ticketed.getNow(null);
+                        shared.level().settleBetweenTicks();
+                        shared.tick();
+                    }
                     long number=current.completedTicks()+1;
                     var live=new ArrayList<PreparedWorldPlay>();
                     for(var slot:gates.snapshot()){
@@ -192,6 +231,14 @@ public final class PreparedCohortService {
                 var slots=gates.stop();
                 try{listener.stopAccepting();}catch(IOException failure){acceptFailure.compareAndSet(null,failure);}
                 for(var slot:slots)slot.closeOwner();
+                if(worldFactory!=null){
+                    if(!ticketed.isDone())ticketed.completeExceptionally(new IOException("cohort stopped before world initialization"));
+                    if(!ticketed.isCompletedExceptionally()){
+                        try{ticketed.getNow(null).close();}
+                        catch(IOException|RuntimeException failure){tickFailure.compareAndSet(null,
+                                failure instanceof IOException io?io:new IOException("ticketed world close failed",failure));}
+                    }
+                }
             })){
                 loop.set(ticks);ticks.start();ticks.awaitStopped();
                 if(ticks.failure().isPresent())throw new IOException("cohort owner stopped unexpectedly",ticks.failure().orElseThrow());
