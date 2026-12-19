@@ -97,7 +97,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
     private PreparedSavedRecipeBook savedRecipeBook; // Owner-only.
     private PreparedLocalPresence localPresence; // Configured only before local admission.
     private PeerInput peerInput;
-    private java.util.function.BiConsumer<PeerState,byte[]> peerSwing;
+    private TrackedOutput trackedOutput;
     private java.util.function.BiConsumer<PeerState,byte[]> peerSound;
     private PeerCommand peerCommand;
     private BlockPlacementHandler blockPlacement;
@@ -741,6 +741,9 @@ public final class PreparedWorldPlay implements AutoCloseable {
     @FunctionalInterface interface PeerInput {
         void receive(PeerState source,calcite.wire.PlayPeerInteraction.Request request)throws IOException;
     }
+    @FunctionalInterface interface TrackedOutput {
+        void send(PeerState source,byte[] body,boolean transientPacket);
+    }
     @FunctionalInterface interface PeerCommand {
         Optional<List<byte[]>> execute(String command)throws IOException;
     }
@@ -776,13 +779,21 @@ public final class PreparedWorldPlay implements AutoCloseable {
         peerInput=Objects.requireNonNull(input);
     }
 
-    void withCohortSwing(java.util.function.BiConsumer<PeerState,byte[]> swing){
-        if(peerUsed.get()||peerSwing!=null)throw new IllegalStateException("swing output already bound");
-        peerSwing=Objects.requireNonNull(swing);
+    void withCohortTrackingOutput(TrackedOutput output){
+        if(peerUsed.get()||trackedOutput!=null)throw new IllegalStateException("tracking output already bound");
+        trackedOutput=Objects.requireNonNull(output);
     }
 
     private void publishSwing(byte[] body){
-        if(peerSwing!=null)peerState().ifPresent(state->peerSwing.accept(state,body));
+        if(trackedOutput!=null)peerState().ifPresent(state->trackedOutput.send(state,body,true));
+    }
+
+    private void publishDeath(){
+        var source=peerState().orElse(null);
+        if(source==null)return;
+        byte[] body=PlayJoinBootstrap.writeEntityEvent(new PlayJoinBootstrap.EntityEvent(source.entity(),(byte)3));
+        sendPeer(List.of(body));
+        if(trackedOutput!=null)trackedOutput.send(source,body,false);
     }
 
     void sendTransientPeer(byte[] body){
@@ -832,6 +843,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
             if(motion.profile().body().alive())entry.motion().die();
             deathSettled=true;deathHold=hold;hold=null;
             ticketWorld.flushItemTransfers(dimension);
+            if(prepareSpawn)publishDeath();
         }finally{if(hold!=null)hold.close();}
     }
     private void releaseDeathHold(){if(deathHold!=null){deathHold.close();deathHold=null;}}

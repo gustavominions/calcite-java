@@ -299,12 +299,14 @@ public final class PreparedCohortService {
                                     if(source==null)return new BreakDecision(true,false);
                                     return afterTick.blockBreak(new BlockBreak(player(source),pos,state,drops,false,false));
                                 });
-                                owner.withCohortSwing((source,body)->{
+                                owner.withCohortTrackingOutput((source,body,transientPacket)->{
                                     for(var slotView:gates.snapshot()){
                                         var viewer=slotView.owner;
                                         if(viewer==null||viewer==owner||slotView.closed||slotView.finished)continue;
-                                        if(tracking.paired(viewer.listedEntity().orElse(-1),source.entity())&&viewer.seesPeer(source))
-                                            viewer.sendTransientPeer(body);
+                                        if(tracking.paired(viewer.listedEntity().orElse(-1),source.entity())&&viewer.seesPeer(source)){
+                                            if(transientPacket)viewer.sendTransientPeer(body);
+                                            else viewer.sendPeer(List.of(body));
+                                        }
                                     }
                                 });
                                 owner.withCohortSound((source,body)->{
