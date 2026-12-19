@@ -168,13 +168,16 @@ the pinned reference checkout needs the verified local server bundle as above.
 ### Saved-data migration slice
 
 `--datafix-saved-slice` enables detached `datafix` v2 for SNBT compounds in
-six saved-data types and the level metadata tail from 4292. It preserves the
-payload's `DataVersion` and applies the historical rules using that version or
+six saved-data types, historical POI chunks and the level metadata tail from 4292.
+The six saved-data migrations preserve the payload's `DataVersion` and apply the rules using that version or
 an explicit override. The level slice prepares metadata through 4771; it does
 not extract sidecars or migrate items in boss labels. Legacy structure indexes
 port igloo metadata, template names, village IDs, reference counts and jigsaw
 feature identifiers. An index that does not change stays outside this slice.
-Neither adapter needs a game bundle for these requests.
+The POI migration moves root section lists, renames bee hives, clears stale
+validity flags and filters obsolete records. Unlike saved-data files, upgraded
+POI chunks receive the current data version. Version-stamp-only changes do not
+count as implemented cases. Neither adapter needs a game bundle for these requests.
 
 ```sh
 python3 tools/parity_inventory.py --upstream "$PINNED_UPSTREAM" \
@@ -182,9 +185,10 @@ python3 tools/parity_inventory.py --upstream "$PINNED_UPSTREAM" \
   --datafix-saved-slice --probe datafix --gate observe --report target/datafix-slice.json
 ```
 
-All 62 accepted cases match both references: 14 forced-chunk ticket cases,
+On the `faf2c24c` reference, all 73 accepted cases match both axes: 14 forced-chunk ticket cases,
 11 raids, 7 borders, 5 random-sequence files, 3 map indexes, 16 level metadata
-cases and 6 structure indexes. The other 1,639 remain outside this slice.
+cases, 6 structure indexes and 11 POI chunks. The other 1,628 remain outside
+this slice.
 This excludes compressed binary input, pre-4292 level data, file-layout
 changes and any live world migration.
 

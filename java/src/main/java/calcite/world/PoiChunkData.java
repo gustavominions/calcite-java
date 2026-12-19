@@ -58,21 +58,22 @@ public final class PoiChunkData {
     public static Decoded readCurrent(int minSection, int sectionCount, CompoundTag root) {
         if (root != null && ChunkSidecarNbt.version(root, -1) != MinecraftProtocol.DATA_VERSION)
             throw new IllegalArgumentException("POI chunk needs its originating version or an explicit conversion");
-        return decode(minSection, sectionCount, root, MinecraftProtocol.DATA_VERSION);
+        return decode(minSection, sectionCount, root);
     }
 
     static Decoded readOracle(int minSection, int sectionCount, CompoundTag root) {
-        return decode(minSection, sectionCount, root, root == null ? MinecraftProtocol.DATA_VERSION : ChunkSidecarNbt.version(root, 1945));
+        return decode(minSection, sectionCount, root == null ? null : upgrade(root, storedVersion(root)));
     }
 
-    private static Decoded decode(int minSection, int sectionCount, CompoundTag root, int version) {
+    private static Decoded decode(int minSection, int sectionCount, CompoundTag root) {
         checkSections(minSection, sectionCount);
         var log = new ArrayList<EntityChunkData.Diagnostic>();
-        var input = inputSections(root, version);
+        var input = root != null && root.children().get("Sections") instanceof CompoundTag sections
+                ? sections.children() : Map.<String, Tag>of();
         var partial = new Partial[sectionCount];
         for (int i = 0; i < sectionCount; i++) {
             Tag tag = input.get(Integer.toString(minSection + i));
-            if (tag != null) partial[i] = parseSection(upgradeSection(tag, version), log);
+            if (tag != null) partial[i] = parseSection(tag, log);
         }
         var decoded = new HashMap<Integer,Section>();
         // In the original, all codec diagnostics precede the registration warnings.
@@ -89,30 +90,44 @@ public final class PoiChunkData {
             throw new IllegalArgumentException("world POI sections must be inside Y -2032 to 2032");
     }
 
-    private static Map<String,Tag> inputSections(CompoundTag root, int version) {
-        if (root == null) return Map.of();
-        if (version < 1946) {
-            var sections = new HashMap<String,Tag>();
-            for (int i = 0; i < 16; i++) {
-                String key = Integer.toString(i);
-                if (root.children().containsKey(key))
-                    sections.put(key, new CompoundTag(Map.of("Records", root.children().get(key))));
-            }
-            return sections;
-        }
-        return root.children().get("Sections") instanceof CompoundTag sections ? sections.children() : Map.of();
+    public static int storedVersion(CompoundTag root) {
+        return ChunkSidecarNbt.version(root, 1945);
     }
 
-    private static Tag upgradeSection(Tag original, int version) {
-        if (version >= 3097 || !(original instanceof CompoundTag fields)) return original;
+    /** Applies the on-disk POI fixes without discarding unrecognized root, section or record fields. */
+    public static CompoundTag upgrade(CompoundTag root, int version) {
+        if (version >= MinecraftProtocol.DATA_VERSION) return root;
+        var fields = new HashMap<>(root.children());
+        if (version < 1946) {
+            var sections = new HashMap<String, Tag>();
+            for (int i = 0; i < 16; i++) {
+                String key = Integer.toString(i);
+                Tag records = fields.remove(key);
+                if (records != null) sections.put(key, new CompoundTag(Map.of("Records", records)));
+            }
+            fields.put("Sections", new CompoundTag(sections));
+        }
+        // Calx compares these three fix keys using signed 32-bit version arithmetic.
+        int sourceKey = version * 10;
+        if (sourceKey < 30970 && fields.get("Sections") instanceof CompoundTag sections) {
+            var converted = new HashMap<String, Tag>();
+            sections.children().forEach((key, value) -> converted.put(key, upgradeSection(value, sourceKey)));
+            fields.put("Sections", new CompoundTag(converted));
+        }
+        fields.put("DataVersion", new IntTag(MinecraftProtocol.DATA_VERSION));
+        return new CompoundTag(fields);
+    }
+
+    private static Tag upgradeSection(Tag original, int sourceKey) {
+        if (!(original instanceof CompoundTag fields)) return original;
         var converted = new HashMap<String,Tag>(fields.children());
-        if (version < 2218) converted.remove("Valid");
+        if (sourceKey < 22180) converted.remove("Valid");
         if (converted.get("Records") instanceof ListTag old) {
             var records = new ArrayList<Tag>();
             for (Tag entry : ChunkSidecarNbt.elements(old)) {
                 if (!(entry instanceof CompoundTag c) || !(c.children().get("type") instanceof StringTag type)) continue;
                 if (type.value().equals(BASE + "unemployed") || type.value().equals(BASE + "nitwit")) continue;
-                if (version < 2209 && (BASE + "bee_hive").equals(prefixed(type.value()))) {
+                if (sourceKey < 22090 && (BASE + "bee_hive").equals(prefixed(type.value()))) {
                     var renamed = new HashMap<>(c.children());
                     renamed.put("type", new StringTag(BASE + "beehive"));
                     records.add(new CompoundTag(renamed));

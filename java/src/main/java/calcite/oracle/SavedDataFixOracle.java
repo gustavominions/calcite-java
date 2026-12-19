@@ -2,11 +2,14 @@ package calcite.oracle;
 
 import calcite.wire.MinecraftProtocol;
 import calcite.wire.NbtCodec.CompoundTag;
+import calcite.wire.NbtCodec.IntTag;
 import calcite.world.CommandSnbtPrefix;
 import calcite.world.LegacyLevelMetadataPacking;
+import calcite.world.PoiChunkData;
 import calcite.world.SavedDataMigration;
 import calcite.world.SavedStructureIndexMigration;
 
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -26,6 +29,15 @@ final class SavedDataFixOracle {
         if (type.equals("level")) {
             var decoded = decode(input, blobs);
             var fixed = LegacyLevelMetadataPacking.upgradeLevelTail(decoded.root(), decoded.version());
+            return Map.of("snbt", CommandSnbtPrefix.print(fixed));
+        }
+        if (type.equals("poi_chunk")) {
+            var decoded = decode(input, blobs);
+            var fixed = PoiChunkData.upgrade(decoded.root(), decoded.version());
+            var stampOnly = new HashMap<>(decoded.root().children());
+            stampOnly.put("DataVersion", new IntTag(MinecraftProtocol.DATA_VERSION));
+            if (fixed == decoded.root() || fixed.children().equals(stampOnly))
+                throw new UnsupportedOperationException("no historical POI section or record migration");
             return Map.of("snbt", CommandSnbtPrefix.print(fixed));
         }
         if (type.equals("saved_data_structure_feature_indices")) {
@@ -56,7 +68,7 @@ final class SavedDataFixOracle {
         if (!(parsed.value() instanceof CompoundTag root))
             throw new IllegalArgumentException("`snbt` must be a compound");
 
-        int version = SavedDataMigration.version(root);
+        int version = "poi_chunk".equals(input.get("type")) ? PoiChunkData.storedVersion(root) : SavedDataMigration.version(root);
         if (input.containsKey("version")) {
             if (!(input.get("version") instanceof String value)) throw new IllegalArgumentException("`version` must be a string");
             try {
