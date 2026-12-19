@@ -314,9 +314,9 @@ public final class PreparedCohortService {
                                     for(var slotView:gates.snapshot()){
                                         var viewer=slotView.owner;
                                         if(viewer==null||viewer==owner||slotView.closed||slotView.finished)continue;
-                                        var listener=viewer.peerState().orElse(null);
-                                        if(listener==null||!source.dimension().equals(listener.dimension()))continue;
-                                        var at=source.motion().position();var ear=listener.motion().position();
+                                        var listeningPeer=viewer.peerState().orElse(null);
+                                        if(listeningPeer==null||!source.dimension().equals(listeningPeer.dimension()))continue;
+                                        var at=source.motion().position();var ear=listeningPeer.motion().position();
                                         double dx=at.x()-ear.x(),dy=at.y()-ear.y(),dz=at.z()-ear.z();
                                         if(dx*dx+dy*dy+dz*dz<16*16)viewer.sendTransientPeer(body);
                                     }
@@ -330,11 +330,11 @@ public final class PreparedCohortService {
                                                 owner.attackResident(request.entity());
                                             else {
                                                 var sound=owner.interactResident(request.entity(),request.hand());
-                                                if(sound!=null)for(var listener:gates.snapshot()){
-                                                    if(listener.owner==null||listener.closed||listener.owner==owner)continue;
-                                                    var peer=listener.owner.peerState().orElse(null);
+                                                if(sound!=null)for(var viewingSlot:gates.snapshot()){
+                                                    if(viewingSlot.owner==null||viewingSlot.closed||viewingSlot.owner==owner)continue;
+                                                    var peer=viewingSlot.owner.peerState().orElse(null);
                                                     if(peer!=null&&peer.dimension().equals(source.dimension())&&sound.audible(peer.motion().position()))
-                                                        listener.owner.sendPeer(List.of(sound.packet()));
+                                                        viewingSlot.owner.sendPeer(List.of(sound.packet()));
                                                 }
                                             }
                                         }
