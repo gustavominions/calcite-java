@@ -1,8 +1,11 @@
 package calcite.world;
 
+import calcite.wire.MinecraftProtocol;
 import calcite.wire.NbtCodec.CompoundTag;
+import calcite.wire.NbtCodec.IntArrayTag;
 import calcite.wire.NbtCodec.IntTag;
 import calcite.wire.NbtCodec.StringTag;
+import calcite.wire.NbtCodec.Tag;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
@@ -57,11 +60,62 @@ public final class ItemEntityAnvilEmptyTest {
                             Map.of(first,List.of(),far,List.of(marker)),124,writes::incrementAndGet),"changed before save");
             check(writes.get()==2 && Files.notExists(entities.resolve("r.2.0.mca")),"stale clear does not publish another slot");
             batchesAroundClear(world.resolve("batch"));
+            omittedEntityList(world.resolve("omitted-list"));
             System.out.println("entity sidecar checkpoint: empty-slot preflight and Calx clear-separated region batches");
         }finally{
             try(var files=Files.walk(world)){
                 for(var file:files.sorted(Comparator.reverseOrder()).toList())Files.delete(file);
             }
+        }
+    }
+
+    private static void omittedEntityList(Path directory)throws Exception {
+        var record=new ChunkPos(-1,0);
+        var neighbor=new ChunkPos(-2,0);
+        var marker=new StringTag("retained");
+        var fields=new LinkedHashMap<String,Tag>();
+        fields.put("DataVersion",new IntTag(MinecraftProtocol.DATA_VERSION));
+        fields.put("Position",new IntArrayTag(new int[]{record.x(),record.z()}));
+        fields.put("extra",marker);
+        var original=new CompoundTag(fields);
+        var resident=new CompoundTag(Map.of("id",new StringTag("minecraft:pig")));
+        var store=new ItemEntityAnvil(directory);
+        try (var region=AnvilRegionFile.open(directory,-1,0,true)) {
+            region.write(record,ChunkSidecarNbt.write(original),AnvilCompression.GZIP,17);
+            region.write(neighbor,ChunkSidecarNbt.write(EntityChunkData.writeCurrent(neighbor,List.of(resident))),
+                    AnvilCompression.DEFLATE,19);
+        }
+        byte[] old=framed(directory,record), sibling=framed(directory,neighbor);
+        var saved=store.read(record);
+        check(saved.digest().isPresent() && saved.entities().isEmpty() && saved.root().equals(original),
+                "omitted Entities is empty, but still has an existing Anvil frame");
+        check(Arrays.equals(old,framed(directory,record)),"opening an empty record does not normalize it on disk");
+        var writes=new AtomicInteger();
+        check(!store.initializeIfAbsent(record,List.of(resident),23,writes::incrementAndGet) && writes.get()==0,
+                "generated entities do not overwrite an existing empty record");
+        store.write(Map.of(record,saved),Map.of(record,List.of(resident)),29,writes::incrementAndGet);
+        check(writes.get()==1,"owner can write entities into the existing validated slot");
+
+        var reopened=new ItemEntityAnvil(directory).read(record);
+        check(reopened.entities().equals(List.of(resident)) && marker.equals(reopened.root().children().get("extra")),
+                "written entity and saved root metadata survive reopen");
+        try(var region=AnvilRegionFile.openReadOnly(directory,-1,0)){
+            check(region.timestamp(record)==29 && region.timestamp(neighbor)==19,"only the edited timestamp advances");
+            check(Arrays.equals(region.readInlineRecord(neighbor).orElseThrow(),sibling),"adjacent compressed frame unchanged");
+        }
+        writeFixture(directory,record,fields,"Entities",new IntTag(0));
+        rejects(()->store.read(record),"unsafe entity sidecar");
+        writeFixture(directory,record,fields,"Position",new IntArrayTag(new int[]{10,10}));
+        rejects(()->store.read(record),"unsafe entity sidecar");
+        writeFixture(directory,record,fields,"DataVersion",new IntTag(MinecraftProtocol.DATA_VERSION+1));
+        rejects(()->store.read(record),"unsupported entity sidecar");
+    }
+
+    private static void writeFixture(Path directory,ChunkPos pos,Map<String,Tag> source,String key,Tag invalid) throws IOException {
+        var changed=new LinkedHashMap<>(source);
+        changed.put(key,invalid);
+        try(var region=AnvilRegionFile.open(directory,pos.regionX(),pos.regionZ(),true)) {
+            region.write(pos,ChunkSidecarNbt.write(new CompoundTag(changed)),AnvilCompression.DEFLATE,31);
         }
     }
 

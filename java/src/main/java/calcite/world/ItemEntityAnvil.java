@@ -46,10 +46,12 @@ public final class ItemEntityAnvil {
         if (!(named.tag() instanceof CompoundTag root)) throw new IOException("entity sidecar root is not a compound");
         try {
             var decoded = EntityChunkData.readCurrent(pos, root);
-            if (decoded.placement() != EntityChunkData.Placement.RIGHT || !decoded.diagnostics().isEmpty()
-                    || !(root.children().get("Entities") instanceof ListTag list)
-                    || list.elements().size() != decoded.entities().size()
-                    || (!list.elements().isEmpty() && list.elementType() != 10))
+            Tag members = root.children().get("Entities");
+            // Native EntityStorage loads an omitted list as empty. The enclosing slot still exists.
+            boolean typed = members == null || members instanceof ListTag list
+                    && list.elements().size() == decoded.entities().size()
+                    && (list.elements().isEmpty() || list.elementType() == 10);
+            if (decoded.placement() != EntityChunkData.Placement.RIGHT || !decoded.diagnostics().isEmpty() || !typed)
                 throw new IOException("unsafe entity sidecar at " + pos);
             return new Snapshot(pos, Optional.of(SavedWorldWritePlan.digest(bytes)), root, decoded.entities());
         } catch (IllegalArgumentException invalid) { throw new IOException("unsupported entity sidecar at " + pos, invalid); }
