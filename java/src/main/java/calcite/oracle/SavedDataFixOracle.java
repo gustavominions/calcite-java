@@ -1,8 +1,10 @@
 package calcite.oracle;
 
 import calcite.wire.MinecraftProtocol;
+import calcite.wire.NbtCodec;
 import calcite.wire.NbtCodec.CompoundTag;
 import calcite.wire.NbtCodec.IntTag;
+import calcite.wire.PacketReader;
 import calcite.world.CommandSnbtPrefix;
 import calcite.world.HistoricalPlayerMigration;
 import calcite.world.HistoricalScoreboard;
@@ -14,10 +16,15 @@ import calcite.world.SavedDataMigration;
 import calcite.world.SavedBossEventsMigration;
 import calcite.world.SavedStructureIndexMigration;
 
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.zip.GZIPInputStream;
 
 /** Replays detached level and saved-data migrations without reading or writing world files. */
 final class SavedDataFixOracle {
@@ -114,18 +121,23 @@ final class SavedDataFixOracle {
     }
 
     static Input decode(Map<String, Object> input, List<byte[]> blobs,int maxChars) {
-        if (!INPUT.containsAll(input.keySet()) || !input.containsKey("snbt"))
-            throw new UnsupportedOperationException("outside the SNBT saved-data migration slice");
-        if (!blobs.isEmpty()) throw new IllegalArgumentException("saved-data SNBT takes no blobs");
-        if (!(input.get("snbt") instanceof String text)) throw new IllegalArgumentException("`snbt` must be a string");
-        if (text.length() > maxChars) throw new IllegalArgumentException("saved-data SNBT exceeds slice bounds");
-
-        var parsed = CommandSnbtPrefix.read(text, 0)
-                .orElseThrow(() -> new IllegalArgumentException("`snbt` doesn't parse"));
-        if (parsed.value() == null || !text.substring(parsed.end()).isBlank())
-            throw new IllegalArgumentException("`snbt` doesn't parse");
-        if (!(parsed.value() instanceof CompoundTag root))
-            throw new IllegalArgumentException("`snbt` must be a compound");
+        if (!INPUT.containsAll(input.keySet()))
+            throw new UnsupportedOperationException("outside the saved-data migration slice");
+        CompoundTag root;
+        if (input.containsKey("snbt")) {
+            if (!(input.get("snbt") instanceof String text)) throw new IllegalArgumentException("`snbt` must be a string");
+            if (text.length() > maxChars) throw new IllegalArgumentException("saved-data SNBT exceeds slice bounds");
+            var parsed = CommandSnbtPrefix.read(text, 0)
+                    .orElseThrow(() -> new IllegalArgumentException("`snbt` doesn't parse"));
+            if (parsed.value() == null || !text.substring(parsed.end()).isBlank())
+                throw new IllegalArgumentException("`snbt` doesn't parse");
+            if (!(parsed.value() instanceof CompoundTag compound))
+                throw new IllegalArgumentException("`snbt` must be a compound");
+            root = compound;
+        } else {
+            if (blobs.size() != 1) throw new IllegalArgumentException("the data is one blob");
+            root = readBlob(blobs.getFirst());
+        }
 
         int version = "poi_chunk".equals(input.get("type")) ? PoiChunkData.storedVersion(root) : SavedDataMigration.version(root);
         if (input.containsKey("version")) {
@@ -138,5 +150,43 @@ final class SavedDataFixOracle {
             }
         }
         return new Input(root, version);
+    }
+
+    private static CompoundTag readBlob(byte[] compressed) {
+        var limits = NbtCodec.DEFAULT_LIMITS;
+        if (compressed.length > limits.bytes()) throw new UnsupportedOperationException("saved-data blob exceeds slice bounds");
+        try (var gzip = new GZIPInputStream(new ByteArrayInputStream(compressed))) {
+            byte[] page = new byte[8192];
+            int used = 0;
+            while (true) {
+                IOException tail = null;
+                while (used < page.length) {
+                    int n;
+                    try { n = gzip.read(page, used, page.length - used); }
+                    catch (IOException invalidTail) { tail = invalidTail; break; }
+                    if (n < 0) break;
+                    used += n;
+                }
+                // NbtIo stops after the named root; an unread tail isn't part of that root.
+                NbtCodec.Named root = null;
+                try { root = NbtCodec.readNamedPrefix(new PacketReader(ByteBuffer.wrap(page,0,used)),limits); }
+                catch (IOException incomplete) {
+                    if (tail != null) throw tail;
+                    if (used < page.length) throw incomplete;
+                    if (page.length == limits.bytes())
+                        throw new UnsupportedOperationException("saved-data root exceeds slice bounds");
+                    page = Arrays.copyOf(page,Math.min(limits.bytes(),page.length * 2));
+                }
+                if (root != null) {
+                    if (!(root.tag() instanceof CompoundTag compound))
+                        throw new IOException("Root tag must be a named compound tag");
+                    return compound;
+                }
+            }
+        } catch (IOException unreadable) {
+            String message = unreadable.getMessage();
+            throw new IllegalArgumentException("the blob doesn't read: " + unreadable.getClass().getName()
+                    + (message == null ? "" : ": " + message), unreadable);
+        }
     }
 }

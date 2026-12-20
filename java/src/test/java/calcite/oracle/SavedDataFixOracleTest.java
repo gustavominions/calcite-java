@@ -19,7 +19,10 @@ public final class SavedDataFixOracleTest {
                 "{data:{sequences:{seed:9L}}}");
         for (String type : List.of("player", "chunk", "stats", "saved_data_scoreboard", "saved_data_weather"))
             unsupported(Map.of("type", type, "snbt", "{}"));
-        unsupported(Map.of("type", "saved_data_raids"));
+        try {
+            SavedDataFixOracle.run(Map.of("type", "saved_data_raids"), List.of());
+            throw new AssertionError("accepted datafix without SNBT or a blob");
+        } catch (IllegalArgumentException expected) { }
         unsupported(Map.of("type", "saved_data_raids", "snbt", "{}", "dimension", "minecraft:overworld"));
         try {
             SavedDataFixOracle.run(Map.of("type", "saved_data_raids", "snbt", "{} {}"), List.of());
