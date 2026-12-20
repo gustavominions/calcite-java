@@ -422,9 +422,11 @@ public final class LiveItemEntities {
     private long nextResidentSoundSeed(){return RegionCounters.mix(soundSeeds+=RegionCounters.GOLDEN);}
     /** Reserve ordinary drops and experience before applying a lethal resident strike. */
     Runnable prepareMobStrike(LiveResidentMobs.Target target,float damage,Vec3 source)throws IOException{
-        check();if(damage<=0||!mobs.canTakeOrdinaryStrike(target))return null;
+        check();
+        var strike=mobs.planStrike(target,damage);
+        if(strike==null)return null;
         var at=target.position();var random=java.util.concurrent.ThreadLocalRandom.current();
-        boolean lethal=mobs.afterArmor(target,damage)>=target.health();
+        boolean lethal=strike.dealt()>=target.health();
         BlockDrops drops=null;Runnable xp=()->{};
         if(lethal&&!target.baby()){
             var loot=new ArrayList<Stack>();
@@ -453,7 +455,7 @@ public final class LiveItemEntities {
         }
         var reserved=drops;var award=xp;
         return ()->{
-            check();float health=mobs.damage(target,damage,source);
+            check();float health=mobs.damage(strike,source);
             if(health<=0&&reserved!=null){reserved.commit();award.run();}
             pendingTransfers=true;
         };

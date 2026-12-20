@@ -51,12 +51,11 @@ final class LiveResidentMobTracker {
                     if(nameChanged)fields.add(name(mob));
                     out.add(PlayEntityMetadata.write(new PlayEntityMetadata.Update(mob.entity(),fields)));
                 }
-                if(old.health()!=mob.health()){
-                    if(old.health()>0&&mob.health()<=0)out.add(PlayJoinBootstrap.writeEntityEvent(
-                            new PlayJoinBootstrap.EntityEvent(mob.entity(),(byte)3)));
-                    else if(mob.health()<old.health())out.add(PlayJoinBootstrap.writeEntityEvent(
+                if(old.health()>0&&mob.health()<=0)out.add(PlayJoinBootstrap.writeEntityEvent(
+                        new PlayJoinBootstrap.EntityEvent(mob.entity(),(byte)3)));
+                else if(mob.health()>0&&old.hurtSequence()!=mob.hurtSequence())
+                    out.add(PlayJoinBootstrap.writeEntityEvent(
                             new PlayJoinBootstrap.EntityEvent(mob.entity(),(byte)2)));
-                }
                 if(old.hearts()!=mob.hearts())out.add(PlayJoinBootstrap.writeEntityEvent(
                         new PlayJoinBootstrap.EntityEvent(mob.entity(),(byte)18)));
                 if(old.grazing()!=mob.grazing())out.add(PlayJoinBootstrap.writeEntityEvent(
