@@ -90,27 +90,32 @@ public final class LiveBlockUseIngress {
         placement=Objects.requireNonNull(handler);
     }
 
-    /** The use-item packet raycasts fluids for an empty bucket. */
+    /** Instant snowball use and the main-hand bucket raycast. */
     boolean bucketInAir(Hand hand,Snapshot current,Consumer<byte[]> send,Predicate<calcite.world.ChunkPos> visible){
         check();
-        if(hand!=Hand.MAIN||inventory.held()==null||!current.loaded()||current.awaitingTeleport()
-                ||!current.profile().body().alive())return false;
+        if(hand==null||!current.loaded()||current.awaitingTeleport()||!current.profile().body().alive())return false;
         var mode=current.profile().mode();
-        if(mode!=calcite.game.AuthoritativeMovement.Mode.SURVIVAL&&mode!=calcite.game.AuthoritativeMovement.Mode.CREATIVE)return false;
-        var held=inventory.held();
-        if(inventory.cooling(held))return false;
+        if(mode==calcite.game.AuthoritativeMovement.Mode.SPECTATOR)return false;
+        var carried=inventory.inventory();
+        int slot=hand==Hand.OFF?45:36+inventory.selected();
+        var held=carried.menuSlot(slot);
+        if(held==null||inventory.cooling(held))return false;
         if(StockItemData.name(held.item()).equals("minecraft:snowball")){
             if(items==null)return false;
             try{
                 if(!items.launchSnowball(playerId,held,current,java.util.concurrent.ThreadLocalRandom.current()))return false;
             }catch(IOException failure){throw new UncheckedIOException(failure);}
-            if(mode!=calcite.game.AuthoritativeMovement.Mode.CREATIVE&&!inventory.consumeHeld(held))
-                throw new IllegalStateException("snowball changed during launch");
+            inventory.countUsed(held.item());
+            if(mode!=calcite.game.AuthoritativeMovement.Mode.CREATIVE){
+                if(!Objects.equals(carried.menuSlot(slot),held))
+                    throw new IllegalStateException("snowball changed during launch");
+                carried.setMenuSlot(slot,held.count()==1?null:new Stack(held.item(),held.count()-1,held.patch()));
+            }
             inventory.startUseCooldown(held,send);
             send.accept(inventory.contentPacket());
             return true;
         }
-        if(!buckets.supports(held))return false;
+        if(hand!=Hand.MAIN||mode==calcite.game.AuthoritativeMovement.Mode.ADVENTURE||!buckets.supports(held))return false;
         var body=current.profile().body();
         var feet=current.position();
         var from=new calcite.game.Vec3(feet.x(),feet.y()+body.pose().eyeHeight(body.scale()),feet.z());
