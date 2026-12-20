@@ -91,7 +91,7 @@ final class LiveResidentMobs {
                   boolean baby) {}
     record Attack(long serial,int attacker,UUID target,Vec3 position,float damage) {}
     record Death(int entity,UUID uuid) {}
-    record Spawn(int entity,UUID uuid,String type,Vec3 position,float yaw,int color,boolean baby,String variant) {}
+    record Spawn(int entity,UUID uuid,String type,Vec3 position,float yaw,int color,boolean baby,String variant,boolean ground) {}
     private record Player(int entity,Vec3 position,Aabb box) {}
     private static final class Mob {
         final int id;final UUID uuid;final String name;final Type type;final CompoundTag original;
@@ -200,13 +200,13 @@ final class LiveResidentMobs {
         return reserve(name,pos,yaw,color,false);
     }
     Spawn reserve(String name,Vec3 pos,float yaw,int color,boolean baby)throws IOException{
-        return reserve(name,pos,yaw,color,baby,null);
+        return reserve(name,pos,yaw,color,baby,null,true);
     }
-    private Spawn reserve(String name,Vec3 pos,float yaw,int color,boolean baby,String variant)throws IOException{
+    private Spawn reserve(String name,Vec3 pos,float yaw,int color,boolean baby,String variant,boolean ground)throws IOException{
         if(type(name)==null)return null;
         UUID uuid=uuids.get();int id=ids.getAsInt();
         if(uuid==null||id<0||mobs.containsKey(uuid))throw new IOException("invalid spawned mob identity");
-        return new Spawn(id,uuid,name,pos,yaw,color,baby,variant);
+        return new Spawn(id,uuid,name,pos,yaw,color,baby,variant,ground);
     }
     boolean spawn(Spawn spawn){
         String name=spawn.type();Vec3 pos=spawn.position();float yaw=spawn.yaw();int color=spawn.color();
@@ -217,11 +217,11 @@ final class LiveResidentMobs {
         fields.put("Pos",vector(pos));fields.put("Motion",vector(new Vec3(0,0,0)));
         fields.put("Rotation",new ListTag(5,List.of(new FloatTag(yaw),new FloatTag(0))));
         fields.put("Health",new FloatTag(type.health()));fields.put("PersistenceRequired",new ByteTag((byte)0));
-        fields.put("OnGround",new ByteTag((byte)1));fields.put("Age",new IntTag(spawn.baby()?-24000:0));
+        fields.put("OnGround",new ByteTag((byte)(spawn.ground()?1:0)));fields.put("Age",new IntTag(spawn.baby()?-24000:0));
         if(name.equals("minecraft:sheep"))fields.put("Color",new ByteTag((byte)color));
         if(spawn.variant()!=null)fields.put("variant",new StringTag(spawn.variant()));
         var m=new Mob(id,uuid,name,type,new CompoundTag(fields),pos,new Vec3(0,0,0),type.health(),color);
-        m.yaw=yaw;m.ground=true;
+        m.yaw=yaw;m.ground=spawn.ground();
         mobs.put(uuid,m);dirty.add(m.column());return true;
     }
     List<Vec3> playerPositions(){return nearbyPlayers.values().stream().map(Player::position).toList();}
@@ -458,7 +458,7 @@ final class LiveResidentMobs {
                     (mob.growthRandom.nextBoolean()?mob.appearance:other.appearance).variant();
             int amount=world.mobDrops()?1+mob.growthRandom.nextInt(7):0;
             int color=mob.name.equals("minecraft:sheep")?offspringColor(mob.color,other.color):mob.color;
-            var child=reserve(mob.name,mob.pos,0,color,true,variant);
+            var child=reserve(mob.name,mob.pos,0,color,true,variant,false);
             boolean accepted=child!=null&&breedingGate.test(new LiveItemEntities.NaturalSpawn(
                     child.entity(),child.uuid(),child.type(),child.position(),child.yaw(),mob.type.health(),true));
             if(accepted){

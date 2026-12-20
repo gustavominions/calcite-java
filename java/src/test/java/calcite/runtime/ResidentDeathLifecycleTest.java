@@ -187,7 +187,12 @@ public final class ResidentDeathLifecycleTest {
         class Pasture extends Air {
             double partnerY=64;
             boolean approach;
+            int calfMoves;
             @Override public boolean mobDrops(){return false;}
+            @Override public LiveItemEntities.Move moveBody(Vec3 at,Vec3 motion,double width,double height){
+                if(width==.45f&&height==.7f)calfMoves++;
+                return move(at,motion);
+            }
             @Override public LiveItemEntities.Move move(Vec3 at,Vec3 motion){
                 var placed=at;
                 if(at.x()==5.5)placed=new Vec3(at.x(),partnerY,at.z());
@@ -208,17 +213,34 @@ public final class ResidentDeathLifecycleTest {
         equal(residents.mobViews().getFirst().yaw(),90F);
         equal(residents.mobViews().size(),3); // exactly 3 blocks away is not close enough
         world.approach=true;
-        for(int tick=71;tick<=76;tick++)residents.tick(List.of(COLUMN),tick,2);
+        int born=70;
+        while(born<76&&residents.mobViews().size()==3)residents.tick(List.of(COLUMN),++born,2);
         equal(residents.mobViews().size(),4);
         var calf=residents.mobViews().getLast();
         equal(calf.baby(),true);
+        equal(calf.ground(),false);
         equal(calf.position(),new Vec3(4.25,64,.5));
+        equal(calf.velocity(),new Vec3(0,0,0));
+        equal(world.calfMoves,0);
         equal(residents.orbViews(),List.of());
-        residents.flush(76,()->{});
+        residents.flush(born,()->{});
+        equal(field(store,calf.uuid(),"OnGround"),new ByteTag((byte)0));
+        equal(field(store,calf.uuid(),"Age"),new IntTag(-24000));
+        equal(field(store,parent,"Age"),new IntTag(5999));
+        equal(field(store,replacement,"Age"),new IntTag(5999));
         equal(field(store,parent,"InLove"),new IntTag(0));
         equal(field(store,replacement,"InLove"),new IntTag(0));
         equal(field(store,original,"Age"),new IntTag(0));
         equal(((IntTag)field(store,original,"InLove")).value()>0,true);
+        residents.tick(List.of(),born+1,2);
+        equal(residents.mobViews().getLast().ground(),false);
+        equal(world.calfMoves,0);
+        residents.tick(List.of(COLUMN),born+2,2);
+        equal(residents.mobViews().getLast().ground(),true);
+        equal(world.calfMoves,1);
+        residents.flush(born+2,()->{});
+        equal(field(store,calf.uuid(),"Age"),new IntTag(-23999));
+        equal(field(store,calf.uuid(),"OnGround"),new ByteTag((byte)1));
     }
 
     private static CompoundTag breedingCow(UUID id,double x,boolean noAi)throws Exception {
