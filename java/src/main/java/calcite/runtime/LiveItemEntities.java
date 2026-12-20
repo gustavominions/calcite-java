@@ -316,7 +316,7 @@ public final class LiveItemEntities {
         for(var item:views())if(item.entity()==entity)return Optional.of(new EntityState(entity,item.uuid(),
                 "minecraft:item",item.position(),item.velocity(),item.yaw(),items.get(item.uuid()).rotation.pitch(),0,item.onGround()?1:0));
         for(var orb:orbs.views())if(orb.entity()==entity)return Optional.of(new EntityState(entity,orb.uuid(),
-                "minecraft:experience_orb",orb.position(),orb.velocity(),orb.yaw(),0,0,orb.ground()?1:0));
+                "minecraft:experience_orb",orb.position(),orb.velocity(),orb.yaw(),orb.pitch(),0,orb.ground()?1:0));
         for(var rocket:fireworks.views())if(rocket.entity()==entity)return Optional.of(new EntityState(entity,rocket.uuid(),
                 "minecraft:firework_rocket",rocket.position(),rocket.velocity(),rocket.yaw(),rocket.pitch(),0,0));
         for(var ball:snowballs.views())if(ball.entity()==entity)return Optional.of(new EntityState(entity,ball.uuid(),

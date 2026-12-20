@@ -18,13 +18,14 @@ import java.util.function.Supplier;
 
 /** Experience residents sharing the loose-item entity sidecar owner. */
 final class LiveExperienceOrbs {
-    record View(int entity,UUID uuid,Vec3 position,Vec3 velocity,float yaw,boolean ground,int value,boolean noGravity) {}
+    record View(int entity,UUID uuid,Vec3 position,Vec3 velocity,float yaw,float pitch,boolean ground,int value,boolean noGravity) {}
     record Pickup(long serial,UUID uuid,int entity,int collector) {}
-    private record Resident(ExperienceOrb orb,CompoundTag original) {
+    private record Resident(ExperienceOrb orb,CompoundTag original,float pitch) {
         ChunkPos column(){var p=orb.position();return ChunkPos.containing(p.x(),p.z());}
         CompoundTag save(){
             var fields=new LinkedHashMap<String,Tag>(original.children());
             orb.saveMotionFields(fields);orb.saveTickFields(fields);
+            fields.put("Rotation",new ResidentRotation(orb.spin(),pitch).save());
             fields.put("OnGround",new ByteTag((byte)(orb.onGround()?1:0)));
             return new CompoundTag(fields);
         }
@@ -49,18 +50,17 @@ final class LiveExperienceOrbs {
     boolean load(CompoundTag tag,ChunkPos expected)throws IOException {
         var f=tag.children();
         if(!new StringTag("minecraft:experience_orb").equals(f.get("id")))return false;
-        Vec3 p=LiveItemEntities.vector(f.get("Pos")),v=LiveItemEntities.vector(f.get("Motion"));
+        Vec3 p=LiveItemEntities.vector(f.get("Pos")),v=LiveItemEntities.savedMotion(f.get("Motion"));
+        var rotation=ResidentRotation.load(f.get("Rotation"));
         UUID uuid=LiveItemEntities.uuid(f.get("UUID"));
-        if(p==null||v==null||uuid==null||!ChunkPos.containing(p.x(),p.z()).equals(expected))return false;
+        if(p==null||v==null||rotation==null||uuid==null||!ChunkPos.containing(p.x(),p.z()).equals(expected))return false;
         int id=ids.getAsInt();if(id<0||orbs.containsKey(uuid))throw new IOException("duplicate or invalid orb identity");
-        float yaw=f.get("Rotation") instanceof ListTag r&&!r.elements().isEmpty()
-                &&r.elements().getFirst() instanceof FloatTag n?n.value():0;
         boolean floating=EntityNumbers.byteOr(f.get("NoGravity"),0)!=0;
-        var orb=ExperienceOrb.restoreAirborne(id,uuid,yaw,p,v,new ExperienceOrb.Saved(
+        var orb=ExperienceOrb.restoreAirborne(id,uuid,rotation.yaw(),p,v,new ExperienceOrb.Saved(
                 EntityNumbers.shortOr(f.get("Health"),5),EntityNumbers.shortOr(f.get("Age"),0),
                 EntityNumbers.shortOr(f.get("Value"),0),EntityNumbers.intOr(f.get("Count"),1)),floating);
-        orb.restoreGround(f.get("OnGround") instanceof ByteTag b&&b.value()!=0);
-        orbs.put(uuid,new Resident(orb,tag));return true;
+        orb.restoreGround(EntityNumbers.byteOr(f.get("OnGround"),0)!=0);
+        orbs.put(uuid,new Resident(orb,tag,rotation.pitch()));return true;
     }
     /** Stage all denominations before changing the player's inventory or life state. */
     Runnable prepareAward(Vec3 position,int amount)throws IOException {
@@ -78,11 +78,11 @@ final class LiveExperienceOrbs {
             var initial=new LinkedHashMap<String,Tag>();
             initial.put("id",new StringTag("minecraft:experience_orb"));
             initial.put("UUID",LiveItemEntities.uuidTag(uuid));
-            initial.put("Rotation",new ListTag(5,List.of(new FloatTag(orb.spin()),new FloatTag(0))));
+            initial.put("Rotation",new ResidentRotation(orb.spin(),0).save());
             initial.put("Air",new ShortTag((short)300));initial.put("Fire",new ShortTag((short)-1));
             initial.put("Invulnerable",new ByteTag((byte)0));initial.put("PortalCooldown",new IntTag(0));
             initial.put("fall_distance",new DoubleTag(0));
-            staged.add(new Resident(orb,new CompoundTag(initial)));
+            staged.add(new Resident(orb,new CompoundTag(initial),0));
         }
         return ()->{for(var r:staged)orbs.put(r.orb.uuid(),r);if(!staged.isEmpty())dirty.add(at);};
     }
@@ -125,15 +125,18 @@ final class LiveExperienceOrbs {
         var found=orbs.values().stream().filter(r->!r.orb.removed()&&contact.intersects(r.orb.box())).toList();
         if(found.isEmpty())return java.util.Optional.empty();
         var r=found.get(java.util.concurrent.ThreadLocalRandom.current().nextInt(found.size()));
-        var view=view(r.orb);r.orb.consumeOne();dirty.add(r.column());
+        var view=view(r);r.orb.consumeOne();dirty.add(r.column());
         collections.addLast(new Pickup(++serial,view.uuid(),view.entity(),collector));
         if(collections.size()>4096)collections.removeFirst();
         if(r.orb.removed())orbs.remove(r.orb.uuid());
         return java.util.Optional.of(view);
     }
     List<Pickup> collections(){return List.copyOf(collections);}
-    List<View> views(){return orbs.values().stream().filter(r->!r.orb.removed()).map(r->view(r.orb)).toList();}
-    private static View view(ExperienceOrb o){return new View(o.id(),o.uuid(),o.position(),o.velocity(),o.spin(),o.onGround(),o.value(),o.noGravity());}
+    List<View> views(){return orbs.values().stream().filter(r->!r.orb.removed()).map(LiveExperienceOrbs::view).toList();}
+    private static View view(Resident resident){
+        var o=resident.orb;
+        return new View(o.id(),o.uuid(),o.position(),o.velocity(),o.spin(),resident.pitch,o.onGround(),o.value(),o.noGravity());
+    }
     List<CompoundTag> save(ChunkPos column){return orbs.values().stream().filter(r->r.column().equals(column))
             .map(Resident::save).toList();}
     void unload(ChunkPos pos){orbs.values().removeIf(r->r.column().equals(pos));}

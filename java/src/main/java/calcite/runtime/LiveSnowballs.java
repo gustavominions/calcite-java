@@ -60,15 +60,15 @@ final class LiveSnowballs {
         var f=root.children();
         if(!new StringTag("minecraft:snowball").equals(f.get("id"))||!(f.get("Item") instanceof CompoundTag item))return false;
         var stack=StockItemData.fromSavedPlay(item).stack();
-        var pos=LiveItemEntities.vector(f.get("Pos"));var vel=LiveItemEntities.vector(f.get("Motion"));
+        var pos=LiveItemEntities.vector(f.get("Pos"));var vel=LiveItemEntities.savedMotion(f.get("Motion"));
+        var rotation=ResidentRotation.load(f.get("Rotation"));
         var uuid=LiveItemEntities.uuid(f.get("UUID"));
         if(stack==null||!StockItemData.name(stack.item()).equals("minecraft:snowball")||pos==null||vel==null
-                ||uuid==null||!ChunkPos.containing(pos.x(),pos.z()).equals(column))return false;
+                ||rotation==null||uuid==null||!ChunkPos.containing(pos.x(),pos.z()).equals(column))return false;
         int id=ids.getAsInt();if(id<0||balls.containsKey(uuid))throw new IOException("duplicate snowball identity");
         var ball=new Ball(id,uuid,LiveItemEntities.uuid(f.get("Owner")),root,stack,pos,vel,
                 f.get("life") instanceof IntTag n?n.value():0);
-        if(f.get("Rotation") instanceof ListTag r&&r.elements().size()==2&&r.elements().get(0) instanceof FloatTag y
-                &&r.elements().get(1) instanceof FloatTag p){ball.yaw=y.value();ball.pitch=p.value();}
+        ball.yaw=rotation.yaw();ball.pitch=rotation.pitch();
         balls.put(uuid,ball);return true;
     }
     boolean launch(UUID owner,Stack held,AuthoritativeMovement.Snapshot player,java.util.random.RandomGenerator random)throws IOException{

@@ -5,6 +5,7 @@ import calcite.game.BodyKinematics;
 import calcite.game.ExperienceOrb;
 import calcite.game.Vec3;
 import calcite.wire.NbtCodec.*;
+import calcite.wire.PlayEntityPackets;
 import calcite.wire.ScalarItemStacks.Stack;
 import calcite.world.ChunkPos;
 import calcite.world.ItemEntityAnvil;
@@ -25,6 +26,7 @@ public final class ResidentRotationTest {
     private static final Vec3 POSITION=new Vec3(.5,64,.5),ZERO=new Vec3(0,0,0);
     private static final ChunkPos COLUMN=new ChunkPos(0,0);
     private static final UUID ITEM=new UUID(1,1),MOB=new UUID(1,2),UNSUPPORTED=new UUID(1,3);
+    private static final UUID ORB=new UUID(1,4),BALL=new UUID(1,5),BAD_BALL=new UUID(1,6);
     private static final Stack APPLE=new Stack(StockItemData.id("minecraft:apple"),3,List.of());
 
     public static void main(String[] args)throws Exception {
@@ -58,8 +60,12 @@ public final class ResidentRotationTest {
         try{
             var store=new ItemEntityAnvil(directory);
             var malformed=row("minecraft:item",UNSUPPORTED,nonfinite,vector(ZERO));
+            var malformedBall=row("minecraft:snowball",BAD_BALL,nonfinite,vector(ZERO));
             store.initializeIfAbsent(COLUMN,List.of(row("minecraft:item",ITEM,angled,outlier),
-                    row("minecraft:cow",MOB,clamped,null),malformed),1,()->{});
+                    row("minecraft:cow",MOB,clamped,null),malformed,
+                    row("minecraft:experience_orb",ORB,clamped,null),
+                    row("minecraft:snowball",BALL,angled,new LongArrayTag(new long[]{12,-6,5,3})),
+                    malformedBall),1,()->{});
             var owner=owner(store);
             owner.activate(COLUMN);
             persistedFacts(owner,expected,motion);
@@ -72,6 +78,12 @@ public final class ResidentRotationTest {
             equal(byId.get(ITEM).children().get("Motion"),vector(motion));
             equal(byId.get(MOB).children().get("Motion"),vector(ZERO));
             equal(byId.get(UNSUPPORTED),malformed);
+            equal(byId.get(BAD_BALL),malformedBall);
+            equal(byId.get(ORB).children().get("Rotation"),expected.get("clamped").save());
+            equal(byId.get(ORB).children().get("Motion"),vector(ZERO));
+            equal(byId.get(ORB).children().get("OnGround"),new ByteTag((byte)1));
+            equal(byId.get(BALL).children().get("Rotation"),expected.get("angled").save());
+            equal(byId.get(BALL).children().get("Motion"),vector(new Vec3(0,-6,5)));
             var reopened=owner(store);
             reopened.activate(COLUMN);
             persistedFacts(reopened,expected,motion);
@@ -80,7 +92,7 @@ public final class ResidentRotationTest {
                 for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.delete(p);
             }
         }
-        System.out.println("Resident body: 7 rotation and 6 motion native cases, item/mob Anvil save and reopen");
+        System.out.println("Resident body: 7 rotation and 6 motion native cases, item/mob/orb/snowball Anvil save and reopen");
     }
 
     private static Vec3 checkMotion(Tag outlier)throws Exception{
@@ -107,7 +119,7 @@ public final class ResidentRotationTest {
         return expected.get("outlier");
     }
 
-    private static void persistedFacts(LiveItemEntities owner,Map<String,ResidentRotation> expected,Vec3 motion){
+    private static void persistedFacts(LiveItemEntities owner,Map<String,ResidentRotation> expected,Vec3 motion)throws java.io.IOException{
         var item=owner.views().stream().filter(v->v.uuid().equals(ITEM)).findFirst().orElseThrow();
         var mob=owner.mobViews().getFirst();
         var itemPose=owner.entityState(item.entity()).orElseThrow();
@@ -116,6 +128,18 @@ public final class ResidentRotationTest {
         equal(new ResidentRotation(mobPose.yaw(),mobPose.pitch()),expected.get("clamped"));
         equal(itemPose.velocity(),motion);
         equal(mobPose.velocity(),ZERO);
+        var orb=owner.orbViews().getFirst();
+        equal(owner.orbViews().size(),1);
+        equal(owner.entityState(orb.entity()).orElseThrow().velocity(),ZERO);
+        equal(new ResidentRotation(orb.yaw(),orb.pitch()),expected.get("clamped"));
+        equal(orb.ground(),true);
+        var packets=new LiveOrbTracker(1).refresh(owner.orbViews(),owner.orbCollections(),POSITION,c->true);
+        var spawn=(PlayEntityPackets.Spawn)PlayEntityPackets.read(packets.getFirst());
+        equal(spawn.pitch(),(byte)Math.floor(expected.get("clamped").pitch()*256/360));
+        var ball=owner.snowballViews().getFirst();
+        equal(owner.snowballViews().size(),1);
+        equal(new ResidentRotation(ball.yaw(),ball.pitch()),expected.get("angled"));
+        equal(ball.velocity(),new Vec3(0,-6,5));
         equal(owner.views().stream().noneMatch(v->v.uuid().equals(UNSUPPORTED)),true);
     }
 
@@ -127,6 +151,9 @@ public final class ResidentRotationTest {
         if(motion!=null)f.put("Motion",motion);
         f.put("Rotation",rotation);
         if(kind.equals("minecraft:item"))f.put("Item",StockItemData.toSavedPlay(APPLE));
+        if(kind.equals("minecraft:snowball"))f.put("Item",StockItemData.toSavedPlay(
+                new Stack(StockItemData.id("minecraft:snowball"),1,List.of())));
+        if(kind.equals("minecraft:experience_orb"))f.put("OnGround",new IntTag(1));
         return new CompoundTag(f);
     }
 

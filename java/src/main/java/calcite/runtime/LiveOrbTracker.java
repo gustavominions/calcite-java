@@ -34,12 +34,12 @@ final class LiveOrbTracker {
             visible.put(orb.uuid(),orb);var old=known.get(orb.uuid());
             if(old==null){
                 out.add(PlayEntityPackets.write(new PlayEntityPackets.Spawn(orb.entity(),orb.uuid(),type,vec(p),
-                        vec(orb.velocity()),(byte)0,angle(orb.yaw()),(byte)0,0)));
+                        vec(orb.velocity()),angle(orb.pitch()),angle(orb.yaw()),(byte)0,0)));
                 out.add(value(orb,true));
             }else{
                 if(!old.position().equals(p)||old.ground()!=orb.ground())
                     out.add(PlayEntityPackets.write(new PlayEntityPackets.Sync(orb.entity(),
-                            new PlayEntityPackets.LinearPosition(vec(p)),new PlayEntityPackets.Angles(orb.yaw(),0,0),orb.ground())));
+                            new PlayEntityPackets.LinearPosition(vec(p)),new PlayEntityPackets.Angles(orb.yaw(),orb.pitch(),0),orb.ground())));
                 if(!old.velocity().equals(orb.velocity()))
                     out.add(PlayEntityPackets.write(new PlayEntityPackets.Velocity(orb.entity(),false,vec(orb.velocity()))));
                 if(old.value()!=orb.value())out.add(value(orb,false));
