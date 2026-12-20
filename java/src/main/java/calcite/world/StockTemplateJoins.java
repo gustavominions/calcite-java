@@ -175,7 +175,7 @@ final class StockTemplateJoins {
         if(direction==0) return state;
         Pos abovePos=step(pos,1);
         int above=direction==1?neighbor:world.state(abovePos);
-        int cover=StockWallCover.mask(facts,above,abovePos);
+        int cover=StockVerticalFaces.wallMask(facts,above,abovePos);
         int result=state;
         for(int i=0;i<WALL_SIDES.length;i++) {
             int side=WALL_SIDES[i];

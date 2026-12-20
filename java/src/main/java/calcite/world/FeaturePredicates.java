@@ -165,7 +165,7 @@ final class FeaturePredicates {
             case "BaseRailBlock","DiodeBlock" -> facts.sturdyRigid(w.state(pos.move(0,-1,0)),1);
             case "BasePressurePlateBlock" -> {
                 int below=w.state(pos.move(0,-1,0));
-                yield facts.sturdyRigid(below,1)||center(below,1);
+                yield facts.sturdyRigid(below,1)||center(w,pos.move(0,-1,0),1);
             }
             case "RedstoneWireBlock" -> {
                 int below=w.state(pos.move(0,-1,0));
@@ -182,8 +182,8 @@ final class FeaturePredicates {
             }
             case "WallBannerBlock","WallSignBlock" -> facts.solid(w.state(step(pos,facing(state)^1)));
             case "BannerBlock","CakeBlock","CandleCakeBlock","StandingSignBlock" -> facts.solid(w.state(pos.move(0,-1,0)));
-            case "CeilingHangingSignBlock" -> facts.sturdyCenter(w.state(pos.move(0,1,0)),0);
-            case "BaseTorchBlock" -> center(w.state(pos.move(0,-1,0)),1);
+            case "CeilingHangingSignBlock" -> sturdyCenter(w,pos.move(0,1,0),0);
+            case "BaseTorchBlock" -> center(w,pos.move(0,-1,0),1);
             case "HangingRootsBlock" -> facts.sturdy(w.state(pos.move(0,1,0)),0);
             case "CarpetBlock" -> !ChunkProperties.vanilla26_4_1().air(w.state(pos.move(0,-1,0)));
             case "HangingMossBlock" -> {
@@ -202,9 +202,9 @@ final class FeaturePredicates {
             }
             case "LanternBlock" -> {
                 int d=FeatureFacts.property(state,"hanging","true")==state?1:0;
-                yield center(w.state(step(pos,d)),d^1);
+                yield center(w,step(pos,d),d^1);
             }
-            case "SporeBlossomBlock" -> center(w.state(pos.move(0,1,0)),0)&&facts.fluid(w.state(pos))!=1;
+            case "SporeBlossomBlock" -> center(w,pos.move(0,1,0),0)&&facts.fluid(w.state(pos))!=1;
             case "CocoaBlock" -> member(w.state(step(pos,facing(state))),"minecraft:supports_cocoa");
             case "BigDripleafBlock" -> {
                 int below=w.state(pos.move(0,-1,0));
@@ -247,7 +247,7 @@ final class FeaturePredicates {
                     case "floor" -> 1; case "ceiling" -> 0; default -> facing(state)^1;
                 };
                 int d=toward^1;
-                yield d==1 ? center(w.state(step(pos,1)),0) : faceAttached(w,pos,d);
+                yield d==1 ? center(w,step(pos,1),0) : faceAttached(w,pos,d);
             }
             case "GrindstoneBlock" -> true;
             case "PistonHeadBlock" -> {
@@ -256,7 +256,7 @@ final class FeaturePredicates {
                 yield (FeatureFacts.block(base).equals(piston)&&property(base,"extended","true")
                         ||FeatureFacts.block(base).equals("minecraft:moving_piston"))&&facing(base)==facing;
             }
-            case "CandleBlock" -> center(w.state(pos.move(0,-1,0)),1);
+            case "CandleBlock" -> center(w,pos.move(0,-1,0),1);
             case "CactusBlock" -> {
                 for(var side:HORIZONTAL) {
                     int near=w.state(pos.move(side[0],0,side[2]));
@@ -278,7 +278,7 @@ final class FeaturePredicates {
                 for(var d:NetherDecoration.SIDES) if(facts.canBurn(w.state(NetherDecoration.moved(pos,d)))) { supports=true; break; }
                 yield supports;
             }
-            case "MushroomBlock" -> facts.sturdyCenter(w.state(pos.move(0,-1,0)),1);
+            case "MushroomBlock" -> sturdyCenter(w,pos.move(0,-1,0),1);
             case "SugarCaneBlock" -> {
                 var below=pos.move(0,-1,0);
                 int support=w.state(below);
@@ -309,8 +309,12 @@ final class FeaturePredicates {
         throw new IllegalArgumentException("missing block property "+key+" on "+b.name());
     }
     private static int facing(int state) { return direction(value(state,"facing")); }
-    private boolean center(int state,int face) {
-        return !(face==0&&member(state,"minecraft:unstable_bottom_center"))&&facts.sturdyCenter(state,face);
+    private boolean sturdyCenter(FeatureRegion w,Pos pos,int face) {
+        return StockVerticalFaces.center(facts,w.state(pos),pos,face);
+    }
+    private boolean center(FeatureRegion w,Pos pos,int face) {
+        int state=w.state(pos);
+        return !(face==0&&member(state,"minecraft:unstable_bottom_center"))&&StockVerticalFaces.center(facts,state,pos,face);
     }
     private boolean attaches(FeatureRegion w,Pos neighbor,int face) {
         return FeatureWallAttachments.supports(facts,w.state(neighbor),face);
@@ -388,7 +392,7 @@ final class FeaturePredicates {
                     &&facts.fluid(w.state(at.move(0,1,0)))==0;
             case "SmallDripleafBlock" -> member(below,"minecraft:supports_small_dripleaf")
                     ||facts.fluid(w.state(at))==1&&facts.fluidAmount(w.state(at))==8&&member(below,"minecraft:supports_vegetation");
-            case "CactusFlowerBlock" -> member(below,"minecraft:support_override_cactus_flower")||facts.sturdyCenter(below,1);
+            case "CactusFlowerBlock" -> member(below,"minecraft:support_override_cactus_flower")||StockVerticalFaces.center(facts,below,at.move(0,-1,0),1);
             case "MangrovePropaguleBlock" -> member(below,"minecraft:supports_mangrove_propagule");
             case "CropBlock","PitcherCropBlock" -> member(below,"minecraft:supports_crops");
             case "NetherWartBlock" -> member(below,"minecraft:supports_nether_wart");

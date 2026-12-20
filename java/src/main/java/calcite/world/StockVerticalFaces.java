@@ -7,23 +7,34 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.zip.GZIPInputStream;
 
-/** The bottom face regions a stock block covers above a wall. */
-final class StockWallCover {
+/** Stock shape coverage on the top and bottom faces. */
+final class StockVerticalFaces {
     private static final int[][] AREAS={{7,7,9,9},{7,0,9,9},{7,7,16,9},{7,7,9,16},{0,7,9,9}};
     private static final double EDGE=1e-7;
-    private StockWallCover() {}
+    private StockVerticalFaces() {}
 
-    static int mask(FeatureFacts facts,int state,Pos pos) {
+    static int wallMask(FeatureFacts facts,int state,Pos pos) {
         String block=FeatureFacts.block(state);
         if(block.equals("minecraft:honey_block")) return 31; // full outline, inset collision
-        if(block.equals("minecraft:bamboo")||block.equals("minecraft:pointed_dripstone")
-                ||block.equals("minecraft:sulfur_spike")) {
-            double limit=block.equals("minecraft:bamboo")?.25:.125;
-            long seed=WorldgenRandom.positionSeed(pos.x(),0,pos.z());
-            return shiftedMask(state,offset(seed,limit),offset(seed>>8,limit));
-        }
+        double limit=offsetLimit(block);
+        if(limit!=0) return wallMask(verticalRects(state,pos,0,limit));
         int override=Byte.toUnsignedInt(Table.DATA[state]);
         return override==255?(facts.collisionFace(state,0)?31:0):override;
+    }
+
+    static boolean center(FeatureFacts facts,int state,Pos pos,int face) {
+        if(face!=0&&face!=1) throw new IllegalArgumentException("not a vertical face");
+        double limit=offsetLimit(FeatureFacts.block(state));
+        return limit==0?facts.sturdyCenter(state,face)
+                :covers(verticalRects(state,pos,face,limit),7/16d,7/16d,9/16d,9/16d);
+    }
+
+    private static double offsetLimit(String block) {
+        return switch(block) {
+            case "minecraft:bamboo" -> .25;
+            case "minecraft:pointed_dripstone","minecraft:sulfur_spike" -> .125;
+            default -> 0;
+        };
     }
 
     private static double offset(long seed,double limit) {
@@ -32,11 +43,17 @@ final class StockWallCover {
 
     private record Rect(double x0,double z0,double x1,double z1) {}
 
-    private static int shiftedMask(int state,double dx,double dz) {
+    private static List<Rect> verticalRects(int state,Pos pos,int face,double limit) {
+        long seed=WorldgenRandom.positionSeed(pos.x(),0,pos.z());
+        double dx=offset(seed,limit),dz=offset(seed>>8,limit),plane=face==0?EDGE:1-EDGE;
         var rectangles=new ArrayList<Rect>();
         for(var box:Geometry.DATA.byState(state).boxes())
-            if(box.minY()<=EDGE&&box.maxY()>EDGE)
+            if(box.minY()<=plane&&box.maxY()>plane)
                 rectangles.add(new Rect(box.minX()+dx,box.minZ()+dz,box.maxX()+dx,box.maxZ()+dz));
+        return rectangles;
+    }
+
+    private static int wallMask(List<Rect> rectangles) {
         if(rectangles.isEmpty()) return 0;
         int mask=0;
         for(int i=0;i<AREAS.length;i++) {
@@ -47,6 +64,7 @@ final class StockWallCover {
     }
 
     private static boolean covers(List<Rect> rectangles,double x0,double z0,double x1,double z1) {
+        if(rectangles.isEmpty()) return false;
         var xs=new ArrayList<>(List.of(x0,x1));var zs=new ArrayList<>(List.of(z0,z1));
         for(var rect:rectangles) {
             addInterior(xs,rect.x0,x0,x1);addInterior(xs,rect.x1,x0,x1);
@@ -80,7 +98,7 @@ final class StockWallCover {
         static final byte[] DATA=load();
         private static byte[] load() {
             int count=VanillaWorldRegistries.v26_4_1().blockStates().size();
-            try(var file=StockWallCover.class.getResourceAsStream("wall-cover-26.4.1.bin.gz")) {
+            try(var file=StockVerticalFaces.class.getResourceAsStream("wall-cover-26.4.1.bin.gz")) {
                 if(file==null) throw new IOException("missing stock wall coverage");
                 try(var gzip=new GZIPInputStream(file)) {
                     byte[] bytes=gzip.readNBytes(count+1);

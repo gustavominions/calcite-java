@@ -22,6 +22,9 @@ public final class FeatureSupportShapeTest {
         check(List.of(block("stone",0,0),block("stone",0,2),block("oak_door",0,1),block("stone",2,0),
                 block("iron_door",2,1),block("dirt",4,0),block("sunflower",4,1)),surfaces,caves,facts,55716,
                 "513bfd87aa14d0184c64c1af8e515b6fb9b3dfdf15487088c76011e93f74e836");
+        check(List.of(block("dirt",-2,0,-7),block("bamboo",-2,1,-7),block("brown_mushroom",-2,2,-7),
+                block("dirt",-1,0,-7),block("bamboo",-1,1,-7),block("brown_mushroom",-1,2,-7)),surfaces,caves,facts,
+                55640,"08b7a009a4d883d569df7e673bdd270263de344990ad611d1c1b3b939e42b5f8");
     }
     private static void check(List<Map<?,?>> layers,SurfaceAssets surfaces,CarverAssets caves,FeatureFacts facts,
                               int length,String expected) throws Exception {
@@ -36,8 +39,9 @@ public final class FeatureSupportShapeTest {
         if(body.length!=length||!digest.equals(expected))
             throw new AssertionError("partial support transcript differs from faf2c24c: "+digest);
     }
-    private static Map<?,?> block(String name,int x,int y) {
+    private static Map<?,?> block(String name,int x,int y) { return block(name,x,y,0); }
+    private static Map<?,?> block(String name,int x,int y,int z) {
         return Map.of("feature",Map.of("type","minecraft:simple_block","to_place",Map.of("id","minecraft:"+name)),
-                "placement",List.of(Map.of("type","minecraft:offset","x",x,"y",y,"z",0)));
+                "placement",List.of(Map.of("type","minecraft:offset","x",x,"y",y,"z",z)));
     }
 }
