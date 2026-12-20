@@ -323,11 +323,15 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
                 || name(s).endsWith("copper_bulb");
     }
     @Override public boolean needsShape(int s) {
-        return fluids.liquid(s).id()!=0||is(s,"redstone_wire")||livingCoral(s)!=null;
+        return fluids.liquid(s).id()!=0||is(s,"redstone_wire")||is(s,"observer")||livingCoral(s)!=null;
     }
     @Override public boolean experimental() { return false; }
     @Override public RedstoneOrientation initial(Direction front) { return null; }
     @Override public void shape(int s, BlockPos pos, Direction direction, int neighbor, int flags, int limit) {
+        if(is(s,"observer")) {
+            if(facing(s)==direction&&!flag(s,"powered"))world.scheduleBlock(blockKind(s),pos,2,0);
+            return;
+        }
         if(is(s,"redstone_wire")){
             int next=wireConnections(s,pos);
             if(next!=s)set(pos,next);
@@ -378,6 +382,10 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         if (current.isEmpty()) return;
         int s = current.getAsInt();
         if (blockKind(s) != kind) return;
+        if(is(s,"observer")) {
+            tickObserver(pos,s,kind);
+            return;
+        }
         String coral=livingCoral(s);
         if(coral!=null) {
             tickCoral(pos,s,coral);
@@ -412,6 +420,19 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
             if (flag(s,"lit") == off) set(pos, with(s,"lit",Boolean.toString(!off)));
         }
     }
+    private void tickObserver(BlockPos pos,int s,int kind) {
+        Direction front=facing(s);
+        if(front==null)return;
+        boolean powered=flag(s,"powered");
+        try {
+            int next=with(s,"powered",Boolean.toString(!powered));
+            if(world.replace(pos,next,2).isEmpty())return;
+        } catch(IOException failure) { throw new UncheckedIOException(failure); }
+        if(!powered)world.scheduleBlock(kind,pos,2,0);
+        BlockPos output=front.opposite().move(pos);
+        neighbors.simple(output,kind,pos,null);
+        neighbors.around(output,kind,pos,front,null);
+    }
     private int delay(int s) {
         try { return Integer.parseInt(Objects.requireNonNullElse(prop(s,"delay"),"1")) * 2; }
         catch (NumberFormatException invalid) { return 2; }
@@ -444,6 +465,7 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         if(is(s,"redstone_wire"))return true;
         if(d==null)return false;
         if(is(s,"repeater"))return facing(s)==d||facing(s)==d.opposite();
+        if(is(s,"observer"))return facing(s)==d;
         return source(s);
     }
     private String wireSide(BlockPos pos,Direction d,boolean up) {
@@ -488,11 +510,11 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
     }
     public boolean conductor(int s, BlockPos pos) {
         // Stock opaque full blocks conduct strong signals.
-        return fluids.solid(s) && !fluids.liquidBlock(s) && !is(s,"redstone_wire");
+        return fluids.solid(s) && !fluids.liquidBlock(s) && !is(s,"redstone_wire") && !is(s,"observer");
     }
     public boolean source(int s) {
         return plate(s) || button(s) || is(s,"redstone_block") || is(s,"redstone_wire") || is(s,"lever") || is(s,"repeater")
-                || is(s,"redstone_torch") || is(s,"redstone_wall_torch");
+                || is(s,"redstone_torch") || is(s,"redstone_wall_torch") || is(s,"observer");
     }
     public int weak(int s, BlockPos pos, Direction d, boolean wires) {
         if (plate(s)) return platePower(s);
@@ -504,7 +526,7 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
             if(d==Direction.UP)return wirePower(s);
             return !"none".equals(prop(wireConnections(s,pos),side(d.opposite())))?wirePower(s):0;
         }
-        if (is(s,"repeater")) return flag(s,"powered") && facing(s) == d ? 15 : 0;
+        if (is(s,"repeater") || is(s,"observer")) return flag(s,"powered") && facing(s) == d ? 15 : 0;
         if (is(s,"redstone_torch") || is(s,"redstone_wall_torch"))
             return flag(s,"lit") && d != Direction.UP ? 15 : 0;
         return 0;
@@ -512,7 +534,7 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
     public int strong(int s, BlockPos pos, Direction d, boolean wires) {
         if (plate(s)) return d==Direction.UP?platePower(s):0;
         if (button(s)) return flag(s,"powered") && support(s) == d.opposite() ? 15 : 0;
-        if (is(s,"repeater")) return weak(s,pos,d,wires);
+        if (is(s,"repeater") || is(s,"observer")) return weak(s,pos,d,wires);
         if (is(s,"lever")) return flag(s,"powered") && support(s) == d.opposite() ? 15 : 0;
         if ((is(s,"redstone_torch") || is(s,"redstone_wall_torch")) && d == Direction.DOWN && flag(s,"lit")) return 15;
         return is(s,"redstone_wire") && wires ? weak(s,pos,d,true) : 0;
