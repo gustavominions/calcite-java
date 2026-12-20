@@ -172,6 +172,24 @@ public final class StockPlayInventoryOwner {
         for(var component:Component.values())if(!Objects.equals(items.effective(stack,component),items.effective(item,component)))return false;
         return true;
     }
+    private static boolean sameMenuComponents(Stack a,Stack b) {
+        if (a==null||b==null||a.item()!=b.item()||a.patch().size()!=b.patch().size()) return false;
+        if (a.patch().isEmpty()) return true;
+        // Native compares the component map, independent of the transport's component order.
+        var pending=new java.util.EnumMap<Component,ScalarItemStacks.Value>(Component.class);
+        for (var part:a.patch()) pending.put(part.component(),part.value());
+        if (pending.size()!=a.patch().size()) return false;
+        for (var part:b.patch()) {
+            if (!pending.containsKey(part.component())||!Objects.equals(pending.remove(part.component()),part.value()))
+                return false;
+        }
+        return pending.isEmpty();
+    }
+
+    private static boolean sameMenuStack(Stack a,Stack b) {
+        return a==b||a!=null&&b!=null&&a.count()==b.count()&&sameMenuComponents(a,b);
+    }
+
     void broadcastCommandInventory(Consumer<byte[]> output)throws ProtocolException {
         check();
         if(table!=null)broadcastTable(output);else ingress.broadcast(output);
@@ -572,10 +590,8 @@ public final class StockPlayInventoryOwner {
         @Override public void setCarried(Stack stack) { cursor = stack; }
         @Override public Stack withCount(Stack stack, int count) { return new Stack(stack.item(), count, stack.patch()); }
         @Override public int count(Stack stack) { return stack.count(); }
-        @Override public boolean sameStack(Stack a, Stack b) { return Objects.equals(a, b); }
-        @Override public boolean sameComponents(Stack a, Stack b) {
-            return a != null && b != null && a.item() == b.item() && a.patch().equals(b.patch());
-        }
+        @Override public boolean sameStack(Stack a, Stack b) { return sameMenuStack(a,b); }
+        @Override public boolean sameComponents(Stack a, Stack b) { return sameMenuComponents(a,b); }
         @Override public boolean mayPickup(int n) { return n >= 0 && n < 46; }
         @Override public boolean mayPlace(int n, Stack stack) { return n >= 1 && n < 46; }
         @Override public boolean ordinaryPickup(int n) { return n >= 1 && n < 46; }
@@ -686,10 +702,8 @@ public final class StockPlayInventoryOwner {
         @Override public void setCarried(Stack stack) { cursor = stack; }
         @Override public Stack withCount(Stack stack, int count) { return new Stack(stack.item(), count, stack.patch()); }
         @Override public int count(Stack stack) { return stack.count(); }
-        @Override public boolean sameStack(Stack a, Stack b) { return Objects.equals(a, b); }
-        @Override public boolean sameComponents(Stack a, Stack b) {
-            return a != null && b != null && a.item() == b.item() && a.patch().equals(b.patch());
-        }
+        @Override public boolean sameStack(Stack a, Stack b) { return sameMenuStack(a,b); }
+        @Override public boolean sameComponents(Stack a, Stack b) { return sameMenuComponents(a,b); }
         @Override public boolean mayPickup(int n) {
             return n >= 0 && n <= 45 && (StockEquipmentSlots.armorSlot(n) == null || !StockEquipmentSlots.bindingCurse(slot(n)));
         }
