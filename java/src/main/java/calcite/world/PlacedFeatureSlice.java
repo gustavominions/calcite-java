@@ -18,7 +18,7 @@ public final class PlacedFeatureSlice {
     private static final Set<String> FINAL_FLOOR=Set.of("minecraft:sea_pickle","minecraft:kelp",
             "minecraft:seagrass_mid","minecraft:seagrass_short","minecraft:seagrass_slightly_less_short","minecraft:seagrass_tall",
             "minecraft:birch_tall","minecraft:swamp_oak","minecraft:pale_garden_vegetation","minecraft:mangrove_vegetation","minecraft:trees_water",
-            "minecraft:trees_old_growth_pine_taiga","minecraft:trees_old_growth_spruce_taiga");
+            "minecraft:trees_old_growth_pine_taiga","minecraft:trees_old_growth_spruce_taiga","minecraft:trees_dappled_forest");
     private static final Map<String,?> FULL_HEIGHT=Map.of("type","minecraft:height_range","height",Map.of(
             "type","minecraft:uniform","min_inclusive",Map.of("above_bottom",0L),
             "max_inclusive",Map.of("below_top",0L)));
