@@ -81,8 +81,13 @@ public final class HistoricalModernData {
                 c.put("minecraft:pot_decorations",HistoricalDecoratedPotFix.unpack(old));
             }
             for(String key:List.of("minecraft:bundle_contents","minecraft:charged_projectiles"))
-                field(c,key,v->list(v,x->item(x,from,to,depth+1)));
-            field(c,"minecraft:container",v->list(v,x->compound(x,m->{field(m,"item",y->item(y,from,to,depth+1));return m;})));
+                field(c,key,v->items(v,from,to,depth+1));
+            field(c,"minecraft:container",v->{
+                if (!(v instanceof ListTag slots) || !ChunkSidecarNbt.elements(slots).stream().allMatch(rawSlot ->
+                        rawSlot instanceof CompoundTag slot && (!slot.children().containsKey("item")
+                                || slot.children().get("item") instanceof CompoundTag))) return v;
+                return list(v,x->compound(x,m->{field(m,"item",y->item(y,from,to,depth+1));return m;}));
+            });
             field(c,"minecraft:use_remainder",v->item(v,from,to,depth+1));
             if(c.get("minecraft:pot_decorations") instanceof CompoundTag pots) {
                 var p=new LinkedHashMap<>(pots.children());

@@ -57,6 +57,7 @@ public final class LiveItemEntities {
         default Optional<String> biome(calcite.game.BlockPos at){return Optional.empty();}
         default java.util.OptionalInt surface(int x,int z){return java.util.OptionalInt.empty();}
         default int light(calcite.game.BlockPos at,boolean sky){return 15;}
+        default boolean structureContains(calcite.game.BlockPos at,String structure,boolean piece){return false;}
         default boolean grassBelow(calcite.game.BlockPos at){return false;}
         default boolean edible(calcite.game.BlockPos at){return false;}
         default boolean grassBlock(calcite.game.BlockPos at){return grassBelow(at.offset(0,1,0));}
@@ -407,6 +408,10 @@ public final class LiveItemEntities {
     ResidentSound milkSound(Vec3 player)throws IOException{
         check();return residentSoundAt(player,"minecraft:entity.cow.milk");
     }
+    ResidentSound mushroomStewSound(LiveResidentMobs.Target target)throws IOException{
+        check();
+        return mobs.ordinaryMushroomStew(target)?residentSound(target,"minecraft:entity.mooshroom.milk"):null;
+    }
     ResidentSound eggSound(Vec3 at,float pitch)throws IOException{
         check();return residentSoundAt(at,"minecraft:entity.chicken.egg",PlaySoundPackets.Source.NEUTRAL,pitch);
     }
@@ -475,7 +480,7 @@ public final class LiveItemEntities {
             };
             int experience;
             switch(target.type()){
-                case "minecraft:cow" -> {add.accept("leather",random.nextInt(3));add.accept("beef",1+random.nextInt(3));experience=1+random.nextInt(3);}
+                case "minecraft:cow","minecraft:mooshroom" -> {add.accept("leather",random.nextInt(3));add.accept("beef",1+random.nextInt(3));experience=1+random.nextInt(3);}
                 case "minecraft:pig" -> {add.accept("porkchop",1+random.nextInt(3));experience=1+random.nextInt(3);}
                 case "minecraft:sheep" -> {
                     var colors=List.of("white","orange","magenta","light_blue","yellow","lime","pink","gray",

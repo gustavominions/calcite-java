@@ -22,6 +22,7 @@ import java.util.Set;
 import java.util.function.Predicate;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.IntFunction;
 
 /** Built-in ordinary recipes that fit the player's two-by-two crafting grid. */
 public final class StockPlayerRecipes {
@@ -99,6 +100,11 @@ public final class StockPlayerRecipes {
     static PlayerCrafting.Stacks<Stack> stacks(Predicate<Recipe<Stack>> enabled, StockCraftingRecipes catalog,
             Function<Recipe<Stack>,Consumer<List<Stack>>> receipts,
             Function<String,Consumer<List<Stack>>> specialReceipts) {
+        return stacks(enabled, catalog, receipts, specialReceipts, ignored -> null);
+    }
+    static PlayerCrafting.Stacks<Stack> stacks(Predicate<Recipe<Stack>> enabled, StockCraftingRecipes catalog,
+            Function<Recipe<Stack>,Consumer<List<Stack>>> receipts,
+            Function<String,Consumer<List<Stack>>> specialReceipts, IntFunction<Integer> mapScales) {
         return new PlayerCrafting.Stacks<>() {
             @Override public Consumer<List<Stack>> recipeReceipt(Recipe<Stack> recipe) { return receipts.apply(recipe); }
             @Override public Consumer<List<Stack>> specialReceipt(String recipe) { return specialReceipts.apply(recipe); }
@@ -119,7 +125,7 @@ public final class StockPlayerRecipes {
                 if (repaired != null) return new Computed<>(repaired,null);
                 Stack copied = cloneBook(grid);
                 if (copied != null) return new Computed<>(copied,null);
-                return catalog == null ? null : catalog.computed(grid);
+                return catalog == null ? null : catalog.computed(grid, width, height, mapScales);
             }
             @Override public Stack specialRemainder(Stack stack, List<Stack> grid) {
                 if (stack.item() == id("written_book") && cloneBook(grid) != null) return new Stack(stack.item(), 1, stack.patch());

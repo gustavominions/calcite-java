@@ -288,6 +288,9 @@ public final class HistoricalComponentItems {
     }
     private static Tag stackList(Tag raw,int from,int to,int depth) {
         if (!(raw instanceof ListTag list)) return raw;
+        // The schema reads a list of item stacks as a whole. A non-map entry
+        // leaves the entire list in the remainder, beyond the reach of fixes.
+        if (!ChunkSidecarNbt.elements(list).stream().allMatch(CompoundTag.class::isInstance)) return raw;
         var out = new ArrayList<Tag>();
         for (Tag value : ChunkSidecarNbt.elements(list)) out.add(mapStack(value,from,to,depth));
         return ChunkSidecarNbt.mixedList(out);
@@ -575,14 +578,19 @@ public final class HistoricalComponentItems {
                     c.put("minecraft:bees",ChunkSidecarNbt.mixedList(out));
                 }
                 if (c.get("minecraft:container") instanceof ListTag slots) {
-                    var out = new ArrayList<Tag>();
-                    for (Tag raw : ChunkSidecarNbt.elements(slots)) {
-                        if (!(raw instanceof CompoundTag slot)) { out.add(raw); continue; }
-                        var s = new LinkedHashMap<>(slot.children());
-                        if (s.containsKey("item")) s.put("item",mapStack(s.get("item"),from,end,depth));
-                        out.add(new CompoundTag(s));
+                    boolean typed = ChunkSidecarNbt.elements(slots).stream().allMatch(raw ->
+                            raw instanceof CompoundTag slot && (!slot.children().containsKey("item")
+                                    || slot.children().get("item") instanceof CompoundTag));
+                    if (typed) {
+                        var out = new ArrayList<Tag>();
+                        for (Tag raw : ChunkSidecarNbt.elements(slots)) {
+                            if (!(raw instanceof CompoundTag slot)) { out.add(raw); continue; }
+                            var s = new LinkedHashMap<>(slot.children());
+                            if (s.containsKey("item")) s.put("item",mapStack(s.get("item"),from,end,depth));
+                            out.add(new CompoundTag(s));
+                        }
+                        c.put("minecraft:container",ChunkSidecarNbt.mixedList(out));
                     }
-                    c.put("minecraft:container",ChunkSidecarNbt.mixedList(out));
                 }
                 for (String key : List.of("minecraft:bundle_contents","minecraft:charged_projectiles"))
                     if (c.containsKey(key)) c.put(key,stackList(c.get(key),from,end,depth));

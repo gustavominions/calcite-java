@@ -105,7 +105,7 @@ final class LiveNaturalSpawning {
                 if(!ticking.contains(column)||!world.available(column))continue;
                 String biome=world.biome(pos).orElse(null);
                 if(biome==null)continue;
-                var entries=settings.entries(biome,category);
+                var entries=spawnEntries(biome,category,pos);
                 if(selected==null){
                     int weight=0;
                     for(var entry:entries)weight=Math.addExact(weight,entry.weight());
@@ -134,6 +134,15 @@ final class LiveNaturalSpawning {
             }
         }
         return made;
+    }
+
+    private List<StockSpawnSettings.Entry> spawnEntries(String biome,String category,BlockPos pos){
+        for(var structure:settings.structures().entrySet()){
+            var override=structure.getValue().get(category);
+            if(override!=null&&world.structureContains(pos,structure.getKey(),override.piece()))
+                return override.entries();
+        }
+        return settings.entries(biome,category);
     }
 
     private static boolean nearChunk(Vec3 player,ChunkPos chunk){

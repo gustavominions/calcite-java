@@ -73,6 +73,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
 
     static final class Timeline {
         final SavedWorldStart.StockClockStart start;
+        calcite.world.StockGameRules rules;
         volatile long gameTime;
         WorldClockBanks clocks;
         final java.util.Set<String> changed=new java.util.LinkedHashSet<>();
@@ -101,7 +102,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             return java.util.Optional.of(calcite.wire.PlayJoinPackets.writeDifficulty(difficulty));
         }
         void advance(boolean normal,LongConsumer functions){
-            clocks=clocks.tick(normal,start.advanceTime());
+            clocks=clocks.tick(normal,advanceTime());
             if(normal)functions.accept(++gameTime);
         }
         PreparedCohortService.TicketedWorld.ClockChange change(String name,boolean add,int amount) {
@@ -131,7 +132,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
                     .orElseThrow(()->new IllegalArgumentException("unknown world clock"));
         }
         boolean skipNight(String dimension) {
-            if(!start.advanceTime())return false;
+            if(!advanceTime())return false;
             String name="minecraft:overworld";
             var bank=clocks.effective(dimension);
             var clock=bank.clocks().stream().filter(c->c.name().equals(name)).findFirst().orElse(null);
@@ -162,9 +163,10 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             var named=clocks.effective(dimension).clocks().stream().map(this::clockWire).toList();
             return PinnedJoinWire.time(registry,gameTime,named);
         }
+        boolean advanceTime(){return rules==null?start.advanceTime():rules.flag("advance_time");}
         private PinnedJoinWire.NamedClock clockWire(calcite.world.SavedWorldClocks.Clock clock) {
             return new PinnedJoinWire.NamedClock(clock.name(),clock.totalTicks(),clock.partialTick(),
-                    start.advanceTime()&&!clock.paused()?clock.rate():0);
+                    advanceTime()&&!clock.paused()?clock.rate():0);
         }
     }
 
@@ -262,6 +264,9 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         check();return timeline.time(registry,dimension);
     }
     public TicketedStockSimulation simulation() { check(); return simulation; }
+    @Override public RegionScheduler.Placement regionPlacement() {
+        check();return level.regionPlacement(0);
+    }
     public java.util.Optional<LiveSimulationHooks> liveHooks() {
         check();return hooks instanceof LiveSimulationHooks live?java.util.Optional.of(live):java.util.Optional.empty();
     }
@@ -378,6 +383,8 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         }
 
         @Override public TicketedStockLevel level(){return level("minecraft:overworld");}
+        public void bindRules(calcite.world.StockGameRules rules){check();timeline.rules=java.util.Objects.requireNonNull(rules);}
+        @Override public calcite.world.StockGameRules stockGameRules(){check();return java.util.Objects.requireNonNull(timeline.rules);}
         @Override public TicketedStockLevel level(String dimension){return world(dimension).level;}
         @Override public calcite.world.PreparedWorldBorder border(String dimension){return world(dimension).border;}
         @Override public Map<String,List<byte[]>> drainBorderUpdates()throws IOException {
@@ -517,6 +524,18 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             check();var result=dimensions.get(Objects.requireNonNull(dimension));
             if(result==null)throw new IllegalArgumentException("dimension is not open: "+dimension);
             return result;
+        }
+        @Override public RegionScheduler.Placement regionPlacement(){
+            check();
+            var players=new java.util.ArrayList<RegionLayout.Player>();
+            var tickets=new java.util.ArrayList<RegionLayout.Ticket>();
+            int dimension=0;
+            for(var world:dimensions.values()){
+                var placement=world.level.regionPlacement(dimension++);
+                players.addAll(placement.players());
+                tickets.addAll(placement.tickets());
+            }
+            return new RegionScheduler.Placement(players,tickets);
         }
         @Override public void settleBeforeGlobalPhase(){
             check();

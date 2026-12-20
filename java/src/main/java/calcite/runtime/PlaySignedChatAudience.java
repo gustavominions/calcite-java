@@ -131,6 +131,7 @@ public final class PlaySignedChatAudience {
             return switch(chat.receive(body,wallTime.getAsLong())){
                 case AuthenticatedPlayChat.Ignored ignored -> Step.empty();
                 case AuthenticatedPlayChat.RequestRouting command -> throw new ProtocolException("signed chat route does not accept commands");
+                case AuthenticatedPlayChat.CommandAccepted command -> throw new ProtocolException("unexpected command result");
                 case AuthenticatedPlayChat.Close close -> new Step(List.of(),Optional.of(close.translationKey()));
                 case AuthenticatedPlayChat.Notice notice -> new Step(List.of(notice(notice.translationKey())),Optional.empty());
                 case AuthenticatedPlayChat.SessionAnnouncement update -> announce(update.tabUpdate());
@@ -152,7 +153,7 @@ public final class PlaySignedChatAudience {
             return new Step(List.of(packet),Optional.empty());
         }
         private Step message(AuthenticatedPlayChat.MessageAccepted from)throws IOException{
-            if(!from.trusted()||from.signature().isEmpty())return Step.empty();
+            if(!from.trustedAt(wallTime.getAsLong())||from.signature().isEmpty())return Step.empty();
             var decision=Objects.requireNonNull(policy.decide(from));
             if(decision.isEmpty())return Step.empty();
             var rule=decision.orElseThrow();

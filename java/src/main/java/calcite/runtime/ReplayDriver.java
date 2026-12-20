@@ -1,0 +1,181 @@
+package calcite.runtime;
+
+import calcite.wire.LoginConfigurationSession.Result;
+import calcite.wire.PinnedVanillaRegistrySnapshot;
+import calcite.world.SavedWorldStart;
+import java.io.IOException;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.TreeMap;
+import java.util.concurrent.atomic.AtomicInteger;
+
+/** Drives a detached world from recorded owner events. No listener or login verifier is created. */
+public final class ReplayDriver {
+    private ReplayDriver() {}
+
+    /** Supplies the same world and presentation configuration used by the recorder. */
+    public interface Environment extends AutoCloseable {
+        PreparedCohortService.TicketedWorld openWorld(SavedWorldStart save)throws IOException;
+        PreparedWorldPlay.JoinPackets presentation(PinnedVanillaRegistrySnapshot registries,
+                PreparedCohortService.TicketedWorld world)throws IOException;
+        /** Install the same gameplay callbacks used by the recording owner. */
+        default void configure(PreparedWorldPlay peer)throws IOException {}
+        default void beforeWorld(long tick,List<PreparedWorldPlay> peers)throws IOException {}
+        default void afterPeers(long tick,List<PreparedWorldPlay> peers)throws IOException {}
+        default void afterTracking(long tick,List<PreparedWorldPlay> peers)throws IOException {}
+        default java.util.Optional<LiveBlockPublications> publications(){return java.util.Optional.empty();}
+        default java.util.Optional<TickRate> rate(){return java.util.Optional.empty();}
+        @Override default void close()throws IOException {}
+    }
+    @FunctionalInterface public interface Factory {
+        Environment open(Path privateWorld,ReplayInputTape tape)throws IOException;
+    }
+    public record Report(long ticks,long compared,long differences,java.util.Optional<ReplayInputTape.Difference> first) {}
+
+    /** The destination must be new. The original snapshot is never opened for writes. */
+    public static Report run(Path recording,Path privateWorld,PinnedVanillaRegistrySnapshot base,Factory factory)
+            throws IOException {
+        ReplayWorldSnapshot.materialize(ReplayWorldSnapshot.beside(recording),privateWorld);
+        try(var tape=ReplayInputTape.replay(recording);
+            var save=SavedWorldStart.openWithPlayerPoseContinuity(privateWorld);
+            var env=factory.open(privateWorld,tape)) {
+            save.enableTicketedBootstrap();
+            var registries=save.registry(base);
+            try(var world=env.openWorld(save);
+                var storage=java.util.concurrent.Executors.newSingleThreadExecutor()) {
+                var packets=env.presentation(registries,world);
+                var ids=new AtomicInteger();
+                var peers=new TreeMap<Long,PreparedWorldPlay>();
+                var tracking=new PreparedPeerTracking();
+                long[] ticks={0};
+                long[] freeze={env.rate().map(TickRate::freezeRevision).orElse(0L)};
+                try {
+                    tape.replayTicks((now,input)->{
+                        long tick=++ticks[0];
+                        var before=List.copyOf(peers.values());
+                        env.beforeWorld(tick,before);
+                        PreparedCohortService.runWorldPhase(world,tick,age->{
+                            for(var peer:before)if(peer.peerState().isPresent())peer.sendPeer(age);
+                        });
+                        publishWeather(world.drainWeatherUpdates(),before);
+                        var live=new ArrayList<PreparedWorldPlay>();
+                        long last=Long.MIN_VALUE;
+                        while(true){
+                            Long existing=peers.higherKey(last);
+                            var next=input.peekPlayEvent().orElse(null);
+                            Long joining=next!=null&&next.tag()==ReplayInputTape.JAVA_PLAY_ADMISSION
+                                    &&next.connection()>last?next.connection():null;
+                            Long key;
+                            if(existing==null)key=joining;
+                            else if(joining==null)key=existing;
+                            else key=Math.min(existing,joining);
+                            if(key==null)break;
+                            if(joining!=null&&joining.equals(key)){
+                                if(peers.containsKey(key))throw new IOException("duplicate recorded connection "+key);
+                                var event=input.nextPlayEvent().orElseThrow();
+                                Result admission=event.admission().orElseThrow();
+                                var peer=PreparedWorldPlay.prepare(save,admission,input::randomLong,
+                                        ()->ids.updateAndGet(Math::incrementExact),packets);
+                                try {
+                                    peer.withTicketedWorld(world,registries);
+                                    peer.withCohortCollision(box->{
+                                        var actor=peer.peerState().orElse(null);
+                                        if(actor==null)return false;
+                                        for(var other:peers.values())if(other!=peer){
+                                            var state=other.peerState().orElse(null);
+                                            if(state!=null&&state.dimension().equals(actor.dimension())
+                                                    &&state.motion().box().intersects(box))return false;
+                                        }
+                                        return true;
+                                    });
+                                    env.configure(peer);
+                                    peer.startRecordedReplay(input,key);
+                                    peers.put(key,peer);
+                                } catch(IOException|RuntimeException failure){peer.close();throw failure;}
+                            }
+                            var peer=peers.get(key);
+                            while((next=input.peekPlayEvent().orElse(null))!=null&&next.connection()==key
+                                    &&next.tag()!=ReplayInputTape.JAVA_PLAY_PACKET){
+                                var event=input.nextPlayEvent().orElseThrow();
+                                if(event.tag()==ReplayInputTape.JAVA_PLAY_FINAL_OPTIONS)
+                                    peer.recordedFinalOptions(event.admission().orElseThrow());
+                                else if(event.tag()==ReplayInputTape.JAVA_PLAY_LEAVE){
+                                    release(peer,storage);peers.remove(key);peer=null;break;
+                                } else throw new IOException("unexpected recorded lifecycle event "+event.tag());
+                            }
+                            if(peer!=null){
+                                peer.recordedTick(now);
+                                live.add(peer);
+                            }
+                            last=key;
+                        }
+                        PreparedCohortService.finishSleeping(live,save,world);
+                        if(env.publications().isPresent()){
+                            var changes=env.publications().orElseThrow().drain();
+                            for(var peer:live){
+                                var bodies=LiveBlockPublications.packetsFor(changes,peer::seesChunk,peer::seesEffect);
+                                if(!bodies.isEmpty())peer.sendPeer(bodies);
+                            }
+                        }
+                        var clocks=world.drainClockUpdates(registries);
+                        for(var peer:live)peer.peerState().ifPresent(state->{
+                            var body=clocks.get(state.dimension());if(body!=null)peer.sendPeer(List.of(body));
+                        });
+                        publishWeather(world.drainBorderUpdates(),live);
+                        var difficulty=world.drainDifficultyUpdate();
+                        if(difficulty.isPresent())for(var peer:live)peer.sendPeer(List.of(difficulty.orElseThrow()));
+                        if(env.rate().isPresent()){
+                            var rate=env.rate().orElseThrow();
+                            if(freeze[0]!=rate.freezeRevision()){
+                                freeze[0]=rate.freezeRevision();var state=rate.snapshot();
+                                var body=calcite.wire.PlayLevelInfoPackets.writeTickingState(
+                                        new calcite.wire.PlayLevelInfoPackets.TickingState(state.rate(),state.frozen()));
+                                for(var peer:live)peer.sendPeer(List.of(body));
+                            }
+                        }
+                        env.afterPeers(tick,List.copyOf(live));
+                        tracking.update(live);
+                        env.afterTracking(tick,List.copyOf(live));
+                        PreparedCohortService.finishChunkBarrier(()->tracking.tickPlayerList(live),live,
+                                peer->true,PreparedWorldPlay::sendChunksAtBarrier);
+                        if(input.hasNextTick()&&env.rate().isPresent()
+                                &&world.completedTick(env.rate().orElseThrow().autosaveInterval(true))){
+                            for(var peer:live){
+                                var snapshot=peer.checkpointSnapshot();
+                                if(snapshot.isPresent()){
+                                    var data=snapshot.orElseThrow();
+                                    try{storage.submit(()->{peer.writeCheckpoint(data);return null;}).get();}
+                                    catch(InterruptedException interrupted){
+                                        Thread.currentThread().interrupt();throw new IOException("replay checkpoint interrupted",interrupted);
+                                    }catch(java.util.concurrent.ExecutionException failure){
+                                        throw new IOException("replay checkpoint failed",failure.getCause());
+                                    }
+                                }
+                            }
+                        }
+                    });
+                    for(var peer:peers.values())release(peer,storage);
+                } finally {
+                    for(var peer:peers.values())peer.close();
+                }
+                return new Report(tape.ticks(),tape.compared(),tape.differences(),tape.firstDifference());
+            }
+        }
+    }
+
+    private static void publishWeather(java.util.Map<String,List<byte[]>> updates,List<PreparedWorldPlay> peers){
+        for(var peer:peers)peer.peerState().ifPresent(state->{
+            var bodies=updates.get(state.dimension());if(bodies!=null)peer.sendPeer(bodies);
+        });
+    }
+    private static void release(PreparedWorldPlay peer,java.util.concurrent.ExecutorService storage)throws IOException{
+        peer.close();
+        try{storage.submit(()->peer.flushVerifiedPose()).get();}
+        catch(InterruptedException interrupted){
+            Thread.currentThread().interrupt();throw new IOException("replay player save interrupted",interrupted);
+        }catch(java.util.concurrent.ExecutionException failure){
+            throw new IOException("replay player save failed",failure.getCause());
+        }
+    }
+}

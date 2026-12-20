@@ -71,11 +71,12 @@ final class WorldTimeFiles {
     }
 
     /** The dimension border files also contain Calcite's optional local clock banks. */
-    record StockSources(Sources global, Map<String,Image> borders, Image weather) {
+    record StockSources(Sources global, Map<String,Image> borders, Image weather, Image rules) {
         StockSources { borders=Map.copyOf(borders); }
         void verify() throws IOException {
             global.verify();
             weather.verify();
+            rules.verify();
             for(var image:borders.values()) image.verify();
         }
 
@@ -87,7 +88,8 @@ final class WorldTimeFiles {
                     expected.getOrDefault(global.clocks.path(),global.clocks));
             var nextBorders=new LinkedHashMap<String,Image>();
             borders.forEach((name,image)->nextBorders.put(name,expected.getOrDefault(image.path(),image)));
-            return new StockSources(next,nextBorders,expected.getOrDefault(weather.path(),weather));
+            return new StockSources(next,nextBorders,expected.getOrDefault(weather.path(),weather),
+                    expected.getOrDefault(rules.path(),rules));
         }
     }
 
@@ -163,6 +165,15 @@ final class WorldTimeFiles {
                            SavedWorldWeather.Banks weather,SavedWorldWeather.Banks publishedWeather,
                            Map<String,PreparedWorldBorder.Settings> borders,Map<String,PreparedWorldBorder.Settings> publishedBorders,
                            long lastPlayed,String difficulty,Runnable begins,Witness witness,StagedWitness observer)throws IOException {
+        return writeStock(source,gameTime,clocks,publishedClocks,weather,publishedWeather,borders,publishedBorders,
+                null,null,lastPlayed,difficulty,begins,witness,observer);
+    }
+
+    static StockSources writeStock(StockSources source,long gameTime,WorldClockBanks clocks,WorldClockBanks publishedClocks,
+                           SavedWorldWeather.Banks weather,SavedWorldWeather.Banks publishedWeather,
+                           Map<String,PreparedWorldBorder.Settings> borders,Map<String,PreparedWorldBorder.Settings> publishedBorders,
+                           StockGameRules.Snapshot rules,StockGameRules.Snapshot publishedRules,
+                           long lastPlayed,String difficulty,Runnable begins,Witness witness,StagedWitness observer)throws IOException {
         source.verify();
         var levelDoc=document(source.global.level);
         var levelRoot=(CompoundTag)levelDoc.tag();
@@ -177,6 +188,15 @@ final class WorldTimeFiles {
         try {
             staged.add(Stage.copy(source.global.backup.path,source.global.level.bytes));
             staged.add(Stage.gzip(source.global.level.path,encode(levelDoc.name(),level)));
+            if(rules!=null&&rules!=publishedRules) {
+                String name="";
+                CompoundTag root;
+                if(source.rules.bytes()!=null) {
+                    var doc=document(source.rules);name=doc.name();root=(CompoundTag)doc.tag();
+                } else root=new CompoundTag(Map.of("DataVersion",new IntTag(MinecraftProtocol.DATA_VERSION)));
+                root=replace(replace(root,"data",rules.pack()),"DataVersion",new IntTag(MinecraftProtocol.DATA_VERSION));
+                staged.add(Stage.gzip(source.rules.path(),encode(name,root)));
+            }
             // Every native clock step dirties a bank, even when the readings didn't change.
             // Only skip a snapshot we've actually published, not a fresh one with equal readings.
             if(clocks.global().dirty()&&(publishedClocks==null||publishedClocks.global()!=clocks.global())) {
@@ -299,6 +319,35 @@ final class WorldTimeFiles {
             backup.publish(witness);
             level.publish(witness);
             if (clock != null) clock.publish(witness);
+        }
+    }
+
+    /** Initialize only the spawn and initialized fields, retaining all other level data. */
+    static void initializeSpawn(Path world, LevelData expected, LevelData.Spawn spawn,
+                                Runnable begins, StagedWitness observer)throws IOException {
+        var level=Image.capture(world.resolve("level.dat"));
+        var backup=Image.capture(world.resolve("level.dat_old"));
+        var doc=document(level);
+        var root=(CompoundTag)doc.tag();
+        var data=child(root,"Data");
+        if(expected.initialized()||!LevelData.parse(data).equals(expected))
+            throw new IOException("uninitialized level source changed");
+        var fields=new LinkedHashMap<>(data.children());
+        var pos=new LinkedHashMap<String,Tag>();
+        if(fields.get("spawn") instanceof CompoundTag old)pos.putAll(old.children());
+        pos.put("dimension",new calcite.wire.NbtCodec.StringTag(spawn.dimension()));
+        pos.put("pos",new calcite.wire.NbtCodec.IntArrayTag(new int[]{spawn.pos().x(),spawn.pos().y(),spawn.pos().z()}));
+        pos.put("yaw",new calcite.wire.NbtCodec.FloatTag(spawn.yaw()));
+        pos.put("pitch",new calcite.wire.NbtCodec.FloatTag(spawn.pitch()));
+        fields.put("spawn",new CompoundTag(pos));
+        fields.put("initialized",new calcite.wire.NbtCodec.ByteTag((byte)1));
+        try(var prior=Stage.copy(backup.path(),level.bytes());
+            var next=Stage.gzip(level.path(),encode(doc.name(),replace(root,"Data",new CompoundTag(fields))))) {
+            level.verify();backup.verify();
+            notifyStaged(observer,List.of(prior,next));
+            begins.run();
+            prior.publish(ignored->{});
+            next.publish(ignored->{});
         }
     }
 

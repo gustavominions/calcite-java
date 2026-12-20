@@ -492,6 +492,16 @@ public final class BoundedPlayTranscript {
             statistics.markAllDirty();
         }
 
+        /** Offline replay has a recorded profile, and cannot supply a live verification receipt. */
+        void withReplayStatistics(Result admission,PlayerPlacement.Join joined,PlayerStatistics loaded)throws ProtocolException{
+            if(statistics!=null||realm==null||realm.entity()!=joined.entityId()||
+                    !realm.dimension().equals(joined.dimension())||!joined.player().equals(admission.profile().id()))
+                throw new ProtocolException("replay statistics do not match the saved placement");
+            statistics=Objects.requireNonNull(loaded);
+            if(stockOwner!=null)stockOwner.bindStatistics(statistics);
+            statistics.markAllDirty();
+        }
+
         private void reenter(PlayRegistryResume.View next,AuthoritativeMovement.Snapshot snapshot,SavedDistanceOwner.Member arrived){
             reenter(next,snapshot,arrived,false);
         }
@@ -565,6 +575,7 @@ public final class BoundedPlayTranscript {
         final CountDownLatch done=new CountDownLatch(1);
         final AtomicReference<IOException> reported=new AtomicReference<>();
         final java.util.function.Consumer<byte[]> outputObserver;
+        java.util.function.Supplier<byte[]> replayInput;
         volatile boolean eof,finished,transportLeft;
         // Single small owner-selected terminal body; no ordinary traffic can occupy this reservation.
         // Once installed, the writer drains previously published groups then owns the terminal write.
@@ -590,6 +601,10 @@ public final class BoundedPlayTranscript {
         }
         void emit(List<byte[]> bodies)throws IOException{
             if(bodies.isEmpty())return;
+            if(replayInput!=null){
+                if(outputObserver!=null)for(byte[] body:bodies)outputObserver.accept(body);
+                return;
+            }
             long bytes=0;for(byte[] p:bodies)bytes+=p.length;
             if(outboundBytes.addAndGet(bytes)>EGRESS_BYTE_LIMIT||!outbound.offer(new Output(List.copyOf(bodies),bytes))){
                 outboundBytes.addAndGet(-bytes);
@@ -607,6 +622,20 @@ public final class BoundedPlayTranscript {
         this.inboundCount=inboundCount;this.outboundGroups=outboundGroups;drainNanos=drainTimeout.toNanos();
     }
     public boolean connected(){return lease.get()!=null;}
+
+    /** Install a transport-free exchange for a private offline replay only. */
+    void startReplay(Result admission,java.util.function.Supplier<byte[]> input){
+        bindOwner();Objects.requireNonNull(input);
+        var sink=new PacketChannel(){
+            @Override public byte[] receive(){throw new UnsupportedOperationException();}
+            @Override public void send(byte[] body){}
+            @Override public void stopReading(){}
+        };
+        var exchange=new Exchange(Objects.requireNonNull(admission),sink,inboundCount,outboundGroups,null,null,
+                ownerOutputObserver);
+        exchange.replayInput=input;
+        if(stopped||!lease.compareAndSet(null,exchange))throw new IllegalStateException("Play replay already started");
+    }
 
     private Exchange activePreparedPlay(){
         if(Thread.currentThread()!=owner.get())throw new IllegalStateException("prepared Play time is owner only");
@@ -910,18 +939,6 @@ public final class BoundedPlayTranscript {
         catch(InterruptedException stop){Thread.currentThread().interrupt();}
     }
 
-    private static calcite.wire.ConfigurationPackets.ResourcePackReply readPlayResourcePack(byte[] packet)
-            throws ProtocolException {
-        var reader = new PacketReader(packet);
-        if (reader.varInt() != id("resource_pack")) throw new ProtocolException("expected Play resource pack reply");
-        var pack = reader.uuid();
-        int action = reader.varInt();
-        reader.finish();
-        var actions = calcite.wire.ConfigurationPackets.ResourcePackAction.values();
-        if (action < 0 || action >= actions.length) throw new ProtocolException("invalid resource pack action");
-        return new calcite.wire.ConfigurationPackets.ResourcePackReply(pack, actions[action]);
-    }
-
     private void bindOwner(){
         Thread t=Thread.currentThread();if(!owner.compareAndSet(null,t)&&owner.get()!=t)
             throw new IllegalStateException("Play transcript owner thread changed");
@@ -976,7 +993,9 @@ public final class BoundedPlayTranscript {
             if(s.localEdit!=null)s.localEdit.beginPlayback(outputs::add,s.view::sent);
             // Do not process any packet concurrently with the mutable gameplay or chunk view.
             for(int i=0;i<inboundCount;i++){
-                byte[] packet=e.inbound.poll();if(packet==null)break;
+                byte[] packet=e.inbound.poll();
+                if(packet==null&&e.replayInput!=null)packet=e.replayInput.get();
+                if(packet==null)break;
                 observePacket(packet);
                 var packetReader=new PacketReader(packet);
                 int id=packetReader.varInt();
@@ -1039,9 +1058,6 @@ public final class BoundedPlayTranscript {
                         endWithTranslation(e,outputs.bodies,step.terminal().orElseThrow(),CloseReason.REJECTED_PACKET);
                         return;
                     }
-                }else if(s.resourcePackStatus!=null && id==id("resource_pack")){
-                    var reply=readPlayResourcePack(packet);
-                    s.resourcePackStatus.accept(reply);
                 }else if(id==CLIENT_INFORMATION){
                     var information=calcite.wire.PlayClientInformationPacket.read(packet);
                     if(e.chat!=null)e.chat.preferences(information);
@@ -1055,6 +1071,7 @@ public final class BoundedPlayTranscript {
                     calcite.wire.PlayClientInformationPacket.readPayload(packet);
                 }else if(id==RESOURCE_PACK){
                     var reply=calcite.wire.ConfigurationPackets.readResourcePackReply(PLAY,packet);
+                    if(s.resourcePackStatus!=null)s.resourcePackStatus.accept(reply);
                     if(reply.action()==calcite.wire.ConfigurationPackets.ResourcePackAction.DECLINED&&e.channel.resourcePackRequired()){
                         endWithTranslation(e,outputs.bodies,"multiplayer.requiredTexturePrompt.disconnect",CloseReason.REJECTED_PACKET);
                         return;
@@ -1091,6 +1108,8 @@ public final class BoundedPlayTranscript {
                 else if(s.itemUse!=null&&s.itemUse.release(id,packet)){}
                 else if(s.stockOwner!=null&&id==calcite.wire.PlayCreativeSlotPackets.CREATIVE_SLOT)
                     s.stockOwner.receiveCreative(packet,outputs::add);
+                else if(s.stockOwner!=null&&id==calcite.wire.PlayContainerButtonPackets.ID)
+                    s.stockOwner.receiveButton(id,packet,outputs::add);
                 else if(s.inventory!=null&&PlayInventoryIngress.supports(id)) {
                     if(s.stockOwner!=null&&s.stockOwner.tableOpen())s.stockOwner.receiveTable(id,packet,outputs::add);
                     else s.inventory.receive(id,packet,outputs::add);
@@ -1277,6 +1296,16 @@ public final class BoundedPlayTranscript {
         for(int i=0;i<inboundCount;i++){
             var packet=e.inbound.poll();if(packet==null)break;
             observePacket(packet);
+            if(machine.phase()!=RegistryReconfiguration.Phase.WAIT_PLAY_ACK){
+                int packId=PacketRegistry.id(calcite.wire.MinecraftProtocol.State.CONFIGURATION,
+                        PacketRegistry.Direction.SERVERBOUND,"resource_pack");
+                if(new PacketReader(packet).varInt()==packId){
+                    var reply=calcite.wire.ConfigurationPackets.readResourcePackReply(
+                            calcite.wire.MinecraftProtocol.State.CONFIGURATION,packet);
+                    if(e.session.resourcePackStatus!=null)e.session.resourcePackStatus.accept(reply);
+                    if(e.session.commonEvents!=null)e.session.commonEvents.resourcePack(reply);
+                }
+            }
             var step=machine.receive(packet);
             e.emit(step.packets());
             if(step.closeKey().isPresent()){

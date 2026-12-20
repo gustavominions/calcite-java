@@ -2,6 +2,9 @@ package calcite.runtime;
 
 import calcite.game.BlockPos;
 import calcite.world.VanillaRandomBlockTick;
+import calcite.world.VanillaColumnTick;
+import calcite.world.VanillaPlantHeadTick;
+import calcite.world.VanillaAgeTick;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.util.Objects;
@@ -38,6 +41,29 @@ final class LiveRandomBlockTicks {
         if (current.isEmpty()) return;
         int before = current.getAsInt();
         var at = new calcite.world.BlockPos(pos.x(), pos.y(), pos.z());
+        java.util.function.ToIntFunction<calcite.world.BlockPos> blocks =
+                p -> world.state(new BlockPos(p.x(), p.y(), p.z())).orElse(0);
+        var column = VanillaColumnTick.tick(before, at, blocks,
+                s -> fluids.solid(s) || fluids.liquid(s).id() == fluids.lavaFluid(), random);
+        if (column.isEmpty()) column = VanillaPlantHeadTick.tick(before, at, blocks, random);
+        if (!column.isEmpty()) {
+            try {
+                for (var edit : column) {
+                    var p = edit.pos();
+                    world.replace(new BlockPos(p.x(), p.y(), p.z()), edit.state(), edit.flags());
+                }
+            } catch (IOException failure) { throw new UncheckedIOException(failure); }
+            return;
+        }
+        var age = VanillaAgeTick.tick(before, () -> Math.max(level.light(pos.offset(0, 1, 0), false),
+                sky ? Math.max(0, level.light(pos.offset(0, 1, 0), true) - skyDarken.getAsInt()) : 0), random);
+        if (age.state() != before) {
+            try {
+                if (world.replace(pos, age.state(), 2).isPresent() && age.blockChangeEvent())
+                    fluids.waterGameEvent(pos, "block_change", age.state());
+            } catch (IOException failure) { throw new UncheckedIOException(failure); }
+            return;
+        }
         var result = VanillaRandomBlockTick.tick(before, at,
                 p -> world.state(new BlockPos(p.x(), p.y(), p.z())).orElse(0),
                 s -> fluids.liquid(s).id() == fluids.waterFluid(),

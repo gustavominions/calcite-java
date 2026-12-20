@@ -1,0 +1,93 @@
+package calcite.plugin;
+
+import java.io.IOException;
+import java.util.ArrayDeque;
+import java.util.Objects;
+import java.util.Optional;
+
+/** Owns a concrete ABI backend and its owner-thread service bindings. */
+public final class CalciteV1ModuleSession implements AutoCloseable {
+    private final Thread owner = Thread.currentThread();
+    private final CalciteV1PluginRuntime.Module module;
+    private final CalciteV1EndpointSession session;
+    private final ArrayDeque<Long> faults;
+    private boolean closed;
+
+    private CalciteV1ModuleSession(CalciteV1PluginRuntime.Module module, CalciteV1EndpointSession session,
+                                   ArrayDeque<Long> faults) {
+        this.module = module;
+        this.session = session;
+        this.faults = faults;
+    }
+
+    /** The caller must admit the plugin and determine its grants before opening its backend. */
+    public static CalciteV1ModuleSession open(String id, long granted, long features,
+            CalciteV1PluginRuntime.Factory factory, CalciteV1EventRegistration.Binding registration,
+            CalciteV1EndpointSession.Services services) throws IOException {
+        CalciteV1PluginRuntime.Module module = null;
+        try {
+            module = Objects.requireNonNull(factory.open());
+            if ((module.abiVersion() >>> 16) != CalciteV1Catalog.ABI_MAJOR || !module.bind())
+                throw new IOException("incompatible or unbound plugin: " + id);
+            var backend = module;
+            var faults = new ArrayDeque<Long>();
+            var hooks = new CalciteV1EndpointSession.Hooks(
+                    (call, core) -> invoke(id, core, () -> backend.onLoad(call.token(), core)),
+                    (call, core) -> {
+                        int status = invoke(id, core, () -> backend.onCall(call.token(), call.kind(), call.target(), call.inputLength(), core));
+                        if (status < 0 && call.kind() != 10) {
+                            long now = System.nanoTime();
+                            while (!faults.isEmpty() && now - faults.peekFirst() > 60_000_000_000L) faults.removeFirst();
+                            faults.addLast(now);
+                            System.err.println("plugin " + id + " callback returned " + status);
+                        }
+                        return status;
+                    },
+                    Optional.of((call, core) -> invoke(id, core, () -> backend.onUnload(call.token(), core))));
+            return new CalciteV1ModuleSession(module,
+                    new CalciteV1EndpointSession(id, granted, features, registration, hooks, services), faults);
+        } catch (Exception | LinkageError failure) {
+            if (module != null) {
+                try { module.close(); }
+                catch (Exception | LinkageError closeFailure) { failure.addSuppressed(closeFailure); }
+            }
+            if (failure instanceof IOException io) throw io;
+            throw new IOException("could not open plugin " + id, failure);
+        }
+    }
+
+    @FunctionalInterface private interface Call { int run() throws Exception; }
+    private static int invoke(String id, CalciteV1Core core, Call call) {
+        try { return call.run(); }
+        catch (RuntimeException failure) { throw failure; }
+        catch (Exception | LinkageError | AssertionError failure) {
+            throw new IllegalStateException("plugin backend failed", failure);
+        }
+        finally {
+            for (var entry : core.logs()) {
+                String message = entry.message().replaceAll("[\\p{Cntrl}&&[^\\t]]", "?");
+                System.err.println("plugin " + id + " [" + entry.level() + "] " + message);
+            }
+        }
+    }
+
+    public boolean faultLimitReached() {
+        if (Thread.currentThread() != owner) throw new IllegalStateException("foreign plugin session owner");
+        return faults.size() >= 5;
+    }
+
+    public CalciteV1EndpointSession session() {
+        if (Thread.currentThread() != owner || closed) throw new IllegalStateException("plugin session unavailable");
+        return session;
+    }
+
+    /** Revoke bindings before releasing the backend. Graceful unload is explicit. */
+    @Override public void close() {
+        if (Thread.currentThread() != owner) throw new IllegalStateException("foreign plugin session owner");
+        if (closed) return;
+        session.close();
+        closed = true;
+        try { module.close(); }
+        catch (Exception | LinkageError failure) { throw new IllegalStateException("could not close plugin backend", failure); }
+    }
+}

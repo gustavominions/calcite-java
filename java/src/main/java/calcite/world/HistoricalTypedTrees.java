@@ -77,6 +77,9 @@ public final class HistoricalTypedTrees {
         // Saddle conversion changes which field is typed at 4300. Visit each schema in order.
         if (from < 4300 && to > 4300)
             return entity(entity(raw,from,4300,depth + 1),4300,to,depth + 1);
+        // Read the old hand and armor stacks before the equipment schema moves them.
+        if (from < 4301 && to > 4301)
+            return entity(entity(raw,from,4301,depth + 1),4301,to,depth + 1);
         if (from < 3938 && to > 3938)
             return entity(entity(raw,from,3938,depth + 1),3938,to,depth + 1);
         var m = new LinkedHashMap<>(c.children());
@@ -100,7 +103,7 @@ public final class HistoricalTypedTrees {
     }
 
     private static void visitEntityItems(Map<String,Tag> m,String kind,int from,int to,int depth) {
-        if (from >= 4301 || to >= 4301) {
+        if (from >= 4301) {
             field(m,"equipment",v -> compound(v,slots -> {
                 for (String slot : SLOTS) field(slots,slot,x -> item(x,from,to));
                 return slots;
@@ -226,10 +229,16 @@ public final class HistoricalTypedTrees {
         return compound(raw,m -> {
             HistoricalComponentItems.middle(m,"",from,to);
             for (String key : Set.of("minecraft:bundle_contents","minecraft:charged_projectiles"))
-                field(m,key,v -> list(v,x -> item(x,from,to)));
-            field(m,"minecraft:container",v -> list(v,x -> compound(x,slot -> {
-                field(slot,"item",s -> item(s,from,to)); return slot;
-            })));
+                field(m,key,v -> v instanceof ListTag l && ChunkSidecarNbt.elements(l).stream().allMatch(CompoundTag.class::isInstance)
+                        ? list(v,x -> item(x,from,to)) : v);
+            field(m,"minecraft:container",v -> {
+                if (!(v instanceof ListTag l) || !ChunkSidecarNbt.elements(l).stream().allMatch(x ->
+                        x instanceof CompoundTag slot && (!slot.children().containsKey("item")
+                                || slot.children().get("item") instanceof CompoundTag))) return v;
+                return list(v,x -> compound(x,slot -> {
+                    field(slot,"item",s -> item(s,from,to)); return slot;
+                }));
+            });
             field(m,"minecraft:use_remainder",v -> item(v,from,to));
             field(m,"minecraft:entity_data",v -> entity(v,from,to,depth + 1));
             field(m,"minecraft:block_entity_data",v -> block(v,from,to,depth + 1));

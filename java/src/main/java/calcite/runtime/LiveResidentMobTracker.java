@@ -39,7 +39,7 @@ final class LiveResidentMobTracker {
                 if(!old.velocity().equals(mob.velocity()))
                     out.add(PlayEntityPackets.write(new PlayEntityPackets.Velocity(mob.entity(),false,vec(mob.velocity()))));
                 if(old.baby()!=mob.baby()||old.health()!=mob.health()||old.ageLocked()!=mob.ageLocked()
-                        ||old.charged()!=mob.charged()
+                        ||old.charged()!=mob.charged()||old.mushroomType()!=mob.mushroomType()
                         ||old.sheared()!=mob.sheared()||old.color()!=mob.color()
                         ||!Objects.equals(old.appearance(),mob.appearance())){
                     out.add(metadata(mob,false));
@@ -111,6 +111,8 @@ final class LiveResidentMobTracker {
             byte wool=(byte)(mob.color()|(mob.sheared()?16:0));
             fields.add(new PlayEntityMetadata.Field(18,new PlayEntityMetadata.Tiny(wool)));
         }
+        if(mob.type().equals("minecraft:mooshroom"))
+            fields.add(new PlayEntityMetadata.Field(18,new PlayEntityMetadata.IntegerField(1,mob.mushroomType())));
         var appearance=mob.appearance();
         if(appearance!=null){
             int slot=appearance.family().equals("pig")?19:18;

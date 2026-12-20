@@ -52,24 +52,37 @@ public final class LiveChunkLighting {
 
     /** Admit a full, saved-lit column. The caller transfers ownership of its mutable body. */
     public void arrive(LoadedChunk column) {
+        arriveAll(List.of(column));
+    }
+
+    /** Admit one group of columns in a single light initialization phase. */
+    public void arriveAll(List<LoadedChunk> incoming) {
         check();
-        Objects.requireNonNull(column);
-        var at = column.position();
-        if (columns.containsKey(at) || column.world().minY() != dimension.minY()
-                || column.world().sectionCount() != dimension.sections()
-                || column.world().blockRegistrySize() != LightStates.vanilla26_4_1().stateCount())
-            throw new IllegalArgumentException("duplicate or incompatible light column");
-        SkyLightSources source = null;
-        if (dimension.hasSky()) {
-            source = new SkyLightSources(column.world(), LightStates.vanilla26_4_1());
-            source.fillFrom();
+        var group = List.copyOf(incoming);
+        if (group.isEmpty()) return;
+        var positions = new java.util.LinkedHashSet<ChunkPos>();
+        var preparedSources = new HashMap<ChunkPos, SkyLightSources>();
+        var arrivals = new ArrayList<WorldLighting.Arrival>();
+        for (var column : group) {
+            var at = column.position();
+            if (!positions.add(at) || columns.containsKey(at) || column.world().minY() != dimension.minY()
+                    || column.world().sectionCount() != dimension.sections()
+                    || column.world().blockRegistrySize() != LightStates.vanilla26_4_1().stateCount()
+                    || column.block().size() != dimension.sections() + 2
+                    || dimension.hasSky() && column.sky().size() != dimension.sections() + 2)
+                throw new IllegalArgumentException("duplicate or incompatible light column");
+            if (dimension.hasSky()) {
+                var source = new SkyLightSources(column.world(), LightStates.vanilla26_4_1());
+                source.fillFrom();
+                preparedSources.put(at, source);
+            }
+            arrivals.add(new WorldLighting.Arrival(at, true, column.block(),
+                    dimension.hasSky() ? column.sky() : List.of()));
         }
-        columns.put(at, column);
-        if (source != null) sources.put(at, source);
-        var arrival = new WorldLighting.Arrival(at, true, column.block(),
-                dimension.hasSky() ? column.sky() : List.of());
-        batch.addTask(() -> published(lighting.initializeArrivals(List.of(arrival), List.of(at))));
-        initialized.add(at);
+        for (var column : group) columns.put(column.position(), column);
+        sources.putAll(preparedSources);
+        batch.addTask(() -> published(lighting.initializeArrivals(arrivals, List.copyOf(positions))));
+        initialized.addAll(positions);
     }
 
     /** Withdraw only after pending changes for this column have been collected and saved. */

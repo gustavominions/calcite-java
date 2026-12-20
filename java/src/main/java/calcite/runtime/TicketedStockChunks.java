@@ -34,6 +34,10 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         default Optional<FreshStockLighting.Full> load(ChunkPos position,AtomicBoolean permitted)throws IOException {
             return load(position);
         }
+        /** Resume supported saved protochunks with the same generator used for new columns. */
+        default Optional<FreshStockLighting.Full> load(ChunkPos position,AtomicBoolean permitted,Generate generate)throws IOException {
+            return load(position,permitted);
+        }
         /** Detached saved inputs around a generation cohort. Reading never creates a column. */
         default java.util.List<ChunkNbtDocument> neighbors(ChunkPos position)throws IOException {
             return java.util.List.of();
@@ -51,6 +55,11 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         StockWorldGeneration.Cohort begin(ChunkPos position)throws IOException;
         default StockWorldGeneration.Cohort begin(ChunkPos position,java.util.List<ChunkNbtDocument> neighbors)throws IOException {
             return begin(position);
+        }
+        /** Resume a saved below-zero protochunk using its detached neighborhood. */
+        default StockWorldGeneration.Cohort resume(ChunkPos position,java.util.List<ChunkNbtDocument> neighbors)
+                throws IOException {
+            throw new IOException("generator does not support legacy protochunks");
         }
     }
     private static final class Work {
@@ -128,7 +137,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
             long time=gameTime.getAsLong();
             created.job=workers.submit(()->{
                 if(!created.permitted.get())return Optional.empty();
-                var existing=storage.load(position,created.permitted);
+                var existing=storage.load(position,created.permitted,generate);
                 if(!created.permitted.get())return Optional.empty();
                 if(existing.isPresent())return existing;
                 var neighbors=storage.neighbors(position);

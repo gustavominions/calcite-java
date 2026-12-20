@@ -3,6 +3,7 @@ package calcite.runtime;
 import calcite.wire.PlayBlockActionPackets;
 import calcite.wire.PlayWorldPackets;
 import calcite.wire.PlaySoundPackets;
+import calcite.wire.PlayParticlePackets;
 import calcite.game.PlayDiggingBinding;
 import calcite.wire.PlayWorldPackets.SectionBlock;
 import calcite.wire.PlayWorldPackets.SectionPosition;
@@ -75,6 +76,14 @@ public final class LiveBlockPublications {
                 volume,pitch,seed);
         try {
             effects.add(new Packet(dimension,at.chunk(),false,packet.encode(),at,16*Math.max(1,volume)));
+        } catch(IOException failure) { throw new java.io.UncheckedIOException(failure); }
+    }
+    /** Queue a level particle packet for nearby players. */
+    public void particles(String dimension,PlayParticlePackets.Update update) {
+        checkOwner();
+        var at=new BlockPos((int)Math.floor(update.x()),(int)Math.floor(update.y()),(int)Math.floor(update.z()));
+        try {
+            effects.add(new Packet(dimension,at.chunk(),false,update.encode(),at,update.overrideLimiter()?512:32));
         } catch(IOException failure) { throw new java.io.UncheckedIOException(failure); }
     }
     /** Coalesce a block notification with the ordinary edited-block publications. */

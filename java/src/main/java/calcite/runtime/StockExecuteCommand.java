@@ -1,0 +1,276 @@
+package calcite.runtime;
+
+import calcite.command.StockPlayerSelectors;
+import calcite.game.AuthoritativeMovement;
+import calcite.game.BlockPos;
+import calcite.game.Vec3;
+import calcite.world.VanillaWorldRegistries;
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.Optional;
+import java.util.Set;
+
+import static calcite.runtime.StockCommandFeedback.*;
+
+/** Execute modifiers evaluated on the world owner. Each branch retains the caller's permission. */
+public final class StockExecuteCommand {
+    private StockExecuteCommand() {}
+    private static final int MAX_BRANCHES=1024, MAX_MODIFIERS=64, MAX_NESTING=16;
+    private static final Set<String> DIMENSIONS=Set.of("minecraft:overworld","minecraft:the_nether","minecraft:the_end");
+    private static final VanillaWorldRegistries BLOCKS=VanillaWorldRegistries.v26_4_1();
+    @FunctionalInterface public interface Dispatcher {
+        Optional<List<byte[]>> run(String command,PreparedCohortService.Player source,
+                List<PreparedCohortService.Player> players)throws IOException;
+    }
+    private record Context(PreparedCohortService.Player actor,String dimension,Vec3 pos,
+                           AuthoritativeMovement.Angles facing,boolean eyes) {
+        PreparedCohortService.Player source() {
+            var m=actor.motion();
+            var p=m.physics();
+            var physics=new AuthoritativeMovement.Physics(pos,p.velocity(),p.onGround(),p.horizontalCollision(),
+                    p.verticalCollision(),p.verticalBelow(),p.supportingBlock(),p.blockless());
+            var motion=new AuthoritativeMovement.Snapshot(physics,facing,m.profile(),m.firstGood(),m.lastGood(),
+                    m.knownMovement(),m.tick(),m.movePackets(),m.knownPackets(),m.floating(),m.floatingTicks(),
+                    m.loaded(),m.awaitingTeleport());
+            return new PreparedCohortService.Player(actor.id(),actor.name(),actor.entity(),dimension,motion,
+                    actor.level(),actor.food(),actor.saturation(),actor.selectedSlot(),actor.health());
+        }
+        Context actor(PreparedCohortService.Player p){return new Context(p,dimension,pos,facing,eyes);}
+        Context at(PreparedCohortService.Player p){return new Context(actor,p.dimension(),p.motion().position(),p.motion().facing(),eyes);}
+    }
+    private record Op(String kind,List<String> args) {}
+    private record Plan(List<Op> ops,String command) {}
+    private static final class Budget {int branches;}
+
+    /** Empty means the command is outside the supported grammar. */
+    public static Optional<List<byte[]>> execute(String command,int permission,boolean feedback,
+            PreparedCohortService.Player source,List<PreparedCohortService.Player> players,
+            PreparedCohortService.TicketedWorld world,Dispatcher dispatcher)throws IOException {
+        if(permission<2||permission>4||!command.startsWith("execute "))return Optional.empty();
+        try {
+            var plan=parse(command,0);
+            var context=new Context(source,source.dimension(),source.motion().position(),source.motion().facing(),false);
+            return Optional.of(run(plan,List.of(context),players,world,dispatcher,new Budget(),0,feedback));
+        } catch(IllegalArgumentException invalid) {return Optional.empty();}
+        catch(UnsupportedSelector unsupported) {return reply(true,true,"argument.entity.notfound.entity");}
+        catch(Limit exceeded) {return reply(true,true,"commands.execute.failed");}
+    }
+    private static final class UnsupportedSelector extends RuntimeException {}
+    private static final class Limit extends RuntimeException {}
+
+    private static Plan parse(String command,int depth) {
+        if(depth>MAX_NESTING||command.length()>4096)throw new IllegalArgumentException();
+        var input=new Words(command);
+        if(!input.take().equals("execute"))throw new IllegalArgumentException();
+        var ops=new ArrayList<Op>();
+        while(input.more()) {
+            if(ops.size()>=MAX_MODIFIERS)throw new IllegalArgumentException();
+            String kind=input.take();
+            if(kind.equals("run")) {
+                String tail=input.rest();
+                if(tail.isEmpty())throw new IllegalArgumentException();
+                if(tail.startsWith("execute "))parse(tail,depth+1);
+                return new Plan(List.copyOf(ops),tail);
+            }
+            var args=new ArrayList<String>();
+            switch(kind) {
+                case "as","at" -> selector(input,args);
+                case "positioned","rotated" -> {
+                    String first=input.take();
+                    args.add(first);
+                    if(first.equals("as"))selector(input,args);
+                    else {
+                        int count=kind.equals("positioned")?3:2;
+                        for(int i=1;i<count;i++)args.add(input.take());
+                        coordinates(args,kind.equals("positioned"));
+                    }
+                }
+                case "in" -> {
+                    String dim=qualified(input.take());
+                    if(!DIMENSIONS.contains(dim))throw new IllegalArgumentException();
+                    args.add(dim);
+                }
+                case "anchored" -> {
+                    String anchor=input.take();
+                    if(!Set.of("eyes","feet").contains(anchor))throw new IllegalArgumentException();
+                    args.add(anchor);
+                }
+                case "align" -> {
+                    String axes=input.take();
+                    if(!axes.matches("[xyz]{1,3}")||axes.chars().distinct().count()!=axes.length())
+                        throw new IllegalArgumentException();
+                    args.add(axes);
+                }
+                case "if","unless" -> {
+                    String type=input.take();args.add(type);
+                    if(type.equals("entity"))selector(input,args);
+                    else if(type.equals("block")) {
+                        for(int i=0;i<3;i++)args.add(input.take());
+                        coordinates(args.subList(1,4),true);
+                        String block=qualified(input.take());
+                        if(BLOCKS.blockTypeId(block)<0)throw new IllegalArgumentException();
+                        args.add(block);
+                    } else throw new IllegalArgumentException();
+                }
+                default -> throw new IllegalArgumentException();
+            }
+            ops.add(new Op(kind,List.copyOf(args)));
+        }
+        throw new IllegalArgumentException();
+    }
+    private static void selector(Words input,List<String> args) {
+        String token=input.take();
+        StockPlayerSelectors.validate(token);
+        // Live entity selection currently supports players. Refuse entity selectors that can include mobs.
+        if((token.startsWith("@e")||token.startsWith("@n"))&&!token.matches(".*(?:\\[|,)\\s*type\\s*=\\s*(?:minecraft:)?player\\s*(?:,|\\]).*"))
+            throw new IllegalArgumentException();
+        args.add(token);
+    }
+    private static String qualified(String name){return name.indexOf(':')<0?"minecraft:"+name:name;}
+    private static void coordinates(List<String> values,boolean position) {
+        boolean local=values.getFirst().startsWith("^");
+        if(local&&!position)throw new IllegalArgumentException();
+        for(String value:values) {
+            if(value.startsWith("^")!=local)throw new IllegalArgumentException();
+            String number=value.startsWith("^")||value.startsWith("~")?value.substring(1):value;
+            if(number.isEmpty()&&(value.equals("^")||value.equals("~")))continue;
+            if(!number.matches("-?(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)"))throw new IllegalArgumentException();
+            if(!Double.isFinite(Double.parseDouble(number)))throw new IllegalArgumentException();
+        }
+    }
+    private static List<byte[]> run(Plan plan,List<Context> initial,List<PreparedCohortService.Player> players,
+            PreparedCohortService.TicketedWorld world,Dispatcher dispatcher,Budget budget,int depth,
+            boolean feedback)throws IOException {
+        if(depth>MAX_NESTING)throw new Limit();
+        List<Context> contexts=initial;
+        for(var op:plan.ops) {
+            var next=new ArrayList<Context>();
+            for(var c:contexts) {
+                var a=op.args;
+                switch(op.kind) {
+                    case "as","at" -> {
+                        for(var p:select(a.getFirst(),c,players))
+                            next.add(op.kind.equals("as")?c.actor(p):c.at(p));
+                    }
+                    case "positioned","rotated" -> {
+                        if(a.getFirst().equals("as")) {
+                            for(var p:select(a.get(1),c,players))
+                                next.add(op.kind.equals("positioned")
+                                        ?new Context(c.actor,c.dimension,p.motion().position(),c.facing,false)
+                                        :new Context(c.actor,c.dimension,c.pos,p.motion().facing(),c.eyes));
+                        } else if(op.kind.equals("positioned"))
+                            next.add(new Context(c.actor,c.dimension,position(a,c,false),c.facing,false));
+                        else {
+                            float yaw=(float)axis(a.get(0),c.facing.yaw());
+                            float pitch=(float)axis(a.get(1),c.facing.pitch());
+                            if(!Float.isFinite(yaw)||!Float.isFinite(pitch))throw new IllegalArgumentException();
+                            next.add(new Context(c.actor,c.dimension,c.pos,new AuthoritativeMovement.Angles(yaw,pitch),c.eyes));
+                        }
+                    }
+                    case "in" -> {
+                        String dimension=a.getFirst();
+                        // A missing dimension has no usable execution context.
+                        try{world.level(dimension);}catch(IOException|IllegalArgumentException|IllegalStateException unavailable){continue;}
+                        double scale=scale(c.dimension)/scale(dimension);
+                        next.add(new Context(c.actor,dimension,new Vec3(c.pos.x()*scale,c.pos.y(),c.pos.z()*scale),c.facing,c.eyes));
+                    }
+                    case "anchored" -> next.add(new Context(c.actor,c.dimension,c.pos,c.facing,a.getFirst().equals("eyes")));
+                    case "align" -> {
+                        String axes=a.getFirst();var p=c.pos;
+                        next.add(new Context(c.actor,c.dimension,new Vec3(axes.contains("x")?Math.floor(p.x()):p.x(),
+                                axes.contains("y")?Math.floor(p.y()):p.y(),axes.contains("z")?Math.floor(p.z()):p.z()),c.facing,c.eyes));
+                    }
+                    case "if","unless" -> {
+                        boolean pass;
+                        if(a.getFirst().equals("entity"))pass=!select(a.get(1),c,players).isEmpty();
+                        else {
+                            var pos=position(a.subList(1,4),c,true);
+                            var hooks=world.liveHooks(c.dimension);
+                            if(hooks.isEmpty())continue;
+                            var state=hooks.orElseThrow().world().state(new BlockPos(floor(pos.x()),floor(pos.y()),floor(pos.z())));
+                            if(state.isEmpty())continue;
+                            pass=BLOCKS.blockType(state.getAsInt())==BLOCKS.blockTypeId(a.get(4));
+                        }
+                        if(pass==op.kind.equals("if"))next.add(c);
+                    }
+                    default -> throw new IllegalStateException();
+                }
+                if(next.size()>MAX_BRANCHES)throw new Limit();
+            }
+            contexts=next;
+        }
+        var packets=new ArrayList<byte[]>();
+        for(var c:contexts) {
+            if(++budget.branches>MAX_BRANCHES)throw new Limit();
+            if(plan.command.startsWith("execute ")) {
+                packets.addAll(run(parse(plan.command,depth+1),List.of(c),players,world,dispatcher,budget,depth+1,feedback));
+            } else {
+                var result=dispatcher.run(plan.command,c.source(),players);
+                if(result.isPresent())packets.addAll(result.orElseThrow());
+                else if(feedback)packets.addAll(reply(true,true,"command.unknown.command").orElseThrow());
+            }
+        }
+        return List.copyOf(packets);
+    }
+    private static List<PreparedCohortService.Player> select(String token,Context c,
+            List<PreparedCohortService.Player> players) {
+        try{return StockPlayerSelectors.select(token,c.source(),players,c.actor);}
+        catch(StockPlayerSelectors.UnsupportedOption unsupported){throw new UnsupportedSelector();}
+    }
+    private static double scale(String dimension){return dimension.equals("minecraft:the_nether")?8:1;}
+    private static double axis(String token,double origin) {
+        if(token.startsWith("~"))return origin+(token.length()==1?0:Double.parseDouble(token.substring(1)));
+        return Double.parseDouble(token);
+    }
+    private static int floor(double value) {
+        if(!Double.isFinite(value)||value<Integer.MIN_VALUE||value>Integer.MAX_VALUE)throw new IllegalArgumentException();
+        return (int)Math.floor(value);
+    }
+    private static Vec3 position(List<String> a,Context c,boolean block) {
+        if(a.getFirst().startsWith("^")) {
+            double left=local(a.get(0)),up=local(a.get(1)),forward=local(a.get(2));
+            double yaw=Math.toRadians(c.facing.yaw()),pitch=Math.toRadians(c.facing.pitch());
+            double sy=Math.sin(yaw),cy=Math.cos(yaw),sp=Math.sin(pitch),cp=Math.cos(pitch);
+            double eye=c.eyes?c.actor.motion().profile().body().pose().eyeHeight(c.actor.motion().profile().body().scale()):0;
+            return new Vec3(c.pos.x()+left*cy-up*sy*sp-forward*sy*cp,
+                    c.pos.y()+eye+up*cp-forward*sp,c.pos.z()+left*sy+up*cy*sp+forward*cy*cp);
+        }
+        double x=axis(a.get(0),c.pos.x()),y=axis(a.get(1),c.pos.y()),z=axis(a.get(2),c.pos.z());
+        if(!block) {
+            if(a.get(0).matches("-?[0-9]+"))x+=.5;
+            if(a.get(2).matches("-?[0-9]+"))z+=.5;
+        }
+        return new Vec3(x,y,z);
+    }
+    private static double local(String value){return value.length()==1?0:Double.parseDouble(value.substring(1));}
+
+    /** Preserve the unmodified command tail and spaces inside selector arguments. */
+    private static final class Words {
+        final String text;int at;
+        Words(String text){this.text=text;}
+        boolean more(){return at<text.length();}
+        String rest(){return text.substring(at);}
+        String take() {
+            if(!more())throw new IllegalArgumentException();
+            int start=at,depth=0;char quote=0;boolean escape=false;
+            while(at<text.length()) {
+                char ch=text.charAt(at);
+                if(quote!=0) {
+                    if(escape)escape=false;
+                    else if(ch=='\\')escape=true;
+                    else if(ch==quote)quote=0;
+                } else if(ch=='\''||ch=='"')quote=ch;
+                else if(ch=='['||ch=='{'||ch=='(')depth++;
+                else if(ch==']'||ch=='}'||ch==')')depth--;
+                else if(ch==' '&&depth==0)break;
+                at++;
+            }
+            if(at==start||depth!=0||quote!=0)throw new IllegalArgumentException();
+            String word=text.substring(start,at);
+            if(at<text.length())at++;
+            return word;
+        }
+    }
+}

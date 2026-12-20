@@ -1,0 +1,185 @@
+package calcite.world;
+
+import calcite.wire.NbtCodec.*;
+import java.io.IOException;
+import java.util.*;
+
+/** Admission and lossless metadata handoff for a supported below-zero protochunk. */
+final class LegacyProtoCompletion {
+    private LegacyProtoCompletion() {}
+    private static final Set<String> STAGES=Set.of("structure_starts","structure_references","noise_biomes",
+            "biomes","terrain","features","initialize_light","light","spawn","full");
+
+    private static String path(Tag tag) {
+        if(!(tag instanceof StringTag s))return "";
+        String value=s.value();
+        if(value.startsWith("minecraft:"))return value.substring(10);
+        return value.indexOf(':')<0?value:"";
+    }
+    private static boolean emptyList(Tag tag) {
+        return tag==null||tag instanceof ListTag l&&l.elements().isEmpty();
+    }
+    private static boolean emptyStructures(Tag tag) {
+        if(tag==null)return true;
+        if(!(tag instanceof CompoundTag c))return false;
+        for(var e:c.children().entrySet()) {
+            if(!e.getKey().equals("starts")&&!e.getKey().equals("References"))return false;
+            if(!(e.getValue() instanceof CompoundTag part)||!part.children().isEmpty())return false;
+        }
+        return true;
+    }
+
+    /** Only the noise-to-full path with no pending entity or structure handoff is supported. */
+    static boolean supported(ChunkNbtDocument doc) {
+        var fields=doc.tag().children();
+        if(!(fields.get("DataVersion") instanceof IntTag v)||v.value()!=ChunkNbtDocument.DATA_VERSION_26_4_1
+                ||!(Set.of("empty","noise_biomes").contains(path(fields.get("status"))))
+                ||!(fields.get("retrogen") instanceof CompoundTag retro)
+                ||!emptyList(fields.get("entities"))||!emptyStructures(fields.get("structures")))return false;
+        var r=retro.children();
+        if(!(r.get("has_below_zero_retrogen") instanceof ByteTag flag)||flag.value()==0
+                ||!path(r.get("target_status")).equals("full")
+                ||!(r.get("statuses_to_rerun") instanceof ListTag stages))return false;
+        var seen=new HashSet<String>();
+        for(var entry:stages.elements()) {
+            String stage=path(entry);
+            if(!STAGES.contains(stage)||!seen.add(stage))return false;
+        }
+        return seen.contains("terrain")&&seen.contains("features");
+    }
+
+    /** A lit, spawned protochunk with no pending postprocessing can be promoted as saved. */
+    static Optional<ChunkNbtDocument> spawned(ChunkNbtDocument doc) {
+        var fields=doc.tag().children();
+        if(!(fields.get("DataVersion") instanceof IntTag v)||v.value()!=ChunkNbtDocument.DATA_VERSION_26_4_1
+                ||!path(fields.get("status")).equals("spawn")||fields.containsKey("retrogen")
+                ||!(fields.get("isLightOn") instanceof ByteTag light)||light.value()==0
+                ||!emptyList(fields.get("entities")))return Optional.empty();
+        Tag post=fields.get("PostProcessing");
+        if(post!=null) {
+            if(!(post instanceof ListTag sections))return Optional.empty();
+            for(var section:sections.elements())if(!(section instanceof ListTag offsets)||!offsets.elements().isEmpty())
+                return Optional.empty();
+        }
+        var updated=new LinkedHashMap<>(fields);
+        updated.put("status",new StringTag("minecraft:full"));
+        updated.remove("entities");
+        return Optional.of(doc.withTag(new CompoundTag(updated)));
+    }
+
+    /** Preserve source fields and section extensions while replacing generated terrain and light. */
+    static ChunkNbtDocument merge(ChunkNbtDocument source,FreshStockLighting.Generated result,
+                                  SavedChunkFeed.Dimension dimension)throws IOException {
+        if(!supported(source))throw new IOException("unsupported legacy protochunk");
+        var generated=result.document();
+        if(!source.position().equals(generated.position())||!result.entities().isEmpty()
+                ||!emptyStructures(generated.tag().children().get("structures")))
+            throw new IOException("legacy protochunk requires a structure or entity handoff");
+        try {
+            var level=new NoiseTerrain.Level(dimension.minY(),dimension.sections()*16);
+            int[] before=SavedTerrainColumns.blocks(source,level),after=SavedTerrainColumns.blocks(generated,level);
+            var oldEntities=compounds(source.tag().children().get("block_entities"));
+            var newEntities=compounds(generated.tag().children().get("block_entities"));
+            var positions=new HashSet<calcite.game.BlockPos>();
+            for(var entity:oldEntities) {
+                var p=entityPosition(entity,source.position(),dimension);
+                if(!positions.add(p))throw new IOException("duplicate saved block entity");
+                int index=((p.y()-level.minY())<<8)|((p.z()&15)<<4)|(p.x()&15);
+                if(before[index]!=after[index])throw new IOException("retrogen changed a saved block entity's block");
+            }
+            for(var entity:newEntities)if(!positions.add(entityPosition(entity,source.position(),dimension)))
+                throw new IOException("retrogen would replace a saved block entity");
+            oldEntities.addAll(newEntities);
+            var fields=new LinkedHashMap<>(source.tag().children());
+            var fresh=generated.tag().children();
+            var oldSections=new LinkedHashMap<Integer,ChunkSectionNbt>();
+            for(var section:source.sections())if(oldSections.put(section.y(),section)!=null)
+                throw new IOException("duplicate saved section");
+            var newSections=new LinkedHashMap<Integer,ChunkSectionNbt>();
+            for(var section:generated.sections())if(newSections.put(section.y(),section)!=null)
+                throw new IOException("duplicate generated section");
+            var ys=new TreeSet<Integer>();ys.addAll(oldSections.keySet());ys.addAll(newSections.keySet());
+            var sections=new ArrayList<Tag>();
+            for(int y:ys) {
+                var old=oldSections.get(y);var next=newSections.get(y);
+                var section=new LinkedHashMap<String,Tag>(old==null?Map.of():old.tag().children());
+                for(String key:List.of("block_states","biomes","noise_biomes","SkyLight","BlockLight")) {
+                    section.remove(key);
+                    if(next!=null&&next.tag().children().containsKey(key))section.put(key,next.tag().children().get(key));
+                }
+                if(old==null&&next!=null)section.putAll(next.tag().children());
+                sections.add(new CompoundTag(section));
+            }
+            fields.put("sections",new ListTag(10,sections));
+            fields.put("block_entities",new ListTag(oldEntities.isEmpty()?0:10,new ArrayList<Tag>(oldEntities)));
+            for(String key:List.of("block_ticks","fluid_ticks"))
+                fields.put(key,mergeTicks(fields.get(key),fresh.get(key)));
+            fields.put("PostProcessing",mergePost(fields.get("PostProcessing"),fresh.get("PostProcessing")));
+            for(String key:List.of("Heightmaps","isLightOn","status")) {
+                if(!fresh.containsKey(key))throw new IOException("missing generated field "+key);
+                fields.put(key,fresh.get(key));
+            }
+            fields.remove("retrogen");fields.remove("entities");
+            return source.withTag(new CompoundTag(fields));
+        }catch(IllegalArgumentException|ClassCastException invalid) {
+            throw new IOException("invalid legacy protochunk data",invalid);
+        }
+    }
+
+    private static ArrayList<CompoundTag> compounds(Tag tag)throws IOException {
+        var out=new ArrayList<CompoundTag>();
+        if(tag==null)return out;
+        if(!(tag instanceof ListTag list)||(!list.elements().isEmpty()&&list.elementType()!=10))
+            throw new IOException("expected compound list");
+        for(var entry:list.elements()) {
+            if(!(entry instanceof CompoundTag c))throw new IOException("expected compound");
+            out.add(c);
+        }
+        return out;
+    }
+    private static calcite.game.BlockPos entityPosition(CompoundTag entity,ChunkPos chunk,SavedChunkFeed.Dimension dim)
+            throws IOException {
+        var f=entity.children();
+        if(!(f.get("x") instanceof IntTag x)||!(f.get("y") instanceof IntTag y)||!(f.get("z") instanceof IntTag z)
+                ||(x.value()>>4)!=chunk.x()||(z.value()>>4)!=chunk.z()
+                ||y.value()<dim.minY()||y.value()>=dim.maxY())
+            throw new IOException("invalid block entity position");
+        return new calcite.game.BlockPos(x.value(),y.value(),z.value());
+    }
+    private record TickKey(String kind,int x,int y,int z) {}
+    private static TickKey tickKey(CompoundTag tag)throws IOException {
+        var f=tag.children();
+        if(!(f.get("i") instanceof StringTag i)||!(f.get("x") instanceof IntTag x)
+                ||!(f.get("y") instanceof IntTag y)||!(f.get("z") instanceof IntTag z))
+            throw new IOException("invalid saved tick");
+        return new TickKey(i.value(),x.value(),y.value(),z.value());
+    }
+    private static ListTag mergeTicks(Tag before,Tag after)throws IOException {
+        var out=compounds(before);var keys=new HashSet<TickKey>();
+        for(var tick:out)keys.add(tickKey(tick));
+        for(var tick:compounds(after))if(keys.add(tickKey(tick)))out.add(tick);
+        return new ListTag(out.isEmpty()?0:10,new ArrayList<Tag>(out));
+    }
+    private static ListTag mergePost(Tag before,Tag after)throws IOException {
+        if(before!=null&&!(before instanceof ListTag)||after!=null&&!(after instanceof ListTag))
+            throw new IOException("invalid post-processing lists");
+        var a=before instanceof ListTag l?l.elements():List.<Tag>of();
+        var b=after instanceof ListTag l?l.elements():List.<Tag>of();
+        var out=new ArrayList<Tag>();
+        for(int i=0;i<Math.max(a.size(),b.size());i++) {
+            var values=new ArrayList<Tag>();var seen=new HashSet<Short>();
+            int partIndex=0;
+            for(Tag part:List.of(i<a.size()?a.get(i):new ListTag(0,List.of()),
+                    i<b.size()?b.get(i):new ListTag(0,List.of()))) {
+                if(!(part instanceof ListTag list))throw new IOException("invalid post-processing section");
+                for(var entry:list.elements()) {
+                    if(!(entry instanceof ShortTag s))throw new IOException("invalid post-processing offset");
+                    if(seen.add(s.value())||partIndex==0)values.add(s);
+                }
+                partIndex++;
+            }
+            out.add(new ListTag(values.isEmpty()?0:2,values));
+        }
+        return new ListTag(out.isEmpty()?0:9,out);
+    }
+}

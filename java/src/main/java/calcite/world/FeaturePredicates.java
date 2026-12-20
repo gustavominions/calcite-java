@@ -188,7 +188,7 @@ final class FeaturePredicates {
             case "CarpetBlock" -> !ChunkProperties.vanilla26_4_1().air(w.state(pos.move(0,-1,0)));
             case "HangingMossBlock" -> {
                 int above=w.state(pos.move(0,1,0));
-                yield same(above,state)||facts.sturdy(above,0)||facts.collisionFace(above,0);
+                yield same(above,state)||FeatureWallAttachments.supports(facts,above,0);
             }
             case "DoorBlock" -> FeatureFacts.property(state,"half","upper")==state
                     ? same(w.state(pos.move(0,-1,0)),state) : facts.sturdy(w.state(pos.move(0,-1,0)),1);

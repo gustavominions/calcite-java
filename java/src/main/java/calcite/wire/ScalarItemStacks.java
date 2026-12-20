@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -234,7 +235,37 @@ public final class ScalarItemStacks {
         }
     }
     /** Detached display metadata, not an account reference or authentication credential. */
-    public record DisplayProfile(String name, UUID id, boolean fullWireForm) implements Value {}
+    public record ProfileProperty(String name, String value, String signature) {}
+    public record DisplayProfile(String name, UUID id, boolean fullWireForm,
+            List<ProfileProperty> properties, String texture, String cape, String elytra, String model) implements Value {
+        public DisplayProfile { properties = List.copyOf(properties); }
+        public DisplayProfile(String name, UUID id, boolean fullWireForm) {
+            this(name,id,fullWireForm,List.of(),null,null,null,null);
+        }
+        public NbtCodec.CompoundTag saved() {
+            var fields = new LinkedHashMap<String,NbtCodec.Tag>();
+            if (name != null) fields.put("name",new NbtCodec.StringTag(name));
+            if (id != null) fields.put("id",new NbtCodec.IntArrayTag(new int[]{
+                    (int)(id.getMostSignificantBits() >> 32),(int)id.getMostSignificantBits(),
+                    (int)(id.getLeastSignificantBits() >> 32),(int)id.getLeastSignificantBits()}));
+            if (!properties.isEmpty()) {
+                var rows = new ArrayList<NbtCodec.Tag>();
+                for (var p : properties) {
+                    var row = new LinkedHashMap<String,NbtCodec.Tag>();
+                    row.put("name",new NbtCodec.StringTag(p.name()));
+                    row.put("value",new NbtCodec.StringTag(p.value()));
+                    if (p.signature()!=null) row.put("signature",new NbtCodec.StringTag(p.signature()));
+                    rows.add(new NbtCodec.CompoundTag(row));
+                }
+                fields.put("properties",new NbtCodec.ListTag(10,rows));
+            }
+            if (texture!=null) fields.put("texture",new NbtCodec.StringTag(texture));
+            if (cape!=null) fields.put("cape",new NbtCodec.StringTag(cape));
+            if (elytra!=null) fields.put("elytra",new NbtCodec.StringTag(elytra));
+            if (model!=null) fields.put("model",new NbtCodec.StringTag(model));
+            return new NbtCodec.CompoundTag(fields);
+        }
+    }
     public record ItemLiteral(String text, List<String> siblings) implements Value {
         public ItemLiteral(String text) { this(text, List.of()); }
         public ItemLiteral { Objects.requireNonNull(text); siblings = List.copyOf(siblings); }
@@ -1049,11 +1080,17 @@ public final class ScalarItemStacks {
             name = reader.bool() ? reader.string(16) : null;
             id = reader.bool() ? new UUID(reader.i64(), reader.i64()) : null;
         }
-        reader.count(0); // never read or pass through property payloads
-        for (int i = 0; i < 4; i++) {
-            if (reader.bool()) throw new ProtocolException("skin fields outside the detached display subset");
-        }
-        return new DisplayProfile(name, id, full);
+        int count=reader.count(16);
+        var properties=new ArrayList<ProfileProperty>(count);
+        for(int i=0;i<count;i++) properties.add(new ProfileProperty(reader.string(64),reader.string(32767),
+                reader.bool()?reader.string(1024):null));
+        String texture=reader.bool()?reader.string(32767):null;
+        String cape=reader.bool()?reader.string(32767):null;
+        String elytra=reader.bool()?reader.string(32767):null;
+        String model=reader.bool()?(reader.bool()?"slim":"wide"):null;
+        var result=new DisplayProfile(name,id,full,properties,texture,cape,elytra,model);
+        if(!displayProfileAllowed(result)) throw new ProtocolException("invalid stock display profile");
+        return result;
     }
 
     private static void writeDisplayProfile(PacketWriter writer, DisplayProfile profile) {
@@ -1067,8 +1104,17 @@ public final class ScalarItemStacks {
             writer.bool(profile.id() != null);
             if (profile.id() != null) writer.i64(profile.id().getMostSignificantBits()).i64(profile.id().getLeastSignificantBits());
         }
-        writer.varInt(0);
-        for (int i = 0; i < 4; i++) writer.bool(false);
+        writer.varInt(profile.properties().size());
+        for(var p:profile.properties()) {
+            writer.string(p.name(),64).string(p.value(),32767).bool(p.signature()!=null);
+            if(p.signature()!=null) writer.string(p.signature(),1024);
+        }
+        for(String id: new String[]{profile.texture(),profile.cape(),profile.elytra()}) {
+            writer.bool(id!=null);
+            if(id!=null) writer.string(id,32767);
+        }
+        writer.bool(profile.model()!=null);
+        if(profile.model()!=null) writer.bool(profile.model().equals("slim"));
     }
 
     private Stack normalize(int item, int count, ItemFacts facts, LinkedHashMap<Component, Value> changes,
@@ -1344,6 +1390,10 @@ public final class ScalarItemStacks {
 
     public static boolean displayProfileAllowed(DisplayProfile p) {
         if (p.fullWireForm() && (p.name() == null || p.id() == null)) return false;
+        if(p.properties().size()>16 || p.properties().stream().anyMatch(v -> v.name()==null || v.name().length()>64
+                || v.value()==null || v.value().length()>32767 || v.signature()!=null && v.signature().length()>1024)) return false;
+        for(String id:new String[]{p.texture(),p.cape(),p.elytra()}) if(id!=null && !stockModelId(id)) return false;
+        if(p.model()!=null && !Set.of("wide","slim").contains(p.model())) return false;
         return p.name() == null || p.name().length() <= 16 && p.name().chars().allMatch(c -> c >= 33 && c <= 126);
     }
 

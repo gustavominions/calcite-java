@@ -37,6 +37,7 @@ public final class OfflineWorldRecovery {
             Usage: java -cp calcite-java.jar calcite.world.OfflineWorldRecovery SOURCE_WORLD JOURNAL_DIRECTORY NEW_WORLD [LEVEL]
                    java -cp calcite-java.jar calcite.world.OfflineWorldRecovery --preview SOURCE_WORLD JOURNAL_DIRECTORY [LEVEL]
                    java -cp calcite-java.jar calcite.world.OfflineWorldRecovery --restore-level SOURCE_WORLD NEW_WORLD
+                   java -cp calcite-java.jar calcite.world.OfflineWorldRecovery --migrate-world SOURCE_WORLD NEW_WORLD
             Stop the source server first. NEW_WORLD must not exist. LEVEL defaults to SOURCE_WORLD's directory name.
             """;
 
@@ -51,6 +52,12 @@ public final class OfflineWorldRecovery {
         if (args.length == 1 && args[0].equals("--help")) { out.print(USAGE); return 0; }
         if (args.length < 3 || args.length > 4) { err.print(USAGE); return 2; }
         try {
+            if (args[0].equals("--migrate-world")) {
+                if (args.length!=3) { err.print(USAGE); return 2; }
+                migrateWorld(Path.of(args[1]),Path.of(args[2]));
+                out.println("Migrated world copy at "+Path.of(args[2]).toAbsolutePath().normalize()+".");
+                return 0;
+            }
             if (args[0].equals("--restore-level")) {
                 if (args.length!=3) { err.print(USAGE); return 2; }
                 Path source=Path.of(args[1]),copy=Path.of(args[2]);
@@ -81,6 +88,43 @@ public final class OfflineWorldRecovery {
         } catch (IOException | InvalidPathException | UnsupportedOperationException failed) {
             err.println("Offline recovery failed: " + failed.getMessage());
             return 1;
+        }
+    }
+
+    /** Convert a legacy layout in a new copy. The source remains unchanged on every failure. */
+    static void migrateWorld(Path source,Path copy)throws IOException {
+        source=source.toAbsolutePath().normalize();
+        copy=copy.toAbsolutePath().normalize();
+        if(source.getParent()==null || copy.getParent()==null || overlap(source,copy))
+            throw new IOException("choose separate non-root source and destination worlds");
+        directories(source);
+        directories(copy.getParent());
+        if(attributes(copy)!=null)throw new IOException("destination already exists: "+copy);
+        try(var channel=openSourceLock(source);var held=readLock(channel)){
+            requireFinishedCopy(source);
+            var document=WorldTimeFiles.document(WorldTimeFiles.Image.capture(source.resolve("level.dat")));
+            if(!(document.tag() instanceof calcite.wire.NbtCodec.CompoundTag root)
+                    || !(root.children().get("Data") instanceof calcite.wire.NbtCodec.CompoundTag data))
+                throw new IOException("invalid level metadata");
+            int version=LevelData.dataVersion(data);
+            // Earlier worlds require the legacy structure-file conversion into chunks.
+            if(version<1493 || version>=4772)
+                throw new IOException("legacy layout conversion requires a version from 1493 through 4771");
+            // Embedded single-player data requires a separate identity conversion.
+            if(data.children().containsKey("Player"))
+                throw new IOException("embedded player data requires a separate world conversion");
+            createPrivateDirectory(copy);
+            var incomplete=copy.resolve(INCOMPLETE);
+            Files.createFile(incomplete);
+            try{
+                Files.createFile(copy.resolve("session.lock"));
+                copyWorld(source,copy,source.resolve("session.lock"));
+                LegacyWorldLayoutCopy.relocate(copy);
+                WorldMetadataMigration.openRelocatedCopy(copy);
+                Files.delete(incomplete);
+            }catch(IOException failure){
+                throw new IOException("copy left incomplete at "+copy+": "+failure.getMessage(),failure);
+            }
         }
     }
 
@@ -154,7 +198,7 @@ public final class OfflineWorldRecovery {
         try(var channel=openSourceLock(source);var held=readLock(channel)){
             requireFinishedCopy(source);
             LevelDatFile.previousRecoveryArchivesPrimary(source);
-            Files.createDirectory(copy,PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")));
+            createPrivateDirectory(copy);
             var incomplete=copy.resolve(INCOMPLETE);
             Files.createFile(incomplete);
             try{
@@ -163,7 +207,7 @@ public final class OfflineWorldRecovery {
                 Path primary=copy.resolve("level.dat"),previous=copy.resolve("level.dat_old"),archive=null;
                 if(LevelDatFile.previousRecoveryArchivesPrimary(copy)){
                     archive=copy.resolve("level.dat_corrupted_"+ARCHIVE_DATE.format(now));
-                    Files.createLink(archive,primary); // Exclusive archive name, and no partial recopy.
+                    Files.copy(primary,archive); // Exclusive archive name in the private copy.
                 }
                 Files.move(previous,primary,StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
                 Files.delete(incomplete);

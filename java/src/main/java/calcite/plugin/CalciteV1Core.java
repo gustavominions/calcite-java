@@ -158,6 +158,14 @@ public final class CalciteV1Core implements AutoCloseable {
     private CalciteV1Registry.Stage registryStage;
     private CalciteV1Providers.Stage providerStage;
     private ClockRandom clockRandom;
+    private CalciteV1HostServices hostServices;
+
+    /** Bind owner-thread services for routes outside the locally installed loans. */
+    public void bindHostServices(CalciteV1HostServices services) {
+        requireActive();
+        if (hostServices != null) throw new IllegalStateException("host services already bound");
+        hostServices = Objects.requireNonNull(services);
+    }
 
     public void bindClockRandom(ClockRandom service) {
         requireActive();
@@ -398,8 +406,8 @@ public final class CalciteV1Core implements AutoCloseable {
         int status = CalciteV1.checkCall(id, token, invocation);
         if (status != CalciteV1.OK) return status;
         if ((id == 10 || id == 11 || id == 16 || id == 17) && clockRandom == null) return CalciteV1.UNSUPPORTED;
-        if (id >= 68 && id <= 70 && !(eventEdits instanceof EventInventory)) return CalciteV1.UNSUPPORTED;
-        if (id == 196 && !(eventEdits instanceof EventClock)) return CalciteV1.UNSUPPORTED;
+        if (id >= 68 && id <= 70 && !(eventEdits instanceof EventInventory) && hostServices == null) return CalciteV1.UNSUPPORTED;
+        if (id == 196 && !(eventEdits instanceof EventClock) && hostServices == null) return CalciteV1.UNSUPPORTED;
         if (id >= 85 && id <= 87 && sessionRecords == null) return CalciteV1.UNSUPPORTED;
         if (id == 90 && taskRecords == null) return CalciteV1.UNSUPPORTED;
         if ((id == 55 || id >= 58 && id <= 62 || id == 64 || id == 65) && worldBlocks == null)
@@ -424,7 +432,7 @@ public final class CalciteV1Core implements AutoCloseable {
             case 3, 5, 6, 7, 12, 33, 38, 67, 135, 144, 161, 170, 174, 196, 198 -> 2;
             case 4, 17, 19, 21, 22, 25, 26, 27, 28, 31, 36, 40, 51, 52, 74, 80, 81, 83, 84, 171, 187 -> 3;
             case 18, 66, 69, 70, 77, 98, 203, 204 -> 4;
-            default -> -1;
+            default -> CalciteV1HostServices.Wire.arity(id);
         };
         if (arity < 0) return CalciteV1.UNSUPPORTED;
         if (memory == null || args == null || args.length != arity) return BAD_ARGUMENT;
@@ -442,10 +450,12 @@ public final class CalciteV1Core implements AutoCloseable {
             case 10, 11, 16, 17 -> clockRandom(id, memory, args);
             case 12 -> serverPlayers(memory, args[0], args[1]);
             case 14 -> serverProtocol(memory, args[0]);
+            case 15 -> give(memory, args[0], args[1], utf8(MinecraftProtocol.VERSION_NAME));
             case 18 -> registryResolve(memory, args[0], args[1], args[2], args[3]);
             case 19 -> registryName(memory, args[0], args[1], args[2]);
             case 21 -> blockStateResolve(memory, args[0], args[1], args[2]);
             case 22 -> blockStateName(memory, (int) args[0], args[1], args[2]);
+            case 23, 24 -> textCodec(id, memory, args);
             case 25 -> playerByUuid(memory, args[0], args[1], args[2]);
             case 26 -> playerByName(memory, args[0], args[1], args[2]);
             case 27 -> playerName(memory, args[0], args[1], args[2]);
@@ -465,9 +475,12 @@ public final class CalciteV1Core implements AutoCloseable {
             case 59, 61, 65 -> worldBlocksWrite(id, memory, args);
             case 66 -> chunkAt(memory, args[0], (int)args[1], (int)args[2], args[3]);
             case 67 -> chunkNbtRead(memory, args[0], args[1]);
-            case 68 -> inventorySize(args[0]);
-            case 69 -> inventoryGet(memory, args[0], (int) args[1], args[2], args[3]);
-            case 70 -> inventorySet(memory, args[0], args[2], args[3]);
+            case 68 -> eventEdits instanceof EventInventory ? inventorySize(args[0])
+                    : CalciteV1HostServices.Wire.dispatch(this, hostServices, id, memory, args);
+            case 69 -> eventEdits instanceof EventInventory ? inventoryGet(memory, args[0], (int) args[1], args[2], args[3])
+                    : CalciteV1HostServices.Wire.dispatch(this, hostServices, id, memory, args);
+            case 70 -> eventEdits instanceof EventInventory ? inventorySet(memory, args[0], args[2], args[3])
+                    : CalciteV1HostServices.Wire.dispatch(this, hostServices, id, memory, args);
             case 72 -> itemMake(memory, args[0], (int) args[1], args[2], args[3], args[4], args[5]);
             case 73 -> itemComponent(memory, args[0], args[1], args[2], args[3], args[4]);
             case 74 -> eventSubscribe(memory, args[0], args[1], args[2]);
@@ -494,12 +507,13 @@ public final class CalciteV1Core implements AutoCloseable {
             case 135 -> take(memory, args[0], args[1]);
             case 144 -> playerEntity(memory, args[0], args[1]);
             case 170 -> worldOpenState(memory, args[0], args[1]);
-            case 196 -> ((EventClock) eventEdits).proposeTime(args[0], (int) args[1]);
+            case 196 -> eventEdits instanceof EventClock clock ? clock.proposeTime(args[0], (int) args[1])
+                    : CalciteV1HostServices.Wire.dispatch(this, hostServices, id, memory, args);
             case 199 -> worldLifecycle.request(CalciteV1WorldLifecycle.Operation.SNAPSHOT, args[0]);
             case 200 -> worldLifecycle.request(CalciteV1WorldLifecycle.Operation.ROLLBACK, args[0]);
             case 201 -> worldLifecycle.request(CalciteV1WorldLifecycle.Operation.DELETE, args[0]);
             case 202, 203, 204 -> moderationRecord(id, memory, args);
-            default -> throw new AssertionError(id);
+            default -> CalciteV1HostServices.Wire.dispatch(this, hostServices, id, memory, args);
         };
     }
 
@@ -532,6 +546,25 @@ public final class CalciteV1Core implements AutoCloseable {
             return 0;
         }
         return id == 60 || id == 62 ? give(memory, args[3], args[4], read.bytes()) : give(memory, args[4], args[5], read.bytes());
+    }
+
+    private int textCodec(int id, byte[] memory, long[] args) {
+        if (!fits(memory, args[0], args[1])) return BAD_ARGUMENT;
+        byte[] result;
+        if (id == 23) {
+            final String text;
+            try { text = decodeUtf8(memory, args[0], args[1]); }
+            catch (CharacterCodingException invalid) { return BAD_UTF8; }
+            if (!fits(memory, args[2], args[3])) return BAD_ARGUMENT;
+            result = CalciteV1Text.parse(text);
+        } else {
+            if (!fits(memory, args[2], args[3])) return BAD_ARGUMENT;
+            byte[] encoded = args[1] == 0 ? new byte[0]
+                    : Arrays.copyOfRange(memory, (int) args[0], (int) (args[0] + args[1]));
+            try { result = utf8(CalciteV1Text.plain(encoded)); }
+            catch (IOException invalid) { return BAD_ARGUMENT; }
+        }
+        return give(memory, args[2], args[3], result);
     }
 
     private int worldBlocksWrite(int id, byte[] memory, long[] args) {
@@ -691,7 +724,7 @@ public final class CalciteV1Core implements AutoCloseable {
         return give(memory, args[1], args[2], bytes);
     }
 
-    private int give(byte[] memory, long pointer, long capacity, byte[] data) {
+    int give(byte[] memory, long pointer, long capacity, byte[] data) {
         return give(memory, pointer, capacity, data, 0, data.length);
     }
 

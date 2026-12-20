@@ -120,6 +120,13 @@ public final class PreparedWorldPlay implements AutoCloseable {
     }
 
     private final Result admitted;
+    private final IntSupplier replayEntityIds;
+    private final JoinPackets replayPackets;
+    private PlayerPlacement replayPlacement;
+    private Result replayFinal;
+    private ReplayInputTape replayTape;
+    private long replayConnection;
+    private boolean replayStarted;
     private final SavedWorldStart world;
     private final SavedWorldStart.PlayerSession lease;
     private final SavedWorldStart.Prepared prepared;
@@ -160,6 +167,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
     private PreparedCohortService.TicketedWorld ticketWorld;
     private TicketedStockLevel ticketLevel;
     private StockPlayInventoryOwner stockInventory;
+    private PlayerAdvancementLedger advancementLedger;
     private LiveStockItemUseWorld itemUseWorld;
     private LiveItemTracker itemTracker;
     private LiveOrbTracker orbTracker;
@@ -176,6 +184,32 @@ public final class PreparedWorldPlay implements AutoCloseable {
     private SleepingBed sleepingBed;
     private int sleepTicks;
     private boolean deathSettled,respawnRequested;
+    private Optional<PlayJoinPackets.GameMode> changedPreviousMode;
+
+    /** Apply a server-authorized game mode change on the player owner. */
+    boolean changeGameMode(PlayJoinPackets.GameMode next)throws IOException {
+        bindOwner();Objects.requireNonNull(next);
+        if(entry==null||!play.hasActivePreparedPlay())return false;
+        var motion=entry.motion();var state=motion.snapshot();var profile=state.profile();
+        var old=PlayerModes.fromMovement(profile.mode());
+        if(old==next)return false;
+        if(sleepingBed!=null)wakeFromSleep();
+        profile=motion.snapshot().profile();var body=profile.body();
+        var abilities=PlayJoinPackets.Abilities.of(next);
+        boolean flying=abilities.flying()||next==PlayJoinPackets.GameMode.CREATIVE&&profile.abilities().flying();
+        motion.profile(new AuthoritativeMovement.Profile(PlayerModes.toMovement(next),
+                new AuthoritativeMovement.Abilities(flying,abilities.mayFly(),abilities.flyingSpeed()),profile.posture(),
+                new AuthoritativeMovement.Body(body.pose(),body.scale(),body.stepHeight(),
+                        next==PlayJoinPackets.GameMode.SPECTATOR,body.gliding(),body.spinning(),body.levitation(),
+                        body.impulseGrace(),body.gravity(),body.alive())));
+        changedPreviousMode=Optional.of(old);
+        var sent=new PlayJoinPackets.Abilities(abilities.invulnerable(),flying,abilities.mayFly(),
+                abilities.instantBuild(),abilities.flyingSpeed(),abilities.walkingSpeed());
+        play.emitPreparedPeer(List.of(PlayJoinPackets.writeAbilities(sent),
+                PlayLevelInfoPackets.writeGameEvent(new PlayLevelInfoPackets.GameEvent(3,next.ordinal()))));
+        publishBedPose(null);
+        return true;
+    }
     private String deathDimension;
     private Vec3 deathPosition;
     private StockPlayVitals vitals;
@@ -299,6 +333,8 @@ public final class PreparedWorldPlay implements AutoCloseable {
                               boolean dryWalking, boolean peerPlacement, FreshRecipes freshRecipes) {
         this.world = world;
         this.admitted = admitted;
+        this.replayEntityIds=entityIds;
+        this.replayPackets=packets;
         this.lease = lease;
         this.prepared = prepared;
         this.dryWalking = dryWalking;
@@ -325,19 +361,23 @@ public final class PreparedWorldPlay implements AutoCloseable {
                         if(vitals.health()<=0&&!deathSettled)settleDeath(false);
                         releaseDeathHold();
                         if(ticketWorld!=null&&entry!=null)ticketWorld.flushItemTransfers(currentDimension(entry.join().dimension()));
-                        stockInventory.drained(lease, source, close, vitals);
+                        stockInventory.drained(lease, source, close, vitals, savedRecipeBook, entry==null?null:entry.freshBook());
                     }
                     else if (savedRecipeBook != null) lease.drainedSavedRecipeBook(source, close, savedRecipeBook);
                     else if (entry.freshBook() != null) lease.drainedFreshRecipeBook(source, close, entry.freshBook());
                     else if (editable == null) lease.drained(source, close);
                     else editable.drainPlayback(source, close);
+                    if(advancementLedger!=null&&lease.hasDetachedWrite()) {
+                        byte[] snapshot=advancementLedger.snapshot();
+                        if(snapshot!=null)lease.stageAdvancements(source,snapshot);
+                    }
                     if(preparedStatistics!=null&&statisticsWritable&&lease.hasDetachedWrite())
                         lease.stageStatistics(source,preparedStatistics.saveJson());
-                    if(finalized.get()!=null&&close.reason()==BoundedPlayTranscript.CloseReason.OWNER_SHUTDOWN
+                    if((finalized.get()!=null||replayFinal!=null)&&close.reason()==BoundedPlayTranscript.CloseReason.OWNER_SHUTDOWN
                             &&close.failure().isEmpty()&&lease.hasDetachedWrite())verifiedOwnerShutdownSnapshot=true;
-                    if(finalized.get()!=null&&close.reason()==BoundedPlayTranscript.CloseReason.TRANSPORT_FAILURE
+                    if((finalized.get()!=null||replayFinal!=null)&&close.reason()==BoundedPlayTranscript.CloseReason.TRANSPORT_FAILURE
                             &&close.failure().isPresent()&&lease.hasDetachedWrite())verifiedTransportFailureSnapshot=true;
-                    if(finalized.get()!=null&&close.reason()==BoundedPlayTranscript.CloseReason.PEER_EOF
+                    if((finalized.get()!=null||replayFinal!=null)&&close.reason()==BoundedPlayTranscript.CloseReason.PEER_EOF
                             &&close.failure().isEmpty()&&lease.hasDetachedWrite())verifiedPeerEofSnapshot=true;
                 } finally {
                     if (localPresence != null) localPresence.closed(source, close);
@@ -453,6 +493,9 @@ public final class PreparedWorldPlay implements AutoCloseable {
             vitals = new StockPlayVitals(joined.savedData(),new LivePlayerEnvironment.Rules(
                     prepared.environmentalDamage("drowning_damage"),prepared.environmentalDamage("fire_damage"),
                     prepared.environmentalDamage("fall_damage")),()->motion.snapshot().profile().mode());
+            stockInventory.bindStationExperience(amount -> {
+                if(amount>0)play.emitPreparedPeer(List.of(vitals.giveExperience(amount)));
+            });
             playDifficulty = prepared.playDifficulty().ordinal();
             naturalRegeneration = prepared.naturalHealthRegeneration();
             combat = new LivePlayerCombat(new Fighter(), id->combatTarget==null||combatTarget.entry.join().entityId()!=id
@@ -563,8 +606,15 @@ public final class PreparedWorldPlay implements AutoCloseable {
             var acknowledged = finalized.get();
             if (acknowledged != null) {
                 if (acknowledged.result()!=source) throw new ProtocolException("saved statistics lost their verified admission");
+                if(ticketWorld!=null && ticketWorld.advancements().isPresent()) {
+                    advancementLedger=new PlayerAdvancementLedger(ticketWorld.advancements().orElseThrow(),
+                            prepared.savedAdvancements(source,joined).orElse(null));
+                }
                 preparedStatistics=readStatistics(source,joined);
                 session.withPreparedStatistics(acknowledged.finish(),joined,preparedStatistics);
+            } else if(replayFinal!=null) {
+                preparedStatistics=readStatistics(source,joined);
+                session.withReplayStatistics(replayFinal,joined,preparedStatistics);
             }
             if (acknowledged != null && acknowledged.input() == VerifiedInput.CLIENT_OPTIONS)
                 session.withPreparedClientOptions(acknowledged.finish(), joined);
@@ -750,6 +800,17 @@ public final class PreparedWorldPlay implements AutoCloseable {
         if(combat!=null&&play.hasActivePreparedPlay()){
             playerTicks++;
             combat.tick();
+            if(advancementLedger!=null && stockInventory!=null) {
+                var stacks=new ArrayList<Stack>();
+                for(int slot=5;slot<=45;slot++)stacks.add(stockInventory.inventory().menuSlot(slot));
+                for(var reward:advancementLedger.inventory(stacks,now)) {
+                    if(reward.experience()>0)play.emitPreparedPeer(List.of(vitals.giveExperience(reward.experience())));
+                    for(String recipe:reward.recipes()) {
+                        try { editCommandRecipes(true,recipe); }
+                        catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
+                    }
+                }
+            }
             vitals.tick(difficulty,naturalRegeneration).ifPresent(packet->play.emitPreparedPeer(List.of(packet)));
             if(ticketLevel!=null&&entry!=null&&stockInventory!=null){
                 var packets=vitals.environmentTick(entry.join().entityId(),entry.motion().snapshot(),ticketLevel,stockInventory,
@@ -937,7 +998,8 @@ public final class PreparedWorldPlay implements AutoCloseable {
     Optional<calcite.wire.NbtCodec.CompoundTag> checkpointSnapshot()throws IOException {
         bindOwner();
         var verified=finalized.get();
-        if(stopped||entry==null||ticketWorld==null||stockInventory==null||vitals==null||verified==null||
+        Result checkpointAdmission=verified==null?replayFinal:verified.result();
+        if(stopped||entry==null||ticketWorld==null||stockInventory==null||vitals==null||checkpointAdmission==null||
                 !play.hasActivePreparedPlay()||!entry.motion().snapshot().profile().body().alive())return Optional.empty();
         var realm=play.currentSavedRealm();
         if(realm.isEmpty())return Optional.empty();
@@ -945,7 +1007,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
         if(inventory.isEmpty())return Optional.empty();
         var close=new BoundedPlayTranscript.CloseInfo(BoundedPlayTranscript.CloseReason.OWNER_SHUTDOWN,
                 entry.motion().snapshot(),Optional.empty(),realm);
-        return Optional.of(lease.checkpointLiveStock(verified.result(),close,inventory.orElseThrow(),
+        return Optional.of(lease.checkpointLiveStock(checkpointAdmission,close,inventory.orElseThrow(),
                 stockInventory.selected(),vitals));
     }
 
@@ -1083,7 +1145,8 @@ public final class PreparedWorldPlay implements AutoCloseable {
     /** Restrict lethal hits to deaths whose stock, XP and destination can be represented. */
     private boolean canHandleDeath(){
         if(ticketWorld==null||entry==null||prepared.hardcore())return false;
-        if(vitals.respawn().filter(p->p.forced()||!p.dimension().equals("minecraft:overworld")).isPresent())return false;
+        if(vitals.respawn().filter(p->p.forced()||!(p.dimension().equals("minecraft:overworld")
+                ||p.dimension().equals("minecraft:the_nether"))).isPresent())return false;
         var spawn=world.worldSpawn().pos();
         return world.realms().stream().anyMatch(r->r.name().equals(spawn.dimension())&&!r.ceiling());
     }
@@ -1145,6 +1208,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
         Vec3 destination;float respawnYaw=spawn.yaw(),respawnPitch=spawn.pitch();
         var collision=ticketCollision(global.dimension(),target);
         var snapshot=entry.motion().snapshot();
+        calcite.world.SavedAnchorDismount.Stand anchorStand=null;
         if(deathBed!=null){
             if(pos.y()-2<realm.bounds().minY()||pos.y()+4>=realm.bounds().maxY()){
                 fallbackBedRespawn();return;
@@ -1154,9 +1218,13 @@ public final class PreparedWorldPlay implements AutoCloseable {
             var bounds=world.liveBorder(global.dimension()).bounds();
             Optional<calcite.world.SavedBedDismount.Stand> stand;
             try{
-                stand=calcite.world.SavedBedDismount.select((x,y,z)->target.block(new calcite.game.BlockPos(x,y,z)).orElseThrow(),
-                        ticketShapes,new calcite.world.SavedBedDismount.Border(bounds.west(),bounds.north(),bounds.east(),bounds.south()),
-                        pos,deathBed.yaw());
+                var states=(calcite.world.SavedBedDismount.States)(x,y,z)->target.block(new calcite.game.BlockPos(x,y,z)).orElseThrow();
+                var border=new calcite.world.SavedBedDismount.Border(bounds.west(),bounds.north(),bounds.east(),bounds.south());
+                if(global.dimension().equals("minecraft:the_nether")){
+                    var selected=calcite.world.SavedAnchorDismount.select(states,ticketShapes,border,pos);
+                    anchorStand=selected.orElse(null);
+                    stand=selected.map(calcite.world.SavedAnchorDismount.Stand::landing);
+                }else stand=calcite.world.SavedBedDismount.select(states,ticketShapes,border,pos,deathBed.yaw());
             }catch(IOException unsupported){stand=Optional.empty();}
             if(stand.isEmpty()){fallbackBedRespawn();return;}
             destination=stand.orElseThrow().point();respawnYaw=stand.orElseThrow().yaw();respawnPitch=0;
@@ -1183,12 +1251,19 @@ public final class PreparedWorldPlay implements AutoCloseable {
                 (int)Math.floor(deathPosition.y()),(int)Math.floor(deathPosition.z())));
         var mode=PlayerModes.fromMovement(snapshot.profile().mode());
         var info=new PlayJoinPackets.SpawnInfo(type,global.dimension(),mode,
-                entry.join().previousMode(),overworld.flat(),Optional.of(last),0,realm.seaLevel());
+                changedPreviousMode==null?entry.join().previousMode():changedPreviousMode,overworld.flat(),Optional.of(last),0,realm.seaLevel());
         boolean changeLevel=target!=ticketLevel;
         var blocks=changeLevel?blockInput(global.dimension()):null;
         var digging=blocks==null?null:digInput(global.dimension(),blocks);
         if(changeLevel&&blocks==null&&ticketWorld.liveHooks(deathDimension).isPresent())
             throw new IOException("respawn destination has no live block owner");
+        if(anchorStand!=null){
+            var hooks=ticketWorld.liveHooks(global.dimension()).orElseThrow(()->new IOException("missing anchor block owner"));
+            var at=new calcite.game.BlockPos(pos.x(),pos.y(),pos.z());
+            if(hooks.world().state(at).orElse(-1)!=anchorStand.before()
+                    ||hooks.world().replace(at,anchorStand.after()).isEmpty())
+                throw new IOException("respawn anchor changed before charge consumption");
+        }
         int warp=entry.motion().nextTeleportId();
         var packets=new ArrayList<byte[]>();
         packets.add(PlayJoinPackets.writeAbilities(PlayJoinPackets.Abilities.of(mode)));
@@ -1248,9 +1323,38 @@ public final class PreparedWorldPlay implements AutoCloseable {
                 ()->entry.motion().snapshot().profile().body().pose()==calcite.game.PlayerPose.CROUCHING,
                 realm.bounds().minY(),realm.bounds().maxY(),blockBorder(dimension),p->false,clearOfPlayers,hand->{},
                 ticketWorld.liveItems(dimension).orElse(null),dimension.equals("minecraft:the_nether"),ticketShapes,peerId());
+        use.withStations(hooks.stations());
         if(blockPlacement!=null)use.withPlacement(blockPlacement);
         use.withBedUse(click->useBed(dimension,hooks,click.hit().pos()));
+        use.withAnchorUse(click->useAnchor(dimension,hooks,click));
         return use;
+    }
+
+    private boolean useAnchor(String dimension,LiveSimulationHooks hooks,
+                              calcite.game.PlayerBlockUse.Interaction<calcite.wire.ScalarItemStacks.Stack> click) {
+        if(!dimension.equals("minecraft:the_nether")||entry==null||vitals==null)return false;
+        var charges=PlayerAnchorUse.charges(click.state());
+        if(charges.isEmpty())return false;
+        var state=entry.motion().snapshot();
+        if(state.awaitingTeleport()||!state.profile().body().alive())return true;
+        var at=click.hit().pos();
+        if(click.held()!=null&&calcite.world.StockItemData.name(click.held().item()).equals("minecraft:glowstone")&&charges.getAsInt()<4){
+            try{
+                if(hooks.world().replace(at,PlayerAnchorUse.withCharges(charges.getAsInt()+1)).isEmpty())return true;
+            }catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
+            if(state.profile().mode()!=AuthoritativeMovement.Mode.CREATIVE){
+                if(!stockInventory.consumeHeld(click.held()))throw new IllegalStateException("anchor charge stock changed");
+                play.emitPreparedPeer(List.of(stockInventory.contentPacket()));
+            }
+            return true;
+        }
+        if(charges.getAsInt()>0){
+            float yaw=state.facing().yaw()%360;if(yaw>180)yaw-=360;if(yaw< -180)yaw+=360;
+            var point=new PlayerBedSpawn(dimension,new calcite.world.BlockPos(at.x(),at.y(),at.z()),yaw,0,false);
+            if(vitals.setRespawn(point))try{bedMessage("block.minecraft.set_spawn");}
+            catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
+        }
+        return true;
     }
 
     private void bedMessage(String key)throws IOException {
@@ -1411,6 +1515,61 @@ public final class PreparedWorldPlay implements AutoCloseable {
 
     UUID peerId(){return admitted.profile().id();}
 
+    /** Final Play options are recorded as data only, after the live verified handoff. */
+    Optional<Result> replayAdmission(){
+        return Optional.ofNullable(finalized.get()).map(VerifiedJoin::result);
+    }
+    Result replayInitialAdmission(){return admitted;}
+
+    /** Replay data never creates a VerifiedPreparation or enters the network login path. */
+    void startRecordedReplay(ReplayInputTape tape,long connection){
+        if(tape.mode()!=ReplayInputTape.Mode.REPLAY||peerUsed.get()||replayTape!=null)
+            throw new IllegalStateException("invalid recorded replay binding");
+        replayTape=tape;replayConnection=connection;
+        withCohortReplay(tape,connection);
+        if(!peerUsed.compareAndSet(false,true))throw new IllegalStateException("recorded peer already used");
+    }
+    void recordedFinalOptions(Result result)throws IOException{
+        bindOwner();
+        if(replayTape==null||replayFinal!=null||!admitted.profile().equals(result.profile()))
+            throw new IOException("recorded final options do not match the initial profile");
+        replayFinal=result;
+    }
+    /** Advance the recorded spawn and Play on the same owner thread as the private world. */
+    void recordedTick(long now)throws IOException{
+        bindOwner();
+        if(replayTape==null)throw new IllegalStateException("recorded replay not bound");
+        if(!replayStarted){
+            if(replayPlacement==null)replayPlacement=prepared.begin(admitted,replayTape::randomLong);
+            var state=replayPlacement.tick();
+            if(replayFinal==null)return;
+            if(state!=PlayerPlacement.State.READY)throw new IOException("recorded spawn is not ready");
+            var joined=replayPlacement.commit(replayEntityIds);
+            bindPlacement(replayFinal,joined,replayPackets);
+            play.startReplay(replayFinal,()->{
+                try{return replayTape.peekPlayPacket(replayConnection);}
+                catch(ProtocolException failure){throw new IllegalStateException("invalid recorded Play packet",failure);}
+            });
+            replayStarted=true;
+        }
+        tick(now);
+    }
+
+    Optional<Stack> commandHand(boolean offhand) {
+        bindOwner();
+        if(stockInventory==null)return Optional.empty();
+        return Optional.ofNullable(offhand?stockInventory.equipment().get(calcite.game.PlayerInventory.Equipment.OFFHAND):stockInventory.held());
+    }
+
+    int editCommandRecipes(boolean give,String key)throws IOException {
+        bindOwner();
+        var result=savedRecipeBook!=null?savedRecipeBook.edit(give,key):
+                entry.freshBook()!=null?entry.freshBook().edit(give,key):null;
+        if(result==null)return -1;
+        if(!result.packets().isEmpty())sendPeer(result.packets());
+        return result.changed();
+    }
+
     @FunctionalInterface interface GiveWork { void commit()throws IOException; }
     Optional<GiveWork> prepareCommandGive(Stack item,int count)throws IOException {
         bindOwner();
@@ -1537,8 +1696,11 @@ public final class PreparedWorldPlay implements AutoCloseable {
             }
             return null;
         }
-        if(item.equals("minecraft:bucket")&&target.type().equals("minecraft:cow")&&!target.baby()&&target.health()>0)
-            return milkResident(items,motion,hand,stack,creative);
+        if(item.equals("minecraft:bucket")&&(target.type().equals("minecraft:cow")
+                ||target.type().equals("minecraft:mooshroom"))&&!target.baby()&&target.health()>0)
+            return milkResident(items,motion,hand,stack,creative,null);
+        if(item.equals("minecraft:bowl")&&target.type().equals("minecraft:mooshroom")&&!target.baby()&&target.health()>0)
+            return milkResident(items,motion,hand,stack,creative,target);
         if(target.type().equals("minecraft:sheep")&&item.equals("minecraft:shears")){
             var shorn=items.shearSheep(target);
             if(shorn==null)return null;
@@ -1618,8 +1780,9 @@ public final class PreparedWorldPlay implements AutoCloseable {
     }
 
     private LiveItemEntities.ResidentSound milkResident(LiveItemEntities items,AuthoritativeMovement.Snapshot motion,
-            int hand,Stack observed,boolean creative)throws IOException{
-        var plan=stockInventory.prepareMilkBucket(hand,observed,creative);
+            int hand,Stack observed,boolean creative,LiveResidentMobs.Target mushroom)throws IOException{
+        var plan=mushroom==null?stockInventory.prepareMilkBucket(hand,observed,creative):
+                stockInventory.prepareFilledContainer(hand,observed,creative,"minecraft:bowl","minecraft:mushroom_stew");
         if(plan==null)return null;
         var p=motion.position();
         LiveItemEntities.BlockDrops overflow=null;
@@ -1630,7 +1793,8 @@ public final class PreparedWorldPlay implements AutoCloseable {
             overflow=items.prepareUseOverflow(plan.result(),toss).orElse(null);
             if(overflow==null)return null;
         }
-        var sound=items.milkSound(p);
+        var sound=mushroom==null?items.milkSound(p):items.mushroomStewSound(mushroom);
+        if(sound==null)return null;
         plan.commit().run();
         if(overflow!=null)overflow.commit();
         if(plan.change())play.emitPreparedPeer(List.of(stockInventory.contentPacket()));

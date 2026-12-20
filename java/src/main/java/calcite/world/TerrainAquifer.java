@@ -40,10 +40,16 @@ final class TerrainAquifer {
 
     TerrainAquifer(TerrainDensity fields,long seed,int sea,int air,int water,int lava,int solid,
                    int minX,int minY,int minZ,int maxX,int maxY,int maxZ) {
+        this(fields,seed,sea,air,water,lava,solid,minX,minY,minZ,maxX,maxY,maxZ,null);
+    }
+
+    TerrainAquifer(TerrainDensity fields,long seed,int sea,int air,int water,int lava,int solid,
+                   int minX,int minY,int minZ,int maxX,int maxY,int maxZ,ClimateRouter.BlendAccess blend) {
         this.fields=fields; this.sea=sea;
         this.air=air; this.water=water; this.lava=lava; this.solid=solid;
         globalWater=new Status(sea,water); globalLava=new Status(-54,lava);
         context=fields.context();
+        context.blendAccess(blend);
         random=new WorldgenRandom.Xoroshiro(seed).forkPositional().fromHashOf("minecraft:aquifer").forkPositional();
         // Use native packed-int grid arithmetic for diagnostics before acquiring scratch caches.
         int minGX=(minX-5)>>4, maxGX=((maxX-5)>>4)+1;

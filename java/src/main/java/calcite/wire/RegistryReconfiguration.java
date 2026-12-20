@@ -73,6 +73,8 @@ public final class RegistryReconfiguration {
     public static void readAck(byte[] p) throws ProtocolException { PlayPacketSupport.expect(p,ACK).finish(); }
 
     public Phase phase() { return phase; }
+    /** Policy to apply once this registry configuration has resumed Play. */
+    public boolean resourcePackRequired() { return packRequired; }
     /** No registry index changed, and this ticket belongs to this exact active Play admission object. */
     public boolean preservesSavedVanilla(LoginConfigurationSession.Result admitted){
         return unchangedVanilla!=null&&original==admitted&&alive.getAsBoolean();

@@ -206,6 +206,16 @@ public final class PlayerRecipeBook {
     }
     public boolean highlighted(String key) { return highlighted.contains(canonical(key)); }
 
+    /** Registered recipes eligible for the stock recipe command. */
+    public List<String> commandKeys() {
+        return catalog.recipes.values().stream().filter(r -> !r.special()).map(Recipe::key).sorted().toList();
+    }
+
+    public boolean commandEligible(String key) {
+        var recipe = catalog.recipes.get(canonical(key));
+        return recipe != null && !recipe.special();
+    }
+
     public PlayRecipePackets.BookSettings settings() {
         return new PlayRecipePackets.BookSettings(tabs[0],tabs[1],tabs[2],tabs[3]);
     }

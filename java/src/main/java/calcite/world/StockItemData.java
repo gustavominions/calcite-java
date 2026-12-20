@@ -262,11 +262,16 @@ public final class StockItemData {
                 typed = new ItemLore(lines);
             } else if (type == Component.LOCK) {
                 var fields = record(value);
+                if(tree.extended && value instanceof CompoundTag raw) {
+                    var parsed=BlockSavedItems.lock(raw,depth,ignored->null);
+                    why=parsed.error();
+                    if(parsed.value() instanceof CompoundTag normalized) fields=normalized.children();
+                }
                 var lock = fields == null ? null : StockItemLock.fromFields(fields);
                 if (lock == null) return Read.unsupported("lock predicate outside the detached literal subset");
                 typed = lock;
             } else if (type == Component.PROFILE) {
-                var profile = parseDisplayProfile(value, nbt);
+                var profile = parseDisplayProfile(value, nbt, tree.extended);
                 if (profile != null) typed = profile;
                 else if (tree.extended) {
                     var parsed = StockDisplayFields.read(value, nbt);
@@ -1962,12 +1967,7 @@ public final class StockItemData {
                 if (food.canAlwaysEat()) fields.put("can_always_eat", new ByteTag((byte)1));
                 yield new CompoundTag(fields);
             }
-            case DisplayProfile profile -> {
-                var fields = new HashMap<String, Tag>();
-                if (profile.name() != null) fields.put("name", new StringTag(profile.name()));
-                if (profile.id() != null) fields.put("id", new IntArrayTag(limbs(profile.id())));
-                yield new CompoundTag(fields);
-            }
+            case DisplayProfile profile -> profile.saved();
         };
     }
 
@@ -2305,6 +2305,9 @@ public final class StockItemData {
                     encoded.update(17);
                     fields.add(new HashEntry(hashString("id"), (int) encoded.getValue()));
                 }
+                var saved=profile.saved().children();
+                for(String key:List.of("properties","texture","cape","elytra","model"))
+                    if(saved.containsKey(key)) fields.add(new HashEntry(hashString(key),hashMetadata(saved.get(key))));
                 return hashMap(fields);
             }
         }
@@ -2727,7 +2730,7 @@ public final class StockItemData {
         return text != null && ScalarItemStacks.itemLiteralAllowed(text) ? text : null;
     }
 
-    private static DisplayProfile parseDisplayProfile(Object value, boolean nbt) {
+    private static DisplayProfile parseDisplayProfile(Object value, boolean nbt, boolean extended) {
         String literal = string(value);
         if (literal != null) {
             var profile = new DisplayProfile(literal, null, false);
@@ -2736,14 +2739,53 @@ public final class StockItemData {
         Map<?, ?> map = value instanceof CompoundTag tag ? tag.children() : value instanceof Map<?, ?> m ? m : null;
         if (map == null) return null;
         for (Object key : map.keySet()) {
-            if (!"name".equals(key) && !"id".equals(key) && !"properties".equals(key)) return null;
+            if (!"name".equals(key) && !"id".equals(key) && !"properties".equals(key)
+                    && !(extended && Set.of("texture","cape","elytra","model").contains(key))) return null;
         }
-        if (map.containsKey("properties") && !emptyProperties(map.get("properties"))) return null;
+        var properties=new ArrayList<ScalarItemStacks.ProfileProperty>();
+        if (map.containsKey("properties") && !emptyProperties(map.get("properties"))) {
+            if(!extended) return null;
+            Object raw=map.get("properties");
+            var grouped=new LinkedHashMap<String,List<ScalarItemStacks.ProfileProperty>>();
+            Map<?,?> object=raw instanceof CompoundTag c?c.children():raw instanceof Map<?,?> m?m:null;
+            if(object!=null) {
+                if(object.size()>16)return null;
+                for(var entry:object.entrySet()) {
+                    if(!(entry.getKey() instanceof String name))return null;
+                    List<?> values=entry.getValue() instanceof ListTag l?l.elements():entry.getValue() instanceof List<?> l?l:null;
+                    if(values==null)return null;
+                    for(Object item:values) {
+                        String text=string(item); if(text==null)return null;
+                        properties.add(new ScalarItemStacks.ProfileProperty(name,text,null));
+                    }
+                }
+            } else {
+                List<?> values=raw instanceof ListTag l?l.elements():raw instanceof List<?> l?l:null;
+                if(values==null||values.size()>16)return null;
+                for(Object item:values) {
+                    Map<?,?> row=item instanceof CompoundTag c?c.children():item instanceof Map<?,?> m?m:null;
+                    if(row==null)return null;
+                    String name=string(row.get("name")),text=string(row.get("value")),sig=string(row.get("signature"));
+                    if(name==null||text==null||row.containsKey("signature")&&sig==null)return null;
+                    grouped.computeIfAbsent(name,ignored->new ArrayList<>()).add(new ScalarItemStacks.ProfileProperty(name,text,sig));
+                }
+                grouped.values().forEach(properties::addAll);
+            }
+        }
         String name = string(map.get("name"));
         UUID id = uuid(map.get("id"), nbt);
         if (map.containsKey("name") && name == null || map.containsKey("id") && id == null) return null;
-        var profile = new DisplayProfile(name, id, name != null && id != null);
+        String texture=profileId(map,"texture"),cape=profileId(map,"cape"),elytra=profileId(map,"elytra"),model=string(map.get("model"));
+        if(map.containsKey("texture")&&texture==null||map.containsKey("cape")&&cape==null
+                ||map.containsKey("elytra")&&elytra==null||map.containsKey("model")&&model==null)return null;
+        var profile = new DisplayProfile(name, id, name != null && id != null,properties,texture,cape,elytra,model);
         return ScalarItemStacks.displayProfileAllowed(profile) ? profile : null;
+    }
+
+    private static String profileId(Map<?,?> map,String key) {
+        String value=string(map.get(key));
+        if(value==null)return null;
+        return value.indexOf(':')<0?"minecraft:"+value:value;
     }
 
     private static String string(Object value) {

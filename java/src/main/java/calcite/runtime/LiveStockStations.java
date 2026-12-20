@@ -39,6 +39,11 @@ public final class LiveStockStations {
         this.world=world;this.level=level;this.blocks=blocks;this.recipes=recipes;
     }
     void drops(Drops sink) { drops=java.util.Objects.requireNonNull(sink); }
+    /** Create the per-view state of a station without a block entity. */
+    StockStationMenu virtual(StockStationMenu.Kind kind) {
+        if(!kind.virtual())throw new IllegalArgumentException("station requires a block entity");
+        return new StockStationMenu(kind,recipes);
+    }
     private static boolean campfire(CompoundTag tag) {
         return new StringTag("minecraft:campfire").equals(tag.children().get("id"));
     }

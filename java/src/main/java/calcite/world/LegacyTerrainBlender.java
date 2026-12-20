@@ -1,0 +1,259 @@
+package calcite.world;
+
+import calcite.wire.NbtCodec.CompoundTag;
+import calcite.wire.NbtCodec.DoubleTag;
+import calcite.wire.NbtCodec.FloatTag;
+import calcite.wire.NbtCodec.ListTag;
+import calcite.wire.NbtCodec.StringTag;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/** Detached old-chunk edge samples used by the terrain and biome blender. */
+public final class LegacyTerrainBlender implements ClimateRouter.BlendAccess {
+    private static final double NONE=Double.MAX_VALUE;
+    private static final int COUNT=16;
+    private static final Set<String> SURFACE=Set.of("podzol","gravel","grass_block","stone","coarse_dirt",
+            "sand","red_sand","mycelium","snow_block","terracotta","dirt");
+    private static final TerrainNoise OFFSET=TerrainNoise.normal(TerrainNoise.RandomKind.XOROSHIRO,42L,
+            new TerrainNoise.NormalParameters(1.0,-3,4,TerrainNoise.Normalization.LEGACY,List.of(1.0,1.0,1.0,0.0)),false);
+    private static final ChunkProperties BLOCKS=ChunkProperties.vanilla26_4_1();
+
+    /** Read-only neighborhood. Reduced edge data is shared across target chunks. */
+    public static final class Region {
+        private final Map<ChunkPos,ChunkNbtDocument> old=new HashMap<>();
+        private final Map<ChunkPos,Data> initialized=new HashMap<>();
+        public Region(Collection<ChunkNbtDocument> documents) {
+            for(var doc:documents) if(doc.tag().children().get("blending_data") instanceof CompoundTag
+                    && atLeastBiomes(doc.status().orElse(""))) {
+                if(old.putIfAbsent(doc.position(),doc)!=null) throw new IllegalArgumentException("duplicate blending chunk");
+            }
+        }
+        public LegacyTerrainBlender at(ChunkPos target) {
+            var data=new ArrayList<Data>();
+            for(int dx=-7;dx<=7;dx++) for(int dz=-7;dz<=7;dz++) {
+                if(dx*dx+dz*dz>64) continue;
+                var pos=new ChunkPos(target.x()+dx,target.z()+dz);
+                if(old.containsKey(pos)) data.add(initialized.computeIfAbsent(pos,this::initialize));
+            }
+            return new LegacyTerrainBlender(target,data);
+        }
+        private Data initialize(ChunkPos pos) {
+            var doc=old.get(pos);
+            var tag=(CompoundTag)doc.tag().children().get("blending_data");
+            var range=LegacyCarvingFilter.OldArea.read(pos,tag);
+            var level=new NoiseTerrain.Level(range.minSection()*16,(range.maxSection()-range.minSection())*16);
+            int[] blocks=SavedTerrainColumns.blocks(doc,level);
+            var quarts=SavedTerrainColumns.quarts(doc,level);
+            var data=new Data(pos,range.minSection()*2,range.maxSection()*2);
+            if(tag.children().get("heights") instanceof ListTag heights) {
+                if(heights.elements().size()!=COUNT) throw new IllegalArgumentException("invalid blending heights");
+                for(int i=0;i<COUNT;i++) {
+                    var value=heights.elements().get(i);
+                    if(value instanceof FloatTag f) data.heights[i]=f.value()==Float.MAX_VALUE?NONE:f.value();
+                    else if(value instanceof DoubleTag d) data.heights[i]=d.value();
+                    else throw new IllegalArgumentException("invalid blending height");
+                }
+            }
+            boolean n=old.containsKey(new ChunkPos(pos.x(),pos.z()-1));
+            boolean w=old.containsKey(new ChunkPos(pos.x()-1,pos.z()));
+            boolean nw=old.containsKey(new ChunkPos(pos.x()-1,pos.z()-1));
+            boolean e=old.containsKey(new ChunkPos(pos.x()+1,pos.z()));
+            boolean s=old.containsKey(new ChunkPos(pos.x(),pos.z()+1));
+            boolean ne=old.containsKey(new ChunkPos(pos.x()+1,pos.z()-1));
+            boolean se=old.containsKey(new ChunkPos(pos.x()+1,pos.z()+1));
+            if(!n||!w||!nw) column(data,0,0,0,blocks,quarts,level);
+            if(!n) for(int i=1;i<4;i++) column(data,3-i,i*4,0,blocks,quarts,level);
+            if(!w) for(int i=1;i<4;i++) column(data,3+i,0,i*4,blocks,quarts,level);
+            if(!e) for(int i=1;i<4;i++) column(data,7+4+4-i,15,i*4,blocks,quarts,level);
+            if(!s) for(int i=0;i<4;i++) column(data,7+i,i*4,15,blocks,quarts,level);
+            if(!e&&!ne) column(data,15,15,0,blocks,quarts,level);
+            if(!e&&!s&&!se) column(data,11,15,15,blocks,quarts,level);
+            return data;
+        }
+    }
+
+    private static boolean atLeastBiomes(String status) {
+        return !Set.of("","empty","minecraft:empty","structure_starts","minecraft:structure_starts",
+                "structure_references","minecraft:structure_references").contains(status);
+    }
+
+    private static final class Data {
+        final ChunkPos pos;
+        final int bottom,top;
+        final double[] heights=new double[COUNT];
+        final double[][] densities=new double[COUNT][];
+        final String[][] biomes=new String[COUNT][];
+        Data(ChunkPos pos,int bottom,int top) {
+            this.pos=pos; this.bottom=bottom; this.top=top;
+            Arrays.fill(heights,NONE);
+        }
+        int index(int qx,int qz) {
+            int x=qx-(pos.x()<<2),z=qz-(pos.z()<<2);
+            if(x<0||z<0||x>4||z>4) return -1;
+            if(x==4||z==4) return 7+x+4-z;
+            if(x!=0&&z!=0) return -1;
+            return 3-x+z;
+        }
+        int x(int i) { return (pos.x()<<2)+(i<7?Math.max(0,3-i):4-Math.max(0,4-(i-7))); }
+        int z(int i) { return (pos.z()<<2)+(i<7?Math.max(0,i-3):4-Math.max(0,i-11)); }
+        double density(int i,int y) {
+            if(y==bottom) return .1;
+            if(i<0||densities[i]==null||y<bottom+1||y>=top+1) return NONE;
+            return densities[i][y-bottom-1]*.1;
+        }
+    }
+
+    private static String blockName(int state) {
+        var registry=VanillaWorldRegistries.v26_4_1();
+        return registry.blockName(registry.blockType(state)).replace("minecraft:","");
+    }
+    private static void column(Data d,int index,int x,int z,int[] blocks,List<RuntimePalette> quarts,NoiseTerrain.Level level) {
+        int bottom=level.minY(),top=level.topExclusive();
+        double h=d.heights[index];
+        if(h==NONE) {
+            h=bottom;
+            for(int y=top-1;y>bottom;y--) {
+                int state=blocks[((y-bottom)<<8)|(z<<4)|x];
+                if(SURFACE.contains(blockName(state))) { h=y; break; }
+            }
+            d.heights[index]=h;
+        }
+        double[] density=new double[d.top-d.bottom];
+        Arrays.fill(density,-1);
+        int y=top;
+        double previous=0;
+        for(int j=0;j<7;j++) previous+=collidable(blocks,level,x,--y,z);
+        for(int i=density.length-2;i>=0;i--) {
+            double center=collidable(blocks,level,x,--y,z),next=0;
+            for(int j=0;j<7;j++) next+=collidable(blocks,level,x,--y,z);
+            density[i]=(previous+center+next)/15.0;
+            previous=next;
+        }
+        int i=Math.floorDiv((int)Math.floor(h),8)-(d.bottom+1);
+        if(i>=0&&i<density.length-1) {
+            double e=(((int)Math.floor(h))+.5)%8.0/8.0;
+            double f=(1-e)/e,g=Math.max(f,1)*.25;
+            density[i+1]=-f/g; density[i]=1/g;
+        }
+        d.densities[index]=density;
+        var biome=new String[(top-bottom)/4];
+        var registry=VanillaWorldRegistries.v26_4_1().biomes();
+        for(int q=0;q<biome.length;q++) {
+            int id=quarts.get(q>>2).get(x>>2,q&3,z>>2);
+            if(registry.encode(id) instanceof StringTag t) biome[q]=t.value();
+        }
+        d.biomes[index]=biome;
+    }
+    private static double collidable(int[] blocks,NoiseTerrain.Level level,int x,int y,int z) {
+        if(y<level.minY()||y>=level.topExclusive()) return -1;
+        int state=blocks[((y-level.minY())<<8)|(z<<4)|x];
+        if(!BLOCKS.height(state,WorldChunk.Heightmap.OCEAN_FLOOR.mask())) return -1;
+        String name=blockName(state);
+        return name.endsWith("_leaves")||name.endsWith("_log")||name.endsWith("_wood")
+                ||name.endsWith("_stem")||name.equals("brown_mushroom_block")||name.equals("red_mushroom_block") ? -1 : 1;
+    }
+
+    private final List<Data> data,close;
+    private final Map<Long,Result> results=new HashMap<>();
+    private final Map<Long,String[]> biomeColumns=new HashMap<>();
+    private final int biomeBottom,biomeTop;
+    private LegacyTerrainBlender(ChunkPos target,List<Data> data) {
+        this.data=List.copyOf(data);
+        close=data.stream().filter(d->Math.abs(d.pos.x()-target.x())<=1&&Math.abs(d.pos.z()-target.z())<=1).toList();
+        biomeBottom=data.stream().mapToInt(d->d.bottom*2).min().orElse(0);
+        biomeTop=data.stream().mapToInt(d->d.top*2).max().orElse(0);
+    }
+    public boolean empty() { return data.isEmpty(); }
+    private Data find(int x,int z) {
+        int cx=x>>2,cz=z>>2;
+        for(Data d:data) if(d.pos.x()==cx&&d.pos.z()==cz) return d;
+        return null;
+    }
+    private double closest(int x,int y,int z,boolean density) {
+        int cx=x>>2,cz=z>>2;
+        int[][] shifts={{0,0},{-1,-1},{-1,0},{0,-1}};
+        for(int[] shift:shifts) {
+            if(shift[0]<0&&(x&3)!=0||shift[1]<0&&(z&3)!=0) continue;
+            Data d=find(x+(shift[0]<<2),z+(shift[1]<<2));
+            if(d==null) continue;
+            int i=d.index(x,z);
+            double v=density?d.density(i,y):i<0?NONE:d.heights[i];
+            if(v!=NONE) return v;
+        }
+        return NONE;
+    }
+    private record Result(float alpha,float offset) {}
+    private static float offset(double height) {
+        double e=height+.5,f=e-Math.floor(e/8)*8;
+        return (float)((32*(e-128)-3*(e-120)*f+3*f*f)/(128*(32-3*f)));
+    }
+    private Result result(int bx,int bz) {
+        int x=bx>>2,z=bz>>2;
+        return results.computeIfAbsent(key(x,z),ignored->calculate(x,z));
+    }
+    private static long key(int x,int z) { return ((long)x<<32)^(z&0xffffffffL); }
+    private Result calculate(int x,int z) {
+        double exact=closest(x,0,z,false);
+        if(exact!=NONE) return new Result(0,offset(exact));
+        double min=Double.POSITIVE_INFINITY,sum=0,weight=0;
+        for(Data d:data) for(int i=0;i<COUNT;i++) if(d.heights[i]!=NONE) {
+            double dist=Math.hypot(x-d.x(i),z-d.z(i));
+            if(dist>27) continue;
+            min=Math.min(min,dist);
+            double w=1/(dist*dist*dist*dist); sum+=d.heights[i]*w; weight+=w;
+        }
+        if(!Double.isFinite(min)) return new Result(1,0);
+        double t=Math.min(1,min/28),a=3*t*t-2*t*t*t;
+        return new Result((float)a,offset(sum/weight));
+    }
+    @Override public float alpha(int x,int z) { return result(x,z).alpha; }
+    @Override public float offset(int x,int z) { return result(x,z).offset; }
+    @Override public float density(int bx,int by,int bz,float input) {
+        int x=bx>>2,z=bz>>2,y=by/8;
+        double exact=closest(x,y,z,true);
+        if(exact!=NONE) return (float)exact;
+        double min=Double.POSITIVE_INFINITY,sum=0,weight=0;
+        for(Data d:close) for(int i=0;i<COUNT;i++) if(d.densities[i]!=null) {
+            for(int yy=Math.max(d.bottom+1,y-1);yy<Math.min(d.top+1,y+1);yy++) {
+                double dist=Math.sqrt(Math.pow(x-d.x(i),2)+Math.pow((y-yy)*2,2)+Math.pow(z-d.z(i),2));
+                if(dist>2) continue;
+                min=Math.min(min,dist);
+                double w=1/(dist*dist*dist*dist); sum+=d.density(i,yy)*w; weight+=w;
+            }
+        }
+        if(!Double.isFinite(min)) return input;
+        double t=Math.min(1,min/3); return (float)((1-t)*(sum/weight)+t*input);
+    }
+
+    /** Return the nearest saved edge biome when its noise-adjusted distance is within the blend range. */
+    String biome(int x,int y,int z) {
+        if(y<biomeBottom||y>=biomeTop) return null;
+        String[] column=biomeColumns.computeIfAbsent(key(x,z),ignored->biomeColumn(x,z));
+        return column[y-biomeBottom];
+    }
+    private String[] biomeColumn(int x,int z) {
+        int n=biomeTop-biomeBottom;
+        String[] out=new String[n]; double[] distances=new double[n];
+        Arrays.fill(distances,Double.POSITIVE_INFINITY);
+        double limit=Math.min(27,14-OFFSET.sample(x,0,z)*12.0);
+        for(Data d:data) for(int i=0;i<COUNT;i++) {
+            if(d.biomes[i]==null) continue;
+            double dist=Math.hypot(x-d.x(i),z-d.z(i));
+            if(dist>limit) continue;
+            for(int y=0;y<d.biomes[i].length;y++) {
+                int at=d.bottom*2-biomeBottom+y;
+                if(dist<distances[at]) { distances[at]=dist; out[at]=d.biomes[i][y]; }
+            }
+        }
+        return out;
+    }
+    String biomeAtQuart(int x,int y,int z,ClimateBiomeSource.Resolver fallback) {
+        String biome=biome(x,y,z); return biome==null?fallback.biomeAtQuart(x,y,z):biome;
+    }
+}

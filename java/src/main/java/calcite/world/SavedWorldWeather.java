@@ -95,7 +95,8 @@ public final class SavedWorldWeather {
         int from=version(root);
         if(from<1343||from>MinecraftProtocol.DATA_VERSION)throw new IOException("unsupported weather save version");
         // Weather has no saved-data fix. Do not drop opaque fields from the captured document.
-        var payload=merge(compound(root.children().get("data"),"weather data"),pack(weather));
+        var old=root.children().get("data");
+        var payload=old instanceof CompoundTag c?merge(c,pack(weather)):pack(weather);
         return new Named(doc.name(),replace(replace(root,"data",payload),"DataVersion",version));
     }
 

@@ -22,7 +22,7 @@ final class TreeDecorators {
     private static final int FLAGS=19;
     private TreeDecorators() {}
 
-    static void validate(Map<?,?> definition) {
+    static void validate(Map<?,?> definition,FeatureProviders providers) {
         String kind=kind(definition);
         if(!Set.of("minecraft:beehive","minecraft:leave_vine","minecraft:trunk_vine","minecraft:cocoa",
                 "minecraft:alter_ground","minecraft:attached_to_leaves","minecraft:attached_to_logs",
@@ -33,6 +33,24 @@ final class TreeDecorators {
             groundNumber(definition,"tries",1,128);
             groundNumber(definition,"radius",0,2);
             groundNumber(definition,"height",0,1);
+            providers.read(definition.get("block_state_provider"));
+        } else if(kind.equals("minecraft:alter_ground")) {
+            providers.read(definition.get("provider"));
+        } else if(kind.equals("minecraft:pale_moss")) {
+            chance(definition,"leaves_probability");
+            chance(definition,"trunk_probability");
+            chance(definition,"ground_probability");
+        } else if(!kind.equals("minecraft:trunk_vine")) {
+            chance(definition,"probability");
+            if(kind.equals("minecraft:attached_to_leaves")||kind.equals("minecraft:attached_to_logs")) {
+                providers.read(definition.get("block_provider"));
+                directions(definition);
+                if(kind.equals("minecraft:attached_to_leaves")) {
+                    CarverProviders.intField(definition,"exclusion_radius_xz",0,16);
+                    CarverProviders.intField(definition,"exclusion_radius_y",0,16);
+                    CarverProviders.intField(definition,"required_empty_blocks",1,16);
+                }
+            }
         }
     }
     static float chance(Map<?,?> m,String key) {

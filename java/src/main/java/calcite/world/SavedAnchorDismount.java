@@ -7,13 +7,13 @@ import calcite.wire.NbtCodec;
 import java.util.Optional;
 
 /** Original dry static subset of Calcite's anchor_stand_up_position (MIT). */
-final class SavedAnchorDismount {
+public final class SavedAnchorDismount {
     private static final String ANCHOR="minecraft:respawn_anchor";
     private static final int[][] AROUND={{0,-1},{-1,0},{0,1},{1,0},{-1,-1},{1,-1},{-1,1},{1,1}};
-    record Stand(SavedBedDismount.Stand landing,int before,int after){}
+    public record Stand(SavedBedDismount.Stand landing,int before,int after){}
     private SavedAnchorDismount(){}
 
-    static Optional<Stand> select(SavedBedDismount.States states,MovementShapeCatalog shapes,
+    public static Optional<Stand> select(SavedBedDismount.States states,MovementShapeCatalog shapes,
                                   SavedBedDismount.Border border,BlockPos p)throws IOException{
         var registry=VanillaWorldRegistries.v26_4_1();
         int before=states.at(p.x(),p.y(),p.z());

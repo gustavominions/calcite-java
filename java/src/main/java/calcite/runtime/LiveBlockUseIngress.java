@@ -48,8 +48,10 @@ public final class LiveBlockUseIngress {
     private final Map<Integer,Integer> cubes;
     private final int craftingTable,observerItem;
     private final PlayBlockUseBinding<Stack,Void> binding;
+    private LiveStockStations stations;
     private PreparedWorldPlay.BlockPlacementHandler placement;
     private Predicate<PlayerBlockUse.Interaction<Stack>> bedUse;
+    private Predicate<PlayerBlockUse.Interaction<Stack>> anchorUse;
     private Consumer<byte[]> output;
     private Predicate<calcite.world.ChunkPos> sent;
     private int pending = -1;
@@ -75,7 +77,7 @@ public final class LiveBlockUseIngress {
         observerItem = StockItemData.id("minecraft:observer");
         var allowed = new HashMap<Integer,Integer>();
         for (String name : List.of("stone", "cobblestone", "dirt", "coarse_dirt", "granite", "diorite", "andesite",
-                "deepslate", "bricks", "stone_bricks", "glass", "glowstone", "sandstone", "red_sandstone",
+                "deepslate", "bricks", "stone_bricks", "glass", "glowstone", "respawn_anchor", "sandstone", "red_sandstone",
                 "oak_planks", "spruce_planks", "birch_planks", "jungle_planks", "acacia_planks",
                 "dark_oak_planks", "mangrove_planks", "cherry_planks", "pale_oak_planks",
                 "crimson_planks", "warped_planks", "bamboo_planks", "crafting_table", "redstone_block", "redstone_lamp")) {
@@ -86,9 +88,18 @@ public final class LiveBlockUseIngress {
         binding = new PlayBlockUseBinding<>(new PlayerBlockUse<>(new World()));
     }
     public static boolean supports(int id) { return id == PlayBlockUsePackets.USE_ITEM_ON_PACKET_ID; }
+    void withStations(LiveStockStations stations) {
+        check();
+        if(this.stations!=null)throw new IllegalStateException("stations already bound");
+        this.stations=Objects.requireNonNull(stations);
+    }
     void withBedUse(Predicate<PlayerBlockUse.Interaction<Stack>> handler) {
         check();if(bedUse!=null)throw new IllegalStateException("bed use already bound");
         bedUse=Objects.requireNonNull(handler);
+    }
+    void withAnchorUse(Predicate<PlayerBlockUse.Interaction<Stack>> handler) {
+        check();if(anchorUse!=null)throw new IllegalStateException("anchor use already bound");
+        anchorUse=Objects.requireNonNull(handler);
     }
     void withPlacement(PreparedWorldPlay.BlockPlacementHandler handler) {
         check();if(placement!=null)throw new IllegalStateException("placement already bound");
@@ -207,9 +218,14 @@ public final class LiveBlockUseIngress {
         @Override public void afterItemUse(Hand hand,Stack original) { inventory.startUseCooldown(original,output); }
         @Override public Void preparePlacement(PlayerBlockUse.Interaction<Stack> click) { return null; }
         @Override public BlockResult useWithItem(PlayerBlockUse.Interaction<Stack> click, Void unused, PlayerBlockUse.Effects<Stack> effects) {
+            var charges=PlayerAnchorUse.charges(click.state());
+            if(anchorUse!=null&&charges.isPresent()&&charges.getAsInt()<4&&click.held()!=null
+                    &&StockItemData.name(click.held().item()).equals("minecraft:glowstone")
+                    &&anchorUse.test(click))return BlockResult.DONE;
             return BlockResult.EMPTY;
         }
         @Override public BlockResult useWithoutItem(PlayerBlockUse.Interaction<Stack> click, Void unused, PlayerBlockUse.Effects<Stack> effects) {
+            if(anchorUse!=null&&PlayerAnchorUse.charges(click.state()).isPresent()&&anchorUse.test(click))return BlockResult.DONE;
             if(bedUse!=null&&bedUse.test(click))return BlockResult.DONE;
             if (click.state() == craftingTable) {
                 var pos = click.hit().pos();
@@ -219,6 +235,7 @@ public final class LiveBlockUseIngress {
             }
             var pos=click.hit().pos();
             try {
+                if(openStation(pos,click.state()))return BlockResult.DONE;
                 if(openStorage(pos,click.state()))return BlockResult.DONE;
             } catch(calcite.wire.ProtocolException failure) { throw new UncheckedIOException(failure); }
             return blocks.useLever(pos) || blocks.useButton(pos) || blocks.useRepeater(pos) || blocks.useComparator(pos) ? BlockResult.DONE : BlockResult.PASS;
@@ -348,6 +365,26 @@ public final class LiveBlockUseIngress {
         int start=at+key.length()+1,end=start;
         while(end<state.length()&&state.charAt(end)!=','&&state.charAt(end)!=']')end++;
         return state.substring(start,end);
+    }
+    private boolean openStation(BlockPos pos,int state)throws ProtocolException {
+        if(stations==null)return false;
+        var registry=VanillaWorldRegistries.v26_4_1();
+        String block=registry.commandText(state).split("\\[",2)[0];
+        StockStationMenu.Kind kind=switch(block) {
+            case "minecraft:furnace" -> StockStationMenu.Kind.FURNACE;
+            case "minecraft:blast_furnace" -> StockStationMenu.Kind.BLAST_FURNACE;
+            case "minecraft:smoker" -> StockStationMenu.Kind.SMOKER;
+            case "minecraft:brewing_stand" -> StockStationMenu.Kind.BREWING_STAND;
+            case "minecraft:smithing_table" -> StockStationMenu.Kind.SMITHING;
+            case "minecraft:stonecutter" -> StockStationMenu.Kind.STONECUTTER;
+            default -> null;
+        };
+        if(kind==null)return false;
+        return inventory.openStation(stations,pos,kind,()->{
+            int current=world.state(pos).orElse(-1);
+            return current>=0 && registry.commandText(current).split("\\[",2)[0].equals(block)
+                    && blockValid(pos,current);
+        },output);
     }
     private boolean openStorage(BlockPos pos,int state)throws ProtocolException {
         var registry=VanillaWorldRegistries.v26_4_1();

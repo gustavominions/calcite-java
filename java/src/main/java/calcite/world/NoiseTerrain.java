@@ -105,15 +105,19 @@ public final class NoiseTerrain {
     }
 
     Chunk chunk(int chunkX,int chunkZ,Level level,DensityAdjustment adjustment) {
-        return fill(chunkX,chunkZ,level,adjustment,solid);
+        return chunk(chunkX,chunkZ,level,adjustment,null);
+    }
+
+    Chunk chunk(int chunkX,int chunkZ,Level level,DensityAdjustment adjustment,ClimateRouter.BlendAccess blend) {
+        return fill(chunkX,chunkZ,level,adjustment,solid,blend);
     }
 
     /** The detached noise probes use a stone-only BlockRule instead of the preset material rule. */
     Chunk stoneChunk(int chunkX,int chunkZ,Level level,DensityAdjustment adjustment) {
-        return fill(chunkX,chunkZ,level,adjustment,STONE);
+        return fill(chunkX,chunkZ,level,adjustment,STONE,null);
     }
 
-    private Chunk fill(int chunkX,int chunkZ,Level level,DensityAdjustment adjustment,int defaultSolid) {
+    private Chunk fill(int chunkX,int chunkZ,Level level,DensityAdjustment adjustment,int defaultSolid,ClimateRouter.BlendAccess blend) {
         int bx=chunkX<<4, bz=chunkZ<<4;
         int[] blocks=new int[level.height*256];
         if (AIR!=0) Arrays.fill(blocks,AIR);
@@ -124,10 +128,11 @@ public final class NoiseTerrain {
         List<List<Integer>> marks=new ArrayList<>();
         for(int i=0;i<level.height>>4;i++) marks.add(new ArrayList<>());
         if (high>low) {
-            TerrainAquifer aquatic=settings.localAquifer?aquifer(bx,low,bz,bx+15,high-1,bz+15):null;
+            TerrainAquifer aquatic=settings.localAquifer?aquifer(bx,low,bz,bx+15,high-1,bz+15,blend):null;
             final int segmentHeight=192; // keep the public volume bound; split only at full interpolation cells
             int h=high-low, parts=(h+segmentHeight-1)/segmentHeight;
             var context=density.context();
+            context.blendAccess(blend);
             float[][] samples=new float[parts][];
             for(int part=0;part<parts;part++) {
                 int start=part*segmentHeight, size=Math.min(segmentHeight,h-start);
@@ -180,17 +185,24 @@ public final class NoiseTerrain {
 
     final class CarveFluids {
         private final TerrainAquifer local;
-        CarveFluids(int bx,int low,int bz,int high) {
-            local=settings.localAquifer?aquifer(bx,low,bz,bx+15,high-1,bz+15):null;
+        CarveFluids(int bx,int low,int bz,int high,ClimateRouter.BlendAccess blend) {
+            local=settings.localAquifer?aquifer(bx,low,bz,bx+15,high-1,bz+15,blend):null;
         }
         int at(int x,int y,int z) { return local==null?material(y,0f,solid):local.substance(x,y,z,0f); }
         boolean marks() { return local!=null&&local.marksFluid(); }
     }
 
-    CarveFluids carveFluids(int bx,int low,int bz,int high) { return new CarveFluids(bx,low,bz,high); }
+    CarveFluids carveFluids(int bx,int low,int bz,int high) { return carveFluids(bx,low,bz,high,null); }
+    CarveFluids carveFluids(int bx,int low,int bz,int high,ClimateRouter.BlendAccess blend) {
+        return new CarveFluids(bx,low,bz,high,blend);
+    }
 
     private TerrainAquifer aquifer(int minX,int minY,int minZ,int maxX,int maxY,int maxZ) {
-        return new TerrainAquifer(density,seed,settings.sea,AIR,fluid,LAVA,STONE,minX,minY,minZ,maxX,maxY,maxZ);
+        return aquifer(minX,minY,minZ,maxX,maxY,maxZ,null);
+    }
+
+    private TerrainAquifer aquifer(int minX,int minY,int minZ,int maxX,int maxY,int maxZ,ClimateRouter.BlendAccess blend) {
+        return new TerrainAquifer(density,seed,settings.sea,AIR,fluid,LAVA,STONE,minX,minY,minZ,maxX,maxY,maxZ,blend);
     }
 
     private int material(int y,float d,int defaultSolid) {

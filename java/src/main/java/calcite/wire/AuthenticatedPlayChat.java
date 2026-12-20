@@ -23,6 +23,8 @@ public final class AuthenticatedPlayChat {
     private static final int CHAT = PlayPacketSupport.id(PacketRegistry.Direction.SERVERBOUND,"chat");
     private static final int ACK = PlayPacketSupport.id(PacketRegistry.Direction.SERVERBOUND,"chat_ack");
     private static final int SESSION = PlayPacketSupport.id(PacketRegistry.Direction.SERVERBOUND,"chat_session_update");
+    private static final int COMMAND = PlayPacketSupport.id(PacketRegistry.Direction.SERVERBOUND,"chat_command");
+    private static final int SIGNED_COMMAND = PlayPacketSupport.id(PacketRegistry.Direction.SERVERBOUND,"chat_command_signed");
     private static final String VALIDATION_FAILED = "multiplayer.disconnect.chat_validation_failed";
     private static final String TOO_MANY_PENDING = "multiplayer.disconnect.too_many_pending_chats";
     private final ThreadBroker owner = new ThreadBroker();
@@ -50,12 +52,30 @@ public final class AuthenticatedPlayChat {
         this.withinPlay = withinPlay;
     }
 
-    public sealed interface Decision permits Ignored, Notice, Close, RequestRouting, SessionAnnouncement, MessageAccepted {}
+    public sealed interface Decision permits Ignored, Notice, Close, RequestRouting, SessionAnnouncement, MessageAccepted, CommandAccepted {}
     public record Ignored() implements Decision {}
     public record Notice(String translationKey) implements Decision {}
     public record Close(String translationKey) implements Decision {}
-    /** A command is not authenticated or executed by this adapter. Delegate it before handling chat. */
-    public record RequestRouting() implements Decision {}
+    /** A command awaiting the server's permission-aware argument parser. */
+    public static final class RequestRouting implements Decision {
+        private final AuthenticatedPlayChat origin;
+        private final String command;
+        private final SignedCommand signed;
+        private final List<Signature> seen;
+        private boolean consumed;
+        private RequestRouting(AuthenticatedPlayChat origin,String command,SignedCommand signed,List<Signature> seen) {
+            this.origin=origin; this.command=command; this.signed=signed; this.seen=List.copyOf(seen);
+        }
+        public String command() { return command; }
+    }
+    /** A signable argument identified by the server's command parser. */
+    public record SignableArgument(String name,String text) {
+        public SignableArgument { Objects.requireNonNull(name); Objects.requireNonNull(text); }
+    }
+    public record NamedMessage(String name,MessageAccepted message) {}
+    public record CommandAccepted(String command,List<NamedMessage> arguments) implements Decision {
+        public CommandAccepted { arguments=List.copyOf(arguments); }
+    }
     public record SessionAnnouncement(PlayPlayerListPacket.Update tabUpdate) implements Decision {}
 
     public static final class MessageAccepted implements Decision {
@@ -84,7 +104,7 @@ public final class AuthenticatedPlayChat {
         /** The signature verified and the signed message is within the original five-minute window. */
         public boolean trusted() { return trusted; }
         public boolean trustedAt(long nowMs) {
-            return signature.isPresent() && timestampMs>=nowMs-SignedChatValidation.MESSAGE_EXPIRES_MS;
+            return trusted && timestampMs>=nowMs-SignedChatValidation.MESSAGE_EXPIRES_MS;
         }
     }
     /** If closeKey is set, the packet precedes the disconnect, as in the original. */
@@ -109,6 +129,8 @@ public final class AuthenticatedPlayChat {
     }
     /** Dispatch only the three messages this adapter owns. Other Play handlers remain separate. */
     public static boolean supportsPacketId(int id) { return id==CHAT || id==ACK || id==SESSION; }
+    /** Commands require a separate permission-aware parser and executor. */
+    public static boolean supportsCommandPacketId(int id) { return id==COMMAND || id==SIGNED_COMMAND; }
 
     public Decision receive(byte[] body, long nowMs) throws ProtocolException {
         check();
@@ -125,9 +147,76 @@ public final class AuthenticatedPlayChat {
                 catch (ProtocolException invalid) { yield close(VALIDATION_FAILED); }
             }
             case SessionUpdate session -> receiveSession(session.session(),nowMs);
-            case Command ignored -> new RequestRouting();
-            case SignedCommand ignored -> new RequestRouting();
+            case Command command -> illegal(command.command()) ? close("multiplayer.disconnect.illegal_characters")
+                    : new RequestRouting(this,command.command(),null,List.of());
+            case SignedCommand command -> {
+                List<Signature> seen;
+                try { seen=lastSeen.apply(command.seen()); }
+                catch(ProtocolException invalid) { yield close(VALIDATION_FAILED); }
+                yield illegal(command.command()) ? close("multiplayer.disconnect.illegal_characters")
+                        : new RequestRouting(this,command.command(),command,seen);
+            }
         };
+    }
+
+    /**
+     * Validate a routed command using the signable arguments obtained from the authoritative
+     * command parser for this source. The caller must execute only CommandAccepted and must
+     * use its validated argument messages for signed delivery.
+     */
+    public Decision validateCommand(RequestRouting request,List<SignableArgument> expected,long nowMs) {
+        check();
+        if(request.origin!=this || request.consumed) throw new IllegalStateException("invalid command routing request");
+        request.consumed=true;
+        expected=List.copyOf(expected);
+        if(request.signed==null) {
+            if(secure && !expected.isEmpty()) return new Notice("chat.disabled.invalid_command_signature");
+            var messages=new ArrayList<NamedMessage>();
+            for(var arg:expected) messages.add(new NamedMessage(arg.name(),
+                    new MessageAccepted(this,0,arg.text(),nowMs,0,Optional.empty(),List.of(),false)));
+            return new CommandAccepted(request.command,messages);
+        }
+        var signed=request.signed;
+        if(signed.arguments().isEmpty()) {
+            if(secure && !expected.isEmpty()) return new Notice("chat.disabled.missingProfileKey");
+            if(hasSession && !expected.isEmpty()) return new Notice("chat.disabled.missingProfileKey");
+            var messages=new ArrayList<NamedMessage>();
+            for(var arg:expected) messages.add(new NamedMessage(arg.name(),
+                    new MessageAccepted(this,0,arg.text(),nowMs,0,Optional.empty(),List.of(),false)));
+            return new CommandAccepted(request.command,messages);
+        }
+        var messages=new ArrayList<NamedMessage>();
+        for(var supplied:signed.arguments()) {
+            var found=expected.stream().filter(a->a.name().equals(supplied.name())).findFirst();
+            if(found.isEmpty()) {
+                validator.breakChain();
+                return new Notice("chat.disabled.invalid_command_signature");
+            }
+            String text=found.orElseThrow().text();
+            if(!hasSession) {
+                if(secure) return new Notice("chat.disabled.missingProfileKey");
+                messages.add(new NamedMessage(supplied.name(),new MessageAccepted(this,0,text,nowMs,0,Optional.empty(),List.of(),false)));
+                continue;
+            }
+            var validation=validator.verifyNext(text,signed.timestampMs(),signed.salt(),
+                    Optional.of(supplied.signature()),request.seen,nowMs);
+            if(validation.failure().isPresent()) return failureNotice(validation.failure().orElseThrow());
+            messages.add(new NamedMessage(supplied.name(),new MessageAccepted(this,validation.index(),text,
+                    signed.timestampMs(),signed.salt(),Optional.of(supplied.signature()),request.seen,!validation.expired())));
+        }
+        for(var arg:expected) if(messages.stream().noneMatch(m->m.name().equals(arg.name())))
+            return new Notice("chat.disabled.invalid_command_signature");
+        return new CommandAccepted(request.command,messages);
+    }
+
+    private static Notice failureNotice(SignedChatValidation.Failure failure) {
+        return new Notice(switch(failure) {
+            case NO_KEY, MISSING_SIGNATURE -> "chat.disabled.missingProfileKey";
+            case EXPIRED_KEY -> "chat.disabled.expiredProfileKey";
+            case BROKEN_CHAIN -> "chat.disabled.chain_broken";
+            case OUT_OF_ORDER -> "chat.disabled.out_of_order_chat";
+            case INVALID_SIGNATURE -> "chat.disabled.invalid_signature";
+        });
     }
 
     private Decision receiveMessage(Message message, long nowMs) {
@@ -142,13 +231,7 @@ public final class AuthenticatedPlayChat {
             return new MessageAccepted(this,0,message.message(),nowMs,0,Optional.empty(),List.of(),false);
         }
         var v=validator.verifyNext(message.message(),message.timestampMs(),message.salt(),message.signature(),seen,nowMs);
-        if(v.failure().isPresent()) return new Notice(switch(v.failure().get()) {
-            case NO_KEY, MISSING_SIGNATURE -> "chat.disabled.missingProfileKey";
-            case EXPIRED_KEY -> "chat.disabled.expiredProfileKey";
-            case BROKEN_CHAIN -> "chat.disabled.chain_broken";
-            case OUT_OF_ORDER -> "chat.disabled.out_of_order_chat";
-            case INVALID_SIGNATURE -> "chat.disabled.invalid_signature";
-        });
+        if(v.failure().isPresent()) return failureNotice(v.failure().get());
         return new MessageAccepted(this,v.index(),message.message(),message.timestampMs(),message.salt(),
                 message.signature(),seen,!v.expired());
     }

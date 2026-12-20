@@ -92,6 +92,7 @@ public final class FluidCurrents {
                         waterEyes |= water;
                         lavaEyes |= lava;
                         swimEyes |= swim;
+                        swimEyes |= swim;
                     }
                     double depth = top - box.minY();
                     if (water) waterDepth = max(depth, waterDepth);

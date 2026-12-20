@@ -66,6 +66,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
     private final Map<ChunkPos,FeatureRegion.Chunk> chunks=new HashMap<>();
     private final Map<ChunkPos,List<RuntimePalette>> quarts=new HashMap<>();
     private final Map<ChunkPos,ChunkNbtDocument> saved;
+    private final LegacyTerrainBlender.Region blendRegion;
     private int terrainNext, decorationNext;
     private boolean failed, taken;
 
@@ -121,6 +122,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
         for(var document:documents) if(byPosition.putIfAbsent(document.position(),document)!=null)
             throw new IllegalArgumentException("duplicate saved generation neighbor");
         saved=Map.copyOf(byPosition);
+        blendRegion=new LegacyTerrainBlender.Region(saved.values());
         this.seed=seed;
         this.level=Objects.requireNonNull(level);
         this.surfaces=Objects.requireNonNull(surfaces);
@@ -159,14 +161,21 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
                 if(structureCheck!=null&&templates==null&&structureCheck.hasStructureInfluence(pos))
                     throw new UnsupportedOperationException("structure placement is required at "+pos);
                 var document=saved.get(pos);
+                requireSupportedSaved(document);
                 NoiseTerrain.Chunk base;
                 if(document!=null&&SavedTerrainColumns.full(document)) {
                     base=SavedTerrainColumns.terrain(document,level);
+                } else if(saved.isEmpty()) {
+                    if(placesStructures()) base=structureCheck.filteredTerrain(pos,null);
+                    else base=terrain.chunk(pos.x(),pos.z(),level);
                 } else {
                     var old=neighbors(pos);
                     var filter=old.isEmpty()?null:LegacyCarvingFilter.fromDocuments(pos,old);
-                    if(placesStructures()) base=structureCheck.filteredTerrain(pos,filter);
-                    else base=terrain.chunk(pos.x(),pos.z(),level,filter);
+                    var blender=blender(pos);
+                    var retro=retrogen(document)?ChunkRetrogen.read(document,level):null;
+                    if(placesStructures()) base=structureCheck.filteredTerrain(pos,filter,blender,this::biome,retro);
+                    else if(retro!=null) base=terrain.blendedRetrogen(pos.x(),pos.z(),level,retro,null,filter,blender,this::biome);
+                    else base=terrain.blendedChunk(pos.x(),pos.z(),level,null,filter,blender,this::biome);
                 }
                 chunks.put(pos,new FeatureRegion.Chunk(base));
                 terrainNext++;
@@ -241,9 +250,57 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
     private List<RuntimePalette> quart(ChunkPos pos) {
         return quarts.computeIfAbsent(pos,p->{
             var doc=saved.get(p);
+            requireSupportedSaved(doc);
             if(doc!=null&&SavedTerrainColumns.full(doc)) return SavedTerrainColumns.quarts(doc,level);
-            return biomes.quartPalettes(p,level.minY(),level.height());
+            var blender=blender(p);
+            boolean retro=retrogen(doc);
+            if(retro&&!rerunsBiomes(doc)) return SavedTerrainColumns.quarts(doc,level);
+            if(blender.empty()&&!retro) return biomes.quartPalettes(p,level.minY(),level.height());
+            var registry=VanillaWorldRegistries.v26_4_1().biomes();
+            var oldQuarts=retro?SavedTerrainColumns.quarts(doc,level):null;
+            var out=new ArrayList<RuntimePalette>();
+            for(int section=0;section<level.height()/16;section++) {
+                var palette=new RuntimePalette(RuntimePalette.Kind.NOISE_BIOMES,registry.size(),0);
+                for(int x=0;x<4;x++) for(int y=0;y<4;y++) for(int z=0;z<4;z++) {
+                    String biome=blender.biomeAtQuart((p.x()<<2)+x,(level.minY()>>2)+section*4+y,(p.z()<<2)+z,biomes);
+                    if(retro&&!java.util.Set.of("minecraft:lush_caves","minecraft:dripstone_caves","minecraft:deep_dark").contains(biome)
+                            &&level.minY()<=0&&level.topExclusive()>0) {
+                        int id=oldQuarts.get((-level.minY())>>4).get(x,0,z);
+                        if(registry.encode(id) instanceof StringTag old) biome=old.value();
+                    }
+                    palette.set(x,y,z,registry.decode(new StringTag(biome)));
+                }
+                out.add(palette);
+            }
+            return List.copyOf(out);
         });
+    }
+
+    private LegacyTerrainBlender blender(ChunkPos pos) {
+        return blendRegion.at(pos);
+    }
+
+    private static boolean retrogen(ChunkNbtDocument document) {
+        if(document==null||!(document.tag().children().get("retrogen") instanceof CompoundTag retro)
+                ||!(retro.children().get("has_below_zero_retrogen") instanceof calcite.wire.NbtCodec.ByteTag flag)
+                ||flag.value()==0) return false;
+        if(!(retro.children().get("target_status") instanceof StringTag target)) return false;
+        String status=target.value().replace("minecraft:","");
+        return status.equals("full");
+    }
+
+    private static boolean rerunsBiomes(ChunkNbtDocument document) {
+        var retro=(CompoundTag)document.tag().children().get("retrogen");
+        if(!(retro.children().get("statuses_to_rerun") instanceof calcite.wire.NbtCodec.ListTag list)) return false;
+        for(var status:list.elements()) if(status instanceof StringTag s && s.value().replace("minecraft:","").equals("biomes")) return true;
+        return false;
+    }
+
+    private static void requireSupportedSaved(ChunkNbtDocument document) {
+        if(document==null||SavedTerrainColumns.full(document)||retrogen(document)) return;
+        String status=document.status().orElse("").replace("minecraft:","");
+        if(!java.util.Set.of("empty","structure_starts","structure_references","biomes","noise_biomes").contains(status))
+            throw new UnsupportedOperationException("saved terrain requires an unsupported generation status at "+document.position()+": "+status);
     }
 
     private String biome(int x,int y,int z) {

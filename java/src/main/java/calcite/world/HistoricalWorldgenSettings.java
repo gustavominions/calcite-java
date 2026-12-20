@@ -139,11 +139,24 @@ public final class HistoricalWorldgenSettings {
                 || !(g.children().get("settings") instanceof CompoundTag s) || !s.children().containsKey("structures")) return raw;
         return put(d, "generator", put(g, "settings", put(s, "structures", flatten(s.children().get("structures")))));
     }
-    private static CompoundTag height(CompoundTag dim, boolean increased) {
+    private static boolean sourceReads(CompoundTag source, int schema) {
+        String type = string(source.children().get("type"));
+        return switch (type) {
+            case "minecraft:fixed" -> source.children().get("biome") instanceof StringTag;
+            case "minecraft:checkerboard" -> source.children().get("biomes") instanceof ListTag list
+                    && ChunkSidecarNbt.elements(list).stream().allMatch(v -> v instanceof StringTag);
+            case "minecraft:multi_noise" -> schema >= 2832 && source.children().get("preset") instanceof StringTag;
+            case "minecraft:the_end", "minecraft:vanilla_layered" -> true;
+            default -> false;
+        };
+    }
+    private static CompoundTag height(CompoundTag dim, boolean increased, boolean experimentalSnapshot) {
         var g = (CompoundTag)dim.children().get("generator");
         String type = string(g.children().get("type"));
         if (type.equals("minecraft:noise") && g.children().get("biome_source") instanceof CompoundTag b
-                && string(b.children().get("type")).equals("minecraft:vanilla_layered")) {
+                && sourceReads(b, 2551)
+                && (string(b.children().get("type")).equals("minecraft:vanilla_layered")
+                    || experimentalSnapshot && string(b.children().get("type")).equals("minecraft:multi_noise"))) {
             if (truth(b.children().get("large_biomes"), false) && string(g.children().get("settings")).equals(OVERWORLD))
                 g = put(g, "settings", new StringTag("minecraft:large_biomes"));
             g = put(g, "biome_source", new CompoundTag(Map.of("type", new StringTag("minecraft:multi_noise"),
@@ -183,6 +196,8 @@ public final class HistoricalWorldgenSettings {
         if (to < from || to > 4769) throw new IllegalArgumentException("outside worldgen field stages");
         if (from == to) return root;
         if (from < 2550 && to >= 2550) root = LegacyWorldgenSettings.build(root);
+        // The 2550 fix only builds the untyped settings. Reading them starts at 2551.
+        if (to < 2551) return root;
         if (!(root.children().get("dimensions") instanceof CompoundTag dimensions)) {
             if (from == 2550 && to >= 2551)
                 throw new UnreadableSettings();
@@ -211,7 +226,8 @@ public final class HistoricalWorldgenSettings {
             if (key == 28320) {
                 Tag dim = dims.typed.get(OVERWORLD);
                 if (dim instanceof CompoundTag typedDim)
-                    dims.typed.put(OVERWORLD,height(typedDim,truth(result.children().get(HEIGHT),true)));
+                    dims.typed.put(OVERWORLD,height(typedDim,truth(result.children().get(HEIGHT),true),
+                            !result.children().containsKey(HEIGHT)));
                 result = put(result,HEIGHT,null);
                 dims = readDimensions(merged(dims));
                 dims.typed.replaceAll((name,value) -> typed((CompoundTag)value,0,2832));

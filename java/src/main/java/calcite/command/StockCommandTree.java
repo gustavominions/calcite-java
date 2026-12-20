@@ -27,7 +27,7 @@ public final class StockCommandTree {
 
     private StockCommandTree() {}
 
-    /** The native vanilla-feature tree for an already selected permission level 0 or 1. */
+    /** The ordinary commands implemented by the cohort owner. */
     public static CommandTreePacket.Tree ordinary(int permissionLevel) {
         requireOrdinaryPermission(permissionLevel);
         var copied=new HashMap<Integer,Visible>();
@@ -126,9 +126,53 @@ public final class StockCommandTree {
                 nodes.set(clock,new CommandTreePacket.Node(resource,false,false,named,OptionalInt.empty()));
             }
         }
+        addExecute(nodes,children);
         nodes.set(base.root(),new CommandTreePacket.Node(root.kind(),root.executable(),root.restricted(),
                 children,root.redirect()));
         return new CommandTreePacket.Tree(nodes,base.root());
+    }
+
+    /** Project the supported execute modifiers, preserving Brigadier redirects. */
+    private static void addExecute(ArrayList<CommandTreePacket.Node> nodes,ArrayList<Integer> rootChildren) {
+        int execute=nodes.size();
+        rootChildren.add(execute);
+        appendExecute(nodes,50,execute);
+    }
+
+    private static int appendExecute(ArrayList<CommandTreePacket.Node> nodes,int original,int execute) {
+        var spec=Pinned.GRAMMAR.nodes.get(original);
+        int index=nodes.size();
+        nodes.add(null);
+        var children=new ArrayList<Integer>();
+        for(int child:spec.children()) {
+            if(!EXECUTE_NODES.contains(child))continue;
+            children.add(appendExecute(nodes,child,execute));
+        }
+        OptionalInt redirect=spec.redirect()==0?OptionalInt.of(0):
+                spec.redirect()==50?OptionalInt.of(execute):OptionalInt.empty();
+        nodes.set(index,new CommandTreePacket.Node(executeKind(spec),spec.executable(),
+                original==50,children,redirect));
+        return index;
+    }
+
+    private static final java.util.Set<Integer> EXECUTE_NODES=java.util.Set.of(
+            51,52,53,54,55,89,90,124,125,126,127,161,162,
+            196,197,198,199,307,308,309,310,313,314,315,316,322,323,324,325,326,327);
+
+    private static CommandTreePacket.Kind executeKind(CommandGrammar.Node spec) {
+        if(spec.kind()==1)return new CommandTreePacket.Literal(spec.name());
+        int parser=switch(spec.parser()) {
+            case "block_pos" -> 1;
+            case "block_predicate" -> 2;
+            case "dimension" -> 10;
+            case "entity" -> 12;
+            case "entity_anchor" -> 13;
+            case "rotation" -> 47;
+            case "swizzle" -> 53;
+            case "vec3" -> 61;
+            default -> throw new IllegalStateException("unsupported execute argument");
+        };
+        return new CommandTreePacket.Argument(spec.name(),parser,spec.properties(),Optional.empty());
     }
 
     private static int copyNamedTimeNode(ArrayList<CommandTreePacket.Node> nodes,int id) {
@@ -141,6 +185,29 @@ public final class StockCommandTree {
         nodes.set(index,new CommandTreePacket.Node(original.kind(),original.executable(),original.restricted(),
                 children,original.redirect()));
         return index;
+    }
+
+    /** Expose the dialog command handled by the online world owner. */
+    public static CommandTreePacket.Tree withDialogs(CommandTreePacket.Tree stock,int permissionLevel){
+        if(permissionLevel<2||permissionLevel>4)return stock;
+        var nodes=new ArrayList<>(stock.nodes());
+        var root=nodes.get(stock.root());
+        var children=new ArrayList<>(root.children());
+        int dialog=nodes.size();children.add(dialog);
+        nodes.add(new CommandTreePacket.Node(new CommandTreePacket.Literal("dialog"),false,true,
+                List.of(dialog+1,dialog+4),OptionalInt.empty()));
+        nodes.add(new CommandTreePacket.Node(new CommandTreePacket.Literal("show"),false,false,
+                List.of(dialog+2),OptionalInt.empty()));
+        nodes.add(new CommandTreePacket.Node(new CommandTreePacket.Argument("targets",12,new byte[]{2},Optional.empty()),
+                false,false,List.of(dialog+3),OptionalInt.empty()));
+        nodes.add(new CommandTreePacket.Node(new CommandTreePacket.Argument("dialog",9,new byte[0],Optional.empty()),
+                true,false,List.of(),OptionalInt.empty()));
+        nodes.add(new CommandTreePacket.Node(new CommandTreePacket.Literal("clear"),false,false,
+                List.of(dialog+5),OptionalInt.empty()));
+        nodes.add(new CommandTreePacket.Node(new CommandTreePacket.Argument("targets",12,new byte[]{2},Optional.empty()),
+                true,false,List.of(),OptionalInt.empty()));
+        nodes.set(stock.root(),new CommandTreePacket.Node(root.kind(),root.executable(),root.restricted(),children,root.redirect()));
+        return new CommandTreePacket.Tree(nodes,stock.root());
     }
 
     /** Expose only the tick mode handlers installed by the online world owner. */
@@ -189,6 +256,8 @@ public final class StockCommandTree {
      */
     public static Optional<List<String>> ordinaryHelp(int permissionLevel,String command) {
         requireOrdinaryPermission(permissionLevel);
+        String root=command.split(" ",2)[0];
+        if(!List.of("help","list").contains(root))return Optional.empty();
         var last=CommandParser.firstContextLastNode(command,permissionLevel);
         return last.isEmpty()?Optional.empty():Optional.of(helpLines(last.getAsInt(),permissionLevel,"/"+command+" "));
     }
@@ -224,7 +293,9 @@ public final class StockCommandTree {
     }
 
     private static List<Integer> eligibleChildren(CommandGrammar.Node node,int permission) {
-        return node.children().stream().filter(child->Pinned.GRAMMAR.nodes.get(child).level()<=permission).toList();
+        return node.children().stream().filter(child->Pinned.GRAMMAR.nodes.get(child).level()<=permission)
+                .filter(child->node!=Pinned.GRAMMAR.nodes.getFirst()||
+                        List.of("help","list").contains(Pinned.GRAMMAR.nodes.get(child).name())).toList();
     }
 
     private static String usageText(int id) {
@@ -240,6 +311,7 @@ public final class StockCommandTree {
         copied.put(id,new Visible(children,target));
         for(int child:node.children()) {
             if(Pinned.GRAMMAR.nodes.get(child).level()>permission)continue;
+            if(id==0&&!List.of("help","list").contains(Pinned.GRAMMAR.nodes.get(child).name()))continue;
             children.add(child);
             copy(child,permission,copied);
         }

@@ -4,6 +4,7 @@ import calcite.pack.PackResourceStacks;
 import calcite.pack.ServerDataPacks;
 import calcite.registry.RegistryTags;
 import calcite.world.VanillaWorldRegistries;
+import calcite.registry.FluidTagProjection;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
@@ -65,9 +66,38 @@ public final class PinnedVanillaRegistrySnapshot {
         var ids=index.get(registry); if(ids==null) return OptionalInt.empty();
         var value=ids.get(entry); return value==null?OptionalInt.empty():OptionalInt.of(value);
     }
+    public java.util.Set<String> entryNames(String registry) {
+        var entries=index.get(registry);
+        return entries==null?java.util.Set.of():java.util.Set.copyOf(entries.keySet());
+    }
     public int entryCount(String registry) {
         var ids=index.get(registry); if(ids==null) throw new IllegalArgumentException("unknown synchronized registry");
         return ids.size();
+    }
+    /** Entry names in the exact numeric order sent to the client. */
+    public List<String> entryNamesById(String registry) {
+        var ids = index.get(registry);
+        if (ids == null) throw new IllegalArgumentException("unknown synchronized registry");
+        var names = new String[ids.size()];
+        ids.forEach((name, id) -> names[id] = name);
+        return List.of(names);
+    }
+
+    /** Bound tag members translated to names using the same registry IDs. */
+    public Map<String, List<String>> namedTags(String registry) throws IOException {
+        var names = entryNamesById(registry);
+        var result = new LinkedHashMap<String, List<String>>();
+        for (var group : ConfigurationPackets.readTags(tags)) if (group.registry().equals(registry)) {
+            for (var tag : group.tags()) {
+                var members = new ArrayList<String>();
+                for (int id : tag.ids()) {
+                    if (id < 0 || id >= names.size()) throw new ProtocolException("tag ID outside " + registry);
+                    members.add(names.get(id));
+                }
+                result.put(tag.name(), List.copyOf(members));
+            }
+        }
+        return Map.copyOf(result);
     }
     public boolean verifiedExport(){return verified;}
     List<ConfigurationPackets.KnownPack> knownPacks() { return CORE; }
@@ -122,6 +152,8 @@ public final class PinnedVanillaRegistrySnapshot {
         for (var group : original) groups.put(group.registry(), group);
         var registryNames = new java.util.LinkedHashSet<>(REGISTRY_ORDER);
         registryNames.add("minecraft:block");
+        registryNames.add("minecraft:item");
+        registryNames.add("minecraft:fluid");
         boolean changed = false;
         for (String registry : registryNames) {
             String group = registry.substring(registry.indexOf(':') + 1);
@@ -132,6 +164,12 @@ public final class PinnedVanillaRegistrySnapshot {
             if (registry.equals("minecraft:block")) {
                 var blocks = VanillaWorldRegistries.v26_4_1();
                 names = java.util.stream.IntStream.range(0, blocks.blockTypeCount()).mapToObj(blocks::blockName).toList();
+            } else if (registry.equals("minecraft:item")) {
+                var items = ScalarItemStacks.builtin();
+                names = java.util.stream.IntStream.range(0, items.itemCount()).mapToObj(i -> items.item(i).key()).toList();
+            } else if (registry.equals("minecraft:fluid")) {
+                names = FluidTagProjection.registryEntries().stream()
+                        .map(id -> id.namespace() + ":" + id.path()).toList();
             } else {
                 var index = index().get(registry);
                 if (index == null) continue;
@@ -154,7 +192,8 @@ public final class PinnedVanillaRegistrySnapshot {
             if (supplied.isEmpty() && (old == null || fragments.size() == old.tags().size())) continue;
             changed = true;
             fragments.addAll(supplied);
-            var bound = RegistryTags.merge(fragments).bind(names.stream().map(PinnedVanillaRegistrySnapshot::resourceId).toList(), true);
+            var bound = RegistryTags.merge(fragments).bind(names.stream().map(PinnedVanillaRegistrySnapshot::resourceId).toList(),
+                    REGISTRY_ORDER.contains(registry));
             if (!bound.unbound().isEmpty())
                 throw new ProtocolException("unbound values in " + registry + " tags: " + bound.unbound());
             var result = new ArrayList<ConfigurationPackets.TagIds>();

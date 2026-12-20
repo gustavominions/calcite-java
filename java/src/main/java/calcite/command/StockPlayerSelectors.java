@@ -15,6 +15,7 @@ import java.util.concurrent.ThreadLocalRandom;
 /** Resolve validated player selectors against the current cohort. */
 public final class StockPlayerSelectors {
     private StockPlayerSelectors() {}
+    private static final class Grammar { static final CommandGrammar VALUE=CommandGrammar.load(); }
     private static final Set<String> SUPPORTED=Set.of("name","distance","level","x","y","z","dx","dy","dz",
             "x_rotation","y_rotation","limit","sort","gamemode","type");
     public static final class UnsupportedOption extends RuntimeException {
@@ -41,6 +42,10 @@ public final class StockPlayerSelectors {
         return v;
     }
     public static List<Player> select(String text,Player source,List<Player> players) {
+        return select(text,source,players,source);
+    }
+    /** Resolve @s against the executing entity while distance uses the command position. */
+    public static List<Player> select(String text,Player source,List<Player> players,Player executor) {
         if(!text.startsWith("@")) {
             String name=new CommandReader(text,0).quotedOrWord();
             UUID uuid=null;
@@ -68,7 +73,7 @@ public final class StockPlayerSelectors {
             if(option.key.equals("limit"))limit=Integer.parseInt(option.value);
         }
         var result=new ArrayList<Player>();
-        for(var p:kind=='s'?List.of(source):players) {
+        for(var p:kind=='s'?List.of(executor):players) {
             if(local&&!p.dimension().equals(source.dimension()))continue;
             if(box!=null&&!box.intersects(p.motion().box()))continue;
             var pos=p.motion().position();
@@ -103,6 +108,14 @@ public final class StockPlayerSelectors {
             default -> {}
         }
         return List.copyOf(result.subList(0,Math.min(limit,result.size())));
+    }
+    /** Validate a complete selector before resolving it in a command context. */
+    public static void validate(String text) {
+        var reader=new CommandReader(text,0);
+        try {
+            CommandSelectors.parse(reader,Grammar.VALUE.entities,true);
+            if(reader.more())throw new IllegalArgumentException("Invalid selector");
+        } catch(CommandReader.Syntax invalid) {throw new IllegalArgumentException("Invalid selector");}
     }
     private static double coordinate(List<Option> options,String key,double fallback) {
         for(var o:options)if(o.key.equals(key))return Double.parseDouble(o.value);

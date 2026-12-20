@@ -86,9 +86,9 @@ public final class ChunkRetrogen {
         for(int section=0;section<level.height()/16;section++) {
             int y=level.minY()+section*16;
             if(y>=low&&y<high) {
-                var kept=generated.fluidUpdates(y>>4).stream()
-                        .filter(off->!holes.get((off&15)|(((off>>8)&15)<<4))).toList();
-                marks.add(kept);
+                // Applying the bedrock mask changes block states without clearing the
+                // protochunk's existing post-processing entries.
+                marks.add(generated.fluidUpdates(y>>4));
             } else marks.add(List.of());
             int start=section*4096,end=start+4096;
             boolean empty=true;

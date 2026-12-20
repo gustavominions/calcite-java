@@ -447,13 +447,7 @@ final class SavedItemComponentCodecs {
         };
     }
     private Codec uuid() {
-        return t->{
-            if(t instanceof StringTag s)try {
-                UUID id=UUID.fromString(s.value());long a=id.getMostSignificantBits(),b=id.getLeastSignificantBits();
-                return ok(new IntArrayTag(new int[]{(int)(a>>32),(int)a,(int)(b>>32),(int)b}));
-            } catch(IllegalArgumentException invalid){return bad("Invalid UUID: "+s.value());}
-            return vector(4).read(t);
-        };
+        return vector(4);
     }
     private Codec typed(String registry) {
         return t->{
@@ -466,10 +460,54 @@ final class SavedItemComponentCodecs {
     }
     private Codec profile() {
         return t->{
-            if(t instanceof StringTag s)return ok(new CompoundTag(Map.of("name",s)));
-            var property=record(req("name",STRING),req("value",STRING),opt("signature",STRING));
-            return record(opt("name",STRING),opt("id",uuid()),def("properties",list(property),NO_LIST),
+            Codec name=raw->{
+                if(!(raw instanceof StringTag s))return bad("Not a string");
+                if(s.value().length()>16)return bad("String \""+s.value()+"\" is too long: "+s.value().length()+", expected range [0-16]");
+                if(s.value().chars().anyMatch(c->c<33||c>126))return bad("Player name contained disallowed characters: '"+s.value()+"'");
+                return ok(raw);
+            };
+            if(t instanceof StringTag) {
+                var parsed=name.read(t);
+                return parsed.value()==null?parsed:ok(new CompoundTag(Map.of("name",parsed.value())));
+            }
+            Codec property=record(req("name",sizedString(64)),req("value",sizedString(32767)),opt("signature",sizedString(1024)));
+            Codec properties=raw->{
+                var rows=new ArrayList<Tag>();var errors=new ArrayList<String>();
+                if(raw instanceof CompoundTag map) {
+                    if(map.children().size()>16)return bad("Cannot have more than 16 properties, but was "+map.children().size());
+                    for(var entry:map.children().entrySet()) {
+                        var values=elements(entry.getValue());
+                        if(values==null){errors.add("Not a list: "+print(entry.getValue()));continue;}
+                        for(Tag value:values) {
+                            var parsed=STRING.read(BlockSavedText.unwrap(value));
+                            if(parsed.error()!=null)errors.add(parsed.error());
+                            if(parsed.value()!=null)rows.add(new CompoundTag(Map.of("name",new StringTag(entry.getKey()),"value",parsed.value())));
+                        }
+                    }
+                } else {
+                    var values=elements(raw);
+                    if(values==null)return bad("Not a list: "+print(raw));
+                    if(values.size()>16)return bad("List is too long: "+values.size()+", expected range [0-16]");
+                    var groups=new LinkedHashMap<String,List<Tag>>();
+                    for(Tag value:values) {
+                        var parsed=property.read(BlockSavedText.unwrap(value));
+                        if(parsed.error()!=null)errors.add(parsed.error());
+                        if(parsed.value() instanceof CompoundTag row && row.children().get("name") instanceof StringTag n
+                                && row.children().containsKey("value"))
+                            groups.computeIfAbsent(n.value(),ignored->new ArrayList<>()).add(row);
+                    }
+                    groups.values().forEach(rows::addAll);
+                }
+                return new Decoded(new ListTag(rows.isEmpty()?0:10,rows),join(errors));
+            };
+            return record(opt("name",name),opt("id",uuid()),def("properties",properties,NO_LIST),
                     opt("texture",ID),opt("cape",ID),opt("elytra",ID),opt("model",names("slim","wide"))).read(t);
+        };
+    }
+    private Codec sizedString(int max) {
+        return raw->{
+            if(!(raw instanceof StringTag s))return bad("Not a string");
+            return s.value().length()<=max?ok(raw):bad("String \""+s.value()+"\" is too long: "+s.value().length()+", expected range [0-"+max+"]");
         };
     }
     private Codec keyed(Codec child,Codec key) {

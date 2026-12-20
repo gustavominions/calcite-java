@@ -20,6 +20,12 @@ public final class ChunkProperties {
         this.plainsBiome=plainsBiome;
     }
     public static ChunkProperties vanilla26_4_1() { return Vanilla.INSTANCE; }
+    /** Rebind the biome palette to the loaded world's numeric registry IDs. */
+    public ChunkProperties withBiomeRegistry(int count, int plainsId) {
+        if (count < 1 || plainsId < 0 || plainsId >= count)
+            throw new IllegalArgumentException("invalid biome registry");
+        return count == biomeCount && plainsId == plainsBiome ? this : new ChunkProperties(states, count, plainsId);
+    }
     private static final class Vanilla {
         static final ChunkProperties INSTANCE=load();
         static ChunkProperties load() {

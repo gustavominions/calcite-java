@@ -93,7 +93,8 @@ final class CarverProviders {
 
     static FloatRange floating(Object raw,float requiredMin,float requiredMax) {
         var range=floatProvider(raw);
-        if(Float.compare(range.min,requiredMin)<0||Float.compare(range.max,requiredMax)>0)
+        // Provider bounds use numeric comparisons, unlike the scalar probability codec.
+        if(range.min<requiredMin||range.max>requiredMax)
             throw invalid("float provider exceeds allowed range");
         return range;
     }
@@ -142,9 +143,10 @@ final class CarverProviders {
             case "uniform","biased_to_bottom","very_biased_to_bottom","trapezoid" -> {
                 var from=anchor(vars.get("min_inclusive")); var to=anchor(vars.get("max_inclusive"));
                 String name=type(vars);
-                int inner=vars.containsKey("inner")?i(vars.get("inner")):1;
-                int flat=vars.containsKey("plateau")?i(vars.get("plateau")):0;
-                if(inner<1) throw invalid("biased height inner bound");
+                boolean biased=name.equals("biased_to_bottom")||name.equals("very_biased_to_bottom");
+                int inner=biased&&vars.get("inner")!=null?i(vars.get("inner")):1;
+                int flat=name.equals("trapezoid")&&vars.get("plateau")!=null?i(vars.get("plateau")):0;
+                if(biased&&inner<1) throw invalid("biased height inner bound");
                 yield (r,b)->{
                     int lo=from.at(b),hi=to.at(b);
                     if(lo>hi) return lo;
@@ -154,8 +156,8 @@ final class CarverProviders {
                         case "biased_to_bottom" -> hi-lo-inner+1<=0?lo:lo+r.nextInt(r.nextInt(hi-lo-inner+1)+inner);
                         default -> {
                             if(hi-lo-inner+1<=0) yield lo;
-                            int upper=nextIn(r,lo+inner,hi), biased=nextIn(r,lo,upper-1);
-                            yield nextIn(r,lo,biased-1+inner);
+                            int upper=nextIn(r,lo+inner,hi), sample=nextIn(r,lo,upper-1);
+                            yield nextIn(r,lo,sample-1+inner);
                         }
                     };
                 };

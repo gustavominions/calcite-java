@@ -429,7 +429,7 @@ public final class LoginConfigurationSession {
             this.finish=finish;this.channel=channel;this.stop=stop;
         }
         public VerifiedFinish finish() { return finish; }
-        public boolean resourcePackRequired() { return channel.resourcePackRequired; }
+        public boolean resourcePackRequired() { return channel.resourcePackRequired(); }
         /** Bind chat to this verified Play conversation before transferring reader ownership. */
         public AuthenticatedPlayChat bindChat(List<PublicKey> trustedCertificateKeys) {
             return channel.bindChat(trustedCertificateKeys);
@@ -473,11 +473,16 @@ public final class LoginConfigurationSession {
         private final Result authenticated;
         private final boolean secureChat;
         private final boolean resourcePackRequired;
-        private RegistryReconfiguration reload;
+        private volatile RegistryReconfiguration reload;
         private boolean chatBound,pinned;
         private ScopedPlayChannel(Channel channel,Result authenticated,boolean secureChat,boolean verifiedVanilla,boolean resourcePackRequired) {
             this.channel=channel;this.authenticated=authenticated;this.secureChat=secureChat;this.pinned=verifiedVanilla;
             this.resourcePackRequired=resourcePackRequired;
+        }
+        private boolean resourcePackRequired() {
+            var current=reload;
+            return current!=null && current.phase()==RegistryReconfiguration.Phase.COMPLETE
+                    ?current.resourcePackRequired():resourcePackRequired;
         }
         @Override public AuthenticatedPlayChat bindChat(List<PublicKey> trustedCertificateKeys) {
             if (Thread.currentThread()!=reader || ended || chatBound) {
@@ -736,8 +741,7 @@ public final class LoginConfigurationSession {
                 }
                 case "accept_code_of_conduct" -> {
                     ConfigurationPackets.readAcceptedCodeOfConduct(packet);
-                    // An acknowledgement for a task that is not current is suppressed.
-                    if (!awaitingConduct) continue;
+                    if (!awaitingConduct) throw new ProtocolException("unexpected code of conduct acknowledgement");
                     awaitingConduct = false;
                     if (configuration.resourcePack != null) {
                         channel.send(configuration.resourcePack);

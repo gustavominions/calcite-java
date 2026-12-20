@@ -104,7 +104,10 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
     }
 
     @Override public PreparedCohortService.TicketedWorld open(SavedWorldStart save) throws IOException {
+        save.initializeStockSpawn(surfaces,carvers,facts,structures,ticks);
         var clockSave = save.prepareStockClockSave();
+        var rules = save.stockGameRules();
+        clockSave.bindRules(rules);
         var weatherStart=save.stockWeatherStart();
         var levelRandoms=new java.util.LinkedHashMap<String,RandomGenerator>();
         boolean reportToOps=broadcastConsoleToOps&&save.commandFeedback();
@@ -147,6 +150,7 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
         }
         var weather=new StockWeatherCycle(weatherStart,levelRandoms);
         var world = new TicketedStockWorld.MultiDimension(save, List.copyOf(specs));
+        world.bindRules(rules);
         try{world.restoreSavedTickets(save);}
         catch(IOException|RuntimeException failure){
             try{world.close();}catch(IOException|RuntimeException close){failure.addSuppressed(close);}
@@ -155,6 +159,7 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
         return new PreparedCohortService.TicketedWorld() {
             private final StockMetadataCheckpoint metadataCheckpoint=new StockMetadataCheckpoint();
             public TicketedStockLevel level() { return world.level(); }
+            public calcite.world.StockGameRules stockGameRules(){return rules;}
             public TicketedStockLevel level(String dimension) { return world.level(dimension); }
             public calcite.world.PreparedWorldBorder border(String dimension) { return world.border(dimension); }
             public PlayLevelInfoPackets.Time time(PinnedVanillaRegistrySnapshot registry, String dimension,
@@ -224,6 +229,7 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
                 world.tickSettled((dimension,normal)->{
                     if(dimension.equals("minecraft:overworld"))
                         save.rescueTick(world.gameTime()+(normal?1:0));
+                    weather.advanceWeather(rules.flag("advance_weather"));
                     weather.advance(dimension,normal);
                 });
             }

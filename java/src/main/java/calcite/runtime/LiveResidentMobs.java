@@ -24,6 +24,7 @@ final class LiveResidentMobs {
     }
     private static final Map<String,Type> TYPES=Map.of(
             "minecraft:cow",new Type(.9f,1.4f,10,false,.45f,.7f),
+            "minecraft:mooshroom",new Type(.9f,1.4f,10,false,.45f,.7f),
             "minecraft:pig",new Type(.9f,.9f,10,false,.45f,.45f),
             "minecraft:sheep",new Type(.9f,1.3f,8,false,.45f,.65f),
             "minecraft:chicken",new Type(.4f,.7f,4,false,.3f,.4f),
@@ -33,7 +34,7 @@ final class LiveResidentMobs {
                 float health,boolean noGravity,byte flags,byte sharedFlags,int color,boolean sheared,boolean ageLocked,boolean baby,long hearts,long grazing,
                 long growthSequence,List<AnimalGrowth.Particle> growthParticles,
                 long eggSequence,LiveItemEntities.ResidentSound eggSound,long hurtSequence,
-                Appearance appearance,Presentation presentation,boolean charged) {}
+                Appearance appearance,Presentation presentation,boolean charged,int mushroomType) {}
     record Presentation(Tag name,boolean visible,boolean silent,boolean glowing,boolean visualFire) {
         static Presentation load(Map<String,Tag> fields) {
             return new Presentation(savedName(fields.get("CustomName")),EntityNumbers.byteOr(fields.get("CustomNameVisible"),0)!=0,
@@ -99,6 +100,7 @@ final class LiveResidentMobs {
     private static final class Mob {
         final int id;final UUID uuid;final String name;final Type type;final CompoundTag original;
         int color;boolean sheared;
+        final int mushroomType;
         final AnimalGrowth growth;
         final Random growthRandom;
         final Random despawnRandom;
@@ -136,6 +138,8 @@ final class LiveResidentMobs {
             if(grazing!=null)sheepRandom=new WorldgenRandom.Legacy(uuid.getLeastSignificantBits());
             sheared=grazing!=null&&EntityNumbers.byteOr(original.children().get("Sheared"),0)!=0;
             var fields=original.children();
+            mushroomType=name.equals("minecraft:mooshroom")&&fields.get("Type") instanceof StringTag t
+                    &&t.value().equals("brown")?1:0;
             flags=(byte)((EntityNumbers.byteOr(fields.get("NoAI"),0)!=0?1:0)
                     |(EntityNumbers.byteOr(fields.get("LeftHanded"),0)!=0?2:0));
             hurtTime=EntityNumbers.shortOr(fields.get("HurtTime"),0);
@@ -168,7 +172,7 @@ final class LiveResidentMobs {
         View view(){return new View(id,uuid,name,pos,velocity,yaw,pitch,ground,health,noGravity,flags,
                 (byte)((presentation.glowing()?64:0)|(visualFireShown||fireTicks>0?1:0)),color,sheared,
                 growth!=null&&growth.locked(),baby(),hearts,grazes,growthSequence,growthParticles,eggSequence,eggSound,
-                hurtSequence,appearance,presentation,blaze!=null&&blaze.charged());}
+                hurtSequence,appearance,presentation,blaze!=null&&blaze.charged(),mushroomType);}
         CompoundTag save(){
             var f=new LinkedHashMap<String,Tag>(original.children());
             f.put("Pos",vector(pos));f.put("Motion",vector(velocity));
@@ -183,6 +187,8 @@ final class LiveResidentMobs {
             if(name.equals("minecraft:sheep")){
                 f.put("Sheared",new ByteTag((byte)(sheared?1:0)));f.put("Color",new ByteTag((byte)color));
             }
+            if(name.equals("minecraft:mooshroom"))
+                f.put("Type",new StringTag(mushroomType==1?"brown":"red"));
             if(growth!=null)growth.saveFields(f);
             if(namedPersistent)f.put("PersistenceRequired",new ByteTag((byte)1));
             presentation.save(f);
@@ -240,7 +246,9 @@ final class LiveResidentMobs {
         fields.put("Health",new FloatTag(type.health()));fields.put("PersistenceRequired",new ByteTag((byte)0));
         fields.put("OnGround",new ByteTag((byte)(spawn.ground()?1:0)));fields.put("Age",new IntTag(spawn.baby()?-24000:0));
         if(name.equals("minecraft:sheep"))fields.put("Color",new ByteTag((byte)color));
-        if(spawn.variant()!=null)fields.put("variant",new StringTag(spawn.variant()));
+        if(name.equals("minecraft:mooshroom"))
+            fields.put("Type",new StringTag("brown".equals(spawn.variant())?"brown":"red"));
+        else if(spawn.variant()!=null)fields.put("variant",new StringTag(spawn.variant()));
         var m=new Mob(id,uuid,name,type,new CompoundTag(fields),pos,new Vec3(0,0,0),type.health(),color);
         m.yaw=yaw;m.ground=spawn.ground();
         mobs.put(uuid,m);dirty.add(m.column());return true;
@@ -369,6 +377,11 @@ final class LiveResidentMobs {
                 ||mob.sheared||mob.color==color)return false;
         mob.color=color;dirty.add(mob.column());return true;
     }
+    boolean ordinaryMushroomStew(Target target){
+        var mob=mobs.get(target.uuid());
+        return mob!=null&&mob.id==target.entity()&&mob.health>0&&!mob.baby()
+                &&mob.name.equals("minecraft:mooshroom")&&!mob.original.children().containsKey("stew_effects");
+    }
     Optional<WorldgenRandom.Legacy> shearingRandom(Target target){
         var mob=shearable(target);
         if(mob==null)return Optional.empty();
@@ -387,7 +400,7 @@ final class LiveResidentMobs {
     private static boolean food(String type,int item){
         String name=calcite.world.StockItemData.name(item);
         return switch(type){
-            case "minecraft:cow","minecraft:sheep" -> name.equals("minecraft:wheat");
+            case "minecraft:cow","minecraft:mooshroom","minecraft:sheep" -> name.equals("minecraft:wheat");
             case "minecraft:pig" -> name.equals("minecraft:carrot")||name.equals("minecraft:potato")
                     ||name.equals("minecraft:beetroot");
             case "minecraft:chicken" -> Set.of("minecraft:wheat_seeds","minecraft:beetroot_seeds",
@@ -650,10 +663,16 @@ final class LiveResidentMobs {
         }
         if(++mob.mateTicks>=30&&distanceSquared(mob.pos,other.pos)<9){
             // Pick the parent's coat before the experience roll; the child keeps its default voice.
-            String variant=mob.appearance==null?null:
+            String variant;
+            if(mob.name.equals("minecraft:mooshroom")){
+                int coat=mob.mushroomType;
+                if(coat==other.mushroomType&&mob.growthRandom.nextInt(1024)==0)coat=1-coat;
+                else if(!mob.growthRandom.nextBoolean())coat=other.mushroomType;
+                variant=coat==1?"brown":"red";
+            }else variant=mob.appearance==null?null:
                     (mob.growthRandom.nextBoolean()?mob.appearance:other.appearance).variant();
             int amount=world.mobDrops()?1+mob.growthRandom.nextInt(7):0;
-            int color=mob.name.equals("minecraft:sheep")?offspringColor(mob.color,other.color):mob.color;
+            int color=mob.name.equals("minecraft:sheep")?offspringColor(mob.color,other.color,mob.growthRandom):mob.color;
             var child=reserve(mob.name,mob.pos,0,color,true,variant,false);
             boolean accepted=child!=null&&breedingGate.test(new LiveItemEntities.NaturalSpawn(
                     child.entity(),child.uuid(),child.type(),child.position(),child.yaw(),mob.type.health(),true));
@@ -669,7 +688,7 @@ final class LiveResidentMobs {
         }
         navigate(mob,other.pos,.1);return true;
     }
-    private static int offspringColor(int a,int b){
+    private static int offspringColor(int a,int b,Random random){
         if(a==b)return a;
         int lo=Math.min(a,b),hi=Math.max(a,b);
         // Vanilla two-dye recipes for common sheep colors.
@@ -681,7 +700,7 @@ final class LiveResidentMobs {
         if(lo==11&&hi==14)return 10;
         if(lo==6&&hi==10)return 2;
         if(lo==11&&hi==13)return 9;
-        return java.util.concurrent.ThreadLocalRandom.current().nextBoolean()?a:b;
+        return random.nextBoolean()?a:b;
     }
     private boolean despawn(Mob mob,int difficulty){
         double nearest=Double.POSITIVE_INFINITY;

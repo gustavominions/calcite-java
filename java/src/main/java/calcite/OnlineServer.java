@@ -10,7 +10,6 @@ import calcite.game.PlayerEffects;
 import calcite.plugin.PluginEvent;
 import calcite.plugin.PluginHost;
 import calcite.plugin.PluginPlayerPresence;
-import calcite.plugin.CohortPluginProvider;
 import calcite.runtime.LiveBlockPublications;
 import calcite.runtime.PlayerPlacement;
 import calcite.runtime.PreparedCohortService;
@@ -62,8 +61,8 @@ import java.util.random.RandomGenerator;
 final class OnlineServer {
     static final String HELP = """
         java -jar calcite-java.jar --play --world DIR --assets DIR [--host HOST] [--port PORT]
-          [--create-seed SEED | --create-flat-seed SEED] [--players COUNT] [--ticks COUNT] [--trusted-plugin ID=JAR]... [--wasm-plugin ID=FILE]...
-          [--wasm-world-write ID]...
+          [--create-seed SEED | --create-flat-seed SEED] [--players COUNT] [--ticks COUNT] [--trusted-plugin ID=JAR]... [--wasm-plugin ID=FILE]... [--native-plugin ID=FILE]...
+          [--wasm-world-write ID]... [--native-world-write ID]...
           [--operator UUID=LEVEL]...
           [--record-replay NEW_FILE]
           [--rescue-journal DIR] [--rescue-journal-max-mb MIB]
@@ -80,6 +79,8 @@ final class OnlineServer {
         Plugins are trusted local Java code. Defaults are 127.0.0.1:25565 and 20 players.
         WebAssembly plugins require the optional Chicory runtime and receive events, commands and persistence capabilities.
         Grant world writes explicitly for each WebAssembly plugin with --wasm-world-write ID.
+        Native plugins require the optional JNA runtime and execute trusted code with process privileges.
+        Grant world writes explicitly for each native plugin with --native-world-write ID.
         Grant authenticated player operator levels 1 through 4 with --operator UUID=LEVEL.
         Rescue journaling is opt-in. Use a dedicated directory outside the world; the rotation
         threshold defaults to 256 MiB and accepts 16 through 256 MiB.
@@ -88,6 +89,7 @@ final class OnlineServer {
 
     private record Options(Path world, Path assets, Path recordReplay, Path chatKeys, Path rescueJournal, long rescueBytes, Long createSeed, Long createFlatSeed, String host, int port, int players, long ticks,
                            Map<String, Path> plugins,Map<String,Path> wasm, Set<String> wasmWorldWrite,
+                           Map<String,Path> nativePlugins, Set<String> nativeWorldWrite,
                            Map<UUID,Integer> operators) {}
 
     private static Options options(String[] args) {
@@ -100,11 +102,14 @@ final class OnlineServer {
         var plugins = new LinkedHashMap<String, Path>();
         var wasm = new LinkedHashMap<String,Path>();
         var wasmWorldWrite = new HashSet<String>();
+        var nativePlugins = new LinkedHashMap<String,Path>();
+        var nativeWorldWrite = new HashSet<String>();
         var operators = new LinkedHashMap<UUID,Integer>();
         var seen = new HashSet<String>();
         for (int i = 0; i < args.length; i++) {
             String key = args[i];
-            if (!key.equals("--trusted-plugin")&&!key.equals("--wasm-plugin")&&!key.equals("--wasm-world-write")&&!key.equals("--operator")
+            if (!key.equals("--trusted-plugin")&&!key.equals("--wasm-plugin")&&!key.equals("--wasm-world-write")
+                    &&!key.equals("--native-plugin")&&!key.equals("--native-world-write")&&!key.equals("--operator")
                     && !seen.add(key)) throw new IllegalArgumentException("duplicate " + key);
             if (++i >= args.length || args[i].isBlank() || args[i].startsWith("--"))
                 throw new IllegalArgumentException("missing value for " + key);
@@ -134,9 +139,12 @@ final class OnlineServer {
                 case "--wasm-world-write" -> {
                     if (!wasmWorldWrite.add(value)) throw new IllegalArgumentException("duplicate world-write grant");
                 }
-                case "--trusted-plugin", "--wasm-plugin" -> {
+                case "--native-world-write" -> {
+                    if (!nativeWorldWrite.add(value)) throw new IllegalArgumentException("duplicate world-write grant");
+                }
+                case "--trusted-plugin", "--wasm-plugin", "--native-plugin" -> {
                     int at = value.indexOf('=');
-                    var target=key.equals("--wasm-plugin")?wasm:plugins;
+                    var target=key.equals("--wasm-plugin")?wasm:key.equals("--native-plugin")?nativePlugins:plugins;
                     if (at <= 0 || at == value.length() - 1 ||
                             target.putIfAbsent(value.substring(0, at), Path.of(value.substring(at + 1))) != null)
                         throw new IllegalArgumentException("expected unique ID=JAR");
@@ -149,11 +157,16 @@ final class OnlineServer {
         if(createSeed!=null&&createFlatSeed!=null)throw new IllegalArgumentException("choose one world creation seed");
         if(rescueMiB<16||rescueMiB>256||seen.contains("--rescue-journal-max-mb")&&rescueJournal==null)
             throw new IllegalArgumentException("rescue size requires a journal and must be 16 through 256 MiB");
-        if(wasm.keySet().stream().anyMatch(plugins::containsKey))throw new IllegalArgumentException("duplicate plugin ID");
+        if(wasm.keySet().stream().anyMatch(plugins::containsKey)
+                ||nativePlugins.keySet().stream().anyMatch(id->plugins.containsKey(id)||wasm.containsKey(id)))
+            throw new IllegalArgumentException("duplicate plugin ID");
         if (!wasm.keySet().containsAll(wasmWorldWrite))
             throw new IllegalArgumentException("world-write grant requires a matching WebAssembly plugin");
+        if (!nativePlugins.keySet().containsAll(nativeWorldWrite))
+            throw new IllegalArgumentException("world-write grant requires a matching native plugin");
         return new Options(world, assets, recordReplay, chatKeys, rescueJournal, rescueMiB << 20, createSeed, createFlatSeed, host, port, players, ticks,
                 java.util.Collections.unmodifiableMap(plugins),java.util.Collections.unmodifiableMap(wasm),Set.copyOf(wasmWorldWrite),
+                java.util.Collections.unmodifiableMap(nativePlugins),Set.copyOf(nativeWorldWrite),
                 Map.copyOf(operators));
     }
 
@@ -297,7 +310,9 @@ final class OnlineServer {
                     }
                     public calcite.wire.CommandTreePacket.Tree commandTree(PreparedCohortService.Player player,
                             calcite.wire.CommandTreePacket.Tree stock){
-                        return calcite.command.StockCommandTree.withTickControls(stock,operatorLevel(player.id()));
+                        int permission=operatorLevel(player.id());
+                        return calcite.command.StockCommandTree.withTickControls(
+                                calcite.command.StockCommandTree.withDialogs(stock,permission),permission);
                     }
                     public boolean continuePlaying(long tick, List<PreparedCohortService.Player> players) {
                         count.set(players.size());
@@ -332,8 +347,26 @@ final class OnlineServer {
                     }
                     public Optional<List<byte[]>> command(PreparedCohortService.Player player,String command,
                             List<PreparedCohortService.Player> players,PreparedCohortService.CommandAccess access) throws IOException {
+                        return dispatch(player,command,players,access,operatorLevel(player.id()));
+                    }
+                    private Optional<List<byte[]>> dispatch(PreparedCohortService.Player player,String command,
+                            List<PreparedCohortService.Player> players,PreparedCohortService.CommandAccess access,
+                            int permission)throws IOException {
                         var world=java.util.Objects.requireNonNull(liveWorld.get(),"world not opened");
-                        int permission=operatorLevel(player.id());
+                        var execute=calcite.runtime.StockExecuteCommand.execute(command,permission,commandFeedback.get(),
+                                player,players,world,(nested,source,online)->dispatch(source,nested,online,access,permission));
+                        if(execute.isPresent())return execute;
+                        var loot=calcite.runtime.StockLootRecipeCommands.execute(command,permission,commandFeedback.get(),
+                                player,players,world,access);
+                        if(loot.isPresent())return loot;
+                        var dialog=calcite.runtime.StockDialogCommand.execute(command,permission,commandFeedback.get(),
+                                player,players,access.registries(),access);
+                        if(dialog.isPresent())return dialog;
+                        if(command.startsWith("gamerule ")) {
+                            var rule=calcite.runtime.StockGameRuleCommands.execute(command,permission,
+                                    commandFeedback.get(),player,world,access,world.stockGameRules());
+                            if(rule.isPresent())return rule;
+                        }
                         var weather=calcite.runtime.StockWeatherCommands.execute(command,permission,commandFeedback.get(),
                                 player,world,access);
                         if(weather.isPresent())return weather;
@@ -376,13 +409,28 @@ final class OnlineServer {
                     }
                 };
                 PreparedCohortService.AfterTick callbacks=new calcite.plugin.PluginCohortCallbacks(plugins,observer);
-                if(!opts.wasm.isEmpty()){
-                    var providers=ServiceLoader.load(CohortPluginProvider.class).stream().toList();
-                    if(providers.size()!=1)throw new IOException("exactly one WebAssembly cohort provider is required");
-                    var modules=opts.wasm.entrySet().stream().map(e->new CohortPluginProvider.Module(
-                            e.getKey(),e.getValue(),(1L<<0)|(1L<<1)|(1L<<4)
-                                    |(opts.wasmWorldWrite.contains(e.getKey())?1L<<2:0L),1L)).toList();
-                    callbacks=providers.getFirst().get().wrap(modules,opts.world.resolve("wasm-plugin-data"),callbacks);
+                if(!opts.wasm.isEmpty() || !opts.nativePlugins.isEmpty()){
+                    var providers=ServiceLoader.load(calcite.plugin.CalciteV1BackendProvider.class).stream()
+                            .map(ServiceLoader.Provider::get).toList();
+                    var modules=new ArrayList<calcite.plugin.CalciteV1CohortRuntime.Module>();
+                    for (String kind : List.of("wasm", "native")) {
+                        var files=kind.equals("wasm")?opts.wasm:opts.nativePlugins;
+                        var writes=kind.equals("wasm")?opts.wasmWorldWrite:opts.nativeWorldWrite;
+                        if(files.isEmpty())continue;
+                        var matching=providers.stream().filter(p->p.supports(kind)).toList();
+                        if(matching.size()!=1)throw new IOException("exactly one "+kind+" plugin backend is required");
+                        for(var entry:files.entrySet()){
+                            long grants=(1L<<0)|(1L<<1)|(1L<<4)|(writes.contains(entry.getKey())?1L<<2:0L);
+                            try {
+                                modules.add(new calcite.plugin.CalciteV1CohortRuntime.Module(entry.getKey(),grants,1L,
+                                        matching.getFirst().factory(entry.getKey(),entry.getValue(),1L)));
+                            } catch (IOException | RuntimeException failure) {
+                                System.err.println("plugin " + entry.getKey() + " rejected: " + failure);
+                            }
+                        }
+                    }
+                    // Retain the existing WebAssembly plugin data location across upgrades.
+                    callbacks=new calcite.plugin.CalciteV1CohortRuntime(modules,opts.world.resolve("wasm-plugin-data"),callbacks);
                 }
                 PreparedJoinPresentation.OwnerSource presentation = (ack, placed) -> view(opts.players, count.get(), rate, update,
                         catalog, placed,opts.operators.getOrDefault(ack.profile().id(),0),

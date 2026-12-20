@@ -12,11 +12,20 @@ from merge_parity_inventory import (
     LEGACY_PROGRESS_DATAFIX, LEGACY_WORLDGEN_DATAFIX, LINUX_ONLY_FLAGS, LITERAL_TEXT, MAP_DATAFIX, NOISE_WORLDGEN_DATAFIX,
     POST_LAYOUT_FILEFIX, POWER_DENSITY, PROGRESS_DATAFIX, ROUNDING_DENSITY, SAVED_DATAFIX, SCOREBOARD_DATAFIX,
     SELECTOR_DENSITY, STRUCTURE_PALETTE_DATAFIX, SYSTEMS, UNARY_DENSITY, main, merge, single_platform_inventory,
+    threshold_result,
 )
 from parity_inventory import Axis, VERSION, sha
 
 
 class MergeInventoryTest(unittest.TestCase):
+    def test_threshold_uses_sealed_denominator_and_integer_rounding(self):
+        self.assertEqual(threshold_result(85116, 85976)["additional_matches_needed"], 1)
+        self.assertFalse(threshold_result(85116, 85976)["met"])
+        self.assertTrue(threshold_result(85117, 85976)["met"])
+        self.assertEqual(threshold_result(1, 1)["required_matches"], 1)
+        with self.assertRaises(ValueError):
+            threshold_result(0, 0)
+
     probes = {"demo": {"probe_version": 1, "hashes": dict.fromkeys(("portable", "unix", "win"), "digest")}}
     scopes = {("demo", "portable"): SYSTEMS, ("demo", "unix"): {"linux"}, ("demo", "win"): {"windows"}}
 

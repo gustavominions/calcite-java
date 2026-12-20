@@ -13,13 +13,15 @@ import java.util.zip.ZipInputStream;
 public final class StockSpawnSettings {
     private static final String SHA="ca9ff6a1b27e603d4abb3660eb00884019675471f8cfe99a4f4659d2c79ffa96";
     private static final String INNER="806f583879ef42ce53b9f2bc27d4af5334168e1d1a6ce39112cfa5c9421aca5f";
-    record Entry(String type,int weight,int min,int max) {}
+    public record Entry(String type,int weight,int min,int max) {}
+    record SpawnOverride(boolean piece,List<Entry> entries) {}
     private record Climate(boolean precipitation,float temperature,boolean frozen) {}
     private final Map<String,Map<String,List<Entry>>> biomes;
     private final Map<String,String> categories;
     private final Map<String,Climate> climates;
-    private StockSpawnSettings(Map<String,Map<String,List<Entry>>> biomes,Map<String,String> categories,Map<String,Climate> climates){
-        this.biomes=Map.copyOf(biomes);this.categories=Map.copyOf(categories);this.climates=Map.copyOf(climates);
+    private final Map<String,Map<String,SpawnOverride>> structures;
+    private StockSpawnSettings(Map<String,Map<String,List<Entry>>> biomes,Map<String,String> categories,Map<String,Climate> climates,Map<String,Map<String,SpawnOverride>> structures){
+        this.biomes=Map.copyOf(biomes);this.categories=Map.copyOf(categories);this.climates=Map.copyOf(climates);this.structures=Map.copyOf(structures);
     }
     public static StockSpawnSettings load(Path bundle)throws IOException{
         byte[] outer=Files.readAllBytes(bundle);
@@ -33,16 +35,47 @@ public final class StockSpawnSettings {
         if(server==null||server.length>32<<20||!sha(server).equals(INNER))throw new IOException("unverified spawn settings archive");
         var biomes=new HashMap<String,Map<String,List<Entry>>>();var categories=new HashMap<String,String>();
         var climates=new HashMap<String,Climate>();
+        var structures=new HashMap<String,Map<String,SpawnOverride>>();
         String prefix="data/minecraft/worldgen/biome/";
         try(var zip=new ZipInputStream(new ByteArrayInputStream(server))){
             for(var e=zip.getNextEntry();e!=null;e=zip.getNextEntry()){
-                String name=e.getName();if(!name.startsWith(prefix)||!name.endsWith(".json"))continue;
+                String name=e.getName();
+                String structurePrefix="data/minecraft/worldgen/structure/";
+                if(name.startsWith(structurePrefix)&&name.endsWith(".json")){
+                    byte[] bytes=zip.readNBytes((1<<20)+1);
+                    if(bytes.length>1<<20)throw new IOException("structure data exceeds limit");
+                    Object root=JsonReader.parseTree(new String(bytes,StandardCharsets.UTF_8));
+                    if(root instanceof Map<?,?> map && map.get("spawn_overrides") instanceof Map<?,?> overrides && !overrides.isEmpty()){
+                        var groups=new LinkedHashMap<String,SpawnOverride>();
+                        for(var group:overrides.entrySet()){
+                            if(!(group.getKey() instanceof String category)||!(group.getValue() instanceof Map<?,?> rule)
+                                    ||!(rule.get("spawns") instanceof List<?> rows))throw new IOException("invalid structure spawn override");
+                            var entries=new ArrayList<Entry>();
+                            for(var row:rows){
+                                if(!(row instanceof Map<?,?> m)||!(m.get("type") instanceof String type))throw new IOException("invalid structure spawn");
+                                int weight=number(m.get("weight"));Object count=m.get("count");int min,max;
+                                if(count instanceof Map<?,?> bounds){min=number(bounds.get("min_inclusive"));max=number(bounds.get("max_inclusive"));}
+                                else min=max=number(count);
+                                if(weight<=0||min<1||max<min||max>128)throw new IOException("invalid structure spawn count");
+                                entries.add(new Entry(type,weight,min,max));
+                            }
+                            groups.put(category,new SpawnOverride("piece".equals(rule.get("bounding_box")),List.copyOf(entries)));
+                        }
+                        structures.put("minecraft:"+name.substring(structurePrefix.length(),name.length()-5),Map.copyOf(groups));
+                    }
+                    continue;
+                }
+                if(!name.startsWith(prefix)||!name.endsWith(".json"))continue;
                 byte[] bytes=zip.readNBytes((1<<20)+1);if(bytes.length>1<<20)throw new IOException("biome data exceeds limit");
                 try{
                     Object root=JsonReader.parseTree(new String(bytes,StandardCharsets.UTF_8));
                     if(!(root instanceof Map<?,?> map))
                         throw new IOException("invalid biome "+name);
                     Object raw=map.containsKey("spawns_by_category")?map.get("spawns_by_category"):map.get("spawners");
+                    if(raw==null && map.get("attributes") instanceof Map<?,?> attributes
+                            && attributes.get("minecraft:gameplay/natural_mob_spawns") instanceof Map<?,?> attribute
+                            && attribute.get("argument") instanceof Map<?,?> argument)
+                        raw=argument.get("spawns_by_category");
                     if(!(raw instanceof Map<?,?> spawners))
                         throw new IOException("missing biome spawners "+name);
                     var groups=new HashMap<String,List<Entry>>();
@@ -77,10 +110,13 @@ public final class StockSpawnSettings {
                 }catch(IllegalArgumentException failure){throw new IOException("invalid biome spawn settings "+name,failure);}
             }
         }
+        structures.values().forEach(groups->groups.forEach((category,rule)->
+                rule.entries().forEach(entry->categories.putIfAbsent(entry.type(),category))));
         if(biomes.isEmpty())throw new IOException("no biome spawn settings");
-        return new StockSpawnSettings(biomes,categories,climates);
+        return new StockSpawnSettings(biomes,categories,climates,structures);
     }
     List<Entry> entries(String biome,String category){return biomes.getOrDefault(biome,Map.of()).getOrDefault(category,List.of());}
+    Map<String,Map<String,SpawnOverride>> structures(){return structures;}
     String category(String type){return categories.get(type);}
     /** Whether precipitation falls as rain at the supplied position. */
     boolean rains(String biome,int x,int y,int z,int seaLevel){

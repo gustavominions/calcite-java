@@ -29,6 +29,13 @@ public final class ClimateRouter {
     }
     @FunctionalInterface private interface Sampler { float sample(Context c, int x, int y, int z); }
 
+    /** Optional legacy terrain blending at block coordinates. */
+    public interface BlendAccess {
+        float alpha(int blockX, int blockZ);
+        float offset(int blockX, int blockZ);
+        float density(int blockX, int blockY, int blockZ, float input);
+    }
+
     /** A sampling thread owns its own context. Context values are never shared across routers. */
     public static final class Context {
         private final ClimateRouter router;
@@ -37,6 +44,7 @@ public final class ClimateRouter {
         private final boolean[] volumeValues, bulkValues;
         private boolean isVolume;
         private TerrainNoise.Volume bulk;
+        private BlendAccess blendAccess;
         private int epoch;
         private Context(ClimateRouter router, int nodes) {
             this.router = router;
@@ -48,6 +56,12 @@ public final class ClimateRouter {
                 Arrays.fill(generation, 0);
                 epoch = 1;
             }
+        }
+        /** Install the blending data for subsequent samples, or null for stock defaults. */
+        public void blendAccess(BlendAccess access) {
+            blendAccess=access;
+            // A caller may change the access between samples in the same epoch.
+            begin();
         }
         float call(int node, int a, int b, int c) {
             if (generation[node] == epoch && x[node] == a && y[node] == b && z[node] == c && volumeValues[node] == isVolume && bulkValues[node] == (bulk != null))
@@ -82,7 +96,7 @@ public final class ClimateRouter {
     }
 
     private static final class TerrainTables {
-        static final Tables DATA = BuiltIn.load("terrain-density-26.4.1.json.gz");
+        static final Tables DATA = BuiltIn.load("terrain-blending-26.4.1.json.gz");
     }
 
     private final Tables data;
@@ -291,6 +305,15 @@ public final class ClimateRouter {
                 };
             }
             case "old" -> blended(n);
+            case "ba" -> (c,x,y,z)->c.blendAccess==null?1f:c.blendAccess.alpha(x,z);
+            case "bo" -> (c,x,y,z)->c.blendAccess==null?0f:c.blendAccess.offset(x,z);
+            case "bd" -> {
+                int src=integer(n.get(1));
+                yield (c,x,y,z)->{
+                    float input=c.call(src,x,y,z);
+                    return c.blendAccess==null?input:c.blendAccess.density(x,y,z,input);
+                };
+            }
             default -> throw new IllegalArgumentException("unknown climate opcode "+op);
         };
     }

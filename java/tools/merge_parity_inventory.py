@@ -47,6 +47,17 @@ LINUX_ONLY_FLAGS = {"experimental_world_folder", POST_LAYOUT_FILEFIX,
                     "explicit_split_level_filefix_slice", "explicit_legacy_level_filefix_slice"}
 ASSETS = {"registry_snapshot", "vanilla_bundle", "surface_assets", "carver_assets", "structure_assets", "feature_facts"}
 SESSION_BATCH_SIZE = "cases_per_adapter_session"
+TARGET_PERCENT = 99
+
+
+def threshold_result(matches, total):
+    """Use integer arithmetic so a rounded display percentage cannot pass the gate."""
+    require(type(matches) is int and type(total) is int and 0 <= matches <= total and total > 0,
+            "invalid threshold counts")
+    required = (TARGET_PERCENT * total + 99) // 100
+    return {"target_percent": TARGET_PERCENT, "matches": matches, "total": total,
+            "required_matches": required, "additional_matches_needed": max(0, required - matches),
+            "percent": 100 * matches / total, "met": matches >= required}
 
 
 def digest(value):
@@ -174,6 +185,8 @@ def merge(reports, reference, expected, scopes):
         if report["native_adapter"] is not None:
             binary, receipt = report["native_binary_sha256"], report.get("native_receipt_sha256")
             require(digest(binary) and (receipt is None or digest(receipt)), "invalid native fingerprint")
+            require(not report["native_build_receipt_verified"] or digest(receipt),
+                    "verified native build lacks a receipt fingerprint")
             if system in native_profiles:
                 require(report["native_build_receipt_verified"] is True and receipt is not None
                         and native_profiles[system] == (binary, receipt),
@@ -203,12 +216,16 @@ def merge(reports, reference, expected, scopes):
             per_probe[key[0]][overall] += 1
         totals = sum(per_probe.values(), Counter())
         results[axis] = {"totals": totals, "by_platform": per_system, "by_probe": dict(per_probe),
+                         "threshold_99": threshold_result(totals.get("match", 0), len(scopes)),
                          "full_match": totals.get("match", 0) == len(scopes)}
     java_tree, assets, _, native_data = profile
     flags = options_by_system.get("linux", options_by_system.get("windows"))
     inputs = {"java_tree_sha256": java_tree, "java_assets_sha256": assets,
               "options": flags, "options_by_system": options_by_system,
-              "native_local_game_data": native_data, "java_runtime_by_system": java_runtimes}
+              "native_local_game_data": native_data, "java_runtime_by_system": java_runtimes,
+              "native_verified_fingerprints_by_system": {
+                  system: {"binary_sha256": pair[0], "receipt_sha256": pair[1]} if pair else None
+                  for system, pair in native_profiles.items()}}
     batch_size = next(iter(structures_session_sizes), None)
     if batch_size is not None:
         inputs[SESSION_BATCH_SIZE] = batch_size
@@ -265,7 +282,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     add_reference_argument(parser)
     parser.add_argument("--upstream", type=Path, required=True)
-    parser.add_argument("--gate", choices=("observe", "native-full", "vanilla-full"), default="observe")
+    parser.add_argument("--gate", choices=("observe", "native-full", "vanilla-full", "native-99", "vanilla-99"), default="observe")
     parser.add_argument("--single-platform-inventory", action="store_true",
                         help="Join complete disjoint probe shards and preserve observed case counts")
     parser.add_argument("reports", type=Path, nargs="+")
@@ -294,6 +311,16 @@ def main():
         print(json.dumps(result, indent=2, sort_keys=True))
         if args.gate == "observe":
             return 0
+        if args.gate.endswith("-99"):
+            inputs = result["replay_inputs"]
+            require(set(result["systems_with_reports"]) == SYSTEMS
+                    and all(inputs["java_runtime_by_system"].get(s) for s in SYSTEMS),
+                    "99% gate requires recorded Java runtimes from Linux and Windows")
+            if args.gate == "native-99":
+                require(all(inputs["native_verified_fingerprints_by_system"].get(s) for s in SYSTEMS),
+                        "native 99% gate requires verified native receipts on both platforms")
+            axis = next(axis for axis, gate in AXES.items() if args.gate == f"{gate}-99")
+            return 0 if result["axes"][axis]["threshold_99"]["met"] else 1
         return 0 if any(args.gate == f"{gate}-full" and result["axes"][axis]["full_match"]
                         for axis, gate in AXES.items()) else 1
     except (OSError, TypeError, ValueError, EOFError, KeyError, AttributeError, subprocess.SubprocessError) as exc:

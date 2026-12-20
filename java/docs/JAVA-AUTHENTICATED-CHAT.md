@@ -20,6 +20,16 @@ reconstructed with server time; the client cannot make it signed by supplying
 a signature. With secure chat enabled that fallback is refused. An accepted
 session produces an explicit tab-list announcement rather than broadcasting it.
 
+An owner handling commands can explicitly dispatch `supportsCommandPacketId`
+to the same adapter. A `RequestRouting` carries the command after character
+and, for signed commands, acknowledgement validation. Parse the command with
+the authenticated player's permissions and pass the resulting signable
+arguments to `validateCommand` once. Execute only a `CommandAccepted`
+result, using its validated messages for signed arguments. A notice or close
+result must be handled before execution. Argument signatures advance the same
+chain used by ordinary chat. This API does not supply a command parser or
+automatically enable command routing in the bounded chat audience.
+
 An owner can explicitly deliver an accepted message to an authorized recipient.
 The code carries the original signed text and signature, maintains recipient
 indices, packs the recipient's last-seen signature cache and state, suppresses

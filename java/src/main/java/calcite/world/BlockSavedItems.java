@@ -262,9 +262,19 @@ final class BlockSavedItems {
 
     static Decoded emptyPartialPredicate(Tag value) {
         if(!(value instanceof CompoundTag map))return bad(notMap(value));
-        if(!map.children().isEmpty())
-            throw new UnsupportedOperationException("saved partial item predicates");
-        return ok(EMPTY);
+        if(map.children().isEmpty())return ok(EMPTY);
+        var out=new LinkedHashMap<String,Tag>();
+        var errors=new ArrayList<String>();
+        for(var entry:map.children().entrySet()) {
+            var id=parseId(entry.getKey());
+            if(id.error()!=null){errors.add(identifierError(entry.getKey(),id));continue;}
+            boolean test=BlockSavedText.builtInName("minecraft:data_component_predicate_type",id.id());
+            boolean component=BlockSavedText.builtInName("minecraft:data_component_type",id.id());
+            if(!test&&!component){errors.add("Unknown element: "+id.id());continue;}
+            if(!(entry.getValue() instanceof CompoundTag body)){errors.add(notMap(entry.getValue()));continue;}
+            out.put(id.id(),body);
+        }
+        return new Decoded(new CompoundTag(out),join(errors));
     }
 
     private static Decoded holders(Tag raw,Function<String,Set<String>> authenticatedNames) {

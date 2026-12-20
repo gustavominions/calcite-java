@@ -81,8 +81,30 @@ public final class CarverTerrain {
         documents.put(pos,document);
         var old=documents.values();
         var filter=LegacyCarvingFilter.fromDocuments(pos,old);
-        var generated=chunk(pos.x(),pos.z(),BELOW_ZERO,level,true,null,filter);
+        var blender=new LegacyTerrainBlender.Region(old).at(pos);
+        var generated=blendedChunk(pos.x(),pos.z(),BELOW_ZERO,level,true,null,filter,blender,null);
         return ChunkRetrogen.read(document,level).apply(level,generated);
+    }
+
+    NoiseTerrain.Chunk blendedChunk(int cx,int cz,NoiseTerrain.Level level,NoiseTerrain.DensityAdjustment adjustment,
+            LegacyCarvingFilter filter,LegacyTerrainBlender blender,SurfaceTerrain.QuartLookup quartLookup) {
+        return blendedChunk(cx,cz,level,level,false,adjustment,filter,blender,quartLookup);
+    }
+
+    NoiseTerrain.Chunk blendedRetrogen(int cx,int cz,NoiseTerrain.Level level,ChunkRetrogen saved,
+            NoiseTerrain.DensityAdjustment adjustment,LegacyCarvingFilter filter,LegacyTerrainBlender blender,
+            SurfaceTerrain.QuartLookup quartLookup) {
+        return saved.apply(level,blendedChunk(cx,cz,BELOW_ZERO,level,true,adjustment,filter,blender,quartLookup));
+    }
+
+    private NoiseTerrain.Chunk blendedChunk(int cx,int cz,NoiseTerrain.Level level,NoiseTerrain.Level biomeLevel,
+            boolean upgrading,NoiseTerrain.DensityAdjustment adjustment,LegacyCarvingFilter filter,
+            LegacyTerrainBlender blender,SurfaceTerrain.QuartLookup quartLookup) {
+        if(filter!=null) filter.requireTarget(cx,cz);
+        if(quartLookup==null) quartLookup=blender==null?climate::biomeAtQuart:(x,y,z)->blender.biomeAtQuart(x,y,z,climate);
+        return surface.chunk(cx,cz,level,biomeLevel,()->new SurfaceTerrain.CarvePlan(
+                mask(cx,cz,level,upgrading).filtered(filter),assets.uncarvable()),adjustment,quartLookup,
+                blender==null||blender.empty()?null:blender);
     }
 
     /** Generate a new column with the carving filter derived from adjacent old chunks. */

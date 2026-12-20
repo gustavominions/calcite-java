@@ -37,6 +37,7 @@ public final class FluidCurrentsTest {
         var eyes = new FluidCurrents.Eyes((int) sampled.x(), sampled.y(), (int) sampled.z());
         var fluids = FluidCurrents.at(grid, pose.box(feet, scale), false, eyes);
         equal(expected, fluids.waterEyes(), "scaled eyes in water");
+        equal(expected, fluids.swimmableEyes(), "scaled eyes in swimmable fluid");
         equal(true, fluids.waterDepth() > 0, "feet in water");
         equal(true, fluids.swimmable(), "swimmable");
     }

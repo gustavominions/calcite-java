@@ -26,12 +26,17 @@ public final class ReplayInputTape implements AutoCloseable {
             CLOCK=6, COMMAND=7, HALT=8, READ=16, PEER=17, RANDOM=18, SENT=32, LOGGED=33;
     /** Java extension for a decoded Play body consumed by the world owner. */
     public static final int JAVA_PLAY_PACKET=240;
-    public static final int JAVA_PLAY_JOIN=241, JAVA_PLAY_LEAVE=242;
+    public static final int JAVA_PLAY_JOIN=241, JAVA_PLAY_LEAVE=242, JAVA_PLAY_ADMISSION=243,
+            JAVA_PLAY_FINAL_OPTIONS=244;
 
     public enum Mode { LIVE, RECORD, REPLAY }
     public record Input(int tag, long connection, long time, String command) {}
     public record Difference(long tick, String message) {}
-    public record PlayEvent(int tag,long connection,java.util.UUID player,byte[] packet){
+    public record PlayEvent(int tag,long connection,java.util.UUID player,byte[] packet,
+                            Optional<calcite.wire.LoginConfigurationSession.Result> admission){
+        public PlayEvent(int tag,long connection,java.util.UUID player,byte[] packet){
+            this(tag,connection,player,packet,Optional.empty());
+        }
         public PlayEvent{packet=packet.clone();}
         @Override public byte[] packet(){return packet.clone();}
     }
@@ -170,6 +175,17 @@ public final class ReplayInputTape implements AutoCloseable {
         owner();if(mode!=Mode.RECORD)throw new IllegalStateException("not recording");
         add(JAVA_PLAY_JOIN,new PacketWriter().varLong(connection).uuid(player).toByteArray());
     }
+    /** Record final Play options without recording a verifier receipt or any credentials. */
+    public void playJoined(long connection,calcite.wire.LoginConfigurationSession.Result admission){
+        owner();if(mode!=Mode.RECORD)throw new IllegalStateException("not recording");
+        add(JAVA_PLAY_ADMISSION,new PacketWriter().varLong(connection)
+                .byteArray(ReplayAdmission.encode(admission),1_048_576).toByteArray());
+    }
+    public void playFinalOptions(long connection,calcite.wire.LoginConfigurationSession.Result admission){
+        owner();if(mode!=Mode.RECORD)throw new IllegalStateException("not recording");
+        add(JAVA_PLAY_FINAL_OPTIONS,new PacketWriter().varLong(connection)
+                .byteArray(ReplayAdmission.encode(admission),1_048_576).toByteArray());
+    }
     public void playLeft(long connection){
         owner();if(mode!=Mode.RECORD)throw new IllegalStateException("not recording");
         add(JAVA_PLAY_LEAVE,new PacketWriter().varLong(connection).toByteArray());
@@ -178,13 +194,40 @@ public final class ReplayInputTape implements AutoCloseable {
     /** Take the next Java Play event, leaving answers and the next tick untouched. */
     public Optional<PlayEvent> nextPlayEvent()throws ProtocolException{
         owner();if(mode!=Mode.REPLAY)throw new IllegalStateException("not replaying");
-        var record=inputs.peek();if(record==null||record.tag()<JAVA_PLAY_PACKET||record.tag()>JAVA_PLAY_LEAVE)
+        var record=inputs.peek();if(record==null||record.tag()<JAVA_PLAY_PACKET||record.tag()>JAVA_PLAY_FINAL_OPTIONS)
             return Optional.empty();
         inputs.remove();var r=new PacketReader(record.body());long connection=r.varLong();
         java.util.UUID player=null;byte[] packet=new byte[0];
+        Optional<calcite.wire.LoginConfigurationSession.Result> admission=Optional.empty();
         if(record.tag()==JAVA_PLAY_PACKET)packet=r.rest(Integer.MAX_VALUE);
         else if(record.tag()==JAVA_PLAY_JOIN)player=r.uuid();
-        r.finish();return Optional.of(new PlayEvent(record.tag(),connection,player,packet));
+        else if(record.tag()==JAVA_PLAY_ADMISSION||record.tag()==JAVA_PLAY_FINAL_OPTIONS){
+            var result=ReplayAdmission.decode(r.byteArray(1_048_576));
+            admission=Optional.of(result);player=result.profile().id();
+        }
+        r.finish();return Optional.of(new PlayEvent(record.tag(),connection,player,packet,admission));
+    }
+    /** Inspect the next owner packet without consuming it; the Play observer consumes it. */
+    boolean hasPlayPacket(long connection)throws ProtocolException{
+        owner();if(mode!=Mode.REPLAY)throw new IllegalStateException("not replaying");
+        var record=inputs.peek();if(record==null||record.tag()!=JAVA_PLAY_PACKET)return false;
+        return new PacketReader(record.body()).varLong()==connection;
+    }
+    byte[] peekPlayPacket(long connection)throws ProtocolException{
+        if(!hasPlayPacket(connection))return null;
+        var r=new PacketReader(inputs.peek().body());r.varLong();return r.rest(Integer.MAX_VALUE);
+    }
+    /** Peek at a Play lifecycle event without consuming an owner answer. */
+    Optional<PlayEvent> peekPlayEvent()throws ProtocolException{
+        owner();if(mode!=Mode.REPLAY)throw new IllegalStateException("not replaying");
+        var record=inputs.peek();if(record==null||record.tag()<JAVA_PLAY_PACKET||record.tag()>JAVA_PLAY_FINAL_OPTIONS)
+            return Optional.empty();
+        long connection=new PacketReader(record.body()).varLong();
+        return Optional.of(new PlayEvent(record.tag(),connection,null,new byte[0]));
+    }
+    boolean hasNextTick(){
+        owner();if(mode!=Mode.REPLAY)throw new IllegalStateException("not replaying");
+        return !inputs.isEmpty()&&inputs.peek().tag()==TICK;
     }
     /** Drive a detached owner. This does not authenticate clients or open a world or listener. */
     public void replayTicks(ReplayOwner target)throws IOException{

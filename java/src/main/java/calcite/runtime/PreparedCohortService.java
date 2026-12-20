@@ -71,7 +71,13 @@ public final class PreparedCohortService {
     /** Short-lived owner-thread access for authorized stock command handlers. */
     @FunctionalInterface public interface CommandAccess {
         boolean give(List<UUID> players,calcite.wire.ScalarItemStacks.Stack item,int count)throws IOException;
+        default int editRecipes(List<UUID> players,boolean give,String key)throws IOException {return -1;}
+        default Optional<calcite.wire.ScalarItemStacks.Stack> commandHand(UUID player,boolean offhand)throws IOException {
+            return Optional.empty();
+        }
         default void broadcast(List<byte[]> packets)throws IOException {throw new IllegalStateException("no packet owner");}
+        default void sendTo(List<UUID> players,byte[] packet)throws IOException {throw new IllegalStateException("no packet owner");}
+        default PinnedVanillaRegistrySnapshot registries(){throw new IllegalStateException("no registry owner");}
         default void notifyAdmins(UUID source,byte[] packet)throws IOException {throw new IllegalStateException("no packet owner");}
         default void publishClockChanges()throws IOException {throw new IllegalStateException("no clock owner");}
         default void publishBorderChanges()throws IOException {throw new IllegalStateException("no border owner");}
@@ -90,6 +96,10 @@ public final class PreparedCohortService {
     public record Completion(long ticks,List<Exit> exits) {
         public Completion {exits=List.copyOf(exits);}
     }
+    /** Owner-confined packet delivery for a live plugin callback. */
+    @FunctionalInterface public interface PluginMessages {
+        boolean send(UUID player, byte[] packet);
+    }
     @FunctionalInterface public interface AfterTick {
         boolean continuePlaying(long tick,List<Player> players)throws IOException;
         /** Runs on the world owner after signature validation. Signed text remains immutable. */
@@ -105,6 +115,7 @@ public final class PreparedCohortService {
         /** Optional caller-owned recording. Replay requires a detached session driver. */
         default Optional<ReplayInputTape> inputTape(){return Optional.empty();}
         /** Called once on the tick owner after opening the shared world, before the first tick. */
+        default void bindPluginMessages(PluginMessages messages) {}
         default void worldOpened(TicketedWorld world)throws IOException {}
         default LoginConfigurationSession.Configuration networkConfiguration(LoginConfigurationSession.Configuration config)
                 throws IOException { return config; }
@@ -165,8 +176,15 @@ public final class PreparedCohortService {
     }
 
     /** Created, ticked and closed on the shared world owner thread. */
-    public interface TicketedWorld extends AutoCloseable {
+    public interface TicketedWorld extends AutoCloseable, StockGameRuleCommands.RulesAccess {
+        default calcite.world.StockGameRules stockGameRules() {
+            throw new UnsupportedOperationException("game rules are unavailable");
+        }
+        default int gameRule(String name) throws IOException { return stockGameRules().value(name); }
+        default boolean setGameRule(String name,int value) throws IOException { return stockGameRules().set(name,value); }
         TicketedStockLevel level();
+        /** Ticket-owner placement captured after the server's player turns. */
+        default RegionScheduler.Placement regionPlacement(){return RegionScheduler.Placement.empty();}
         /** Current saved-world game time, or -1 when the owner has no clock publication. */
         default long gameTime() { return -1; }
         default calcite.world.PreparedWorldBorder border(String dimension)throws IOException {
@@ -250,7 +268,7 @@ public final class PreparedCohortService {
     private static final class Slot {
         final long sequence;
         final PreparedCohortListener.Connection connection;
-        boolean replayJoined,replayLeft;
+        boolean replayJoined,replayFinalized,replayLeft;
         volatile PreparedWorldPlay owner;
         volatile boolean finished;
         volatile Throwable failure;
@@ -353,7 +371,13 @@ public final class PreparedCohortService {
         return run(listener,path,baseRegistries,verifier,policy,presentation,afterTick,worldFactory,publications,chat,null);
     }
 
-    private static SavedWorldStart openWorld(Path path,RescueOptions rescue)throws IOException {
+    private static SavedWorldStart openWorld(Path path,RescueOptions rescue,boolean stock)throws IOException {
+        if(stock){
+            if(rescue==null)return SavedWorldStart.openForStockStartup(path,null,null,0);
+            Path name=path.toAbsolutePath().normalize().getFileName();
+            if(name==null)throw new IOException("rescue requires a named world directory");
+            return SavedWorldStart.openForStockStartup(path,rescue.directory(),name.toString(),rescue.maxBytes());
+        }
         if(rescue==null)return SavedWorldStart.openWithPlayerPoseContinuity(path);
         Path name=path.toAbsolutePath().normalize().getFileName();
         if(name==null)throw new IOException("rescue requires a named world directory");
@@ -383,7 +407,7 @@ public final class PreparedCohortService {
         var tickSamples=new TickDebugSamples<Slot>();
         var ticketed=new CompletableFuture<TicketedWorld>();
         var configurationEvents=new ConcurrentLinkedQueue<Runnable>();
-        try(listener;var world=openWorld(path,rescue);
+        try(listener;var world=openWorld(path,rescue,worldFactory!=null);
             var storage=Executors.newSingleThreadExecutor(Thread.ofPlatform().name("calcite-cohort-storage").factory());
             var peers=Executors.newThreadPerTaskExecutor(Thread.ofVirtual().name("calcite-cohort-connection-",0).factory())) {
             if(worldFactory!=null)world.enableTicketedBootstrap();
@@ -447,7 +471,8 @@ public final class PreparedCohortService {
                                 }
                             });
                             var factory=PreparedWorldPlay.verifiedPreparation(receipt->storageResult(storage.submit(()->{
-                                var owner=PreparedWorldPlay.prepare(world,receipt.result(),policy.spawnRandom(),
+                                if(worldFactory!=null)storageResult(ticketed);
+                                var owner=PreparedWorldPlay.prepare(world,receipt.result(),tape==null?policy.spawnRandom():tape::randomLong,
                                         ()->ids.updateAndGet(Math::incrementExact),packets);
                                 if(tape!=null)owner.withCohortReplay(tape,slot.sequence);
                                 if(worldFactory!=null){
@@ -565,6 +590,14 @@ public final class PreparedCohortService {
                                             check();
                                             for(var target:owners.values())target.sendPeer(packets);
                                         }
+                                        @Override public void sendTo(List<UUID> players,byte[] packet) {
+                                            check();
+                                            for(var id:new java.util.LinkedHashSet<>(players)){
+                                                var target=owners.get(id);
+                                                if(target!=null)target.sendPeer(List.of(packet));
+                                            }
+                                        }
+                                        @Override public PinnedVanillaRegistrySnapshot registries(){check();return registries;}
                                         @Override public void notifyAdmins(UUID source,byte[] packet) {
                                             check();
                                             for(var p:present)if(!p.id().equals(source)&&afterTick.operatorLevel(p.id())>0){
@@ -585,6 +618,23 @@ public final class PreparedCohortService {
                                             }
                                             for(var plan:work)plan.commit();
                                             return true;
+                                        }
+                                        @Override public int editRecipes(List<UUID> targets,boolean give,String key)throws IOException {
+                                            check();
+                                            int changed=0;
+                                            for(var id:new java.util.LinkedHashSet<>(targets)) {
+                                                var target=owners.get(id);
+                                                if(target==null)return -1;
+                                                int result=target.editCommandRecipes(give,key);
+                                                if(result<0)return -1;
+                                                changed=Math.addExact(changed,result);
+                                            }
+                                            return changed;
+                                        }
+                                        @Override public Optional<calcite.wire.ScalarItemStacks.Stack> commandHand(UUID id,boolean offhand) {
+                                            check();
+                                            var target=owners.get(id);
+                                            return target==null?Optional.empty():target.commandHand(offhand);
                                         }
                                         @Override public void publishClockChanges()throws IOException {
                                             check();
@@ -629,12 +679,17 @@ public final class PreparedCohortService {
                     });
                 }
             });
-            try(var ticks=new TickLoop(policy.rate(),now->{
-                var current=loop.get();
-                try{
+            // The stock world and peer owners are thread confined. Run the whole-owner
+            // phases on the tick thread while publishing the ticket layout at each barrier.
+            class CohortTurn implements WholeRegions.Work<calcite.world.SavedWorldStart> {
+                private TickLoop current;
+                private long number,now;
+                public boolean packets(calcite.world.SavedWorldStart unused,long timestamp)throws IOException {
+                    now=timestamp;
+                    current=loop.get();
                     if(tape!=null)tape.tick(TimeUnit.NANOSECONDS.toMillis(now));
                     if(acceptFailure.get()!=null)throw acceptFailure.get();
-                    long number=current.completedTicks()+1;
+                    number=current.completedTicks()+1;
                     if(worldFactory!=null){
                         if(!ticketed.isDone()){
                             try{
@@ -650,6 +705,16 @@ public final class PreparedCohortService {
                                 ticketed.complete(opened);
                             }
                             catch(IOException|RuntimeException failure){ticketed.completeExceptionally(failure);throw failure;}
+                            Thread pluginOwner=Thread.currentThread();
+                            afterTick.bindPluginMessages((id,packet)->{
+                                if(Thread.currentThread()!=pluginOwner)throw new IllegalStateException("foreign packet owner");
+                                for(var slot:gates.snapshot())if(slot.owner!=null&&!slot.closed&&!slot.finished
+                                        &&slot.owner.peerId().equals(id)){
+                                    slot.owner.sendPeer(List.of(packet.clone()));
+                                    return true;
+                                }
+                                return false;
+                            });
                             afterTick.worldOpened(ticketed.getNow(null));
                         }
                     }
@@ -674,16 +739,37 @@ public final class PreparedCohortService {
                     for(var slot:gates.snapshot())if(slot.finished)slot.closeOwner();
                     if(worldFactory!=null)tickSamples.begin(now,current.previousWorkNanos(),
                             slot->eligibleTickDebug(slot,afterTick),(slot,packet)->slot.owner.sendPeer(packet));
+                    return true;
+                }
+                public void global(calcite.world.SavedWorldStart unused,long now)throws IOException {
                     if(worldFactory!=null){
                         var tickWorld=ticketed.getNow(null);
-                        runWorldPhase(tickWorld,number,age->broadcastActive(gates,afterTick,age));
+                        tickWorld.settleBeforeGlobalPhase();
+                        var age=tickWorld.periodicTime(number);
+                        if(age.isPresent())broadcastActive(gates,afterTick,List.of(age.orElseThrow()));
+                    }
+                }
+                public void world(calcite.world.SavedWorldStart unused,long now)throws IOException {
+                    if(worldFactory!=null){
+                        var tickWorld=ticketed.getNow(null);
+                        tickWorld.tick();
                         sendWeatherChanges(tickWorld.drainWeatherUpdates(),gates,afterTick);
                     }
+                }
+                public RegionScheduler.Placement barrier(calcite.world.SavedWorldStart unused)throws IOException {
                     var live=new ArrayList<PreparedWorldPlay>();
                     for(var slot:gates.snapshot()){
                         if(tape!=null&&slot.owner!=null){
-                            if(!slot.replayJoined){tape.playJoined(slot.sequence,slot.owner.peerId());slot.replayJoined=true;}
-                            if(!slot.replayLeft&&(slot.finished||slot.closed)){
+                            if(!slot.replayJoined){
+                                tape.playJoined(slot.sequence,slot.owner.replayInitialAdmission());slot.replayJoined=true;
+                            }
+                            if(!slot.replayFinalized){
+                                var admission=slot.owner.replayAdmission();
+                                if(admission.isPresent()){
+                                    tape.playFinalOptions(slot.sequence,admission.orElseThrow());slot.replayFinalized=true;
+                                }
+                            }
+                            if(slot.replayJoined&&!slot.replayLeft&&(slot.finished||slot.closed)){
                                 tape.playLeft(slot.sequence);slot.replayLeft=true;
                             }
                         }
@@ -802,7 +888,26 @@ public final class PreparedCohortService {
                         tickSamples.finish(gates.snapshot().stream().filter(slot->eligibleTickDebug(slot,afterTick)).toList());
                     }
                     if(tape!=null)tape.flush();
-                    return true;
+                    if(worldFactory==null)return RegionScheduler.Placement.empty();
+                    var placement=ticketed.getNow(null).regionPlacement();
+                    var slots=gates.snapshot();
+                    var indices=new java.util.HashMap<Integer,Integer>();
+                    for(int i=0;i<slots.size();i++){
+                        var slot=slots.get(i);
+                        if(slot.owner==null||slot.closed||slot.finished)continue;
+                        var state=slot.owner.peerState().orElse(null);
+                        if(state!=null)indices.put(state.entity(),i);
+                    }
+                    var placed=placement.players().stream().map(p->new RegionLayout.Player(
+                            p.id(),p.dim(),p.x(),p.z(),p.simulation(),indices.getOrDefault(p.id(),p.slot()))).toList();
+                    return new RegionScheduler.Placement(placed,placement.tickets());
+                }
+            }
+            var regions=new WholeRegions<>(world,new CohortTurn());
+            try(var ticks=new TickLoop(policy.rate(),now->{
+                var current=loop.get();
+                try{
+                    return regions.tick(now);
                 }catch(IOException|RuntimeException failure){
                     tickFailure.set(failure instanceof IOException io?io:new IOException("cohort owner failed",failure));
                     current.requestStop();return false;
@@ -856,7 +961,7 @@ public final class PreparedCohortService {
     }
 
     /** Count eligible players by dimension after their owner turns have advanced sleep timers. */
-    private static void finishSleeping(List<PreparedWorldPlay> live,calcite.world.SavedWorldStart world,
+    static void finishSleeping(List<PreparedWorldPlay> live,calcite.world.SavedWorldStart world,
             TicketedWorld owner)throws IOException {
         var byDimension=new java.util.LinkedHashMap<String,List<PreparedWorldPlay>>();
         for(var player:live){

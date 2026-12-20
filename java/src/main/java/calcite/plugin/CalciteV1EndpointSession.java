@@ -62,7 +62,14 @@ public final class CalciteV1EndpointSession implements AutoCloseable {
                            CalciteV1GlobalTaskService tasks, WorldLifecycleBinding worldLifecycle,
                            CalciteV1Commands commands, CalciteV1WorldBlocks worldBlocks,
                            CalciteV1Registry registry, CalciteV1Providers providers,
-                           CalciteV1CustomEvents.Host customEvents) {
+                           CalciteV1CustomEvents.Host customEvents, CalciteV1HostServices.Factory hostServices) {
+        public Services(CalciteV1PermissionService permissions, CalciteV1DataService data,
+                        CalciteV1GlobalTaskService tasks, WorldLifecycleBinding worldLifecycle,
+                        CalciteV1Commands commands, CalciteV1WorldBlocks worldBlocks,
+                        CalciteV1Registry registry, CalciteV1Providers providers,
+                        CalciteV1CustomEvents.Host customEvents) {
+            this(permissions, data, tasks, worldLifecycle, commands, worldBlocks, registry, providers, customEvents, null);
+        }
         public Services(CalciteV1PermissionService permissions, CalciteV1DataService data,
                         CalciteV1GlobalTaskService tasks, WorldLifecycleBinding worldLifecycle,
                         CalciteV1Commands commands, CalciteV1WorldBlocks worldBlocks) {
@@ -107,7 +114,7 @@ public final class CalciteV1EndpointSession implements AutoCloseable {
     private CalciteV1EventRegistration.Plan plan;
     private CalciteV1Registry.Stage registryView;
     private boolean customAccepted, providersAccepted;
-    private int serial;
+    private long serial;
     private boolean inCall;
 
     public CalciteV1EndpointSession(String plugin, long granted, long features,
@@ -498,19 +505,22 @@ public final class CalciteV1EndpointSession implements AutoCloseable {
 
     private Result run(Phase phase, int kind, long target, byte[] input, Hook hook,
                        CalciteV1EventRegistration.Stage staged, long tick, RegionBinding region) {
-        if (serial == 0xff_ffff) {
+        if (serial >= 0xff_ffffL * 0xffff_ffffL) {
             retire();
-            throw new IllegalStateException("fixture endpoint token budget exhausted");
+            throw new IllegalStateException("plugin context token space exhausted");
         }
         var scope = region != null && region.admission() != null && region.admission().net() != null
                 ? CalciteV1.Scope.NET : region == null || region.global() ? CalciteV1.Scope.GLOBAL : CalciteV1.Scope.REGION;
-        var token = CalciteV1.ContextToken.make(scope,
-                phase == Phase.LOAD, ++serial, 0);
+        long sequence = serial++;
+        var token = CalciteV1.ContextToken.make(scope, phase == Phase.LOAD,
+                (int)(sequence % 0xff_ffffL) + 1, sequence / 0xff_ffffL + 1);
         var invocation = new CalciteV1.Invocation(token, granted, features);
         var worlds = services == null || region != null && !region.global() ? null : services.worldLifecycle();
         var blocks = services != null && services.worldBlocks() != null && region != null && !region.global()
                 && region.admission() != null && region.admission().region() != null
                 ? services.worldBlocks().bind(region.admission()) : null;
+        var worldView = worlds != null ? worlds.directory().get()
+                : services != null && services.worldBlocks() != null ? services.worldBlocks().directory() : null;
         inCall = true;
         try (var permissions = services == null ? null : services.permissions().begin(invocation, plugin);
              var data = services == null ? null : openData(invocation,input);
@@ -521,13 +531,16 @@ public final class CalciteV1EndpointSession implements AutoCloseable {
              var providers = phase == Phase.LOAD && services != null && services.providers() != null
                      ? services.providers().begin(plugin) : null;
              var lifecycle = worlds == null ? null : CalciteV1WorldLifecycle.begin(worlds.snapshot(), invocation, plugin);
+             var hostLoan = services == null || services.hostServices() == null ? null
+                     : services.hostServices().begin(plugin, invocation, worldView,
+                             region == null ? null : region.players(), region == null ? null : region.admission());
              var core = CalciteV1Core.serviceLoan(invocation,plugin,input,targets,staged,
                      permissions==null?null:permissions.records(),data==null?null:data.records(),
-                     tasks==null?null:tasks.records(), worlds!=null?worlds.directory().get()
-                             : services!=null && services.worldBlocks()!=null?services.worldBlocks().directory():null,
+                     tasks==null?null:tasks.records(), worldView,
                      region==null?null:region.players(), region==null?null:region.admission(),
                      region!=null && region.edits()!=null, region==null?null:region.edits())) {
             if (lifecycle != null) core.bindWorldLifecycle(lifecycle);
+            if (hostLoan != null) core.bindHostServices(hostLoan);
             if (commands != null) core.bindCommands(commands);
             if (blocks != null) core.bindWorldBlocks(blocks);
             if (registry != null || registryView != null) core.bindRegistry(registry != null ? registry : registryView);
@@ -555,6 +568,7 @@ public final class CalciteV1EndpointSession implements AutoCloseable {
                 }
             }
             if (blocks != null) blocks.finish(status >= 0);
+            if (hostLoan != null) hostLoan.finish(status >= 0);
             return result;
         } catch (RuntimeException | Error stopped) {
             retire();

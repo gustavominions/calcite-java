@@ -77,7 +77,7 @@ final class FallenTreeDecoration {
         var choices=new ArrayList<Map<?,?>>();
         for(var item:ClimateRouter.list(raw)) {
             var m=SurfaceAssets.map(item);
-            TreeDecorators.validate(m);
+            TreeDecorators.validate(m,providers);
             choices.add(m);
         }
         return List.copyOf(choices);

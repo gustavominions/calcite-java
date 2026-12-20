@@ -1,5 +1,16 @@
 # Opening an existing saved world without launching a listener
 
+## Exclusive stock startup
+
+The ticketed stock factory can initialize a current save whose `initialized`
+flag is false. It selects the Overworld spawn using the saved seed and stock
+generator, loading existing columns and publishing missing columns through the
+exclusive stock storage owner. It stages `level.dat_old` and the updated
+`level.dat` after selection, preserving other NBT fields. The clock owner is
+captured after initialization. Ordinary opens and preflight remain read-only
+with respect to saved content and reject uninitialized worlds. Initial bonus
+chests are unsupported and cause startup to fail before generation.
+
 `SavedWorldStart` opens one existing 26.4.1 vanilla world under an explicit
 `session.lock` lease. It reads current `level.dat`,
 `data/minecraft/world_gen_settings.dat`, world clocks, and the supported

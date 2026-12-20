@@ -2,6 +2,7 @@ package calcite.world;
 
 import calcite.game.*;
 import calcite.pack.ServerDataPacks;
+import calcite.pack.ServerBiomeBindings;
 import calcite.pack.ServerDimensionTypes;
 import calcite.pack.ServerRegistryEntries;
 import calcite.runtime.BoundedPlayTranscript;
@@ -56,8 +57,9 @@ public final class SavedWorldStart implements AutoCloseable {
     private final Path root;
     private final FileChannel lockFile;
     private final FileLock lock;
-    private final LevelData level;
+    private volatile LevelData level;
     private final ServerDataPacks dataPacks;
+    private volatile ServerBiomeBindings biomeBindings;
     private final ServerDimensionTypes dimensionTypes;
     private final CompoundTag rules;
     private final PlayerSaveFiles players;
@@ -79,6 +81,7 @@ public final class SavedWorldStart implements AutoCloseable {
     private final boolean reducedDebug, immediateRespawn, limitedCrafting, keepInventory;
     private volatile boolean closed;
     private volatile SaveWriteUncertain uncertainSave;
+    private boolean initializingStockSpawn;
     private VoidChunkFrontier voidFrontier;
     private final Set<String> stockStorageOpened=new HashSet<>();
     private record StockBootstrap(calcite.runtime.TicketedStockChunks.Generate generation,
@@ -129,6 +132,11 @@ public final class SavedWorldStart implements AutoCloseable {
     /** Explicit opt-in to serialized, verified player pose admission and writeback; still no listener. */
     public static SavedWorldStart openWithPlayerPoseContinuity(Path path)throws IOException {
         return open(path,true,false);
+    }
+
+    /** Exclusive stock startup may initialize an unfinished world before admitting players. */
+    public static SavedWorldStart openForStockStartup(Path path,Path journal,String journalLevel,long maxBytes)throws IOException {
+        return open(path,true,false,false,journal==null?null:new RescueSetup(journal,journalLevel,maxBytes),true);
     }
 
     /** Permit validated entity and block-entity data when the ticketed world owns their activation. */
@@ -195,6 +203,11 @@ public final class SavedWorldStart implements AutoCloseable {
 
     private static SavedWorldStart open(Path path,boolean poseContinuity,boolean editableContinuity,boolean preflight,
                                         RescueSetup setup)throws IOException {
+        return open(path,poseContinuity,editableContinuity,preflight,setup,false);
+    }
+
+    private static SavedWorldStart open(Path path,boolean poseContinuity,boolean editableContinuity,boolean preflight,
+                                        RescueSetup setup,boolean stockStartup)throws IOException {
         Path root=Objects.requireNonNull(path).toAbsolutePath().normalize();
         for(Path p=root;p!=null;p=p.getParent())requireDirectory(p,false);
         OfflineWorldRecovery.requireFinishedCopy(root);
@@ -232,7 +245,7 @@ public final class SavedWorldStart implements AutoCloseable {
             if(setup!=null)WorldMetadataMigration.open(root,true);
             if(setup!=null)rescue=StockWorldRescue.open(root,setup.directory(),setup.level(),setup.maxBytes(),held);
             WorldMetadataMigration.open(root,preflight);
-            var world=new SavedWorldStart(root,channel,held,poseContinuity,editableContinuity);
+            var world=new SavedWorldStart(root,channel,held,poseContinuity,editableContinuity,stockStartup);
             world.rescue=rescue;
             return world;
         } catch(IOException|RuntimeException failed) {
@@ -267,10 +280,11 @@ public final class SavedWorldStart implements AutoCloseable {
         }
     }
 
-    private SavedWorldStart(Path root,FileChannel lockFile,FileLock lock,boolean poseContinuity,boolean editableContinuity)throws IOException {
+    private SavedWorldStart(Path root,FileChannel lockFile,FileLock lock,boolean poseContinuity,boolean editableContinuity,
+                            boolean stockStartup)throws IOException {
         this.root=root;this.lockFile=lockFile;this.lock=lock;this.poseContinuity=poseContinuity;this.editableContinuity=editableContinuity;
         level=LevelDatFile.readCurrent(root);
-        if(!level.initialized())throw new IOException("world is not initialized");
+        if(!level.initialized()&&!stockStartup)throw new IOException("world is not initialized");
         if(level.features()!=LevelData.VANILLA_FEATURES)
             throw new IOException("unsupported enabled world features");
         dataPacks=ServerDataPacks.open(root,level.packs(),level.features());
@@ -302,7 +316,21 @@ public final class SavedWorldStart implements AutoCloseable {
         var entries=new LinkedHashMap<>(ServerRegistryEntries.load(dataPacks,base));
         var dimensions=dimensionTypes.networkEntries();
         if(!dimensions.isEmpty())entries.put("minecraft:dimension_type",dimensions);
-        return base.withRegistryEntries(entries).withDataPackTags(dataPacks);
+        var bound=base.withRegistryEntries(entries).withDataPackTags(dataPacks);
+        biomeBindings=new ServerBiomeBindings(bound,dataPacks);
+        return bound;
+    }
+
+    private SavedChunkFeed chunkFeed(Path region, Realm realm,SavedChunkFeed.BlockEntityProjection projection)throws IOException {
+        var vanilla=VanillaWorldRegistries.v26_4_1();
+        var biomes=biomeBindings;
+        if(biomes==null) {
+            if(dataPacks.hasWorldChanges())throw new IOException("bind world registries before opening chunk storage");
+            return SavedChunkFeed.vanilla(region,realm.bounds(),projection);
+        }
+        int plains=biomes.decode(new StringTag("minecraft:plains"));
+        var properties=ChunkProperties.vanilla26_4_1().withBiomeRegistry(biomes.size(),plains);
+        return new SavedChunkFeed(region,realm.bounds(),properties,vanilla.blockStates(),biomes,projection);
     }
     /** Seed from the same saved generation settings used to open the stock worlds. */
     public long commandSeed()throws IOException {
@@ -333,6 +361,54 @@ public final class SavedWorldStart implements AutoCloseable {
         var realm=realm(dimension).orElseThrow(()->new IOException("unknown generation dimension"));
         return StockWorldGeneration.open(readData(settings,true,"world_gen_settings"),dimension,surfaces,carvers,featureFacts,structures,
                 realm.bounds());
+    }
+
+    /** Run once before any stock world, clock owner, or player is installed. */
+    public synchronized void initializeStockSpawn(SurfaceAssets surfaces,CarverAssets carvers,Path facts,
+            StockWorldGeneration.Structures structures,SavedChunkTicks ticks)throws IOException {
+        active();
+        if(level.initialized())return;
+        if(lock.isShared()||!poseContinuity||editableContinuity||stockClockSave!=null||!stockStorageOpened.isEmpty()
+                ||!playerSessions.isEmpty()||initializingStockSpawn)
+            throw new IOException("initial spawn requires a fresh exclusive stock startup");
+        initializingStockSpawn=true;
+        try {
+            var settings=readData(directory("data/minecraft",true).resolve("world_gen_settings.dat"),true,"world_gen_settings");
+            if(flag(settings.children().get("bonus_chest"),false))
+                throw new IOException("initial bonus chest is unsupported");
+            var realm=realm(OVERWORLD).orElseThrow(()->new IOException("initial spawn requires the Overworld"));
+            var generator=stockGeneration(OVERWORLD,surfaces,carvers,facts,structures);
+            var storage=openStockChunkStorage(OVERWORLD,generator.settings(),ticks,FreshStockLighting::project);
+            var permit=new java.util.concurrent.atomic.AtomicBoolean(true);
+            var origin=realm.flat()?new ChunkPos(0,0):StockWorldSpawn.origin(OVERWORLD,commandSeed());
+            var spawn=StockWorldSpawn.select(origin,at->{
+                var full=storage.load(at,permit,generator);
+                if(full.isEmpty()) {
+                    var cohort=generator.begin(at,storage.neighbors(at));
+                    while(cohort.advance()){}
+                    var columns=cohort.take().orElseThrow(()->new IOException("initial spawn generation did not complete"));
+                    var generated=FreshStockLighting.finish(at,columns,generator.sky(),ticks,level.time());
+                    full=storage.publishIfAbsent(at,generated,permit);
+                }
+                var document=full.orElseThrow(()->new IOException("initial spawn column unavailable")).document();
+                return SavedChunkFeed.decodeStock(document,realm.bounds()).world();
+            });
+            var initialized=new LevelData.Spawn(OVERWORLD,spawn,0,0);
+            var publication=new SavePublication();
+            try {
+                WorldTimeFiles.initializeSpawn(root,level,initialized,
+                        ()->publication.part=SaveWriteUncertain.Part.WORLD_TIME,this::rescueStages);
+                level=level.initializedAt(initialized);
+            }catch(IOException|RuntimeException failure) {
+                if(publication.part==null)throw failure;
+                var uncertain=new SaveWriteUncertain(publication.part,failure);
+                uncertainSave=uncertain;
+                throw uncertain;
+            }
+        }finally {
+            stockStorageOpened.remove(OVERWORLD);
+            initializingStockSpawn=false;
+        }
     }
 
     /** Read the dimension's saved ticket payload only under its existing exclusive storage lease. */
@@ -494,7 +570,7 @@ public final class SavedWorldStart implements AutoCloseable {
         var entities=directory(folder+"/entities",false);
         var poi=directory(folder+"/poi",false);
         var pendingPois=pendingStockPois.computeIfAbsent(dimension,unused->new LinkedHashMap<>());
-        var feed=SavedChunkFeed.vanilla(region,realm.bounds(),projection);
+        var feed=chunkFeed(region,realm,projection);
         java.util.Objects.requireNonNull(ticks);
         stockStorageOpened.add(dimension);
         return new calcite.runtime.TicketedStockChunks.Storage() {
@@ -570,6 +646,7 @@ public final class SavedWorldStart implements AutoCloseable {
             }
             // Dropped tickets must not retain their documents while waiting for a POI edit.
             private final Map<ChunkNbtDocument,List<ChunkSectionNbt>> readForPoi=new WeakHashMap<>();
+            private final Map<ChunkNbtDocument,ChunkNbtDocument> normalizedForPoi=new WeakHashMap<>();
             private void check()throws IOException {
                 active();requireKnownSave();
                 if(!readData(settings,true,"world_gen_settings").equals(expectedSettings))throw new IOException("stock generation settings changed");
@@ -605,6 +682,51 @@ public final class SavedWorldStart implements AutoCloseable {
                             .orElseThrow(()->new IOException("saved chunk requires unsupported retrogen at "+at));
                     if(!permitted.get())return Optional.empty();
                     save(at,original,finished,permitted);
+                    if(!permitted.get())return Optional.empty();
+                    return loaded(at);
+                }
+            }
+            public Optional<FreshStockLighting.Full> load(ChunkPos at,java.util.concurrent.atomic.AtomicBoolean permitted,
+                    calcite.runtime.TicketedStockChunks.Generate generator)throws IOException {
+                ChunkNbtDocument original,normalized;
+                java.util.List<ChunkNbtDocument> neighborhood;
+                synchronized(SavedWorldStart.this) {
+                    check();
+                    var bytes=VoidChunkFrontier.read(region,at);
+                    if(bytes.isEmpty()||!permitted.get())return Optional.empty();
+                    original=ChunkNbtDocument.read(bytes.orElseThrow());
+                    if(!original.position().equals(at))throw new IOException("stock chunk position differs from its slot");
+                    // The modern root layout can be compared with the original bytes at commit.
+                    // Older nested Level layouts need a separate region migration.
+                    int version=integer(original.tag().children().get("DataVersion"),-1);
+                    if(version<2844)return load(at,permitted);
+                    normalized=generationInput(bytes.orElseThrow(),at);
+                    var spawned=LegacyProtoCompletion.spawned(normalized);
+                    if(spawned.isPresent()) {
+                        readForPoi.put(original,normalized.sections());
+                        normalizedForPoi.put(original,normalized);
+                        save(at,original,spawned.orElseThrow(),permitted);
+                        return permitted.get()?loaded(at):Optional.empty();
+                    }
+                    if(!LegacyProtoCompletion.supported(normalized))return load(at,permitted);
+                    neighborhood=neighbors(at);
+                    var center=neighborhood.stream().filter(d->d.position().equals(at)).findFirst()
+                            .orElseThrow(()->new IOException("legacy protochunk missing from its neighborhood"));
+                    if(!java.util.Arrays.equals(normalized.bytes(),center.bytes()))
+                        throw new IOException("legacy protochunk changed while reading its neighborhood");
+                }
+                if(!permitted.get())return Optional.empty();
+                var cohort=generator.resume(at,neighborhood);
+                while(permitted.get()&&cohort.advance()) {}
+                if(!permitted.get())return Optional.empty();
+                var columns=cohort.take().orElseThrow(()->new IOException("legacy protochunk generation did not complete"));
+                var generated=FreshStockLighting.finish(at,columns,realm.bounds().hasSky(),ticks,0L);
+                var completed=LegacyProtoCompletion.merge(normalized,generated,realm.bounds());
+                synchronized(SavedWorldStart.this) {
+                    if(!permitted.get())return Optional.empty();
+                    readForPoi.put(original,normalized.sections());
+                    normalizedForPoi.put(original,normalized);
+                    save(at,original,completed,permitted);
                     if(!permitted.get())return Optional.empty();
                     return loaded(at);
                 }
@@ -676,7 +798,7 @@ public final class SavedWorldStart implements AutoCloseable {
                     var path=region.resolve("r."+at.regionX()+"."+at.regionZ()+".mca");
                     if(!Files.readAttributes(path,BasicFileAttributes.class,NOFOLLOW_LINKS).isRegularFile())
                         throw new IOException("stock save region is not a regular file");
-                    var poiUpdate=StockPoiUpdates.prepare(poi,expected,updated,realm.bounds().minY()>>4,
+                    var poiUpdate=StockPoiUpdates.prepare(poi,normalizedForPoi.getOrDefault(expected,expected),updated,realm.bounds().minY()>>4,
                             realm.bounds().sections(),readForPoi.getOrDefault(expected,List.of()),pendingPois.get(at));
                     boolean writing=false;
                     boolean writingPoi=false;
@@ -698,6 +820,7 @@ public final class SavedWorldStart implements AutoCloseable {
                             pendingPois.remove(at);
                         }
                         var listed=readForPoi.remove(expected);
+                        normalizedForPoi.remove(expected);
                         if(listed!=null&&poiUpdate.isEmpty())readForPoi.put(updated,listed);
                     }catch(IOException|RuntimeException failure){
                         if(writingPoi){
@@ -822,7 +945,10 @@ public final class SavedWorldStart implements AutoCloseable {
             }
         }
         var weather=WorldTimeFiles.Image.capture(storage.resolve("weather.dat"));
-        var sources=new WorldTimeFiles.StockSources(global,borders,weather);
+        var ruleImage=WorldTimeFiles.Image.capture(storage.resolve("game_rules.dat"));
+        if(!rules.equals(readData(ruleImage.path(),false,"game_rules")))
+            throw new IOException("game rules source changed since the world opened");
+        var sources=new WorldTimeFiles.StockSources(global,borders,weather,ruleImage);
         var weatherStart=readStockWeather(sources);
         sources.verify();
         var start=new StockClockStart(level,new WorldClockBanks(shared,overrides),advanceTime);
@@ -840,6 +966,13 @@ public final class SavedWorldStart implements AutoCloseable {
         private SavedWorldWeather.Banks publishedWeather;
         private Map<String,PreparedWorldBorder.Settings> publishedBorders;
         private boolean used;
+        private StockGameRules liveRules;
+        private StockGameRules.Snapshot publishedRules;
+        public void bindRules(StockGameRules rules) {
+            if(liveRules!=null)throw new IllegalStateException("game rules already bound");
+            liveRules=java.util.Objects.requireNonNull(rules);
+            publishedRules=rules.needsInitialSave()?null:rules.snapshot();
+        }
         private StockClockSave(StockClockStart start,StockWeatherStart weatherStart,WorldTimeFiles.StockSources sources){
             this.start=start;this.weatherStart=weatherStart;this.sources=sources;
             this.persistedDifficulty=start.metadata().difficulty().name();
@@ -881,9 +1014,10 @@ public final class SavedWorldStart implements AutoCloseable {
                     String changed=difficulty==null||difficulty.name().equalsIgnoreCase(persistedDifficulty)
                             ?null:difficulty.name().toLowerCase(Locale.ROOT);
                     sources=WorldTimeFiles.writeStock(sources,gameTime,clocks,publishedClocks,weather,publishedWeather,
-                            borders,publishedBorders,lastPlayed,changed,
+                            borders,publishedBorders,liveRules==null?null:liveRules.snapshot(),publishedRules,lastPlayed,changed,
                             ()->publication.part=SaveWriteUncertain.Part.WORLD_TIME,ignored->{},SavedWorldStart.this::rescueStages);
                     publishedClocks=clocks;
+                    if(liveRules!=null)publishedRules=liveRules.snapshot();
                     if(weather!=null)publishedWeather=weather;
                     if(borders!=null)publishedBorders=Map.copyOf(borders);
                     if(changed!=null)persistedDifficulty=changed;
@@ -895,6 +1029,11 @@ public final class SavedWorldStart implements AutoCloseable {
                 }
             }
         }
+    }
+
+    public StockGameRules stockGameRules()throws IOException {
+        active();
+        return new StockGameRules(rules,false);
     }
 
     public record LocalClockStart(LevelData metadata, SavedWorldClocks clocks, boolean advanceTime) {}
@@ -1222,6 +1361,18 @@ public final class SavedWorldStart implements AutoCloseable {
             if(editing||selected<0||selected>=PlayerInventory.HOTBAR_SLOTS)throw new IOException("invalid live stock close");
             capture(authenticated,close,new StockClose(Objects.requireNonNull(authoritative),cursor,selected,
                     Objects.requireNonNull(vitals).snapshot()),null);
+        }
+
+        /** Freeze live stock and its owning recipe book in the same player save. */
+        public void drainedLiveStockWithBook(Result authenticated,BoundedPlayTranscript.CloseInfo close,
+                PlayerInventory<Stack> authoritative,Stack cursor,int selected,calcite.runtime.StockPlayVitals vitals,
+                PreparedSavedRecipeBook savedBook,calcite.runtime.PreparedFreshRecipeBook freshBook)throws IOException {
+            if(editing||selected<0||selected>=PlayerInventory.HOTBAR_SLOTS||(savedBook!=null&&freshBook!=null))
+                throw new IOException("invalid live stock book close");
+            RecipeClose book=savedBook!=null?savedBook::boundPlayerData:
+                    freshBook!=null?freshBook::boundPlayerData:null;
+            capture(authenticated,close,new StockClose(Objects.requireNonNull(authoritative),cursor,selected,
+                    Objects.requireNonNull(vitals).snapshot()),book);
         }
 
         /** Capture the live ticketed owner without ending its admission or changing its inventory. */
@@ -1729,7 +1880,7 @@ public final class SavedWorldStart implements AutoCloseable {
         var folder=dimensionPath(realm.name());
         var region=directory(folder+"/region",true);
         var entityDir=directory(folder+"/entities",false);
-        var feed=SavedChunkFeed.vanilla(region,realm.bounds(),ticketedBootstrap?FreshStockLighting::project:(c,n)->Optional.empty());
+        var feed=chunkFeed(region,realm,ticketedBootstrap?FreshStockLighting::project:(c,n)->Optional.empty());
         var entityStore=ticketedBootstrap&&orb==null?new ItemEntityAnvil(entityDir):null;
         var chunks=new HashMap<ChunkPos,Column>();
         MessageDigest digest=null;
@@ -2326,6 +2477,7 @@ public final class SavedWorldStart implements AutoCloseable {
     private void requireKnownSave()throws IOException{
         var failed=uncertainSave;
         if(failed!=null)throw new IOException("saved world is fenced after a possibly partial write",failed);
+        if(!level.initialized()&&!initializingStockSpawn)throw new IOException("world requires stock spawn initialization");
     }
 
     private void writeEditedTerrain(String realm,SavedWorldWritePlan plan,Runnable beginWrite)throws IOException{

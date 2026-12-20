@@ -131,9 +131,9 @@ public final class CarvingGeometry {
         return switch(ClimateRouter.qualified(SurfaceAssets.text(args.get("type")))) {
             case "minecraft:cave" -> new Cave(probability,y,CarverProviders.integer(args.get("count"),0,Integer.MAX_VALUE),
                 CarverProviders.floating(args.get("thickness"),0f,Float.POSITIVE_INFINITY),
-                args.containsKey("weird_thickness_bias")&&SurfaceAssets.bool(args.get("weird_thickness_bias")),
+                args.get("weird_thickness_bias")!=null&&codecBool(args.get("weird_thickness_bias")),
                 floats(args,"room_vertical_radius_multiplier"),floats(args,"horizontal_radius_multiplier"),
-                floats(args,"vertical_radius_multiplier"),args.containsKey("start_vertical_radius_multiplier")
+                floats(args,"vertical_radius_multiplier"),args.get("start_vertical_radius_multiplier")!=null
                     ?floats(args,"start_vertical_radius_multiplier"):CarverProviders.floatProvider(1f),
                 CarverProviders.floating(args.get("floor_level"),-1f,1f));
             case "minecraft:canyon" -> {
@@ -236,6 +236,12 @@ public final class CarvingGeometry {
 
     private static CarverProviders.FloatRange floats(Map<?,?> object,String key) {
         return CarverProviders.floatProvider(object.get(key));
+    }
+    private static boolean codecBool(Object value) {
+        if(value instanceof Boolean b) return b;
+        // The boolean codec also accepts numbers and tests their byte value.
+        if(value instanceof Number n) return (n.intValue()&255)!=0;
+        throw new IllegalArgumentException("expected carver boolean");
     }
     private static float[] table() {
         float[] a=new float[65536];

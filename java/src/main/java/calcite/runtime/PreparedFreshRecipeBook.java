@@ -24,14 +24,16 @@ public final class PreparedFreshRecipeBook {
     private final PlayerPlacement.Join placed;
     private final PreparedJoinPresentation.Recipes packets;
     private final CompoundTag playerData;
+    private final PlayerRecipeBook book;
 
     private PreparedFreshRecipeBook(Prepared saved, Result acknowledged, PlayerPlacement.Join placed,
-            PreparedJoinPresentation.Recipes packets, CompoundTag playerData) {
+            PreparedJoinPresentation.Recipes packets, CompoundTag playerData,PlayerRecipeBook book) {
         this.saved = saved;
         this.acknowledged = acknowledged;
         this.placed = placed;
         this.packets = packets;
         this.playerData = playerData;
+        this.book = book;
     }
 
     PreparedJoinPresentation.Recipes packets() { return packets; }
@@ -42,7 +44,11 @@ public final class PreparedFreshRecipeBook {
         if (prepared != saved || owner != acknowledged ||
                 prepared.playerSaveOrigin(owner, placed) != Prepared.PlayerSaveOrigin.NO_FILES_AT_PREPARATION)
             throw new ProtocolException("fresh recipe book belongs to another prepared admission");
-        return playerData;
+        return new CompoundTag(Map.of("recipeBook",book.pack()));
+    }
+
+    StockRecipeBookEdit.Result edit(boolean give,String key)throws java.io.IOException {
+        return StockRecipeBookEdit.apply(book,give,key);
     }
 
     static Optional<PreparedFreshRecipeBook> fromNoFiles(PinnedStockRecipeUpdate stock, PinnedStockRecipeBook catalog,
@@ -59,6 +65,6 @@ public final class PreparedFreshRecipeBook {
         var book = PlayerRecipeBook.fromSaved(catalog.catalog(), playerData).orElseThrow();
         var packets = new PreparedJoinPresentation.Recipes(
                 stock.update(), book.settings(), PlayRecipeBookPackets.packAdd(book.snapshot()));
-        return Optional.of(new PreparedFreshRecipeBook(saved, acknowledged, placed, packets, playerData));
+        return Optional.of(new PreparedFreshRecipeBook(saved, acknowledged, placed, packets, playerData,book));
     }
 }

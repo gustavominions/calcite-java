@@ -94,6 +94,15 @@ public final class FreshWorldTerrain {
         return terrain.filteredChunk(position.x(),position.z(),level,density,filter);
     }
 
+    NoiseTerrain.Chunk filteredTerrain(ChunkPos position,LegacyCarvingFilter filter,LegacyTerrainBlender blender,
+            SurfaceTerrain.QuartLookup quartLookup,ChunkRetrogen retrogen) {
+        requireBounds(position);
+        var adjustment=starts==null?null:new StructureReferences(assets,starts,position.x(),position.z()).adjustment();
+        NoiseTerrain.DensityAdjustment density=adjustment==null||adjustment.affected()==null?null:adjustment::value;
+        if(retrogen!=null) return terrain.blendedRetrogen(position.x(),position.z(),level,retrogen,density,filter,blender,quartLookup);
+        return terrain.blendedChunk(position.x(),position.z(),level,density,filter,blender,quartLookup);
+    }
+
     private NoiseTerrain.Chunk terrain(ChunkPos position,StructureReferences refs) {
         var adjustment=refs==null?null:refs.adjustment();
         return terrain.chunk(position.x(),position.z(),level,

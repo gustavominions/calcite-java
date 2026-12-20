@@ -483,6 +483,10 @@ public final class ChunkDistanceManager {
     List<Long> ticketChunks() { return tickets.chunks(false); }
     /** Snapshot of a chunk's active tickets in insertion order. */
     public List<Ticket> ticketsAt(long chunk) { return tickets.tickets(chunk,false); }
+    /** Simulation anchors for the region layout at the owner barrier. */
+    public List<calcite.runtime.RegionLayout.Ticket> regionAnchors(int dimension) {
+        return tickets.anchors(dimension);
+    }
     Map<Long,Long> simulationLevels() { return simulated.values; }
     Map<Long,Long> spawnLevels() { return natural.values; }
     Map<Long,Long> playerLevels() { return playerLevels.values; }

@@ -11,6 +11,7 @@ import calcite.game.PlayerItemUse;
 import calcite.game.PlayInventoryBinding;
 import calcite.game.StockConsumables;
 import calcite.wire.PlayContainerPackets;
+import calcite.wire.PlayContainerButtonPackets;
 import calcite.wire.PlayCraftingTablePackets;
 import calcite.wire.PlayHeldInputPackets;
 import calcite.wire.PlayItemUsePackets;
@@ -45,11 +46,17 @@ public final class StockPlayInventoryOwner {
     private final StockCraftingRecipes catalog;
     private Table table;
     private Storage storage;
+    private Station station;
     private int nextContainer;
     private Stack cursor;
     private int selected;
     private PlayerStatistics statistics;
     private Consumer<CraftReceipt> craftReceipts;
+    private Consumer<Integer> stationExperience = amount -> {};
+
+    void bindStationExperience(Consumer<Integer> receiver) {
+        check();stationExperience=Objects.requireNonNull(receiver);
+    }
 
     record CraftReceipt(String recipe,List<Stack> grid,boolean special) {}
     void bindCraftReceipts(Consumer<CraftReceipt> receiver) {
@@ -283,7 +290,7 @@ public final class StockPlayInventoryOwner {
 
     void broadcastCommandInventory(Consumer<byte[]> output)throws ProtocolException {
         check();
-        if(table!=null||storage!=null)broadcastTable(output);else ingress.broadcast(output);
+        if(table!=null||storage!=null||station!=null)broadcastTable(output);else ingress.broadcast(output);
     }
     /** Apply mending to equipped damaged stacks, returning the XP left to award. */
     int repairExperience(int amount) {
@@ -377,11 +384,14 @@ public final class StockPlayInventoryOwner {
     }
     record MilkPlan(Stack result,boolean change,boolean overflow,Runnable commit) {}
     MilkPlan prepareMilkBucket(int hand,Stack observed,boolean creative){
+        return prepareFilledContainer(hand,observed,creative,"minecraft:bucket","minecraft:milk_bucket");
+    }
+    MilkPlan prepareFilledContainer(int hand,Stack observed,boolean creative,String input,String output){
         check();
         int selectedBefore=selected,slot=hand==1?45:36+selectedBefore;
         if(observed==null||!Objects.equals(inventory.menuSlot(slot),observed)
-                ||observed.item()!=StockItemData.id("minecraft:bucket"))return null;
-        var milk=new Stack(StockItemData.id("minecraft:milk_bucket"),1,List.of());
+                ||observed.item()!=StockItemData.id(input))return null;
+        var milk=new Stack(StockItemData.id(output),1,List.of());
         if(creative)for(int n=5;n<PlayerInventory.MENU_SLOTS;n++){
             if(sameItemAndComponents(inventory.menuSlot(n),milk))return new MilkPlan(milk,false,false,()->{});
         }
@@ -476,9 +486,10 @@ public final class StockPlayInventoryOwner {
         private final boolean keep;
         private final Table oldTable;
         private final Storage oldStorage;
+        private final Station oldStation;
         private boolean committed,progressCompleted;
         DeathPlan(boolean keep)throws ProtocolException {
-            this.keep=keep;before=inventory.snapshot(selected);oldTable=table;oldStorage=storage;
+            this.keep=keep;before=inventory.snapshot(selected);oldTable=table;oldStorage=storage;oldStation=station;
             var transientStock=new ArrayList<Stack>();
             if(cursor!=null)transientStock.add(cursor);
             if(table==null){for(int i=1;i<=4;i++)if(inventory.menuSlot(i)!=null)transientStock.add(inventory.menuSlot(i));}
@@ -500,7 +511,7 @@ public final class StockPlayInventoryOwner {
         }
         List<Stack> drops(){return drops;}
         void commit(Consumer<byte[]> send){
-            check();if(committed||table!=oldTable||storage!=oldStorage||!before.equals(inventory.snapshot(selected)))
+            check();if(committed||table!=oldTable||storage!=oldStorage||station!=oldStation||!before.equals(inventory.snapshot(selected)))
                 throw new IllegalStateException("death inventory changed");
             committed=true;
             for(int n=0;n<PlayerInventory.SLOTS;n++)inventory.setSlot(n,selected,null);
@@ -509,6 +520,7 @@ public final class StockPlayInventoryOwner {
             for(int n=0;n<=4;n++)inventory.setMenuSlot(n,null);
             if(table!=null){send.accept(PlayContainerPackets.writeClientboundClose(table.id));table=null;}
             if(storage!=null){send.accept(PlayContainerPackets.writeClientboundClose(storage.id));storage=null;}
+            if(station!=null){send.accept(PlayContainerPackets.writeClientboundClose(station.id));station=null;}
             cursor=null;send.accept(contentPacket());
         }
         void completeProgress(){
@@ -592,16 +604,19 @@ public final class StockPlayInventoryOwner {
         }
         if (table != null && !closeTable()) throw new IOException("inventory has no room for the crafting table grid");
         if (storage != null && !closeStorage()) throw new IOException("cannot return storage cursor");
+        if (station != null && !closeStation()) throw new IOException("cannot return station cursor");
         if (!returnTransient()) throw new IOException("inventory close cannot return all cursor and crafting stock");
         lease.drainedSelectedStock(source, close, inventory, cursor, selected);
     }
     void drained(calcite.world.SavedWorldStart.PlayerSession lease,calcite.wire.LoginConfigurationSession.Result source,
-                 BoundedPlayTranscript.CloseInfo close,StockPlayVitals vitals)throws IOException {
+                 BoundedPlayTranscript.CloseInfo close,StockPlayVitals vitals,
+                 PreparedSavedRecipeBook savedBook,PreparedFreshRecipeBook freshBook)throws IOException {
         check();
         if (table != null && !closeTable()) throw new IOException("inventory has no room for the crafting table grid");
         if (storage != null && !closeStorage()) throw new IOException("cannot return storage cursor");
+        if (station != null && !closeStation()) throw new IOException("cannot return station cursor");
         if(!returnTransient())throw new IOException("inventory close cannot return all cursor and crafting stock");
-        lease.drainedLiveStock(source,close,inventory,cursor,selected,vitals);
+        lease.drainedLiveStockWithBook(source,close,inventory,cursor,selected,vitals,savedBook,freshBook);
     }
     private boolean returnTransient() throws ProtocolException {
         var transientStacks = new ArrayList<Stack>();
@@ -687,7 +702,7 @@ public final class StockPlayInventoryOwner {
     /** Open a table only with a clean player grid. The validity check remains bound to the clicked block. */
     boolean openTable(BooleanSupplier valid, Consumer<byte[]> send) throws ProtocolException {
         check();
-        if (table != null || storage != null || cursor != null || !ready.getAsBoolean() || !valid.getAsBoolean()) return false;
+        if (table != null || storage != null || station != null || cursor != null || !ready.getAsBoolean() || !valid.getAsBoolean()) return false;
         for (int n = 0; n <= 4; n++) if (inventory.menuSlot(n) != null) return false;
         nextContainer = nextContainer % 100 + 1;
         table = new Table(nextContainer, valid);
@@ -695,12 +710,12 @@ public final class StockPlayInventoryOwner {
         table.withOutput(send, table.menu::initialize);
         return true;
     }
-    boolean tableOpen() { check(); return table != null || storage != null; }
+    boolean tableOpen() { check(); return table != null || storage != null || station != null; }
 
     boolean openStorage(LivePlayWorld world,List<calcite.game.BlockPos> parts,StockStorageMenu.Kind kind,
                         BooleanSupplier valid,Consumer<byte[]> send) throws ProtocolException {
         check();
-        if(table!=null||storage!=null||cursor!=null||!ready.getAsBoolean()||!valid.getAsBoolean())return false;
+        if(table!=null||storage!=null||station!=null||cursor!=null||!ready.getAsBoolean()||!valid.getAsBoolean())return false;
         for(int n=0;n<=4;n++)if(inventory.menuSlot(n)!=null)return false;
         StockStorageMenu contents;
         try { contents=new StockStorageMenu(world,parts,kind,held()); }
@@ -712,8 +727,224 @@ public final class StockPlayInventoryOwner {
         return true;
     }
 
+    boolean openStation(LiveStockStations stations,calcite.game.BlockPos pos,StockStationMenu.Kind kind,
+                        BooleanSupplier valid,Consumer<byte[]> send)throws ProtocolException {
+        check();
+        if(table!=null||storage!=null||station!=null||cursor!=null||!ready.getAsBoolean()||!valid.getAsBoolean())return false;
+        for(int n=0;n<=4;n++)if(inventory.menuSlot(n)!=null)return false;
+        var contents=kind.virtual()?stations.virtual(kind):stations.menu(pos).orElse(null);
+        if(contents==null||contents.kind()!=kind)return false;
+        nextContainer=nextContainer%100+1;
+        station=new Station(nextContainer,stations,pos,contents,valid);
+        send.accept(kind.open(nextContainer));
+        station.withOutput(send,()->{station.menu.initialize();station.sendData();});
+        return true;
+    }
+
+    void receiveButton(int id,byte[] body,Consumer<byte[]> send)throws ProtocolException {
+        check();
+        var click=PlayContainerButtonPackets.read(body);
+        if(station==null)return;
+        if(!station.live()){closeStationAndNotify(send);return;}
+        if(click.container()!=station.id||!ready.getAsBoolean()||spectatorMode())return;
+        if(station.contents.select(click.button())) {
+            station.save();
+            station.withOutput(send,()->{station.menu.broadcast();station.sendData();});
+        }
+    }
+    private boolean closeStation()throws ProtocolException {
+        if(cursor!=null&&!returnStacks(List.of(cursor)))return false;
+        cursor=null;
+        menu.takeSharedInventoryView(station.menu,station.start());
+        station=null;
+        return true;
+    }
+    private void closeStationAndNotify(Consumer<byte[]> send)throws ProtocolException {
+        int id=station.id;
+        if(closeStation())send.accept(PlayContainerPackets.writeClientboundClose(id));
+        else station.withOutput(send,station.menu::sendAll);
+    }
+    private void receiveStation(int id,byte[] body,Consumer<byte[]> send)throws ProtocolException {
+        if(id==PlayContainerPackets.CLOSE_ID) {
+            if(PlayContainerPackets.readClose(body)==station.id&&!closeStation()) {
+                send.accept(station.contents.kind().open(station.id));
+                station.withOutput(send,()->{station.menu.sendAll();station.resetData();station.sendData();});
+            }
+            return;
+        }
+        if(!station.live()){closeStationAndNotify(send);return;}
+        station.withOutput(send,()->{station.binding.click(body);station.sendData();});
+        station.save();
+    }
+
+    /** Station slots are shared with the world for block entities and private for workstations. */
+    private final class Station implements InventoryMenu.World<Stack>,ContainerShiftTransfer.Slots<Stack> {
+        final int id;
+        final LiveStockStations stations;
+        final calcite.game.BlockPos pos;
+        final StockStationMenu contents;
+        final BooleanSupplier valid;
+        final InventoryMenu<Stack> menu;
+        final PlayInventoryBinding<Stack> binding;
+        Consumer<byte[]> output;
+        int[] sentData;
+        Station(int id,LiveStockStations stations,calcite.game.BlockPos pos,StockStationMenu contents,BooleanSupplier valid) {
+            this.id=id;this.stations=stations;this.pos=pos;this.contents=contents;this.valid=valid;
+            menu=new InventoryMenu<>(this,0,id);
+            binding=new PlayInventoryBinding<>(menu,new PlayContainerPackets.Bounds(items.itemCount(),items.componentCount()));
+        }
+        @FunctionalInterface interface Operation { void run()throws ProtocolException; }
+        void withOutput(Consumer<byte[]> sink,Operation operation)throws ProtocolException {
+            if(output!=null)throw new IllegalStateException("nested station output");
+            output=Objects.requireNonNull(sink);
+            try{operation.run();}finally{output=null;}
+        }
+        boolean live() {
+            return valid.getAsBoolean()&&(contents.kind().virtual()||stations.menu(pos).orElse(null)==contents);
+        }
+        void save() {
+            if(contents.kind().virtual())return;
+            try {
+                if(!stations.save(pos))throw new IllegalStateException("station changed during interaction");
+            } catch(IOException failure){throw new UncheckedIOException(failure);}
+        }
+        int start(){return contents.size();}
+        void resetData(){sentData=null;}
+        void sendData() {
+            int[] data=contents.kind()==StockStationMenu.Kind.STONECUTTER?new int[]{contents.selected()}:contents.data();
+            for(int n=0;n<data.length;n++)if(sentData==null||n>=sentData.length||data[n]!=sentData[n])
+                output.accept(PlayContainerPackets.writeDataSlot(new PlayContainerPackets.DataSlotUpdate(id,(short)n,(short)data[n])));
+            sentData=data;
+        }
+        @Override public int menuSize(){return start()+36;}
+        @Override public boolean resultSlot(int n){return n==contents.resultSlot();}
+        @Override public boolean ready(){return ready.getAsBoolean()&&valid.getAsBoolean();}
+        @Override public boolean spectator(){return spectatorMode();}
+        @Override public boolean infiniteMaterials(){return creativeMode();}
+        @Override public void acted(){}
+        @Override public Stack slot(int n) {
+            return n>=0&&n<start()?contents.slot(n):n>=start()&&n<start()+36?inventory.menuSlot(9+n-start()):
+                    n==start()+36?inventory.menuSlot(45):null;
+        }
+        @Override public Stack get(int n){return slot(n);}
+        @Override public void setSlot(int n,Stack s) {
+            if(n>=0&&n<start())contents.setSlot(n,s);
+            else if(n>=start()&&n<start()+36)inventory.setMenuSlot(9+n-start(),s);
+            else if(n==start()+36)inventory.setMenuSlot(45,s);
+        }
+        @Override public void setByPlayer(int n,Stack s){setSlot(n,s);}
+        @Override public void replace(int n,Stack s){setSlot(n,s);}
+        @Override public void changed(int n){}
+        @Override public Stack carried(){return cursor;}
+        @Override public void setCarried(Stack s){cursor=s;}
+        @Override public Stack withCount(Stack s,int count){return new Stack(s.item(),count,s.patch());}
+        @Override public int count(Stack s){return s.count();}
+        @Override public boolean sameStack(Stack a,Stack b){return sameMenuStack(a,b);}
+        @Override public boolean sameComponents(Stack a,Stack b){return sameMenuComponents(a,b);}
+        @Override public boolean sameItem(Stack a,Stack b){return a.item()==b.item();}
+        @Override public boolean stackable(Stack s){return menuStackable(s);}
+        @Override public boolean quickMoveStackable(Stack s){return menuStackable(s);}
+        @Override public boolean mayPickup(int n){return n>=0&&n<=start()+36;}
+        @Override public boolean mayPlace(int n,Stack s){
+            return n>=0&&n<=start()+36&&(n>=start()||contents.mayPlace(n,s));
+        }
+        @Override public boolean ordinaryPickup(int n){return mayPickup(n);}
+        @Override public boolean ordinarySwapSlot(int n){return mayPickup(n);}
+        @Override public boolean mayQuickCraft(int n,Stack s){return n<menuSize()&&mayPlace(n,s);}
+        @Override public int itemMaximum(Stack s){return items.effective(s,Component.MAX_STACK_SIZE) instanceof NumberValue n?n.value():1;}
+        @Override public int slotMaximum(int n,Stack s){return n>=0&&n<start()?contents.maximum(n,s):itemMaximum(s);}
+        @Override public int maximum(int n,Stack s){return slotMaximum(n,s);}
+        @Override public PlayContainerPackets.HashedStack hashVisible(Stack s){
+            try{return StockItemData.hashVisiblePlay(s);}catch(ProtocolException failure){throw new UncheckedIOException(failure);}
+        }
+        @Override public boolean fitsItemEntity(Stack s){return canThrow();}
+        @Override public boolean commitCursorThrow(Stack s){return throwCursor(s);}
+        @Override public boolean commitSlotThrow(int n,Stack before,Stack taken,Stack rest){return throwSlot(this,n,before,taken,rest);}
+        @Override public void cursorThrown(Stack s){countDrop(s);}
+        @Override public void sendFull(int state,List<Stack> slots,Stack carried){
+            output.accept(encode(()->PlayContainerPackets.writeContent(
+                    new PlayContainerPackets.ContentUpdate<>(id,state,slots,carried),items.stockMapCodec())));
+        }
+        @Override public void sendSlot(int state,int n,Stack s){
+            output.accept(encode(()->PlayContainerPackets.writeSlot(
+                    new PlayContainerPackets.SlotUpdate<>(id,state,(short)n,s),items.stockMapCodec())));
+        }
+        @Override public void sendCursor(Stack s){output.accept(encode(()->PlayContainerPackets.writeCursor(s,items.stockMapCodec())));}
+        @Override public void taken(int n,Stack stack) {
+            if(n!=contents.resultSlot())return;
+            if(contents.kind().furnace()) {
+                var cooked=contents.claimCooked(java.util.concurrent.ThreadLocalRandom.current());
+                if(cooked.experience()>0)stationExperience.accept((int)cooked.experience());
+            } else {
+                var receipt=contents.onTake(n);
+                if(receipt!=null) {
+                    countCraft(stack,stack.count());
+                    if(craftReceipts!=null)craftReceipts.accept(new CraftReceipt(receipt.recipe(),receipt.inputs(),false));
+                }
+            }
+        }
+        private int move(Stack stack,int left,List<Integer> targets) {
+            if(menuStackable(stack))for(int n:targets) {
+                if(left<=0)break;
+                Stack here=slot(n);
+                if(here==null||!mayPlace(n,stack)||!sameComponents(here,stack))continue;
+                int count=Math.min(left,Math.min(itemMaximum(stack),slotMaximum(n,stack))-here.count());
+                if(count<=0)continue;
+                setSlot(n,withCount(here,here.count()+count));left-=count;
+            }
+            for(int n:targets) {
+                if(left<=0)break;
+                if(slot(n)!=null||!mayPlace(n,stack))continue;
+                int count=Math.min(left,Math.min(itemMaximum(stack),slotMaximum(n,stack)));
+                if(count>0){setSlot(n,withCount(stack,count));left-=count;}
+            }
+            return left;
+        }
+        @Override public InventoryMenu.ActionOutcome overrideClick(PlayContainerPackets.Header h) {
+            int source=h.slot();
+            if(h.input()==PlayContainerPackets.Input.QUICK_MOVE) {
+                if(source<0||source>=menuSize()||(h.button()!=0&&h.button()!=1))return InventoryMenu.ActionOutcome.DONE;
+                Stack stack=slot(source);
+                if(stack==null||!mayPickup(source))return InventoryMenu.ActionOutcome.DONE;
+                var targets=new ArrayList<Integer>();
+                if(source<start()) {
+                    if(source==contents.resultSlot())for(int n=menuSize()-1;n>=start();n--)targets.add(n);
+                    else for(int n=start();n<menuSize();n++)targets.add(n);
+                } else targets.addAll(contents.quickTargets(stack));
+                int left=move(stack,stack.count(),targets);
+                if(left==stack.count()&&source>=start()) {
+                    targets.clear();
+                    int split=start()+27;
+                    for(int n=source<split?split:start();n<(source<split?menuSize():split);n++)targets.add(n);
+                    left=move(stack,left,targets);
+                }
+                if(left!=stack.count()) {
+                    setSlot(source,left==0?null:withCount(stack,left));
+                    taken(source,withCount(stack,stack.count()-left));
+                }
+                return InventoryMenu.ActionOutcome.DONE;
+            }
+            if(h.input()==PlayContainerPackets.Input.SWAP) {
+                int button=h.button();
+                if(source<0||source>=menuSize()||(button!=40&&(button<0||button>8)))return InventoryMenu.ActionOutcome.DONE;
+                return HotbarSwap.executeFrom(this,source,button==40?start()+36:start()+27+button);
+            }
+            if(h.input()==PlayContainerPackets.Input.THROW&&source>=0&&source<start()) {
+                Stack before=slot(source);
+                if(cursor==null&&before!=null&&mayPickup(source)&&canThrow()) {
+                    int count=h.button()==0?1:before.count();
+                    Stack take=withCount(before,count), rest=count==before.count()?null:withCount(before,before.count()-count);
+                    if(commitSlotThrow(source,before,take,rest))taken(source,take);
+                }
+                return InventoryMenu.ActionOutcome.DONE;
+            }
+            return null;
+        }
+    }
+
     void receiveTable(int id, byte[] body, Consumer<byte[]> send) throws ProtocolException {
         check();
+        if(station!=null) { receiveStation(id,body,send);return; }
         if(storage!=null) { receiveStorage(id,body,send);return; }
         if (table == null) throw new IllegalStateException("crafting table is absent");
         if (id == PlayContainerPackets.CLOSE_ID) {
@@ -729,6 +960,11 @@ public final class StockPlayInventoryOwner {
 
     void broadcastTable(Consumer<byte[]> send) throws ProtocolException {
         check();
+        if(station!=null) {
+            if(!station.live()) { closeStationAndNotify(send);return; }
+            station.withOutput(send,()->{station.menu.broadcast();station.sendData();});
+            return;
+        }
         if(storage!=null) {
             if(!storage.valid.getAsBoolean()) { closeStorageAndNotify(send);return; }
             storage.contents.refresh();

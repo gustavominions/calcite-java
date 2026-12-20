@@ -15,7 +15,13 @@ public final class StockGameRules {
     private record Rule(String name, int initial, boolean number, int low, int high) {
         String show(int value) { return number ? Integer.toString(value) : Boolean.toString(value != 0); }
         Integer parse(String text) {
-            if (!number) return "true".equals(text) ? 1 : "false".equals(text) ? 0 : null;
+            if (!number) {
+                if (text != null && text.length() >= 2
+                        && (text.charAt(0) == '"' || text.charAt(0) == '\'')
+                        && text.charAt(text.length() - 1) == text.charAt(0))
+                    text = text.substring(1, text.length() - 1);
+                return "true".equals(text) ? 1 : "false".equals(text) ? 0 : null;
+            }
             if (text == null || !text.matches("-?[0-9]+")) return null;
             try { int n = Integer.parseInt(text); return n >= low && n <= high ? n : null; }
             catch (NumberFormatException invalid) { return null; }
@@ -105,6 +111,10 @@ public final class StockGameRules {
     public boolean flag(String name) { return value(name) != 0; }
     public String shown(String name) { return RULES.get(name).show(value(name)); }
     public boolean known(String name) { return name != null && RULES.containsKey(name) && enabled(name); }
+    public boolean number(String name) {
+        if (!known(name)) throw new IllegalArgumentException("unknown or disabled game rule: " + name);
+        return RULES.get(name).number();
+    }
     public Integer parse(String name, String text) {
         return known(name) ? RULES.get(name).parse(text) : null;
     }

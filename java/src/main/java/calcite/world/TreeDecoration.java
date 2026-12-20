@@ -58,6 +58,13 @@ final class TreeDecoration {
         three=sizeType.equals("minecraft:three_layers_feature_size");
         trunk=providers.read(raw.get("trunk_provider")); soil=providers.read(raw.get("below_trunk_provider")); leaf=providers.read(raw.get("foliage_provider"));
         base=required(tr,"base_height",0,32);randA=required(tr,"height_rand_a",0,24);randB=required(tr,"height_rand_b",0,24);
+        validateTrunk(tr);
+        if(leafType.equals("minecraft:cherry_foliage_placer")) {
+            TreeDecorators.chance(fo,"wide_bottom_layer_hole_chance");
+            TreeDecorators.chance(fo,"corner_hole_chance");
+            TreeDecorators.chance(fo,"hanging_leaves_chance");
+            TreeDecorators.chance(fo,"hanging_leaves_extension_chance");
+        } else if(leafType.equals("minecraft:poplar_foliage_placer")) TreeDecorators.chance(fo,"side_hole_chance");
         height=switch(leafType) {
             case "minecraft:blob_foliage_placer","minecraft:bush_foliage_placer","minecraft:fancy_foliage_placer",
                     "minecraft:jungle_foliage_placer" -> required(fo,"height",0,16);
@@ -72,8 +79,8 @@ final class TreeDecoration {
                 leafType.equals("minecraft:poplar_foliage_placer")?CarverProviders.integer(fo.get("height"),5,16).sample():null;
         radius=CarverProviders.integer(fo.get("radius"),0,16).sample();
         offset=CarverProviders.integer(fo.get("offset"),0,16).sample();
-        limit=num(size,"limit",0,three?80:81,1); upperLimit=num(size,"upper_limit",0,80,1);
-        lower=num(size,"lower_size",0,16,0); upper=num(size,"upper_size",0,16,1); middle=num(size,"middle_size",0,16,1);
+        limit=num(size,"limit",0,three?80:81,1); upperLimit=three?num(size,"upper_limit",0,80,1):0;
+        lower=num(size,"lower_size",0,16,0); upper=num(size,"upper_size",0,16,1); middle=three?num(size,"middle_size",0,16,1):0;
         clipped=num(size,"min_clipped_height",0,80,81);
         ignoreVines=Boolean.TRUE.equals(raw.get("ignore_vines"));
         replaces=Set.copyOf(facts.resolve("block","#minecraft:replaceable_by_trees"));
@@ -83,11 +90,38 @@ final class TreeDecoration {
         var parsed=new ArrayList<Map<?,?>>();
         for(var item:ClimateRouter.list(raw.get("decorators"))) {
             var dec=SurfaceAssets.map(item);
-            TreeDecorators.validate(dec);
+            TreeDecorators.validate(dec,providers);
             parsed.add(dec);
         }
         decorators=List.copyOf(parsed);
         mossPatch=decorators.stream().anyMatch(d->kind(d).equals("minecraft:pale_moss"))?readMossPatch.get():null;
+    }
+
+    private void validateTrunk(Map<?,?> tr) {
+        switch(trunkType) {
+            case "minecraft:bending_trunk_placer" -> {
+                num(tr,"min_height_for_leaves",1,Integer.MAX_VALUE,1);
+                CarverProviders.integer(tr.get("bend_length"),1,64);
+            }
+            case "minecraft:upwards_branching_trunk_placer" -> {
+                CarverProviders.integer(tr.get("extra_branch_steps"),1,Integer.MAX_VALUE);
+                CarverProviders.integer(tr.get("extra_branch_length"),0,Integer.MAX_VALUE);
+                TreeDecorators.chance(tr,"place_branch_per_log_probability");
+            }
+            case "minecraft:cherry_trunk_placer" -> {
+                CarverProviders.integer(tr.get("branch_count"),1,3);
+                CarverProviders.integer(tr.get("branch_horizontal_length"),2,16);
+                CarverProviders.integer(tr.get("branch_end_offset_from_top"),-16,16);
+                var range=SurfaceAssets.map(tr.get("branch_start_offset_from_top"));
+                int lo=required(range,"min_inclusive",-16,0),hi=required(range,"max_inclusive",-16,0);
+                if(hi<=lo)throw new IllegalArgumentException("cherry branch starts require at least two offsets");
+            }
+            case "minecraft:poplar_trunk_placer" -> {
+                CarverProviders.integer(tr.get("trunk_height_above_branches"),0,8);
+                CarverProviders.integer(tr.get("branch_amount"),1,4);
+            }
+            default -> { }
+        }
     }
 
     boolean place(FeatureRegion world,WorldgenRandom random,Pos p) {

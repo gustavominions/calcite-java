@@ -90,14 +90,20 @@ public final class SurfaceTerrain {
 
     NoiseTerrain.Chunk chunk(int cx,int cz,NoiseTerrain.Level level,NoiseTerrain.Level biomeLevel,
                              Supplier<CarvePlan> carve,NoiseTerrain.DensityAdjustment adjustment,QuartLookup quartLookup) {
+        return chunk(cx,cz,level,biomeLevel,carve,adjustment,quartLookup,null);
+    }
+
+    NoiseTerrain.Chunk chunk(int cx,int cz,NoiseTerrain.Level level,NoiseTerrain.Level biomeLevel,
+                             Supplier<CarvePlan> carve,NoiseTerrain.DensityAdjustment adjustment,QuartLookup quartLookup,
+                             LegacyTerrainBlender blender) {
         SurfaceBiomeEdge.verify(climate,cx,cz,biomeLevel);
-        var from=terrain.chunk(cx,cz,level,adjustment);
+        var from=terrain.chunk(cx,cz,level,adjustment,blender);
         int lo=Math.max(level.minY(),settings.minY());
         int hi=Math.min(level.topExclusive(),settings.minY()+settings.height());
         if(hi<=lo) return from;
         CarvePlan plan=carve==null?null:carve.get();
         if(plan!=null&&plan.mask.size()==0) plan=null;
-        var carvedFluids=plan==null?null:terrain.carveFluids(cx<<4,lo,cz<<4,hi);
+        var carvedFluids=plan==null?null:terrain.carveFluids(cx<<4,lo,cz<<4,hi,blender);
         if(missingRuleNoise!=null) throw new IllegalStateException(
                 "Missing element ResourceKey[minecraft:worldgen/noise / "+missingRuleNoise+"]");
         int n=level.height()*256;
@@ -114,6 +120,7 @@ public final class SurfaceTerrain {
         Map<BiomeZoom.Quart,String> biomes=new HashMap<>();
         // As the original material run does, read block biomes through the quart zoom.
         var context=density.context();
+        context.blendAccess(blender);
         var preliminaryVolume=new TerrainNoise.Volume(16,1,16,cx<<4,0,cz<<4,1,1,1);
         var c=new Cursor(context,biomes,biomeLevel.minY()>>2,(biomeLevel.topExclusive()-1)>>2,quartLookup,preliminaryVolume);
         int[] ceiling=new int[hi-lo];

@@ -39,6 +39,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.function.IntFunction;
 import java.util.zip.ZipFile;
 import java.util.zip.ZipInputStream;
 
@@ -106,8 +107,9 @@ public final class StockCraftingRecipes {
                 String kind = string(fields.get("type"));
                 String path = document.getKey();
                 String id = "minecraft:"+path.substring(ROOT.length(),path.length()-5);
-                String specialId = kind.startsWith("minecraft:crafting_special_")
-                        || kind.equals("minecraft:crafting_decorated_pot") ? id : null;
+                // Computed recipes also include non-special serializers such as transmute.
+                // Keep their keys so the owner can account for a successful craft.
+                String specialId = id;
                 if (kind.equals("minecraft:crafting_special_firework_rocket")) {
                     dynamic.add(new DynamicEntry(specialId,new Rocket(ingredient(fields.get("shell"), tags), ingredient(fields.get("fuel"), tags),
                             ingredient(fields.get("star"), tags), result(fields.get("result")))));
@@ -133,6 +135,13 @@ public final class StockCraftingRecipes {
                 }
                 if (kind.equals("minecraft:crafting_special_bannerduplicate")) {
                     dynamic.add(new DynamicEntry(specialId,new BannerCopy(ingredient(fields.get("banner"),tags),result(fields.get("result")))));
+                    continue;
+                }
+                if (kind.equals("minecraft:crafting_special_mapextending")) {
+                    var map = ingredient(fields.containsKey("map") ? fields.get("map") : "minecraft:filled_map", tags);
+                    var material = ingredient(fields.containsKey("material") ? fields.get("material") : "minecraft:paper", tags);
+                    Stack output = fields.containsKey("result") ? result(fields.get("result")) : null;
+                    dynamic.add(new DynamicEntry(specialId, new MapExtending(map, material, output)));
                     continue;
                 }
                 if (kind.equals("minecraft:crafting_special_shielddecoration")) {
@@ -222,8 +231,14 @@ public final class StockCraftingRecipes {
     public int unsupportedOrdinaryRecipes() { return unsupported; }
 
     Computed<Stack> computed(List<Stack> grid) {
+        return computed(grid, grid.size() == 9 ? 3 : 2, grid.size() == 9 ? 3 : 2, ignored -> null);
+    }
+
+    Computed<Stack> computed(List<Stack> grid, int width, int height, IntFunction<Integer> mapScales) {
         for (DynamicEntry entry : dynamic) {
-            Stack result = entry.recipe().make(grid);
+            Stack result = entry.recipe() instanceof MapExtending map
+                    ? StockMapExtending.make(grid, width, height, map.map(), map.material(), map.result(), mapScales)
+                    : entry.recipe().make(grid);
             if (result != null) return new Computed<>(result,entry.specialId());
         }
         return null;
@@ -231,6 +246,10 @@ public final class StockCraftingRecipes {
 
     private interface Dynamic { Stack make(List<Stack> grid); }
     private record DynamicEntry(String specialId,Dynamic recipe) {}
+
+    private record MapExtending(Ingredient<Stack> map, Ingredient<Stack> material, Stack result) implements Dynamic {
+        public Stack make(List<Stack> grid) { return null; }
+    }
 
     Stack retainedBanner(Stack stack,List<Stack> grid) {
         for (DynamicEntry entry:dynamic) {

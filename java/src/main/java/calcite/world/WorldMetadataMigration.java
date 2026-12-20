@@ -28,6 +28,15 @@ final class WorldMetadataMigration {
     private WorldMetadataMigration() {}
 
     static void open(Path world, boolean preflight) throws IOException {
+        open(world, preflight, false);
+    }
+
+    /** Called only on a newly created private copy after its legacy layout has been relocated. */
+    static void openRelocatedCopy(Path world) throws IOException {
+        open(world, false, true);
+    }
+
+    private static void open(Path world, boolean preflight, boolean relocatedCopy) throws IOException {
         var levelImage=WorldTimeFiles.Image.capture(world.resolve("level.dat"));
         var document=WorldTimeFiles.document(levelImage);
         if (!(document.tag() instanceof CompoundTag root) || !(root.children().get("Data") instanceof CompoundTag data))
@@ -70,7 +79,7 @@ final class WorldMetadataMigration {
                 next=(CompoundTag)plan.level().children().get("Data");
                 if (!targets.containsKey("data/minecraft/world_gen_settings.dat"))
                     throw new IOException("legacy world has no generation settings to extract");
-                requireOnlyPlannedStorage(world,targets);
+                if (!relocatedCopy) requireOnlyPlannedStorage(world,targets);
             } else {
                 next=PostLayoutWorldFileFix.stampVersion(data,System.currentTimeMillis());
                 Path rulesPath=world.resolve(SavedGameRulesFileFix.PATH);

@@ -1,0 +1,667 @@
+package calcite.plugin;
+
+import calcite.plugin.CalciteV1Catalog;
+import calcite.plugin.CalciteV1Chat;
+import calcite.plugin.CalciteV1AdmissionView;
+import calcite.plugin.CalciteV1JoinQuit;
+import calcite.plugin.CalciteV1PlayerView;
+import calcite.plugin.CalciteV1Core;
+import calcite.plugin.CalciteV1EndpointSession;
+import calcite.plugin.CalciteV1EventRegistration;
+import calcite.plugin.CalciteV1WorldBlocks;
+import calcite.wire.NbtCodec;
+
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+
+/**
+ * Explicit owner-thread host for operator-supplied ABI modules. Routes global
+ * read-only built-ins and global tasks to the same endpoints that ran on_load.
+ */
+public final class CalciteV1CohortHost implements AutoCloseable {
+    private static final int EVENT = 0, TASK = 2, TICK_START = 39, TICK_END = 40,
+            SERVER_STARTED = 42, SERVER_STOPPING = 43;
+    private static final byte[] EMPTY = new byte[0];
+
+    public record Delivery(String plugin, int kind, long target, int status, byte[] output,
+                           List<CalciteV1Core.Log> logs, Optional<String> fault) {
+        public Delivery {
+            output = output.clone(); logs = List.copyOf(logs); Objects.requireNonNull(fault);
+        }
+        @Override public byte[] output() { return output.clone(); }
+    }
+
+    public record CommandDelivery(int status, List<CalciteV1Commands.Reply> replies, List<CalciteV1Core.Log> logs) {
+        public CommandDelivery { replies = List.copyOf(replies); logs = List.copyOf(logs); }
+    }
+
+    private record Loaded(CalciteV1ModuleSession module, CalciteV1EventRegistration.Plan plan) {
+        CalciteV1EndpointSession endpoint() {
+            if (module.faultLimitReached()) throw new IllegalStateException("plugin fault limit reached");
+            return module.session();
+        }
+        void close() { module.close(); }
+    }
+    private final Thread owner = Thread.currentThread();
+    private final CalciteV1EndpointSession.Services services;
+    private final Map<String, Loaded> plugins = new LinkedHashMap<>();
+    private long nextSubscription, now, lastTick = -1;
+    private boolean tickOpen;
+    private boolean started, busy, closed;
+
+    /** The caller owns the services and must use them on this thread. */
+    public CalciteV1CohortHost(CalciteV1EndpointSession.Services services) {
+        this.services = Objects.requireNonNull(services);
+    }
+
+    /** Load an admitted backend in caller-supplied order. */
+    public Delivery loadTrusted(String id, long granted, long features,
+            CalciteV1PluginRuntime.Factory factory, long tick) throws IOException {
+        idle();
+        if (started || plugins.containsKey(id) || tick < now)
+            throw new IllegalStateException("invalid load phase, duplicate plugin, or decreasing tick");
+        if (id == null || !id.matches("[a-z][a-z0-9_-]{0,63}") || id.equals("minecraft") || id.equals("calcite"))
+            throw new IllegalArgumentException("invalid plugin ID");
+        busy = true;
+        CalciteV1ModuleSession module = null;
+        try {
+            module = CalciteV1ModuleSession.open(id, granted, features, factory,
+                    new CalciteV1EventRegistration.Binding(nextSubscription, Map.of()), services);
+            var result = module.session().load(tick);
+            now = tick;
+            if (result.status() >= 0) {
+                var plan = module.session().registrations().orElseThrow();
+                nextSubscription = plan.nextSubscription();
+                plugins.put(id, new Loaded(module, plan));
+                module = null;
+            }
+            return delivery(id, -1, 0, result);
+        } finally {
+            try { if (module != null) module.close(); }
+            finally { busy = false; }
+        }
+    }
+
+    public List<Delivery> start(long tick) {
+        idle();
+        if (started || tick < now) throw new IllegalStateException("invalid start phase or decreasing tick");
+        busy = true;
+        try {
+            started = true; now = tick;
+            return dispatch(SERVER_STARTED, emptyFrame(), tick);
+        } finally { busy = false; }
+    }
+
+    /** Convenience for callers without a separate simulation phase. */
+    public List<Delivery> tick(long tick, long gameTime) {
+        var deliveries = new ArrayList<>(beginTick(tick, gameTime));
+        deliveries.addAll(endTick(tick, gameTime));
+        return List.copyOf(deliveries);
+    }
+
+    /** Begin before world and player simulation. */
+    public List<Delivery> beginTick(long tick, long gameTime) {
+        idle();
+        if (!started || tickOpen || tick <= lastTick || tick < now) throw new IllegalStateException("invalid tick");
+        busy = true;
+        try {
+            now = lastTick = tick;
+            tickOpen = true;
+            var deliveries = new ArrayList<Delivery>();
+            byte[] frame = tickFrame(gameTime);
+            deliveries.addAll(dispatch(TICK_START, frame, tick));
+            for (long id : services.tasks().ready(tick)) {
+                var due = services.tasks().takeDue(tick, id);
+                if (due.isEmpty()) continue;
+                var firing = due.get();
+                if (!plugins.containsKey(firing.plugin())) continue;
+                deliveries.add(call(firing.plugin(), TASK, Integer.toUnsignedLong(firing.callbackBits()), firing.captures(), tick));
+            }
+            return List.copyOf(deliveries);
+        } finally { busy = false; }
+    }
+
+    /** End after world and player simulation. */
+    public List<Delivery> endTick(long tick, long gameTime) {
+        idle();
+        if (!started || !tickOpen || tick != lastTick || tick < now) throw new IllegalStateException("invalid tick end");
+        busy = true;
+        try {
+            tickOpen = false;
+            return dispatch(TICK_END, tickFrame(gameTime), tick);
+        } finally { busy = false; }
+    }
+
+    /** Dispatch a trusted, pre-encoded NBT frame for a read-only global built-in. */
+    public List<Delivery> dispatchGlobal(int event, byte[] frame, long tick) {
+        idle();
+        if (!started || tick < now) throw new IllegalStateException("invalid dispatch phase or decreasing tick");
+        if (event < 0 || event >= CalciteV1Catalog.EVENTS.size()) throw new IllegalArgumentException("unknown event");
+        var type = CalciteV1Catalog.EVENTS.get(event);
+        if ((type.scopesMask() & 2) == 0 || type.cancellable() || type.fields().stream().anyMatch(CalciteV1Catalog.Field::mutable))
+            throw new IllegalArgumentException("event requires a different scope or editable event binding");
+        if (Objects.requireNonNull(frame).length > 65_536) throw new IllegalArgumentException("input exceeds one page");
+        busy = true;
+        try { now = tick; return dispatch(event, frame.clone(), tick); }
+        finally { busy = false; }
+    }
+
+    private List<Delivery> dispatch(int event, byte[] frame, long tick) {
+        var plans = plugins.values().stream().map(Loaded::plan).toList();
+        var active = CalciteV1EventRegistration.activeBuiltIns(plans, Set.copyOf(plugins.keySet()));
+        var results = new ArrayList<Delivery>();
+        for (var route : active.routes(event)) {
+            if (plugins.containsKey(route.plugin())) results.add(call(route.plugin(), EVENT, route.target(), frame, tick));
+        }
+        return List.copyOf(results);
+    }
+
+    boolean listensForChat() {
+        return plugins.values().stream().anyMatch(p->p.plan().eventMasks().getOrDefault(10L,0)!=0);
+    }
+
+    public CalciteV1Chat.Decision chat(CalciteV1AdmissionView.Region region,CalciteV1PlayerView players,
+            long subject,String message,CalciteV1Chat.Decision initial,long tick) {
+        idle();
+        if(!started||tick<now)throw new IllegalStateException("invalid chat phase");
+        busy=true;
+        try{
+            now=tick;var decision=initial;
+            var plans=plugins.values().stream().map(Loaded::plan).toList();
+            var routes=CalciteV1EventRegistration.activeBuiltIns(plans,Set.copyOf(plugins.keySet())).routes(10);
+            for(var route:routes){
+                var loaded=plugins.get(route.plugin());if(loaded==null)continue;
+                try{
+                    int mask=loaded.plan().eventMasks().get(10L);
+                    decision=loaded.endpoint().chat(region,players,subject,message,decision,route.priority(),mask,tick);
+                }catch(RuntimeException failure){
+                    if(failure instanceof CalciteV1WorldBlocks.CommitFailure)throw failure;
+                    plugins.remove(route.plugin());
+                    try{loaded.close();}catch(RuntimeException closeFailure){failure.addSuppressed(closeFailure);}
+                    System.err.println("plugin "+route.plugin()+" failed: "+failure);
+                }
+            }
+            return decision;
+        }finally{busy=false;}
+    }
+
+    boolean listensForConsumption() {
+        return plugins.values().stream().anyMatch(p->p.plan().eventMasks().getOrDefault(18L,0)!=0);
+    }
+
+    public boolean cancelConsumption(CalciteV1AdmissionView.Region region,CalciteV1PlayerView players,long subject,
+            NbtCodec.CompoundTag item,long tick) {
+        idle();
+        if(!started||tick<now)throw new IllegalStateException("invalid item use phase");
+        busy=true;
+        try {
+            now=tick;boolean cancelled=false;
+            var plans=plugins.values().stream().map(Loaded::plan).toList();
+            var routes=CalciteV1EventRegistration.activeBuiltIns(plans,Set.copyOf(plugins.keySet())).routes(18);
+            for(var route:routes){
+                var loaded=plugins.get(route.plugin());
+                if(loaded==null)continue;
+                try{
+                    int mask=loaded.plan().eventMasks().get(18L);
+                    cancelled=loaded.endpoint().cancelConsumption(region,players,subject,item,route.priority(),mask,cancelled,tick);
+                }catch(RuntimeException failure){
+                    if(failure instanceof CalciteV1WorldBlocks.CommitFailure)throw failure;
+                    plugins.remove(route.plugin());
+                    try{loaded.close();}catch(RuntimeException closeFailure){failure.addSuppressed(closeFailure);}
+                    System.err.println("plugin "+route.plugin()+" failed: "+failure);
+                }
+            }
+            return cancelled;
+        }finally{busy=false;}
+    }
+
+    boolean listensForHeldSelection() {
+        return plugins.values().stream().anyMatch(p->p.plan().eventMasks().getOrDefault(55L,0)!=0);
+    }
+
+    public boolean cancelHeldSelection(CalciteV1AdmissionView.Region region,CalciteV1PlayerView players,
+            long subject,int previous,int requested,long tick) {
+        idle();
+        if(!started||tick<now)throw new IllegalStateException("invalid held selection phase");
+        busy=true;
+        try {
+            now=tick;boolean cancelled=false;
+            var plans=plugins.values().stream().map(Loaded::plan).toList();
+            var routes=CalciteV1EventRegistration.activeBuiltIns(plans,Set.copyOf(plugins.keySet())).routes(55);
+            for(var route:routes) {
+                var loaded=plugins.get(route.plugin());
+                if(loaded==null)continue;
+                try {
+                    int mask=loaded.plan().eventMasks().get(55L);
+                    cancelled=loaded.endpoint().cancelHeldSelection(region,players,subject,previous,requested,
+                            route.priority(),mask,cancelled,tick);
+                }catch(RuntimeException failure){
+                    if(failure instanceof CalciteV1WorldBlocks.CommitFailure)throw failure;
+                    plugins.remove(route.plugin());
+                    try{loaded.close();}catch(RuntimeException closeFailure){failure.addSuppressed(closeFailure);}
+                    System.err.println("plugin "+route.plugin()+" failed: "+failure);
+                }
+            }
+            return cancelled;
+        }finally{busy=false;}
+    }
+
+    public void resourcePackStatus(CalciteV1AdmissionView.Net connection,
+            calcite.wire.ConfigurationPackets.ResourcePackReply reply, long tick) {
+        idle();
+        if (!started || tick < now) throw new IllegalStateException("invalid resource-pack phase");
+        busy = true;
+        try {
+            now = tick;
+            var plans = plugins.values().stream().map(Loaded::plan).toList();
+            var routes = CalciteV1EventRegistration.activeBuiltIns(plans, Set.copyOf(plugins.keySet())).routes(57);
+            for (var route : routes) {
+                var loaded = plugins.get(route.plugin());
+                if (loaded == null) continue;
+                try {
+                    loaded.endpoint().resourcePackStatus(connection, reply, route.priority(),
+                            loaded.plan().eventMasks().get(57L), tick);
+                } catch (RuntimeException failure) {
+                    if (failure instanceof CalciteV1WorldBlocks.CommitFailure) throw failure;
+                    plugins.remove(route.plugin());
+                    try { loaded.close(); } catch (RuntimeException closeFailure) { failure.addSuppressed(closeFailure); }
+                    System.err.println("plugin " + route.plugin() + " failed: " + failure);
+                }
+            }
+        } finally { busy = false; }
+    }
+
+    public void resourcePackStatus(CalciteV1AdmissionView.Region region, CalciteV1PlayerView players,
+            long subject, calcite.wire.ConfigurationPackets.ResourcePackReply reply, long tick) {
+        idle();
+        if (!started || tick < now) throw new IllegalStateException("invalid resource-pack phase");
+        busy = true;
+        try {
+            now = tick;
+            var plans = plugins.values().stream().map(Loaded::plan).toList();
+            var routes = CalciteV1EventRegistration.activeBuiltIns(plans, Set.copyOf(plugins.keySet())).routes(57);
+            for (var route : routes) {
+                var loaded = plugins.get(route.plugin());
+                if (loaded == null) continue;
+                try {
+                    loaded.endpoint().resourcePackStatus(region, players, subject, reply, route.priority(),
+                            loaded.plan().eventMasks().get(57L), tick);
+                } catch (RuntimeException failure) {
+                    if (failure instanceof CalciteV1WorldBlocks.CommitFailure) throw failure;
+                    plugins.remove(route.plugin());
+                    try { loaded.close(); } catch (RuntimeException closeFailure) { failure.addSuppressed(closeFailure); }
+                    System.err.println("plugin " + route.plugin() + " failed: " + failure);
+                }
+            }
+        } finally { busy = false; }
+    }
+
+    public boolean listensForMovement(boolean block) {
+        long id = block ? 6L : 50L;
+        return plugins.values().stream().anyMatch(p -> p.plan().eventMasks().getOrDefault(id, 0) != 0);
+    }
+
+    /** Movement runs before the accepted packet is snapped into the live player. */
+    public calcite.game.AuthoritativeMovement.Cancel cancelMovement(CalciteV1AdmissionView.Region region,
+            CalciteV1PlayerView players, long subject, calcite.game.AuthoritativeMovement.Proposed move, long tick) {
+        idle();
+        if (!started || tick < now) throw new IllegalStateException("invalid movement phase");
+        busy = true;
+        try {
+            now = tick;
+            var plans = plugins.values().stream().map(Loaded::plan).toList();
+            var hooks = CalciteV1EventRegistration.activeBuiltIns(plans, Set.copyOf(plugins.keySet()));
+            for (var event : CalciteV1MovementDispatch.Event.values()) {
+                if (event == CalciteV1MovementDispatch.Event.MOVE && !move.changesView()
+                        || event == CalciteV1MovementDispatch.Event.MOVE_BLOCK && !move.crossesBlock()) continue;
+                int id = event == CalciteV1MovementDispatch.Event.MOVE ? 50 : 6;
+                boolean cancelled = false;
+                for (var route : hooks.routes(id)) {
+                    var loaded = plugins.get(route.plugin());
+                    if (loaded == null) continue;
+                    try {
+                        cancelled = loaded.endpoint().cancelMovement(region, players, subject, event, move,
+                                route.priority(), loaded.plan().eventMasks().get((long)id), cancelled, tick);
+                    } catch (RuntimeException failure) {
+                        if (failure instanceof CalciteV1WorldBlocks.CommitFailure) throw failure;
+                        plugins.remove(route.plugin());
+                        try { loaded.close(); } catch (RuntimeException closeFailure) { failure.addSuppressed(closeFailure); }
+                        System.err.println("plugin " + route.plugin() + " failed: " + failure);
+                    }
+                }
+                if (cancelled) return event == CalciteV1MovementDispatch.Event.MOVE
+                        ? calcite.game.AuthoritativeMovement.Cancel.MOVE : calcite.game.AuthoritativeMovement.Cancel.MOVE_BLOCK;
+            }
+            return calcite.game.AuthoritativeMovement.Cancel.NONE;
+        } finally { busy = false; }
+    }
+
+    boolean listensForWorldChange() {
+        return plugins.values().stream().anyMatch(p->p.plan().eventMasks().getOrDefault(8L,0)!=0);
+    }
+
+    public void changedWorld(CalciteV1AdmissionView.Region region,CalciteV1PlayerView players,long subject,
+            long from,long to,long tick) {
+        idle();
+        if(!started||tick<now)throw new IllegalStateException("invalid world change phase");
+        busy=true;
+        try {
+            now=tick;
+            var plans=plugins.values().stream().map(Loaded::plan).toList();
+            var routes=CalciteV1EventRegistration.activeBuiltIns(plans,Set.copyOf(plugins.keySet())).routes(8);
+            for(var route:routes) {
+                var loaded=plugins.get(route.plugin());
+                if(loaded==null)continue;
+                try {
+                    int mask=loaded.plan().eventMasks().get(8L);
+                    loaded.endpoint().changedWorld(region,players,subject,from,to,route.priority(),mask,tick);
+                }catch(RuntimeException failure){
+                    if(failure instanceof CalciteV1WorldBlocks.CommitFailure)throw failure;
+                    plugins.remove(route.plugin());
+                    try{loaded.close();}catch(RuntimeException closeFailure){failure.addSuppressed(closeFailure);}
+                    System.err.println("plugin "+route.plugin()+" failed: "+failure);
+                }
+            }
+        }finally{busy=false;}
+    }
+
+    boolean listensForInteraction() {
+        return plugins.values().stream().anyMatch(p -> p.plan().eventMasks().getOrDefault(13L, 0) != 0);
+    }
+
+    /** Synchronous region decision, in the same priority and load order as global events. */
+    public boolean interactEntity(CalciteV1AdmissionView.Region region, CalciteV1PlayerView players,
+                                  long source, long target, int hand, long tick) {
+        idle();
+        if (!started || tick < now) throw new IllegalStateException("invalid interaction phase");
+        busy = true;
+        try {
+            now = tick;
+            var plans = plugins.values().stream().map(Loaded::plan).toList();
+            var routes = CalciteV1EventRegistration.activeBuiltIns(plans, Set.copyOf(plugins.keySet())).routes(13);
+            boolean cancelled = false;
+            for (var route : routes) {
+                var loaded = plugins.get(route.plugin());
+                if (loaded == null) continue;
+                int mask = loaded.plan().eventMasks().get(13L);
+                try {
+                    var result = loaded.endpoint().interactEntity(region, players, source, target, hand,
+                            route.priority(), mask, cancelled, tick);
+                    if (result.result().status() >= 0) cancelled = result.cancelled();
+                } catch (RuntimeException failure) {
+                    if (failure instanceof CalciteV1WorldBlocks.CommitFailure) throw failure;
+                    plugins.remove(route.plugin());
+                    try { loaded.close(); } catch (RuntimeException closeFailure) { failure.addSuppressed(closeFailure); }
+                    System.err.println("plugin " + route.plugin() + " failed: " + failure);
+                }
+            }
+            return cancelled;
+        } finally { busy = false; }
+    }
+
+    public record Placement(int state,boolean cancelled) {}
+    /** Return whether the impact remains cancelled after all registered listeners. */
+    public boolean entitySpawn(CalciteV1AdmissionView.Region region,CalciteV1PlayerView players,
+            calcite.plugin.CalciteV1EntitySnapshot snapshot,int reason,boolean cancelled,long tick) {
+        idle();
+        if(!started||tick<now)throw new IllegalStateException("invalid spawn phase");
+        busy=true;
+        try {
+            now=tick;
+            var plans=plugins.values().stream().map(Loaded::plan).toList();
+            var routes=CalciteV1EventRegistration.activeBuiltIns(plans,Set.copyOf(plugins.keySet())).routes(23);
+            for(var route:routes) {
+                var loaded=plugins.get(route.plugin());if(loaded==null)continue;
+                try {
+                    int mask=loaded.plan().eventMasks().get(23L);
+                    var result=loaded.endpoint().entitySpawn(region,players,snapshot,reason,route.priority(),mask,cancelled,tick);
+                    if(result.result().status()>=0)cancelled=result.cancelled();
+                }catch(RuntimeException failure) {
+                    if(failure instanceof CalciteV1WorldBlocks.CommitFailure)throw failure;
+                    plugins.remove(route.plugin());
+                    try{loaded.close();}catch(RuntimeException closeFailure){failure.addSuppressed(closeFailure);}
+                    System.err.println("plugin " + route.plugin() + " failed: " + failure);
+                }
+            }
+            return cancelled;
+        }finally{busy=false;}
+    }
+
+    public boolean projectileHit(CalciteV1AdmissionView.Region region,CalciteV1PlayerView players,long projectile,
+            long entity,calcite.world.BlockPos pos,boolean cancelled,long tick) {
+        idle();
+        if(!started||tick<now)throw new IllegalStateException("invalid projectile phase");
+        busy=true;
+        try {
+            now=tick;
+            var plans=plugins.values().stream().map(Loaded::plan).toList();
+            var routes=CalciteV1EventRegistration.activeBuiltIns(plans,Set.copyOf(plugins.keySet())).routes(29);
+            for(var route:routes) {
+                var loaded=plugins.get(route.plugin());if(loaded==null)continue;
+                try {
+                    int mask=loaded.plan().eventMasks().get(29L);
+                    var result=loaded.endpoint().projectileHit(region,players,projectile,entity,pos,
+                            route.priority(),mask,cancelled,tick);
+                    if(result.result().status()>=0)cancelled=result.cancelled();
+                }catch(RuntimeException failure) {
+                    if(failure instanceof CalciteV1WorldBlocks.CommitFailure)throw failure;
+                    plugins.remove(route.plugin());
+                    try{loaded.close();}catch(RuntimeException closeFailure){failure.addSuppressed(closeFailure);}
+                    System.err.println("plugin "+route.plugin()+" failed: "+failure);
+                }
+            }
+            return cancelled;
+        }finally{busy=false;}
+    }
+    public record BreakDecision(boolean cancelled,boolean clearDrops) {}
+    /** Dispatch the pre-break event using the generated stock drops. */
+    public BreakDecision blockBreak(CalciteV1AdmissionView.Region region,CalciteV1PlayerView players,long source,
+            calcite.world.BlockPos pos,int state,List<NbtCodec.CompoundTag> drops,boolean cancelled,long tick) {
+        idle();
+        if(!started||tick<now)throw new IllegalStateException("invalid break phase");
+        try {
+            var tags=new ArrayList<NbtCodec.Tag>(drops);
+            if(NbtCodec.writeNetwork(new NbtCodec.ListTag(tags.isEmpty()?0:10,tags)).length>65_000)
+                return new BreakDecision(cancelled,false);
+        }catch(IOException invalid){throw new UncheckedIOException(invalid);}
+        busy=true;
+        try {
+            now=tick;boolean clear=false;
+            var plans=plugins.values().stream().map(Loaded::plan).toList();
+            var routes=CalciteV1EventRegistration.activeBuiltIns(plans,Set.copyOf(plugins.keySet())).routes(14);
+            for(var route:routes) {
+                var loaded=plugins.get(route.plugin());if(loaded==null)continue;
+                try {
+                    int mask=loaded.plan().eventMasks().get(14L);
+                    var result=loaded.endpoint().blockBreak(region,players,source,pos,state,clear?List.of():drops,
+                            route.priority(),mask,cancelled,tick);
+                    if(result.result().status()>=0){cancelled=result.cancelled();clear|=result.clearDrops();}
+                }catch(RuntimeException failure) {
+                    if(failure instanceof CalciteV1WorldBlocks.CommitFailure)throw failure;
+                    plugins.remove(route.plugin());
+                    try{loaded.close();}catch(RuntimeException closeFailure){failure.addSuppressed(closeFailure);}
+                    System.err.println("plugin "+route.plugin()+" failed: "+failure);
+                }
+            }
+            return new BreakDecision(cancelled,clear);
+        }finally{busy=false;}
+    }
+    /** Run placement listeners before the live block owner commits its edit. */
+    public Placement blockPlacement(CalciteV1AdmissionView.Region region,CalciteV1PlayerView players,long source,
+            calcite.world.BlockPos pos,calcite.world.BlockPos against,int state,boolean cancelled,long tick) {
+        idle();
+        if(!started||tick<now)throw new IllegalStateException("invalid placement phase");
+        busy=true;
+        try {
+            now=tick;
+            var plans=plugins.values().stream().map(Loaded::plan).toList();
+            var routes=CalciteV1EventRegistration.activeBuiltIns(plans,Set.copyOf(plugins.keySet())).routes(15);
+            for(var route:routes) {
+                var loaded=plugins.get(route.plugin());if(loaded==null)continue;
+                try {
+                    int mask=loaded.plan().eventMasks().get(15L);
+                    var result=loaded.endpoint().blockPlacement(region,players,source,pos,against,state,
+                            route.priority(),mask,cancelled,tick);
+                    if(result.result().status()>=0){state=result.state();cancelled=result.cancelled();}
+                } catch(RuntimeException failure) {
+                    if(failure instanceof CalciteV1WorldBlocks.CommitFailure)throw failure;
+                    plugins.remove(route.plugin());
+                    try{loaded.close();}catch(RuntimeException closeFailure){failure.addSuppressed(closeFailure);}
+                    System.err.println("plugin "+route.plugin()+" failed: "+failure);
+                }
+            }
+            return new Placement(state,cancelled);
+        } finally {busy=false;}
+    }
+
+    /** Resolve against the current registrations and execute exactly one authorized command. */
+    public Optional<CommandDelivery> command(String line, CalciteV1Commands.Source source, Set<String> stockRoots,
+            CalciteV1AdmissionView.Region region, CalciteV1PlayerView players, long tick) {
+        idle();
+        if (!started || tick < now) throw new IllegalStateException("invalid command phase");
+        if (services.commands() == null) return Optional.empty();
+        var resolved = services.commands().resolve(line, source, stockRoots);
+        if (resolved.isEmpty()) return Optional.empty();
+        var command = resolved.orElseThrow();
+        var loaded = plugins.get(command.plugin());
+        if (loaded == null) return Optional.empty();
+        busy = true;
+        try {
+            now = tick;
+            var result = !command.global()
+                    ? loaded.endpoint().playerCommand(region, players, source.player(), command.handle(), command.input(), tick)
+                    : source.player() != 0
+                        ? loaded.endpoint().globalPlayerCommand(players, source.player(), command.handle(), command.input(), tick)
+                        : loaded.endpoint().call(1, command.handle(), command.input(), tick);
+            return Optional.of(new CommandDelivery(result.status(), result.replies(), result.logs()));
+        } catch (RuntimeException failure) {
+            if (failure instanceof CalciteV1WorldBlocks.CommitFailure) throw failure;
+            plugins.remove(command.plugin());
+            try { loaded.close(); }
+            catch (RuntimeException closeFailure) { failure.addSuppressed(closeFailure); }
+            return Optional.of(new CommandDelivery(-19, List.of(), List.of()));
+        } finally { busy = false; }
+    }
+
+    /** Project the active commands onto the stock tree for this sender. */
+    public calcite.wire.CommandTreePacket.Tree commandTree(calcite.wire.CommandTreePacket.Tree stock,
+                                                           CalciteV1Commands.Source source) {
+        return commandTree(stock,source,Set.of());
+    }
+
+    public calcite.wire.CommandTreePacket.Tree commandTree(calcite.wire.CommandTreePacket.Tree stock,
+                                                           CalciteV1Commands.Source source,Set<String> reservedRoots) {
+        idle();
+        if (!started || services.commands() == null) return stock;
+        return services.commands().merge(stock,source,reservedRoots);
+    }
+
+    /** Dispatch join or quit and return the last accepted announcement component. */
+    public java.util.Optional<calcite.wire.NbtCodec.Tag> joinQuit(CalciteV1AdmissionView.Region region,
+            CalciteV1PlayerView players, long subject, CalciteV1JoinQuit.Event event,
+            calcite.wire.NbtCodec.Tag message, long tick) {
+        idle();
+        if (!started || tick < now) throw new IllegalStateException("invalid presence phase");
+        busy = true;
+        try {
+            now = tick;
+            int eventId = event == CalciteV1JoinQuit.Event.JOIN ? 3 : 4;
+            var plans = plugins.values().stream().map(Loaded::plan).toList();
+            var routes = CalciteV1EventRegistration.activeBuiltIns(plans, Set.copyOf(plugins.keySet())).routes(eventId);
+            var current = message;
+            for (var route : routes) {
+                var loaded = plugins.get(route.plugin());
+                if (loaded == null) continue;
+                try {
+                    var result = loaded.endpoint().joinQuit(region, players, subject, event, route.priority(),
+                            loaded.plan().eventMasks().get((long)eventId), current, CalciteV1JoinQuit.plainText(), tick);
+                    if (result.result().status() >= 0 && result.changed()) current = result.message().orElse(null);
+                } catch (RuntimeException failure) {
+                    if (failure instanceof CalciteV1WorldBlocks.CommitFailure) throw failure;
+                    plugins.remove(route.plugin());
+                    try { loaded.close(); } catch (RuntimeException closeFailure) { failure.addSuppressed(closeFailure); }
+                    System.err.println("plugin " + route.plugin() + " failed: " + failure);
+                }
+            }
+            return java.util.Optional.ofNullable(current);
+        } finally { busy = false; }
+    }
+
+    private Delivery call(String plugin, int kind, long target, byte[] frame, long tick) {
+        var loaded = plugins.get(plugin);
+        try { return delivery(plugin, kind, target, loaded.endpoint().call(kind, target, frame, tick)); }
+        catch (RuntimeException failure) {
+            if (failure instanceof CalciteV1WorldBlocks.CommitFailure) throw failure;
+            plugins.remove(plugin);
+            try { loaded.close(); }
+            catch (RuntimeException closeFailure) { failure.addSuppressed(closeFailure); }
+            return new Delivery(plugin, kind, target, -19, EMPTY, List.of(), Optional.of(failure.toString()));
+        }
+    }
+
+    /** Send server_stopping, then unload in reverse load order. */
+    public List<Delivery> stop(long tick) {
+        checkOwner();
+        if (closed) return List.of();
+        idle();
+        if (tick < now) throw new IllegalArgumentException("decreasing stop tick");
+        busy = true;
+        var results = new ArrayList<Delivery>();
+        try {
+            if (started) results.addAll(dispatch(SERVER_STOPPING, emptyFrame(), tick));
+            var order = new ArrayList<>(plugins.keySet());
+            Collections.reverse(order);
+            for (String id : order) {
+                var loaded = plugins.remove(id);
+                try { results.add(delivery(id, -1, 0, loaded.endpoint().unload(tick))); }
+                catch (RuntimeException failure) {
+                    results.add(new Delivery(id, -1, 0, -19, EMPTY, List.of(), Optional.of(failure.toString())));
+                } finally {
+                    try { loaded.close(); }
+                    catch (RuntimeException failure) {
+                        System.err.println("plugin " + id + " close failed: " + failure);
+                    }
+                }
+            }
+            return List.copyOf(results);
+        } finally { busy = false; closed = true; }
+    }
+
+    private static Delivery delivery(String plugin, int kind, long target, CalciteV1EndpointSession.Result result) {
+        return new Delivery(plugin, kind, target, result.status(), result.output(), result.logs(), Optional.empty());
+    }
+
+    private static byte[] emptyFrame() { return frame(Map.of()); }
+    private static byte[] tickFrame(long time) { return frame(Map.of("tick", new NbtCodec.LongTag(time))); }
+    private static byte[] frame(Map<String, NbtCodec.Tag> fields) {
+        try { return NbtCodec.writeNetwork(new NbtCodec.CompoundTag(fields)); }
+        catch (IOException e) { throw new UncheckedIOException(e); }
+    }
+
+    private void checkOwner() {
+        if (Thread.currentThread() != owner) throw new IllegalStateException("wrong plugin host owner");
+    }
+    private void idle() {
+        checkOwner();
+        if (closed || busy) throw new IllegalStateException("plugin host closed or re-entered");
+        var retired = new ArrayList<String>();
+        for (var entry : plugins.entrySet()) {
+            if (!entry.getValue().module().faultLimitReached()) continue;
+            retired.add(entry.getKey());
+            try { entry.getValue().close(); }
+            catch (RuntimeException failure) { System.err.println("plugin " + entry.getKey() + " close failed: " + failure); }
+            System.err.println("plugin " + entry.getKey() + " disabled after repeated faults");
+        }
+        for (String id : retired) plugins.remove(id);
+    }
+
+    @Override public void close() { stop(now); }
+}

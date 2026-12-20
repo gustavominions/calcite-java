@@ -68,7 +68,13 @@ public final class CarverAssets {
         var out=new ArrayList<CarvingGeometry.Carver>();
         if(source instanceof List<?> list) {
             if(list.size()>4096) throw new IllegalArgumentException("too many carvers");
-            for(var entry:list) resolve(entry,cache,out,0);
+            for(var entry:list) {
+                // LIST_CODEC accepts a tag in place of the whole holder set. Each
+                // element of an explicit list is a single holder, which cannot be a tag.
+                if(entry instanceof String label&&label.startsWith("#"))
+                    throw new IllegalArgumentException("carver tag in holder list");
+                resolve(entry,cache,out,0);
+            }
         } else resolve(source,cache,out,0);
         return List.copyOf(out);
     }

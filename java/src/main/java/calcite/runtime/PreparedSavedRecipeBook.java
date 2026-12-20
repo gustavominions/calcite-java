@@ -44,6 +44,10 @@ public final class PreparedSavedRecipeBook {
     static boolean supports(int id) { return id == SETTINGS || id == SEEN; }
     boolean matches(Result result) { return admitted == result; }
 
+    StockRecipeBookEdit.Result edit(boolean give,String key)throws java.io.IOException {
+        return StockRecipeBookEdit.apply(book,give,key);
+    }
+
     void receive(int id, byte[] body)throws ProtocolException {
         if (id == SETTINGS) book.accept(PlayRecipeBookPackets.readChange(body));
         else if (id == SEEN) book.accept(PlayRecipeBookPackets.readSeen(body));
