@@ -323,11 +323,16 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
                 || name(s).endsWith("copper_bulb");
     }
     @Override public boolean needsShape(int s) {
-        return fluids.liquid(s).id()!=0||is(s,"redstone_wire")||is(s,"observer")||livingCoral(s)!=null;
+        return fluids.liquid(s).id()!=0||is(s,"redstone_wire")||is(s,"observer")||leaves(s)||livingCoral(s)!=null;
     }
     @Override public boolean experimental() { return false; }
     @Override public RedstoneOrientation initial(Direction front) { return null; }
     @Override public void shape(int s, BlockPos pos, Direction direction, int neighbor, int flags, int limit) {
+        if(leaves(s)) {
+            if(flag(s,"waterlogged"))fluids.scheduleDefault(pos,fluids.waterFluid());
+            if(leafDistance(neighbor)+1!=leafDistance(s))world.scheduleBlock(blockKind(s),pos,1,0);
+            return;
+        }
         if(is(s,"observer")) {
             if(facing(s)==direction&&!flag(s,"powered"))world.scheduleBlock(blockKind(s),pos,2,0);
             return;
@@ -382,6 +387,10 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         if (current.isEmpty()) return;
         int s = current.getAsInt();
         if (blockKind(s) != kind) return;
+        if(leaves(s)) {
+            tickLeaves(pos,s);
+            return;
+        }
         if(is(s,"observer")) {
             tickObserver(pos,s,kind);
             return;
@@ -419,6 +428,43 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
             boolean off = signals.signal(Direction.DOWN.move(pos), Direction.DOWN, true) > 0;
             if (flag(s,"lit") == off) set(pos, with(s,"lit",Boolean.toString(!off)));
         }
+    }
+    private boolean leaves(int s) {
+        return switch(name(s)) {
+            case "minecraft:oak_leaves","minecraft:spruce_leaves","minecraft:birch_leaves","minecraft:jungle_leaves",
+                 "minecraft:acacia_leaves","minecraft:cherry_leaves","minecraft:dark_oak_leaves","minecraft:pale_oak_leaves",
+                 "minecraft:mangrove_leaves","minecraft:red_poplar_leaves","minecraft:orange_poplar_leaves",
+                 "minecraft:yellow_poplar_leaves","minecraft:azalea_leaves","minecraft:flowering_azalea_leaves" -> true;
+            default -> false;
+        };
+    }
+    private static boolean keepsLeaves(String name) {
+        if(!name.startsWith("minecraft:"))return false;
+        String path=name.substring(10);
+        if(path.startsWith("stripped_"))path=path.substring(9);
+        int kind=path.lastIndexOf('_');
+        if(kind<0)return false;
+        String family=path.substring(0,kind);
+        return switch(path.substring(kind+1)) {
+            case "log","wood" -> switch(family) {
+                case "oak","spruce","birch","jungle","acacia","cherry","dark_oak","pale_oak","mangrove","poplar" -> true;
+                default -> false;
+            };
+            case "stem","hyphae" -> family.equals("crimson")||family.equals("warped");
+            default -> false;
+        };
+    }
+    private int leafDistance(int s) {
+        if(keepsLeaves(name(s)))return 0;
+        return leaves(s)?Integer.parseInt(Objects.requireNonNullElse(prop(s,"distance"),"7")):7;
+    }
+    private void tickLeaves(BlockPos pos,int s) {
+        int distance=7;
+        for(var direction:Direction.values()) {
+            distance=Math.min(distance,leafDistance(read(direction.move(pos)))+1);
+            if(distance==1)break;
+        }
+        if(distance!=leafDistance(s))set(pos,with(s,"distance",Integer.toString(distance)));
     }
     private void tickObserver(BlockPos pos,int s,int kind) {
         Direction front=facing(s);
