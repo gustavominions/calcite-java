@@ -391,9 +391,15 @@ public final class HistoricalComponentItems {
             c.put("minecraft:rarity",new StringTag("uncommon"));
         }
         if (crosses(from,to,4059)) food(c);
-        if (crosses(from,to,4064) && c.remove("minecraft:fire_resistant") != null)
-            c.put("minecraft:damage_resistant",new CompoundTag(Map.of("types",new StringTag("#minecraft:is_fire"))));
-        if (crosses(from,to,4068)) lock(c);
+        if (crosses(from,to,4064)) {
+            HistoricalComponentPatches.remap(c,"minecraft:fire_resistant",List.of("minecraft:damage_resistant"),false);
+            if (c.remove("minecraft:fire_resistant") != null)
+                c.put("minecraft:damage_resistant",new CompoundTag(Map.of("types",new StringTag("#minecraft:is_fire"))));
+        }
+        if (crosses(from,to,4068)) {
+            HistoricalComponentPatches.remap(c,"minecraft:lock",List.of("minecraft:lock"),false);
+            lock(c);
+        }
         if (crosses(from,to,4175)) {
             Tag value = c.remove("minecraft:custom_model_data");
             if (value != null) {
@@ -402,15 +408,27 @@ public final class HistoricalComponentItems {
                         ChunkSidecarNbt.mixedList(List.of(new FloatTag(n == null ? 0 : n.floatValue()))))));
             }
         }
-        if (crosses(from,to,4176) && c.get("minecraft:lock") instanceof CompoundTag lock
-                && lock.children().size() == 1 && lock.children().get("components") instanceof CompoundTag components
-                && components.children().size() == 1
-                && new StringTag("\"\"").equals(components.children().get("minecraft:custom_name")))
-            c.remove("minecraft:lock");
+        if (crosses(from,to,4176)) {
+            HistoricalComponentPatches.remap(c,"minecraft:lock",List.of("minecraft:lock"),false);
+            if (c.get("minecraft:lock") instanceof CompoundTag lock
+                    && lock.children().size() == 1 && lock.children().get("components") instanceof CompoundTag components
+                    && components.children().size() == 1
+                    && new StringTag("\"\"").equals(components.children().get("minecraft:custom_name")))
+                c.remove("minecraft:lock");
+        }
         var attributes = new LinkedHashMap<>(HistoricalItemAttributes.upgrade(c,from,to));
         c.clear(); c.putAll(attributes);
         var tooltips = new LinkedHashMap<>(HistoricalItemTooltips.upgrade(c,from,to));
         c.clear(); c.putAll(tooltips);
+        if (crosses(from,to,4649)) {
+            HistoricalComponentPatches.remap(c,"minecraft:consumable",List.of("minecraft:consumable"),false);
+            if (c.get("minecraft:consumable") instanceof CompoundTag consumable
+                    && new StringTag("spear").equals(consumable.children().get("animation"))) {
+                var fields = new LinkedHashMap<>(consumable.children());
+                fields.put("animation",new StringTag("trident"));
+                c.put("minecraft:consumable",new CompoundTag(fields));
+            }
+        }
         var texts = new LinkedHashMap<>(HistoricalItemText.components(c,from,to));
         c.clear(); c.putAll(texts);
     }

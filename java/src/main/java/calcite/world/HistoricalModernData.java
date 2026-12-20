@@ -5,7 +5,6 @@ package calcite.world;
 
 import calcite.wire.MinecraftProtocol;
 import calcite.wire.NbtCodec.*;
-import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -55,6 +54,9 @@ public final class HistoricalModernData {
     public static Tag item(Tag raw,int from,int to){range(from,to);return item(raw,from,to,0);}
     private static Tag item(Tag raw,int from,int to,int depth) {
         if(depth>64)throw new IllegalArgumentException("historical item tree exceeds depth budget");
+        int boundary=HistoricalComponentPatches.nextRead(from,to);
+        if (boundary<to && raw instanceof CompoundTag stack && stack.children().get("components") instanceof CompoundTag)
+            return item(item(raw,from,boundary,depth),boundary,to,depth);
         return compound(raw,fields->{
             String id=name(fields.get("id"));
             if(!id.isEmpty()) {
@@ -67,12 +69,8 @@ public final class HistoricalModernData {
             }
             if(!(fields.get("components") instanceof CompoundTag components))return fields;
             var c=new LinkedHashMap<>(HistoricalItemAttributes.upgrade(components.children(),from,to));
-            if(crosses(from,to,4888)) {
-                // The helper also handles the pre-4888 list form of the attribute component.
-                c=new LinkedHashMap<>(HistoricalItemAttributes.upgrade(components.children(),from,to));
-                if(c.get("minecraft:block_entity_data") instanceof CompoundTag block
-                        &&qualified(name(block.children().get("id"))).equals("minecraft:bed"))c.remove("minecraft:block_entity_data");
-            }
+            if(crosses(from,to,4885) && c.get("minecraft:block_entity_data") instanceof CompoundTag block
+                    &&qualified(name(block.children().get("id"))).equals("minecraft:bed"))c.remove("minecraft:block_entity_data");
             if(crosses(from,to,4996)&&c.get("minecraft:pot_decorations") instanceof ListTag old) {
                 c.put("minecraft:pot_decorations",HistoricalDecoratedPotFix.unpack(old));
             }
@@ -88,13 +86,7 @@ public final class HistoricalModernData {
             field(c,"minecraft:entity_data",v->entity(v,from,to,depth+1));
             field(c,"minecraft:block_entity_data",v->block(v,from,to,depth+1));
             field(c,"minecraft:bees",v->list(v,x->compound(x,m->{field(m,"entity_data",y->entity(y,from,to,depth+1));return m;})));
-            if(crosses(from,to,5007))componentKeys(c,"minecraft:swing_animation",List.of("minecraft:attack_animation","minecraft:interact_animation"));
-            if(crosses(from,to,5008))componentKeys(c,"minecraft:map_color",List.of());
-            if(crosses(from,to,5014))c.remove("minecraft:block_transformer");
-            if(crosses(from,to,5125)) {
-                field(c,"minecraft:equippable",v->compound(v,m->{m.putIfAbsent("equip_sound",new StringTag("minecraft:item.armor.equip_generic"));m.putIfAbsent("shearing_sound",new StringTag("minecraft:item.shears.snip"));return m;}));
-                field(c,"minecraft:consumable",v->compound(v,m->{m.putIfAbsent("sound",new StringTag("minecraft:entity.generic.eat"));return m;}));
-            }
+            HistoricalComponentPatches.modern(c,from,to);
             if(crosses(from,to,5008)&&id.equals("minecraft:filled_map")&&c.get("minecraft:map_decorations") instanceof CompoundTag decorations
                     &&decorations.children().get("+") instanceof CompoundTag plus) {
                 String kind=qualified(name(plus.children().get("type")));
@@ -111,25 +103,6 @@ public final class HistoricalModernData {
             c=new LinkedHashMap<>(HistoricalItemText.components(c,from,to));
             fields.put("components",new CompoundTag(c));return fields;
         });
-    }
-
-    private static void componentKeys(Map<String,Tag> fields,String old,List<String> names) {
-        var result=new LinkedHashMap<String,Tag>();
-        fields.forEach((key,value)->{
-            if(key.equals(old)||key.equals("!"+old)) {
-                for(String name:names)result.put((key.startsWith("!")?"!":"")+name,value);
-            }else result.put(key,value);
-        });
-        fields.clear();fields.putAll(result);
-        if(fields.get("minecraft:tooltip_display") instanceof CompoundTag display&&display.children().get("hidden_components") instanceof ListTag hidden) {
-            var out=new ArrayList<Tag>();
-            for(Tag value:ChunkSidecarNbt.elements(hidden)) {
-                if(value instanceof StringTag s&&qualified(s.value()).equals(old))for(String name:names)out.add(new StringTag(name));
-                else out.add(value);
-            }
-            var d=new LinkedHashMap<>(display.children());d.put("hidden_components",ChunkSidecarNbt.mixedList(out));
-            fields.put("minecraft:tooltip_display",new CompoundTag(d));
-        }
     }
 
     public static Tag entity(Tag raw,int from,int to){range(from,to);return entity(raw,from,to,0);}
@@ -173,6 +146,9 @@ public final class HistoricalModernData {
     public static Tag block(Tag raw,int from,int to){range(from,to);return block(raw,from,to,0);}
     private static Tag block(Tag raw,int from,int to,int depth) {
         if(depth>64)throw new IllegalArgumentException("historical block entity tree exceeds depth budget");
+        int next=HistoricalComponentPatches.nextRead(from,to);
+        if (next<to && raw instanceof CompoundTag block && block.children().get("components") instanceof CompoundTag)
+            return block(block(raw,from,next,depth),next,to,depth);
         if(!(raw instanceof CompoundTag entity)||!(entity.children().get("id") instanceof StringTag id))return raw;
         String kind=qualified(id.value());
         var m=new LinkedHashMap<>(entity.children());
@@ -208,6 +184,7 @@ public final class HistoricalModernData {
             field(x,"minecraft:entity_data",s->entity(s,from,to,depth+1));
             field(x,"minecraft:block_entity_data",s->block(s,from,to,depth+1));
             field(x,"minecraft:bees",s->list(s,e->compound(e,bee->{field(bee,"entity_data",q->entity(q,from,to,depth+1));return bee;})));
+            HistoricalComponentPatches.modern(x,from,to);
             return x;
         }));
         if(kind.equals("minecraft:beehive"))field(m,"bees",v->list(v,x->compound(x,b->{field(b,"entity_data",y->entity(y,from,to,depth+1));return b;})));
