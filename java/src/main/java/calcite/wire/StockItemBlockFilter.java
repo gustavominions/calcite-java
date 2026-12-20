@@ -3,6 +3,7 @@ package calcite.wire;
 import calcite.wire.NbtCodec.*;
 import calcite.wire.StockItemUseData.References;
 import calcite.wire.StockItemUseData.Registry;
+import calcite.world.CommandSnbtPrefix;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -10,7 +11,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/** Detached named block and state selectors. These are never evaluated against a live block. */
+/** Detached block, state and NBT selectors. These are never evaluated against a live block. */
 public record StockItemBlockFilter(List<Selector> selectors) implements ScalarItemStacks.Value {
     public static final int LIMIT = 24;
     private static final int STATE_LIMIT = 24, WORD = 128;
@@ -46,7 +47,8 @@ public record StockItemBlockFilter(List<Selector> selectors) implements ScalarIt
             writeWord(w,maximum);
         }
     }
-    public record Selector(References blocks, Map<String,Matcher> state) {
+    public record Selector(References blocks, Map<String,Matcher> state, StockItemMetadata nbt) {
+        public Selector(References blocks, Map<String,Matcher> state) { this(blocks, state, null); }
         public Selector {
             if (blocks != null && blocks.registry() != Registry.BLOCKS)
                 throw new IllegalArgumentException("selector requires stock block references");
@@ -68,6 +70,7 @@ public record StockItemBlockFilter(List<Selector> selectors) implements ScalarIt
                 state.forEach((key,value) -> settings.put(key,value.saved()));
                 fields.put("state",new CompoundTag(settings));
             }
+            if (nbt != null) fields.put("nbt",new StringTag(CommandSnbtPrefix.print(nbt.saved())));
             return new CompoundTag(fields);
         }
         void write(ScalarItemStacks items, PacketWriter w) throws ProtocolException {
@@ -81,7 +84,9 @@ public record StockItemBlockFilter(List<Selector> selectors) implements ScalarIt
                     e.getValue().write(w);
                 }
             }
-            w.bool(false).varInt(0).varInt(0); // no NBT or component predicate bodies in this projection
+            w.bool(nbt != null);
+            if (nbt != null) nbt.write(w);
+            w.varInt(0).varInt(0); // no component predicate bodies in this projection
         }
     }
 
@@ -106,9 +111,10 @@ public record StockItemBlockFilter(List<Selector> selectors) implements ScalarIt
                         state.put(key,matcher);
                     }
                 }
-                if (r.bool() || r.varInt() != 0 || r.varInt() != 0)
-                    throw new ProtocolException("NBT or component predicates outside passive stock block selectors");
-                selectors.add(new Selector(refs,state));
+                StockItemMetadata nbt = r.bool() ? StockItemMetadata.read(r) : null;
+                if (r.varInt() != 0 || r.varInt() != 0)
+                    throw new ProtocolException("component predicates outside passive stock block selectors");
+                selectors.add(new Selector(refs,state,nbt));
             }
             return new StockItemBlockFilter(selectors);
         } catch (IllegalArgumentException outside) { throw new ProtocolException("stock block selector outside bounds"); }
