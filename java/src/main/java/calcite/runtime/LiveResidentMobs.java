@@ -16,12 +16,16 @@ import java.util.function.IntSupplier;
 
 /** Supported saved living residents. Unknown types stay in the entity sidecar untouched. */
 final class LiveResidentMobs {
-    record Type(double width,double height,float health,boolean flying) {}
+    record Type(double width,double height,float health,boolean flying,double babyWidth,double babyHeight) {
+        Type(double width,double height,float health,boolean flying) {
+            this(width,height,health,flying,width,height);
+        }
+    }
     private static final Map<String,Type> TYPES=Map.of(
-            "minecraft:cow",new Type(.9,1.4,10,false),
-            "minecraft:pig",new Type(.9,.9,10,false),
-            "minecraft:sheep",new Type(.9,1.3,8,false),
-            "minecraft:chicken",new Type(.4,.7,4,false),
+            "minecraft:cow",new Type(.9f,1.4f,10,false,.45f,.7f),
+            "minecraft:pig",new Type(.9f,.9f,10,false,.45f,.45f),
+            "minecraft:sheep",new Type(.9f,1.3f,8,false,.45f,.65f),
+            "minecraft:chicken",new Type(.4f,.7f,4,false,.3f,.4f),
             "minecraft:zombie",new Type(.6,1.95,20,false),
             "minecraft:blaze",new Type(.6,1.8,20,true));
     record View(int entity,UUID uuid,String type,Vec3 position,Vec3 velocity,float yaw,float pitch,boolean ground,
@@ -135,8 +139,8 @@ final class LiveResidentMobs {
         boolean protectsFromOrdinaryDamage(){return invulnerable||invulnerableTime>0;}
         boolean baby(){return growth!=null&&growth.baby();}
         boolean canBreed(){return health>0&&growth!=null&&growth.age()==0&&growth.inLove()>0;}
-        double width(){return type.width()*(baby()?.5:1);}
-        double height(){return type.height()*(baby()?.5:1);}
+        double width(){return baby()?type.babyWidth():type.width();}
+        double height(){return baby()?type.babyHeight():type.height();}
         boolean persistent(){
             var f=original.children();
             return namedPersistent||(growth!=null?growth.persistent():EntityNumbers.byteOr(f.get("PersistenceRequired"),0)!=0)

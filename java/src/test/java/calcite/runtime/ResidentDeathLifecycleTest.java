@@ -22,6 +22,7 @@ import calcite.world.StockItemData;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -86,6 +87,7 @@ public final class ResidentDeathLifecycleTest {
             checkNameTag(Files.createDirectory(directory.resolve("name-tag")),registry);
             checkFeeding(Files.createDirectory(directory.resolve("feeding")));
             checkAgeLock(Files.createDirectory(directory.resolve("age-lock")));
+            checkBodyDimensions(Files.createDirectory(directory.resolve("body-dimensions")),registry);
         } finally {
             try(var paths=Files.walk(directory)){
                 for(var path:paths.sorted(Comparator.reverseOrder()).toList())Files.delete(path);
@@ -171,6 +173,54 @@ public final class ResidentDeathLifecycleTest {
         var fields=new LinkedHashMap<String,Tag>(protectedMob(id,"minecraft:cow",x,false,0).children());
         fields.put("CustomName",name);
         return new CompoundTag(fields);
+    }
+
+    private static void checkBodyDimensions(Path directory,PinnedVanillaRegistrySnapshot registry)throws Exception {
+        var store=new ItemEntityAnvil(directory);
+        var kinds=List.of("cow","pig","sheep","chicken","blaze","fox");
+        var rows=new ArrayList<CompoundTag>();
+        for(int i=0;i<kinds.size();i++){
+            var fields=new LinkedHashMap<String,Tag>(protectedMob(new UUID(15,i),"minecraft:"+kinds.get(i),2.5+i*2,false,0).children());
+            fields.put("Age",new IntTag(i==3?-1:-40));
+            rows.add(new CompoundTag(fields));
+        }
+        store.initializeIfAbsent(COLUMN,rows,1,()->{});
+        var residents=owner(store);
+        residents.activate(COLUMN);
+        var views=residents.mobViews();
+        equal(views.size(),5);
+        var dimensions=new double[][]{{.45f,.7f},{.45f,.45f},{.45f,.65f},{.3f,.4f},{.6,1.8}};
+        for(int i=0;i<dimensions.length;i++){
+            var body=views.get(i);
+            equal(body.baby(),i<4);
+            equal(residents.mobTarget(body.entity()).orElseThrow().box(),bodyBox(body.position(),dimensions[i][0],dimensions[i][1]));
+        }
+        var chick=views.get(3);
+        var tracker=new LiveResidentMobTracker(registry);
+        var first=tracker.refresh(views,residents.mobDeaths(),POSITION,c->true);
+        var baby=new PlayEntityMetadata.Field(16,new PlayEntityMetadata.Flag(true));
+        equal(PlayEntityMetadata.read(first.get(7)).fields().contains(baby),true);
+        residents.tick(List.of(),2,2);
+        equal(residents.mobTarget(chick.entity()).orElseThrow().box(),bodyBox(chick.position(),.3f,.4f));
+        residents.tick(List.of(COLUMN),3,2);
+        equal(residents.mobTarget(chick.entity()).orElseThrow().box(),bodyBox(chick.position(),.4f,.7f));
+        var grown=tracker.refresh(residents.mobViews(),residents.mobDeaths(),POSITION,c->true);
+        equal(grown.size(),1);
+        equal(PlayEntityMetadata.read(grown.getFirst()).fields().contains(
+                new PlayEntityMetadata.Field(16,new PlayEntityMetadata.Flag(false))),true);
+        residents.flush(3,()->{});
+        equal(field(store,chick.uuid(),"Age"),new IntTag(0));
+        equal(store.read(COLUMN).entities().stream().filter(row->new UUID(15,5).equals(
+                LiveItemEntities.uuid(row.children().get("UUID")))).findFirst().orElseThrow(),rows.getLast());
+        var reopened=owner(store);
+        reopened.activate(COLUMN);
+        var adult=reopened.mobViews().stream().filter(mob->mob.uuid().equals(chick.uuid())).findFirst().orElseThrow();
+        equal(adult.baby(),false);
+        equal(reopened.mobTarget(adult.entity()).orElseThrow().box(),bodyBox(chick.position(),.4f,.7f));
+    }
+
+    private static Aabb bodyBox(Vec3 feet,double width,double height){
+        return new Aabb(feet.x()-width/2,feet.y(),feet.z()-width/2,feet.x()+width/2,feet.y()+height,feet.z()+width/2);
     }
 
     private static void checkNoGravity(Path directory,PinnedVanillaRegistrySnapshot registry)throws Exception {
