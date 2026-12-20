@@ -382,13 +382,13 @@ final class HistoricalEarlyData {
         var fields = new LinkedHashMap<>(tag.children());
         if (fields.get("BlockEntityTag") instanceof CompoundTag block && !block.children().containsKey(UNREAD_ITEM_BLOCK)) {
             var data = new LinkedHashMap<>(block.children());
-            String name = from < 704 ? HistoricalEarlyTables.ITEM_TO_TILE.get(item) : HistoricalEquipmentReread.itemToBlock(item);
+            String name = HistoricalItemNames.block(item,from);
             if (name != null) data.put("id",new StringTag(name));
             if (!(data.get("id") instanceof StringTag)) data.put(UNREAD_ITEM_BLOCK,new ByteTag((byte)1));
             fields.put("BlockEntityTag",new CompoundTag(data));
         }
         if (fields.get("EntityTag") instanceof CompoundTag entity && !entity.children().containsKey("id")) {
-            String name = from < 705 ? HistoricalEarlyTables.ITEM_TO_ENTITY.get(item) : HistoricalComponentItems.itemEntityId(item);
+            String name = HistoricalItemNames.entity(item,from);
             if (name != null && !name.isEmpty()) {
                 var data = new LinkedHashMap<>(entity.children());
                 data.put("id",new StringTag(name));

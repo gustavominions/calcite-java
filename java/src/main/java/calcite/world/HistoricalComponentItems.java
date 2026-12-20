@@ -292,33 +292,12 @@ public final class HistoricalComponentItems {
         for (Tag value : ChunkSidecarNbt.elements(list)) out.add(mapStack(value,from,to,depth));
         return ChunkSidecarNbt.mixedList(out);
     }
-    private static String itemBlockId(String item) {
-        if (!item.startsWith("minecraft:")) return "";
-        String path = item.substring(10);
-        if (path.equals("trapped_chest")) return "minecraft:chest";
-        if (path.equals("shield") || path.endsWith("_banner")) return "minecraft:banner";
-        if (path.endsWith("_shulker_box")) return "minecraft:shulker_box";
-        if (path.endsWith("_head") || path.endsWith("_skull")) return "minecraft:skull";
-        if (path.equals("bee_nest")) return "minecraft:beehive";
-        if (path.equals("decorated_pot")) return item;
-        return CONTAINERS.contains(item) || item.equals("minecraft:beehive") ? item : "";
-    }
-    static String itemEntityId(String item) {
-        if (!item.startsWith("minecraft:")) return "";
-        String path = item.substring(10);
-        if (path.equals("armor_stand") || path.equals("painting") || path.equals("item_frame")) return item;
-        if (path.endsWith("_spawn_egg")) {
-            String id = "minecraft:" + path.substring(0,path.length() - "_spawn_egg".length());
-            if (HistoricalEntityIds.ALL.contains(id)) return id;
-        }
-        return "";
-    }
     private static Tag prepareEntity(Tag raw,String item,int from,int target,int depth) {
         if (!(raw instanceof CompoundTag entity)) return raw;
         var fields = new LinkedHashMap<>(entity.children());
         if (!fields.containsKey("id")) {
-            String inferred = itemEntityId(item);
-            if (!inferred.isEmpty()) fields.put("id",new StringTag(inferred));
+            String inferred = HistoricalItemNames.entity(item,from);
+            if (inferred != null) fields.put("id",new StringTag(inferred));
         }
         if (fields.get("id") instanceof StringTag id && HistoricalFlattenedEntities.known(qualified(id.value()),from))
             fields.put("id",new StringTag(qualified(id.value())));
@@ -327,12 +306,8 @@ public final class HistoricalComponentItems {
     private static Tag prepareBlock(Tag raw,String item,int from,int target,int depth) {
         if (!(raw instanceof CompoundTag block) || block.children().containsKey(HistoricalEarlyData.UNREAD_ITEM_BLOCK)) return raw;
         var fields = new LinkedHashMap<>(block.children());
-        String inferred = itemBlockId(item);
-        if (inferred.isEmpty()) {
-            String legacy = HistoricalEquipmentReread.itemToBlock(item);
-            if (legacy != null) inferred = legacy;
-        }
-        if (!inferred.isEmpty()) fields.put("id",new StringTag(inferred));
+        String inferred = HistoricalItemNames.block(item,from);
+        if (inferred != null) fields.put("id",new StringTag(inferred));
         return HistoricalLegacyTrees.block(new CompoundTag(fields),from,target,depth);
     }
     private static void food(Map<String,Tag> c) {
