@@ -10,6 +10,7 @@ import calcite.world.SavedChunkTicks;
 import java.io.IOException;
 import java.time.Duration;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.AbstractExecutorService;
@@ -30,7 +31,9 @@ public final class TicketedStockWithdrawalTest {
     public static void main(String[] args)throws Exception {
         withdrawnWorkerFinishesBeforeReplacement();
         invalidBodyNeverBecomesFull();
-        System.out.println("Stock withdrawal: stale owner drained, independent slot advanced, invalid body rejected");
+        shutdownAbandonsNewWorkButKeepsInstalledBodies();
+        shutdownDrainsLaterStoresAfterAnError();
+        System.out.println("Stock withdrawal and shutdown: independent work, valid bodies and ordered store drains");
     }
 
     private static void withdrawnWorkerFinishesBeforeReplacement()throws Exception {
@@ -92,6 +95,41 @@ public final class TicketedStockWithdrawalTest {
             assert chunks.ready(TARGET).isEmpty()&&chunks.full(TARGET).isEmpty()&&chunks.editable(TARGET).isEmpty();
             assert chunks.readyForTicketExpiry(TARGET);
         }
+    }
+
+    private static void shutdownAbandonsNewWorkButKeepsInstalledBodies()throws Exception {
+        var graph=new ChunkDistanceManager();
+        var jobs=new QueuedWorkers();
+        var reads=new ArrayList<ChunkPos>();
+        try(var frontier=chunks(graph,jobs,at->{reads.add(at);return Optional.of(body(at,(byte)0));})) {
+            wanted(graph,TARGET);
+            wanted(graph,INDEPENDENT);
+            assert frontier.advance(TARGET,true);
+            jobs.take().run();
+            assert !frontier.advance(TARGET,false)&&frontier.ready(TARGET).isPresent();
+            frontier.pin(TARGET);
+            assert frontier.advance(INDEPENDENT,true);
+            frontier.stopLaunching();
+            jobs.take().run();
+            assert !frontier.advance(INDEPENDENT,true)&&frontier.ready(INDEPENDENT).isEmpty();
+            assert reads.equals(List.of(TARGET)):reads;
+            assert frontier.full(TARGET).isPresent();
+            frontier.unpin(TARGET);
+        }
+    }
+
+    private static void shutdownDrainsLaterStoresAfterAnError()throws Exception {
+        var order=new ArrayList<String>();
+        var chunksFailure=new IOException("chunks");
+        var residentsFailure=new IllegalStateException("residents");
+        try{
+            TicketedStockWorld.drainStores(()->{order.add("chunks");throw chunksFailure;},
+                    ()->{order.add("residents");throw residentsFailure;},()->order.add("detach"));
+            throw new AssertionError("lost shutdown error");
+        }catch(IOException failure){
+            assert failure==chunksFailure&&List.of(failure.getSuppressed()).equals(List.of(residentsFailure));
+        }
+        assert order.equals(List.of("chunks","residents","detach")):order;
     }
 
     private static FreshStockLighting.Full body(ChunkPos at,byte marker) {

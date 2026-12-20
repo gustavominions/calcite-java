@@ -24,6 +24,9 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
     @FunctionalInterface public interface HookFactory {
         TicketedStockSimulation.Hooks open(TicketedStockWorld owner) throws IOException;
     }
+    @FunctionalInterface interface StopAction extends AutoCloseable {
+        @Override void close()throws IOException;
+    }
 
     public record Spec(String dimension, CompoundTag settings, SavedChunkTicks ticks,
                        TicketedStockChunks.Generate generation, HookFactory hooks,
@@ -59,7 +62,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
     private LiveItemEntities items;
     private SavedWorldStart itemSave;
     private int itemTicks;
-    private boolean closed;
+    private boolean stopping,closed;
 
     public TicketedStockWorld(SavedWorldStart world, Spec spec) throws IOException {
         this(world,spec,new Timeline(world),false);
@@ -288,7 +291,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             var ordered=new ArrayList<>(specs);
             ordered.sort(java.util.Comparator.comparingInt(s->switch(s.dimension()){
                 case "minecraft:overworld" -> 0;
-                case "minecraft:the_nether" -> 1;
+                case "minecraft:the_end" -> 1;
                 default -> 2;
             }));
             if(ordered.isEmpty()||!ordered.getFirst().dimension().equals("minecraft:overworld")||
@@ -367,11 +370,18 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         }
         private void check(){if(Thread.currentThread()!=owner||closed)throw new IllegalStateException("dimension owner scope");}
         @Override public void close()throws IOException {
-            check();closed=true;IOException failure=null;
-            for(var world:new ArrayList<>(dimensions.values()).reversed()){
-                try{world.close();}catch(IOException error){if(failure==null)failure=error;else failure.addSuppressed(error);}
+            check();closed=true;Exception failure=null;
+            for(var world:dimensions.values())try{world.stopLaunching();}catch(RuntimeException error){
+                if(failure==null)failure=error;else if(failure!=error)failure.addSuppressed(error);
             }
-            dimensions.clear();if(failure!=null)throw failure;
+            for(var world:dimensions.values()){
+                try{world.close();}catch(IOException|RuntimeException error){
+                    if(failure==null)failure=error;else if(failure!=error)failure.addSuppressed(error);
+                }
+            }
+            dimensions.clear();
+            if(failure instanceof IOException io)throw io;
+            if(failure instanceof RuntimeException runtime)throw runtime;
         }
     }
 
@@ -379,24 +389,25 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         if (Thread.currentThread() != owner || closed) throw new IllegalStateException("ticketed world owner scope");
     }
 
+    private void stopLaunching(){
+        check();if(stopping)return;
+        level.stopLaunching();workers.shutdown();stopping=true;
+    }
+
     @Override public void close() throws IOException {
         check();
-        try {
-            flushItems();
-            simulation.close();
-        } finally {
-            try { level.close(); }
-            finally {
-                closed = true;
-                workers.shutdown();
-                boolean interrupted = false;
-                try {
-                    while (!workers.isTerminated()) {
-                        try { workers.awaitTermination(1, TimeUnit.SECONDS); }
-                        catch (InterruptedException stop) { interrupted = true; }
-                    }
-                } finally { if (interrupted) Thread.currentThread().interrupt(); }
+        boolean interrupted=false;
+        StopAction stores=()->drainStores(simulation::close,this::flushItems,level::close);
+        try(stores) {
+            stopLaunching();
+            while(!workers.isTerminated()) {
+                try{workers.awaitTermination(1,TimeUnit.SECONDS);}
+                catch(InterruptedException stop){interrupted=true;}
             }
-        }
+        } finally{closed=true;if(interrupted)Thread.currentThread().interrupt();}
+    }
+
+    static void drainStores(StopAction chunks,StopAction residents,StopAction detach)throws IOException {
+        try(detach;residents){chunks.close();}
     }
 }

@@ -115,6 +115,12 @@ public final class TicketedStockSimulation implements AutoCloseable {
     }
     private void check(){if(Thread.currentThread()!=owner||closed)throw new IllegalStateException("simulation owner scope");}
     @Override public void close()throws IOException{
-        check();for(var at:List.copyOf(registered))release(at);closed=true;
+        check();Exception failure=null;
+        for(var at:List.copyOf(registered))try{release(at);}catch(IOException|RuntimeException error){
+            if(failure==null)failure=error;else if(failure!=error)failure.addSuppressed(error);
+        }
+        closed=true;
+        if(failure instanceof IOException io)throw io;
+        if(failure instanceof RuntimeException runtime)throw runtime;
     }
 }

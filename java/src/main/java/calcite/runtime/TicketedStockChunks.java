@@ -60,7 +60,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
     private final LongSupplier gameTime;
     private final Map<ChunkPos,Work> work=new HashMap<>();
     private final Map<ChunkPos,Future<Optional<FreshStockLighting.Full>>> withdrawing=new HashMap<>();
-    private boolean closed;
+    private boolean stopping,closed;
 
     public TicketedStockChunks(ChunkDistanceManager tickets,Storage storage,Generate generate,
                                ExecutorService workers,boolean sky,SavedChunkTicks tickCodec,LongSupplier gameTime){
@@ -82,6 +82,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
     /** Advance completions even when the caller's new-work budget is exhausted. */
     boolean advance(ChunkPos position,boolean canStart)throws IOException {
         check();
+        if(stopping)return false;
         var demand=tickets.fullDemand(position.pack()).orElse(null);
         var current=work.get(position);
         if(current!=null&&!current.demand.equals(demand)){
@@ -146,6 +147,15 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
     }
 
     void reapWithdrawals(){check();withdrawing.values().removeIf(Future::isDone);}
+
+    void stopLaunching() {
+        check();
+        stopping=true;
+        for(var entry:java.util.List.copyOf(work.entrySet())) {
+            var current=entry.getValue();
+            if(current.full==null)retire(entry.getKey(),current);
+        }
+    }
 
     public int buffered(){check();return work.size();}
 

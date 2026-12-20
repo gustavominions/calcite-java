@@ -37,6 +37,7 @@ public final class TicketedStockReadinessTest {
         bodyCompletionReleasesTheExistingDispatcher();
         savedDelaysStartAtBlockBodyPreparation();
         tickingWithdrawalKeepsFullBody();
+        closedQueuesAttemptIndependentColumns();
         System.out.println("Stock readiness: owner promotion, view-only exclusion, dispatcher release and saved delays");
     }
 
@@ -108,6 +109,31 @@ public final class TicketedStockReadinessTest {
             assert level.available(CENTER)&&!level.blocksTicking(CENTER)&&!level.blockBodies().containsKey(CENTER);
             level.restoreTickets(List.of(ticking));
             assert level.blocksTicking(CENTER)&&!initial.equals(level.blockBodies().get(CENTER));
+        }
+    }
+
+    private static void closedQueuesAttemptIndependentColumns()throws Exception {
+        try(var level=level()) {
+            level.restoreTickets(List.of(new TicketSavedData.Restored(CENTER,new Ticket(Type.PREGEN,33)),
+                    new TicketSavedData.Restored(VIEW_ONLY,new Ticket(Type.PREGEN,33))));
+            install(level,CENTER);
+            install(level,VIEW_ONLY);
+            var tried=new ArrayList<BlockPos.ChunkPos>();
+            var failure=new IOException("first queue save failed");
+            var simulation=new TicketedStockSimulation(level,LevelData.parse(new CompoundTag(Map.of())),
+                    SavedWorldClocks.load(Optional.empty()),new TicketedStockSimulation.Hooks() {
+                public void block(ScheduledBlockTicks.Owned work){}
+                public void fluid(ScheduledBlockTicks.Owned work){}
+                public void save(BlockPos.ChunkPos at,SavedChunkTicks.Queues queues,long time)throws IOException {
+                    tried.add(at);
+                    if(tried.size()==1)throw failure;
+                }
+            });
+            simulation.tickAt(true,10,0);
+            try{simulation.close();throw new AssertionError("lost the failed queue save");}
+            catch(IOException expected){assert expected==failure;}
+            assert Set.copyOf(tried).equals(Set.of(new BlockPos.ChunkPos(CENTER.x(),CENTER.z()),
+                    new BlockPos.ChunkPos(VIEW_ONLY.x(),VIEW_ONLY.z()))):tried;
         }
     }
 

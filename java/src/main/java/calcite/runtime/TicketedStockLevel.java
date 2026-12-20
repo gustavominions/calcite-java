@@ -188,6 +188,7 @@ public final class TicketedStockLevel implements AutoCloseable {
         if(!ready&&chunks.ready(at).isPresent())blockBodiesDirty=true;
         return launched;
     }
+    void stopLaunching(){check();chunks.stopLaunching();}
 
     void enter(int entity,AuthoritativeMovement.Snapshot player){
         check();var at=position(player);
