@@ -588,7 +588,17 @@ public final class StockPlayInventoryOwner {
                 return InventoryMenu.ActionOutcome.DONE;
             }
             if (h.input() == PlayContainerPackets.Input.SWAP) {
-                if (source < 1 || source >= 46 || h.button() < 0 || h.button() > 8) return InventoryMenu.ActionOutcome.UNSUPPORTED;
+                if (source < 1 || source >= 46) return InventoryMenu.ActionOutcome.UNSUPPORTED;
+                if (h.button() == 40) {
+                    // The offhand belongs to the player, not the crafting table's 46-slot view.
+                    Stack clicked = slot(source), offhand = inventory.menuSlot(45);
+                    if (clicked != null || offhand != null) {
+                        inventory.setMenuSlot(45, clicked);
+                        setSlot(source, offhand);
+                    }
+                    return InventoryMenu.ActionOutcome.DONE;
+                }
+                if (h.button() < 0 || h.button() > 8) return InventoryMenu.ActionOutcome.UNSUPPORTED;
                 int target = 37 + h.button();
                 Stack a = slot(source), b = slot(target);
                 setSlot(source, b); setSlot(target, a);
