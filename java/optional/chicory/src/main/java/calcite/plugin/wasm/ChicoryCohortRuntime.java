@@ -440,7 +440,7 @@ public final class ChicoryCohortRuntime implements PreparedCohortService.AfterTi
     @Override public CommandTreePacket.Tree commandTree(PreparedCohortService.Player player, CommandTreePacket.Tree stock) {
         var projected=next.commandTree(player,stock);
         if(host==null)return projected;
-        return host.commandTree(projected,CalciteV1Commands.Source.player(handle(player.id())));
+        return host.commandTree(projected,CalciteV1Commands.Source.player(handle(player.id())),stockRoots);
     }
 
     @Override public void stopped() throws IOException {

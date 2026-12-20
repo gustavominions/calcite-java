@@ -247,13 +247,17 @@ public final class CalciteV1Commands {
     /** Add the sender's visible commands to an authoritative stock tree. Use the same stock root
      * names when resolving input. The caller decides when to resend the resulting packet. */
     public CommandTreePacket.Tree merge(CommandTreePacket.Tree stock, Source source) {
+        return merge(stock, source, Set.of());
+    }
+
+    /** Hidden stock names stay reserved even when permission filtering removes their nodes. */
+    public CommandTreePacket.Tree merge(CommandTreePacket.Tree stock, Source source, Set<String> reservedRoots) {
         idle();
         Objects.requireNonNull(stock); Objects.requireNonNull(source);
         var nodes = new ArrayList<>(stock.nodes());
         int root = stock.root();
-        var stockRoots = new HashSet<String>();
-        for (int child : nodes.get(root).children())
-            if (nodes.get(child).kind() instanceof CommandTreePacket.Literal l) stockRoots.add(l.name());
+        var stockRoots = new HashSet<>(reservedRoots);
+        stockRoots.addAll(roots(stock));
         var owners = bareOwners(stockRoots);
         var ordered = new ArrayList<>(commands);
         ordered.sort(Comparator.comparing(Registered::plugin)); // stable within each plugin

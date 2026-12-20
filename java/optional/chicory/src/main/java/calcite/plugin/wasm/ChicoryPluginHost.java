@@ -415,9 +415,14 @@ public final class ChicoryPluginHost implements AutoCloseable {
     /** Project the active commands onto the stock tree for this sender. */
     public calcite.wire.CommandTreePacket.Tree commandTree(calcite.wire.CommandTreePacket.Tree stock,
                                                            CalciteV1Commands.Source source) {
+        return commandTree(stock,source,Set.of());
+    }
+
+    public calcite.wire.CommandTreePacket.Tree commandTree(calcite.wire.CommandTreePacket.Tree stock,
+                                                           CalciteV1Commands.Source source,Set<String> reservedRoots) {
         idle();
         if (!started || services.commands() == null) return stock;
-        return services.commands().merge(stock, source);
+        return services.commands().merge(stock,source,reservedRoots);
     }
 
     /** Dispatch join or quit and return the last accepted announcement component. */
