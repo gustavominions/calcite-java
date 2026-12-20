@@ -2,6 +2,7 @@ package calcite.runtime;
 
 import calcite.game.Aabb;
 import calcite.game.AnimalGrowth;
+import calcite.game.AuthoritativeMovement;
 import calcite.game.BodyKinematics;
 import calcite.game.ExperienceOrb;
 import calcite.game.PlayerInventory;
@@ -89,6 +90,7 @@ public final class ResidentDeathLifecycleTest {
             checkAgeLock(Files.createDirectory(directory.resolve("age-lock")));
             checkBodyDimensions(Files.createDirectory(directory.resolve("body-dimensions")),registry);
             checkVisualFire(Files.createDirectory(directory.resolve("visual-fire")),registry);
+            checkJockeyDespawn(Files.createDirectory(directory.resolve("jockey-despawn")));
         } finally {
             try(var paths=Files.walk(directory)){
                 for(var path:paths.sorted(Comparator.reverseOrder()).toList())Files.delete(path);
@@ -174,6 +176,64 @@ public final class ResidentDeathLifecycleTest {
         var fields=new LinkedHashMap<String,Tag>(protectedMob(id,"minecraft:cow",x,false,0).children());
         fields.put("CustomName",name);
         return new CompoundTag(fields);
+    }
+
+    private static void checkJockeyDespawn(Path directory)throws Exception {
+        var store=new ItemEntityAnvil(directory);
+        var far=new UUID(17,1);var ordinary=new UUID(17,2);var persistent=new UUID(17,3);var related=new UUID(17,4);
+        // After the constructor's egg delay roll, this resident's first nextInt(800) is zero.
+        var idle=new UUID(348,5);
+        var attached=protectedMob(new UUID(17,6),"minecraft:fox",10.5,false,0);
+        store.initializeIfAbsent(COLUMN,List.of(chicken(far,4.5,true,true,false,null),
+                chicken(ordinary,6.5,false,true,false,null),chicken(persistent,8.5,true,true,true,null),
+                chicken(related,10.5,true,true,false,attached),chicken(idle,14.5,true,false,false,null)),1,()->{});
+        var ids=new AtomicInteger();
+        var residents=new LiveItemEntities(new Air(){
+            @Override public LiveItemEntities.Move move(Vec3 at,Vec3 motion){
+                return new LiveItemEntities.Move(at,new Vec3(0,0,0),true);
+            }
+        },store,ids::incrementAndGet,()->new UUID(18,ids.get()));
+        residents.activate(COLUMN);
+        trackPlayer(residents,132.5);
+        residents.tick(List.of(COLUMN),1,0);
+        equal(residents.mobViews().size(),5); // exactly 128 from the first jockey
+        trackPlayer(residents,141.5);
+        residents.tick(List.of(),2,0);
+        equal(residents.mobViews().size(),5);
+        trackPlayer(residents,141.5);
+        residents.tick(List.of(COLUMN),3,0);
+        equal(residents.mobViews().stream().map(LiveResidentMobs.View::uuid).toList(),List.of(ordinary,persistent,related,idle));
+        for(int i=0;i<599;i++){
+            trackPlayer(residents,64.5);
+            residents.tick(List.of(COLUMN),4+i,0);
+        }
+        equal(residents.mobViews().size(),4); // 601 completed AI ticks; now the next check can draw
+        trackPlayer(residents,64.5);
+        residents.tick(List.of(COLUMN),603,0);
+        equal(residents.mobViews().stream().map(LiveResidentMobs.View::uuid).toList(),List.of(ordinary,persistent,related));
+        equal(residents.mobDeaths(),List.of());
+        equal(residents.views(),List.of());
+        residents.flush(603,()->{});
+        equal(store.read(COLUMN).entities().stream().map(row->LiveItemEntities.uuid(row.children().get("UUID"))).toList(),
+                List.of(ordinary,persistent,related));
+    }
+
+    private static CompoundTag chicken(UUID id,double x,boolean jockey,boolean noAi,boolean persistent,CompoundTag passenger)throws Exception {
+        var fields=new LinkedHashMap<String,Tag>(protectedMob(id,"minecraft:chicken",x,false,0).children());
+        if(!noAi)fields.remove("NoAI");
+        if(jockey)fields.put("IsChickenJockey",new IntTag(1));
+        if(persistent)fields.put("PersistenceRequired",new ByteTag((byte)1));
+        if(passenger!=null)fields.put("Passengers",new ListTag(10,List.of(passenger)));
+        fields.put("EggLayTime",new IntTag(12000));
+        return new CompoundTag(fields);
+    }
+
+    private static void trackPlayer(LiveItemEntities residents,double x){
+        var at=new Vec3(x,64,.5);var zero=new Vec3(0,0,0);
+        var physics=new AuthoritativeMovement.Physics(at,zero,true,false,false,false,null,false);
+        var snapshot=new AuthoritativeMovement.Snapshot(physics,new AuthoritativeMovement.Angles(0,0),
+                AuthoritativeMovement.Profile.SURVIVAL,at,at,zero,0,0,0,false,0,true,false);
+        residents.followSnowballs(new UUID(17,7),900,snapshot);
     }
 
     private static void checkVisualFire(Path directory,PinnedVanillaRegistrySnapshot registry)throws Exception {

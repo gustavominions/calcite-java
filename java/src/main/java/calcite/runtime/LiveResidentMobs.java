@@ -239,7 +239,7 @@ final class LiveResidentMobs {
         var uuid=LiveItemEntities.uuid(f.get("UUID"));
         if(pos==null||vel==null||uuid==null||!ChunkPos.containing(pos.x(),pos.z()).equals(column))return false;
         float health=f.get("Health") instanceof FloatTag n?n.value():type.health();
-        if(!Float.isFinite(health)||health<=0&&!plainDeath(f))return false;
+        if(!Float.isFinite(health)||health<=0&&!plainLifecycle(f))return false;
         if(health<0)health=0;
         var rotation=ResidentRotation.load(f.get("Rotation"));
         if(rotation==null)return false;
@@ -252,7 +252,7 @@ final class LiveResidentMobs {
         mob.death=EntityNumbers.shortOr(f.get("DeathTime"),0);
         mobs.put(uuid,mob);return true;
     }
-    private static boolean plainDeath(Map<String,Tag> fields){
+    private static boolean plainLifecycle(Map<String,Tag> fields){
         if(fields.containsKey("Passengers")||fields.containsKey("Vehicle")||fields.containsKey("Leash")
                 ||fields.containsKey("leash")||fields.containsKey("sleeping_pos"))return false;
         return !fields.containsKey("active_effects")
@@ -359,6 +359,7 @@ final class LiveResidentMobs {
                 tickAnimal(m,owner);m.age++;dirty.add(from);
                 continue;
             }
+            if(m.jockey&&m.noAction<Integer.MAX_VALUE)m.noAction++;
             boolean pursuing=m.name.equals("minecraft:zombie")&&difficulty>0&&pursue(m);
             if(m.growth!=null)pursuing=breedMovement(m,ticking,activate,owner);
             boolean eating=grazing(m,pursuing);
@@ -503,7 +504,7 @@ final class LiveResidentMobs {
     }
     private boolean despawn(Mob mob,int difficulty){
         if(difficulty==0&&mob.hostile())return true;
-        if(mob.noAction<Integer.MAX_VALUE)mob.noAction++;
+        if(!mob.jockey&&mob.noAction<Integer.MAX_VALUE)mob.noAction++;
         double nearest=Double.POSITIVE_INFINITY;
         for(var player:nearbyPlayers.values()){
             var p=player.position();
@@ -511,6 +512,12 @@ final class LiveResidentMobs {
             nearest=Math.min(nearest,dx*dx+dy*dy+dz*dz);
         }
         if(!Double.isFinite(nearest))return false;
+        if(mob.jockey){
+            boolean gone=plainLifecycle(mob.original.children())&&!mob.persistent()&&
+                    (nearest>128*128||(mob.noAction>600&&mob.growthRandom.nextInt(800)==0&&nearest>32*32));
+            if(nearest<32*32)mob.noAction=0;
+            return gone;
+        }
         if(nearest<32*32)mob.noAction=0;
         if(!mob.hostile()||mob.persistent())return false;
         if(nearest>128*128)return true;
