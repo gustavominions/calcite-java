@@ -23,7 +23,7 @@ final class LiveResidentMobs {
             "minecraft:chicken",new Type(.4,.7,4,false),
             "minecraft:zombie",new Type(.6,1.95,20,false),
             "minecraft:blaze",new Type(.6,1.8,20,true));
-    record View(int entity,UUID uuid,String type,Vec3 position,Vec3 velocity,float yaw,boolean ground,
+    record View(int entity,UUID uuid,String type,Vec3 position,Vec3 velocity,float yaw,float pitch,boolean ground,
                 float health,int color,boolean sheared,boolean ageLocked,boolean baby,long hearts,long grazing,
                 long growthSequence,List<AnimalGrowth.Particle> growthParticles,
                 long eggSequence,LiveItemEntities.ResidentSound eggSound,Appearance appearance) {}
@@ -73,7 +73,7 @@ final class LiveResidentMobs {
         final String chickenEgg;
         final boolean jockey,silent;
         WorldgenRandom.Legacy sheepRandom;
-        Vec3 pos,velocity;float yaw,health;boolean ground;int age,death,wander,noAction,mateTicks,eggTime;
+        Vec3 pos,velocity;float yaw,pitch,health;boolean ground;int age,death,wander,noAction,mateTicks,eggTime;
         long hearts,grazes,growthSequence,eggSequence;UUID mate;
         List<AnimalGrowth.Particle> growthParticles=List.of();
         LiveItemEntities.ResidentSound eggSound;
@@ -108,12 +108,12 @@ final class LiveResidentMobs {
                     ||f.containsKey("Leash")||f.containsKey("leash")||f.containsKey("Vehicle");
         }
         Aabb box(){double w=width()/2;return new Aabb(pos.x()-w,pos.y(),pos.z()-w,pos.x()+w,pos.y()+height(),pos.z()+w);}
-        View view(){return new View(id,uuid,name,pos,velocity,yaw,ground,health,color,sheared,
+        View view(){return new View(id,uuid,name,pos,velocity,yaw,pitch,ground,health,color,sheared,
                 growth!=null&&growth.locked(),baby(),hearts,grazes,growthSequence,growthParticles,eggSequence,eggSound,appearance);}
         CompoundTag save(){
             var f=new LinkedHashMap<String,Tag>(original.children());
             f.put("Pos",vector(pos));f.put("Motion",vector(velocity));
-            f.put("Rotation",new ListTag(5,List.of(new FloatTag(yaw),new FloatTag(0))));
+            f.put("Rotation",new ResidentRotation(yaw,pitch).save());
             f.put("Health",new FloatTag(health));f.put("OnGround",new ByteTag((byte)(ground?1:0)));
             f.put("DeathTime",new ShortTag((short)death));
             if(name.equals("minecraft:sheep")){
@@ -191,11 +191,13 @@ final class LiveResidentMobs {
         if(pos==null||vel==null||uuid==null||!ChunkPos.containing(pos.x(),pos.z()).equals(column))return false;
         float health=f.get("Health") instanceof FloatTag n?n.value():type.health();
         if(!Float.isFinite(health)||health<=0)return false;
+        var rotation=ResidentRotation.load(f.get("Rotation"));
+        if(rotation==null)return false;
         int id=ids.getAsInt();if(id<0||mobs.containsKey(uuid))throw new IOException("duplicate resident mob");
         int color=(byte)EntityNumbers.intOr(f.get("Color"),0);
         if(color<0||color>=16)color=0;
         var mob=new Mob(id,uuid,name.value(),type,root,pos,vel,health,color);
-        if(f.get("Rotation") instanceof ListTag r&&!r.elements().isEmpty()&&r.elements().getFirst() instanceof FloatTag yaw)mob.yaw=yaw.value();
+        mob.yaw=rotation.yaw();mob.pitch=rotation.pitch();
         mob.ground=f.get("OnGround") instanceof ByteTag g&&g.value()!=0;
         mobs.put(uuid,mob);return true;
     }

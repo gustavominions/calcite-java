@@ -74,13 +74,13 @@ public final class LiveItemEntities {
         final DroppedItem data;
         final boolean noGravity;
         Vec3 position, velocity;
-        float yaw;
+        final ResidentRotation rotation;
         boolean ground;
         int ticks;
         Item(int entity, UUID uuid, CompoundTag original, DroppedItem data, Vec3 position, Vec3 velocity,
-             float yaw, boolean noGravity, boolean ground) {
+             ResidentRotation rotation, boolean noGravity, boolean ground) {
             this.entity=entity; this.uuid=uuid; this.original=original; this.data=data;
-            this.position=position; this.velocity=velocity; this.yaw=yaw; this.noGravity=noGravity; this.ground=ground;
+            this.position=position; this.velocity=velocity; this.rotation=rotation; this.noGravity=noGravity; this.ground=ground;
         }
         ChunkPos column() { return columnOf(position); }
         CompoundTag save() {
@@ -88,7 +88,7 @@ public final class LiveItemEntities {
             fields.put("id", new StringTag("minecraft:item"));
             fields.put("UUID", uuidTag(uuid));
             fields.put("Pos", vector(position)); fields.put("Motion", vector(velocity));
-            fields.put("Rotation", new ListTag(5, List.of(new FloatTag(yaw), new FloatTag(0))));
+            fields.put("Rotation",rotation.save());
             fields.put("OnGround", new ByteTag((byte)(ground ? 1 : 0)));
             fields.remove("NoGravity");
             if (noGravity) fields.put("NoGravity", new ByteTag((byte)1));
@@ -184,7 +184,8 @@ public final class LiveItemEntities {
         initial.put("Invulnerable",new ByteTag((byte)0)); initial.put("PortalCooldown",new IntTag(0));
         initial.put("fall_distance",new DoubleTag(0));
         return new Item(id,uuid,new CompoundTag(initial),new DroppedItem(saved,5,0,pickupDelay,owner,thrower),
-                position,velocity,(float)(Integer.toUnsignedLong((int)uuid.getLeastSignificantBits()) * (360.0 / 4294967296.0)),false,false);
+                position,velocity,new ResidentRotation((float)(Integer.toUnsignedLong((int)uuid.getLeastSignificantBits())
+                        * (360.0 / 4294967296.0)),0),false,false);
     }
     boolean layEgg(Vec3 at,String name)throws IOException{
         check();
@@ -294,7 +295,7 @@ public final class LiveItemEntities {
     public Optional<EntityState> entityState(int entity) {
         check();
         for(var item:views())if(item.entity()==entity)return Optional.of(new EntityState(entity,item.uuid(),
-                "minecraft:item",item.position(),item.velocity(),item.yaw(),0,0,item.onGround()?1:0));
+                "minecraft:item",item.position(),item.velocity(),item.yaw(),items.get(item.uuid()).rotation.pitch(),0,item.onGround()?1:0));
         for(var orb:orbs.views())if(orb.entity()==entity)return Optional.of(new EntityState(entity,orb.uuid(),
                 "minecraft:experience_orb",orb.position(),orb.velocity(),orb.yaw(),0,0,orb.ground()?1:0));
         for(var rocket:fireworks.views())if(rocket.entity()==entity)return Optional.of(new EntityState(entity,rocket.uuid(),
@@ -302,7 +303,7 @@ public final class LiveItemEntities {
         for(var ball:snowballs.views())if(ball.entity()==entity)return Optional.of(new EntityState(entity,ball.uuid(),
                 "minecraft:snowball",ball.position(),ball.velocity(),ball.yaw(),ball.pitch(),0,0));
         for(var mob:mobs.views())if(mob.entity()==entity)return Optional.of(new EntityState(entity,mob.uuid(),
-                mob.type(),mob.position(),mob.velocity(),mob.yaw(),0,mob.health(),64|(mob.ground()?1:0)));
+                mob.type(),mob.position(),mob.velocity(),mob.yaw(),mob.pitch(),mob.health(),64|(mob.ground()?1:0)));
         return Optional.empty();
     }
     List<LiveExperienceOrbs.View> orbViews(){check();return orbs.views();}
@@ -499,7 +500,7 @@ public final class LiveItemEntities {
             var decoded=StockItemData.fromSavedPlay(i.data.stack());
             if (decoded.status()!=StockItemData.Read.DecodedStatus.OK || decoded.stack()==null)
                 throw new IllegalStateException("invalid resident item stack");
-            return new View(i.entity,i.uuid,i.position,i.velocity,i.yaw,i.ground,decoded.stack());
+            return new View(i.entity,i.uuid,i.position,i.velocity,i.rotation.yaw(),i.ground,decoded.stack());
         } catch (RuntimeException bad) { throw bad; }
     }
     /** Tick only entity-ticking columns. Newly loaded columns join the next pass. */
@@ -650,12 +651,12 @@ public final class LiveItemEntities {
         UUID uuid=uuid(f.get("UUID"));
         if (decoded.status()!=StockItemData.Read.DecodedStatus.OK || decoded.stack()==null || pos==null || vel==null
                 || uuid==null || !columnOf(pos).equals(expected)) return Optional.empty();
+        var rotation=ResidentRotation.load(f.get("Rotation"));
+        if(rotation==null)return Optional.empty();
         int id=ids.getAsInt(); if (id<0) throw new IOException("invalid loaded item entity ID");
-        float yaw=f.get("Rotation") instanceof ListTag r && !r.elements().isEmpty()
-                && r.elements().getFirst() instanceof FloatTag y ? y.value() : 0;
         boolean gravity=f.get("NoGravity") instanceof ByteTag b && b.value()!=0;
         boolean ground=f.get("OnGround") instanceof ByteTag b && b.value()!=0;
-        return Optional.of(new Item(id,uuid,root,DroppedItem.read(root,stack),pos,vel,yaw,gravity,ground));
+        return Optional.of(new Item(id,uuid,root,DroppedItem.read(root,stack),pos,vel,rotation,gravity,ground));
     }
     private static int maximum(CompoundTag tag) {
         var decoded=StockItemData.fromSavedPlay(tag);

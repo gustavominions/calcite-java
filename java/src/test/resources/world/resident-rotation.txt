@@ -1,0 +1,7 @@
+angled 1084751872 3258056704
+clamped 3262382080 1119092736
+negative 1135575040 3266576384
+missing 0 0
+short 0 0
+zero 0 0
+nonfinite refused

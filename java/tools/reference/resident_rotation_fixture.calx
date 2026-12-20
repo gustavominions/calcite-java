@@ -1,0 +1,32 @@
+module resident_rotation_fixture
+
+import nbt.tag.{Tag}
+import server.log.{Entry}
+import world.body.{Body}
+
+fn emit(name: str, rotation: Tag?) {
+    var saved = JavaHashMap<String, Tag>()
+    if let value = rotation { saved.insert(String("Rotation"), value.copy()) }
+    var body = Body.made(300, 117, 0.0, 0.0, 0.0, 0.25f32, 0.25f32, 0.2f32, 0.04)
+    var lines = List<Entry>()
+    if not body.load_from(saved, mut lines) {
+        println("{name} refused")
+        return
+    }
+    var out = JavaHashMap<String, Tag>()
+    body.save_into(mut out, "minecraft:item")
+    let Tag.List(rot) = out["Rotation"] else panic("missing saved rotation")
+    let Tag.Float(yaw) = rot[0] else panic("missing saved yaw")
+    let Tag.Float(pitch) = rot[1] else panic("missing saved pitch")
+    println("{name} {yaw.to_bits()} {pitch.to_bits()}")
+}
+
+pub fn main() {
+    emit("angled", some(Tag.List([Tag.Float(725.25f32), Tag.Float(-44.5f32)])))
+    emit("clamped", some(Tag.IntArray([-421, 271, 42])))
+    emit("negative", some(Tag.LongArray([15111i64, -500i64])))
+    emit("missing", none)
+    emit("short", some(Tag.List([Tag.Float(13.0f32)])))
+    emit("zero", some(Tag.List([Tag.Float(f32.from_bits(2147483648u32)), Tag.Float(-0.0f32)])))
+    emit("nonfinite", some(Tag.List([Tag.Float(13.0f32), Tag.Float(f32.from_bits(2139095040u32))])))
+}
