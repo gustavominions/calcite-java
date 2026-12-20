@@ -6,6 +6,7 @@ import calcite.wire.ScalarItemStacks;
 import calcite.wire.ScalarItemStacks.Component;
 import calcite.wire.ScalarItemStacks.FoodValue;
 import calcite.wire.ScalarItemStacks.Stack;
+import calcite.wire.StockItemUseData;
 import calcite.world.StockItemData;
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
@@ -29,7 +30,13 @@ public final class StockConsumables {
         var food = ScalarItemStacks.builtin().effective(stack, Component.FOOD);
         var c = d.use();
         return new PlayerItemUse.Consumable(c.seconds(), c.drinks(), c.particles(), c.sound(),
-                food instanceof FoodValue f ? f : null, c.effects(), c.cooldown());
+                food instanceof FoodValue f ? f : null, c.effects(), cooldown(stack));
+    }
+
+    public static PlayerItemUse.Cooldown cooldown(Stack stack) {
+        var effective=ScalarItemStacks.builtin().effective(stack,Component.USE_COOLDOWN);
+        return effective instanceof StockItemUseData.Cooldown c
+                ? new PlayerItemUse.Cooldown(c.group(),c.seconds()) : null;
     }
 
     public static Stack remainder(Stack stack) {
@@ -58,13 +65,8 @@ public final class StockConsumables {
                 var sound = c.containsKey("sound") ? ConsumeEffects.sound(tag(c.get("sound"))).orElseThrow() : null;
                 List<ConsumeEffects.Effect> effects = c.containsKey("on_consume_effects")
                         ? ConsumeEffects.read(tag(c.get("on_consume_effects"))).orElseThrow() : List.of();
-                PlayerItemUse.Cooldown cooldown = null;
-                if (fields.get("minecraft:use_cooldown") instanceof Map<?,?> cd
-                        && cd.get("seconds") instanceof JsonReader.NumberToken n)
-                    cooldown = new PlayerItemUse.Cooldown(cd.get("cooldown_group") instanceof String g ? g : null,
-                            Float.parseFloat(n.text()));
                 out.put(Integer.parseInt(row[0]), new Default(fields,
-                        new PlayerItemUse.Consumable(seconds, drinks, particles, sound, null, effects, cooldown)));
+                        new PlayerItemUse.Consumable(seconds, drinks, particles, sound, null, effects, null)));
             }
         } catch (java.io.IOException failure) { throw new IllegalStateException("cannot read stock consumables", failure); }
         return Map.copyOf(out);

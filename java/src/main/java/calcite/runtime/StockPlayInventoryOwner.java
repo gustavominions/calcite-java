@@ -1,12 +1,16 @@
 package calcite.runtime;
 
 import calcite.game.InventoryMenu;
+import calcite.game.ItemCooldowns;
 import calcite.game.PlayerCrafting;
 import calcite.game.PlayerInventory;
+import calcite.game.PlayerItemUse;
 import calcite.game.PlayInventoryBinding;
+import calcite.game.StockConsumables;
 import calcite.wire.PlayContainerPackets;
 import calcite.wire.PlayCraftingTablePackets;
 import calcite.wire.PlayHeldInputPackets;
+import calcite.wire.PlayItemUsePackets;
 import calcite.wire.ProtocolException;
 import calcite.wire.ScalarItemStacks;
 import calcite.wire.ScalarItemStacks.Component;
@@ -27,6 +31,7 @@ public final class StockPlayInventoryOwner {
     private final Thread owner = Thread.currentThread();
     private final PlayerInventory<Stack> inventory;
     private final ScalarItemStacks items = ScalarItemStacks.builtin();
+    private final ItemCooldowns cooldowns = new ItemCooldowns();
     private final BooleanSupplier ready;
     private final PlayInventoryIngress ingress;
     private final InventoryMenu<Stack> menu;
@@ -140,6 +145,24 @@ public final class StockPlayInventoryOwner {
     public int selected() { check(); return selected; }
     public PlayerInventory<Stack> inventory() { check(); return inventory; }
     public Stack held() { check(); return inventory.selected(selected); }
+    ItemCooldowns cooldowns() { check(); return cooldowns; }
+    boolean cooling(Stack stack) {
+        check();
+        return stack!=null&&cooldowns.isOnCooldown(cooldownGroup(stack,StockConsumables.cooldown(stack)));
+    }
+    void startUseCooldown(Stack original,Consumer<byte[]> output) {
+        check();
+        var cooldown=StockConsumables.cooldown(original);
+        if(cooldown==null)return;
+        String group=cooldownGroup(original,cooldown);
+        int ticks=ItemCooldowns.fromSeconds(cooldown.seconds());
+        var packet=encode(()->PlayItemUsePackets.writeCooldown(group,ticks));
+        cooldowns.add(group,ticks);
+        output.accept(packet);
+    }
+    private static String cooldownGroup(Stack stack,PlayerItemUse.Cooldown cooldown) {
+        return cooldown!=null&&cooldown.group()!=null?cooldown.group():StockItemData.name(stack.item());
+    }
     /** A detached command insertion plan. Overflow must be reserved before commit. */
     final class GivePlan {
         private final Stack[] before, after;

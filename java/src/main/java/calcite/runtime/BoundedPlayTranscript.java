@@ -971,7 +971,7 @@ public final class BoundedPlayTranscript {
                 else if(s.gliding!=null&&id==LiveGliding.COMMAND)s.gliding.command(packet,s.motion,s.ticketLevel,outputs::add);
                 else if(s.itemUse!=null&&id==calcite.wire.PlayItemUsePackets.ID){
                     s.itemUse.receive(packet,s.blockUse,outputs::add,s.view::sent);
-                    if(s.gliding!=null)s.gliding.use(packet,s.motion);
+                    if(s.gliding!=null)s.gliding.use(packet,s.motion,outputs::add);
                 }
                 else if(s.itemUse!=null&&s.itemUse.release(id,packet)){}
                 else if(s.inventory!=null&&PlayInventoryIngress.supports(id)) {

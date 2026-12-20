@@ -60,13 +60,15 @@ final class LiveGliding {
         if(motion.snapshot().profile().body().gliding()==enabled)return;
         motion.gliding(enabled);out.accept(vitals.glideMetadata(entity,motion.snapshot()));
     }
-    void use(byte[] body,PlayMotionBinding motion)throws IOException {
+    void use(byte[] body,PlayMotionBinding motion,Consumer<byte[]> out)throws IOException {
         var packet=PlayItemUsePackets.read(body);var p=motion.snapshot();var stack=inventory.held();
         if(packet.hand()!=0||packet.sequence()<0||!p.loaded()||p.awaitingTeleport()||!p.profile().body().gliding()
-                ||stack==null||!StockItemData.name(stack.item()).equals("minecraft:firework_rocket"))return;
+                ||stack==null||!StockItemData.name(stack.item()).equals("minecraft:firework_rocket")
+                ||inventory.cooling(stack))return;
         var world=items.get();if(world==null||!world.launchFirework(stack,p.position(),java.util.concurrent.ThreadLocalRandom.current(),entity))return;
         if(p.profile().mode()!=AuthoritativeMovement.Mode.CREATIVE&&!inventory.consumeHeld(stack))
             throw new IllegalStateException("held rocket changed while attaching");
+        inventory.startUseCooldown(stack,out);
     }
     void tick(PlayMotionBinding motion,TicketedStockLevel level,Consumer<byte[]> out)throws IOException {
         var p=motion.snapshot();var world=items.get();

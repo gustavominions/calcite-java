@@ -94,6 +94,7 @@ public final class LiveBlockUseIngress {
         var mode=current.profile().mode();
         if(mode!=calcite.game.AuthoritativeMovement.Mode.SURVIVAL&&mode!=calcite.game.AuthoritativeMovement.Mode.CREATIVE)return false;
         var held=inventory.held();
+        if(inventory.cooling(held))return false;
         if(StockItemData.name(held.item()).equals("minecraft:snowball")){
             if(items==null)return false;
             try{
@@ -101,6 +102,7 @@ public final class LiveBlockUseIngress {
             }catch(IOException failure){throw new UncheckedIOException(failure);}
             if(mode!=calcite.game.AuthoritativeMovement.Mode.CREATIVE&&!inventory.consumeHeld(held))
                 throw new IllegalStateException("snowball changed during launch");
+            inventory.startUseCooldown(held,send);
             send.accept(inventory.contentPacket());
             return true;
         }
@@ -140,6 +142,7 @@ public final class LiveBlockUseIngress {
         boolean used=buckets.use(click,mode==calcite.game.AuthoritativeMovement.Mode.CREATIVE,
                 minY,maxY,allowed,true,send);
         if(used){
+            inventory.startUseCooldown(held,send);
             send.accept(inventory.contentPacket());
             var neighbor=face.neighbor(pos);
             if(allowed.test(pos))world.state(pos).ifPresent(s->send.accept(PlayDiggingBinding.blockUpdate(pos,s)));
@@ -186,6 +189,8 @@ public final class LiveBlockUseIngress {
         @Override public int minimumY(int dimension) { return minY; }
         @Override public int maximumY(int dimension) { return maxY - 1; }
         @Override public String itemId(Stack stack) { return stack == null ? "" : StockItemData.name(stack.item()); }
+        @Override public boolean cooling(Stack stack) { return inventory.cooling(stack); }
+        @Override public void afterItemUse(Hand hand,Stack original) { inventory.startUseCooldown(original,output); }
         @Override public Void preparePlacement(PlayerBlockUse.Interaction<Stack> click) { return null; }
         @Override public BlockResult useWithItem(PlayerBlockUse.Interaction<Stack> click, Void unused, PlayerBlockUse.Effects<Stack> effects) {
             return BlockResult.EMPTY;

@@ -16,7 +16,6 @@ import java.util.random.RandomGenerator;
 final class LiveStockItemUseWorld extends StockItemUseWorld {
     private final StockPlayInventoryOwner inventory;
     private final StockPlayVitals vitals;
-    private final ItemCooldowns cooldowns = new ItemCooldowns();
     private final RandomGenerator random = RandomGenerator.getDefault();
     private final Consumer<byte[]> output;
     private final int entity;
@@ -56,7 +55,7 @@ final class LiveStockItemUseWorld extends StockItemUseWorld {
     }
     public PlayerStatus status() { return vitals.status(); }
     public PlayerEffects<Stack> effects() { return vitals.effects().chain(); }
-    public ItemCooldowns cooldowns() { return cooldowns; }
+    public ItemCooldowns cooldowns() { return inventory.cooldowns(); }
     public RandomGenerator random() { return random; }
     public boolean spectator() { return false; }
     public boolean invulnerable() { return false; }
