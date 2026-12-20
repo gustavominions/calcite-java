@@ -6,6 +6,8 @@ import calcite.wire.NbtCodec.*;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -37,12 +39,36 @@ public final class StockClockAliasSaveTest {
                 var bank = save.start().clocks();
                 require(bank.global().clocks().getFirst().totalTicks() == 6000);
                 require(bank.effective(DEEP).clocks().getLast().totalTicks() == 40);
-                save.flush(12346, bank.tick(true, true), 20001);
+                var stepped = bank.tick(true, true);
+                save.checkpoint(12346, stepped, 20001, null);
+                var marker = FileTime.fromMillis(946684800000L);
+                Files.setLastModifiedTime(clocks, marker);
+                Files.setLastModifiedTime(border, marker);
+                var globalOnly = new WorldClockBanks(stepped.global().withTime(OVERWORLD, 6100, false), stepped.overrides());
+                save.checkpoint(12347, globalOnly, 20002, null);
+                if (Files.getLastModifiedTime(clocks).equals(marker))
+                    throw new AssertionError("new shared clock snapshot was not published");
+                if (!Files.getLastModifiedTime(border).equals(marker))
+                    throw new AssertionError("checkpoint rewrote the already saved local clock bank");
+
+                Files.setLastModifiedTime(clocks, marker);
+                var redirtied = new WorldClockBanks(globalOnly.global().withTime(OVERWORLD, 6100, false), globalOnly.overrides());
+                save.checkpoint(12347, redirtied, 20003, null);
+                if (Files.getLastModifiedTime(clocks).equals(marker))
+                    throw new AssertionError("redirtied clock bank with equal readings was not published");
+
+                Files.setLastModifiedTime(clocks, marker);
+                var levelBeforeClose = Files.readAllBytes(world.resolve("level.dat"));
+                save.flush(12347, redirtied, 20004);
+                if (!Files.getLastModifiedTime(clocks).equals(marker) || !Files.getLastModifiedTime(border).equals(marker))
+                    throw new AssertionError("close rewrote an already saved clock bank");
+                require(Arrays.equals(levelBeforeClose, Files.readAllBytes(world.resolve("level.dat_old"))));
+                require(!Arrays.equals(levelBeforeClose, Files.readAllBytes(world.resolve("level.dat"))));
             }
             try (var reopened = SavedWorldStart.open(world)) {
                 var bank = reopened.stockClockStart().clocks();
-                require(reopened.metadata().time() == 12346);
-                require(bank.global().clocks().getFirst().totalTicks() == 6001);
+                require(reopened.metadata().time() == 12347);
+                require(bank.global().clocks().getFirst().totalTicks() == 6100);
                 require(bank.global().clocks().getLast().totalTicks() == 120);
                 require(bank.effective(DEEP).clocks().getFirst().totalTicks() == 2001);
                 require(bank.effective(DEEP).clocks().getLast().totalTicks() == 41);

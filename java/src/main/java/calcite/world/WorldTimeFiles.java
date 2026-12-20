@@ -133,8 +133,8 @@ final class WorldTimeFiles {
     }
 
     /** Publish one completed stock owner snapshot after all sources and encodings are checked. */
-    static StockSources writeStock(StockSources source,long gameTime,WorldClockBanks clocks,long lastPlayed,String difficulty,
-                           Runnable begins,Witness witness)throws IOException {
+    static StockSources writeStock(StockSources source,long gameTime,WorldClockBanks clocks,WorldClockBanks publishedClocks,
+                           long lastPlayed,String difficulty,Runnable begins,Witness witness)throws IOException {
         source.verify();
         var levelDoc=document(source.global.level);
         var levelRoot=(CompoundTag)levelDoc.tag();
@@ -153,7 +153,9 @@ final class WorldTimeFiles {
         try {
             staged.add(Stage.copy(source.global.backup.path,source.global.level.bytes));
             staged.add(Stage.gzip(source.global.level.path,encode(levelDoc.name(),level)));
-            if(clocks.global().dirty()) {
+            // Every native clock step dirties a bank, even when the readings didn't change.
+            // Only skip a snapshot we've actually published, not a fresh one with equal readings.
+            if(clocks.global().dirty()&&(publishedClocks==null||publishedClocks.global()!=clocks.global())) {
                 CompoundTag envelope;
                 String name="";
                 if(source.global.clocks.bytes!=null) {
@@ -164,7 +166,8 @@ final class WorldTimeFiles {
                 staged.add(Stage.gzip(source.global.clocks.path,encode(name,replace(envelope,"data",data))));
             }
             for(var entry:clocks.overrides().entrySet()) {
-                if(!entry.getValue().dirty())continue;
+                if(!entry.getValue().dirty()||(publishedClocks!=null
+                        &&publishedClocks.overrides().get(entry.getKey())==entry.getValue()))continue;
                 var image=source.borders.get(entry.getKey());
                 if(image==null)throw new IOException("unknown saved clock override "+entry.getKey());
                 var doc=document(image);

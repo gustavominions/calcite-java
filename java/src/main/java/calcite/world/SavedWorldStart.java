@@ -502,6 +502,7 @@ public final class SavedWorldStart implements AutoCloseable {
         private final StockClockStart start;
         private WorldTimeFiles.StockSources sources;
         private String persistedDifficulty;
+        private WorldClockBanks publishedClocks;
         private boolean used;
         private StockClockSave(StockClockStart start,WorldTimeFiles.StockSources sources){
             this.start=start;this.sources=sources;this.persistedDifficulty=start.metadata().difficulty().name();
@@ -528,8 +529,9 @@ public final class SavedWorldStart implements AutoCloseable {
                 try{
                     String changed=difficulty==null||difficulty.name().equalsIgnoreCase(persistedDifficulty)
                             ?null:difficulty.name().toLowerCase(Locale.ROOT);
-                    sources=WorldTimeFiles.writeStock(sources,gameTime,clocks,lastPlayed,changed,
+                    sources=WorldTimeFiles.writeStock(sources,gameTime,clocks,publishedClocks,lastPlayed,changed,
                             ()->publication.part=SaveWriteUncertain.Part.WORLD_TIME,ignored->{});
+                    publishedClocks=clocks;
                     if(changed!=null)persistedDifficulty=changed;
                 }catch(IOException|RuntimeException failure){
                     if(publication.part==null)throw failure;
