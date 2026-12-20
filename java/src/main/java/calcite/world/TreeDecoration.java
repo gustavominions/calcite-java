@@ -11,13 +11,17 @@ import java.util.function.Supplier;
 
 /** Detached tree placement from stock trunk, foliage and root definitions. */
 final class TreeDecoration {
+    static final class EmptySpread extends IllegalArgumentException {
+        EmptySpread() { super("Bound must be positive"); }
+    }
+
     private static final int FLAGS=19;
     private static final ChunkProperties PROPERTIES=ChunkProperties.vanilla26_4_1();
     private final FeatureProviders.Provider trunk,soil,leaf;
     private final PlacedBlockFeature.Builder mossPatch;
     private final Set<String> replaces,logs;
     private final Set<String> trunkThrough;
-    private final int base,randA,randB,height,limit,upperLimit,lower,upper,middle,clipped;
+    private final int base,randA,randB,height,spreadAttempts,limit,upperLimit,lower,upper,middle,clipped;
     private final boolean fancyTrunk,forking,spruce,pine,ignoreVines,three;
     private final String trunkType,leafType;
     private final Map<?,?> trunkConfig,leafConfig;
@@ -53,14 +57,19 @@ final class TreeDecoration {
         pine=leafType.equals("minecraft:pine_foliage_placer");
         three=sizeType.equals("minecraft:three_layers_feature_size");
         trunk=providers.read(raw.get("trunk_provider")); soil=providers.read(raw.get("below_trunk_provider")); leaf=providers.read(raw.get("foliage_provider"));
-        base=num(tr,"base_height",0,32,0); randA=num(tr,"height_rand_a",0,24,0); randB=num(tr,"height_rand_b",0,24,0);
-        height=spruce||pine?0:fo.get("height") instanceof Number?num(fo,"height",0,16,0):0;
+        base=required(tr,"base_height",0,32);randA=required(tr,"height_rand_a",0,24);randB=required(tr,"height_rand_b",0,24);
+        height=switch(leafType) {
+            case "minecraft:blob_foliage_placer","minecraft:bush_foliage_placer","minecraft:fancy_foliage_placer",
+                    "minecraft:jungle_foliage_placer" -> required(fo,"height",0,16);
+            default -> 0;
+        };
+        spreadAttempts=leafType.equals("minecraft:random_spread_foliage_placer")?required(fo,"leaf_placement_attempts",0,256):0;
         canopyHeight=spruce?CarverProviders.integer(fo.get("trunk_height"),0,24).sample():
                 pine?CarverProviders.integer(fo.get("height"),0,24).sample():
                 leafType.equals("minecraft:mega_pine_foliage_placer")?CarverProviders.integer(fo.get("crown_height"),0,24).sample():
                 leafType.equals("minecraft:random_spread_foliage_placer")?CarverProviders.integer(fo.get("foliage_height"),1,512).sample():
-                leafType.equals("minecraft:cherry_foliage_placer")||leafType.equals("minecraft:poplar_foliage_placer")
-                    ?CarverProviders.integer(fo.get("height"),4,16).sample():null;
+                leafType.equals("minecraft:cherry_foliage_placer")?CarverProviders.integer(fo.get("height"),4,16).sample():
+                leafType.equals("minecraft:poplar_foliage_placer")?CarverProviders.integer(fo.get("height"),5,16).sample():null;
         radius=CarverProviders.integer(fo.get("radius"),0,16).sample();
         offset=CarverProviders.integer(fo.get("offset"),0,16).sample();
         limit=num(size,"limit",0,three?80:81,1); upperLimit=num(size,"upper_limit",0,80,1);
@@ -214,9 +223,9 @@ final class TreeDecoration {
                 }
             }
             case "minecraft:random_spread_foliage_placer" -> {
-                int attempts=num(leafConfig,"leaf_placement_attempts",0,256,0);
-                for(int i=0;i<attempts;i++) {
-                    int x=below(r,radius)-below(r,radius),y=below(r,height)-below(r,height),z=below(r,radius)-below(r,radius);
+                if(spreadAttempts>0&&radius==0)throw new EmptySpread();
+                for(int i=0;i<spreadAttempts;i++) {
+                    int x=r.nextInt(radius)-r.nextInt(radius),y=r.nextInt(height)-r.nextInt(height),z=r.nextInt(radius)-r.nextInt(radius);
                     leafAt(w,r,p.move(x,y,z),leaves);
                 }
             }
@@ -251,7 +260,6 @@ final class TreeDecoration {
             }
         }
     }
-    private static int below(WorldgenRandom r,int n){return n<=0?0:r.nextInt(n);}
     private void hangingRow(FeatureRegion w,WorldgenRandom r,Pos p,Set<Pos> leaves,int radius,int y,boolean twice) {
         row(w,r,p,leaves,radius,y,twice);
         float chance=TreeDecorators.chance(leafConfig,"hanging_leaves_chance"),
@@ -616,7 +624,10 @@ final class TreeDecoration {
     }
 
     private static int num(Map<?,?> raw,String key,int min,int max,int fallback) {
-        if(!raw.containsKey(key)) return fallback;
+        return raw.containsKey(key)?required(raw,key,min,max):fallback;
+    }
+
+    private static int required(Map<?,?> raw,String key,int min,int max) {
         int n=SurfaceAssets.i(raw.get(key));
         if(n<min||n>max) throw new IllegalArgumentException(key+" outside tree codec range");
         return n;

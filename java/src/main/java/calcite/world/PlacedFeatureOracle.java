@@ -101,7 +101,7 @@ public final class PlacedFeatureOracle {
                         java.util.function.IntConsumer atStep=placement==null?step->{}:placement::step;
                         if(biomeView==null)stock.decorate(region,cx,cz,seed,atStep);
                         else stock.place(region,cx,cz,seed,biomeView.present(),atStep);
-                    } catch(FeatureRegion.OutOfRegion|IllegalStateException|IndexOutOfBoundsException failure) {
+                    } catch(FeatureRegion.OutOfRegion|TreeDecoration.EmptySpread|IllegalStateException|IndexOutOfBoundsException failure) {
                         return new TerrainOracle.Result(Map.of("exception","ReportedException","error","Biome decoration"),List.of());
                     }
                 }
@@ -109,6 +109,8 @@ public final class PlacedFeatureOracle {
                 else region.emit(out,withStructures);
             }
             if(finalOnly) writeFinal(out,retained,changes,structured);
+        } catch(TreeDecoration.EmptySpread bad) {
+            return new TerrainOracle.Result(Map.of("exception","IllegalArgumentException","error",bad.getMessage()),List.of());
         } catch(FeatureRegion.OutOfRegion bad) {
             return new TerrainOracle.Result(Map.of("exception","ReportedException","error",bad.getMessage()),List.of());
         } catch(IllegalStateException|IndexOutOfBoundsException bad) {

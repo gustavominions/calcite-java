@@ -44,20 +44,36 @@ public final class TreeCrownRowsTest {
                 "placement",List.of(Map.of("type","minecraft:offset","x",0L,"y",1L,"z",0L)));
         check(surfaces,caves,facts,List.of(ground,fallen,tree("straight","spruce",9,0,Map.of("trunk_height",2L),
                 Map.of("decorators",List.of(patch)))),58236,"93e8c5a998998c7dd35a35e184ad4d1914f713d13ee26820d72b13e614a751a3");
+        var empty=tree("straight","random_spread",0,0,Map.of("radius",0L,"foliage_height",3L,"leaf_placement_attempts",0L));
+        check(surfaces,caves,facts,List.of(empty),55684,"f286c800c4ff345f5c1f7fd10e5d4f600696c0d4862eb237eb3ca86866ecb5e9");
+        var invalidDraw=tree("straight","random_spread",0,0,Map.of("radius",0L,"foliage_height",3L,"leaf_placement_attempts",1L));
+        var failure=PlacedFeatureOracle.run(input(List.of(invalidDraw)),surfaces,caves,facts);
+        if(!failure.output().equals(Map.of("exception","IllegalArgumentException","error","Bound must be positive"))
+                ||!failure.blobs().isEmpty())throw new AssertionError("positive-bound failure lost");
+        var missing=tree("straight","random_spread",0,0,Map.of("radius",0L,"foliage_height",3L));
+        var unread=new HashMap<>(input(List.of(missing)));
+        unread.put("settings","minecraft:overworld");unread.put("level",List.of(-64L,384L));
+        unread.put("ops",List.of(List.of("place",0L,0L,4L,100L,4L,"2")));
+        var rejected=PlacedFeatureSlice.open(surfaces,caves,Path.of(features)).run(unread,List.of());
+        if(!rejected.output().equals(Map.of("invalid","feature"))||!rejected.blobs().isEmpty())
+            throw new AssertionError("missing attempts confused with a runtime failure");
     }
 
     private static void check(SurfaceAssets surfaces,CarverAssets caves,FeatureFacts facts,List<? extends Map<?,?>> trees,
                               int length,String expected) throws Exception {
-        var input=Map.of("seed","1837523","settings","minecraft:end","level",List.of(320L,16L),
-                "source",Map.of("type","minecraft:fixed","biome","minecraft:the_void"),
-                "feature",Map.of("feature",Map.of("type","minecraft:sequence","features",trees),"placement",List.of()),
-                "ops",List.of(List.of("place",0L,0L,4L,320L,4L,"2")));
-        var result=PlacedFeatureOracle.run(input,surfaces,caves,facts);
+        var result=PlacedFeatureOracle.run(input(trees),surfaces,caves,facts);
         if(!result.output().isEmpty()||result.blobs().size()!=1)throw new AssertionError("missing tree transcript");
         byte[] bytes=result.blobs().getFirst();
         var digest=HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
         if(bytes.length!=length||!digest.equals(expected))
             throw new AssertionError("tree transcript differs from faf2c24c: "+digest);
+    }
+
+    private static Map<String,Object> input(List<? extends Map<?,?>> trees) {
+        return Map.of("seed","1837523","settings","minecraft:end","level",List.of(320L,16L),
+                "source",Map.of("type","minecraft:fixed","biome","minecraft:the_void"),
+                "feature",Map.of("feature",Map.of("type","minecraft:sequence","features",trees),"placement",List.of()),
+                "ops",List.of(List.of("place",0L,0L,4L,320L,4L,"2")));
     }
 
     private static Map<?,?> beside(String state,long x,long z) {
@@ -76,7 +92,7 @@ public final class TreeCrownRowsTest {
     private static Map<?,?> tree(String trunk,String crown,long x,long z,Map<String,Object> options,Map<String,?> fields) {
         var foliage=new HashMap<>(options);
         foliage.put("type","minecraft:"+crown+"_foliage_placer");
-        foliage.put("radius",3L);foliage.put("offset",2L);
+        foliage.putIfAbsent("radius",3L);foliage.putIfAbsent("offset",2L);
         var tree=new HashMap<String,Object>(Map.of("type","minecraft:tree","trunk_placer",Map.of("type","minecraft:"+trunk+"_trunk_placer",
                 "base_height",5L,"height_rand_a",0L,"height_rand_b",0L),"trunk_provider",Map.of("id","minecraft:oak_log"),
                 "foliage_placer",foliage,"foliage_provider",Map.of("id","minecraft:oak_leaves"),
