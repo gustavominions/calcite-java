@@ -522,17 +522,22 @@ public final class LiveItemEntities {
                 double lift=v.y()<0.06F?0.0005F:0;
                 v=new Vec3(v.x()*drag,v.y()+lift,v.z()*drag);
             } else if (!i.noGravity) v=new Vec3(v.x(),v.y()-0.04,v.z());
-            Move moved=world.move(old,v);
-            if (!finite(moved.position()) || !finite(moved.velocity())) throw new IOException("invalid item motion");
-            var destination=columnOf(moved.position());
-            if (!world.available(destination)) { moved=new Move(old,new Vec3(0,0,0),i.ground); destination=from; }
-            if (!destination.equals(from)) activate(destination);
-            i.position=moved.position(); i.ground=moved.onGround();
-            float friction=i.ground?0.98F*(float)world.groundFriction(i.position):0.98F;
-            var mv=moved.velocity();
-            double vy=mv.y()*0.98F;
-            if(i.ground&&vy<0)vy*=-0.5;
-            i.velocity=new Vec3(mv.x()*friction,vy,mv.z()*friction);
+            var destination=from;
+            if(i.ground&&v.x()*v.x()+v.z()*v.z()<=1.0e-5F&&(i.ticks+i.entity)%4!=0){
+                i.velocity=v;
+            }else{
+                Move moved=world.move(old,v);
+                if (!finite(moved.position()) || !finite(moved.velocity())) throw new IOException("invalid item motion");
+                destination=columnOf(moved.position());
+                if (!world.available(destination)) { moved=new Move(old,new Vec3(0,0,0),i.ground); destination=from; }
+                if (!destination.equals(from)) activate(destination);
+                i.position=moved.position(); i.ground=moved.onGround();
+                float friction=i.ground?0.98F*(float)world.groundFriction(i.position):0.98F;
+                var mv=moved.velocity();
+                double vy=mv.y()*0.98F;
+                if(i.ground&&vy<0)vy*=-0.5;
+                i.velocity=new Vec3(mv.x()*friction,vy,mv.z()*friction);
+            }
             dirty.add(from); dirty.add(destination);
             if (i.position.y()<world.minY()-64) i.data.discard();
             if (!i.data.removed() && i.data.mergeDue(old,i.position,maximum(i.data.stack()))) merge(i);
