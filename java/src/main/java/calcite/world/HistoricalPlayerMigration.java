@@ -50,17 +50,9 @@ public final class HistoricalPlayerMigration {
                 field(fields,side,e -> entity(e,Math.max(1022,from),target));
             field(fields,"recipeBook",r -> recipes(r,from,target));
         }
-        for (String key : List.of("Inventory","EnderItems"))
-            field(fields,key,v -> mapped(v,e -> item(e,from,target)));
-        if (from >= 4312 && fields.get("equipment") instanceof CompoundTag slots) {
-            var worn = new LinkedHashMap<>(slots.children());
-            for (String slot : SLOTS) field(worn,slot,v -> item(v,from,target));
-            fields.put("equipment",new CompoundTag(worn));
-        }
+        fields = new LinkedHashMap<>(inventory(new CompoundTag(fields),from,target).children());
         if (crosses(from,target,4303) && fields.containsKey("FallDistance"))
             fields.put("fall_distance",new DoubleTag(number(fields.remove("FallDistance")).floatValue()));
-        if (crosses(from,target,4312))
-            fields = new LinkedHashMap<>(HistoricalEquipmentFix.player(new CompoundTag(fields),from,target).children());
         if (crosses(from,target,4314)) {
             Tag sleeping = position(fields,"SleepingX","SleepingY","SleepingZ");
             if (sleeping != null) fields.put("sleeping_pos",sleeping);
@@ -94,6 +86,36 @@ public final class HistoricalPlayerMigration {
         }
         var result = new CompoundTag(fields);
         return from < EARLY_END ? (CompoundTag)HistoricalEarlyData.stripItemMarks(result) : result;
+    }
+
+    /** Read the inventory as a typed list, then move worn slots before the 4312 schema reads them. */
+    public static CompoundTag inventory(CompoundTag root,int from,int to) {
+        if (from >= to) return root;
+        var fields = new LinkedHashMap<>(root.children());
+        if (crosses(from,to,4312)) {
+            inventoryLists(fields,from,4312);
+            fields = new LinkedHashMap<>(HistoricalEquipmentFix.player(new CompoundTag(fields),from,to).children());
+            from = 4312;
+        }
+        inventoryLists(fields,from,to);
+        if (from >= 4312 && to > from && fields.get("equipment") instanceof CompoundTag slots) {
+            var worn = new LinkedHashMap<>(slots.children());
+            final int readFrom = from;
+            for (String slot : SLOTS) field(worn,slot,v -> item(v,readFrom,to));
+            fields.put("equipment",new CompoundTag(worn));
+        }
+        return new CompoundTag(fields);
+    }
+
+    public static boolean readsInventory(Tag value) {
+        return value instanceof ListTag list
+                && ChunkSidecarNbt.elements(list).stream().allMatch(CompoundTag.class::isInstance);
+    }
+
+    private static void inventoryLists(Map<String,Tag> fields,int from,int to) {
+        if (from >= to) return;
+        for (String key : List.of("Inventory","EnderItems"))
+            if (readsInventory(fields.get(key))) field(fields,key,v -> mapped(v,e -> item(e,from,to)));
     }
 
     private static Tag entity(Tag raw,int from,int to) {

@@ -7,6 +7,7 @@ import calcite.wire.MinecraftProtocol;
 import calcite.wire.NbtCodec.*;
 import calcite.world.HistoricalEntityUuids;
 import calcite.world.HistoricalEquipmentFix;
+import calcite.world.HistoricalPlayerMigration;
 import calcite.world.HistoricalAttributeFix;
 import calcite.world.HistoricalVillageEraFix;
 import calcite.world.HistoricalItemAttributes;
@@ -26,6 +27,9 @@ final class WorldFolderPlayers {
     private static final Set<String> TYPED=Set.of("RootVehicle","ender_pearls","Inventory","EnderItems",
             "ShoulderEntityLeft","ShoulderEntityRight","recipeBook","equipment");
     private static final List<String> SLOTS=List.of("mainhand","offhand","feet","legs","chest","head","body","saddle");
+    private static final List<String> INVENTORY=List.of("Inventory","EnderItems","equipment");
+    private static final Set<String> FILEFIX_COMPONENTS=Set.of("minecraft:entity_data","minecraft:block_entity_data",
+            "minecraft:bees","minecraft:custom_name","minecraft:item_name","minecraft:lore","minecraft:written_book_content");
     private static final Set<String> PLAIN_ENTITIES=Set.of("minecraft:chicken","minecraft:parrot","minecraft:turtle","minecraft:zombie",
             "minecraft:pig","minecraft:cow","minecraft:bee","minecraft:donkey","minecraft:mule","minecraft:horse",
             "minecraft:skeleton_horse","minecraft:zombie_horse","minecraft:ender_pearl","minecraft:frog",
@@ -103,12 +107,51 @@ final class WorldFolderPlayers {
             if(fields.containsKey(side)) fields.put(side,entity(fields.get(side),0));
         if(fields.containsKey("ender_pearls"))
             fields.put("ender_pearls",mapped(fields.get("ender_pearls"),v -> entity(v,0)));
-        for(String slotList:List.of("Inventory","EnderItems"))
-            if(fields.containsKey(slotList)) fields.put(slotList,mapped(fields.get(slotList),v -> item(v,0)));
-        if(version<4312)
-            fields=fresh(HistoricalEquipmentFix.player(new CompoundTag(fields),version,target).children());
+        if (version >= 3819 && usesLogicalInventory(fields)) {
+            var typed = HistoricalPlayerMigration.inventory(new CompoundTag(fields),version,target);
+            for (String key:INVENTORY) {
+                Tag value = typed.children().get(key);
+                if (value instanceof CompoundTag worn && key.equals("equipment") && target > 4312)
+                    value = new CompoundTag(typedRecord(worn.children(),SLOTS));
+                if (value != null) fields.put(key,value);
+            }
+        } else {
+            for(String slotList:List.of("Inventory","EnderItems"))
+                if(HistoricalPlayerMigration.readsInventory(fields.get(slotList)))
+                    fields.put(slotList,mapped(fields.get(slotList),v -> item(v,0)));
+            if(version<4312) {
+                boolean unread = !HistoricalPlayerMigration.readsInventory(fields.get("Inventory"));
+                fields=fresh(HistoricalEquipmentFix.player(new CompoundTag(fields),version,target).children());
+                // Mixed stacks ignored by the old list can now be typed as individual worn slots.
+                if(unread && target>4312 && fields.get("equipment") instanceof CompoundTag worn) {
+                    var patched = fresh(worn.children());
+                    var later = new WorldFolderPlayers(4312,target);
+                    for(String slot:SLOTS) if(patched.containsKey(slot)) patched.put(slot,later.item(patched.get(slot),0));
+                    fields.put("equipment",new CompoundTag(typedRecord(patched,SLOTS)));
+                }
+            }
+        }
         if(version<4888 || fields.keySet().stream().anyMatch(TYPED::contains)) fields=copy(fields);
         return new CompoundTag(fields);
+    }
+
+    private static boolean usesLogicalInventory(Map<String,Tag> fields) {
+        // Keep the filesystem writer's tagged choices, text diagnostics and list bound.
+        for (String key : INVENTORY) {
+            Tag value=fields.get(key);
+            if (value instanceof ListTag list && list.elements().size()>4096) return false;
+            if (value!=null && (requiresFileWriter(value,0) || HistoricalTerrainDataFixOracle.interactive(value)))
+                return false;
+        }
+        return true;
+    }
+
+    private static boolean requiresFileWriter(Tag tag,int depth) {
+        if (depth>=64) return true;
+        if (tag instanceof CompoundTag map)
+            return map.children().keySet().stream().anyMatch(FILEFIX_COMPONENTS::contains)
+                    || map.children().values().stream().anyMatch(v -> requiresFileWriter(v,depth+1));
+        return tag instanceof ListTag list && list.elements().stream().anyMatch(v -> requiresFileWriter(v,depth+1));
     }
 
     private Tag entity(Tag raw,int depth) {
