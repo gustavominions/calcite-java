@@ -514,12 +514,28 @@ final class TextLiteralOracle {
                 yield narrowNumber(count.text());
             }
             case "components" -> {
-                if(!(value instanceof Map<?,?> components)||!components.isEmpty())throw outside();
-                yield new CompoundTag(Map.of());
+                if(!"show_item".equals(map.get("action"))||!(value instanceof Map<?,?> components))throw outside();
+                yield heldFromJson(components,depth+1);
             }
             default -> throw outside();
         }));
         return new CompoundTag(fields);
+    }
+
+    private static Tag heldFromJson(Object input,int depth){
+        if(depth>MAX_DEPTH)throw outside();
+        if(input instanceof String value)return new StringTag(value);
+        if(input instanceof Boolean flag)return new ByteTag((byte)(flag?1:0));
+        if(input instanceof NumberToken number)try{return new IntTag(Integer.parseInt(number.text()));}
+        catch(NumberFormatException invalid){throw outside();}
+        if(input instanceof List<?> rows)
+            return BlockSavedText.list(rows.stream().map(row->heldFromJson(row,depth+1)).toList());
+        if(input instanceof Map<?,?> raw){
+            var fields=new LinkedHashMap<String,Tag>();
+            raw.forEach((key,value)->fields.put((String)key,heldFromJson(value,depth+1)));
+            return new CompoundTag(fields);
+        }
+        throw outside();
     }
 
     private static Tag translationArgument(Object value,int depth,Set<Tag> booleanArguments) {
@@ -671,7 +687,8 @@ final class TextLiteralOracle {
             }
             case "count" -> {if(!numeric(field.getValue()))throw outside();}
             case "components" -> {
-                if(!(field.getValue() instanceof CompoundTag data)||!data.children().isEmpty())throw outside();
+                if(!new StringTag("show_item").equals(hover.children().get("action"))
+                        ||!(field.getValue() instanceof CompoundTag))throw outside();
             }
             default -> throw outside();
         }
@@ -718,7 +735,7 @@ final class TextLiteralOracle {
         var fields=hover.children();
         var out=new HashMap<String,Tag>(16);
         out.put("action",fields.get("action"));
-        for(String key:List.of("id","uuid","name","count","value"))
+        for(String key:List.of("id","uuid","name","count","value","components"))
             if(fields.containsKey(key))out.put(key,key.equals("name")||key.equals("value")
                     ?networkOrder(fields.get(key)):fields.get(key));
         return new CompoundTag(out);
@@ -750,8 +767,25 @@ final class TextLiteralOracle {
 
     private static Object hoverToJson(CompoundTag hover,Set<Tag> bools){
         var sorted=new TreeMap<String,Object>();
-        hover.children().forEach((key,value)->sorted.put(key,key.equals("count")?((IntTag)value).value():toJson(value,bools)));
+        hover.children().forEach((key,value)->sorted.put(key,switch(key){
+            case "components" -> heldToJson(value);
+            case "count" -> ((IntTag)value).value();
+            default -> toJson(value,bools);
+        }));
         return sorted;
+    }
+
+    private static Object heldToJson(Tag value){
+        if(value instanceof IntTag number)return number.value();
+        if(value instanceof ByteTag flag)return flag.value()!=0;
+        if(value instanceof StringTag text)return text.value();
+        if(value instanceof ListTag rows)return rows.elements().stream().map(TextLiteralOracle::heldToJson).toList();
+        if(value instanceof CompoundTag body){
+            var sorted=new TreeMap<String,Object>();
+            body.children().forEach((key,tag)->sorted.put(key,heldToJson(tag)));
+            return sorted;
+        }
+        throw outside();
     }
 
     private static void appendPlain(Tag tag,StringBuilder out,Map<String,String> language,Set<Tag> booleanArguments) {

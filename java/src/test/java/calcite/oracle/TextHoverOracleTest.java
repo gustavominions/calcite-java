@@ -28,7 +28,37 @@ public final class TextHoverOracleTest {
         outside(()->TextLiteralOracle.run(Map.of("json","""
                 {"text":"a","hover_event":{"action":"show_text","value":{"text":"tip","click_event":{"action":"run_command","command":"noop"}}}}
                 """),List.of()));
-        System.out.println("detached hover: canonical entity metadata, precise diagnostics and unchanged live gate");
+        itemPatches();
+        System.out.println("detached hover: canonical passive metadata, precise diagnostics and unchanged live gate");
+    }
+
+    private static void itemPatches()throws Exception{
+        var tracker=TextLiteralOracle.run(Map.of("snbt","""
+                {text:"label",hover_event:{action:"show_item",id:"stone",components:{enchantment_glint_override:1b,
+                tooltip_display:{hide_tooltip:0b,split_lines:0b}}}}
+                """),List.of());
+        check(tracker.output().equals(Map.of("plain","label","json",
+                "{\"hover_event\":{\"action\":\"show_item\",\"components\":{\"minecraft:enchantment_glint_override\":true,"
+                        +"\"minecraft:tooltip_display\":{\"split_lines\":false}},\"id\":\"minecraft:stone\"},\"text\":\"label\"}")),
+                "passive flags remain booleans and explicit default tooltip fields elide");
+
+        String bundle="""
+                {text:"bag",hover_event:{action:"show_item",id:"bundle",components:{bundle_contents:[
+                {id:"stone",count:1,components:{enchantment_glint_override:1b,custom_name:"label"}}]}}}
+                """;
+        var payload=TextLiteralOracle.run(Map.of("snbt",bundle),List.of());
+        check(payload.output().equals(Map.of("plain","bag","json",
+                "{\"hover_event\":{\"action\":\"show_item\",\"components\":{\"minecraft:bundle_contents\":["
+                        +"{\"components\":{\"minecraft:custom_name\":\"label\",\"minecraft:enchantment_glint_override\":true},"
+                        +"\"id\":\"minecraft:stone\"}]},\"id\":\"minecraft:bundle\"},\"text\":\"bag\"}")),
+                "passive nested item patch and default count");
+        outside(()->BlockSavedText.read(CommandSnbtPrefix.read(bundle,0).orElseThrow().value()));
+        outside(()->TextLiteralOracle.run(Map.of("snbt",
+                bundle.replace("custom_name:\"label\"","profile:{name:\"label\"}")),List.of()));
+        outside(()->TextLiteralOracle.run(Map.of("snbt",
+                bundle.replace("custom_name:\"label\"","custom_data:{value:\"label\"}")),List.of()));
+        outside(()->TextLiteralOracle.run(Map.of("snbt",bundle.replace("custom_name:\"label\"",
+                "custom_name:{text:\"label\",click_event:{action:\"run_command\",command:\"noop\"}}")),List.of()));
     }
 
     @FunctionalInterface private interface Read {void run()throws Exception;}

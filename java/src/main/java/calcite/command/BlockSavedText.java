@@ -5,6 +5,7 @@ package calcite.command;
 
 import calcite.wire.NbtCodec.*;
 import calcite.world.CommandSnbtPrefix;
+import calcite.world.PassiveHoverItem;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -369,16 +370,24 @@ public final class BlockSavedText {
         var result=new HashMap<String,Tag>();
         result.put("action",action);
         result.put("id",new StringTag(normalized));
+        int count=1;
         if(f.containsKey("count")) {
             int value=integer(f.get("count"));
             if(value<1 || value>99) {
                 if(format!=Format.SAVED)return fail("Value must be within range [1;99]: "+value);
                 throw new UnsupportedOperationException("saved hover item count diagnostic");
             }
-            if(value!=1) result.put("count",new IntTag(value));
+            count=value;
+            if(count!=1) result.put("count",new IntTag(count));
         }
-        if(f.containsKey("components") && !(f.get("components") instanceof CompoundTag map && map.children().isEmpty()))
-            throw new UnsupportedOperationException("saved hover item components");
+        if(f.containsKey("components")) {
+            if(!(f.get("components") instanceof CompoundTag map))throw new UnsupportedOperationException("saved hover item components");
+            if(!map.children().isEmpty()){
+                if(format==Format.SAVED)throw new UnsupportedOperationException("saved hover item components");
+                var patch=PassiveHoverItem.project(normalized,count,map);
+                if(!patch.children().isEmpty())result.put("components",patch);
+            }
+        }
         return new Projection(new CompoundTag(result),null);
     }
 
