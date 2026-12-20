@@ -10,7 +10,8 @@ public final class AquaticFloorPlacementTest {
         String features=System.getenv("CALCITE_TEST_FEATURE_FACTS");
         if(features==null)StandaloneSkip.missing("feature facts");
         var slice=PlacedFeatureSlice.open(null,null,Path.of(features));
-        if(!slice.supportsStockDirect(input("sea_pickle","OCEAN_FLOOR",4)))throw new AssertionError("stock pickle rejected");
+        for(String name:List.of("kelp","sea_pickle","seagrass_mid","seagrass_short","seagrass_slightly_less_short","seagrass_tall"))
+            if(!slice.supportsStockDirect(input(name,"OCEAN_FLOOR",4)))throw new AssertionError("aquatic stock rejected: "+name);
         if(slice.supportsStockDirect(input("sea_pickle","OCEAN_FLOOR",17))
                 ||slice.supportsStockDirect(input("sea_pickle","BAD_HEIGHT",4))
                 ||slice.supportsStockDirect(input("forest_rock","OCEAN_FLOOR",4)))

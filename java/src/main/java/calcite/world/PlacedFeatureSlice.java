@@ -15,6 +15,8 @@ public final class PlacedFeatureSlice {
             "minecraft:bamboo_no_podzol", "minecraft:bamboo_some_podzol",
             "minecraft:lake_lava", "minecraft:amethyst_geode", "minecraft:underwater_magma",
             "minecraft:disk_clay", "minecraft:disk_grass", "minecraft:disk_gravel", "minecraft:disk_sand");
+    private static final Set<String> AQUATIC_FLOOR=Set.of("minecraft:sea_pickle","minecraft:kelp",
+            "minecraft:seagrass_mid","minecraft:seagrass_short","minecraft:seagrass_slightly_less_short","minecraft:seagrass_tall");
     private static final Map<String,?> FULL_HEIGHT=Map.of("type","minecraft:height_range","height",Map.of(
             "type","minecraft:uniform","min_inclusive",Map.of("above_bottom",0L),
             "max_inclusive",Map.of("below_top",0L)));
@@ -174,7 +176,7 @@ public final class PlacedFeatureSlice {
         if(!(input.get("settings") instanceof String settings))return false;
         boolean overworld=settings.equals("minecraft:overworld");
         if(!overworld&&!settings.equals("minecraft:nether")&&!settings.equals("minecraft:end"))return false;
-        boolean finalFloor=overworld&&name.equals("minecraft:sea_pickle");
+        boolean finalFloor=overworld&&AQUATIC_FLOOR.contains(name);
         if(!stockDirectSteps(steps,finalFloor))return false;
         int minY=overworld?-64:0, height=overworld?384:256;
         if(!List.of((long)minY,(long)height).equals(input.get("level"))
