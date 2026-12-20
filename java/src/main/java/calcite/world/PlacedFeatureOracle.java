@@ -47,8 +47,13 @@ public final class PlacedFeatureOracle {
         if(structured&&assets==null)throw new UnsupportedOperationException("structured decoration requires stock templates");
         var structuredTerrain=structured?FreshWorldTerrain.withStructures(name,seed,level,source,surface,carvers,
                 assets.assets(),assets.pools()):null;
-        var placed=input.containsKey("feature")
-                ?PlacedBlockFeature.withTemplateSource(input.get("feature"),facts,generation,templates):null;
+        PlacedBlockFeature placed;
+        try {
+            placed=input.containsKey("feature")
+                    ?PlacedBlockFeature.withTemplateSource(input.get("feature"),facts,generation,templates):null;
+        } catch(FeaturePredicates.UnknownFluid invalidHolder) {
+            return invalid("feature");
+        }
         var terrain=new CarverTerrain(surface,carvers,name,seed,source,null,null);
         var router=new ClimateRouter(name,seed);
         var biomes=source.resolver(router);

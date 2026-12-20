@@ -113,7 +113,7 @@ final class SavedNoticeItems {
         return switch(id){
             case "minecraft:max_stack_size" -> stockCount(value);
             case "minecraft:damage","minecraft:repair_cost" -> nonneg(value);
-            case "minecraft:max_damage","minecraft:enchantable" -> SavedDimensions.boundedInt(value,1,Integer.MAX_VALUE,"Value must be positive: ");
+            case "minecraft:max_damage" -> SavedDimensions.boundedInt(value,1,Integer.MAX_VALUE,"Value must be positive: ");
             case "minecraft:rarity" -> choice(value,RARITIES);
             case "minecraft:unbreakable","minecraft:intangible_projectile","minecraft:glider","minecraft:waxed" -> unit(value);
             case "minecraft:enchantment_glint_override" -> SavedDimensions.flag(value);
@@ -124,9 +124,9 @@ final class SavedNoticeItems {
             case "minecraft:attack_range" -> attackRange(value);
             case "minecraft:enchantments","minecraft:stored_enchantments" -> enchantments(value,bindings);
             case "minecraft:lock" -> lock(value,bindings,depth+1);
-            case "minecraft:tool" -> tool(value);
+            case "minecraft:tool" -> SavedNoticeComponents.tool(value,bindings);
             case "minecraft:container" -> container(value,bindings,depth+1);
-            case "minecraft:can_break","minecraft:can_place_on" -> blockPredicate(value);
+            case "minecraft:can_break","minecraft:can_place_on" -> blockPredicate(value,bindings);
             case "minecraft:tooltip_display" -> tooltipDisplay(value);
             case "minecraft:dye","minecraft:base_color" -> choice(value,DYES);
             case "minecraft:dyed_color" -> rgb(value);
@@ -137,13 +137,13 @@ final class SavedNoticeItems {
             case "minecraft:minimum_attack_charge" -> floatRange(value,0,1,true);
             case "minecraft:attribute_modifiers" -> SavedNoticeDecorations.attributes(value);
             case "minecraft:equippable" -> SavedNoticeDecorations.equipment(value);
-            case "minecraft:entity_data" -> SavedNoticeDecorations.entity(value);
+            case "minecraft:entity_data" -> SavedNoticeComponents.typedData("entity_type",value);
             case "minecraft:potion_contents" -> SavedNoticeDecorations.potion(value);
             case "minecraft:firework_explosion" -> SavedNoticeDecorations.firework(value);
             case "minecraft:map_decorations" -> SavedNoticeDecorations.mapDecorations(value);
             case "minecraft:debug_stick_state" -> SavedNoticeDecorations.debugState(value);
-            case "minecraft:consumable" -> SavedNoticeDecorations.consumable(value);
-            default -> throw outside("unsupported passive component "+id);
+            case "minecraft:consumable" -> SavedNoticeDecorations.consumable(value,bindings);
+            default -> SavedNoticeComponents.read(id.substring(MC.length()),value,bindings,depth);
         };
     }
 
@@ -222,24 +222,17 @@ final class SavedNoticeItems {
         return new ListTag(children.isEmpty()?0:10,children);
     }
 
-    private static Tag blockPredicate(Object value){
+    private static Tag blockPredicate(Object value,SavedDimensions.Bindings bindings){
         List<?> rows=value instanceof List<?> l?l:List.of(value);
         if(rows.isEmpty())throw invalid("Failed to parse either. First: List must have contents; Second: Not a JSON object: []");
         var out=new ArrayList<Tag>();
         for(Object raw:rows){
             var row=map(raw);
             if(!Set.of("blocks").containsAll(row.keySet()))throw outside("extended notice block predicate fields");
-            if(row.containsKey("blocks"))out.add(new CompoundTag(Map.of("blocks",stockHolders("block",row.get("blocks")))));
+            if(row.containsKey("blocks"))out.add(new CompoundTag(Map.of("blocks",SavedDimensions.holders("block",row.get("blocks"),bindings))));
             else out.add(EMPTY);
         }
         return out.size()==1?out.getFirst():new ListTag(10,out);
-    }
-
-    private static Tag tool(Object value){
-        var row=map(value);
-        Object rules=required(row,"rules");
-        if(!list(rules).isEmpty()||row.size()>1)throw outside("extended notice tool configuration");
-        return new CompoundTag(Map.of("rules",new ListTag(0,List.of())));
     }
 
     private static Tag tooltipDisplay(Object value){
@@ -252,21 +245,24 @@ final class SavedNoticeItems {
         }
         if(row.containsKey("hidden_components")){
             var names=new java.util.LinkedHashSet<Tag>();
-            for(Object raw:list(row.get("hidden_components")))names.add(new StringTag(known("data_component_type",raw)));
+            for(Object raw:list(row.get("hidden_components"))){
+                String id=identifier(string(raw));
+                names.add(new StringTag(TRANSIENT.contains(id)?id:known("data_component_type",raw)));
+            }
             if(!names.isEmpty())out.put("hidden_components",new ListTag(8,List.copyOf(names)));
         }
         return new CompoundTag(out);
     }
 
-    private static Tag rgb(Object value){
+    static Tag rgb(Object value){
         if(value instanceof NumberToken)return new IntTag(number(value).intValue());
         if(!(value instanceof List<?> f))throw invalid("Failed to parse either. First: Not a number: "+show(value)
                 +"; Second: Not a json array: "+show(value));
         if(f.size()!=3)throw invalid("Failed to parse either. First: Not a number: "+show(value)
                 +"; Second: Input is not a list of 3 elements");
         int color=0;
-        for(Object entry:f)color=color<<8|((int)(SavedDimensions.finiteFloat(entry)*255.0f)&255);
-        return new IntTag(color);
+        for(Object entry:f)color=color<<8|((int)Math.floor(SavedDimensions.finiteFloat(entry)*255.0f)&255);
+        return new IntTag(0xff000000 | color);
     }
 
     private static Tag stockHolders(String registry,Object value){

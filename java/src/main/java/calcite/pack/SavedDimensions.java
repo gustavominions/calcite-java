@@ -164,7 +164,7 @@ final class SavedDimensions {
         return new StringTag(text);
     }
 
-    private static Tag holders(String group,Object value,Bindings bindings){
+    static Tag holders(String group,Object value,Bindings bindings){
         if(value instanceof String name&&name.startsWith("#"))
             return holder(group,name.substring(1),bindings,true);
         if(value instanceof List<?> supplied){
@@ -175,7 +175,7 @@ final class SavedDimensions {
         return holder(group,value,bindings,false);
     }
 
-    private static Tag holder(String group,Object value,Bindings bindings,boolean tag){
+    static Tag holder(String group,Object value,Bindings bindings,boolean tag){
         String id=identifier(string(value));
         if(group.equals("block")){
             if(tag&&!bindings.blockTag().test(id))throw new IllegalArgumentException("Missing tag: '"+id+"' in 'minecraft:block'");

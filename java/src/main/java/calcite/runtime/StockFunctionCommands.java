@@ -3,7 +3,11 @@ package calcite.runtime;
 import calcite.pack.ServerFunctions;
 import calcite.world.CommandSnbtPrefix;
 import calcite.world.SavedScheduledFunctions;
-import calcite.wire.NbtCodec.CompoundTag;
+import calcite.wire.NbtCodec.*;
+import calcite.wire.TranslatableText;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.Map;
 import java.io.IOException;
 import java.util.List;
 import java.util.Optional;
@@ -100,19 +104,32 @@ public final class StockFunctionCommands {
         if (functions.isEmpty()) return reply(feedback, true, "commands.function.scheduled.no_functions", text(name));
         if (depth >= 64 || depth > 0 && remaining <= 0) return reply(false, true, "commands.function.error");
         if (depth == 0) remaining = 65_536;
+        var packets=new ArrayList<byte[]>();
+        if(feedback) {
+            var scheduled=functions.size()==1
+                    ? reply(true,false,"commands.function.scheduled.single",text(functions.getFirst().id()))
+                    : reply(true,false,"commands.function.scheduled.multiple",functionList(functions));
+            packets.addAll(scheduled.orElseThrow());
+        }
         depth++;
         try {
             for (var function : functions) {
                 List<String> lines;
                 try { lines = function.instantiate(arguments); }
                 catch (IllegalArgumentException invalid) {
-                    return reply(feedback, true, "commands.function.error.missing_arguments", text(function.id()));
+                    packets.addAll(reply(feedback,true,"commands.function.error.missing_arguments",text(function.id())).orElseThrow());
+                    return Optional.of(List.copyOf(packets));
                 }
                 for (String line : lines) {
                     if (remaining-- <= 0) break;
                     if (line.equals("return") || line.startsWith("return ")) {
                         if (line.startsWith("return run ") && line.length() > 11)
                             dispatcher.run(line.substring(11), Math.min(permission, 2));
+                        else if(feedback) {
+                            var value=directReturn(line);
+                            if(value!=null) packets.addAll(reply(true,false,"commands.function.result",
+                                    text(function.id()),number(value)).orElseThrow());
+                        }
                         break;
                     }
                     // Function output is silent; mutations still use the normal command owners.
@@ -122,8 +139,35 @@ public final class StockFunctionCommands {
         } finally {
             depth--;
         }
-        return functions.size() == 1
-                ? reply(feedback, false, "commands.function.scheduled.single", text(functions.getFirst().id()))
-                : reply(feedback, false, "commands.function.scheduled.multiple", number(functions.size()));
+        return Optional.of(List.copyOf(packets));
+    }
+
+    // Only an explicit return signals a result. An opaque nested dispatcher has no result channel.
+    private static Integer directReturn(String line) {
+        int start=6;
+        while(start<line.length()&&line.charAt(start)==' ')start++;
+        if(line.substring(start).equals("fail"))return 0;
+        int digit=start<line.length()&&line.charAt(start)=='-'?start+1:start;
+        if(digit==line.length())return null;
+        for(int i=digit;i<line.length();i++)if(line.charAt(i)<'0'||line.charAt(i)>'9')return null;
+        try { return Integer.parseInt(line,start,line.length(),10); }
+        catch(NumberFormatException invalid){return null;}
+    }
+
+    private static TranslatableText.Text functionList(List<ServerFunctions.Function> functions) {
+        var children=new ArrayList<Tag>();
+        for(var function:functions) {
+            if(!children.isEmpty()) {
+                var separator=new HashMap<String,Tag>();
+                separator.put("text",new StringTag(", "));
+                separator.put("color",new StringTag("gray"));
+                children.add(new CompoundTag(separator));
+            }
+            children.add(new CompoundTag(Map.of("",new StringTag(function.id()))));
+        }
+        var list=new HashMap<String,Tag>();
+        list.put("text",new StringTag(""));
+        list.put("extra",new ListTag(10,children));
+        return new TranslatableText.Text(new CompoundTag(list));
     }
 }

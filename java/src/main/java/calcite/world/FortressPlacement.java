@@ -42,7 +42,8 @@ final class FortressPlacement {
             case "minecraft:nesclt","minecraft:nescrt" -> {
                 boolean chest=flag(piece,"Chest");
                 boolean left=piece.id().equals("minecraft:nesclt");
-                if(turn(left,chest,random))return with(piece,"Chest",false);
+                boolean stillNeedsChest=turn(left,chest,random);
+                if(stillNeedsChest!=chest)return with(piece,"Chest",stillNeedsChest);
             }
             case "minecraft:nesc" -> smallCrossing();
             case "minecraft:necsr" -> stalkRoom();
@@ -86,7 +87,7 @@ final class FortressPlacement {
     private void bridgeStraight() {
         p.boxes(BRICK,0,3,0,4,4,18);
         p.boxes(AIR,1,5,0,3,7,18);
-        p.boxes(BRICK,0,5,0,0,5,18,4,5,0,4,5,18,0,2,0,4,2,4,0,2,13,4,2,18,0,0,0,4,1,3,0,0,15,4,1,18);
+        p.boxes(BRICK,0,5,0,0,5,18,4,5,0,4,5,18,0,2,0,4,2,5,0,2,13,4,2,18,0,0,0,4,1,3,0,0,15,4,1,18);
         for(int x=0;x<5;x++)for(int z=0;z<3;z++){p.fillDown(BRICK,x,-1,z);p.fillDown(BRICK,x,-1,18-z);}
         p.boxes(joined("north","south","east"),0,1,1,0,4,1,0,3,4,0,4,4,0,3,14,0,4,14,0,1,17,0,4,17);
         p.boxes(joined("north","south","west"),4,1,1,4,4,1,4,3,4,4,4,4,4,3,14,4,4,14,4,1,17,4,4,17);
@@ -104,14 +105,12 @@ final class FortressPlacement {
     }
     private void smallStairs() {
         p.boxes(BRICK,0,0,0,4,1,4);p.boxes(AIR,0,2,0,4,5,4);
-        p.boxes(BRICK,0,2,0,0,5,4,2,0,4,4,5,4);
-        p.boxes(NS,0,3,1,0,4,1,0,3,3,0,4,3,4,3,1,4,4,1,4,3,3,4,4,3);
+        p.boxes(BRICK,0,2,0,0,5,0,4,2,0,4,5,0,0,2,4,0,5,4,4,2,4,4,5,4);
         p.boxes(BRICK,0,6,0,4,6,4);fill(0,4,0,4);
     }
     private void smallCrossing() {
-        p.boxes(BRICK,0,0,0,4,1,4,0,2,0,0,5,4,4,2,0,4,5,4,0,6,0,4,6,4);
+        p.boxes(BRICK,0,0,0,4,1,4);
         p.boxes(AIR,0,2,0,4,5,4);
-        // Walls and roof are placed after the interior is cleared.
         p.boxes(BRICK,0,2,0,0,5,4,4,2,0,4,5,4);
         p.boxes(NS,0,3,1,0,4,1,0,3,3,0,4,3,4,3,1,4,4,1,4,3,3,4,4,3);
         p.boxes(BRICK,0,6,0,4,6,4);fill(0,4,0,4);
@@ -119,11 +118,13 @@ final class FortressPlacement {
     private boolean turn(boolean left,boolean chest,WorldgenRandom random) {
         p.boxes(BRICK,0,0,0,4,1,4);p.boxes(AIR,0,2,0,4,5,4);
         if(left) {
-            p.boxes(BRICK,4,2,0,4,5,4,0,2,0,0,5,0,0,2,4,3,5,4);
+            p.boxes(BRICK,4,2,0,4,5,4);
             p.boxes(NS,4,3,1,4,4,1,4,3,3,4,4,3);
+            p.boxes(BRICK,0,2,0,0,5,0,0,2,4,3,5,4);
         } else {
-            p.boxes(BRICK,0,2,0,0,5,4,4,2,0,4,5,0,1,2,4,4,5,4);
+            p.boxes(BRICK,0,2,0,0,5,4);
             p.boxes(NS,0,3,1,0,4,1,0,3,3,0,4,3);
+            p.boxes(BRICK,4,2,0,4,5,0,1,2,4,4,5,4);
         }
         p.boxes(WE,1,3,4,1,4,4,3,3,4,3,4,4);
         var at=p.pos(left?3:1,2,3);
@@ -181,7 +182,7 @@ final class FortressPlacement {
     private void largeRoom() {
         p.boxes(BRICK,0,0,0,6,1,6);p.boxes(AIR,0,2,0,6,10,6);
         p.boxes(BRICK,0,2,0,1,8,0,5,2,0,6,8,0,0,2,1,0,8,6,6,2,1,6,8,6,1,2,6,5,8,6);
-        p.boxes(NS,0,3,2,0,5,4,6,3,2,6,5,4);
+        p.boxes(NS,0,3,2,0,5,4,6,3,2,6,5,2,6,3,4,6,5,4);
         p.put(BRICK,5,2,5);
         p.boxes(BRICK,4,2,5,4,3,5,3,2,5,3,4,5,2,2,5,2,5,5,1,2,5,1,6,5,1,7,1,5,7,4);
         p.boxes(AIR,6,8,2,6,8,4);p.boxes(BRICK,2,6,0,4,8,0);p.boxes(WE,2,5,0,4,5,0);fill(0,6,0,6);
@@ -213,7 +214,8 @@ final class FortressPlacement {
     private boolean throne(boolean placed) {
         p.boxes(AIR,0,2,0,6,7,7);
         p.boxes(BRICK,1,0,0,5,1,7,1,2,1,5,2,7,1,3,2,5,3,7,1,4,3,5,4,7,
-                1,4,2,5,2,0,5,4,2,1,5,2,1,5,3,5,5,2,5,5,3,0,5,3,0,5,8,6,5,3,6,5,8,1,5,8,5,5,8);
+                1,2,0,1,4,2,5,2,0,5,4,2,1,5,2,1,5,3,5,5,2,5,5,3,
+                0,5,3,0,5,8,6,5,3,6,5,8,1,5,8,5,5,8);
         p.put(joined("west"),1,6,3);p.put(joined("east"),5,6,3);
         p.put(joined("north","east"),0,6,3);p.put(joined("north","west"),6,6,3);
         p.boxes(NS,0,6,4,0,6,7,6,6,4,6,6,7);

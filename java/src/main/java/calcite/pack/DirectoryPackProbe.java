@@ -310,7 +310,7 @@ public final class DirectoryPackProbe {
         var deferred=new ArrayList<SavedDimensions.Reference>();
         var boundTags=new LinkedHashMap<String,Set<String>>();
         Set<String> blocks=Set.of();
-        if(changedTags.contains("block")||files.containsKey("dimension_type")){
+        if(changedTags.contains("block")||files.containsKey("dimension_type")||files.containsKey("dialog")){
             var builtin=VanillaWorldRegistries.v26_4_1();
             var ids=IntStream.range(0,builtin.blockTypeCount()).mapToObj(i->key(builtin.blockName(i))).toList();
             var binding=bindTags("block",tags,names,ids,logs);

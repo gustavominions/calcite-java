@@ -100,7 +100,7 @@ final class SavedNoticeProfile {
                 try{
                     var values=list(entry.getValue());
                     var group=grouped.computeIfAbsent(name,k->new ArrayList<>());
-                    for(Object v:values)group.add(property(name,string(v)));
+                    for(Object v:values)group.add(property(name,string(v),null));
                 }catch(IllegalArgumentException bad){errors.add(bad.getMessage());missed.put(name,entry.getValue());}
             }
             if(grouped.size()>16)throw either("Cannot have more than 16 properties, but was "+grouped.size(),
@@ -110,10 +110,11 @@ final class SavedNoticeProfile {
             for(Object entry:rows){
                 try{
                     var row=map(entry);
-                    if(!Set.of("name","value").containsAll(row.keySet()))throw outside("nonpassive profile properties");
+                    if(!Set.of("name","value","signature").containsAll(row.keySet()))throw outside("nonpassive profile properties");
                     String name=sized(required(row,"name"),64);
                     String value=sized(required(row,"value"),32767);
-                    grouped.computeIfAbsent(name,k->new ArrayList<>()).add(property(name,value));
+                    String signature=row.containsKey("signature")?sized(row.get("signature"),1024):null;
+                    grouped.computeIfAbsent(name,k->new ArrayList<>()).add(property(name,value,signature));
                 }catch(IllegalArgumentException bad){errors.add(bad.getMessage());}
             }
             if(rows.size()>16)throw invalid("List is too long: "+rows.size()+", expected range [0-16]");
@@ -123,10 +124,11 @@ final class SavedNoticeProfile {
         return out.isEmpty()?null:new ListTag(10,out);
     }
 
-    private static Tag property(String name,String value){
+    private static Tag property(String name,String value,String signature){
         var out=new HashMap<String,Tag>();
         out.put("name",new StringTag(name));
         out.put("value",new StringTag(value));
+        if(signature!=null)out.put("signature",new StringTag(signature));
         return new CompoundTag(out);
     }
 

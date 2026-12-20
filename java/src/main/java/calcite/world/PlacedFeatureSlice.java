@@ -293,19 +293,23 @@ public final class PlacedFeatureSlice {
         boolean shared=Boolean.TRUE.equals(input.get("shared"));
         if(Boolean.TRUE.equals(input.get("final"))&&!shared)return false;
         if(!(input.get("settings") instanceof String settings))return false;
-        boolean overworld=settings.equals("minecraft:overworld");
+        boolean alternate=switch(settings) {
+            case "minecraft:amplified","minecraft:large_biomes","minecraft:caves","minecraft:floating_islands" -> true;
+            default -> false;
+        };
+        boolean overworld=alternate||settings.equals("minecraft:overworld");
         if(!overworld&&!settings.equals("minecraft:nether")&&!settings.equals("minecraft:end"))return false;
         if(!(overworld?List.of(-64L,384L):List.of(0L,256L)).equals(input.get("level")))return false;
         if(!(input.get("ops") instanceof List<?> ops)||ops.isEmpty()||ops.size()>9)return false;
         if(!(ops.getFirst() instanceof List<?> first)||first.size()!=3)return false;
         Object kind=first.getFirst();
         boolean structured="structured".equals(kind);
-        if(structured?!haveStructures:!"decorate".equals(kind))return false;
+        if(structured?alternate||!haveStructures:!"decorate".equals(kind))return false;
         if(!fixedSource(input.get("source"))) {
             if(!(input.get("source") instanceof Map<?,?> source))return false;
             String type=settings.equals("minecraft:end")?"minecraft:the_end":"minecraft:multi_noise";
             if(!type.equals(source.get("type")))return false;
-            if(settings.equals("minecraft:end")?source.size()!=1:source.size()!=2||!settings.equals(source.get("preset")))return false;
+            if(settings.equals("minecraft:end")?source.size()!=1:source.size()!=2||!(overworld?"minecraft:overworld":settings).equals(source.get("preset")))return false;
         }
         for(Object raw:ops) {
             if(!(raw instanceof List<?> op)||op.size()!=3||!kind.equals(op.getFirst())

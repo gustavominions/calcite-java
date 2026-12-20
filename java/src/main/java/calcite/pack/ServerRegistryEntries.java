@@ -27,7 +27,8 @@ public final class ServerRegistryEntries {
         var blockTags = packs.tags("block", java.util.List.of()).tags();
         var deferred = new ArrayList<SavedDimensions.Reference>();
         var bindings = new SavedDimensions.Bindings(id -> blockTags.entries(key(id)).isPresent()
-                || packs.includesStock(namespace(id), "tags/block/" + path(id) + ".json"), blockNames, deferred);
+                || stock.containsTag("minecraft:block", id)
+                && packs.includesStock(namespace(id), "tags/block/" + path(id) + ".json"), blockNames, deferred);
         for (String registry : PinnedVanillaRegistrySnapshot.REGISTRY_ORDER) {
             if (registry.equals("minecraft:dimension_type")) continue;
             String group = registry.substring("minecraft:".length());

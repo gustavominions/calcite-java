@@ -79,25 +79,17 @@ final class SavedNoticeDecorations {
         return row.result();
     }
 
-    static Tag entity(Object value){
-        var row=map(value);
-        if(!row.containsKey("id"))throw invalid("Expected 'id' field in "+show(value));
-        String kind=known("entity_type",row.get("id"));
-        if(row.size()>1)throw outside("extended decorative entity data");
-        return new CompoundTag(Map.of("id",new StringTag(kind)));
-    }
-
     static Tag potion(Object value){
         if(value instanceof String raw)return new CompoundTag(Map.of("potion",new StringTag(known("potion",raw))));
         var row=new Row(value);
         row.optional("potion",v->new StringTag(known("potion",v)),null);
         row.optional("custom_color",SavedNoticeDecorations::integer,null);
-        row.optional("custom_effects",v->listOf(v,10,effect->effect(effect,true,0)),new ListTag(0,List.of()));
+        row.optional("custom_effects",v->listOf(v,10,effect->effect(effect,true,0,false)),new ListTag(0,List.of()));
         row.optional("custom_name",v->new StringTag(string(v)),null);
         return row.result();
     }
 
-    private static Tag effect(Object raw,boolean outer,int depth){
+    static Tag effect(Object raw,boolean outer,int depth,boolean keepHidden){
         if(depth>8)throw outside("nested decorative potion effect");
         var row=new Row(raw);
         if(outer)row.required("id",v->new StringTag(known("mob_effect",v)));
@@ -106,9 +98,9 @@ final class SavedNoticeDecorations {
         row.optional("ambient",SavedDimensions::flag,OFF);
         row.optional("show_particles",SavedDimensions::flag,ON);
         row.optional("show_icon",SavedDimensions::flag,null);
-        row.optional("hidden_effect",v->effect(v,false,depth+1),null);
         row.out.putIfAbsent("show_icon",row.out.getOrDefault("show_particles",ON));
-        if(outer)row.out.remove("hidden_effect");
+        row.optional("hidden_effect",v->effect(v,false,depth+1,true),null);
+        if(!keepHidden)row.out.remove("hidden_effect");
         return row.result();
     }
 
@@ -158,7 +150,7 @@ final class SavedNoticeDecorations {
         return completeMap(ordered,missed,failures);
     }
 
-    static Tag consumable(Object value){
+    static Tag consumable(Object value,SavedDimensions.Bindings bindings){
         var row=new Row(value);
         row.optional("consume_seconds",v->{
             float t=SavedDimensions.finiteFloat(v);
@@ -169,11 +161,7 @@ final class SavedNoticeDecorations {
                 "spyglass","toot_horn","brush","bundle","spear")),new StringTag("eat"));
         row.optional("sound",v->new StringTag(known("sound_event",v)),null);
         row.optional("has_consume_particles",SavedDimensions::flag,ON);
-        row.optional("on_consume_effects",v->listOf(v,10,entry->{
-            var data=map(entry);
-            known("consume_effect_type",required(data,"type"));
-            throw outside("notice effect payloads are not decoded");
-        }),new ListTag(0,List.of()));
+        row.optional("on_consume_effects",v->listOf(v,10,entry->SavedNoticeComponents.consumeEffect(entry,bindings)),new ListTag(0,List.of()));
         return row.result();
     }
 
@@ -196,7 +184,7 @@ final class SavedNoticeDecorations {
         return new CompoundTag(out);
     }
 
-    private static Tag listOf(Object value,int tagType,Function<Object,Tag> read){
+    static Tag listOf(Object value,int tagType,Function<Object,Tag> read){
         if(!(value instanceof List<?> rows))throw invalid("Not a json array: "+show(value));
         var out=new ArrayList<Tag>();
         var errors=new ArrayList<String>();
@@ -216,7 +204,7 @@ final class SavedNoticeDecorations {
         return new DoubleTag(n);
     }
 
-    private static final class Row {
+    static final class Row {
         final Map<?,?> fields;
         final Map<String,Tag> out=new HashMap<>();
         final List<String> errors=new ArrayList<>();

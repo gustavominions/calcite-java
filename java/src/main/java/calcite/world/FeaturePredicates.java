@@ -82,14 +82,18 @@ final class FeaturePredicates {
         };
     }
 
+    static final class UnknownFluid extends IllegalArgumentException {
+        UnknownFluid(String name) { super("unknown fluid "+name); }
+    }
+
     private Test fluid(Map<?,?> m,Offset offset) {
         int mask=0;
         for(String name:facts.resolve("fluid",m.get("fluids"))) {
             int fluid=switch(name) {
                 case "minecraft:empty" -> 0;
-                case "minecraft:water","minecraft:flowing_water" -> 1;
-                case "minecraft:lava","minecraft:flowing_lava" -> 2;
-                default -> throw new IllegalArgumentException("unknown fluid "+name);
+                case "minecraft:water" -> 1;
+                case "minecraft:lava" -> 2;
+                default -> throw new UnknownFluid(name);
             };
             mask|=1<<fluid;
         }

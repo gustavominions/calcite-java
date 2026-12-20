@@ -4,6 +4,8 @@ import calcite.pack.PackResourceStacks.Id;
 import calcite.registry.RegistryTags;
 import calcite.runtime.StockFunctionCommands;
 import calcite.wire.NbtCodec.CompoundTag;
+import calcite.wire.NbtCodec.ListTag;
+import calcite.wire.PlayChatPresentation;
 import calcite.wire.NbtCodec.IntTag;
 import calcite.wire.NbtCodec.StringTag;
 import calcite.world.SavedScheduledFunctions;
@@ -15,6 +17,7 @@ import java.util.Optional;
 
 public final class ServerFunctionsTest {
     public static void main(String[] args) throws Exception {
+        directReturns();
         var tag = new Id("test", "group");
         var tags = RegistryTags.merge(List.of(new RegistryTags.Fragment(tag, new RegistryTags.Declaration(List.of(
                 new RegistryTags.Entry(new Id("test", "first"), false, true),
@@ -76,6 +79,50 @@ public final class ServerFunctionsTest {
         var recursive = new Recursion();
         recursive.run("function test:loop", 2);
         assert recursive.calls <= 65;
+    }
+    private static void directReturns() throws Exception {
+        var ids=List.of("minus","fail","fall","opaque");
+        var members=ids.stream().map(id->new RegistryTags.Entry(new Id("test",id),false,true)).toList();
+        var tags=RegistryTags.merge(List.of(new RegistryTags.Fragment(new Id("test","returns"),
+                new RegistryTags.Declaration(members,false))));
+        var catalog=Optional.of(ServerFunctions.read(Map.of("test:minus",bytes("return  -2147483648\nsay never"),
+                "test:fail",bytes("return fail\nsay never"),"test:fall",bytes("say fall"),
+                "test:opaque",bytes("return run say nested\nsay never")),tags));
+        var calls=new ArrayList<String>();
+        StockFunctionCommands.Dispatcher dispatch=(line,level)->{
+            assert level==2;
+            calls.add(line);
+            return Optional.of(List.of());
+        };
+        var commands=new StockFunctionCommands();
+        var packets=commands.execute("function #test:returns",4,true,catalog,dispatch).orElseThrow();
+        assert calls.equals(List.of("say fall","say nested"));
+        assert packets.size()==3;
+        var header=message(packets.getFirst(),"commands.function.scheduled.multiple");
+        var names=(CompoundTag)((ListTag)header.children().get("with")).elements().getFirst();
+        var extra=((ListTag)names.children().get("extra")).elements();
+        assert extra.size()==7;
+        for(int i=0;i<ids.size();i++) {
+            assert ((CompoundTag)extra.get(i*2)).children().get("").equals(new StringTag("test:"+ids.get(i)));
+            if(i>0)assert ((CompoundTag)extra.get(i*2-1)).children().equals(
+                    Map.of("text",new StringTag(", "),"color",new StringTag("gray")));
+        }
+        for(int i=0;i<2;i++) {
+            var result=message(packets.get(i+1),"commands.function.result");
+            var args=((ListTag)result.children().get("with")).elements();
+            assert ((CompoundTag)args.getFirst()).children().get("").equals(new StringTag("test:"+ids.get(i)));
+            assert ((CompoundTag)args.get(1)).children().get("").equals(new IntTag(i==0?Integer.MIN_VALUE:0));
+        }
+        calls.clear();
+        assert commands.execute("function #test:returns",2,false,catalog,dispatch).orElseThrow().isEmpty();
+        assert calls.equals(List.of("say fall","say nested"));
+    }
+    private static CompoundTag message(byte[] packet,String key)throws Exception {
+        var msg=PlayChatPresentation.decodeSystem(packet);
+        assert !msg.overlay();
+        var root=(CompoundTag)msg.content();
+        assert root.children().get("translate").equals(new StringTag(key));
+        return root;
     }
     private static byte[] bytes(String text) { return text.getBytes(StandardCharsets.UTF_8); }
 }

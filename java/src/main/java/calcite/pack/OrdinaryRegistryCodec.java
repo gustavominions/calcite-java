@@ -124,7 +124,7 @@ final class OrdinaryRegistryCodec {
         return labelWire(saved.tag());
     }
 
-    private static Tag sound(Object value){
+    static Tag sound(Object value){
         if(value instanceof String name){
             String id=identifier(name);
             if(!BlockSavedText.builtInName("minecraft:sound_event",id))

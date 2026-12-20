@@ -96,6 +96,7 @@ public final class PlacedFeatureSliceTest {
         assert PlacedFeatureSlice.supportsDecoration(decorate,true);
         decorate.put("ops",List.of(List.of("structured",0L,0L),List.of("decorate",1L,0L)));
         assert !PlacedFeatureSlice.supportsDecoration(decorate,true);
+        alternateDecorationSettings();
         retainedQuartsUsePreviousBlockBiomes();
         endSpikesHaveTheirOwnBoundedPort();
         caveRoomsUseTheStockPlacementChain();
@@ -131,6 +132,25 @@ public final class PlacedFeatureSliceTest {
             commonStockEdgesKeepLeafFireAndHiveBehavior(facts);
         }
         System.out.println("Detached feature selection: bounded direct placement and separate decoration shapes");
+    }
+
+    private static void alternateDecorationSettings() {
+        var request=input("forest_rock");
+        request.remove("feature");
+        request.put("source",Map.of("type","minecraft:multi_noise","preset","minecraft:overworld"));
+        for(String preset:List.of("large_biomes","amplified","caves","floating_islands")) {
+            request.put("settings","minecraft:"+preset);
+            request.put("ops",List.of(List.of("decorate",-12L,8L)));
+            assert PlacedFeatureSlice.supportsDecoration(request,false);
+            request.put("ops",List.of(List.of("structured",-12L,8L)));
+            assert !PlacedFeatureSlice.supportsDecoration(request,true);
+        }
+        request.put("ops",List.of(List.of("decorate",-12L,8L)));
+        request.put("source",Map.of("type","minecraft:multi_noise","preset","minecraft:floating_islands"));
+        assert !PlacedFeatureSlice.supportsDecoration(request,false);
+        request.put("source",Map.of("type","minecraft:multi_noise","preset","minecraft:overworld"));
+        request.put("settings","example:floating_islands");
+        assert !PlacedFeatureSlice.supportsDecoration(request,false);
     }
 
     private static void retainedQuartsUsePreviousBlockBiomes() {

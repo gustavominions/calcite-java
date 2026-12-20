@@ -61,7 +61,7 @@ public final class ServerWorldgenBindings {
     }
 
     // Tag.from_json chooses the smallest exact numeric representation.
-    private static Tag jsonTag(Object value) {
+    static Tag jsonTag(Object value) {
         if (value instanceof String s) return new StringTag(s);
         if (value instanceof Boolean b) return new ByteTag((byte)(b ? 1 : 0));
         if (value instanceof NumberToken n) {

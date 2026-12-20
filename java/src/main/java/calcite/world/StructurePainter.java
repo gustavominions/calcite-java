@@ -28,7 +28,15 @@ final class StructurePainter {
         var p=pos(x,y,z);
         if(!inside(p))return;
         int mirror=direction==0||direction==1?1:0,rotation=direction==1||direction==3?1:0;
-        region.set(p,StockBlockTransforms.rotate(StockBlockTransforms.mirror(state,mirror),rotation),2);
+        state=StockBlockTransforms.rotate(StockBlockTransforms.mirror(state,mirror),rotation);
+        region.set(p,state,2);
+        int fluid=region.facts().fluid(state);
+        if(fluid!=0)region.schedule(true,fluid,p,0);
+        switch(FeatureFacts.block(state)) {
+            case "minecraft:nether_brick_fence","minecraft:torch","minecraft:wall_torch","minecraft:oak_fence",
+                 "minecraft:spruce_fence","minecraft:dark_oak_fence","minecraft:pale_oak_fence","minecraft:acacia_fence",
+                 "minecraft:birch_fence","minecraft:jungle_fence","minecraft:ladder","minecraft:iron_bars" -> region.mark(p);
+        }
     }
     void boxes(int state,int... coordinates) {
         if(coordinates.length%6!=0)throw new IllegalArgumentException("invalid structure boxes");
