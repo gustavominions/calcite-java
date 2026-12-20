@@ -18,7 +18,15 @@ import java.util.concurrent.ConcurrentHashMap;
 /** Environmental state of an ordinary ticketed player, sampled on the world owner. */
 final class LivePlayerEnvironment {
     record Rules(boolean drowning, boolean fire, boolean fall) {}
-    private record Cell(boolean water, boolean lava, boolean source, boolean bubble, boolean flame, boolean soul, float height) {}
+    private enum Contact {
+        NONE(0,false), CACTUS(1,false), CAMPFIRE(1,true), SOUL_CAMPFIRE(2,true);
+        final float damage;
+        final boolean fire;
+        Contact(float damage,boolean fire) { this.damage=damage;this.fire=fire; }
+    }
+    private record Cell(boolean water, boolean lava, boolean source, boolean bubble, boolean flame, boolean soul,
+                        float height,Contact contact) {}
+    private static final Cell EMPTY=new Cell(false,false,false,false,false,false,0,Contact.NONE);
     private static final Map<Integer,Cell> CELLS = new ConcurrentHashMap<>();
     private int fire, sentAir=300;
     private boolean sentBurning;
@@ -57,12 +65,18 @@ final class LivePlayerEnvironment {
             }
             boolean source=(water||lava)&&level==0;
             float height=(water||lava)?(level==0||level>=8?8:8-level)/9F:0;
-            return new Cell(water,lava,source,bubble,flame,soul,height);
+            var contact=switch(blockName(text)) {
+                case "minecraft:cactus" -> Contact.CACTUS;
+                case "minecraft:campfire" -> hasProperty(text,"lit","true")?Contact.CAMPFIRE:Contact.NONE;
+                case "minecraft:soul_campfire" -> hasProperty(text,"lit","true")?Contact.SOUL_CAMPFIRE:Contact.NONE;
+                default -> Contact.NONE;
+            };
+            return new Cell(water,lava,source,bubble,flame,soul,height,contact);
         });
     }
     private static Cell at(TicketedStockLevel level,int x,int y,int z) {
         OptionalInt state=level.block(new BlockPos(x,y,z));
-        return state.isEmpty()?new Cell(false,false,false,false,false,false,0):cell(state.getAsInt());
+        return state.isEmpty()?EMPTY:cell(state.getAsInt());
     }
     private static int floor(double n){return (int)Math.floor(n);}
     private static boolean sameFluid(Cell a,Cell b,boolean water){return water?a.water()&&b.water():a.lava()&&b.lava();}
@@ -167,15 +181,20 @@ final class LivePlayerEnvironment {
         if(!motion.loaded()||motion.awaitingTeleport()||!motion.profile().body().alive()){
             previousY=null;previousLevel=null;fall=0;return List.of();
         }
-        var box=motion.box().deflate(1e-5);
+        var box=motion.box().deflate((double)1e-5F);
         boolean water=false,lava=false,flame=false,soul=false;
-        for(int x=floor(box.minX());x<Math.ceil(box.maxX());x++)
-            for(int y=floor(box.minY());y<Math.ceil(box.maxY());y++)
+        List<Contact> contacts=null;
+        for(int y=floor(box.minY());y<Math.ceil(box.maxY());y++)
+            for(int x=floor(box.minX());x<Math.ceil(box.maxX());x++)
                 for(int z=floor(box.minZ());z<Math.ceil(box.maxZ());z++) {
                     var c=at(level,x,y,z);
                     if(c.water()&&top(level,x,y,z,c,true)>box.minY())water=true;
                     if(c.lava()&&top(level,x,y,z,c,false)>box.minY())lava=true;
                     if(c.flame()){flame=true;soul|=c.soul();}
+                    if(c.contact()!=Contact.NONE) {
+                        if(contacts==null)contacts=new ArrayList<>();
+                        contacts.add(c.contact());
+                    }
                 }
         var packets=new ArrayList<byte[]>();
         boolean full=false, hurt=false;
@@ -186,6 +205,15 @@ final class LivePlayerEnvironment {
             }
             fire--;
         } else if(fire<0)fire++;
+        boolean contactHurt=false;
+        if(contacts!=null&&!motion.profile().body().noPhysics()&&motion.profile().mode()==AuthoritativeMovement.Mode.SURVIVAL) {
+            for(var contact:contacts) {
+                if(vitals.health()<=0)break;
+                if(contact.fire&&(!rules.fire()||protectedFire))continue;
+                var hit=vitals.environmentHit(contact.damage,inventory,true,contact.fire);
+                contactHurt|=hit.accepted();hurt|=hit.accepted();full|=hit.full();
+            }
+        }
         if(water)fire=Math.min(fire,0);
         if(lava||flame) {
             fire=Math.max(fire,lava?300:160);
@@ -236,6 +264,7 @@ final class LivePlayerEnvironment {
             }
         }
         previousY=y;previousLevel=level;
+        if(contactHurt)inventory.broadcastCommandInventory(packets::add);
         if(full)packets.add(new PlayCombatPackets.HurtAnimation(entity,0).encode());
         if(hurt)packets.add(vitals.healthPacket());
         boolean burning=fire>0;
