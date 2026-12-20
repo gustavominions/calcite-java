@@ -156,7 +156,7 @@ public final class ScalarItemStacks {
             return this == ENTITY_DATA || this == BLOCK_ENTITY_DATA || this == COMPOSTABLE || this == COOKING_FUEL || this == BREWING_FUEL;
         }
         public boolean blockFilter() { return this == CAN_BREAK || this == CAN_PLACE_ON; }
-        public boolean savedCosmetic() { return this == CUSTOM_MODEL_DATA || this == TOOLTIP_STYLE; }
+        public boolean savedCosmetic() { return this == CUSTOM_MODEL_DATA || this == TOOLTIP_STYLE || this == BANNER_PATTERNS; }
         private boolean modelData() { return this == CUSTOM_MODEL_DATA || this == TOOLTIP_STYLE || this == NOTE_BLOCK_SOUND; }
         public boolean inertMetadata() { return this == CUSTOM_DATA || this == BUCKET_ENTITY_DATA || this == BLOCK_STATE; }
         private boolean presentation() { return this == ITEM_NAME || this == ITEM_MODEL || this == RARITY || this == BREAK_SOUND
@@ -673,8 +673,12 @@ public final class ScalarItemStacks {
             case BANNER_PATTERNS -> {
                 int count = r.count(StockItemOrnaments.LIMIT);
                 var layers = new ArrayList<StockItemOrnaments.Layer>(count);
-                for (int i = 0; i < count; i++)
-                    layers.add(new StockItemOrnaments.Layer(ornament(r, StockItemOrnaments.Registry.BANNER), DyeColor.fromWire(r.varInt())));
+                for (int i = 0; i < count; i++) {
+                    var pattern = ornament(r, StockItemOrnaments.Registry.BANNER);
+                    if (view != View.STOCK_MODELS && !(pattern instanceof StockItemOrnaments.Named))
+                        throw new ProtocolException("live inventory only carries named stock banner patterns");
+                    layers.add(new StockItemOrnaments.Layer(pattern,DyeColor.fromWire(r.varInt())));
+                }
                 yield new StockItemOrnaments.Banner(layers);
             }
             case PROVIDES_BANNER_PATTERNS -> new StockItemOrnaments.BannerOptions(
@@ -1081,6 +1085,8 @@ public final class ScalarItemStacks {
                 StockItemOrnaments.writeEntry(this, w, trim.pattern());
             }
             case StockItemOrnaments.Banner banner -> {
+                if (view != View.STOCK_MODELS && !banner.namedLayers())
+                    throw new ProtocolException("live inventory only carries named stock banner patterns");
                 w.varInt(banner.layers().size());
                 for (var layer : banner.layers()) {
                     StockItemOrnaments.writeEntry(this, w, layer.pattern());

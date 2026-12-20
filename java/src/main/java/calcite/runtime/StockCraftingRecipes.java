@@ -15,6 +15,7 @@ import calcite.wire.ScalarItemStacks.DyedColor;
 import calcite.wire.ScalarItemStacks.FireworkShape;
 import calcite.wire.ScalarItemStacks.FireworkExplosion;
 import calcite.wire.ScalarItemStacks.Fireworks;
+import calcite.wire.StockItemOrnaments.Banner;
 import calcite.world.StockItemData;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -111,6 +112,11 @@ public final class StockCraftingRecipes {
                             result(fields.get("result"))));
                     continue;
                 }
+                if (kind.equals("minecraft:crafting_special_shielddecoration")) {
+                    dynamic.add(new ShieldDecoration(ingredient(fields.get("banner"),tags),
+                            ingredient(fields.get("target"),tags),result(fields.get("result"))));
+                    continue;
+                }
                 if (kind.equals("minecraft:crafting_imbue")) {
                     dynamic.add(new Imbue(ingredient(fields.get("source"), tags),ingredient(fields.get("material"), tags),
                             result(fields.get("result"))));
@@ -192,6 +198,37 @@ public final class StockCraftingRecipes {
     }
 
     private interface Dynamic { Stack make(List<Stack> grid); }
+
+    private record ShieldDecoration(Ingredient<Stack> banner,Ingredient<Stack> target,Stack result) implements Dynamic {
+        public Stack make(List<Stack> grid) {
+            var items=ScalarItemStacks.builtin();
+            Stack shield=null;
+            DyeColor base=null;
+            Banner patterns=null;
+            for (Stack entry:grid) {
+                if (entry==null) continue;
+                if (banner.matches(entry)) {
+                    if (base!=null) return null;
+                    String id=StockItemData.name(entry.item());
+                    if (!id.startsWith("minecraft:")||!id.endsWith("_banner")) return null;
+                    base=DyeColor.fromSaved(id.substring(10,id.length()-"_banner".length()));
+                    if (base==null) return null;
+                    if (items.effective(entry,Component.BANNER_PATTERNS) instanceof Banner layers) {
+                        if (!layers.namedLayers()) return null;
+                        patterns=layers;
+                    }
+                } else if (target.matches(entry)) {
+                    if (shield!=null||items.effective(entry,Component.BANNER_PATTERNS) instanceof Banner layers
+                            && !layers.layers().isEmpty()) return null;
+                    shield=entry;
+                } else return null;
+            }
+            if (shield==null||base==null) return null;
+            var decorated=componentResult(result,shield.patch(),Component.BANNER_PATTERNS,patterns);
+            return componentResult(decorated,List.of(),Component.BASE_COLOR,base);
+        }
+    }
+
 
     private static final int[] FIREWORK_COLORS = {15790320,15435844,12801229,6719955,14602026,4312372,14188952,4408131,
             11250603,2651799,8073150,2437522,5320730,3887386,11743532,1973019};

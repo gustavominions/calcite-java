@@ -444,6 +444,8 @@ public final class StockItemData {
                 var ornament = readOrnament(type, value, nbt);
                 if (ornament == null) return Read.unsupported("ornament outside the bounded stock component subset");
                 typed = ornament.value();
+                if (tree.savedCosmetics && typed instanceof StockItemOrnaments.Banner banner && !banner.namedLayers())
+                    return Read.unsupported("live inventory only carries named stock banner patterns");
                 why = ornament.error();
             } else if (type.utility()) {
                 var utility = readUtility(type, value, nbt);

@@ -120,6 +120,9 @@ public final class StockItemOrnaments {
             layers = List.copyOf(layers);
             if (layers.size() > LIMIT) throw new IllegalArgumentException("too many stock banner layers");
         }
+        public boolean namedLayers() {
+            return layers.stream().allMatch(layer -> layer.pattern() instanceof Named);
+        }
         public ListTag saved() {
             return new ListTag(layers.isEmpty() ? 0 : 10, layers.stream().map(x -> (Tag)x.saved()).toList());
         }
