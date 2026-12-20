@@ -168,6 +168,14 @@ public final class ChicoryEndpoint implements AutoCloseable {
         }
     }
 
+    public boolean cancelConsumption(CalciteV1AdmissionView.Region region,CalciteV1PlayerView players,
+            long subject,NbtCodec.CompoundTag item,CalciteV1JoinQuit.Priority priority,int subscriptions,
+            boolean cancelled,long tick) {
+        check(State.LOADED);
+        if(session==null)throw new IllegalStateException("no managed session");
+        return session.cancelConsumption(region,players,subject,item,priority,subscriptions,cancelled,tick);
+    }
+
     public boolean cancelHeldSelection(CalciteV1AdmissionView.Region region,CalciteV1PlayerView players,
             long subject,int previous,int requested,CalciteV1JoinQuit.Priority priority,int subscriptions,
             boolean cancelled,long tick) {

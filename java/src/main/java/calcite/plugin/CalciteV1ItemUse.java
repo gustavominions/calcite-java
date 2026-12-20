@@ -13,7 +13,8 @@ import static calcite.wire.NbtCodec.*;
 
 /** Detached single-return rehearsals for ordinary block interaction and item consumption. */
 public final class CalciteV1ItemUse {
-    private static final int INTERACT_BLOCK = 12, CONSUMED = 18, NOT_FOUND = -9, DENIED = -10, MAX_STEPS = 512;
+    static final int CONSUMED = 18;
+    private static final int INTERACT_BLOCK = 12, NOT_FOUND = -9, DENIED = -10, MAX_STEPS = 512;
     private static final int MAX_FIELD = 64;
     private static final byte[] EMPTY = new byte[0];
     private CalciteV1ItemUse() {}
@@ -129,7 +130,7 @@ public final class CalciteV1ItemUse {
         return new Observation(result, result < 0 ? EMPTY : bytes);
     }
 
-    private static final class State implements CalciteV1Core.EventState {
+    static final class State implements CalciteV1Core.EventState {
         private final byte[] input;
         private final boolean interaction;
         private final boolean writable;
@@ -158,6 +159,17 @@ public final class CalciteV1ItemUse {
         }
     }
 
+    static byte[] consumptionFrame(long player,CompoundTag item)throws IOException {
+        var fields=new LinkedHashMap<String,Tag>();
+        consumptionFields(fields,player,item);
+        return writeNetwork(new CompoundTag(fields));
+    }
+
+    private static void consumptionFields(LinkedHashMap<String,Tag> fields,long player,CompoundTag item){
+        fields.put("item",item);
+        fields.put("player",new LongTag(player));
+    }
+
     private static byte[] frame(long player, Input original) {
         // Pinned JavaHashMap bucket order, then insertion within a bucket.
         var fields = new LinkedHashMap<String, Tag>();
@@ -170,10 +182,7 @@ public final class CalciteV1ItemUse {
                 fields.put("player", new LongTag(player));
                 fields.put("hand", new IntTag(click.hand().wire));
             }
-            case Consumption consumed -> {
-                fields.put("item", consumed.item().tag());
-                fields.put("player", new LongTag(player));
-            }
+            case Consumption consumed -> consumptionFields(fields,player,consumed.item().tag());
         }
         try { return writeNetwork(new CompoundTag(fields)); }
         catch (IOException impossible) { throw new IllegalStateException("bounded item-use frame", impossible); }

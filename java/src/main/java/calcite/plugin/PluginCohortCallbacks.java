@@ -40,6 +40,11 @@ public final class PluginCohortCallbacks implements PreparedCohortService.AfterT
 
     @Override public boolean allowPlayer(UUID id) { return next.allowPlayer(id); }
 
+    @Override public boolean allowConsumption(PreparedCohortService.Player player,calcite.wire.ScalarItemStacks.Stack item)
+            throws IOException {
+        return next.allowConsumption(player,item);
+    }
+
     @Override public boolean allowHeldSelection(PreparedCohortService.Player player,int oldSlot,int requested)throws IOException {
         return next.allowHeldSelection(player,oldSlot,requested);
     }

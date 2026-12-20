@@ -95,6 +95,10 @@ public final class PreparedCohortService {
         default boolean allowResidentInteraction(ResidentInteraction interaction)throws IOException { return true; }
         /** Runs only for a valid changed hotbar selection before it reaches the stock owner. */
         default boolean allowHeldSelection(Player player,int oldSlot,int requested)throws IOException { return true; }
+        /** Before food, effects or stock mutate when the owner's use actually completes. */
+        default boolean allowConsumption(Player player,calcite.wire.ScalarItemStacks.Stack item)throws IOException {
+            return true;
+        }
         /** Runs before a validated live placement is committed. */
         default PlacementDecision blockPlacement(BlockPlacement event)throws IOException {
             return new PlacementDecision(event.state(),event.cancelled());
@@ -319,6 +323,7 @@ public final class PreparedCohortService {
                                 }
                                 owner.withCohortCollision(box->clearOfPlayers(gates,owner,box));
                                 owner.withCohortRealmChange((from,peer)->afterTick.changedWorld(player(peer),from));
+                                owner.withCohortConsumption((peer,item)->afterTick.allowConsumption(player(peer),item));
                                 owner.withCohortHeldSelection((peer,oldSlot,requested)->
                                         afterTick.allowHeldSelection(player(peer),oldSlot,requested));
                                 owner.withCohortBlockPlacement((pos,against,state)->{

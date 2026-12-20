@@ -77,6 +77,12 @@ public final class PlayInventoryIngress {
         finally { output = null; }
     }
 
+    void repair(Consumer<byte[]> out) {
+        begin(out);
+        try { menu.sendAll(); }
+        finally { output=null; }
+    }
+
     /** Clean-path menu close and full repair from the same menu, not its stale bootstrap packet. */
     byte[] cleanRegistryContent() throws ProtocolException {
         return cleanFullContent("registry resume",true);

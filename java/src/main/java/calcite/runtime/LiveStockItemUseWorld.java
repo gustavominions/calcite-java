@@ -18,12 +18,20 @@ final class LiveStockItemUseWorld extends StockItemUseWorld {
     private final StockPlayVitals vitals;
     private final RandomGenerator random = RandomGenerator.getDefault();
     private final Consumer<byte[]> output;
+    private final java.util.function.Predicate<Stack> allowConsumption;
+    private final Runnable inventoryRepair;
     private final int entity;
     private StockCursorReturn.Plan remainderPlan;
 
     LiveStockItemUseWorld(StockPlayInventoryOwner inventory, StockPlayVitals vitals, int entity, Consumer<byte[]> output) {
+        this(inventory,vitals,entity,output,null,null);
+    }
+
+    LiveStockItemUseWorld(StockPlayInventoryOwner inventory,StockPlayVitals vitals,int entity,Consumer<byte[]> output,
+            java.util.function.Predicate<Stack> allowConsumption,Runnable inventoryRepair) {
         super(inventory.inventory(), inventory::selected);
         this.inventory = inventory; this.vitals = vitals; this.entity = entity; this.output = output;
+        this.allowConsumption=allowConsumption;this.inventoryRepair=inventoryRepair;
         vitals.bindEffects(entity, output, inventory::equipment);
     }
     @Override public PlayerItemUse.Consumable consumable(Stack stack) {
@@ -79,12 +87,16 @@ final class LiveStockItemUseWorld extends StockItemUseWorld {
 
     @Override public boolean allowConsume(Hand hand, Stack stack) {
         remainderPlan = null;
+        if(allowConsumption!=null&&(!allowConsumption.test(stack)||!sameStack(held(hand),stack)))return false;
         Stack rest = remainder(stack);
         if (rest == null || stack.count() == 1) return true;
         try {
             remainderPlan = StockCursorReturn.plan(inventory.inventory(), inventory.selected(), rest).orElse(null);
             return remainderPlan != null;
         } catch (ProtocolException unsupported) { return false; }
+    }
+    @Override public void resyncInventory() {
+        if(inventoryRepair!=null)inventoryRepair.run();
     }
     @Override public void giveOrDrop(Stack rest) {
         if (remainderPlan == null || !remainderPlan.apply(inventory.inventory(), inventory.selected(), rest))

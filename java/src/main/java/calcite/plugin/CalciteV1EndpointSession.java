@@ -198,6 +198,24 @@ public final class CalciteV1EndpointSession implements AutoCloseable {
         return new JoinQuitResult(result, changed, Optional.ofNullable(changed ? edits.message() : message));
     }
 
+    /** Lend one admitted player and their immutable consumed item to a committed handler. */
+    public boolean cancelConsumption(CalciteV1AdmissionView.Region region,CalciteV1PlayerView directory,
+            long subject,NbtCodec.CompoundTag item,CalciteV1JoinQuit.Priority priority,int subscriptions,
+            boolean cancelled,long tick) {
+        require(State.LOADED);
+        var player=Objects.requireNonNull(directory).session(CalciteV1.Scope.REGION.code(),subject);
+        if(player==null||player.departing()||!Objects.requireNonNull(region).owns(player))
+            throw new IllegalArgumentException("item-use subject is not owned by this region");
+        byte[] input;
+        try{input=CalciteV1ItemUse.consumptionFrame(subject,Objects.requireNonNull(item));}
+        catch(IOException unrepresentable){return cancelled;}
+        if(input.length>MAX_INPUT)return cancelled;
+        var edits=new CalciteV1ItemUse.State(input,false,cancelled,priority!=CalciteV1JoinQuit.Priority.OBSERVE);
+        var result=run(Phase.CALL,0,CalciteV1EventRegistration.target(CalciteV1ItemUse.CONSUMED,priority,subscriptions),
+                input,hooks.call(),null,tick,new RegionBinding(directory,new CalciteV1AdmissionView(region,null),edits));
+        return result.status()>=0?edits.cancelled()!=0:cancelled;
+    }
+
     /** Deliver a changed hotbar selection to one committed regional observer or handler. */
     public boolean cancelHeldSelection(CalciteV1AdmissionView.Region region,CalciteV1PlayerView directory,
             long subject,int previous,int requested,CalciteV1JoinQuit.Priority priority,int subscriptions,

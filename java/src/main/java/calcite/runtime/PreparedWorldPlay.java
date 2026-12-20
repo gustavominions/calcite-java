@@ -108,6 +108,10 @@ public final class PreparedWorldPlay implements AutoCloseable {
         boolean allow(PeerState player,int oldSlot,int desiredSlot)throws IOException;
     }
     private HeldSelection heldSelection;
+    @FunctionalInterface interface Consumption {
+        boolean allow(PeerState player,Stack item)throws IOException;
+    }
+    private Consumption consumption;
     private PeerInput peerInput;
     private TrackedOutput trackedOutput;
     private java.util.function.BiConsumer<PeerState,byte[]> peerSound;
@@ -474,8 +478,10 @@ public final class PreparedWorldPlay implements AutoCloseable {
                             heldSelection.allow(peerState().orElseThrow(),oldSlot,requested));
                     punch=new LivePlayerPunch(joined.entityId(),stockInventory,vitals,combat,this::publishSwing);
                     session.withTicketedPunch(punch);
-                    session.withItemUse(new LiveStockItemUseWorld(stockInventory,vitals,joined.entityId(),
-                            packet -> play.emitPreparedPeer(List.of(packet))));
+                    Consumer<byte[]> itemOutput=packet->play.emitPreparedPeer(List.of(packet));
+                    session.withItemUse(new LiveStockItemUseWorld(stockInventory,vitals,joined.entityId(),itemOutput,
+                            consumption==null?null:this::allowConsumption,
+                            ()->stockInventory.ingress().repair(itemOutput)));
                     session.withGliding(new LiveGliding(stockInventory,vitals,()->ticketWorld.liveItems(
                             currentDimension(joined.dimension())).orElse(null),joined.entityId()));
                     var blocks=blockInput(joined.dimension());
@@ -834,6 +840,19 @@ public final class PreparedWorldPlay implements AutoCloseable {
             calcite.wire.CommandTreePacket.Tree> tree){
         if(peerUsed.get()||commandTree!=null)throw new IllegalStateException("cohort command tree already bound");
         commandTree=Objects.requireNonNull(tree);
+    }
+
+    void withCohortConsumption(Consumption callback){
+        if(peerUsed.get()||consumption!=null)throw new IllegalStateException("cohort consumption already bound");
+        consumption=Objects.requireNonNull(callback);
+    }
+
+    private boolean allowConsumption(Stack stack){
+        bindOwner();
+        var peer=peerState().orElse(null);
+        if(peer==null)return false;
+        try{return consumption.allow(peer,stack);}
+        catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
     }
 
     void withCohortHeldSelection(HeldSelection callback){

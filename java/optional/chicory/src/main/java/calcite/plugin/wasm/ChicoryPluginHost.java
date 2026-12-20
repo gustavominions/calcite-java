@@ -147,6 +147,36 @@ public final class ChicoryPluginHost implements AutoCloseable {
         return List.copyOf(results);
     }
 
+    boolean listensForConsumption() {
+        return plugins.values().stream().anyMatch(p->p.plan().eventMasks().getOrDefault(18L,0)!=0);
+    }
+
+    public boolean cancelConsumption(CalciteV1AdmissionView.Region region,CalciteV1PlayerView players,long subject,
+            NbtCodec.CompoundTag item,long tick) {
+        idle();
+        if(!started||tick<now)throw new IllegalStateException("invalid item use phase");
+        busy=true;
+        try {
+            now=tick;boolean cancelled=false;
+            var plans=plugins.values().stream().map(Loaded::plan).toList();
+            var routes=CalciteV1EventRegistration.activeBuiltIns(plans,Set.copyOf(plugins.keySet())).routes(18);
+            for(var route:routes){
+                var loaded=plugins.get(route.plugin());
+                if(loaded==null)continue;
+                try{
+                    int mask=loaded.plan().eventMasks().get(18L);
+                    cancelled=loaded.endpoint().cancelConsumption(region,players,subject,item,route.priority(),mask,cancelled,tick);
+                }catch(RuntimeException failure){
+                    if(failure instanceof CalciteV1WorldBlocks.CommitFailure)throw failure;
+                    plugins.remove(route.plugin());
+                    try{loaded.endpoint().close();}catch(RuntimeException closeFailure){failure.addSuppressed(closeFailure);}
+                    System.err.println("plugin "+route.plugin()+" failed: "+failure);
+                }
+            }
+            return cancelled;
+        }finally{busy=false;}
+    }
+
     boolean listensForHeldSelection() {
         return plugins.values().stream().anyMatch(p->p.plan().eventMasks().getOrDefault(55L,0)!=0);
     }

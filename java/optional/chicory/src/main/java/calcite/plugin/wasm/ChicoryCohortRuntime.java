@@ -361,6 +361,20 @@ public final class ChicoryCohortRuntime implements PreparedCohortService.AfterTi
             List<PreparedCohortService.Player> players) throws IOException { return next.transfers(tick, players); }
     @Override public void transferred(PreparedCohortService.TransferResult result) throws IOException { next.transferred(result); }
 
+    @Override public boolean allowConsumption(PreparedCohortService.Player player,calcite.wire.ScalarItemStacks.Stack item)
+            throws IOException {
+        var prior=online.get(player.id());
+        if(host!=null&&host.listensForConsumption()&&prior!=null&&prior.entity()==player.entity()){
+            var saved=calcite.world.StockItemData.toSavedPlay(item);
+            if(saved!=null){
+                online.put(player.id(),player);
+                var region=CalciteV1AdmissionView.Region.forOwner(0,world(player.dimension()));
+                if(host.cancelConsumption(region,view(Set.of()),handle(player.id()),saved,tick))return false;
+            }
+        }
+        return next.allowConsumption(player,item);
+    }
+
     @Override public boolean allowHeldSelection(PreparedCohortService.Player player,int previous,int requested)
             throws IOException {
         var prior=online.get(player.id());
