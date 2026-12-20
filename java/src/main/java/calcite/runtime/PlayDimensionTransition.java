@@ -18,6 +18,8 @@ import java.util.UUID;
  */
 public final class PlayDimensionTransition {
     private static final int LEVEL_CHUNKS_LOAD_START=13;
+    private static final int CONTENT_ID=PacketRegistry.id(MinecraftProtocol.State.PLAY,
+            PacketRegistry.Direction.CLIENTBOUND,"container_set_content");
     private PlayDimensionTransition() {}
 
     public record Teleport(int id,double x,double y,double z,float yaw,float pitch) {
@@ -94,6 +96,23 @@ public final class PlayDimensionTransition {
         public List<byte[]> packets(){
             var out=new ArrayList<byte[]>(beforeTeleport.size()+fromTeleport.size());
             out.addAll(beforeTeleport);out.addAll(fromTeleport);return List.copyOf(out);
+        }
+
+        /** The stock owner replaces only the planned container-zero slot, without appending a second repair. */
+        List<byte[]> packetsWithLiveContent(byte[] content)throws ProtocolException {
+            var frame=new PacketReader(content);
+            if(frame.varInt()!=CONTENT_ID||frame.varInt()!=0)
+                throw new ProtocolException("realm transition needs player inventory content");
+            var out=new ArrayList<byte[]>(packets());
+            int at=-1;
+            for(int i=beforeTeleport.size();i<out.size();i++){
+                if(new PacketReader(out.get(i)).varInt()!=CONTENT_ID)continue;
+                if(at>=0)throw new ProtocolException("realm transition repeated inventory content");
+                at=i;
+            }
+            if(at<0)throw new ProtocolException("realm transition lacks inventory content");
+            out.set(at,content);
+            return List.copyOf(out);
         }
     }
 

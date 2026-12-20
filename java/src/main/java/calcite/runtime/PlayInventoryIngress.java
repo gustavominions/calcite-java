@@ -79,16 +79,24 @@ public final class PlayInventoryIngress {
 
     /** Clean-path menu close and full repair from the same menu, not its stale bootstrap packet. */
     byte[] cleanRegistryContent() throws ProtocolException {
+        return cleanFullContent("registry resume",true);
+    }
+
+    byte[] cleanRealmContent() throws ProtocolException {
+        return cleanFullContent("realm transfer",false);
+    }
+
+    private byte[] cleanFullContent(String boundary,boolean close) throws ProtocolException {
         var packets = new ArrayList<byte[]>();
         begin(packets::add);
         try {
-            if (menu.world().carried() != null) throw new ProtocolException("registry resume requires a clean inventory cursor");
+            if (menu.world().carried() != null) throw new ProtocolException(boundary+" requires a clean inventory cursor");
             for (int slot = 0; slot <= 4; slot++)
-                if (menu.world().slot(slot) != null) throw new ProtocolException("registry resume requires an empty crafting grid");
-            binding.close(PlayContainerPackets.writeClose(0));
+                if (menu.world().slot(slot) != null) throw new ProtocolException(boundary+" requires an empty crafting grid");
+            if(close)binding.close(PlayContainerPackets.writeClose(0));
             menu.sendAll();
             if (packets.size() != 1 || new PacketReader(packets.getFirst()).varInt() != CONTENT)
-                throw new IllegalStateException("registry inventory resume requires one full content packet");
+                throw new IllegalStateException(boundary+" requires one full content packet");
             return packets.getFirst();
         } finally { output = null; }
     }

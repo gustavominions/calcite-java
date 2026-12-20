@@ -758,9 +758,8 @@ public final class BoundedPlayTranscript {
             }
             s.realm=nextRealm;
             s.beginRealmWait(nextId,target!=null);
-              var packets=new ArrayList<>(output.packets());
-              if(s.stockOwner!=null)packets.add(s.stockOwner.contentPacket());
-              e.emit(packets);
+            var packets=s.stockOwner==null?output.packets():output.packetsWithLiveContent(s.inventory.cleanRealmContent());
+            e.emit(packets);
             return true;
         }catch(IOException|RuntimeException failed){
             if(arrived!=null&&s.distance!=arrived)arrived.close();
