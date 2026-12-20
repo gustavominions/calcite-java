@@ -1,6 +1,7 @@
 package calcite.runtime;
 
 import calcite.game.BlockPos.ChunkPos;
+import calcite.game.ChunkDistanceManager.Demand;
 import calcite.game.ScheduledBlockTicks;
 import calcite.game.ScheduledBlockTicks.Owned;
 import calcite.game.ScheduledBlockTicks.Tick;
@@ -10,9 +11,11 @@ import calcite.world.PreparedTickChecks;
 import calcite.world.SavedChunkTicks;
 import calcite.world.SavedWorldClocks;
 import java.io.IOException;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
@@ -36,6 +39,7 @@ public final class TicketedStockSimulation implements AutoCloseable {
     private final PreparedOverworldTick clock;
     private final java.util.function.LongSupplier sharedTime;
     private final Set<ChunkPos> registered=new LinkedHashSet<>();
+    private final Map<ChunkPos,Demand> prepared=new HashMap<>();
     private boolean closed;
 
     public TicketedStockSimulation(TicketedStockLevel level,LevelData metadata,SavedWorldClocks clocks,Hooks hooks){
@@ -77,20 +81,28 @@ public final class TicketedStockSimulation implements AutoCloseable {
         level.promoteWaitingBodies();
         for(var old:List.copyOf(registered))if(!full.contains(old))release(old);
         for(var at:full)if(!registered.contains(at))checks.note(at);
-        checks.check(gameTime,new PreparedTickChecks.Work(){
+        var bodies=level.blockBodies();
+        prepared.keySet().removeIf(at->!bodies.containsKey(new calcite.world.ChunkPos(at.x(),at.z())));
+        bodies.forEach((at,demand)->{
+            var key=new ChunkPos(at.x(),at.z());
+            if(!demand.equals(prepared.put(key,demand)))checks.note(key);
+        });
+        var work=new PreparedTickChecks.Work(){
             public java.util.Optional<SavedChunkTicks.Queues> fullTicks(ChunkPos at){
                 return level.full(new calcite.world.ChunkPos(at.x(),at.z())).map(g->g.ticks());
             }
-            public boolean sendable(ChunkPos at){return full.contains(at);}
+            public boolean sendable(ChunkPos at){return full.contains(at)&&prepared.containsKey(at);}
             public void registered(ChunkPos at){
                 level.pin(new calcite.world.ChunkPos(at.x(),at.z()));registered.add(at);
             }
             public void beforeUnpack(ChunkPos at){hooks.beforeUnpack(at);}
-        });
+        };
+        checks.check(gameTime,work);
         var ticking=new HashSet<ChunkPos>();
-        for(var at:full)if(level.blocksTicking(new calcite.world.ChunkPos(at.x(),at.z())))ticking.add(at);
+        for(var at:prepared.keySet())if(level.blocksTicking(new calcite.world.ChunkPos(at.x(),at.z())))ticking.add(at);
         if(runsNormally){
             blocks.collect(gameTime,65_536,ticking).forEach(hooks::block);
+            checks.check(gameTime,work);
             fluids.collect(gameTime,65_536,ticking).forEach(hooks::fluid);
         }
     }

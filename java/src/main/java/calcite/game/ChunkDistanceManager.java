@@ -50,6 +50,7 @@ public final class ChunkDistanceManager {
         final LinkedHashMap<Long,MutableHolder> pending = new LinkedHashMap<>();
         final ChunkTickTable dropping = new ChunkTickTable();
         final LinkedHashSet<Long> changed = new LinkedHashSet<>();
+        final LinkedHashSet<Long> blockOrder = new LinkedHashSet<>();
         final LinkedHashSet<Long> waitingOrder = new LinkedHashSet<>();
         final ArrayDeque<Unload> unloads = new ArrayDeque<>();
         long serial, demandEpoch;
@@ -89,7 +90,10 @@ public final class ChunkDistanceManager {
             // The loading graph can assign temporary levels while propagating. Only the
             // published transition to the holder's futures can start a new demand.
             if (holder.previous > FULL_LEVEL && holder.level <= FULL_LEVEL) holder.fullEpoch = ++demandEpoch;
-            if (holder.previous > BLOCK_LEVEL && holder.level <= BLOCK_LEVEL) holder.blockEpoch = ++demandEpoch;
+            if (holder.previous > BLOCK_LEVEL && holder.level <= BLOCK_LEVEL) {
+                holder.blockEpoch = ++demandEpoch;
+                blockOrder.add(chunk);
+            } else if (holder.previous <= BLOCK_LEVEL && holder.level > BLOCK_LEVEL) blockOrder.remove(chunk);
             boolean was = holder.previous <= ENTITY_LEVEL, now = holder.level <= ENTITY_LEVEL;
             if (!was && now) {
                 if (holder.readiness != EntityReadiness.UNLOADED)
@@ -442,6 +446,7 @@ public final class ChunkDistanceManager {
 
     /** Snapshot in original holder-future registration order for the level's readiness pass. */
     public List<Long> waitingChunks() { return List.copyOf(holders.waitingOrder); }
+    public List<Long> blockDemandOrder() { return List.copyOf(holders.blockOrder); }
     public List<Long> activeChunks() { return List.copyOf(holders.active.keySet()); }
     public Holder holder(long chunk) {
         var holder=holders.active.get(chunk);

@@ -1,15 +1,22 @@
 package calcite.runtime;
 
 import calcite.game.AuthoritativeMovement;
+import calcite.game.BlockPos;
 import calcite.game.ChunkTickets.Ticket;
 import calcite.game.ChunkTickets.Type;
+import calcite.game.ScheduledBlockTicks;
 import calcite.game.Vec3;
+import calcite.wire.NbtCodec.CompoundTag;
 import calcite.world.ChunkPacket;
 import calcite.world.ChunkPos;
 import calcite.world.FreshStockLighting;
+import calcite.world.LevelData;
 import calcite.world.SavedChunkTicks;
+import calcite.world.SavedWorldClocks;
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.AbstractExecutorService;
@@ -28,7 +35,9 @@ public final class TicketedStockReadinessTest {
     public static void main(String[] args)throws Exception {
         blockAndEntityPhasesNeedSeparateReadiness();
         bodyCompletionReleasesTheExistingDispatcher();
-        System.out.println("Stock readiness: 3x3 blocks, 5x5 entities, view-only exclusion and owner dispatcher release");
+        savedDelaysStartAtBlockBodyPreparation();
+        tickingWithdrawalKeepsFullBody();
+        System.out.println("Stock readiness: owner promotion, view-only exclusion, dispatcher release and saved delays");
     }
 
     private static void blockAndEntityPhasesNeedSeparateReadiness()throws Exception {
@@ -43,6 +52,8 @@ public final class TicketedStockReadinessTest {
             assert level.available(VIEW_ONLY)&&!level.blocksTicking(VIEW_ONLY)&&!level.entitiesTicking(VIEW_ONLY);
             install(level,missingBlock);
             level.promoteWaitingBodies();
+            assert !level.blocksTicking(CENTER);
+            level.settleBetweenTicks();
             assert level.blocksTicking(CENTER)&&!level.entitiesTicking(CENTER);
             install(level,missingEntity);
             level.promoteWaitingBodies();
@@ -50,6 +61,53 @@ public final class TicketedStockReadinessTest {
             level.settleBetweenTicks();
             assert level.blocksTicking(CENTER)&&level.entitiesTicking(CENTER);
             assert level.blocksTicking(new ChunkPos(1,0))&&!level.entitiesTicking(new ChunkPos(1,0));
+        }
+    }
+
+    private static void savedDelaysStartAtBlockBodyPreparation()throws Exception {
+        var at=new BlockPos(0,64,0);
+        var saved=new SavedChunkTicks.Queues(List.of(new ScheduledBlockTicks.Saved(1,at,3,0)),
+                List.of(new ScheduledBlockTicks.Saved(2,at,3,0)));
+        var seen=new ArrayList<String>();
+        var hooks=new TicketedStockSimulation.Hooks() {
+            public void block(ScheduledBlockTicks.Owned work){seen.add("block:"+work.tick().trigger());}
+            public void fluid(ScheduledBlockTicks.Owned work){seen.add("fluid:"+work.tick().trigger());}
+            public void save(BlockPos.ChunkPos at,SavedChunkTicks.Queues queues,long time){}
+            public void beforeUnpack(BlockPos.ChunkPos chunk){if(chunk.equals(at.chunk()))seen.add("prepared");}
+        };
+        try(var level=level(saved);var simulation=new TicketedStockSimulation(level,
+                LevelData.parse(new CompoundTag(Map.of())),SavedWorldClocks.load(Optional.empty()),hooks)) {
+            level.restoreTickets(List.of(new TicketSavedData.Restored(CENTER,new Ticket(Type.FORCED,31))));
+            install(level,CENTER);
+            simulation.tickAt(true,2,0);
+            assert seen.isEmpty();
+            for(int x=-1;x<=1;x++)for(int z=-1;z<=1;z++)if(x!=0||z!=0)install(level,new ChunkPos(x,z));
+            simulation.tickAt(true,20,0);
+            assert seen.isEmpty();
+            level.settleBetweenTicks();
+            simulation.tickAt(true,21,0);
+            simulation.tickAt(true,23,0);
+            assert seen.equals(List.of("prepared")):seen;
+            simulation.tickAt(true,24,0);
+            assert seen.equals(List.of("prepared","block:24","fluid:24")):seen;
+        }
+    }
+
+    private static void tickingWithdrawalKeepsFullBody()throws Exception {
+        try(var level=level()) {
+            var full=new ArrayList<TicketSavedData.Restored>();
+            for(int x=-1;x<=1;x++)for(int z=-1;z<=1;z++)full.add(new TicketSavedData.Restored(
+                    new ChunkPos(x,z),new Ticket(Type.PREGEN,33)));
+            level.restoreTickets(full);
+            for(var at:full)install(level,at.position());
+            var ticking=new TicketSavedData.Restored(CENTER,new Ticket(Type.ENDER_PEARL,32));
+            level.restoreTickets(List.of(ticking));
+            var initial=level.blockBodies().get(CENTER);
+            assert initial!=null&&level.blocksTicking(CENTER);
+            for(int i=0;i<=Type.ENDER_PEARL.timeout;i++)level.ageTickets(true);
+            assert level.available(CENTER)&&!level.blocksTicking(CENTER)&&!level.blockBodies().containsKey(CENTER);
+            level.restoreTickets(List.of(ticking));
+            assert level.blocksTicking(CENTER)&&!initial.equals(level.blockBodies().get(CENTER));
         }
     }
 
@@ -78,10 +136,13 @@ public final class TicketedStockReadinessTest {
         assert level.available(pos);
     }
 
-    private static TicketedStockLevel level() {
+    private static TicketedStockLevel level() {return level(EMPTY);}
+
+    private static TicketedStockLevel level(SavedChunkTicks.Queues center) {
         var source=new TicketedStockChunks.Storage() {
             public Optional<FreshStockLighting.Full> load(ChunkPos pos) {
-                return Optional.of(new FreshStockLighting.Full(new ChunkPacket(pos,List.of(),new byte[0],List.of(),LIGHT),EMPTY));
+                return Optional.of(new FreshStockLighting.Full(new ChunkPacket(pos,List.of(),new byte[0],List.of(),LIGHT),
+                        pos.equals(CENTER)?center:EMPTY));
             }
             public Optional<FreshStockLighting.Full> publishIfAbsent(ChunkPos pos,FreshStockLighting.Generated data,AtomicBoolean permit) {
                 throw new AssertionError("readiness proof must not publish");

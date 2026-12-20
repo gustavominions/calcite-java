@@ -23,8 +23,9 @@ public final class TicketedStockLevel implements AutoCloseable {
     private final TicketedStockChunks chunks;
     private record Player(ChunkPos position,boolean holds) {}
     private final Map<Integer,Player> players=new HashMap<>();
+    private final Map<Long,ChunkDistanceManager.Demand> blockBodies=new java.util.LinkedHashMap<>();
     private final java.util.Set<Long> awaitingEntityList=new java.util.HashSet<>();
-    private boolean closed,dirty;
+    private boolean closed,dirty,blockBodiesDirty;
     private java.util.function.IntConsumer playerLeft;
     private int nextHold=-1;
     /** An independent temporary player-distance ticket, released after a respawn handoff. */
@@ -128,7 +129,28 @@ public final class TicketedStockLevel implements AutoCloseable {
         check();
         long key=at.pack();
         return graph.simulationLevel(key)<=ChunkDistanceManager.BLOCK_LEVEL
-                &&graph.tickingDemand(key).isPresent()&&readySquare(at,1);
+                &&hasBlockBody(key);
+    }
+
+    Map<ChunkPos,ChunkDistanceManager.Demand> blockBodies() {
+        check();
+        var bodies=new java.util.LinkedHashMap<ChunkPos,ChunkDistanceManager.Demand>();
+        blockBodies.forEach((key,demand)->bodies.put(ChunkPos.unpack(key),demand));
+        return bodies;
+    }
+
+    private boolean hasBlockBody(long key) {
+        var prepared=blockBodies.get(key);
+        return prepared!=null&&graph.tickingDemand(key).filter(prepared::equals).isPresent();
+    }
+
+    private void settleBlockBodies() {
+        blockBodies.keySet().removeIf(key->!hasBlockBody(key));
+        for(long key:graph.blockDemandOrder()) {
+            if(!blockBodies.containsKey(key)&&readySquare(ChunkPos.unpack(key),1))
+                blockBodies.put(key,graph.tickingDemand(key).orElseThrow());
+        }
+        blockBodiesDirty=false;
     }
 
     boolean entitiesTicking(ChunkPos at) {
@@ -159,7 +181,13 @@ public final class TicketedStockLevel implements AutoCloseable {
     boolean available(ChunkPos at){check();return chunks.ready(at).isPresent();}
     void pin(ChunkPos at){check();chunks.pin(at);}
     void unpin(ChunkPos at){check();chunks.unpin(at);}
-    boolean startWork(ChunkPos at,boolean start)throws java.io.IOException{check();return chunks.advance(at,start);}
+    boolean startWork(ChunkPos at,boolean start)throws IOException {
+        check();
+        boolean ready=chunks.ready(at).isPresent();
+        boolean launched=chunks.advance(at,start);
+        if(!ready&&chunks.ready(at).isPresent())blockBodiesDirty=true;
+        return launched;
+    }
 
     void enter(int entity,AuthoritativeMovement.Snapshot player){
         check();var at=position(player);
@@ -204,7 +232,11 @@ public final class TicketedStockLevel implements AutoCloseable {
     }
     /** Call once after all sessions have reported movement for this world tick. */
     public void settleBetweenTicks(){
-        check();if(!dirty)return;
+        check();
+        if(!dirty) {
+            if(blockBodiesDirty)settleBlockBodies();
+            return;
+        }
         for(int round=0;round<10_000;round++){
             boolean changed=graph.update();
             int dispatch=0;
@@ -212,7 +244,7 @@ public final class TicketedStockLevel implements AutoCloseable {
             if(graph.main())changed=true;
             if(!changed){
                 graph.dropUnloaded();while(graph.unload()){}
-                graph.promote();chunks.reap();awaitingEntityList.clear();dirty=false;return;
+                graph.promote();chunks.reap();settleBlockBodies();awaitingEntityList.clear();dirty=false;return;
             }
         }
         throw new IllegalStateException("ticket graph did not settle");
@@ -221,5 +253,5 @@ public final class TicketedStockLevel implements AutoCloseable {
         var p=Objects.requireNonNull(player).position();return ChunkPos.containing(p.x(),p.z());
     }
     private void check(){if(Thread.currentThread()!=owner||closed)throw new IllegalStateException("ticket level owner scope");}
-    @Override public void close(){check();closed=true;chunks.close();players.clear();awaitingEntityList.clear();}
+    @Override public void close(){check();closed=true;chunks.close();players.clear();blockBodies.clear();awaitingEntityList.clear();}
 }
