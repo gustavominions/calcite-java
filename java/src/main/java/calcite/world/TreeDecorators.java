@@ -101,15 +101,16 @@ final class TreeDecorators {
                 boolean toLeaves=kind(m).equals("minecraft:attached_to_leaves");
                 var dirs=directions(m);var provider=providers.read(m.get("block_provider"));
                 var blacklist=new HashSet<Pos>();float chance=chance(m,"probability");
-                int xz=number(m,"exclusion_radius_xz",0),y=number(m,"exclusion_radius_y",0),
-                        empty=number(m,"required_empty_blocks",1);
+                int xz=toLeaves?CarverProviders.intField(m,"exclusion_radius_xz",0,16):0;
+                int y=toLeaves?CarverProviders.intField(m,"exclusion_radius_y",0,16):0;
+                int empty=toLeaves?CarverProviders.intField(m,"required_empty_blocks",1,16):1;
                 for(Pos p:shuffled(toLeaves?leaves:logs,r)) {
                     Direction d=dirs.get(r.nextInt(dirs.size()));Pos q=d.move(p,1);
                     if(toLeaves&&blacklist.contains(q))continue;
                     if(toLeaves?r.nextFloat()>=chance:r.nextFloat()>chance)continue;
                     boolean clear=true;
                     for(int i=1;i<=empty;i++)if(!air(w,d.move(p,i))){clear=false;break;}
-                    if(!clear||!air(w,q))continue;
+                    if(!clear)continue;
                     if(toLeaves)for(int dz=-xz;dz<=xz;dz++)for(int dy=-y;dy<=y;dy++)for(int dx=-xz;dx<=xz;dx++)
                         blacklist.add(q.move(dx,dy,dz));
                     set(w,decorations,q,provider.state(w,r,q));

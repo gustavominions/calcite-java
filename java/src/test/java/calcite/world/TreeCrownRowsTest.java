@@ -3,6 +3,7 @@ package calcite.world;
 import calcite.test.StandaloneSkip;
 import java.nio.file.Path;
 import java.security.MessageDigest;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.List;
@@ -47,6 +48,14 @@ public final class TreeCrownRowsTest {
         check(surfaces,caves,facts,List.of(at(Map.of("id","minecraft:stone"),1,0,0),at(Map.of("id","minecraft:stone"),2,0,0),
                 beside(side,2,0),beside(main,1,0),tree("straight","spruce",0,0,Map.of("trunk_height",2L))),
                 57284,"ebcb4e71c7efc3186216abe1fb059b28c7ca4916188d50af8fa0b8cf96aba44a");
+        var attach=new HashMap<String,Object>(Map.of("type","minecraft:attached_to_logs","probability",1,
+                "block_provider",Map.of("id","minecraft:shroomlight"),"directions",List.of("east"),
+                "required_empty_blocks",3,"exclusion_radius_xz",50,"exclusion_radius_y",50));
+        var besideLogs=new ArrayList<Map<?,?>>();
+        for(int y=1;y<=5;y++)besideLogs.add(at(Map.of("id","minecraft:stone"),2,y,0));
+        var decorated=tree("straight","spruce",0,0,Map.of("trunk_height",2L),Map.of("decorators",List.of(attach)));
+        besideLogs.add(decorated);
+        check(surfaces,caves,facts,besideLogs,57280,"8444e6dec0fd6d22341e90c90b5d6f8265f9a556c172a9bbe4e869ef8a0cab19");
         var ground=Map.of("feature",Map.of("type","minecraft:fill_layer","height",0L,"state","minecraft:grass_block"),
                 "placement",List.of());
         var patch=Map.of("type","minecraft:pale_moss","leaves_probability",.5,"trunk_probability",.75,"ground_probability",1L);
