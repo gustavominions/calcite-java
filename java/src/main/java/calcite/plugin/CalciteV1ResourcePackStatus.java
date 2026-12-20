@@ -1,7 +1,13 @@
 package calcite.plugin;
 
+import calcite.wire.ConfigurationPackets;
+import calcite.wire.ConfigurationPackets.ResourcePackAction;
 import calcite.wire.ConfigurationPackets.ResourcePackReply;
+import calcite.wire.MinecraftProtocol;
 import calcite.wire.NbtCodec;
+import calcite.wire.PacketReader;
+import calcite.wire.PacketRegistry;
+import calcite.wire.ProtocolException;
 import java.io.IOException;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -11,6 +17,9 @@ import java.util.Objects;
 public final class CalciteV1ResourcePackStatus {
     public static final int EVENT = 57;
     private static final int CONFIGURATION = 3;
+    private static final int PLAY_REPLY=PacketRegistry.id(MinecraftProtocol.State.PLAY,
+            PacketRegistry.Direction.SERVERBOUND,"resource_pack");
+    private static final ResourcePackAction[] PACK_ACTIONS=ResourcePackAction.values();
 
     private CalciteV1ResourcePackStatus() {}
 
@@ -20,6 +29,42 @@ public final class CalciteV1ResourcePackStatus {
 
     public record Delivery(long target,int status,List<CalciteV1Core.Log> logs) {
         public Delivery { logs=List.copyOf(logs); }
+    }
+
+    /**
+     * The decoded reply is also available for the live owner's existing pack policy. Plugin
+     * results are observations only and must not replace it or the required-pack decision.
+     */
+    public static final class Ingress {
+        private final ResourcePackReply reply;
+        private final Notice notice;
+        private Ingress(ResourcePackReply reply,Notice notice){this.reply=reply;this.notice=notice;}
+        public ResourcePackReply reply(){return reply;}
+        public Notice notice(){return notice;}
+    }
+
+    public static boolean acceptsPlayPacket(int packetId){return packetId==PLAY_REPLY;}
+
+    /** Decode one packet on the existing verified player's owner, before applying pack policy. */
+    public static Ingress receivePlay(CalciteV1AdmissionView.Region region,CalciteV1PlayerView players,
+                                      long subject,byte[] body)throws ProtocolException {
+        // Packet IDs belong to the current state. The configuration helper would reject this
+        // Play ID, although both replies have the same UUID/action body.
+        var reader=new PacketReader(body);
+        if(!acceptsPlayPacket(reader.varInt()))throw new ProtocolException("expected a Play resource pack reply");
+        var id=reader.uuid();
+        int action=reader.varInt();
+        reader.finish();
+        if(action<0||action>=PACK_ACTIONS.length)throw new ProtocolException("unknown resource pack action");
+        var reply=new ResourcePackReply(id,PACK_ACTIONS[action]);
+        return new Ingress(reply,play(region,players,subject,reply));
+    }
+
+    /** Decode one packet without taking ownership of the configuration state machine. */
+    public static Ingress receiveConfiguration(CalciteV1AdmissionView.Net connection,byte[] body)
+            throws ProtocolException {
+        var reply=ConfigurationPackets.readResourcePackReply(body);
+        return new Ingress(reply,configuration(connection,reply));
     }
 
     /** The connection is already bound to this input by its configuration owner. */
