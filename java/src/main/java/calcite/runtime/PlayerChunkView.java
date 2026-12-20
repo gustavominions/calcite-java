@@ -83,7 +83,7 @@ public final class PlayerChunkView {
     }
     private void owner(){if(Thread.currentThread()!=owner)throw new IllegalStateException("view is coordinator-owned");}
     boolean uses(Chunks chunks){owner();return source==chunks;}
-    /** Ordinary respawn copies the connection's sender flow, not its retired viewport contents. */
+    /** A same-connection handoff copies sender flow, never the retired viewport. */
     PlayerChunkView rebuildCarryingFlow(Chunks replacement,int bytes){
         owner();var next=new PlayerChunkView(replacement,rate,bytes);
         next.desired=desired;next.quota=quota;next.unacknowledged=unacknowledged;next.window=window;

@@ -9,6 +9,7 @@ import calcite.game.ChunkTickets.Ticket;
 import calcite.game.ChunkTickets.Type;
 import calcite.wire.PlayWorldPackets;
 import calcite.wire.PlayEntityPackets;
+import calcite.wire.PacketReader;
 import calcite.wire.PlayJoinBootstrap;
 import calcite.wire.PlayJoinPackets;
 import calcite.wire.PlayMovementPackets;
@@ -47,6 +48,7 @@ public final class TicketedStockWithdrawalTest {
         replacedHolderRequeuesOnlyCurrentView();
         deathReleasesOnlyThePlayerTickets();
         acceptedPositionsChangeTheViewBeforeTheNextAction();
+        sameTransportCarriesOnlyRealmBatchFlow();
         invalidBodyNeverBecomesFull();
         shutdownAbandonsNewWorkButKeepsInstalledBodies();
         shutdownDrainsLaterStoresAfterAnError();
@@ -402,6 +404,124 @@ public final class TicketedStockWithdrawalTest {
         assert reply.disconnectKey()==null;
         if(packet instanceof PlayMovementPackets.Movement)assert reply.result().outcome()==AuthoritativeMovement.Outcome.ACCEPTED;
         return session.trackAcceptedStockMovement(packet,reply);
+    }
+
+    private static void sameTransportCarriesOnlyRealmBatchFlow()throws Exception {
+        var jobs=new QueuedWorkers();
+        var collision=new AuthoritativeMovement.World() {
+            public AuthoritativeMovement.Physics simulate(AuthoritativeMovement.Snapshot old,Vec3 delta,boolean ground){
+                assert delta.x()==0&&delta.y()==0&&delta.z()==0;
+                return old.physics();
+            }
+            public boolean boxFree(AuthoritativeMovement.Snapshot state,Aabb box){return true;}
+            public boolean collidesWithAnythingNew(AuthoritativeMovement.Snapshot state,Aabb box,Vec3 at){return false;}
+            public boolean noBlocksAround(AuthoritativeMovement.Snapshot state){return false;}
+        };
+        var origin=center(TARGET);
+        var angle=new AuthoritativeMovement.Angles(0,0);
+        var controller=new AuthoritativeMovement(collision,origin,angle);
+        controller.markLoaded();
+        var motion=new PlayMotionBinding(controller,()->AuthoritativeMovement.Rules.DEFAULT,()->true);
+        try(var from=markerLevel(jobs,(byte)11);var to=markerLevel(jobs,(byte)22);
+            var offside=from.holdSpawn(TARGET);var landing=to.holdSpawn(TARGET)){
+            var oldSource=from.view();
+            var oldView=new PlayerChunkView(oldSource,PlayerChunkView.Rate.vanilla(),1024);
+            try(var session=new BoundedPlayTranscript.Session(motion,oldView,oldSource,2,1,motion.snapshot(),(who,step)->{})
+                    .withTicketedPlayer(from,45)){
+                for(var level:List.of(from,to)){
+                    level.settleBetweenTicks();
+                    assert level.startWork(TARGET,true);
+                    jobs.take().run();
+                    assert !level.startWork(TARGET,false)&&level.available(TARGET);
+                }
+                oldView.track(new PlayerChunkView.View(TARGET,2),true);
+                oldSource.takeStockReady(oldView);
+                assert marker(oldView.next(TARGET,false))==11;
+                oldView.batchReceived(5.5f); // first receipt opens the ten-batch connection window
+                for(int i=0;i<2;i++){
+                    oldView.readyAgain(TARGET);
+                    assert marker(oldView.next(TARGET,false))==11;
+                }
+                assert oldView.sent(TARGET)&&oldView.unacknowledged()==2;
+                var oldOnly=new ChunkPos(TARGET.x()+1,TARGET.z());
+                oldView.readyAgain(oldOnly);
+
+                int warp=motion.changeRealm(collision,origin,angle).id();
+                var destination=to.view();
+                var carried=session.carryTicketedView(to,destination,motion.snapshot(),2,1,1024);
+                session.beginRealmWait(warp,true);
+                assert carried.unacknowledged()==2&&carried.desiredPerTick()==5.5f;
+                assert !session.openChunkView()&&carried.pending(TARGET)&&!carried.sent(TARGET)&&!carried.pending(oldOnly);
+                assert carried.biomeUpdate(List.of(new PlayWorldPackets.BiomeData(TARGET,new byte[]{11}))).isEmpty();
+                assert waiting(session,PlayWorldPackets.writeBatchAcknowledged(7),false)==null;
+                var bad=PlayMovementPackets.write(new PlayMovementPackets.Position(origin.x()+1,origin.y(),origin.z(),1));
+                assert waiting(session,bad,true)==null&&motion.snapshot().position().equals(origin);
+                assert waiting(session,acknowledge(warp+1,origin),true)==null&&!session.openChunkView();
+                oldView.batchReceived(63);
+                assert carried.unacknowledged()==2&&carried.desiredPerTick()==5.5f&&motion.snapshot().awaitingTeleport();
+
+                var accepted=waiting(session,acknowledge(warp,origin),true);
+                assert accepted!=null&&!accepted.snapshot().awaitingTeleport();
+                session.finishRealmWait(accepted.snapshot());
+                assert session.openChunkView();
+                destination.takeStockReady(carried);
+                assert marker(carried.next(TARGET,false))==22; // inherited window admits more than a single outstanding batch
+                assert carried.unacknowledged()==3&&carried.sent(TARGET)&&!carried.sent(oldOnly);
+
+                int back=motion.changeRealm(collision,origin,angle).id();
+                var returning=from.view();
+                var next=session.carryTicketedView(from,returning,motion.snapshot(),2,1,1024);
+                session.beginRealmWait(back,true);
+                assert next.unacknowledged()==3&&!session.openChunkView()&&!next.sent(TARGET);
+                assert waiting(session,PlayWorldPackets.writeBatchAcknowledged(6.5f),true)==null;
+                assert next.unacknowledged()==2&&next.desiredPerTick()==6.5f;
+                assert !session.openChunkView()&&motion.snapshot().awaitingTeleport()&&motion.snapshot().position().equals(origin);
+                assert waiting(session,bad,true)==null&&!session.openChunkView();
+                assert waiting(session,acknowledge(warp,origin),true)==null&&!session.openChunkView();
+                var returned=waiting(session,acknowledge(back,origin),true);
+                assert returned!=null;
+                session.finishRealmWait(returned.snapshot());
+                assert session.openChunkView();
+                returning.takeStockReady(next);
+                assert marker(next.next(TARGET,false))==11;
+            }
+        }
+
+        var separateSource=new SavedChunkViewSource(at->Optional.empty(),1);
+        var separate=new PlayerChunkView(separateSource,PlayerChunkView.Rate.vanilla(),1024);
+        var separateMotion=new PlayMotionBinding(new AuthoritativeMovement(collision,origin,angle),
+                ()->AuthoritativeMovement.Rules.DEFAULT,()->true);
+        try(var unrelated=new BoundedPlayTranscript.Session(separateMotion,separate,separateSource,2,1,
+                separateMotion.snapshot(),(who,step)->{})){
+            unrelated.beginRealmWait(55,false);
+            assert waiting(unrelated,PlayWorldPackets.writeBatchAcknowledged(27),true)==null;
+            assert separate.desiredPerTick()==9&&!unrelated.openChunkView();
+        }
+    }
+
+    private static TicketedStockLevel markerLevel(QueuedWorkers jobs,byte marker){
+        var storage=new TicketedStockChunks.Storage() {
+            public Optional<FreshStockLighting.Full> load(ChunkPos at){return Optional.of(body(at,marker));}
+            public Optional<FreshStockLighting.Full> publishIfAbsent(ChunkPos at,FreshStockLighting.Generated data,AtomicBoolean permit){
+                throw new AssertionError("realm flow must not generate columns");
+            }
+        };
+        return new TicketedStockLevel(2,2,storage,at->{throw new AssertionError("unexpected generation");},
+                jobs,true,new SavedChunkTicks(NAMES,NAMES),()->0L);
+    }
+
+    private static int marker(List<PlayerChunkView.Batch> batches)throws IOException{
+        assert batches.size()==1&&batches.getFirst().chunks().equals(List.of(TARGET));
+        return ChunkPacket.decode(batches.getFirst().packets().get(1)).sections()[0];
+    }
+
+    private static PlayMotionBinding.Reply waiting(BoundedPlayTranscript.Session session,byte[] body,boolean transportActive)
+            throws IOException{
+        return session.receiveWhileAwaitingRealm(new PacketReader(body).varInt(),body,transportActive);
+    }
+
+    private static byte[] acknowledge(int warp,Vec3 origin){
+        return PlayMovementPackets.write(new PlayMovementPackets.TeleportAccepted(warp,origin.x(),origin.y(),origin.z(),0,0));
     }
 
     private static void invalidBodyNeverBecomesFull()throws Exception {

@@ -106,7 +106,7 @@ public final class BoundedPlayTranscript {
         private PlayerStatistics statistics;
         private PreparedWorldEdit localEdit;
         private boolean localPeerPlacement;
-        private boolean didRespawn,sameRealmRespawnPending,anchorLive,ticketRespawnRequested;
+        private boolean didRespawn,carriedRealmBatchFlow,anchorLive,ticketRespawnRequested;
         private PlaySavedRealmTransfer.Anchor realm;
         private int awaitingRealmAck=-1;
         private long realmAckBegan=Long.MIN_VALUE;
@@ -169,6 +169,40 @@ public final class BoundedPlayTranscript {
                 if(ticketPlaced)ticketLevel.leave(ticketEntity);
             }
             ticketLevel=target;ticketPlaced=true;preparedDeathTicks=0;
+        }
+
+        PlayerChunkView carryTicketedView(TicketedStockLevel target,SavedChunkViewSource source,
+                AuthoritativeMovement.Snapshot snapshot,int radius,int requests,int bytes) {
+            if(!target.owns(source))throw new IllegalStateException("ticket arrival view belongs to another level");
+            var replacement=view.rebuildCarryingFlow(source,bytes);
+            replacement.track(new PlayerChunkView.View(chunk(snapshot),radius),true);
+            arriveTicketed(target,snapshot);
+            saved.close();saved=source;view=replacement;this.radius=radius;readBudget=requests;
+            return replacement;
+        }
+
+        void beginRealmWait(int teleportId,boolean carryBatchFlow){
+            awaitingRealmAck=teleportId;carriedRealmBatchFlow=carryBatchFlow;realmAckBegan=Long.MIN_VALUE;
+        }
+
+        boolean openChunkView(){return awaitingRealmAck<0&&wantsLiveWorldPackets();}
+
+        PlayMotionBinding.Reply receiveWhileAwaitingRealm(int id,byte[] packet,boolean transportActive)throws IOException{
+            if(awaitingRealmAck<0)return null;
+            if(id==TELEPORT_ACK){
+                var ack=(PlayMovementPackets.TeleportAccepted)PlayMovementPackets.read(packet);
+                if(ack.teleportId()==awaitingRealmAck)return motion.receive(ack);
+            } else if(id==CHUNK_ACK&&carriedRealmBatchFlow&&transportActive){
+                // A receipt on this transport grants flow credit, not entry into the new realm.
+                view.batchReceived(packet);
+            }
+            return null;
+        }
+
+        void finishRealmWait(AuthoritativeMovement.Snapshot snapshot){
+            if(!snapshot.awaitingTeleport()){
+                awaitingRealmAck=-1;carriedRealmBatchFlow=false;
+            }
         }
 
         List<byte[]> trackAcceptedStockMovement(PlayMovementPackets.Inbound packet,PlayMotionBinding.Reply reply){
@@ -571,20 +605,17 @@ public final class BoundedPlayTranscript {
         var s=e.session;var before=s.motion.snapshot();
         if(s.ticketLevel==null||s.realm==null||before.profile().body().alive()
                 ||!before.profile().posture().waitingForRespawn())return false;
-        boolean same=target==s.ticketLevel;int id=s.motion.nextTeleportId();
+        int id=s.motion.nextTeleportId();
         var source=target.view();
         try{
             // A completed respawn can remove the old body before its usual twentieth tick.
             if(s.sharedChunkBarrier())s.retireTicketedDeathView();
-            var next=same?s.view.rebuildCarryingFlow(source,PlayerChunkView.DEFAULT_BYTES_PER_TICK)
-                    :new PlayerChunkView(source,PlayerChunkView.Rate.vanilla(),PlayerChunkView.DEFAULT_BYTES_PER_TICK);
             var teleport=s.motion.respawn(collision,position,facing);
             if(teleport.id()!=id)throw new IllegalStateException("respawn teleport changed");
             e.latest=s.motion.snapshot();
-            next.track(new PlayerChunkView.View(chunk(e.latest),s.radius),true);
-            s.arriveTicketed(target,e.latest);
-            s.saved.close();s.saved=source;s.view=next;s.realm=s.realm.arrive(dimension);
-            s.awaitingRealmAck=id;s.sameRealmRespawnPending=same;s.realmAckBegan=Long.MIN_VALUE;
+            s.carryTicketedView(target,source,e.latest,s.radius,s.readBudget,PlayerChunkView.DEFAULT_BYTES_PER_TICK);
+            s.realm=s.realm.arrive(dimension);
+            s.beginRealmWait(id,true);
             s.ticketRespawnRequested=false;
             if(s.punch!=null)s.punch.reset();
             e.emit(packets);return true;
@@ -718,10 +749,7 @@ public final class BoundedPlayTranscript {
             else {
                 var source=target.view();
                 try {
-                    var replacement=new PlayerChunkView(source,nextView.rate(),nextView.bytesPerTick());
-                    replacement.track(new PlayerChunkView.View(chunk(e.latest),nextView.radius()),true);
-                    s.arriveTicketed(target,e.latest);
-                    s.saved.close();s.saved=source;s.view=replacement;s.radius=nextView.radius();s.readBudget=nextView.requestsPerTick();
+                    s.carryTicketedView(target,source,e.latest,nextView.radius(),nextView.requestsPerTick(),nextView.bytesPerTick());
                 }catch(RuntimeException failed){source.close();throw failed;}
             }
             if(arrived!=null){
@@ -729,7 +757,7 @@ public final class BoundedPlayTranscript {
                 s.distance.enter(e.latest);
             }
             s.realm=nextRealm;
-            s.awaitingRealmAck=nextId;s.realmAckBegan=Long.MIN_VALUE;
+            s.beginRealmWait(nextId,target!=null);
               var packets=new ArrayList<>(output.packets());
               if(s.stockOwner!=null)packets.add(s.stockOwner.contentPacket());
               e.emit(packets);
@@ -874,17 +902,10 @@ public final class BoundedPlayTranscript {
                 int id=new PacketReader(packet).varInt();
                 if(s.awaitingRealmAck>=0&&id!=KEEP_ALIVE){
                     // Old-world movement/batch replies may already be queued on the same TCP connection.
-                    if(id==TELEPORT_ACK){
-                        var ack=(calcite.wire.PlayMovementPackets.TeleportAccepted)calcite.wire.PlayMovementPackets.read(packet);
-                        if(ack.teleportId()==s.awaitingRealmAck){
-                            apply(e,s.motion.receive(ack),outputs);
-                            if(!e.latest.awaitingTeleport()){
-                                s.awaitingRealmAck=-1;s.sameRealmRespawnPending=false;
-                            }
-                        }
-                    }else if(s.sameRealmRespawnPending&&id==CHUNK_ACK){
-                        // Same realm kept the connection's batch flow; this is not a movement or teleport acknowledgement.
-                        s.view.batchReceived(packet);
+                    var reply=s.receiveWhileAwaitingRealm(id,packet,e.canTrack());
+                    if(reply!=null){
+                        apply(e,reply,outputs);
+                        s.finishRealmWait(e.latest);
                     }
                     continue;
                 }
@@ -1026,7 +1047,7 @@ public final class BoundedPlayTranscript {
     private static void sendReadyChunks(Exchange e,AuthoritativeMovement.Snapshot snapshot)throws IOException {
         var s=e.session;
         // A saved-realm handoff waits for this realm's teleport ack before opening its chunk window.
-        if(s.awaitingRealmAck>=0||!s.wantsLiveWorldPackets())return;
+        if(!s.openChunkView())return;
         if(s.sharedChunkBarrier())s.saved.pumpStock(s.view,s.readBudget);
         else s.saved.pump(s.view,s.readBudget);
         if(s.orb!=null)e.emit(s.orb.observe(snapshot,s.view));
@@ -1116,7 +1137,7 @@ public final class BoundedPlayTranscript {
             e.latest=s.motion.snapshot();
             s.reenter(nextView,e.latest,arrived,same);
             if(arrived!=null){s.distance.close();s.distance=arrived;s.distance.enter(e.latest);}
-            s.realm=next;s.didRespawn=true;s.sameRealmRespawnPending=same;s.awaitingRealmAck=warp;s.realmAckBegan=Long.MIN_VALUE;
+            s.realm=next;s.didRespawn=true;s.beginRealmWait(warp,same);
             for(var p:packets)outputs.add(p);
             if(anchor)outputs.add(request.depleteSound().orElseThrow());
             outputs.add(calcite.wire.PlayRespawnPackets.writeHealth(new calcite.wire.PlayRespawnPackets.Health(20,20,5)));
@@ -1175,7 +1196,7 @@ public final class BoundedPlayTranscript {
     private static ChunkPos chunk(AuthoritativeMovement.Snapshot pos){return ChunkPos.containing(pos.position().x(),pos.position().z());}
     private static void moveView(Exchange e,AuthoritativeMovement.Snapshot snapshot,TickOutput outputs)throws IOException{
         var s=e.session;
-        if(s.awaitingRealmAck>=0||!s.wantsLiveWorldPackets())return;
+        if(!s.openChunkView())return;
         if(s.sharedChunkBarrier()&&e.canTrack())s.saved.takeStockReady(s.view);
         for(var packet:s.trackView(snapshot).packets())outputs.add(packet);
     }
