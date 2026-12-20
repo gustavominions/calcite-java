@@ -31,7 +31,8 @@ public final class StockRescueReplayTest {
             System.out.println("stock rescue replay fixture needs Unix link counts");
             System.exit(77);
         }
-        if (args.length != 0) {
+        boolean regionParentsOnly = args.length == 1 && args[0].equals("--missing-region-parents");
+        if (args.length != 0 && !regionParentsOnly) {
             child(args);
             return;
         }
@@ -39,6 +40,11 @@ public final class StockRescueReplayTest {
         var journals = Map.of(SAVER, fixture.get(SAVER), THREAD, fixture.get(THREAD));
         Path sandbox = Files.createTempDirectory("stock-rescue-copy-");
         try {
+            if (regionParentsOnly) {
+                verifyMissingRegionParents(sandbox, fixture);
+                System.out.println("Stock rescue creates missing region directories only in the private copy");
+                return;
+            }
             Path world = seed(sandbox.resolve("world"), fixture);
             var before = snapshot(world);
             Path region = world.resolve(ROOT + "region");
@@ -99,12 +105,64 @@ public final class StockRescueReplayTest {
             verifyColdRestart(sandbox.resolve("killed-after-level"), fixture, "level.dat", 0, 4);
             verifyColdRestart(sandbox.resolve("killed-after-terrain"), fixture, ROOT + "region/r.1.0.mca", 0, 1);
             verifyMissingFileParents(sandbox, fixture);
+            verifyMissingRegionParents(sandbox, fixture);
             System.out.println("StockRescueReplayTest: locked offline replay, native framed bytes, "
                     + "neighbor preservation and restart after a killed JVM at three write boundaries");
         } finally {
             try (var files = Files.walk(sandbox)) {
                 for (var file : files.sorted(Comparator.reverseOrder()).toList()) Files.delete(file);
             }
+        }
+    }
+
+    private static void verifyMissingRegionParents(Path sandbox, Map<String,byte[]> fixture) throws IOException {
+        Path source = Files.createDirectory(sandbox.resolve("missing-region-parents"));
+        Path folder = Files.createDirectory(sandbox.resolve("region-parent-journals"));
+        Files.createFile(source.resolve("session.lock"));
+        Files.write(source.resolve("level.dat"), fixture.get("base"));
+
+        byte[] sample = fixture.get(SAVER);
+        byte[] header = Arrays.copyOf(sample,RescueJournalPlanTest.frameEnd(sample,15));
+        String terrainKey = ROOT + "region/c." + A.x() + "." + A.z() + ".chunk";
+        String clearKey = ROOT + "entities/c." + E.x() + "." + E.z() + ".chunk";
+        byte[] terrain = RescueJournalPlanTest.withFrame(header,
+                RescueJournalPlanTest.frame(terrainKey,fixture.get("terrain-a"),1,1,1));
+        byte[] clear = RescueJournalPlanTest.withFrame(header,RescueJournalPlanTest.frame(clearKey,new byte[0],1,2,2));
+        Files.write(folder.resolve(SAVER),terrain);
+        Files.write(folder.resolve("journal-3.bin"),clear);
+
+        Path emptyAncestor = source.resolve("dimensions");
+        var preview = OfflineWorldRecovery.preview(source,folder,"world");
+        require(preview.batches()==2 && preview.files()==0 && preview.records()==1 && preview.newRegions()==2,
+                "record and clear-only region appear in a read-only preview");
+        require(Files.notExists(emptyAncestor),"preview created a source directory");
+        var linked = Files.createDirectory(sandbox.resolve("linked-region-ancestor"));
+        Files.createSymbolicLink(emptyAncestor,linked);
+        refuses("real directory",() -> OfflineWorldRecovery.preview(source,folder,"world"));
+        Files.delete(emptyAncestor);
+
+        Path copy = sandbox.resolve("copy-with-new-region-parents");
+        var applied = OfflineWorldRecovery.recover(source,folder,copy,"world",57);
+        require(applied.equals(new StockRescueReplay.Applied(0,1)),"copied the terrain record without counting a clear of an absent slot");
+        var recoveredRegion = copy.resolve(ROOT + "region");
+        var recoveredEntities = copy.resolve(ROOT + "entities");
+        same(fixture.get("terrain-a"),readRecord(recoveredRegion,A),"native framed terrain bytes");
+        require(Files.size(filename(recoveredEntities,E))==0 && readRecord(recoveredEntities,E)==null,
+                "clear-only folder creates a zero-byte MCA with no slot");
+        require(Files.notExists(emptyAncestor),"replay created a source directory");
+        same(fixture.get("base"),Files.readAllBytes(source.resolve("level.dat")),"source world unchanged");
+        same(terrain,Files.readAllBytes(folder.resolve(SAVER)),"terrain journal unchanged");
+        same(clear,Files.readAllBytes(folder.resolve("journal-3.bin")),"clear journal unchanged");
+
+        var journals = Map.of(SAVER,terrain,"journal-3.bin",clear);
+        try (var owner = StockRescueReplay.lockPrivateCopy(copy)) {
+            require(owner.apply("world",journals,99).equals(new StockRescueReplay.Applied(0,0)), "reopen is idempotent");
+            Path excluded = Files.createFile(recoveredRegion.resolve(A.externalFilename()));
+            refuses("external Anvil path",() -> owner.apply("world",journals,99));
+            require(Files.exists(excluded),"preflight touched an excluded sidecar");
+        }
+        try (var file = AnvilRegionFile.openReadOnly(recoveredRegion,A.regionX(),A.regionZ())) {
+            require(file.timestamp(A)==57,"reopen did not republish the terrain");
         }
     }
 

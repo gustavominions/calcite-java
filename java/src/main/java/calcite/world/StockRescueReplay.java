@@ -85,7 +85,7 @@ final class StockRescueReplay implements AutoCloseable {
         uncertain = true;
         for (var row : files) {
             if (row.changed) {
-                fileParents(world, row.path.getParent(), true);
+                replayDirectories(world, row.path.getParent(), true);
                 if (attributesIfPresent(row.path) != null) requireRegular(row.path);
                 replace(row.path, row.bytes);
                 fileWrites++;
@@ -96,7 +96,10 @@ final class StockRescueReplay implements AutoCloseable {
             var key = entry.getKey();
             var planned = entry.getValue();
             if (!planned.needsWrite()) continue;
-            if (!planned.missing) {
+            if (planned.missing) {
+                replayDirectories(world, key.folder, true);
+            } else {
+                requireDirectories(world, key.folder);
                 requireRegular(key.path());
                 requireUnshared(key.path());
             }
@@ -133,6 +136,7 @@ final class StockRescueReplay implements AutoCloseable {
         }
         for (var entry : regions.entrySet()) {
             var key = entry.getKey();
+            requireDirectories(world, key.folder);
             try (var region = AnvilRegionFile.openReadOnly(key.folder, key.x, key.z)) {
                 if (!region.diagnostics().isEmpty()) throw new IOException("damaged Anvil header after replay: " + key.path());
                 if (entry.getValue().missing && entry.getValue().chunks.stream().noneMatch(ChunkTarget::changed)
@@ -163,19 +167,19 @@ final class StockRescueReplay implements AutoCloseable {
 
     private static Prepared prepare(Path world, String level, Map<String,byte[]> journals, boolean privateCopy)
             throws IOException {
-        Path levelFile = target(world, "level.dat");
-        var plan = RescueJournalPlan.plan(level, read(levelFile), journals);
+        requireDirectory(world);
+        var plan = RescueJournalPlan.plan(level, read(world.resolve("level.dat")), journals);
         var files = new ArrayList<FileTarget>();
         for (var row : plan.files()) {
             Path path = resolveTarget(world, row.key());
             byte[] bytes = row.payload();
-            var prior = fileParents(world, path.getParent(), false) ? readIfPresent(path) : null;
+            var prior = replayDirectories(world, path.getParent(), false) ? readIfPresent(path) : null;
             files.add(new FileTarget(path, bytes, !Arrays.equals(bytes, prior)));
         }
         var regions = new LinkedHashMap<RegionTarget, RegionPlan>();
         for (var batch : plan.regions()) {
-            Path folder = target(world, batch.folder());
-            requireDirectory(folder);
+            Path folder = resolveTarget(world, batch.folder());
+            boolean folderExists = replayDirectories(world, folder, false);
             // Open each affected region read-only before any writes, including after later folders.
             var entries = new LinkedHashMap<RegionTarget, List<RescueJournalPlan.RegionEdit>>();
             for (var edit : batch.edits()) {
@@ -184,7 +188,7 @@ final class StockRescueReplay implements AutoCloseable {
             }
             for (var entry : entries.entrySet()) {
                 var key = entry.getKey();
-                boolean missing = attributesIfPresent(key.path()) == null;
+                boolean missing = !folderExists || attributesIfPresent(key.path()) == null;
                 if (!missing) {
                     requireRegular(key.path());
                     if (privateCopy) requireUnshared(key.path());
@@ -194,7 +198,7 @@ final class StockRescueReplay implements AutoCloseable {
                     if (region != null && !region.diagnostics().isEmpty())
                         throw new IOException("damaged Anvil header: " + key.path());
                     for (var edit : entry.getValue()) {
-                        requireNoSidecar(key, edit.position());
+                        if (folderExists) requireNoSidecar(key, edit.position());
                         var before = region == null ? null : region.readInlineRecord(edit.position()).orElse(null);
                         var record = edit.delete() ? null : edit.payload();
                         var codec = record == null ? null : AnvilCompression.fromId(Byte.toUnsignedInt(record[4]));
@@ -212,21 +216,15 @@ final class StockRescueReplay implements AutoCloseable {
             throw new IOException("external Anvil path outside stock replay at " + position);
     }
 
-    private static Path target(Path world, String key) throws IOException {
-        Path file = resolveTarget(world, key);
-        requireDirectories(world, file.getParent());
-        return file;
-    }
-
     private static Path resolveTarget(Path world, String key) throws IOException {
         Path file = world.resolve(key).normalize();
         if (!file.startsWith(world) || file.equals(world)) throw new IOException("invalid stock rescue target");
         return file;
     }
 
-    // The original publishes a previously unsaved stock file with its parents. Preview stops
-    // at the first missing component; replay creates segments only after whole-plan validation.
-    private static boolean fileParents(Path root, Path parent, boolean create) throws IOException {
+    // The original creates stock save and Anvil folders before publication. Preview stops at
+    // the first missing component; replay creates segments only after whole-plan validation.
+    private static boolean replayDirectories(Path root, Path parent, boolean create) throws IOException {
         requireDirectory(root);
         var current = root;
         for (var component : root.relativize(parent)) {
