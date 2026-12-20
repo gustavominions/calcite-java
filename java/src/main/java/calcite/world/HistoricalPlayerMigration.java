@@ -136,7 +136,11 @@ public final class HistoricalPlayerMigration {
             raw = HistoricalEarlyData.item(raw,from,Math.min(EARLY_END,to));
             from = EARLY_END;
         }
-        return to <= from || !(raw instanceof CompoundTag s) ? raw : HistoricalComponentItems.selectedStages(s,from,to);
+        if (to <= from || !(raw instanceof CompoundTag s)) return raw;
+        // The legacy item schema names its embedded entity and block entity when read.
+        if (from < 3819)
+            s = (CompoundTag)HistoricalItemNames.reread(s,from,false,0);
+        return HistoricalComponentItems.selectedStages(s,from,to);
     }
 
     private static Tag recipes(Tag raw,int from,int to) {

@@ -62,7 +62,9 @@ public final class SavedStructureIndexMigration {
 
     private static Tag templates(Tag start) {
         if (!(start instanceof CompoundTag compound) || !compound.children().containsKey("Children")) return start;
-        var children = ChunkSidecarNbt.elements(field(compound, "Children"));
+        Tag original = field(compound, "Children");
+        var children = ChunkSidecarNbt.elements(original);
+        var previous = children;
         if (children == null) children = List.of();
         var rule = TEMPLATES.get(string(field(compound, "id")));
         if (rule != null) children = children.stream().map(child -> {
@@ -70,6 +72,7 @@ public final class SavedStructureIndexMigration {
             String name = string(field(piece, "Template"));
             return with(piece, "Template", new StringTag(rule.names.getOrDefault(name, name)));
         }).toList();
+        if (original instanceof ListTag && children.equals(previous)) return start;
         return with(compound, "Children", ChunkSidecarNbt.mixedList(children));
     }
 
@@ -106,7 +109,9 @@ public final class SavedStructureIndexMigration {
 
     static Tag featureStart(Tag start) {
         if (!(start instanceof CompoundTag compound) || !(field(compound, "Children") instanceof ListTag children)) return start;
-        var fixed = ChunkSidecarNbt.elements(children).stream().map(SavedStructureIndexMigration::featurePiece).toList();
+        var previous = ChunkSidecarNbt.elements(children);
+        var fixed = previous.stream().map(SavedStructureIndexMigration::featurePiece).toList();
+        if (fixed.equals(previous)) return start;
         return with(compound, "Children", ChunkSidecarNbt.mixedList(fixed));
     }
 

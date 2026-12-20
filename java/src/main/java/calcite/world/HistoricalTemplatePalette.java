@@ -8,10 +8,11 @@ import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
-import java.util.TreeMap;
 
 final class HistoricalTemplatePalette {
     private HistoricalTemplatePalette() {}
@@ -36,27 +37,62 @@ final class HistoricalTemplatePalette {
         }
     }
 
+    // The legacy state table includes literal FILTER_ME states. Chunk palettes
+    // treat these as air, but the template fix copies the table entry verbatim.
+    private static final class Filtered {
+        static final Map<Integer,CompoundTag> STATES = load();
+
+        private static Map<Integer,CompoundTag> load() {
+            var result = new HashMap<Integer,CompoundTag>();
+            try (var in = HistoricalTemplatePalette.class.getResourceAsStream("legacy-chunk-1451.tsv")) {
+                if (in == null) throw new IOException("missing legacy chunk table");
+                try (var reader = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8))) {
+                    String line;
+                    while ((line = reader.readLine()) != null) {
+                        if (!line.startsWith("S\t")) continue;
+                        String[] parts = line.split("\t", -1);
+                        String flat = parts[3];
+                        if (!flat.startsWith("%%FILTER_ME%%")) continue;
+                        int open = flat.indexOf('[');
+                        var fields = new LinkedHashMap<String,Tag>();
+                        fields.put("Name",new StringTag(open < 0 ? flat : flat.substring(0,open)));
+                        if (open >= 0) {
+                            var properties = new LinkedHashMap<String,Tag>();
+                            for (String part : flat.substring(open + 1,flat.length() - 1).split(",")) {
+                                int eq = part.indexOf('=');
+                                if (eq >= 0) properties.put(part.substring(0,eq),new StringTag(part.substring(eq + 1)));
+                            }
+                            fields.put("Properties",new CompoundTag(properties));
+                        }
+                        result.put(Integer.parseInt(parts[1]),new CompoundTag(fields));
+                    }
+                }
+            } catch (IOException | RuntimeException failure) { throw new ExceptionInInitializerError(failure); }
+            return Map.copyOf(result);
+        }
+    }
+
     static CompoundTag upgrade(CompoundTag state) {
         var fields = state.children();
         if (!(fields.get("Name") instanceof StringTag name)
                 || !Set.of("Name","Properties").containsAll(fields.keySet())) return state;
-        var pairs = new TreeMap<String,String>();
+        var pairs = new ArrayList<String>();
         if (fields.containsKey("Properties")) {
             if (!(fields.get("Properties") instanceof CompoundTag properties)) return state;
             for (var p : properties.children().entrySet()) {
                 if (!(p.getValue() instanceof StringTag text)) return state;
-                pairs.put(p.getKey(),text.value());
+                pairs.add(p.getKey()+"="+text.value());
             }
         }
         String key = name.value();
         if (!pairs.isEmpty()) {
-            var suffix = new java.util.StringJoiner(",","[","]");
-            pairs.forEach((k,v) -> suffix.add(k+"="+v));
-            key += suffix;
+            pairs.sort(String::compareTo);
+            key += "["+String.join(",",pairs)+"]";
         }
         Integer index = Table.IDS.get(key);
         if (index == null) return state;
         CompoundTag fixed = HistoricalChunkPalette.legacyTemplateState(index);
+        if (fixed == null) fixed = Filtered.STATES.get(index);
         return fixed == null ? state : fixed;
     }
 }

@@ -50,6 +50,7 @@ public final class HistoricalWorldgenSettings {
     }
 
     private static String qualified(String s) {
+        if (s.equals("DUMMY")) return s;
         return s.indexOf(':') < 0 ? "minecraft:" + s : s.startsWith(":") ? "minecraft" + s : s;
     }
     private static String string(Tag value) { return value instanceof StringTag s ? s.value() : ""; }
@@ -69,6 +70,7 @@ public final class HistoricalWorldgenSettings {
     private static Tag typedString(Tag value, int key, boolean biome) {
         if (!(value instanceof StringTag s)) return value;
         String name = s.value();
+        if (name.equals("DUMMY")) return value;
         if (key == 0) name = qualified(name);
         else if (biome) name = HistoricalChunkBiomes.rename(name, (key - 1) / 10, key / 10);
         else name = HistoricalBlockState.renameBlockBetween(name, key - 1, key);

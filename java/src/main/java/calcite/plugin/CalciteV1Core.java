@@ -3,6 +3,7 @@ package calcite.plugin;
 import calcite.game.MobEffects;
 import calcite.runtime.StatisticRegistry;
 import calcite.runtime.StatisticRegistry.Builtin;
+import calcite.wire.MinecraftProtocol;
 import calcite.wire.NbtCodec;
 import calcite.wire.PacketReader;
 import calcite.wire.PlayParticlePackets;
@@ -366,7 +367,7 @@ public final class CalciteV1Core implements AutoCloseable {
         if (id >= 199 && id <= 201 && worldLifecycle == null) return CalciteV1.UNSUPPORTED;
         if (id >= 202 && id <= 204 && moderation == null) return CalciteV1.UNSUPPORTED;
         int arity = switch (id) {
-            case 0, 1, 2, 9, 29, 68, 75, 91, 199, 200, 201 -> 1;
+            case 0, 1, 2, 9, 14, 29, 68, 75, 91, 199, 200, 201 -> 1;
             case 76 -> 0;
             case 8, 55, 59, 60, 62, 73, 87, 109 -> 5;
             case 61, 64, 72 -> 6;
@@ -393,6 +394,7 @@ public final class CalciteV1Core implements AutoCloseable {
             case 8 -> scratchRead(memory, args[0], args[1], args[2], args[3], args[4]);
             case 9 -> scratchFree(args[0]);
             case 12 -> serverPlayers(memory, args[0], args[1]);
+            case 14 -> serverProtocol(memory, args[0]);
             case 18 -> registryResolve(memory, args[0], args[1], args[2], args[3]);
             case 19 -> registryName(memory, args[0], args[1], args[2]);
             case 21 -> blockStateResolve(memory, args[0], args[1], args[2]);
@@ -714,6 +716,13 @@ public final class CalciteV1Core implements AutoCloseable {
 
     private boolean playerDirectoryAvailable() {
         return playerView != null && playerView.available(invocation.token().scope());
+    }
+
+    private int serverProtocol(byte[] memory, long ptr) {
+        if (!fits(memory, ptr, Integer.BYTES)) return BAD_ARGUMENT;
+        ByteBuffer.wrap(memory, (int) ptr, Integer.BYTES).order(ByteOrder.LITTLE_ENDIAN)
+                .putInt(MinecraftProtocol.PROTOCOL_VERSION);
+        return CalciteV1.OK;
     }
 
     private int serverPlayers(byte[] memory, long ptr, long capacity) {

@@ -76,7 +76,10 @@ public final class HistoricalScoreboard {
             boolean health = new StringTag("health").equals(fields.get("CriteriaName"));
             fields.put("RenderType", new StringTag(health ? "hearts" : "integer"));
         }
-        if ((from > 1451 || to >= 1452) && fields.get("CriteriaName") instanceof StringTag text) {
+        // CriteriaType is only read and written once the grouped-criteria schema is in use.
+        // Older saves can contain an unrelated remainder field with the same name.
+        if (from <= 1451 && to < 1452) return new CompoundTag(fields);
+        if (fields.get("CriteriaName") instanceof StringTag text) {
             String name = text.value();
             int separator = name.indexOf(':');
             String kind = separator < 0 ? "_special" : replace(name.substring(0, separator), '.', ':');

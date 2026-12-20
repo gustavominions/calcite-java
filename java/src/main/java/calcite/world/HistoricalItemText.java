@@ -197,11 +197,17 @@ public final class HistoricalItemText {
             result = converted;
         }
         if (crosses(from,to,4291)) {
+            result = HistoricalTextEvents.items(result,4290,4291,false);
             result = HistoricalTextEvents.stage(result,1);
             result = HistoricalTextEvents.stage(result,2);
         }
-        if (crosses(from,to,4292)) result = HistoricalTextEvents.stage(result,3);
-        return HistoricalTextEvents.items(result,from,to);
+        if (crosses(from,to,4292)) {
+            result = HistoricalTextEvents.items(result,4291,4292,false);
+            result = HistoricalTextEvents.stage(result,3);
+        }
+        if (to > 4292 && to > Math.max(from,4292))
+            result = HistoricalTextEvents.items(result,Math.max(from,4292),to,true);
+        return result;
     }
 
     private static Tag readText(Tag raw) {

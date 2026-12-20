@@ -16,6 +16,7 @@ import java.util.Optional;
 public final class CalciteInputLog {
     private static final byte[] MAGIC = "Calcite input log".getBytes(StandardCharsets.US_ASCII);
     public static final int VERSION = 9;
+    public static final int PLUGIN_PLAYER_FILE = 69;
 
     private CalciteInputLog() {}
 
@@ -27,10 +28,21 @@ public final class CalciteInputLog {
         @Override public byte[] body() { return body.clone(); }
     }
 
-    public record Read(List<Record> records, Optional<List<ReplayPluginRoster.Plugin>> startupPlugins, int torn) {
+    /** A plugin player-file read, retained in the order in which it occurred. */
+    public record PlayerFile(String key, byte[] data) {
+        public PlayerFile {
+            java.util.Objects.requireNonNull(key);
+            data = data.clone();
+        }
+        @Override public byte[] data() { return data.clone(); }
+    }
+
+    public record Read(List<Record> records, Optional<List<ReplayPluginRoster.Plugin>> startupPlugins,
+                       List<PlayerFile> playerFiles, int torn) {
         public Read {
             records = List.copyOf(records);
             startupPlugins = startupPlugins.map(List::copyOf);
+            playerFiles = List.copyOf(playerFiles);
         }
     }
 
@@ -51,6 +63,7 @@ public final class CalciteInputLog {
             throw new ProtocolException("input log was recorded with Minecraft " + game);
 
         var records = new ArrayList<Record>();
+        var playerFiles = new ArrayList<PlayerFile>();
         List<ReplayPluginRoster.Plugin> roster = null;
         int torn = 0;
         while (input.remaining() > 0) {
@@ -67,9 +80,13 @@ public final class CalciteInputLog {
             if (tag == ReplayPluginRoster.TAG) {
                 if (roster != null) throw new ProtocolException("more than one startup plugin roster");
                 roster = ReplayPluginRoster.decode(body);
+            } else if (tag == PLUGIN_PLAYER_FILE) {
+                var file = new PacketReader(body);
+                String key = file.string(1024);
+                playerFiles.add(new PlayerFile(key, file.bytes(file.remaining())));
             } else records.add(new Record(tag, body));
         }
-        return new Read(records, Optional.ofNullable(roster), torn);
+        return new Read(records, Optional.ofNullable(roster), playerFiles, torn);
     }
 
     public static final class Recording {
@@ -80,6 +97,8 @@ public final class CalciteInputLog {
         public void add(Record record) {
             if (record.tag == ReplayPluginRoster.TAG)
                 throw new IllegalArgumentException("use startupPlugins for a roster record");
+            if (record.tag == PLUGIN_PLAYER_FILE)
+                throw new IllegalArgumentException("use playerFile for a plugin player-file record");
             write(record.tag, record.body);
         }
 
@@ -87,6 +106,11 @@ public final class CalciteInputLog {
             if (hasRoster) throw new IllegalStateException("startup plugin roster already recorded");
             write(ReplayPluginRoster.TAG, ReplayPluginRoster.encode(roster));
             hasRoster = true;
+        }
+
+        public void playerFile(PlayerFile file) {
+            var body = new PacketWriter().string(file.key, 1024).raw(file.data).toByteArray();
+            write(PLUGIN_PLAYER_FILE, body);
         }
 
         public byte[] take() {

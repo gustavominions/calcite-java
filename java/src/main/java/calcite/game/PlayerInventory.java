@@ -37,6 +37,21 @@ public final class PlayerInventory<T> {
     private record Pick<T>(int index, T observed) {}
     public record PickedStack<T>(T stack, int index) {}
 
+    /** Optional representation of the transient bundle mark carried between inventories. */
+    public interface StackMarks<T> {
+        /** Remove the mark, returning its index even when its snapshot is stale. */
+        PickedStack<T> unmark(T stack);
+        T mark(T stack, int index);
+        /** Return the index only if the stack still matches the mark's snapshot. */
+        int keptPick(T stack);
+    }
+
+    private final StackMarks<T> marks;
+
+    public PlayerInventory() { this(null); }
+
+    public PlayerInventory(StackMarks<T> marks) { this.marks = marks; }
+
     private final Object[] items = new Object[SLOTS];
     private final Object[] equipment = new Object[Equipment.values().length];
     private final Object[] crafting = new Object[4];
@@ -46,9 +61,13 @@ public final class PlayerInventory<T> {
     private long handEpoch;
 
     public static <T> PlayerInventory<T> restore(List<Slotted<T>> saved, Map<Equipment, T> worn) {
+        return restore(saved, worn, null);
+    }
+
+    public static <T> PlayerInventory<T> restore(List<Slotted<T>> saved, Map<Equipment, T> worn, StackMarks<T> marks) {
         Objects.requireNonNull(saved, "saved");
         Objects.requireNonNull(worn, "worn");
-        PlayerInventory<T> out = new PlayerInventory<>();
+        PlayerInventory<T> out = new PlayerInventory<>(marks);
         for (Slotted<T> entry : saved) {
             if (entry.slot() >= 0 && entry.slot() < SLOTS) out.items[entry.slot()] = entry.stack();
         }
@@ -120,13 +139,23 @@ public final class PlayerInventory<T> {
 
     public int bundlePick(int n) {
         Pick<T> picked = picks.get(n);
-        return picked != null && Objects.equals(picked.observed(), menuSlot(n)) ? picked.index() : -1;
+        T stack = menuSlot(n);
+        if (picked != null) return Objects.equals(picked.observed(), stack) ? picked.index() : -1;
+        return marks != null && stack != null ? marks.keptPick(stack) : -1;
     }
 
     public void pickBundleItem(int n, int index) {
         forgetPick(n);
         T stack = menuSlot(n);
-        if (index >= 0 && stack != null) picks.put(n, new Pick<>(index, stack));
+        if (stack == null) return;
+        if (marks != null) {
+            PickedStack<T> bare = marks.unmark(stack);
+            if (!Objects.equals(stack, bare.stack())) {
+                stack = bare.stack();
+                retagMenuSlot(n, stack);
+            }
+        }
+        if (index >= 0) picks.put(n, new Pick<>(index, stack));
     }
 
     public int itemPick(int i) { return i >= 0 && i < SLOTS ? bundlePick(hotbar(i) ? 36 + i : i) : -1; }
@@ -139,6 +168,20 @@ public final class PlayerInventory<T> {
     /** Ephemeral selection can move with the stack but is excluded from saved stacks. */
     public PickedStack<T> pickedStack(int n) {
         return new PickedStack<>(menuSlot(n), bundlePick(n));
+    }
+
+    /** Read a stack with its live selection attached for transfer to another owner. */
+    public T markedMenuSlot(int n) {
+        T stack = menuSlot(n);
+        int index = bundlePick(n);
+        return marks != null && stack != null && index >= 0 ? marks.mark(stack, index) : stack;
+    }
+
+    /** Accept a transferred stack, keeping its selection beside the slot. */
+    public void setMarkedMenuSlot(int n, T stack) {
+        PickedStack<T> bare = marks != null && stack != null ? marks.unmark(stack) : new PickedStack<>(stack, -1);
+        setMenuSlot(n, bare.stack());
+        if (bare.index() >= 0) pickBundleItem(n, bare.index());
     }
 
     public void setPickedStack(int n, PickedStack<T> picked) {

@@ -68,7 +68,7 @@ final class LiveNaturalSpawning {
                 double dx=player.x()-at.x(),dy=player.y()-at.y(),dz=player.z()-at.z();
                 nearest=Math.min(nearest,dx*dx+dy*dy+dz*dz);
             }
-            if(nearest<24*24||nearest>128*128)continue;
+            if(!NaturalMobDistance.canSpawn(nearest))continue;
             if(category.equals("creature")&&(!world.grassBelow(pos)||world.light(pos,true)<=8))continue;
             if(category.equals("monster")&&(world.light(pos,false)>0||world.light(pos,true)>0))continue;
             var column=ChunkPos.containing(at.x(),at.z());

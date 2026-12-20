@@ -42,6 +42,12 @@ public final class HistoricalModernData {
         if(!(raw instanceof ListTag values))return raw;
         return ChunkSidecarNbt.mixedList(ChunkSidecarNbt.elements(values).stream().map(fn).toList());
     }
+    // The item-list type is unread as a whole when any element is not a compound.
+    private static Tag items(Tag raw,int from,int to,int depth) {
+        if(!(raw instanceof ListTag values)
+                || !ChunkSidecarNbt.elements(values).stream().allMatch(CompoundTag.class::isInstance))return raw;
+        return list(raw,x->item(x,from,to,depth));
+    }
     private static void field(Map<String,Tag> map,String key,UnaryOperator<Tag> fn) {
         if(map.containsKey(key))map.put(key,fn.apply(map.get(key)));
     }
@@ -124,8 +130,8 @@ public final class HistoricalModernData {
             m.put("equipment",new CompoundTag(e));
         }
         field(m,"Passengers",v->list(v,x->entity(x,from,to,depth+1)));
-        if(INVENTORIES.contains(kind))field(m,"Inventory",v->list(v,x->item(x,from,to,depth+1)));
-        if(ITEMS.contains(kind)||kind.endsWith("_chest_boat")||kind.endsWith("_chest_raft"))field(m,"Items",v->list(v,x->item(x,from,to,depth+1)));
+        if(INVENTORIES.contains(kind))field(m,"Inventory",v->items(v,from,to,depth+1));
+        if(ITEMS.contains(kind)||kind.endsWith("_chest_boat")||kind.endsWith("_chest_raft"))field(m,"Items",v->items(v,from,to,depth+1));
         if(SINGLE.contains(kind))field(m,"Item",v->item(v,from,to,depth+1));
         if(Set.of("minecraft:ominous_item_spawner","minecraft:item_display","minecraft:arrow","minecraft:spectral_arrow","minecraft:trident").contains(kind))field(m,"item",v->item(v,from,to,depth+1));
         if(kind.equals("minecraft:arrow")||kind.equals("minecraft:spectral_arrow"))field(m,"weapon",v->item(v,from,to,depth+1));

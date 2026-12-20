@@ -101,6 +101,7 @@ final class LiveResidentMobs {
         int color;boolean sheared;
         final AnimalGrowth growth;
         final Random growthRandom;
+        final Random despawnRandom;
         final SheepGrazing grazing;
         final Appearance appearance;
         Presentation presentation;
@@ -124,6 +125,7 @@ final class LiveResidentMobs {
             this.pos=pos;this.velocity=velocity;this.health=health;this.color=color;
             growth=AnimalGrowth.readFields(original).orElse(null);
             growthRandom=growth==null?null:new Random(uuid.getMostSignificantBits());
+            despawnRandom=growthRandom==null?new Random(uuid.getMostSignificantBits()):growthRandom;
             grazing=name.equals("minecraft:sheep")?new SheepGrazing():null;
             if(grazing!=null)sheepRandom=new WorldgenRandom.Legacy(uuid.getLeastSignificantBits());
             sheared=grazing!=null&&EntityNumbers.byteOr(original.children().get("Sheared"),0)!=0;
@@ -366,7 +368,7 @@ final class LiveResidentMobs {
                 tickAnimal(m,owner);m.age++;dirty.add(from);
                 continue;
             }
-            if(m.growth!=null&&m.noAction<Integer.MAX_VALUE)m.noAction++;
+            if(m.noAction<Integer.MAX_VALUE)m.noAction++;
             boolean pursuing=m.name.equals("minecraft:zombie")&&difficulty>0&&pursue(m);
             if(m.growth!=null)pursuing=breedMovement(m,ticking,activate,owner);
             boolean eating=grazing(m,pursuing);
@@ -510,28 +512,20 @@ final class LiveResidentMobs {
         return java.util.concurrent.ThreadLocalRandom.current().nextBoolean()?a:b;
     }
     private boolean despawn(Mob mob,int difficulty){
-        if(difficulty==0&&mob.hostile())return true;
-        if(mob.growth==null&&mob.noAction<Integer.MAX_VALUE)mob.noAction++;
         double nearest=Double.POSITIVE_INFINITY;
         for(var player:nearbyPlayers.values()){
             var p=player.position();
             double dx=p.x()-mob.pos.x(),dy=p.y()-mob.pos.y(),dz=p.z()-mob.pos.z();
             nearest=Math.min(nearest,dx*dx+dy*dy+dz*dz);
         }
-        if(!Double.isFinite(nearest))return false;
-        if(mob.growth!=null){
-            boolean stays=mob.persistent()||!plainLifecycle(mob.original.children());
-            if(!stays&&mob.jockey&&nearest>128*128)return true;
-            // The idle roll comes before the distance and species checks, even for ordinary animals.
-            boolean rolled=!stays&&mob.noAction>600&&mob.growthRandom.nextInt(800)==0;
-            if(nearest<32*32)mob.noAction=0;
-            return rolled&&mob.jockey&&nearest>32*32;
-        }
-        if(nearest<32*32)mob.noAction=0;
-        if(!mob.hostile()||mob.persistent())return false;
-        if(nearest>128*128)return true;
-        return mob.noAction>600&&nearest>32*32
-                &&java.util.concurrent.ThreadLocalRandom.current().nextInt(800)==0;
+        boolean persistent=mob.persistent()
+                ||mob.growth!=null&&!plainLifecycle(mob.original.children());
+        // Ordinary animals never remove themselves at a distance. Chicken jockeys do.
+        boolean removable=mob.hostile()||mob.jockey;
+        var result=NaturalMobDistance.check(difficulty==0,!mob.hostile(),persistent,removable,
+                mob.noAction,nearest,()->mob.despawnRandom.nextInt(800));
+        if(result==NaturalMobDistance.Result.RESET_IDLE)mob.noAction=0;
+        return result==NaturalMobDistance.Result.DISCARD;
     }
     private boolean pursue(Mob mob){
         if(mob.attackDelay>0)mob.attackDelay--;

@@ -64,6 +64,14 @@ final class PlacedBlockFeature {
         return new PlacedBlockFeature(raw,facts,bounds,templates,nesting+1);
     }
 
+    private List<PlacedBlockFeature> nestedSet(Object raw,int nesting) {
+        if(raw==null) throw new IllegalArgumentException("missing placed features");
+        if(raw instanceof String name&&name.startsWith("#"))
+            return facts.resolve("worldgen/placed_feature",name).stream().map(id->nested(id,nesting)).toList();
+        var entries=raw instanceof List<?> list?list:List.of(raw);
+        return entries.stream().map(each->nested(each,nesting)).toList();
+    }
+
     private Builder readFeature(Object raw,int nesting) {
         if(raw instanceof String name&&ClimateRouter.qualified(name).equals("minecraft:bonus_chest"))
             return PlacedBlockFeature::bonusChest;
@@ -217,10 +225,8 @@ final class PlacedBlockFeature {
             case "minecraft:end_platform" -> (w,r,p)->endPlatform(w,p);
             case "minecraft:overlay" -> {
                 Object holders=m.get("features");
-                if(holders==null) throw new IllegalArgumentException("missing overlay features");
-                var entries=holders instanceof List<?> list?list:List.of(holders);
-                if(entries.isEmpty()) throw new IllegalArgumentException("Holder set must not be empty");
-                var options=entries.stream().map(each->nested(each,nesting)).toList();
+                var options=nestedSet(holders,nesting);
+                if(options.isEmpty()) throw new IllegalArgumentException("Holder set must not be empty");
                 yield (w,r,p)->{
                     boolean changed=false;
                     for(var item:options) changed|=item.place(w,r,p);
@@ -246,7 +252,7 @@ final class PlacedBlockFeature {
                 yield (w,r,p)->(r.nextBoolean()?yes:no).place(w,r,p);
             }
             case "minecraft:simple_random_selector","minecraft:sequence" -> {
-                var options=ClimateRouter.list(m.get("features")).stream().map(each->nested(each,nesting)).toList();
+                var options=nestedSet(m.get("features"),nesting);
                 if(options.isEmpty()) throw new IllegalArgumentException("Holder set must not be empty");
                 if("minecraft:sequence".equals(ClimateRouter.qualified(SurfaceAssets.text(m.get("type"))))) {
                     yield (w,r,p)->{

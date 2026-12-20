@@ -122,6 +122,11 @@ public final class PoiChunkData {
         return ChunkSidecarNbt.version(root, 1945);
     }
 
+    /** Upgrades a detached POI root using its stored version, or 1945 when absent. */
+    public static CompoundTag upgrade(CompoundTag root) {
+        return upgrade(root, storedVersion(root));
+    }
+
     /** Applies the on-disk POI fixes without discarding unrecognized root, section or record fields. */
     public static CompoundTag upgrade(CompoundTag root, int version) {
         if (version >= MinecraftProtocol.DATA_VERSION) return root;
@@ -137,25 +142,31 @@ public final class PoiChunkData {
         }
         // Calx compares these three fix keys using signed 32-bit version arithmetic.
         int sourceKey = version * 10;
-        if (sourceKey < 30970 && fields.get("Sections") instanceof CompoundTag sections) {
+        for (int fix : new int[]{22090, 22180, 30970}) {
+            if (fix <= sourceKey || !(fields.get("Sections") instanceof CompoundTag sections)) continue;
             var converted = new HashMap<String, Tag>();
-            sections.children().forEach((key, value) -> converted.put(key, upgradeSection(value, sourceKey)));
+            sections.children().forEach((key, value) -> converted.put(key, upgradeSection(value, fix)));
             fields.put("Sections", new CompoundTag(converted));
         }
         fields.put("DataVersion", new IntTag(MinecraftProtocol.DATA_VERSION));
         return new CompoundTag(fields);
     }
 
-    private static Tag upgradeSection(Tag original, int sourceKey) {
+    private static Tag upgradeSection(Tag original, int fix) {
         if (!(original instanceof CompoundTag fields)) return original;
         var converted = new HashMap<String,Tag>(fields.children());
-        if (sourceKey < 22180) converted.remove("Valid");
-        if (converted.get("Records") instanceof ListTag old) {
+        if (fix == 22180) {
+            converted.remove("Valid");
+        } else if (converted.get("Records") instanceof ListTag old) {
             var records = new ArrayList<Tag>();
             for (Tag entry : ChunkSidecarNbt.elements(old)) {
-                if (!(entry instanceof CompoundTag c) || !(c.children().get("type") instanceof StringTag type)) continue;
-                if (type.value().equals(BASE + "unemployed") || type.value().equals(BASE + "nitwit")) continue;
-                if (sourceKey < 22090 && (BASE + "bee_hive").equals(prefixed(type.value()))) {
+                if (fix == 30970) {
+                    if (!(entry instanceof CompoundTag c) || !(c.children().get("type") instanceof StringTag type)) continue;
+                    if (type.value().equals(BASE + "unemployed") || type.value().equals(BASE + "nitwit")) continue;
+                }
+                if (fix == 22090 && entry instanceof CompoundTag c
+                        && c.children().get("type") instanceof StringTag type
+                        && (BASE + "bee_hive").equals(prefixed(type.value()))) {
                     var renamed = new HashMap<>(c.children());
                     renamed.put("type", new StringTag(BASE + "beehive"));
                     records.add(new CompoundTag(renamed));

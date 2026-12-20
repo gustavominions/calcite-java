@@ -577,7 +577,27 @@ public final class StockItemData {
             if (tree.extended) diagnostic += " missed input: " + displayMap(failed, nbt);
             return Read.invalid(diagnostic, true);
         }
+        if (nbt) orderSavedComponents(changes);
         return Read.ok(new Stack(item, count, changes));
+    }
+
+    /** Restore the component order used when vanilla constructs bucket and ominous banner stacks. */
+    private static void orderSavedComponents(List<Change> changes) {
+        var bucketOrder = List.of(Component.CUSTOM_NAME, Component.BUCKET_ENTITY_DATA, Component.SALMON_SIZE,
+                Component.TROPICAL_FISH_PATTERN, Component.TROPICAL_FISH_BASE_COLOR,
+                Component.TROPICAL_FISH_PATTERN_COLOR, Component.SULFUR_CUBE_CONTENT);
+        if (changes.stream().anyMatch(c -> c.component() == Component.BUCKET_ENTITY_DATA)
+                && changes.stream().allMatch(c -> c.value() != null && bucketOrder.contains(c.component()))) {
+            changes.sort(java.util.Comparator.comparingInt(c -> bucketOrder.indexOf(c.component())));
+            return;
+        }
+        var bannerOrder = List.of(Component.BANNER_PATTERNS, Component.TOOLTIP_DISPLAY, Component.ITEM_NAME, Component.RARITY);
+        if (changes.size() != bannerOrder.size()
+                || !changes.stream().allMatch(c -> c.value() != null && bannerOrder.contains(c.component()))) return;
+        boolean ominous = changes.stream().anyMatch(c -> c.component() == Component.ITEM_NAME
+                && c.value() instanceof ItemName name && name.translated()
+                && name.text().equals("block.minecraft.ominous_banner"));
+        if (ominous) changes.sort(java.util.Comparator.comparingInt(c -> bannerOrder.indexOf(c.component())));
     }
 
     private static boolean oracleOnly(Component type) {

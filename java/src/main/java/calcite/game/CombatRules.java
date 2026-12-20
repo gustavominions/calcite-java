@@ -17,6 +17,16 @@ public final class CombatRules {
                             boolean bypassEnchantments, boolean witch, boolean itself, boolean witchResistant) {}
     public record Damage(float remaining, float resisted) {}
 
+    /** Living.hurt_server's adjustments before the damage cooldown is checked. */
+    public static float incomingAmount(float amount, boolean freezing, boolean hurtsExtraFromFreezing,
+                                       boolean damagesHelmet, boolean wearingHeadItem) {
+        float damage = amount < 0 ? 0 : amount;
+        if (freezing && hurtsExtraFromFreezing) damage *= 5;
+        if (damagesHelmet && wearingHeadItem) damage *= .75F;
+        if (!Float.isFinite(damage)) damage = Float.MAX_VALUE;
+        return damage;
+    }
+
     public static float armorShare(float damage, float armor, float toughness) {
         float t = 2 + toughness / 4;
         float v = armor - damage / t;

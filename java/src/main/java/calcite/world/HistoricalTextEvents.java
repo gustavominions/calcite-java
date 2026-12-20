@@ -42,10 +42,13 @@ final class HistoricalTextEvents {
         if (!(raw instanceof CompoundTag c)) return raw;
         var m = new LinkedHashMap<>(c.children());
         for (String key : List.of("extra","separator"))
-            if (m.containsKey(key) && whole(m.get(key))) m.put(key,stage(m.get(key),stage));
+            if (m.containsKey(key) && whole(m.get(key))
+                    && (stage == 2 || !key.equals("extra") || m.get(key) instanceof ListTag))
+                m.put(key,stage(m.get(key),stage));
         if (typed(m.get("hoverEvent")) && m.get("hoverEvent") instanceof CompoundTag h) {
             var hover = new LinkedHashMap<>(h.children());
-            if (string(hover.get("action")).equals("show_text") && hover.containsKey("contents") && whole(hover.get("contents")))
+            if (string(hover.get("action")).equals("show_text") && (stage != 2 || !hover.containsKey("value"))
+                    && hover.containsKey("contents") && whole(hover.get("contents")))
                 hover.put("contents",stage(hover.get("contents"),stage));
             m.put("hoverEvent",new CompoundTag(hover));
         }
@@ -53,6 +56,7 @@ final class HistoricalTextEvents {
             for (String key : FLAGS) if (m.get(key) instanceof StringTag s)
                 m.put(key,new ByteTag((byte)(s.value().equalsIgnoreCase("true") ? 1 : 0)));
         } else if (stage == 2) {
+            // LegacyHoverEventFix also rewrites events whose action is unknown.
             if (m.get("hoverEvent") instanceof CompoundTag h) {
                 var hover = new LinkedHashMap<>(h.children());
                 if (hover.containsKey("value")) {
@@ -168,26 +172,26 @@ final class HistoricalTextEvents {
     }
 
     /** Reach item stacks inside hover events after their enclosing text has been converted. */
-    static Tag items(Tag raw,int from,int to) {
+    static Tag items(Tag raw,int from,int to,boolean modern) {
         if (to <= Math.max(4290,from)) return raw;
         if (raw instanceof ListTag list) {
             var out = new ArrayList<Tag>();
-            for (Tag v : ChunkSidecarNbt.elements(list)) out.add(whole(v) ? items(v,from,to) : v);
+            for (Tag v : ChunkSidecarNbt.elements(list)) out.add(whole(v) ? items(v,from,to,modern) : v);
             return ChunkSidecarNbt.mixedList(out);
         }
         if (!(raw instanceof CompoundTag c)) return raw;
         var m = new LinkedHashMap<>(c.children());
         for (String key : List.of("extra","separator"))
-            if (m.containsKey(key) && whole(m.get(key))) m.put(key,items(m.get(key),from,to));
-        String key = to >= 4292 ? "hover_event" : "hoverEvent";
+            if (m.containsKey(key) && whole(m.get(key))) m.put(key,items(m.get(key),from,to,modern));
+        String key = modern ? "hover_event" : "hoverEvent";
         if (typed(m.get(key)) && m.get(key) instanceof CompoundTag h) {
             var hover = new LinkedHashMap<>(h.children());
             String action = string(hover.get("action"));
             if (action.equals("show_text")) {
-                String textKey = to >= 4292 ? "value" : "contents";
-                if (hover.containsKey(textKey) && whole(hover.get(textKey))) hover.put(textKey,items(hover.get(textKey),from,to));
+                String textKey = modern ? "value" : "contents";
+                if (hover.containsKey(textKey) && whole(hover.get(textKey))) hover.put(textKey,items(hover.get(textKey),from,to,modern));
             } else if (action.equals("show_item")) {
-                if (to >= 4292) hover = upgradeItem(hover,from,to);
+                if (modern) hover = upgradeItem(hover,from,to);
                 else if (hover.get("contents") instanceof CompoundTag stack)
                     hover.put("contents",new CompoundTag(upgradeItem(stack.children(),from,to)));
             }

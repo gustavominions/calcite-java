@@ -11,6 +11,7 @@ import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
@@ -29,8 +30,13 @@ public final class CarverAssets {
         configs=SurfaceAssets.map(asset.get(0));
         biomes=SurfaceAssets.map(asset.get(1));
         tags=SurfaceAssets.map(asset.get(2));
+        var registry=VanillaWorldRegistries.v26_4_1();
+        var types=new HashSet<Integer>();
+        for(var item:ClimateRouter.list(asset.get(3))) types.add(registry.blockType(SurfaceAssets.state(item)));
+        // The tag contains blocks, and protects every state of each tagged block.
         var banned=new HashSet<Integer>();
-        for(var item:ClimateRouter.list(asset.get(3))) banned.add(SurfaceAssets.state(item));
+        for(int state=0;state<registry.blockStates().size();state++)
+            if(types.contains(registry.blockType(state))) banned.add(state);
         uncarvable=Set.copyOf(banned);
     }
 
@@ -71,19 +77,39 @@ public final class CarverAssets {
         if(depth>64||out.size()>4096) throw new IllegalArgumentException("carver tag budget");
         if(entry instanceof String label) {
             if(label.startsWith("#")) {
-                List<?> members=ClimateRouter.list(tags.get(ClimateRouter.qualified(label.substring(1))));
-                for(var member:members) {
-                    if(member instanceof Map<?,?> row) {
-                        String id=SurfaceAssets.text(row.get("id"));
-                        if(!Boolean.FALSE.equals(row.get("required"))||has(id)) resolve(id,cache,out,depth+1);
-                    } else resolve(member,cache,out,depth+1);
-                }
+                var ids=new LinkedHashSet<String>();
+                tag(ClimateRouter.qualified(label.substring(1)),ids,new HashSet<>(),depth);
+                for(String id:ids) resolve(id,cache,out,depth+1);
             } else {
                 String id=ClimateRouter.qualified(label);
                 if(!configs.containsKey(id)) throw new IllegalArgumentException("unknown carver "+id);
                 out.add(cache.computeIfAbsent(id,raw->CarvingGeometry.parse(configs.get(raw))));
             }
         } else out.add(CarvingGeometry.parse(entry));
+    }
+
+    private void tag(String id,Set<String> out,Set<String> visiting,int depth) {
+        if(depth>64||out.size()>4096) throw new IllegalArgumentException("carver tag budget");
+        if(!visiting.add(id)) throw new IllegalArgumentException("carver tag cycle "+id);
+        try {
+            if(!tags.containsKey(id)) throw new IllegalArgumentException("unknown carver tag "+id);
+            for(var member:ClimateRouter.list(tags.get(id))) {
+                String key;
+                boolean required=true;
+                if(member instanceof Map<?,?> row) {
+                    key=SurfaceAssets.text(row.get("id"));
+                    required=!Boolean.FALSE.equals(row.get("required"));
+                } else key=SurfaceAssets.text(member);
+                if(!required&&!has(key)) continue;
+                if(key.startsWith("#")) tag(ClimateRouter.qualified(key.substring(1)),out,visiting,depth+1);
+                else {
+                    String full=ClimateRouter.qualified(key);
+                    if(!configs.containsKey(full)) throw new IllegalArgumentException("unknown carver "+full);
+                    out.add(full);
+                    if(out.size()>4096) throw new IllegalArgumentException("carver tag budget");
+                }
+            }
+        } finally { visiting.remove(id); }
     }
 
     private boolean has(String key) {
