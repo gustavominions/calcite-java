@@ -535,6 +535,16 @@ public final class ScalarItemStacks {
         var changes = new LinkedHashMap<Component, Value>();
         for (Change c : stack.patch()) {
             if (!allowed(c.component(), view)) throw new ProtocolException("component outside the selected item projection");
+            if (view == View.STOCK_MAP && c.component() == Component.POT_DECORATIONS) {
+                if (!defaults.key().equals("minecraft:decorated_pot") || !(c.value() instanceof StockItemContents.Pot pot))
+                    throw new ProtocolException("only plain stock sherds belong to a live decorated pot");
+                for (int i = 0; i < 4; i++) {
+                    var side = pot.side(i);
+                    if (side == null || side.count() != 1 || !side.patch().isEmpty()
+                            || !StockItemContents.Pot.stockSherd(knownItem(side.item()).key()))
+                        throw new ProtocolException("only plain stock sherds belong to a live decorated pot");
+                }
+            }
             if (preservePatch && c.component().wireOnly()) throw new ProtocolException("wire-only component in detached template");
             if (view != View.STOCK_MODELS && (c.value() instanceof StockItemLabel || c.value() instanceof StockItemLabel.Lore
                     || c.value() instanceof StockBookCodec.StyledBook || c.value() instanceof StockItemWorldData.Hive))
@@ -610,6 +620,9 @@ public final class ScalarItemStacks {
         for (int n = 0; n < adding; n++) {
             Component type = knownComponent(readStackInt(r, detached), view);
             if (template && type.wireOnly()) throw new ProtocolException("wire-only component in detached template");
+            if (view == View.STOCK_MAP && type == Component.POT_DECORATIONS
+                    && (!defaults.key().equals("minecraft:decorated_pot") || changes.containsKey(type)))
+                throw new ProtocolException("invalid live decorated pot patch");
             Value value;
             if (delimited) {
                 int maximum = switch (type) {
@@ -628,6 +641,8 @@ public final class ScalarItemStacks {
         for (int n = 0; n < removing; n++) {
             Component type = knownComponent(readStackInt(r, detached), view);
             if (template && type.wireOnly()) throw new ProtocolException("wire-only component in detached template");
+            if (view == View.STOCK_MAP && type == Component.POT_DECORATIONS)
+                throw new ProtocolException("cannot remove live decorated pot sherds");
             changes.put(type, null);
         }
         if (detached && template && (item == air || count == 0))
@@ -693,8 +708,18 @@ public final class ScalarItemStacks {
             }
             case POT_DECORATIONS -> {
                 var sides = new Stack[4];
-                for (int i = 0; i < sides.length; i++)
-                    if (r.bool()) sides[i] = readStack(r, false, view, budget, depth + 1, true);
+                for (int i = 0; i < sides.length; i++) {
+                    boolean present = r.bool();
+                    if (view == View.STOCK_MAP) {
+                        budget.take(depth + 1);
+                        if (!present) throw new ProtocolException("missing live decorated pot sherd");
+                        int id = r.varInt();
+                        if (!StockItemContents.Pot.stockSherd(knownItem(id).key())
+                                || r.varInt() != 1 || r.varInt() != 0 || r.varInt() != 0)
+                            throw new ProtocolException("only plain stock sherds belong to a live decorated pot");
+                        sides[i] = new Stack(id, 1, List.of());
+                    } else if (present) sides[i] = readStack(r, false, view, budget, depth + 1, true);
+                }
                 yield new StockItemContents.Pot(sides[0], sides[1], sides[2], sides[3]);
             }
             case RECIPES -> StockItemContents.Recipes.read(r);
@@ -1332,7 +1357,7 @@ public final class ScalarItemStacks {
 
     private static boolean allowed(Component c, View view) {
         if (c.wireOnly()) return view == View.STOCK_MODELS;
-        if (c.savedCosmetic()) return view == View.STOCK_MAP || view == View.STOCK_MODELS;
+        if (c == Component.POT_DECORATIONS || c.savedCosmetic()) return view == View.STOCK_MAP || view == View.STOCK_MODELS;
         if (c.modelData() || c.inertMetadata() || c.brewData() || c.tuning() || c.utility() || c.ornament() || c.stockContents() || c.attributeData() || c.signText() || c.effectsData() || c.useData() || c.equipmentData() || c.combatData() || c.worldData() || c.blockFilter()) return view == View.STOCK_MODELS;
         if (view == View.STOCK_MODELS) view = View.STOCK_VARIANTS;
         if (c.variant() != null) return view == View.STOCK_VARIANTS;

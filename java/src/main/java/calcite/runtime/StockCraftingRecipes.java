@@ -16,6 +16,7 @@ import calcite.wire.ScalarItemStacks.FireworkShape;
 import calcite.wire.ScalarItemStacks.FireworkExplosion;
 import calcite.wire.ScalarItemStacks.Fireworks;
 import calcite.wire.StockItemOrnaments.Banner;
+import calcite.wire.StockItemContents.Pot;
 import calcite.world.StockItemData;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -110,6 +111,11 @@ public final class StockCraftingRecipes {
                 if (kind.equals("minecraft:crafting_special_firework_star_fade")) {
                     dynamic.add(new StarFade(ingredient(fields.get("target"), tags), ingredient(fields.get("dye"), tags),
                             result(fields.get("result"))));
+                    continue;
+                }
+                if (kind.equals("minecraft:crafting_decorated_pot")) {
+                    dynamic.add(new DecoratedPot(ingredient(fields.get("back"),tags), ingredient(fields.get("left"),tags),
+                            ingredient(fields.get("right"),tags), ingredient(fields.get("front"),tags), result(fields.get("result"))));
                     continue;
                 }
                 if (kind.equals("minecraft:crafting_special_bannerduplicate")) {
@@ -209,6 +215,27 @@ public final class StockCraftingRecipes {
                 return new Stack(stack.item(),1,stack.patch());
         }
         return null;
+    }
+
+    private record DecoratedPot(Ingredient<Stack> back, Ingredient<Stack> left, Ingredient<Stack> right,
+                                Ingredient<Stack> front, Stack result) implements Dynamic {
+        public Stack make(List<Stack> grid) {
+            if (grid.size() != 9 || grid.get(0) != null || grid.get(2) != null || grid.get(4) != null
+                    || grid.get(6) != null || grid.get(8) != null) return null;
+            var b = sherd(back, grid.get(1));
+            var l = sherd(left, grid.get(3));
+            var r = sherd(right, grid.get(5));
+            var f = sherd(front, grid.get(7));
+            if (b == null || l == null || r == null || f == null) return null;
+            var pot = new Pot(b, l, r, f);
+            var base = ScalarItemStacks.builtin().effective(result, Component.POT_DECORATIONS);
+            return pot.equals(base) ? result : componentResult(result, List.of(), Component.POT_DECORATIONS, pot);
+        }
+
+        private static Stack sherd(Ingredient<Stack> ingredient, Stack stack) {
+            if (!ingredient.matches(stack) || !stack.patch().isEmpty()) return null;
+            return new Stack(stack.item(), 1, List.of());
+        }
     }
 
     private record BannerCopy(Ingredient<Stack> banner,Stack result) implements Dynamic {

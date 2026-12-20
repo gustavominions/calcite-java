@@ -30,6 +30,9 @@ public final class StockItemContents {
     }
     public record Pot(Stack back, Stack left, Stack right, Stack front) implements ScalarItemStacks.Value {
         public static final List<String> SIDES = List.of("back", "left", "right", "front");
+        public static boolean stockSherd(String key) {
+            return key.equals("minecraft:brick") || key.startsWith("minecraft:") && key.endsWith("_pottery_sherd");
+        }
         public Stack side(int i) {
             return switch (i) {
                 case 0 -> back;

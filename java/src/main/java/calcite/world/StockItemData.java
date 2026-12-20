@@ -156,13 +156,19 @@ public final class StockItemData {
                 }
             }
             Component type = COMPONENTS.get(canonical);
+            boolean livePot = tree.savedCosmetics && type == Component.POT_DECORATIONS;
             if (type == null || !detached && detachedOnly(type)
-                    || !tree.extended && oracleOnly(type) && !(tree.savedCosmetics && type.savedCosmetic()))
+                    || !tree.extended && oracleOnly(type) && !(livePot || tree.savedCosmetics && type.savedCosmetic()))
                 return Read.unsupported("stock item component is outside the scalar subset");
             if (!tree.extended && !seen.add(type)) return Read.unsupported("ambiguous duplicate stock component");
             Value typed = null;
             String why = null;
-            if (remove || type == Component.UNBREAKABLE || type == Component.WAXED
+            if (livePot) {
+                if (remove || !itemName.equals("minecraft:decorated_pot"))
+                    return Read.unsupported("invalid live decorated pot patch");
+                typed = readStockPot(value, tree, depth);
+                if (typed == null) return Read.unsupported("only plain stock sherds belong to a live decorated pot");
+            } else if (remove || type == Component.UNBREAKABLE || type == Component.WAXED
                     || type == Component.GLIDER || type == Component.INTANGIBLE_PROJECTILE) {
                 if (value instanceof CompoundTag || value instanceof Map<?, ?>) {
                     if (!remove) typed = UnitValue.INSTANCE;
@@ -1309,6 +1315,23 @@ public final class StockItemData {
             return Read.invalid("Failed to parse either. First: " + decoded.diagnostic() + "; Second: " + simpleError, true);
         }
         return decoded;
+    }
+
+    private static StockItemContents.Pot readStockPot(Object raw, StockTree tree, int depth) {
+        var fields = record(raw);
+        if (fields == null || fields.size() != 4) return null;
+        var sides = new Stack[4];
+        for (int i = 0; i < sides.length; i++) {
+            var side = fields.get(StockItemContents.Pot.SIDES.get(i));
+            var template = record(side);
+            String name = template == null ? string(side) : template.size() == 1 ? string(template.get("id")) : null;
+            if (name == null || !tree.take(depth + 1)) return null;
+            String key = whole(name);
+            Integer id = ITEMS.get(key);
+            if (id == null || !StockItemContents.Pot.stockSherd(key)) return null;
+            sides[i] = new Stack(id, 1, List.of());
+        }
+        return new StockItemContents.Pot(sides[0], sides[1], sides[2], sides[3]);
     }
 
     private static Utility readContents(Component type, Object raw, boolean nbt, StockTree tree, int depth) {
