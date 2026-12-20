@@ -275,20 +275,10 @@ public final class StockItemData {
                 }
                 typed = new BundleValue(contents);
             } else if (type.enchantments()) {
-                Map<?, ?> entries = value instanceof CompoundTag tag ? tag.children() : value instanceof Map<?, ?> m ? m : null;
-                if (entries == null || entries.size() > ENCHANTMENTS.size()) return Read.unsupported("stock enchantment map outside bounds");
-                var levels = new LinkedHashMap<Integer, Integer>();
-                for (var entryPair : entries.entrySet()) {
-                    if (!(entryPair.getKey() instanceof String keyText)) return Read.unsupported("invalid stock enchantment key");
-                    String keyName = whole(keyText);
-                    int index = ENCHANTMENTS.index(keyName);
-                    Integer level = intValue(entryPair.getValue(), nbt);
-                    if (index < 0 || level == null || level < 1 || level > 255) {
-                        return Read.unsupported("unrecognized stock enchantment or level");
-                    }
-                    levels.put(index, level);
-                }
-                typed = ScalarItemStacks.enchantments(new StockItemEnchantments.Levels(levels));
+                var enchantments = readEnchantments(value, nbt, tree.extended);
+                if (enchantments == null) return Read.unsupported("stock enchantment map outside bounds or registry");
+                typed = enchantments.value();
+                why = enchantments.error();
             } else if (type == Component.ITEM_NAME) {
                 typed = readItemName(value);
                 if (typed == null && tree.extended) {
@@ -579,6 +569,48 @@ public final class StockItemData {
 
     private static String colorEitherError(Object raw, boolean nbt, String error) {
         return "Failed to parse either. First: " + numberError(raw, nbt) + "; Second: " + error;
+    }
+
+    private record EnchantmentInput(Value value, String error) {}
+
+    private static EnchantmentInput readEnchantments(Object value, boolean nbt, boolean extended) {
+        var entries = record(value);
+        if (entries == null) return extended ? new EnchantmentInput(null,
+                (nbt ? "Not a map: " : "Not a JSON object: ") + display(value, nbt)) : null;
+        if (entries.size() > ENCHANTMENTS.size()) return null;
+        var levels = new LinkedHashMap<Integer, Integer>();
+        var failed = new LinkedHashMap<String, Object>();
+        String errors = null;
+        for (var entry : entries.entrySet()) {
+            if (!(entry.getKey() instanceof String key)) return null;
+            Object rawLevel = entry.getValue();
+            Integer level = intValue(rawLevel, nbt);
+            String keyError = null;
+            String name = whole(key);
+            if (extended) {
+                var parsed = BlockEntitySaveOracle.parseId(key);
+                name = parsed.id();
+                if (name == null) keyError = "Not a valid resource location: " + key + " " + parsed.error();
+            }
+            int id = name == null ? -1 : ENCHANTMENTS.index(name);
+            if (id < 0 && keyError == null)
+                keyError = "Failed to get element " + name + " from registry minecraft:enchantment";
+            String levelError = level == null ? numberError(rawLevel, nbt) : level < 1 || level > 255
+                    ? "Value " + level + " outside of range [1:255]" : null;
+            String error = levelError == null ? keyError : keyError == null ? levelError : levelError + "; " + keyError;
+            if (error == null) {
+                if (!extended || !levels.containsKey(id)) {
+                    levels.put(id, level);
+                    continue;
+                }
+                error = "Duplicate entry for key: '" + name + "'";
+            }
+            if (!extended) return null;
+            failed.put(key, rawLevel);
+            errors = StockItemText.prepend(errors, error);
+        }
+        if (errors != null) return new EnchantmentInput(null, errors + " missed input: " + displayMap(failed, nbt));
+        return new EnchantmentInput(ScalarItemStacks.enchantments(new StockItemEnchantments.Levels(levels)), null);
     }
 
     private static StockModelData readModelData(Object value, boolean nbt) {
@@ -1611,15 +1643,15 @@ public final class StockItemData {
 
     public static CompoundTag toSavedPlay(Stack raw) throws ProtocolException {
         Stack stack = normalizePlay(raw);
-        return stack == null ? null : saved(stack, false);
+        return stack == null ? null : saved(stack, false, false);
     }
 
     static CompoundTag toSaved(Stack raw, boolean detached) throws ProtocolException {
         Stack stack = normalize(raw, detached);
-        return stack == null ? null : saved(stack, false);
+        return stack == null ? null : saved(stack, false, detached);
     }
 
-    private static CompoundTag saved(Stack stack, boolean template) {
+    private static CompoundTag saved(Stack stack, boolean template, boolean detached) {
         var all = new HashMap<String, Tag>();
         if (!template || stack.count() != 1) all.put("count", new IntTag(stack.count()));
         all.put("id", new StringTag(REGISTRY.item(stack.item()).key()));
@@ -1627,7 +1659,7 @@ public final class StockItemData {
             var patch = new HashMap<String, Tag>();
             for (Change c : stack.patch()) {
                 if (c.value() == null) patch.put("!" + c.component().key(), emptyCompound());
-                else patch.put(c.component().key(), savedComponent(c.value()));
+                else patch.put(c.component().key(), savedComponent(c.value(), detached));
             }
             all.put("components", new CompoundTag(patch));
         }
@@ -1636,16 +1668,20 @@ public final class StockItemData {
 
     /** Encode a projected component exactly as it is written in a saved stack. */
     public static Tag savedComponent(Value value) {
+        return savedComponent(value, false);
+    }
+
+    private static Tag savedComponent(Value value, boolean detached) {
         return switch (value) {
             case NumberValue n -> new IntTag(n.value());
             case FlagValue b -> new ByteTag((byte) (b.value() ? 1 : 0));
             case UnitValue ignored -> emptyCompound();
             case EnchantmentValue enchantment -> enchantment.empty() ? emptyCompound()
                     : new CompoundTag(Map.of(ENCHANTMENTS.name(enchantment.index()), new IntTag(enchantment.level())));
-            case StockItemEnchantments.Levels levels -> StockItemEnchantments.saved(levels);
+            case StockItemEnchantments.Levels levels -> StockItemEnchantments.saved(levels, detached);
             case BundleValue bundle -> {
                 var entries = new ArrayList<Tag>(bundle.contents().size());
-                for (Stack child : bundle.contents()) entries.add(saved(child, true));
+                for (Stack child : bundle.contents()) entries.add(saved(child, true, detached));
                 yield new ListTag(entries.isEmpty() ? 0 : 10, entries);
             }
             case ContainerValue container -> {
@@ -1653,7 +1689,7 @@ public final class StockItemData {
                 for (var slot : container.occupied().entrySet()) {
                     var record = new HashMap<String, Tag>();
                     record.put("slot", new IntTag(slot.getKey()));
-                    record.put("item", saved(slot.getValue(), true));
+                    record.put("item", saved(slot.getValue(), true, detached));
                     entries.add(new CompoundTag(record));
                 }
                 yield new ListTag(entries.isEmpty() ? 0 : 10, entries);
@@ -1734,13 +1770,13 @@ public final class StockItemData {
             case StockItemOrnaments.Trim trim -> trim.saved();
             case StockItemOrnaments.Banner banner -> banner.saved();
             case StockItemOrnaments.MapMarks marks -> marks.saved();
-            case StockItemContents.Template entry -> saved(entry.stack(), true);
+            case StockItemContents.Template entry -> saved(entry.stack(), true, detached);
             case StockItemContents.Projectiles projectiles -> new ListTag(projectiles.stacks().isEmpty() ? 0 : 10,
-                    projectiles.stacks().stream().map(entry -> (Tag)saved(entry,true)).toList());
+                    projectiles.stacks().stream().map(entry -> (Tag)saved(entry, true, detached)).toList());
             case StockItemContents.Pot pot -> {
                 var fields = new HashMap<String,Tag>();
                 for (int i = 0; i < 4; i++) if (pot.side(i) != null)
-                    fields.put(StockItemContents.Pot.SIDES.get(i), saved(pot.side(i), true));
+                    fields.put(StockItemContents.Pot.SIDES.get(i), saved(pot.side(i), true, detached));
                 yield new CompoundTag(fields);
             }
             case StockItemContents.Recipes recipes -> recipes.saved();

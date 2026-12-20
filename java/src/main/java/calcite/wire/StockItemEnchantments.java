@@ -4,6 +4,7 @@ import calcite.wire.NbtCodec.CompoundTag;
 import calcite.wire.NbtCodec.IntTag;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
@@ -41,17 +42,34 @@ public final class StockItemEnchantments {
     }
 
     public static CompoundTag saved(Levels levels) {
-        var fields = new LinkedHashMap<String, NbtCodec.Tag>();
+        return saved(levels, false);
+    }
+
+    public static CompoundTag saved(Levels levels, boolean detached) {
+        Map<String, NbtCodec.Tag> fields = detached ? new HashMap<>(16) : new LinkedHashMap<>();
         levels.entries().forEach((id, level) -> fields.put(REGISTRY.name(id), new IntTag(level)));
         return new CompoundTag(fields);
     }
 
     /** Reads the component value only, after its patch type ID. */
     public static Levels readWire(PacketReader reader) throws ProtocolException {
-        int size = reader.count(REGISTRY.size());
+        return readWire(reader, false);
+    }
+
+    static Levels readWire(PacketReader reader, boolean detached) throws ProtocolException {
+        int size;
+        if (detached) {
+            size = reader.varInt();
+            if (size < 0) throw StockItemWireDiagnostic.failure(
+                    "java.lang.IllegalArgumentException: The expected number of elements must be nonnegative");
+            if (size > REGISTRY.size()) throw new ProtocolException("stock enchantment map outside bounds");
+        } else size = reader.count(REGISTRY.size());
         var entries = new LinkedHashMap<Integer, Integer>();
         for (int i = 0; i < size; i++) {
-            int id = reader.varInt(), level = reader.varInt();
+            int id = reader.varInt();
+            if (detached && (id < 0 || id >= REGISTRY.size()))
+                throw StockItemWireDiagnostic.failure("java.lang.IllegalArgumentException: No value with id " + id);
+            int level = reader.varInt();
             if (id < 0 || id >= REGISTRY.size() || level < 1 || level > 255)
                 throw new ProtocolException("invalid stock enchantment entry");
             entries.put(id, level);

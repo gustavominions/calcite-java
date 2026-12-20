@@ -10,7 +10,7 @@ public final class StockItemWireDiagnostic {
     }
 
     static ProtocolException failure(String message) {
-        return new ProtocolException("invalid detached stock item presentation", new Detail(message));
+        return new ProtocolException("invalid detached stock item", new Detail(message));
     }
 
     public static String message(ProtocolException failure) {

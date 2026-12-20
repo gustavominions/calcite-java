@@ -727,7 +727,7 @@ public final class ScalarItemStacks {
                     throw new ProtocolException("break sound is not a named stock registry entry");
                 yield new BreakSound(holder - 1);
             }
-            case ENCHANTMENTS, STORED_ENCHANTMENTS -> enchantments(StockItemEnchantments.readWire(r));
+            case ENCHANTMENTS, STORED_ENCHANTMENTS -> enchantments(StockItemEnchantments.readWire(r, view == View.STOCK_MODELS));
             case BUNDLE_CONTENTS -> {
                 int count = r.count(BUNDLE_ENTRIES);
                 var contents = new ArrayList<Stack>(count);
