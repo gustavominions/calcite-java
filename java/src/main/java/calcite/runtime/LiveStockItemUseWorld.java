@@ -42,7 +42,7 @@ final class LiveStockItemUseWorld extends StockItemUseWorld {
         }
         return use;
     }
-    @Override public void used(Stack stack) { inventory.countConsumed(stack); }
+    @Override public void used(Stack stack) { inventory.countUsed(stack.item()); }
 
     @Override public void otherConsumeListeners(Stack stack) {
         if(!itemId(stack).equals("minecraft:potion"))return;

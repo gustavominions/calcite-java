@@ -115,6 +115,7 @@ final class LiveBucketUse {
             if(!pickup)blocks.fluidPlaced(target,next);
         }else sound="minecraft:block.fire.extinguish";
         exchange.run();
+        inventory.countUsed(held.item());
         try{
             output.accept(new PlaySoundPackets.At(new PlaySoundPackets.Direct(sound,Optional.empty()),
                     PlaySoundPackets.Source.BLOCKS,PlaySoundPackets.Position.fromBlocks(target.x()+.5,target.y()+.5,target.z()+.5),

@@ -58,9 +58,9 @@ public final class StockPlayInventoryOwner {
         if(statistics!=null)statistics.award("minecraft:mined",block,1);
     }
 
-    void countConsumed(Stack stack) {
+    void countUsed(int item) {
         check();
-        if(statistics!=null)statistics.award("minecraft:used",StockItemData.name(stack.item()),1);
+        if(statistics!=null)statistics.award("minecraft:used",StockItemData.name(item),1);
     }
 
     private void countDrop(Stack dropped) {
