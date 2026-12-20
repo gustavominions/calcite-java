@@ -10,6 +10,7 @@ import calcite.wire.NbtCodec.StringTag;
 import calcite.wire.NbtCodec.Tag;
 
 import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
@@ -33,7 +34,8 @@ public final class SavedWorldWritePlanTest {
             Path outputs = args.length == 2 && args[0].equals("--emit") ? Path.of(args[1]) : null;
             exercise(fixture, outputs);
             refuseExternalCodecBeforeAnyWrite(fixture.resolve("codec"));
-            System.out.println("SavedWorldWritePlanTest: 3×3 across region boundaries, stale/read-only/codec preflight, exact reopened state, light and untouched tags");
+            keepOldSectorsThroughBatch(fixture.resolve("batch"));
+            System.out.println("SavedWorldWritePlanTest: exact Calx batch sectors, cross-region reopen and strict stale/read-only/codec preflight");
         } finally {
             try (var files = Files.walk(fixture)) {
                 for (var f : files.sorted(Comparator.reverseOrder()).toList()) Files.delete(f);
@@ -155,6 +157,57 @@ public final class SavedWorldWritePlanTest {
             }
             unchanged(dir,before);
         }
+    }
+
+    private static void keepOldSectorsThroughBatch(Path dir) throws Exception {
+        // Pinned Calx test/region.calx: two replacements, neither can use the other's old bytes.
+        var a = new ChunkPos(33,-2);
+        var b = new ChunkPos(34,-2);
+        var c = new ChunkPos(63,-32);
+        byte[] small = new byte[10_000];
+        for (int i = 0; i < small.length; i++) small[i] = (byte)(97 + i % 7);
+        byte[] wide = noise(7, 9000), wider = noise(8, 13000);
+        var path = dir.resolve("r.1.-1.mca");
+        try (var region = AnvilRegionFile.open(dir,1,-1,false)) {
+            region.write(a,small,AnvilCompression.DEFLATE,1000);
+            region.write(b,wide,AnvilCompression.STORED,1001);
+            // Keep the same one-sector initial layout even with Java's stored-block LZ4 writer.
+            region.write(c,small,AnvilCompression.DEFLATE,1002);
+            region.write(b,wider,AnvilCompression.GZIP,1003);
+            region.write(a,small,AnvilCompression.DEFLATE,1004);
+            var old = ByteBuffer.wrap(Files.readAllBytes(path));
+            require(old.getInt(a.regionIndex() * 4) == (3 << 8 | 1), "expected replaceable gap");
+            require(old.getInt(c.regionIndex() * 4) == (6 << 8 | 1), "original neighbor's sector");
+            var plan = new SavedWorldWritePlan(List.of(
+                    new SavedWorldWritePlan.Entry(a,SavedWorldWritePlan.digest(small),wide),
+                    new SavedWorldWritePlan.Entry(c,SavedWorldWritePlan.digest(small),small)));
+            plan.writeTo(Map.of(SavedWorldWritePlan.Region.containing(a),region),AnvilCompression.STORED,1005);
+            var published = ByteBuffer.wrap(Files.readAllBytes(path));
+            require(published.getInt(a.regionIndex() * 4) == (11 << 8 | 3)
+                    && published.getInt(c.regionIndex() * 4) == (14 << 8 | 3)
+                    && published.getInt(b.regionIndex() * 4) == (7 << 8 | 4)
+                    && published.capacity() == 17 * AnvilRegionFile.SECTOR_BYTES,
+                    "old slots held until the complete native batch is published");
+            for (int i = 2 * AnvilRegionFile.SECTOR_BYTES; i < 11 * AnvilRegionFile.SECTOR_BYTES; i++)
+                require(old.get(i) == published.get(i), "older sectors unchanged before batch releases them");
+            require(region.timestamp(a) == 1005 && region.timestamp(c) == 1005 && region.timestamp(b) == 1003,
+                    "one timestamp for every batch member and none for the untouched member");
+            require(Arrays.equals(region.read(a).orElseThrow(),wide) && Arrays.equals(region.read(c).orElseThrow(),small)
+                    && Arrays.equals(region.read(b).orElseThrow(),wider), "both replacements and the untouched slot reopen");
+            var next = new ChunkPos(32,-1);
+            region.write(next,new byte[]{1,2,3},AnvilCompression.STORED,1006);
+            require(ByteBuffer.wrap(Files.readAllBytes(path)).getInt(next.regionIndex() * 4) == (2 << 8 | 1),
+                    "old slots are available to the following batch");
+        }
+    }
+
+    private static byte[] noise(long seed, int n) {
+        var bytes = new byte[n];
+        for (int i = 0; i < n; i++) {
+            seed = seed * 6364136223846793005L + 1442695040888963407L;
+            bytes[i] = (byte)(seed >>> 56);
+        }
+        return bytes;
     }
 
     private static SavedChunkFeed feed(Path directory) {

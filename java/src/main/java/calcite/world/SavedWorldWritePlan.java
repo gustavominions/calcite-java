@@ -37,7 +37,11 @@ public final class SavedWorldWritePlan {
     }
 
     private final List<Entry> entries;
-    SavedWorldWritePlan(List<Entry> entries) { this.entries = List.copyOf(entries); }
+    SavedWorldWritePlan(List<Entry> entries) {
+        this.entries = List.copyOf(entries);
+        if (this.entries.stream().map(Entry::position).distinct().count() != this.entries.size())
+            throw new IllegalArgumentException("duplicate chunk in save plan");
+    }
 
     public List<ChunkPos> chunks() { return entries.stream().map(Entry::position).toList(); }
 
@@ -77,17 +81,19 @@ public final class SavedWorldWritePlan {
                 throw new IOException("saved chunk no longer matches the source snapshot at " + entry.position);
         }
         // Compression can fail even if a region's metadata is sound; finish it before any write.
-        var payloads = new ArrayList<byte[]>(entries.size());
-        for (var entry : entries) payloads.add(compression.compress(entry.binary));
-        for (int i = 0; i < entries.size(); i++) {
-            var pos = entries.get(i).position;
-            regions.get(Region.containing(pos)).checkEncodedReplacePreflight(pos, payloads.get(i).length, compression);
+        var batches = new LinkedHashMap<Region,List<AnvilRegionFile.EncodedChunk>>();
+        for (var entry : entries) {
+            var region = Region.containing(entry.position);
+            batches.computeIfAbsent(region, ignored -> new ArrayList<>())
+                    .add(new AnvilRegionFile.EncodedChunk(entry.position, compression.compress(entry.binary)));
+        }
+        for (var batch : batches.entrySet()) {
+            var file = regions.get(batch.getKey());
+            for (var chunk : batch.getValue()) file.checkEncodedReplacePreflight(chunk.position(), chunk.packed().length, compression);
         }
         if (!entries.isEmpty()) beginWrite.run();
-        for (int i = 0; i < entries.size(); i++) {
-            var entry = entries.get(i);
-            regions.get(Region.containing(entry.position)).writePreflightCompressed(entry.position, payloads.get(i), compression, timestamp);
-        }
+        for (var batch : batches.entrySet())
+            regions.get(batch.getKey()).writePreflightBatch(batch.getValue(), compression, timestamp);
     }
 
     static Entry prepare(LoadedChunk c, Set<Integer> lightChanges, Set<Integer> blockChanges,

@@ -286,6 +286,50 @@ public final class AnvilRegionFile implements AutoCloseable {
         writeEncoded(pos, checkedSlot(pos), packed, compression, timestamp);
     }
 
+    record EncodedChunk(ChunkPos position, byte[] packed) {}
+    private record Placement(EncodedChunk chunk, int slot, int start, int sectors, int old, boolean external) {}
+
+    /** Apply a preflighted batch with one region header, retaining every old slot until then. */
+    synchronized void writePreflightBatch(List<EncodedChunk> chunks, AnvilCompression compression, int timestamp)
+            throws IOException {
+        ensureWritable();
+        if (chunks.isEmpty()) return;
+        var allocated = (BitSet) used.clone();
+        var slots = new BitSet(SLOTS);
+        var writes = new ArrayList<Placement>(chunks.size());
+        for (var chunk : chunks) {
+            int slot = checkedSlot(chunk.position());
+            if (slots.get(slot)) throw new IllegalArgumentException("duplicate chunk in region write batch");
+            slots.set(slot);
+            int needed = sectorsFor(chunk.packed().length);
+            boolean external = needed >= 256;
+            int old = locations[slot];
+            if (external) checkExternalCodec(chunk.position(), old, compression.id());
+            int sectors = external ? 1 : needed;
+            writes.add(new Placement(chunk, slot, allocate(allocated, sectors), sectors, old, external));
+        }
+        try {
+            for (var write : writes)
+                writeRecord(write.chunk().position(), write.chunk().packed(), compression.id(), write.start(), write.external());
+            pad();
+            dirty = true;
+            if (durable) file.force(true);
+            for (var write : writes) {
+                locations[write.slot()] = (write.start() << 8) | write.sectors();
+                timestamps[write.slot()] = timestamp;
+            }
+            writeHeader();
+            for (var write : writes) {
+                if (!write.external()) Files.deleteIfExists(regionDirectory.resolve(write.chunk().position().externalFilename()));
+            }
+            used.or(allocated);
+            for (var write : writes) release(write.old());
+        } catch (IOException failure) {
+            failedWrite = true;
+            throw failure;
+        }
+    }
+
     private synchronized void writeEncoded(ChunkPos pos, int slot, byte[] packed, AnvilCompression compression,
                                            int timestamp) throws IOException {
         writeRaw(pos, slot, packed, compression.id(), timestamp);
@@ -298,20 +342,10 @@ public final class AnvilRegionFile implements AutoCloseable {
         int old = locations[slot];
         if (external) checkExternalCodec(pos, old, compressionId);
         int n = external ? 1 : needed;
-        int start = allocate(n);
+        int start = allocate(used, n);
         Path externalPath = regionDirectory.resolve(pos.externalFilename());
         try {
-            if (external) {
-                if (fixtureDiagnostics != null) note(1, "Saving oversized chunk " + shown(pos) + " (" + (packed.length + 5)
-                        + " bytes) to external file " + pos.externalFilename());
-                replaceSidecar(externalPath, packed);
-            }
-            ByteBuffer record = ByteBuffer.allocate(external ? 5 : packed.length + 5);
-            record.putInt(external ? 1 : packed.length + 1);
-            record.put((byte) (compressionId | (external ? EXTERNAL_FLAG : 0)));
-            if (!external) record.put(packed);
-            record.flip();
-            writeFully(file, record, (long) start * SECTOR_BYTES);
+            writeRecord(pos, packed, compressionId, start, external);
             pad();
             dirty = true;
             if (durable) file.force(true);
@@ -326,6 +360,20 @@ public final class AnvilRegionFile implements AutoCloseable {
             failedWrite = true;
             throw failure;
         }
+    }
+
+    private void writeRecord(ChunkPos pos, byte[] packed, int compressionId, int start, boolean external) throws IOException {
+        if (external) {
+            if (fixtureDiagnostics != null) note(1, "Saving oversized chunk " + shown(pos) + " (" + (packed.length + 5)
+                    + " bytes) to external file " + pos.externalFilename());
+            replaceSidecar(regionDirectory.resolve(pos.externalFilename()), packed);
+        }
+        var record = ByteBuffer.allocate(external ? 5 : packed.length + 5);
+        record.putInt(external ? 1 : packed.length + 1);
+        record.put((byte) (compressionId | (external ? EXTERNAL_FLAG : 0)));
+        if (!external) record.put(packed);
+        record.flip();
+        writeFully(file, record, (long) start * SECTOR_BYTES);
     }
     private static int sectorsFor(int bytes) {
         return (bytes + 5 + SECTOR_BYTES - 1) / SECTOR_BYTES;
@@ -398,15 +446,15 @@ public final class AnvilRegionFile implements AutoCloseable {
         if (!writable) throw new IOException("Anvil region was opened read-only");
         if (!diagnostics.isEmpty()) throw new IOException("refusing to change damaged Anvil header; repair separately");
     }
-    private int allocate(int n) throws IOException {
-        int start = used.nextClearBit(2);
+    private static int allocate(BitSet occupied, int n) throws IOException {
+        int start = occupied.nextClearBit(2);
         while (start <= MAX_SECTOR && start + n <= MAX_SECTOR + 1) {
-            int nextUsed = used.nextSetBit(start);
+            int nextUsed = occupied.nextSetBit(start);
             if (nextUsed < 0 || nextUsed - start >= n) {
-                used.set(start, start + n);
+                occupied.set(start, start + n);
                 return start;
             }
-            start = used.nextClearBit(nextUsed);
+            start = occupied.nextClearBit(nextUsed);
         }
         throw new IOException("Anvil region ran out of addressable sectors");
     }
