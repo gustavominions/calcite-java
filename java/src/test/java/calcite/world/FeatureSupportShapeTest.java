@@ -30,6 +30,13 @@ public final class FeatureSupportShapeTest {
                 block("sulfur",5,3),block("oak_slab",wet,5,2,0),block("water",5,1),
                 speleothem("dripstone_block","pointed_dripstone",0,1),speleothem("sulfur","sulfur_spike",5,2)),
                 surfaces,caves,facts,32,55720,"9864c527951fff95563c25defd14cb6ba9b5aa258c44d67f3188fedb05e22e5e");
+        var cave=Map.ofEntries(Map.entry("type","minecraft:large_speleothem"),Map.entry("base_block","minecraft:dripstone_block"),
+                Map.entry("replaceable_blocks","#minecraft:dripstone_replaceable_blocks"),Map.entry("floor_to_ceiling_search_range",30L),
+                Map.entry("column_radius",3L),Map.entry("height_scale",8L),Map.entry("max_column_radius_to_cave_height_ratio",1L),
+                Map.entry("stalactite_bluntness",.75),Map.entry("stalagmite_bluntness",.75),Map.entry("wind_speed",0L),
+                Map.entry("min_radius_for_wind",4L),Map.entry("min_bluntness_for_wind",1L));
+        check(List.of(layer(0,"stone"),layer(10,"lava"),layer(14,"stone"),layer(15,"stone"),layer(16,"stone"),at(cave,4,7,4)),
+                surfaces,caves,facts,32,58176,"be0df3414ad7bb249d80c621daf429754f1461111fd03a017c5471423b9afe4e");
     }
     private static void check(List<Map<?,?>> layers,SurfaceAssets surfaces,CarverAssets caves,FeatureFacts facts,
                               int length,String expected) throws Exception {
@@ -47,6 +54,9 @@ public final class FeatureSupportShapeTest {
         String digest=HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(body));
         if(body.length!=length||!digest.equals(expected))
             throw new AssertionError("partial support transcript differs from faf2c24c: "+digest);
+    }
+    private static Map<?,?> layer(long y,String block) {
+        return Map.of("feature",Map.of("type","minecraft:fill_layer","height",y,"state","minecraft:"+block),"placement",List.of());
     }
     private static Map<?,?> block(String name,int x,int y) { return block(name,x,y,0); }
     private static Map<?,?> block(String name,int x,int y,int z) {

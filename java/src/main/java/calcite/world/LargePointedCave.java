@@ -32,28 +32,31 @@ final class LargePointedCave {
     LargePointedCave(Map<?,?> m,FeatureFacts facts) {
         base=SurfaceAssets.state(m.get("base_block"));
         replaceable=Set.copyOf(facts.resolve("block",m.get("replaceable_blocks")));
-        search=m.containsKey("floor_to_ceiling_search_range")?SurfaceAssets.i(m.get("floor_to_ceiling_search_range")):30;
+        search=m.containsKey("floor_to_ceiling_search_range")
+                ?CarverProviders.intField(m,"floor_to_ceiling_search_range",1,512):30;
         radius=CarverProviders.integer(m.get("column_radius"),1,16);
         scale=CarverProviders.floating(m.get("height_scale"),0,20).sample();
-        ratio=(float)SurfaceAssets.number(m.get("max_column_radius_to_cave_height_ratio"));
+        ratio=CarverProviders.floatField(m,"max_column_radius_to_cave_height_ratio",.1f,1);
         stalactite=CarverProviders.floating(m.get("stalactite_bluntness"),.1f,10).sample();
         stalagmite=CarverProviders.floating(m.get("stalagmite_bluntness"),.1f,10).sample();
         wind=CarverProviders.floating(m.get("wind_speed"),0,2).sample();
-        windRadius=SurfaceAssets.i(m.get("min_radius_for_wind"));
-        windBluntness=(float)SurfaceAssets.number(m.get("min_bluntness_for_wind"));
+        windRadius=CarverProviders.intField(m,"min_radius_for_wind",0,100);
+        windBluntness=CarverProviders.floatField(m,"min_bluntness_for_wind",0,5);
+    }
+    private static boolean scanOpen(int s) {
+        return ChunkProperties.vanilla26_4_1().air(s)||FeatureFacts.block(s).equals("minecraft:water");
     }
     private static boolean open(int s) {
-        String b=FeatureFacts.block(s);
-        return ChunkProperties.vanilla26_4_1().air(s)||b.equals("minecraft:water")||b.equals("minecraft:lava");
+        return scanOpen(s)||FeatureFacts.block(s).equals("minecraft:lava");
     }
     private Integer scan(FeatureRegion w,Pos p,int dy) {
-        for(int i=1;i<search&&open(w.state(p));i++)p=p.move(0,dy,0);
+        for(int i=1;i<search&&scanOpen(w.state(p));i++)p=p.move(0,dy,0);
         int s=w.state(p);
         return FeatureFacts.blockId(s)==FeatureFacts.blockId(base)||replaceable.contains(FeatureFacts.block(s))
                 ||FeatureFacts.block(s).equals("minecraft:lava")?p.y():null;
     }
     boolean place(FeatureRegion w,WorldgenRandom r,Pos p) {
-        if(!open(w.state(p)))return false;
+        if(!scanOpen(w.state(p)))return false;
         Integer top=scan(w,p,1),bottom=scan(w,p,-1);
         if(top==null||bottom==null||top-bottom-1<4)return false;
         int max=Math.clamp((int)((top-bottom-1)*ratio),radius.min(),radius.max());
