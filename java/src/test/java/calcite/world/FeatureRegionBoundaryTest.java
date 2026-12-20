@@ -3,8 +3,11 @@ package calcite.world;
 import calcite.test.StandaloneSkip;
 import calcite.wire.NbtCodec.ByteTag;
 import calcite.wire.NbtCodec.CompoundTag;
+import calcite.wire.NbtCodec.FloatTag;
 import calcite.wire.NbtCodec.IntTag;
 import calcite.wire.NbtCodec.LongTag;
+import calcite.wire.NbtCodec.ListTag;
+import calcite.wire.NbtCodec.ShortTag;
 import calcite.wire.NbtCodec.StringTag;
 import java.nio.file.Path;
 import java.security.MessageDigest;
@@ -24,7 +27,9 @@ public final class FeatureRegionBoundaryTest {
         var chunks=IntStream.range(0,9).mapToObj(i->new FeatureRegion.Chunk(base)).toList();
         var region=new FeatureRegion(0,0,facts,chunks,0L,null,null,0,16);
         var samples=IntStream.range(0,9).mapToObj(i->new FeatureRegion.Chunk(base)).toList();
-        templateLootDraws(new FeatureRegion(0,0,facts,samples,0L,null,null,0,16),samples.get(4));
+        var templates=new FeatureRegion(0,0,facts,samples,0L,null,null,0,16);
+        templateLootDraws(templates,samples.get(4));
+        templateCookerSavedFields(templates,samples.get(4));
         var center=chunks.get(4);
         var below=new FeatureRegion.Pos(3,-17,7);
         var above=new FeatureRegion.Pos(1,0,5);
@@ -95,6 +100,35 @@ public final class FeatureRegionBoundaryTest {
                 ||random.nextLong()!=ref.nextLong())throw new AssertionError("draw even when no loot table is saved");
         region.templateEntity(p,chest,null,random);
         if(random.nextLong()!=ref.nextLong())throw new AssertionError("no template entity data must not draw");
+        region.set(p,FeatureRegion.AIR,2);
+    }
+
+    private static void templateCookerSavedFields(FeatureRegion region,FeatureRegion.Chunk chunk) {
+        var p=new FeatureRegion.Pos(6,-8,8);
+        var random=WorldgenRandom.xoroshiro(53);
+        int stand=SurfaceAssets.state("minecraft:brewing_stand");
+        var potion=new CompoundTag(Map.of("Slot",new ByteTag((byte)2),"id",new StringTag("minecraft:potion"),
+                "count",new IntTag(1),"components",new CompoundTag(Map.of("minecraft:potion_contents",
+                new CompoundTag(Map.of("potion",new StringTag("minecraft:strong_healing")))))));
+        var items=new ListTag(10,List.of(potion));
+        region.set(p,stand,2);
+        region.templateEntity(p,stand,new CompoundTag(Map.of("Items",items,"BrewTime",new ShortTag((short)7),
+                "Fuel",new ByteTag((byte)2))),random);
+        var saved=FeatureRegion.blockEntityTags(chunk).getFirst().children();
+        if(!items.equals(saved.get("Items"))||!new FloatTag(1).equals(saved.get("speed_multiplier"))
+                ||!new IntTag(7).equals(saved.get("BrewTime"))||!new IntTag(2).equals(saved.get("Fuel"))
+                ||!new IntTag(400).equals(saved.get("total_brew_time"))||!new IntTag(20).equals(saved.get("total_fuel")))
+            throw new AssertionError("template brewing stand must save its loaded fields");
+        region.set(p,FeatureRegion.AIR,2);
+        int furnace=SurfaceAssets.state("minecraft:smoker");
+        region.set(p,furnace,2);
+        region.templateEntity(p,furnace,new CompoundTag(Map.of("cooking_total_time",new ShortTag((short)21))),random);
+        saved=FeatureRegion.blockEntityTags(chunk).getFirst().children();
+        if(!new IntTag(21).equals(saved.get("cooking_total_time"))||!new IntTag(0).equals(saved.get("lit_time_remaining"))
+                ||!new ListTag(0,List.of()).equals(saved.get("Items"))||!new FloatTag(1).equals(saved.get("speed_multiplier"))
+                ||!new CompoundTag(Map.of()).equals(saved.get("RecipesUsed"))
+                ||random.nextLong()!=WorldgenRandom.xoroshiro(53).nextLong())
+            throw new AssertionError("template furnace must save its loaded fields without drawing random");
         region.set(p,FeatureRegion.AIR,2);
     }
 

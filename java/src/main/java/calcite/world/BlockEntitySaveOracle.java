@@ -107,6 +107,16 @@ public final class BlockEntitySaveOracle {
             return Map.of("snbt",saved,"problems",data.problems.stream().map(p -> "|"+p).toList());
         return Map.of("snbt",saved);
     }
+    static void loadTemplateCooker(String kind,HashMap<String,Tag> fields) {
+        String type=kind.substring("minecraft:".length());
+        if(!FURNACES.contains(type)&&!type.equals("brewing_stand"))return;
+        Function<String,Set<String>> names=name -> null;
+        var saved=new HashMap<String,Tag>();
+        containers(type,saved,new Reader(fields,names),names);
+        fields.keySet().retainAll(Set.of("components"));
+        fields.putAll(saved);
+    }
+
     private static Tag itemField(Reader data,String key) {
         Tag value=data.tags.get(key);
         if(value==null) return null;

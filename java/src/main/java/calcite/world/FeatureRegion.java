@@ -449,6 +449,7 @@ final class FeatureRegion {
     void templateEntity(Pos p,int state,CompoundTag data,WorldgenRandom random) {
         String kind=StockTemplateBlockEntities.kind(state,data);
         var fields=new HashMap<String,Tag>(data==null?Map.of():data.children());
+        if(data!=null)BlockEntitySaveOracle.loadTemplateCooker(kind,fields);
         boolean randomizable=switch(kind) {
             case "minecraft:barrel","minecraft:chest","minecraft:trapped_chest","minecraft:crafter",
                  "minecraft:dispenser","minecraft:dropper","minecraft:hopper","minecraft:shulker_box",
