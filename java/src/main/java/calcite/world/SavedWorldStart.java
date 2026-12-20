@@ -1942,7 +1942,11 @@ public final class SavedWorldStart implements AutoCloseable {
 
     private static PlayLevelInfoPackets.Border readBorder(CompoundTag data)throws IOException {
         var f=data.children();double x=finite(f.get("center_x"),0),z=finite(f.get("center_z"),0),size=finite(f.get("size"),59999968);
-        if(size<=0||size>59999968||longValue(f.get("lerp_time"),false)!=0)throw new IOException("unsupported saved world border");
+        if(size<=0||size>59999968)throw new IOException("unsupported saved world border");
+        long ticks=longValue(f.get("lerp_time"),false);
+        // Native lerpSizeBetween stays static when from and to are equal.
+        if(ticks<0||(ticks>0&&(f.get("lerp_target")==null||finite(f.get("lerp_target"),0)!=size)))
+            throw new IOException("unsupported saved world border");
         return new PlayLevelInfoPackets.Border(x,z,size,size,0,WORLD_EDGE,integer(f.get("warning_blocks"),5),integer(f.get("warning_time"),300));
     }
     private static Tag rule(CompoundTag c,String key)throws IOException {
