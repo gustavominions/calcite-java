@@ -55,7 +55,7 @@ final class MangroveRoots {
         return true;
     }
     private static void put(FeatureRegion w,WorldgenRandom r,FeatureProviders.Provider provider,Pos p,Set<Pos> blocks) {
-        int before=w.state(p),s=provider.get(w,r,p);
+        int before=w.state(p),s=provider.state(w,r,p);
         int water=FeatureFacts.property(s,"waterlogged",Boolean.toString(w.facts().fluid(before)==1));
         blocks.add(p);w.set(p,water<0?s:water,19);
     }

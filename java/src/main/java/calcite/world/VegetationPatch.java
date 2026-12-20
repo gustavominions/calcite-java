@@ -66,8 +66,7 @@ final class VegetationPatch {
 
     private boolean placeGround(FeatureRegion w,WorldgenRandom r,Pos p,int count) {
         for(int i=0;i<count;i++) {
-            int old=w.state(p),next=ground.get(w,r,p);
-            if(next<0)return i!=0;
+            int old=w.state(p),next=ground.state(w,r,p);
             if(FeatureFacts.blockId(next)==FeatureFacts.blockId(old))return true;
             if(!replaceable.contains(FeatureFacts.block(old)))return i!=0;
             w.set(p,next,2);p=p.move(0,inward,0);

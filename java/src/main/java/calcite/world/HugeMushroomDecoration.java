@@ -34,7 +34,7 @@ record HugeMushroomDecoration(boolean red,FeatureProviders.Provider cap,FeatureP
         }
         if(red) redCap(world,random,origin,height);
         else brownCap(world,random,origin,height);
-        for(int y=0;y<height;y++) placeBlock(world,origin.move(0,y,0),stem.get(world,random,origin));
+        for(int y=0;y<height;y++) placeBlock(world,origin.move(0,y,0),stem.state(world,random,origin));
         return true;
     }
 
@@ -44,7 +44,7 @@ record HugeMushroomDecoration(boolean red,FeatureProviders.Provider cap,FeatureP
             for(int x=-size;x<=size;x++) for(int z=-size;z<=size;z++) {
                 boolean xEdge=x==-size||x==size,zEdge=z==-size||z==size;
                 if(y<height&&xEdge==zEdge) continue;
-                int state=required(cap.get(world,random,origin));
+                int state=cap.state(world,random,origin);
                 if(hasSides(state)&&FeatureFacts.property(state,"up","true")>=0)
                     state=sides(FeatureFacts.property(state,"up",Boolean.toString(y>=height-1)),
                             x< -center,x>center,z< -center,z>center);
@@ -58,7 +58,7 @@ record HugeMushroomDecoration(boolean red,FeatureProviders.Provider cap,FeatureP
             boolean minX=x==-radius,maxX=x==radius,minZ=z==-radius,maxZ=z==radius;
             boolean xEdge=minX||maxX,zEdge=minZ||maxZ;
             if(xEdge&&zEdge) continue;
-            int state=required(cap.get(world,random,origin));
+            int state=cap.state(world,random,origin);
             if(hasSides(state)) state=sides(state,minX||zEdge&&x==1-radius,maxX||zEdge&&x==radius-1,
                     minZ||xEdge&&z==1-radius,maxZ||xEdge&&z==radius-1);
             placeBlock(world,origin.move(x,height,z),state);
@@ -79,14 +79,9 @@ record HugeMushroomDecoration(boolean red,FeatureProviders.Provider cap,FeatureP
     }
 
     private void placeBlock(FeatureRegion world,Pos at,int state) {
-        required(state);
         int before=world.state(at);
         if(ChunkProperties.vanilla26_4_1().air(before)||replaceable.contains(FeatureFacts.block(before)))
             world.set(at,state,3);
     }
 
-    private static int required(int state) {
-        if(state<0) throw new IllegalStateException("Empty state provider");
-        return state;
-    }
 }

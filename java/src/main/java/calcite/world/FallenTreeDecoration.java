@@ -60,7 +60,7 @@ final class FallenTreeDecoration {
         return world.facts().sturdy(world.state(at.move(0,-1,0)),1);
     }
     private void log(FeatureRegion world,WorldgenRandom random,Pos at,String axis) {
-        int state=trunk.get(world,random,at);
+        int state=trunk.state(world,random,at);
         if(axis!=null) {
             int changed=FeatureFacts.property(state,"axis",axis);
             if(changed>=0) state=changed;

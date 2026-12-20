@@ -112,7 +112,7 @@ final class TreeDecorators {
                     if(!clear||!air(w,q))continue;
                     if(toLeaves)for(int dz=-xz;dz<=xz;dz++)for(int dy=-y;dy<=y;dy++)for(int dx=-xz;dx<=xz;dx++)
                         blacklist.add(q.move(dx,dy,dz));
-                    set(w,decorations,q,provider.get(w,r,q));
+                    set(w,decorations,q,provider.state(w,r,q));
                 }
             }
             case "minecraft:creaking_heart" -> {
@@ -216,7 +216,7 @@ final class TreeDecorators {
             Pos p=new Pos(x,py,z),above=p.move(0,1,0);
             if((air(w,above)||FeatureFacts.block(w.state(above)).equals("minecraft:vine"))&&w.facts().solidRender(w.state(p))
                     &&w.height(WorldChunk.Heightmap.MOTION_BLOCKING_NO_LEAVES,x,z)<=py+1)
-                set(w,dec,above,provider.get(w,r,above));
+                set(w,dec,above,provider.state(w,r,above));
         }
     }
 }

@@ -30,6 +30,11 @@ public final class FeatureProviderFallbackTest {
         check(List.of(at(from,0),at(Map.of("type","minecraft:copy_properties","source",to),0),at(slab,1),
                 at(Map.of("type","minecraft:copy_properties","source",moss),1)),surfaces,caves,facts,55652,
                 "7a0a5d5b32e841c70c9469652a6b7dcd324810a8681201ed3b719af7d7fb9c20");
+        var mushroom=Map.of("type","minecraft:huge_brown_mushroom","can_place_on",Map.of("type","minecraft:true"),
+                "cap_provider",empty,"stem_provider",state("mushroom_stem"),"foliage_radius",2L);
+        var above=Map.of("feature",mushroom,"placement",List.of(Map.of("type","minecraft:offset","x",0,"y",1,"z",0)));
+        check(List.of(at(state("dirt"),0),above),surfaces,caves,facts,55668,
+                "7e766709b3b7f31803e6547f5340002a6ee9330b85f8edf377f2ce1664f81fb6");
     }
     private static void check(List<Map<?,?>> layers,SurfaceAssets surfaces,CarverAssets caves,FeatureFacts facts,
                               int length,String expected) throws Exception {

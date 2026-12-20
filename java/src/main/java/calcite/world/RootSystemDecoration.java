@@ -34,8 +34,8 @@ final class RootSystemDecoration {
         if(placeTree(w,r,origin)) for(int i=0;i<hangingAttempts;i++) {
             Pos p=origin.move(spread(r,hangingRadius),spread(r,hangingSpan),spread(r,hangingRadius));
             if(air(w,p)) {
-                int state=hanging.get(w,r,p);
-                if(state>=0&&predicates.survives(w,p,state)&&w.facts().sturdy(w.state(p.move(0,1,0)),0))
+                int state=hanging.state(w,r,p);
+                if(predicates.survives(w,p,state)&&w.facts().sturdy(w.state(p.move(0,1,0)),0))
                     w.set(p,state,2);
             }
         }
@@ -52,7 +52,7 @@ final class RootSystemDecoration {
             for(int y=0;y<i;y++) for(int a=0;a<attempts;a++) {
                 Pos dirt=origin.move(spread(r,radius),y,spread(r,radius));
                 if(replaceable.contains(FeatureFacts.block(w.state(dirt)))) {
-                    int state=root.get(w,r,dirt);if(state>=0)w.set(dirt,state,2);
+                    w.set(dirt,root.state(w,r,dirt),2);
                 }
             }
             return true;

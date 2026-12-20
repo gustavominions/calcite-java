@@ -174,7 +174,7 @@ final class TreeDecoration {
             }
             var at=anchor.move(x,y,z); int state=world.state(at);
             if(value(state,"persistent","true")||!valid(state)) continue;
-            int leafState=leaf.get(world,random,at);
+            int leafState=leaf.state(world,random,at);
             int wet=FeatureFacts.property(leafState,"waterlogged",world.facts().fluid(state)==1&&world.facts().fluidSource(state)?"true":"false");
             set(world,leaves,at,wet>=0?wet:leafState);
         }
@@ -183,7 +183,7 @@ final class TreeDecoration {
     private boolean leafAt(FeatureRegion w,WorldgenRandom r,Pos p,Set<Pos> leaves) {
         int old=w.state(p);
         if(value(old,"persistent","true")||!valid(old))return false;
-        int result=leaf.get(w,r,p);
+        int result=leaf.state(w,r,p);
         int wet=FeatureFacts.property(result,"waterlogged",w.facts().fluid(old)==1&&w.facts().fluidSource(old)?"true":"false");
         set(w,leaves,p,wet>=0?wet:result);
         return true;
@@ -317,9 +317,9 @@ final class TreeDecoration {
         for(int x=-radius;x<=radius+(twice?1:0);x++)for(int z=-radius;z<=radius+(twice?1:0);z++) {
             int ax=Math.abs(x),az=Math.abs(z),cut=rhombusCut(x,z,radius,partial,flip);
             if(ax+az>radius*2-cut-2||!(az==0&&radius-ax>=4||ax==0&&radius-az>=4))continue;
-            Pos q=p.move(x,y,z);int expected=leaf.get(w,r,q);
+            Pos q=p.move(x,y,z);int expected=leaf.state(w,r,q);
             if(w.state(q)==expected) {
-                int s=trunk.get(w,r,q),axis=FeatureFacts.property(s,"axis",az==0?"x":"z");
+                int s=trunk.state(w,r,q),axis=FeatureFacts.property(s,"axis",az==0?"x":"z");
                 set(w,leaves,q,axis<0?s:axis);
             }
         }
@@ -554,7 +554,7 @@ final class TreeDecoration {
 
     private void putLog(FeatureRegion world,WorldgenRandom random,Pos at,Set<Pos> positions,String axis) {
         if(!validTrunk(world.state(at))) return;
-        int result=trunk.get(world,random,at);
+        int result=trunk.state(world,random,at);
         int change=axis==null?-1:FeatureFacts.property(result,"axis",axis);
         set(world,positions,at,change<0?result:change);
     }
