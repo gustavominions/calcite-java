@@ -106,6 +106,8 @@ public final class PreparedCohortService {
         default boolean allowBreedingSpawn(String dimension,LiveItemEntities.NaturalSpawn spawn)throws IOException { return true; }
         default List<Transfer> transfers(long tick,List<Player> players)throws IOException { return List.of(); }
         default void transferred(TransferResult result)throws IOException {}
+        /** Observe a committed realm change on the destination owner. */
+        default void changedWorld(Player player,String from)throws IOException {}
         /** Execute an unsigned command for this verified player on the world owner. */
         default Optional<List<byte[]>> command(Player player,String command)throws IOException { return Optional.empty(); }
         /** The live, admitted players at the moment the command is dispatched. */
@@ -310,6 +312,7 @@ public final class PreparedCohortService {
                                     catch(IOException|RuntimeException failure){owner.close();throw failure;}
                                 }
                                 owner.withCohortCollision(box->clearOfPlayers(gates,owner,box));
+                                owner.withCohortRealmChange((from,peer)->afterTick.changedWorld(player(peer),from));
                                 owner.withCohortBlockPlacement((pos,against,state)->{
                                     var source=owner.peerState().orElse(null);
                                     if(source==null)return new PlacementDecision(state,true);
@@ -480,18 +483,20 @@ public final class PreparedCohortService {
                     var live=new ArrayList<PreparedWorldPlay>();
                     for(var slot:gates.snapshot()){
                         if(slot.landing!=null&&(slot.finished||slot.closed||slot.landing.isDone())){
-                            var request=slot.transfer;boolean moved=false;String failure=null;
+                            var request=slot.transfer;boolean moved=false;String failure=null;String from=null;
                             if(slot.finished||slot.closed){slot.landing.cancel(false);failure="player left before transfer";}
                             else try{
                                 var state=slot.owner.peerState().orElse(null);
                                 if(state==null)failure="player is not in Play";
                                 else {
+                                    from=state.dimension();
                                     moved=slot.owner.transferTicketed(request,storageResult(slot.landing),tracking.spawnedFor(state.entity()));
                                     if(moved)tracking.resetSpawned(state.entity());
                                     else failure="transfer is not available for this player";
                                 }
                             }catch(IOException|RuntimeException rejected){failure=Objects.toString(rejected.getMessage(),"transfer failed");}
                             slot.landing=null;slot.transfer=null;
+                            if(moved)slot.owner.publishedRealmChange(from);
                             afterTick.transferred(new TransferResult(request,moved,Optional.ofNullable(failure)));
                         }
                         if(slot.finished){

@@ -168,6 +168,14 @@ public final class ChicoryEndpoint implements AutoCloseable {
         }
     }
 
+    public CalciteV1EndpointSession.Result changedWorld(CalciteV1AdmissionView.Region region,
+            CalciteV1PlayerView players,long subject,long from,long to,CalciteV1JoinQuit.Priority priority,
+            int subscriptions,long tick) {
+        check(State.LOADED);
+        if(session==null)throw new IllegalStateException("no managed session");
+        return session.changedWorld(region,players,subject,from,to,priority,subscriptions,tick);
+    }
+
     public CalciteV1EndpointSession.InteractionResult interactEntity(CalciteV1AdmissionView.Region region,
             CalciteV1PlayerView players, long source, long target, int hand, CalciteV1JoinQuit.Priority priority,
             int subscriptions, boolean cancelled, long tick) {

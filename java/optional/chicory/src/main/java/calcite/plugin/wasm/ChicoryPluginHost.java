@@ -147,6 +147,35 @@ public final class ChicoryPluginHost implements AutoCloseable {
         return List.copyOf(results);
     }
 
+    boolean listensForWorldChange() {
+        return plugins.values().stream().anyMatch(p->p.plan().eventMasks().getOrDefault(8L,0)!=0);
+    }
+
+    public void changedWorld(CalciteV1AdmissionView.Region region,CalciteV1PlayerView players,long subject,
+            long from,long to,long tick) {
+        idle();
+        if(!started||tick<now)throw new IllegalStateException("invalid world change phase");
+        busy=true;
+        try {
+            now=tick;
+            var plans=plugins.values().stream().map(Loaded::plan).toList();
+            var routes=CalciteV1EventRegistration.activeBuiltIns(plans,Set.copyOf(plugins.keySet())).routes(8);
+            for(var route:routes) {
+                var loaded=plugins.get(route.plugin());
+                if(loaded==null)continue;
+                try {
+                    int mask=loaded.plan().eventMasks().get(8L);
+                    loaded.endpoint().changedWorld(region,players,subject,from,to,route.priority(),mask,tick);
+                }catch(RuntimeException failure){
+                    if(failure instanceof CalciteV1WorldBlocks.CommitFailure)throw failure;
+                    plugins.remove(route.plugin());
+                    try{loaded.endpoint().close();}catch(RuntimeException closeFailure){failure.addSuppressed(closeFailure);}
+                    System.err.println("plugin "+route.plugin()+" failed: "+failure);
+                }
+            }
+        }finally{busy=false;}
+    }
+
     boolean listensForInteraction() {
         return plugins.values().stream().anyMatch(p -> p.plan().eventMasks().getOrDefault(13L, 0) != 0);
     }

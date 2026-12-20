@@ -360,6 +360,19 @@ public final class ChicoryCohortRuntime implements PreparedCohortService.AfterTi
     @Override public List<PreparedCohortService.Transfer> transfers(long tick,
             List<PreparedCohortService.Player> players) throws IOException { return next.transfers(tick, players); }
     @Override public void transferred(PreparedCohortService.TransferResult result) throws IOException { next.transferred(result); }
+
+    @Override public void changedWorld(PreparedCohortService.Player player,String from)throws IOException {
+        var prior=online.get(player.id());
+        if(host!=null&&prior!=null&&prior.entity()==player.entity()&&!from.equals(player.dimension())){
+            online.put(player.id(),player);
+            var previous=worlds.get(from);var destination=worlds.get(player.dimension());
+            if(previous!=null&&destination!=null&&host.listensForWorldChange()){
+                var region=CalciteV1AdmissionView.Region.forOwner(0,destination);
+                host.changedWorld(region,view(Set.of()),handle(player.id()),previous,destination,tick);
+            }
+        }
+        next.changedWorld(player,from);
+    }
     @Override public Optional<List<byte[]>> command(PreparedCohortService.Player player, String command) throws IOException {
         return command(player,command,List.of());
     }

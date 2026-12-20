@@ -198,6 +198,32 @@ public final class CalciteV1EndpointSession implements AutoCloseable {
         return new JoinQuitResult(result, changed, Optional.ofNullable(changed ? edits.message() : message));
     }
 
+    /** Observe a settled world change with the player lent by the destination region. */
+    public Result changedWorld(CalciteV1AdmissionView.Region region,CalciteV1PlayerView directory,
+            long subject,long from,long to,CalciteV1JoinQuit.Priority priority,int subscriptions,long tick) {
+        require(State.LOADED);
+        var player=Objects.requireNonNull(directory).session(CalciteV1.Scope.REGION.code(),subject);
+        if(player==null||player.departing()||!Objects.requireNonNull(region).owns(player)
+                ||to!=region.world()||from==to||!new CalciteV1.Handle(from).isKind(CalciteV1WorldView.WORLD_KIND))
+            throw new IllegalArgumentException("world change is not owned by the destination region");
+        var fields=new java.util.LinkedHashMap<String,NbtCodec.Tag>();
+        // Native JavaHashMap order: from in bucket 10, to in 11, player in 15.
+        fields.put("from",new NbtCodec.LongTag(from));
+        fields.put("to",new NbtCodec.LongTag(to));
+        fields.put("player",new NbtCodec.LongTag(subject));
+        byte[] input;
+        try {input=NbtCodec.writeNetwork(new NbtCodec.CompoundTag(fields));}
+        catch(IOException impossible){throw new IllegalStateException("fixed-size world change payload",impossible);}
+        var event=new CalciteV1Core.EventState(){
+            @Override public byte[] input(){return input;}
+            @Override public int set(String name,byte[] memory,long pointer,long length){
+                return fields.containsKey(name)?-10:-9;
+            }
+        };
+        return run(Phase.CALL,0,CalciteV1EventRegistration.target(8,priority,subscriptions),input,hooks.call(),
+                null,tick,new RegionBinding(directory,new CalciteV1AdmissionView(region,null),event));
+    }
+
     /** Dispatch a use on a peer or an owner-captured resident before applying its effects. */
     public InteractionResult interactEntity(CalciteV1AdmissionView.Region region, CalciteV1PlayerView directory,
             long source, long subject, int hand, CalciteV1JoinQuit.Priority priority,

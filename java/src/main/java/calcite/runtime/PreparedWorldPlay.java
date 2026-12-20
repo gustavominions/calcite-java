@@ -100,6 +100,10 @@ public final class PreparedWorldPlay implements AutoCloseable {
     private SavedRecipes savedRecipes; // Assigned only on the storage lane, before publishing this owner.
     private PreparedSavedRecipeBook savedRecipeBook; // Owner-only.
     private PreparedLocalPresence localPresence; // Configured only before local admission.
+    @FunctionalInterface interface RealmChange {
+        void published(String from,PeerState player)throws IOException;
+    }
+    private RealmChange realmChange;
     private PeerInput peerInput;
     private TrackedOutput trackedOutput;
     private java.util.function.BiConsumer<PeerState,byte[]> peerSound;
@@ -824,6 +828,18 @@ public final class PreparedWorldPlay implements AutoCloseable {
         commandTree=Objects.requireNonNull(tree);
     }
 
+    void withCohortRealmChange(RealmChange callback){
+        if(peerUsed.get()||realmChange!=null)throw new IllegalStateException("cohort realm change already bound");
+        realmChange=Objects.requireNonNull(callback);
+    }
+
+    void publishedRealmChange(String from)throws IOException {
+        bindOwner();
+        if(realmChange==null)return;
+        var peer=peerState().orElse(null);
+        if(peer!=null&&!peer.dimension().equals(from))realmChange.published(from,peer);
+    }
+
     void withCohortInput(PeerInput input){
         if(peerUsed.get())throw new IllegalStateException("cohort input must be installed before admission");
         peerInput=Objects.requireNonNull(input);
@@ -947,6 +963,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
         packets.add(PlayWorldPackets.writeChunkCenter(new PlayWorldPackets.ChunkCenter(pos.x()>>4,pos.z()>>4)));
         vitals.revive(prepared.keepInventory());
         packets.add(vitals.experiencePacket());packets.add(vitals.healthPacket());packets.add(stockInventory.contentPacket());
+        String from=currentDimension(entry.join().dimension());
         if(!play.respawnTicketed(target,collision,global.dimension(),destination,
                 new AuthoritativeMovement.Angles(spawn.yaw(),spawn.pitch()),packets))
             throw new IOException("respawn owner unavailable");
@@ -959,6 +976,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
         if(snowballTracker!=null)snowballTracker.reset();
         if(residentMobTracker!=null)residentMobTracker.reset();
         experiencePickupDelay=0;
+        publishedRealmChange(from);
     }
 
     private LiveItemTransfers itemTransfers(){

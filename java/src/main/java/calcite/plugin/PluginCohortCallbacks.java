@@ -49,6 +49,10 @@ public final class PluginCohortCallbacks implements PreparedCohortService.AfterT
         next.transferred(result);
     }
 
+    @Override public void changedWorld(PreparedCohortService.Player player,String from)throws IOException {
+        next.changedWorld(player,from);
+    }
+
     @Override public Optional<List<byte[]>> command(PreparedCohortService.Player player, String command) throws IOException {
         return next.command(player, command);
     }
