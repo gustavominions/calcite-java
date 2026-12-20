@@ -91,8 +91,10 @@ jobs:
         shell: pwsh
         run: |
           if (-not $IsWindows) { throw 'Native Windows runner required' }
+          $java = Join-Path $env:JAVA_HOME 'bin/java.exe'
+          if (-not (Test-Path -LiteralPath $java -PathType Leaf)) { throw "Missing Java launcher: $java" }
           python java/tools/parity_inventory.py --reference faf2c24c `
-            --upstream .native-reference --classes java/target/classes `
+            --java "$java" --upstream .native-reference --classes java/target/classes `
             --native-adapter target/calcite-native.exe --native-receipt target/calcite-native.exe.json `
             --vanilla-bundle .native-reference/oracle/jars/server-26.4.1.jar `
             --experimental-world-folder --filefix-post-layout-slice `

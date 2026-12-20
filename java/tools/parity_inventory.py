@@ -368,7 +368,8 @@ def main():
     parser.add_argument("--upstream", required=True, type=Path)
     parser.add_argument("--classes", type=Path, default=Path("target/jdk-build/classes"))
     home = os.environ.get("JAVA_HOME")
-    parser.add_argument("--java", default=str(Path(home) / "bin" / "java") if home else "java")
+    java_executable = "java.exe" if platform.system() == "Windows" else "java"
+    parser.add_argument("--java", default=str(Path(home) / "bin" / java_executable) if home else "java")
     parser.add_argument("--probe", action="append", help="A probe to run; remaining cases still appear as not selected")
     parser.add_argument("--experimental-command-parse", action="store_true", help="Explicit incomplete syntax-only command grammar")
     parser.add_argument("--experimental-block-entity", action="store_true",
