@@ -376,6 +376,25 @@ public final class StockPlayInventoryOwner {
         check();
         return encode(() -> PlayContainerPackets.writeContent(initialContent(), items.stockMapCodec()));
     }
+    boolean receiveHandSwap(byte[] body,calcite.game.AuthoritativeMovement.Snapshot motion,Runnable stopUsing)
+            throws ProtocolException {
+        check();
+        int action=calcite.wire.PlayBlockActionPackets.readAction(body).action();
+        if(action!=calcite.game.PlayerDigging.Action.SWAP_ITEM_WITH_OFFHAND.ordinal())return false;
+        if(!ready.getAsBoolean()||!motion.loaded()||motion.awaitingTeleport()||!motion.profile().body().alive()
+                ||motion.profile().mode()==calcite.game.AuthoritativeMovement.Mode.SPECTATOR)return true;
+        int hand=36+selected,offhand=45;
+        var main=inventory.menuSlot(hand);
+        var off=inventory.menuSlot(offhand);
+        int mainPick=inventory.bundlePick(hand),offPick=inventory.bundlePick(offhand);
+        inventory.setMenuSlot(offhand,main);
+        inventory.pickBundleItem(offhand,mainPick);
+        inventory.setMenuSlot(hand,off);
+        inventory.pickBundleItem(hand,offPick);
+        if(stopUsing!=null)stopUsing.run();
+        return true;
+    }
+
     /** The client predicts a valid hotbar selection. Invalid slots leave the owner untouched. */
     void select(byte[] body, calcite.game.AuthoritativeMovement.Snapshot motion) throws ProtocolException {
         check();

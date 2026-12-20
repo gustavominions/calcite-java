@@ -64,6 +64,8 @@ final class PlayItemUseIngress {
         return true;
     }
 
+    void stopUsing() { check(); use.stop(); }
+
     /** This route owns the player's cooldown clock for the bound session. */
     void tick() {
         check();

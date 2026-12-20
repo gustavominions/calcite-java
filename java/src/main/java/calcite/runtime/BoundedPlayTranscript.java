@@ -861,6 +861,8 @@ public final class BoundedPlayTranscript {
                 }
                 else if(s.blockUse!=null&&LiveBlockUseIngress.supports(id))s.blockUse.receive(packet,outputs::add,s.view::sent);
                 else if(s.stockOwner!=null&&id==calcite.wire.PlayBlockActionPackets.ACTION_PACKET_ID
+                        &&s.stockOwner.receiveHandSwap(packet,s.motion.snapshot(),s.itemUse==null?null:s.itemUse::stopUsing)){}
+                else if(s.stockOwner!=null&&id==calcite.wire.PlayBlockActionPackets.ACTION_PACKET_ID
                         &&isStockDrop(packet)){
                     var request=calcite.wire.PlayBlockActionPackets.readAction(packet);
                     var motion=s.motion.snapshot();
