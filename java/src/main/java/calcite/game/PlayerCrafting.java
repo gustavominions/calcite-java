@@ -148,12 +148,16 @@ public final class PlayerCrafting<S> {
     static boolean resultHotkey(int button) { return button >= 0 && button < PlayerInventory.HOTBAR_SLOTS; }
 
     /**
-     * Take a complete result and consume one item per matched cell. Shift-click repeats while
-     * space remains. Each iteration plans the full mutation before changing live slots.
+     * Take a complete result and consume one item per matched cell. Quick move and ctrl+q
+     * repeat for the same item. Each iteration plans the mutation before changing live slots.
      */
     public ActionOutcome take(Input input, int button) {
-        int hotbar = -1;
-        if (input == Input.SWAP) {
+        int hotbar = -1, throwAmount = 0;
+        boolean throwing = input == Input.THROW;
+        if (throwing) {
+            if ((button!=0&&button!=1)||!stockLayout()) return ActionOutcome.UNSUPPORTED;
+            if (world.carried() != null) return ActionOutcome.DONE;
+        } else if (input == Input.SWAP) {
             if (!resultHotkey(button)) return ActionOutcome.UNSUPPORTED;
             if (!stockLayout()) return ActionOutcome.UNSUPPORTED;
             hotbar = stockMenuSlot(button);
@@ -161,7 +165,8 @@ public final class PlayerCrafting<S> {
         } else if ((input != Input.PICKUP && input != Input.QUICK_MOVE) || (button != 0 && button != 1)) {
             return ActionOutcome.UNSUPPORTED;
         }
-        for (int iteration = 0; iteration < 64; iteration++) {
+        int iterations = throwing ? 99 : 64;
+        for (int iteration = 0; iteration < iterations; iteration++) {
             var next = snapshot();
             var match = match(next);
             if (match == null || !world.mayPickup(0)) break;
@@ -173,7 +178,12 @@ public final class PlayerCrafting<S> {
             // ResultContainer takes the whole result; removeCount sees the requested half.
             if (input == Input.PICKUP && button == 1 && cursor == null)
                 counted = counted / 2 + counted % 2;
-            if (hotbar >= 0) {
+            if (throwing) {
+                if (!world.sameStack(next.get(0), result) || !world.fitsItemEntity(result)) break;
+                // result slot gives its whole stack but counts no more than the original request.
+                if (iteration == 0) throwAmount = button == 0 ? 1 : counted;
+                counted = Math.min(throwAmount, counted);
+            } else if (hotbar >= 0) {
                 // A result cannot swap out a resident hotbar stack or be taken before it is shown.
                 if (next.get(hotbar) != null || !world.sameStack(next.get(0), result)
                         || !world.mayPlace(hotbar, result)
@@ -208,7 +218,7 @@ public final class PlayerCrafting<S> {
                     }
                 }
             }
-            if (!fits) break;
+            if (!fits || throwing && !world.commitCraftingThrow(result)) break;
             for (int n = 1; n < layout.slotCount(); n++) {
                 if (!world.sameStack(world.slot(n), next.get(n))) {
                     world.setSlot(n, next.get(n));
@@ -221,8 +231,9 @@ public final class PlayerCrafting<S> {
             world.crafted(result,counted);
             if (receipt != null) receipt.accept(usedGrid);
             refresh();
-            if (input != Input.QUICK_MOVE) break;
-            // quick move repeats only for the same item, even if the patch changes.
+            if (throwing) world.craftingThrown(result);
+            if (input != Input.QUICK_MOVE && !(throwing && button == 1)) break;
+            // repeat only for the same item, even if the patch changes.
             S preview = world.slot(0);
             if (preview == null || !world.sameItem(preview, result)) break;
         }

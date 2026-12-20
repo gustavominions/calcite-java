@@ -651,6 +651,8 @@ public final class StockPlayInventoryOwner {
         @Override public boolean mayQuickCraft(int n, Stack stack) { return mayPlace(n, stack); }
         @Override public boolean fitsItemEntity(Stack stack) { return canThrow(); }
         @Override public boolean commitCursorThrow(Stack stack) { return throwCursor(stack); }
+        @Override public boolean commitCraftingThrow(Stack stack) { return throwCursor(stack); }
+        @Override public void craftingThrown(Stack stack) { countDrop(stack); }
         @Override public void cursorThrown(Stack stack) { countDrop(stack); }
         @Override public boolean commitSlotThrow(int slot,Stack before,Stack taken,Stack remainder) {
             return throwSlot(this,slot,before,taken,remainder);
@@ -773,6 +775,8 @@ public final class StockPlayInventoryOwner {
         @Override public PlayerInventory.Equipment quickMoveEquipment(Stack stack) { return StockEquipmentSlots.preferred(stack); }
         @Override public boolean fitsItemEntity(Stack stack) { return canThrow(); }
         @Override public boolean commitCursorThrow(Stack stack) { return throwCursor(stack); }
+        @Override public boolean commitCraftingThrow(Stack stack) { return throwCursor(stack); }
+        @Override public void craftingThrown(Stack stack) { countDrop(stack); }
         @Override public void cursorThrown(Stack stack) { countDrop(stack); }
         @Override public boolean commitSlotThrow(int slot,Stack before,Stack taken,Stack remainder) {
             return throwSlot(this,slot,before,taken,remainder);

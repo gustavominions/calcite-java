@@ -92,6 +92,10 @@ public final class InventoryMenu<S> {
             throwFromSlot(slot, taken);
             return true;
         }
+        /** Reserve a physical craft-result throw without mutating the crafting grid. */
+        default boolean commitCraftingThrow(S stack) { return false; }
+        /** The craft-result throw and its grid mutation both committed. */
+        default void craftingThrown(S stack) {}
         /** The physical throw and its cursor removal both committed. */
         default void cursorThrown(S stack) {}
         default void taken(int n, S stack) {}
@@ -349,7 +353,7 @@ public final class InventoryMenu<S> {
         }
         // Native ends an active drag before any other input or menu-specific callback can act.
         if (crafting != null && h.slot() == 0
-                && (h.input() == Input.PICKUP || h.input() == Input.QUICK_MOVE
+                && (h.input() == Input.PICKUP || h.input() == Input.QUICK_MOVE || h.input() == Input.THROW
                     || h.input() == Input.SWAP && PlayerCrafting.resultHotkey(h.button())))
             return crafting.take(h.input(), h.button());
         ActionOutcome specific = world.overrideClick(h);
