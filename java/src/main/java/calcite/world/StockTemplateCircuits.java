@@ -21,8 +21,28 @@ final class StockTemplateCircuits {
                     world.schedule(false,FeatureFacts.blockId(state),pos,0);
                 yield state;
             }
+            case "RepeaterBlock" -> repeater(world,pos,state,d,neighbor);
             case "ComparatorBlock" -> d==0&&!world.facts().sturdyRigid(neighbor,1)?FeatureRegion.AIR:state;
             default -> state;
+        };
+    }
+
+    private static int repeater(FeatureRegion world,Pos pos,int state,int d,int neighbor) {
+        if(d==0&&!world.facts().sturdyRigid(neighbor,1))return FeatureRegion.AIR;
+        boolean eastWest=is(state,"facing","east")||is(state,"facing","west");
+        if(d>=2&&(d>=4)==eastWest)return state;
+        int side=is(state,"facing","north")?5:is(state,"facing","east")?3:is(state,"facing","south")?4:2;
+        boolean right=diodePowers(world,pos,side),left=diodePowers(world,pos,side^1);
+        return FeatureFacts.property(state,"locked",Boolean.toString(right||left));
+    }
+
+    private static boolean diodePowers(FeatureRegion world,Pos pos,int side) {
+        Pos at=step(pos,side);int state=world.state(at);
+        if(!is(state,"powered","true")||!is(state,"facing",FeaturePredicates.direction(side)))return false;
+        return switch(FeatureFacts.block(state)) {
+            case "minecraft:repeater" -> true;
+            case "minecraft:comparator" -> world.comparatorOutput(at)>0;
+            default -> false;
         };
     }
 

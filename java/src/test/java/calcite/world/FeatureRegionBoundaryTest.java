@@ -1,6 +1,9 @@
 package calcite.world;
 
 import calcite.test.StandaloneSkip;
+import calcite.wire.NbtCodec.ByteTag;
+import calcite.wire.NbtCodec.CompoundTag;
+import calcite.wire.NbtCodec.IntTag;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.util.HexFormat;
@@ -39,6 +42,20 @@ public final class FeatureRegionBoundaryTest {
             throw new AssertionError("outside writes must not touch block storage or prime heightmaps");
         if(region.set(new FeatureRegion.Pos(32,0,0),bell,2)||region.poiChanges().size()!=2)
             throw new AssertionError("outside the nine chunks, no side effects");
+
+        var diode=new FeatureRegion.Pos(4,-8,4);var side=diode.move(1,0,0);
+        int repeater=FeatureFacts.property(SurfaceAssets.state("minecraft:repeater"),"facing","north");
+        int comparator=FeatureFacts.property(FeatureFacts.property(SurfaceAssets.state("minecraft:comparator"),"facing","east"),"powered","true");
+        region.set(side,comparator,2);
+        int locked=FeatureFacts.property(repeater,"locked","true");
+        if(StockTemplateCircuits.update(region,diode,repeater,4,FeatureRegion.AIR,"RepeaterBlock")==locked)
+            throw new AssertionError("pending comparator powered its neighbor");
+        region.templateEntity(side,comparator,new CompoundTag(Map.of("OutputSignal",new IntTag(7))),0);
+        if(StockTemplateCircuits.update(region,diode,repeater,4,FeatureRegion.AIR,"RepeaterBlock")!=locked)
+            throw new AssertionError("saved comparator output did not lock its neighbor");
+        region.templateEntity(side,comparator,new CompoundTag(Map.of("OutputSignal",new ByteTag((byte)7))),0);
+        if(StockTemplateCircuits.update(region,diode,locked,4,FeatureRegion.AIR,"RepeaterBlock")==locked)
+            throw new AssertionError("non-int comparator output held the lock");
 
         var seq=Map.of("feature",Map.of("type","minecraft:sequence","features",List.of(simple("magma_block"),
                 simple("beehive"))),"placement",List.of());

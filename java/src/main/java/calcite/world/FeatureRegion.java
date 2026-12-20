@@ -360,6 +360,16 @@ final class FeatureRegion {
         return c!=null&&c.blockEntities.containsKey(p)&&FeatureFacts.block(state(p)).equals(block);
     }
 
+    int comparatorOutput(Pos p) {
+        var c=resolve(p.x,p.z);
+        if(c==null)return 0;
+        var stored=c.blockEntities.get(p);
+        if(stored!=null&&stored.real&&stored.data instanceof CompoundTag data
+                &&data.children().get("id") instanceof StringTag id&&id.value().equals("minecraft:comparator")
+                &&data.children().get("OutputSignal") instanceof IntTag signal)return signal.value();
+        return 0;
+    }
+
     boolean occupiedWorldgenHive(Pos p) {
         var c=resolve(p.x,p.z);
         if(c==null)return false;
