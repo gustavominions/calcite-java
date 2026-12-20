@@ -38,14 +38,19 @@ public final class StockPlayInventoryOwner {
     private int selected;
     private PlayerStatistics statistics;
 
-    void bindCraftStatistics(PlayerStatistics stats) {
+    void bindStatistics(PlayerStatistics stats) {
         check();
-        if(statistics!=null)throw new IllegalStateException("craft statistics already bound");
+        if(statistics!=null)throw new IllegalStateException("player statistics already bound");
         statistics=Objects.requireNonNull(stats);
     }
 
     private void countCraft(Stack result,int counted) {
         if(statistics!=null&&counted>0)statistics.award("minecraft:crafted",StockItemData.name(result.item()),counted);
+    }
+
+    void countPickup(int item,int count) {
+        check();
+        if(statistics!=null)statistics.award("minecraft:picked_up",StockItemData.name(item),count);
     }
 
     private java.util.function.Supplier<LiveItemTransfers> transfers;

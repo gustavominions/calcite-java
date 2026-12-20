@@ -725,6 +725,8 @@ public final class PreparedWorldPlay implements AutoCloseable {
             var packets=new ArrayList<byte[]>();
             inventory.broadcastCommandInventory(packets::add);
             changes.put(pickup.serial(),List.copyOf(packets));
+            // The completion is not emitted for a partial transfer (CAL-1109).
+            inventory.countPickup(pickup.itemId(),pickup.amount());
         });
         return changes;
     }

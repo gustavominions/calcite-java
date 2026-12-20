@@ -7,6 +7,7 @@ import calcite.game.PlayerInventory;
 import calcite.game.Vec3;
 import calcite.wire.PlayEntityPackets;
 import calcite.wire.PlayContainerPackets;
+import calcite.wire.PlayStatsPackets;
 import calcite.wire.ScalarItemStacks;
 import calcite.wire.PlayItemEntityPackets;
 import calcite.wire.PlayItemEntityPackets.Take;
@@ -105,6 +106,8 @@ public final class LiveItemPickupPresentationTest {
     private static void checkCollectorMenu(LiveItemEntities world,int apple)throws Exception {
         var owner=new StockPlayInventoryOwner(null,0,()->true);
         owner.ingress().attach();
+        var stats=new PlayerStatistics(false);
+        owner.bindStatistics(stats);
         var collector=new LiveItemTracker(1,64);
         var watcher=new LiveItemTracker(1,64);
         var one=new Stack(apple,1,List.of());
@@ -114,6 +117,8 @@ public final class LiveItemPickupPresentationTest {
         var unseen=world.drop(null,one,POSITION,ZERO,0).orElseThrow();
         var changes=PreparedWorldPlay.collectItems(world,PLAYER,COLLECTOR,CONTACT,owner);
         equal(changes.size(),2);
+        var appleStat=StatisticRegistry.VANILLA_26_4_1.find("minecraft:picked_up","minecraft:apple").orElseThrow();
+        equal(stats.takeAward().stats(),List.of(new PlayStatsPackets.Stat(PlayStatsPackets.Kind.PICKED_UP,appleStat.value(),2)));
         var packets=collector.refresh(world.views(),world.pickups(),POSITION,p->true,changes);
         equal(packets.size(),4);
         equal(PlayItemEntityPackets.readTake(packets.get(0)),new Take(first.entity(),COLLECTOR,1));
@@ -136,10 +141,16 @@ public final class LiveItemPickupPresentationTest {
         equal(collector.refresh(world.views(),world.pickups(),POSITION,p->true,changes).size(),0);
         equal(owner.inventory().slot(0,0).count(),64);
         equal(world.views().getFirst().stack().count(),1);
+        equal(stats.takeAward().stats().size(),0);
+        equal(PreparedWorldPlay.collectItems(world,PLAYER,COLLECTOR,CONTACT,owner).size(),0);
+        equal(stats.takeAward().stats().size(),0);
         owner.inventory().setSlot(1,0,null);
         changes=PreparedWorldPlay.collectItems(world,PLAYER,COLLECTOR,CONTACT,owner);
         equal(changes.size(),1);
         equal(collector.refresh(world.views(),world.pickups(),POSITION,p->true,changes).size(),4);
+        equal(stats.takeAward().stats(),List.of(new PlayStatsPackets.Stat(PlayStatsPackets.Kind.PICKED_UP,appleStat.value(),3)));
+        equal(PreparedWorldPlay.collectItems(world,PLAYER,COLLECTOR,CONTACT,owner).size(),0);
+        equal(stats.takeAward().stats().size(),0);
     }
 
     private static void checkMergeAfterPartial(LiveItemEntities world,Stack apple)throws Exception {

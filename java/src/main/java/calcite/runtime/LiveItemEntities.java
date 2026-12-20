@@ -73,7 +73,7 @@ public final class LiveItemEntities {
             this(entity,uuid,position,velocity,yaw,onGround,stack,stack,0,false);
         }
     }
-    record Pickup(long serial,UUID uuid,int entity,int collector,int amount) {}
+    record Pickup(long serial,UUID uuid,int entity,int collector,int amount,int itemId) {}
     @FunctionalInterface interface PickupDispatch { void complete(Pickup pickup)throws ProtocolException; }
     private static final class Item {
         final int entity;
@@ -641,7 +641,7 @@ public final class LiveItemEntities {
                 if (item.data.removed()){
                     items.remove(item.uuid);
                     if(collector>=0){
-                        var pickup=new Pickup(++pickupSerial,item.uuid,item.entity,collector,stack.count());
+                        var pickup=new Pickup(++pickupSerial,item.uuid,item.entity,collector,stack.count(),stack.item());
                         pickups.addLast(pickup);
                         if(pickups.size()>4096)pickups.removeFirst();
                         dispatch.complete(pickup);

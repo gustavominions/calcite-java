@@ -22,7 +22,7 @@ public final class StockCraftStatisticsTest {
     public static void main(String[] args)throws Exception {
         var stats=new PlayerStatistics(false);
         var inventory=new StockPlayInventoryOwner(null,0,()->true);
-        inventory.bindCraftStatistics(stats);
+        inventory.bindStatistics(stats);
         inventory.ingress().attach();
         inventory.inventory().setMenuSlot(1,stack("oak_log",2));
         player(inventory,0,1,Input.PICKUP);
@@ -43,7 +43,7 @@ public final class StockCraftStatisticsTest {
 
         var benchStats=new PlayerStatistics(false);
         var bench=new StockPlayInventoryOwner(null,0,()->true);
-        bench.bindCraftStatistics(benchStats);
+        bench.bindStatistics(benchStats);
         bench.inventory().setMenuSlot(36,stack("birch_log",3));
         require(bench.openTable(()->true,ignored->{}),"open table");
         table(bench,37,0,Input.PICKUP);
@@ -58,7 +58,7 @@ public final class StockCraftStatisticsTest {
 
         var rejected=new StockPlayInventoryOwner(null,0,()->false);
         var rejectedStats=new PlayerStatistics(false);
-        rejected.bindCraftStatistics(rejectedStats);
+        rejected.bindStatistics(rejectedStats);
         rejected.ingress().attach();
         rejected.inventory().setMenuSlot(1,stack("oak_log",1));
         player(rejected,0,0,Input.QUICK_MOVE);
