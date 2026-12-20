@@ -25,7 +25,9 @@ import java.nio.file.Path;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -94,8 +96,8 @@ public final class ResidentDeathLifecycleTest {
 
     private static void checkNoAi(Path directory,PinnedVanillaRegistrySnapshot registry)throws Exception {
         var store=new ItemEntityAnvil(directory);
-        var chicken=new UUID(4,3);
-        var cow=new UUID(4,4);
+        var chicken=new UUID(14,3);
+        var cow=new UUID(14,4);
         var fields=new LinkedHashMap<String,Tag>(row(chicken,false).children());
         fields.put("id",new StringTag("minecraft:chicken"));
         fields.put("Health",new FloatTag(4));
@@ -110,10 +112,20 @@ public final class ResidentDeathLifecycleTest {
         fields.put("Glowing",new LongTag(1));
         fields.put("HurtTime",new IntTag(2));
         fields.put("EggLayTime",new IntTag(1));
-        var styled=new CompoundTag(java.util.Map.of("text",new StringTag("Daisy"),"color",new StringTag("gold")));
-        var second=new LinkedHashMap<String,Tag>(protectedMob(cow,"minecraft:cow",4.5,false,0).children());
-        second.put("CustomName",styled);
-        store.initializeIfAbsent(COLUMN,List.of(new CompoundTag(fields),new CompoundTag(second)),1,()->{});
+        var suffix=new StringTag(" Bell");
+        var styled=new CompoundTag(Map.of("text",new StringTag("Daisy"),"color",new StringTag("gold"),
+                "bold",new IntTag(1),"extra",new ListTag(10,List.of(new CompoundTag(Map.of("text",suffix))))));
+        var canonical=new CompoundTag(Map.of("text",new StringTag("Daisy"),"color",new StringTag("gold"),
+                "bold",new ByteTag((byte)1),"extra",new ListTag(8,List.of(suffix))));
+        var styledField=new PlayEntityMetadata.Field(2,new PlayEntityMetadata.OptionalComponent(Optional.of(canonical)));
+        var second=namedRow(cow,4.5,styled);
+        var hovering=new UUID(14,5);
+        var interactive=new CompoundTag(Map.of("text",new StringTag("Note"),"hover_event",new CompoundTag(
+                Map.of("action",new StringTag("show_text"),"value",new StringTag("Hidden note")))));
+        var dynamic=new UUID(14,6);
+        var selector=new CompoundTag(Map.of("selector",new StringTag("@s")));
+        store.initializeIfAbsent(COLUMN,List.of(new CompoundTag(fields),second,namedRow(hovering,6.5,interactive),
+                namedRow(dynamic,7.5,selector)),1,()->{});
         var owner=owner(store);
         owner.activate(COLUMN);
         var tracker=new LiveResidentMobTracker(registry);
@@ -125,7 +137,9 @@ public final class ResidentDeathLifecycleTest {
                 new PlayEntityMetadata.Field(2,new PlayEntityMetadata.OptionalComponent(java.util.Optional.of(name))),
                 new PlayEntityMetadata.Field(3,new PlayEntityMetadata.Flag(true)),
                 new PlayEntityMetadata.Field(4,new PlayEntityMetadata.Flag(true))));
-        equal(PlayEntityMetadata.read(seen.getLast()).fields().stream().anyMatch(f->f.slot()==2),false);
+        equal(PlayEntityMetadata.read(seen.get(3)).fields().contains(styledField),true);
+        equal(PlayEntityMetadata.read(seen.get(5)).fields().stream().anyMatch(f->f.slot()==2),false);
+        equal(PlayEntityMetadata.read(seen.get(7)).fields().stream().anyMatch(f->f.slot()==2),false);
         owner.tick(List.of(),1,2);
         owner.flush(2,()->{});
         equal(field(store,chicken,"HurtTime"),new IntTag(2));
@@ -139,7 +153,9 @@ public final class ResidentDeathLifecycleTest {
         equal(field(store,chicken,"HurtTime"),new ShortTag((short)1));
         equal(field(store,chicken,"CustomName"),name);
         for(var flag:List.of("CustomNameVisible","Silent","Glowing"))equal(field(store,chicken,flag),new ByteTag((byte)1));
-        equal(field(store,cow,"CustomName"),styled);
+        equal(field(store,cow,"CustomName"),canonical);
+        equal(field(store,hovering,"CustomName"),interactive);
+        equal(field(store,dynamic,"CustomName"),selector);
         equal(body.eggSound(),null);
         equal(owner.views().getFirst().stack().item(),StockItemData.id("minecraft:egg"));
         equal(owner.views().size(),1);
@@ -147,6 +163,14 @@ public final class ResidentDeathLifecycleTest {
         reopened.activate(COLUMN);
         equal(reopened.mobViews().getFirst().flags(),(byte)3);
         equal(reopened.mobViews().getFirst().position(),POSITION);
+        var after=new LiveResidentMobTracker(registry).refresh(reopened.mobViews(),reopened.mobDeaths(),POSITION,c->true);
+        equal(PlayEntityMetadata.read(after.get(3)).fields().contains(styledField),true);
+    }
+
+    private static CompoundTag namedRow(UUID id,double x,Tag name)throws Exception {
+        var fields=new LinkedHashMap<String,Tag>(protectedMob(id,"minecraft:cow",x,false,0).children());
+        fields.put("CustomName",name);
+        return new CompoundTag(fields);
     }
 
     private static void checkNoGravity(Path directory,PinnedVanillaRegistrySnapshot registry)throws Exception {

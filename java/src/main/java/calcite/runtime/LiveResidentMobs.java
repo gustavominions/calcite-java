@@ -7,6 +7,7 @@ import calcite.game.EntityNumbers;
 import calcite.game.SheepGrazing;
 import calcite.game.Vec3;
 import calcite.wire.NbtCodec.*;
+import calcite.wire.StockItemLabel;
 import calcite.world.ChunkPos;
 import calcite.world.WorldgenRandom;
 import java.io.IOException;
@@ -27,14 +28,17 @@ final class LiveResidentMobs {
                 float health,boolean noGravity,byte flags,int color,boolean sheared,boolean ageLocked,boolean baby,long hearts,long grazing,
                 long growthSequence,List<AnimalGrowth.Particle> growthParticles,
                 long eggSequence,LiveItemEntities.ResidentSound eggSound,Appearance appearance,Presentation presentation) {}
-    record Presentation(StringTag name,boolean visible,boolean silent,boolean glowing) {
+    record Presentation(Tag name,boolean visible,boolean silent,boolean glowing) {
         static Presentation load(Map<String,Tag> fields) {
-            var name=fields.get("CustomName");
-            if(name instanceof CompoundTag compound&&compound.children().size()==1)
-                name=compound.children().get("text");
-            var literal=name instanceof StringTag text&&text.value().length()<=16384?text:null;
-            return new Presentation(literal,EntityNumbers.byteOr(fields.get("CustomNameVisible"),0)!=0,
+            return new Presentation(savedName(fields.get("CustomName")),EntityNumbers.byteOr(fields.get("CustomNameVisible"),0)!=0,
                     EntityNumbers.byteOr(fields.get("Silent"),0)!=0,EntityNumbers.byteOr(fields.get("Glowing"),0)!=0);
+        }
+        private static Tag savedName(Tag name) {
+            if(name instanceof CompoundTag compound&&compound.children().size()==1
+                    &&compound.children().get("text") instanceof StringTag text)name=text;
+            if(name instanceof StringTag text)return text.value().length()<=16384?text:null;
+            var styled=StockItemLabel.project(name);
+            return styled!=null&&styled.error()==null?styled.tag():null;
         }
         void save(Map<String,Tag> fields) {
             if(name!=null)fields.put("CustomName",name);
