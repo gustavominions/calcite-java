@@ -115,7 +115,14 @@ final class WorldTimeFiles {
         var fields=new LinkedHashMap<>(old.children());
         clocks.pack().children().forEach((name,value)->{
             var next=(CompoundTag)value;
-            if(fields.get(name) instanceof CompoundTag prior) {
+            Tag oldState=fields.get(name);
+            // The loader accepts both vanilla aliases; save the same entry under its canonical key.
+            if(oldState==null) {
+                String bare=name.substring("minecraft:".length());
+                oldState=fields.remove(bare);
+                if(oldState==null)oldState=fields.remove(":"+bare);
+            }
+            if(oldState instanceof CompoundTag prior) {
                 var state=new LinkedHashMap<>(prior.children());
                 for(String key:List.of("total_ticks","partial_tick","rate","paused"))state.remove(key);
                 state.putAll(next.children());
