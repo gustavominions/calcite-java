@@ -557,7 +557,8 @@ public final class PreparedCohortService {
                             selected.landing=storage.submit(()->owner.prepareTicketedLanding(request));
                         }
                     }
-                    tracking.tickPlayerList(live);
+                    finishChunkBarrier(()->tracking.tickPlayerList(live),live,
+                            owner->worldFactory!=null&&afterTick.allowPlayer(owner.peerId()),PreparedWorldPlay::sendChunksAtBarrier);
                     if(!afterTick.continuePlaying(number,List.copyOf(players)))current.requestStop();
                     else if(number>=policy.tickBudget())throw new IOException("cohort tick budget exhausted");
                     else if(worldFactory!=null){
@@ -618,6 +619,14 @@ public final class PreparedCohortService {
     }
 
     /** Save each detached player in admission order before the shared world flush (CAL-1416). */
+    @FunctionalInterface interface BeforeChunks {void run()throws IOException;}
+
+    static <Peer> void finishChunkBarrier(BeforeChunks listPhase,List<Peer> peers,
+            java.util.function.Predicate<Peer> eligible,java.util.function.Consumer<Peer> publishChunks)throws IOException {
+        listPhase.run();
+        for(var peer:peers)if(eligible.test(peer))publishChunks.accept(peer);
+    }
+
     private static void sendClockChanges(java.util.Map<String,byte[]> updates,
             java.util.Collection<PreparedWorldPlay> peers,AfterTick actions) {
         if(updates.isEmpty())return;

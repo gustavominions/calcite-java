@@ -124,6 +124,8 @@ public final class BoundedPlayTranscript {
         private LiveBlockUseIngress blockUse;
         private LiveDiggingIngress liveDigging;
 
+        private boolean sharedChunkBarrier(){return ticketLevel!=null&&peerCommand!=null;}
+
         /** Bind this fixed-dimension session to its shared level before the first Play tick. */
         public Session withTicketedPlayer(TicketedStockLevel level,int entity)throws ProtocolException{
             if(view.layout().isPresent()||!view.uses(saved)||ticketLevel!=null||distance!=null||localEdit!=null||respawn!=null||
@@ -924,18 +926,36 @@ public final class BoundedPlayTranscript {
             // The Play listener's liveness follows gameplay outputs and precedes the regional chunk barrier.
             e.emit(outputs.bodies);
             if(alive.kind()==ConnectionKeepAlive.Kind.CHALLENGE)e.emit(List.of(ConnectionKeepAlive.packet(PLAY,PacketRegistry.Direction.CLIENTBOUND,alive.challenge())));
-            // Clean saved-realm handoff waits for an ACK before publishing a target batch; no old ACK can fill its window.
-            if(s.awaitingRealmAck<0){
-                s.saved.pump(s.view,s.readBudget);
-                // Track against previously queued batches, never a batch being marked sent this turn.
-                if(s.orb!=null)e.emit(s.orb.observe(end.snapshot(),s.view));
-                var center=chunk(end.snapshot());
-                for(var batch:s.view.next(center,false))e.emit(batch.packets());
-            }
+            if(!s.sharedChunkBarrier())sendReadyChunks(e,end.snapshot());
         }catch(IOException|RuntimeException failed){
-            e.stopInput(failed instanceof IOException io?io:new IOException("owner could not process Play",failed));
-            finish(e,failed instanceof ProtocolException?CloseReason.REJECTED_PACKET:CloseReason.OWNER_FAILURE);
+            playbackFailure(e,failed);
         }
+    }
+
+    /** Stock cohorts send due batches once the shared peer/tracking turn has finished. */
+    void sendPreparedChunksAtBarrier() {
+        var e=activePreparedPlay();
+        if(e==null||!e.session.sharedChunkBarrier())return;
+        try{sendReadyChunks(e,e.session.motion.snapshot());}
+        catch(IOException|RuntimeException failed){playbackFailure(e,failed);}
+    }
+
+    private static void sendReadyChunks(Exchange e,AuthoritativeMovement.Snapshot snapshot)throws IOException {
+        var s=e.session;
+        // A saved-realm handoff waits for this realm's teleport ack before opening its chunk window.
+        if(s.awaitingRealmAck>=0)return;
+        s.saved.pump(s.view,s.readBudget);
+        if(s.orb!=null)e.emit(s.orb.observe(snapshot,s.view));
+        if(s.sharedChunkBarrier())s.view.sendNext(chunk(snapshot),false,batch->{
+            if(!e.canTrack())throw new IOException("chunk batch recipient is no longer active");
+            e.emit(batch.packets());
+        });
+        else for(var batch:s.view.next(chunk(snapshot),false))e.emit(batch.packets());
+    }
+
+    private void playbackFailure(Exchange e,Exception failed) {
+        e.stopInput(failed instanceof IOException io?io:new IOException("owner could not process Play",failed));
+        finish(e,failed instanceof ProtocolException?CloseReason.REJECTED_PACKET:CloseReason.OWNER_FAILURE);
     }
     private static void installClientOptions(Exchange e)throws ProtocolException{
         var setup=e.session.optionsSetup;

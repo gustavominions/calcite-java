@@ -163,12 +163,21 @@ public final class PlayerChunkView {
         window=10;
     }
     public void batchReceived(byte[] packet)throws IOException{batchReceived(PlayWorldPackets.readBatchAcknowledged(packet));}
+    @FunctionalInterface interface BatchSink {void accept(Batch batch)throws IOException;}
+
     /** The player location may have moved since the tracked view center. */
     public List<Batch> next(ChunkPos playerChunk,boolean stableTies)throws IOException{
+        var ordered=new ArrayList<Batch>();
+        sendNext(playerChunk,stableTies,ordered::add);
+        return List.copyOf(ordered);
+    }
+
+    /** A batch owns send credit and sent-column state only after the transport accepts it. */
+    void sendNext(ChunkPos playerChunk,boolean stableTies,BatchSink sink)throws IOException {
         owner();
-        if(unacknowledged>=window)return List.of();
+        if(unacknowledged>=window)return;
         quota=Math.min(Math.max(desired,1),quota+desired);
-        if(view==null||quota<1||pending.size==0)return List.of();
+        if(view==null||quota<1||pending.size==0)return;
         int limit=Math.min(MAX_CHUNKS_PER_TICK,(int)Math.floor(quota));
         var ranked=new ArrayList<Ranked>(pending.size);
         for(long k:pending.stream())ranked.add(new Ranked(ChunkPos.unpack(k).distanceSquared(playerChunk),k));
@@ -189,21 +198,22 @@ public final class PlayerChunkView {
             if(total>byteBudget-body.length)break; // preserve ordering and leave the remainder pending
             total+=body.length;positions.add(c);bodies.add(body);
         }
-        if(positions.isEmpty())return List.of();
-        // Commit state only after building every selected payload successfully.
-        for(var c:positions){seen.add(c);pending.remove(c.pack());}
+        if(positions.isEmpty())return;
         int n=positions.size();
-        quota=Float.isInfinite(quota)?quota:quota-n;
         int parts=Math.min(n,Math.min(rate.maxBatches,window-unacknowledged));
-        unacknowledged+=parts;
-        var batches=new ArrayList<Batch>(parts);int at=0;
+        int at=0;
         for(int i=0;i<parts;i++){
             int size=n/parts+(i<n%parts?1:0),end=at+size;
             var packets=new ArrayList<byte[]>(size+2);
             packets.add(PlayWorldPackets.writeBatchStart());packets.addAll(bodies.subList(at,end));
-            packets.add(PlayWorldPackets.writeBatchFinish(size));batches.add(new Batch(positions.subList(at,end),packets));at=end;
+            packets.add(PlayWorldPackets.writeBatchFinish(size));
+            var batch=new Batch(positions.subList(at,end),packets);
+            sink.accept(batch);
+            for(var c:batch.chunks()){seen.add(c);pending.remove(c.pack());}
+            quota=Float.isInfinite(quota)?quota:quota-size;
+            unacknowledged++;
+            at=end;
         }
-        return List.copyOf(batches);
     }
 
     // Upstream java.top_k.least: stable Arrays.sort after Guava-compatible partition decisions.
