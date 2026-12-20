@@ -12,7 +12,7 @@ import calcite.wire.ScalarItemStacks;
 import calcite.wire.ScalarItemStacks.Stack;
 import java.util.function.Consumer;
 
-/** The ordinary predicted main-hand swing in the ticketed Play session. */
+/** Shared swing gate for ordinary punch and stock entity interactions. */
 final class LivePlayerPunch {
     private final int entity;
     private final StockPlayInventoryOwner inventory;
@@ -30,12 +30,28 @@ final class LivePlayerPunch {
         if(!(PlayHeldInputPackets.read(packet) instanceof PlayHeldInputPackets.Punch))
             throw new ProtocolException("expected punch");
         combat.reset();
-        if(!swing.allowsStart())return;
         var animation=animation(inventory.held());
+        if(start(animation)&&alive&&vitals.health()>0)
+            peers.accept(PlayHeldInputBinding.swing(entity,Hand.MAIN,animation));
+    }
+
+    void feed(Hand hand,boolean selfAlso,boolean alive,Consumer<byte[]> self) {
+        var animation=Animation.DEFAULT;
+        if(!start(animation))return;
+        combat.reset();
+        if(alive&&vitals.health()>0){
+            byte[] packet=PlayHeldInputBinding.swing(entity,hand,animation);
+            if(selfAlso)self.accept(packet);
+            peers.accept(packet);
+        }
+    }
+
+    private boolean start(Animation animation) {
+        if(!swing.allowsStart())return false;
         var effects=vitals.effects().chain();
         swing=swing.start(animation.duration(),new Amplifiers(effects.amplifier(Kind.HASTE),
                 effects.amplifier(Kind.CONDUIT_POWER),effects.amplifier(Kind.MINING_FATIGUE)));
-        if(alive&&vitals.health()>0)peers.accept(PlayHeldInputBinding.swing(entity,Hand.MAIN,animation));
+        return true;
     }
 
     void tick(){swing=swing.tick();}

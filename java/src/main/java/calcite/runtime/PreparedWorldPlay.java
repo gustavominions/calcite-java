@@ -1,10 +1,12 @@
 package calcite.runtime;
 
+import calcite.game.AnimalGrowth;
 import calcite.game.AuthoritativeMovement;
 import calcite.game.BlockRaycast;
 import calcite.game.MovementCollisionWorld;
 import calcite.game.MovementShapeCatalog;
 import calcite.game.PlayMotionBinding;
+import calcite.game.PlayerBlockUse.Hand;
 import calcite.game.PlayerEffects;
 import calcite.game.Vec3;
 import calcite.wire.LoginConfigurationSession;
@@ -124,6 +126,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
     private int playDifficulty;
     private boolean naturalRegeneration;
     private LivePlayerCombat combat;
+    private LivePlayerPunch punch;
     private PreparedWorldPlay combatTarget;
     private Predicate<calcite.game.Aabb> clearOfPlayers = box -> false;
     private MovementShapeCatalog ticketShapes;
@@ -457,7 +460,8 @@ public final class PreparedWorldPlay implements AutoCloseable {
                     fireworkDamage.bind(ticketWorld.liveItems(joined.dimension()).orElse(null));
                     mobDamage.bindPlayer(peerId());
                     session.withTicketedStock(stockInventory);
-                    session.withTicketedPunch(new LivePlayerPunch(joined.entityId(),stockInventory,vitals,combat,this::publishSwing));
+                    punch=new LivePlayerPunch(joined.entityId(),stockInventory,vitals,combat,this::publishSwing);
+                    session.withTicketedPunch(punch);
                     session.withItemUse(new LiveStockItemUseWorld(stockInventory,vitals,joined.entityId(),
                             packet -> play.emitPreparedPeer(List.of(packet))));
                     session.withGliding(new LiveGliding(stockInventory,vitals,()->ticketWorld.liveItems(
@@ -1144,7 +1148,15 @@ public final class PreparedWorldPlay implements AutoCloseable {
         }
         boolean ageLock=item.equals("minecraft:golden_dandelion");
         var sound=ageLock?items.useGoldenDandelion(target):items.dyeSheep(target,stack);
-        if(sound==null&&(ageLock||!items.feedMob(target,stack,entry.join().player())))return null;
+        if(sound==null){
+            if(!ageLock){
+                var packets=new ArrayList<byte[]>();
+                feedResident(items,target,stockInventory,punch,hand,stack,entry.join().player(),creative,
+                        motion.profile().body().alive(),packets::add);
+                if(!packets.isEmpty())play.emitPreparedPeer(packets);
+            }
+            return null;
+        }
         if(!creative){
             if(hand==1)inv.setWorn(off,stack.count()==1?null:
                     new calcite.wire.ScalarItemStacks.Stack(stack.item(),stack.count()-1,stack.patch()));
@@ -1154,6 +1166,23 @@ public final class PreparedWorldPlay implements AutoCloseable {
         }else if(ageLock)play.emitPreparedPeer(List.of(sound.packet()));
         return sound;
     }
+    static AnimalGrowth.Feeding feedResident(LiveItemEntities items,LiveResidentMobs.Target target,
+            StockPlayInventoryOwner owner,LivePlayerPunch punch,int hand,Stack observed,UUID player,
+            boolean creative,boolean alive,Consumer<byte[]> output)throws ProtocolException {
+        if((hand!=0&&hand!=1)||observed==null)return AnimalGrowth.Feeding.PASS;
+        var inventory=owner.inventory();
+        int slot=hand==1?45:36+owner.selected();
+        if(!Objects.equals(inventory.menuSlot(slot),observed))return AnimalGrowth.Feeding.PASS;
+        var fed=items.feedMob(target,observed,player);
+        if(fed==AnimalGrowth.Feeding.PASS)return fed;
+        if(!creative){
+            inventory.setMenuSlot(slot,observed.count()==1?null:new Stack(observed.item(),observed.count()-1,observed.patch()));
+            owner.broadcastCommandInventory(output);
+        }
+        if(punch!=null)punch.feed(hand==1?Hand.OFF:Hand.MAIN,fed==AnimalGrowth.Feeding.STARTED_LOVE,alive,output);
+        return fed;
+    }
+
     static boolean applyResidentNameTag(LiveItemEntities items,LiveResidentMobs.Target target,
             StockPlayInventoryOwner owner,int hand,Stack observed,boolean creative){
         if((hand!=0&&hand!=1)||observed==null||observed.item()!=calcite.world.StockItemData.id("minecraft:name_tag"))

@@ -337,10 +337,10 @@ public final class LiveItemEntities {
         if(!mobs.name(target,name))return false;
         pendingTransfers=true;return true;
     }
-    boolean feedMob(LiveResidentMobs.Target target,Stack stack,UUID player){
-        check();if(stack==null)return false;
-        boolean fed=mobs.feed(target,stack.item(),player);
-        if(fed)pendingTransfers=true;
+    AnimalGrowth.Feeding feedMob(LiveResidentMobs.Target target,Stack stack,UUID player){
+        check();if(stack==null)return AnimalGrowth.Feeding.PASS;
+        var fed=mobs.feed(target,stack.item(),player);
+        if(fed!=AnimalGrowth.Feeding.PASS)pendingTransfers=true;
         return fed;
     }
     record ResidentSound(Vec3 position,byte[] packet) {

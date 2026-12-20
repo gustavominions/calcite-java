@@ -1,6 +1,7 @@
 package calcite.runtime;
 
 import calcite.game.Aabb;
+import calcite.game.AnimalGrowth;
 import calcite.game.BodyKinematics;
 import calcite.game.ExperienceOrb;
 import calcite.game.PlayerInventory;
@@ -9,6 +10,8 @@ import calcite.wire.NbtCodec.*;
 import calcite.wire.PinnedVanillaRegistrySnapshot;
 import calcite.wire.PlayEntityPackets;
 import calcite.wire.PlayEntityMetadata;
+import calcite.wire.PlayHeldInputPackets;
+import calcite.wire.PlayContainerPackets;
 import calcite.wire.ScalarItemStacks;
 import calcite.wire.ScalarItemStacks.Stack;
 import calcite.wire.PlayJoinBootstrap;
@@ -78,6 +81,7 @@ public final class ResidentDeathLifecycleTest {
             checkNoGravity(Files.createDirectory(directory.resolve("no-gravity")),registry);
             checkInvulnerability(Files.createDirectory(directory.resolve("invulnerability")));
             checkNameTag(Files.createDirectory(directory.resolve("name-tag")),registry);
+            checkFeeding(Files.createDirectory(directory.resolve("feeding")));
         } finally {
             try(var paths=Files.walk(directory)){
                 for(var path:paths.sorted(Comparator.reverseOrder()).toList())Files.delete(path);
@@ -304,6 +308,68 @@ public final class ResidentDeathLifecycleTest {
         reopened.activate(COLUMN);
         var late=new LiveResidentMobTracker(registry).refresh(reopened.mobViews(),reopened.mobDeaths(),POSITION,c->true);
         equal(PlayEntityMetadata.read(late.getLast()).fields().contains(nameField),true);
+    }
+
+    private static void checkFeeding(Path directory)throws Exception {
+        var store=new ItemEntityAnvil(directory);
+        var adult=new UUID(10,1);var baby=new UUID(10,2);var acting=new UUID(10,3);
+        var calf=new LinkedHashMap<String,Tag>(protectedMob(baby,"minecraft:cow",7.5,false,0).children());
+        calf.put("Age",new IntTag(-2400));
+        store.initializeIfAbsent(COLUMN,List.of(protectedMob(adult,"minecraft:cow",4.5,false,0),new CompoundTag(calf)),1,()->{});
+        var residents=owner(store);
+        residents.activate(COLUMN);
+        var first=residents.mobTarget(residents.mobViews().getFirst().entity()).orElseThrow();
+        var second=residents.mobTarget(residents.mobViews().getLast().entity()).orElseThrow();
+        var stock=new StockPlayInventoryOwner(null,7,()->true);
+        var inventory=stock.inventory();
+        var off=PlayerInventory.Equipment.OFFHAND;
+        int item=StockItemData.id("minecraft:wheat");
+        var two=new Stack(item,2,List.of());var one=new Stack(item,1,List.of());
+        inventory.setWorn(off,two);inventory.setSlot(7,7,two);
+        stock.ingress().attach();
+        stock.broadcastCommandInventory(ignored->{});
+
+        var self=new java.util.ArrayList<byte[]>();
+        var peers=new java.util.ArrayList<byte[]>();
+        var combat=new LivePlayerCombat(new LivePlayerCombat.Fighter(){
+            @Override public int entity(){return 91;}
+            @Override public calcite.game.AuthoritativeMovement.Snapshot motion(){throw new AssertionError();}
+            @Override public boolean alive(){return true;}
+            @Override public boolean mayHarm(LivePlayerCombat.Fighter target){return false;}
+            @Override public LivePlayerCombat.Attributes attackAttributes(){throw new AssertionError();}
+            @Override public calcite.game.PlayerHurt.Result hurt(float damage){throw new AssertionError();}
+            @Override public void damaged(LivePlayerCombat.Fighter source,calcite.game.PlayerAttack.Swing hit,
+                    calcite.game.PlayerHurt.Result result){throw new AssertionError();}
+        },id->java.util.Optional.empty());
+        var punch=new LivePlayerPunch(91,stock,new StockPlayVitals(null),combat,peers::add);
+        var codec=ScalarItemStacks.builtin().stockMapCodec();
+        equal(PreparedWorldPlay.feedResident(residents,first,stock,punch,1,one,acting,false,true,self::add),AnimalGrowth.Feeding.PASS);
+        equal(inventory.worn(off),two);equal(self.size(),0);equal(peers.size(),0);
+        equal(PreparedWorldPlay.feedResident(residents,first,stock,punch,1,two,acting,false,true,self::add),AnimalGrowth.Feeding.STARTED_LOVE);
+        equal(self.size(),2);equal(peers.size(),1);
+        equal(PlayContainerPackets.readSlot(self.getFirst(),codec).slot(),(short)45);
+        equal(PlayHeldInputPackets.readSwing(self.getLast()),new PlayHeldInputPackets.SwingAnimation(91,1,1,6));
+        equal(PlayHeldInputPackets.readSwing(peers.getFirst()),PlayHeldInputPackets.readSwing(self.getLast()));
+        equal(inventory.worn(off),one);
+        equal(PreparedWorldPlay.feedResident(residents,first,stock,punch,1,one,acting,false,true,self::add),AnimalGrowth.Feeding.PASS);
+        equal(inventory.worn(off),one);equal(self.size(),2);equal(peers.size(),1);
+
+        self.clear();
+        punch.tick();
+        equal(PreparedWorldPlay.feedResident(residents,second,stock,punch,0,two,acting,false,true,self::add),AnimalGrowth.Feeding.FED_BABY);
+        equal(self.size(),1);equal(peers.size(),1);
+        equal(PlayContainerPackets.readSlot(self.getFirst(),codec).slot(),(short)43);
+        for(int tick=1;tick<4;tick++)punch.tick();
+        self.clear();
+        equal(PreparedWorldPlay.feedResident(residents,second,stock,punch,0,one,acting,false,true,self::add),AnimalGrowth.Feeding.FED_BABY);
+        equal(self.size(),1);equal(peers.size(),2);
+        equal(PlayHeldInputPackets.readSwing(peers.getLast()),new PlayHeldInputPackets.SwingAnimation(91,0,1,6));
+        equal(inventory.selected(7),null);
+        residents.flush(2,()->{});
+        equal(field(store,adult,"LoveCause"),LiveItemEntities.uuidTag(acting));
+        equal(field(store,adult,"InLove"),new IntTag(600));
+        equal(field(store,baby,"Age"),new IntTag(-1960));
+        equal(field(store,baby,"ForcedAge"),new IntTag(440));
     }
 
     private static boolean floatingFlag(byte[] packet)throws Exception {

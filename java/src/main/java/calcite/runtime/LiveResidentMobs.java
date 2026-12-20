@@ -273,13 +273,13 @@ final class LiveResidentMobs {
         mob.presentation=new Presentation(name,old.visible(),old.silent(),old.glowing());
         mob.namedPersistent=true;dirty.add(mob.column());return true;
     }
-    boolean feed(Target target,int item,UUID player){
+    AnimalGrowth.Feeding feed(Target target,int item,UUID player){
         var mob=mobs.get(target.uuid());
-        if(mob==null||mob.id!=target.entity()||mob.growth==null)return false;
+        if(mob==null||mob.id!=target.entity()||mob.growth==null)return AnimalGrowth.Feeding.PASS;
         var fed=mob.growth.feed(mob.health>0,food(mob.name,item),true,player);
-        if(fed==AnimalGrowth.Feeding.PASS)return false;
         if(fed==AnimalGrowth.Feeding.STARTED_LOVE)mob.hearts++;
-        dirty.add(mob.column());return true;
+        if(fed!=AnimalGrowth.Feeding.PASS)dirty.add(mob.column());
+        return fed;
     }
     AnimalGrowth.Lock useGoldenDandelion(Target target){
         var mob=mobs.get(target.uuid());
