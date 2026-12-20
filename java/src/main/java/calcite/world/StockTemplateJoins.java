@@ -83,7 +83,7 @@ final class StockTemplateJoins {
                     "BaseTorchBlock","WallTorchBlock","RedstoneWallTorchBlock","TripWireHookBlock","PistonHeadBlock",
                     "WallBannerBlock","LadderBlock","StandingSignBlock","CeilingHangingSignBlock","WallSignBlock",
                     "WallHangingSignBlock","LanternBlock","FlowerPotBlock","BannerBlock","BasePressurePlateBlock",
-                    "CakeBlock","CandleCakeBlock","FaceAttachedHorizontalDirectionalBlock",
+                    "CakeBlock","CandleCakeBlock","FaceAttachedHorizontalDirectionalBlock","BellBlock",
                     "RedstoneWireBlock","TripWireBlock","ObserverBlock","ComparatorBlock" -> true;
             default -> false;
         };
@@ -128,6 +128,7 @@ final class StockTemplateJoins {
                 }
                 yield joined;
             }
+            case "BellBlock" -> bell(pos,state,direction,neighbor);
             case "DoorBlock" -> door(pos,state,direction,neighbor);
             case "AbstractBedBlock" -> bed(state,direction,neighbor);
             case "BaseTorchBlock","FlowerPotBlock","BannerBlock","BasePressurePlateBlock","CakeBlock","CandleCakeBlock" ->
@@ -172,6 +173,21 @@ final class StockTemplateJoins {
         if(facts.shape(neighbor).equals("DoorBlock")&&is(neighbor,"half","lower")!=lower)
             return FeatureFacts.property(neighbor,"half",lower?"lower":"upper");
         return FeatureRegion.AIR;
+    }
+
+    private int bell(Pos pos,int state,int direction,int neighbor) {
+        int facing=facing(state);
+        int support=is(state,"attachment","floor")?0:is(state,"attachment","ceiling")?1:facing;
+        boolean both=is(state,"attachment","double_wall");
+        if(direction==support&&!both&&!predicates.survives(world,pos,state))return FeatureRegion.AIR;
+        if(direction<2||alongX(direction)!=alongX(facing))return state;
+        if(both&&!facts.sturdy(neighbor,direction)) {
+            int single=FeatureFacts.property(state,"attachment","single_wall");
+            return FeatureFacts.property(single,"facing",FeaturePredicates.direction(direction^1));
+        }
+        if(is(state,"attachment","single_wall")&&direction==(support^1)&&facts.sturdy(neighbor,facing))
+            return FeatureFacts.property(state,"attachment","double_wall");
+        return state;
     }
 
     private static int bed(int state,int direction,int neighbor) {

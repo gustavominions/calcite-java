@@ -36,6 +36,12 @@ public final class TreeCrownRowsTest {
         check(surfaces,caves,facts,List.of(beside(partner,1,0),tree("straight","spruce",0,0,
                 Map.of("trunk_height",2L),Map.of("trunk_provider",log))),57588,
                 "b7118eb88392e03ecc124567cd7ef3dd5db37a7da82e1e72fed93972e7369c0b");
+        var single=Map.of("id","minecraft:bell","properties",Map.of("facing","east","attachment","single_wall"));
+        var both=Map.of("id","minecraft:bell","properties",Map.of("facing","east","attachment","double_wall"));
+        check(surfaces,caves,facts,List.of(beside("stone",2,0),beside(single,1,0),
+                tree("straight","spruce",0,0,Map.of("trunk_height",2L)),
+                tree("straight","spruce",8,0,Map.of("trunk_height",2L),Map.of("trunk_provider",both))),
+                60522,"6d76fb91f32db51199c5ab1a1b762349f071596f1dcd7a799139a6a32463a668");
         var ground=Map.of("feature",Map.of("type","minecraft:fill_layer","height",0L,"state","minecraft:grass_block"),
                 "placement",List.of());
         var patch=Map.of("type","minecraft:pale_moss","leaves_probability",.5,"trunk_probability",.75,"ground_probability",1L);
