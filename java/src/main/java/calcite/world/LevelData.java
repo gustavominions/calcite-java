@@ -131,11 +131,7 @@ public record LevelData(String name, int gameType, Difficulty difficulty, boolea
         tags.put("allowCommands", flag(allowCommands));
         tags.put("initialized", flag(initialized));
 
-        var diff = new HashMap<String, Tag>();
-        diff.put("difficulty", new StringTag(difficulty.name()));
-        diff.put("hardcore", flag(difficulty.hardcore()));
-        diff.put("locked", flag(difficulty.locked()));
-        tags.put("difficulty_settings", new CompoundTag(diff));
+        tags.put("difficulty_settings", difficultyTag(null,difficulty));
 
         player.ifPresent(id -> tags.put("singleplayer_uuid", new IntArrayTag(new int[]{
                 (int)(id.getMostSignificantBits() >>> 32), (int)id.getMostSignificantBits(),
@@ -185,6 +181,21 @@ public record LevelData(String name, int gameType, Difficulty difficulty, boolea
         var locked = number(m.get("locked"));
         return DIFFICULTIES.contains(name) && hardcore != null && locked != null
                 ? new Difficulty(name, hardcore.doubleValue() != 0, locked.doubleValue() != 0) : DEFAULT_DIFFICULTY;
+    }
+
+    static CompoundTag currentDifficultyTag(Tag saved,String changed) {
+        var resolved = difficulty(fromTagOrNull(saved));
+        if (changed != null) resolved = new Difficulty(changed,resolved.hardcore(),resolved.locked());
+        return difficultyTag(saved,resolved);
+    }
+
+    private static CompoundTag difficultyTag(Tag saved,Difficulty settings) {
+        Map<String,Tag> fields = saved instanceof CompoundTag prior
+                ? new LinkedHashMap<>(prior.children()) : new HashMap<>();
+        fields.put("difficulty",new StringTag(settings.name()));
+        fields.put("hardcore",flag(settings.hardcore()));
+        fields.put("locked",flag(settings.locked()));
+        return new CompoundTag(fields);
     }
 
     private static Spawn spawn(SnbtText.Value value) {

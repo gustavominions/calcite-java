@@ -143,13 +143,7 @@ final class WorldTimeFiles {
         levelFields.put("LastPlayed",new calcite.wire.NbtCodec.LongTag(lastPlayed));
         levelFields.put("Version",LevelData.currentVersionTag(levelFields.get("Version")));
         levelFields.put("version_history",LevelData.currentHistoryTag(levelFields.get("version_history")));
-        if(difficulty!=null) {
-            var settings=levelFields.containsKey("difficulty_settings")
-                    ?child(new CompoundTag(levelFields),"difficulty_settings")
-                    :new CompoundTag(Map.of("hardcore",new calcite.wire.NbtCodec.ByteTag((byte)0),
-                            "locked",new calcite.wire.NbtCodec.ByteTag((byte)0)));
-            levelFields.put("difficulty_settings",replace(settings,"difficulty",new calcite.wire.NbtCodec.StringTag(difficulty)));
-        }
+        levelFields.put("difficulty_settings",LevelData.currentDifficultyTag(levelFields.get("difficulty_settings"),difficulty));
         var level=replace(levelRoot,"Data",new CompoundTag(levelFields));
         var staged=new ArrayList<Stage>();
         try {

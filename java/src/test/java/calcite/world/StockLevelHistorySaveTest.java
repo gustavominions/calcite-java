@@ -3,6 +3,7 @@ package calcite.world;
 import calcite.wire.MinecraftProtocol;
 import calcite.wire.NbtCodec;
 import calcite.wire.NbtCodec.*;
+import calcite.wire.PlayJoinPackets.Difficulty;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -28,6 +29,8 @@ public final class StockLevelHistorySaveTest {
             fields.put("Version",new CompoundTag(Map.of("Name",new StringTag("26.3"),"Id",new IntTag(5120),
                     "Snapshot",new ByteTag((byte)1),"Series",new StringTag("main"),"fixture_version_extra",EXTRA)));
             fields.put("fixture_extra",EXTRA);
+            fields.put("difficulty_settings",new CompoundTag(Map.of("difficulty",new StringTag("easy"),
+                    "hardcore",new ByteTag((byte)1),"fixture_difficulty_extra",EXTRA)));
             gzip(level,new CompoundTag(Map.of("Data",new CompoundTag(fields),"unknown_root",EXTRA)));
             var baseline = Files.readAllBytes(level);
             var meta = Files.createDirectories(world.resolve("data/minecraft"));
@@ -38,10 +41,13 @@ public final class StockLevelHistorySaveTest {
                             "dimensions",new CompoundTag(Map.of(OVERWORLD,dimension)))))));
             try (var start = SavedWorldStart.open(world)) {
                 equal(List.of(3839,4802),start.metadata().versionHistory());
+                equal(new LevelData.Difficulty("normal",false,false),start.metadata().difficulty());
                 var save = start.prepareStockClockSave();
                 var bank = save.start().clocks();
-                save.checkpoint(10,bank,200,null);
-                equal(List.of(3839,4802,CURRENT),LevelDatFile.readCurrent(world).versionHistory());
+                save.checkpoint(10,bank,200,Difficulty.HARD);
+                var checkpointData = LevelDatFile.readCurrent(world);
+                equal(List.of(3839,4802,CURRENT),checkpointData.versionHistory());
+                equal(new LevelData.Difficulty("hard",false,false),checkpointData.difficulty());
                 if (!Arrays.equals(baseline,Files.readAllBytes(world.resolve("level.dat_old"))))
                     throw new AssertionError("first checkpoint did not retain the exact previous file");
                 var checkpoint = Files.readAllBytes(level);
@@ -52,6 +58,7 @@ public final class StockLevelHistorySaveTest {
             try (var opened = SavedWorldStart.open(world)) {
                 equal(List.of(3839,4802,CURRENT),opened.metadata().versionHistory());
                 equal(12L,opened.metadata().time());
+                equal(new LevelData.Difficulty("hard",false,false),opened.metadata().difficulty());
                 var stored = WorldTimeFiles.document(WorldTimeFiles.Image.capture(level));
                 equal("fixture",stored.name());
                 var root = ((CompoundTag)stored.tag()).children();
@@ -64,7 +71,23 @@ public final class StockLevelHistorySaveTest {
                 equal(new ByteTag((byte)0),version.get("Snapshot"));
                 equal(new StringTag("main"),version.get("Series"));
                 equal(EXTRA,version.get("fixture_version_extra"));
+                var difficulty = ((CompoundTag)data.get("difficulty_settings")).children();
+                equal(new ByteTag((byte)0),difficulty.get("hardcore"));
+                equal(new ByteTag((byte)0),difficulty.get("locked"));
+                equal(EXTRA,difficulty.get("fixture_difficulty_extra"));
                 equal(new ListTag(3,List.of(new IntTag(3839),new IntTag(4802),new IntTag(CURRENT))),data.get("version_history"));
+            }
+            var locked = new LevelData.Difficulty("hard",true,true);
+            fields.put("difficulty_settings",new CompoundTag(Map.of("difficulty",new StringTag("hard"),
+                    "hardcore",new ByteTag((byte)1),"locked",new ByteTag((byte)1))));
+            gzip(level,new CompoundTag(Map.of("Data",new CompoundTag(fields))));
+            try (var start = SavedWorldStart.open(world)) {
+                equal(locked,start.metadata().difficulty());
+                var save = start.prepareStockClockSave();
+                save.flush(30,save.start().clocks(),400);
+            }
+            try (var reopened = SavedWorldStart.open(world)) {
+                equal(locked,reopened.metadata().difficulty());
             }
             var backup = Files.readAllBytes(world.resolve("level.dat_old"));
             fields.put("Version",new CompoundTag(Map.of("Series",new StringTag("another_series"))));
@@ -83,7 +106,7 @@ public final class StockLevelHistorySaveTest {
                 for (var path : files.sorted(Comparator.reverseOrder()).toList()) Files.delete(path);
             }
         }
-        System.out.println("Stock level checkpoints refresh the version stamp and history");
+        System.out.println("Stock level checkpoints preserve effective difficulty and refresh version metadata");
     }
 
     private static void gzip(Path file,CompoundTag root) throws IOException {
