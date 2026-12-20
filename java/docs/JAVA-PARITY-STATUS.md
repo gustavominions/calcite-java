@@ -30,6 +30,28 @@ Use the percentage of the published, sealed cases that match the **original Calc
 adapter**, including its platform-specific cases in the total. The optional
 inputs are supplied explicitly and never shipped in the JAR.
 
+### Cross-platform coverage checkpoint, `0309a9df9`
+
+For the sealed 26.4.1 strict-math inventory, the Windows report supplied
+85,059 original-reference matches and 85,057 published Vanilla matches.
+A Linux run built the same source revision with JDK 21 and replayed
+`allow_list`, `filefix`, `packs`, and `world_folder` against a
+receipt-verified `faf2c24c` Calx build and the published Vanilla hashes.
+
+| Count | Original Calcite | Published Vanilla |
+| --- | ---: | ---: |
+| Inputs matched in the Windows report | 85,059 | 85,057 |
+| Linux-exclusive inputs matched on both axes | 420 | 420 |
+| Distinct case IDs covered | **85,479 / 85,976 (99.42%)** | **85,477 / 85,976 (99.42%)** |
+
+The added IDs comprise 379 allow-list, 34 world-folder, and seven packs
+cases. Linux also matched 399 portable storage cases (175 filefix and
+224 world-folder) that were unimplemented in that Windows report.
+The table excludes those 399 because they are not yet verified on
+Windows. This is a source-revision case count, not a formal merged
+gate on identical compiled Java bytes; it does not certify live server
+parity, and it does not measure subsequent commits.
+
 ### Full Linux replay at `42ae7411` (synced reference)
 
 The sealed 26.4.1 strict-math inventory covers all 40 probes on Linux

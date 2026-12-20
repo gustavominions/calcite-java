@@ -13,6 +13,7 @@ import calcite.world.SymlinkAllowList;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;
+import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
@@ -48,20 +49,37 @@ final class WorldFolderOracle {
     private record Link(String target) implements Entry {}
     private record Line(int level,String text) {}
 
-    private final Map<String,Entry> entries=new LinkedHashMap<>();
+    private static final Pattern WINDOWS_DEVICE=Pattern.compile(
+            "(?i:(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9]) *(?:\\..*)?)");
+    private static final Pattern PORTABLE_PART=Pattern.compile("[A-Za-z0-9_. -]+");
+
+    private final Map<String,Entry> entries;
     private final List<Line> lines=new ArrayList<>();
     private final ByteArrayOutputStream sink=new ByteArrayOutputStream();
     private final DataOutputStream out=new DataOutputStream(sink);
     private boolean open;
     private CompoundTag level;
     private int step;
+    private final boolean linux;
 
-    private WorldFolderOracle() { entries.put("",Directory.INSTANCE); }
+    private WorldFolderOracle(boolean linux) {
+        this.linux=linux;
+        entries=linux?new LinkedHashMap<>():new TreeMap<>((a,b) -> {
+            int order=a.compareToIgnoreCase(b);
+            if(order==0 && !a.equals(b)) throw new UnsupportedOperationException("ambiguous Windows path spelling");
+            return order;
+        });
+        entries.put("",Directory.INSTANCE);
+    }
 
     static byte[] run(Map<String,Object> input,List<byte[]> blobs) throws IOException {
+        return run(input,blobs,"Linux".equalsIgnoreCase(System.getProperty("os.name")));
+    }
+
+    static byte[] run(Map<String,Object> input,List<byte[]> blobs,boolean linux) throws IOException {
         if (!(input.get("ops") instanceof List<?> ops)) throw new IllegalArgumentException("`ops` must be an array");
         if(ops.size()>4096) throw new UnsupportedOperationException("world_folder operation limit");
-        var instance=new WorldFolderOracle();
+        var instance=new WorldFolderOracle(linux);
         for(int i=0;i<ops.size();i++) {
             instance.step=i;
             instance.lines.clear();
@@ -79,6 +97,7 @@ final class WorldFolderOracle {
             case "dir" -> { count(op,1); mkdir("world/"+inside(op,false)); }
             case "allow" -> { count(op,1); put("allowed_symlinks.txt",replaceMarker(blob(op,blobs,1))); }
             case "link" -> {
+                if(!linux) throw new UnsupportedOperationException("world_folder link semantics require Linux");
                 count(op,2);
                 String path=inside(op,true);
                 String target=text(op,2,"target").replace("<folder>",PREFIX);
@@ -279,6 +298,7 @@ final class WorldFolderOracle {
         String lock=checked.isEmpty()?"session.lock":checked+"/session.lock";
         Entry existing=entries.get(lock);
         if(existing==Directory.INSTANCE) {
+            if(!linux) throw new UnsupportedOperationException("world_folder directory lock diagnostic requires Linux");
             rejected("java.nio.file.FileSystemException: "+LOCK+": Is a directory");return;
         }
         byte[] previous=existing instanceof Regular r?r.bytes:null;
@@ -408,7 +428,7 @@ final class WorldFolderOracle {
     }
 
     private boolean tryPut(String at,byte[] bytes) {
-        String key=normalize(at);
+        String key=treeKey(at);
         if(!mkdir(parent(key)) || entries.get(key)==Directory.INSTANCE || entries.get(key) instanceof Link) return false;
         entries.put(key,new Regular(bytes));return true;
     }
@@ -416,7 +436,7 @@ final class WorldFolderOracle {
         if(!tryPut(at,bytes)) throw new IOException("bad path");
     }
     private boolean mkdir(String at) {
-        String key=normalize(at);
+        String key=treeKey(at);
         for(String piece : key.isEmpty()?new String[0]:key.split("/")) {
             if(piece.isEmpty()) throw new IllegalArgumentException("invalid virtual folder");
         }
@@ -426,7 +446,7 @@ final class WorldFolderOracle {
     private Entry follow(String at) { return follow(at,0); }
     private Entry follow(String at,int depth) {
         if(depth>16) return null;
-        String normal=normalize(at);
+        String normal=treeKey(at);
         Entry stored=entries.get(normal);
         if(stored instanceof Link link) return resolve(link,normal,depth+1);
         if(stored!=null) return stored;
@@ -459,7 +479,22 @@ final class WorldFolderOracle {
         return normalized.equals("..") || normalized.startsWith("../") || normalized.startsWith("/")
                 ? null:normalized;
     }
-    private static String normalize(String name) { return Path.of(name).normalize().toString(); }
+    private String treeKey(String path) {
+        if(!linux) {
+            if(path.length()>512) throw new UnsupportedOperationException("Windows fixture path too long");
+            for(String part:path.split("/")) {
+                if(part.isEmpty() || part.equals(".") || part.equals("..")) continue;
+                if(part.length()>255 || part.endsWith(".") || part.endsWith(" ")
+                        || !PORTABLE_PART.matcher(part).matches() || WINDOWS_DEVICE.matcher(part).matches())
+                    throw new UnsupportedOperationException("outside portable Windows path namespace");
+            }
+        }
+        return normalize(path);
+    }
+    private static String normalize(String name) {
+        // transcript keys and path components use '/', independent of the host filesystem.
+        return Path.of(name).normalize().toString().replace(File.separatorChar,'/');
+    }
     private static String parent(String key) {
         int n=key.lastIndexOf('/');
         return n<0?"":key.substring(0,n);
@@ -476,7 +511,7 @@ final class WorldFolderOracle {
     private void message(String text) throws IOException { bytes(text.getBytes(StandardCharsets.UTF_8)); }
     private void bytes(byte[] data) throws IOException { out.writeInt(data.length);out.write(data); }
     private static String normalMessage(String message) {
-        return RANDOM_LEVEL.matcher(CORRUPT.matcher(message.replace(PREFIX,""))
+        return RANDOM_LEVEL.matcher(CORRUPT.matcher(message.replace(PREFIX,"").replace(File.separatorChar,'/'))
                 .replaceAll("_corrupted_<time>")).replaceAll("level<n>.dat");
     }
     private static byte[] replaceMarker(byte[] source) {

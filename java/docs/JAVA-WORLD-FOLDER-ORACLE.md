@@ -1,6 +1,6 @@
 # Detached world-folder compatibility oracle
 
-The Linux-only experimental `world_folder` v6 probe handles the sealed
+The experimental `world_folder` v6 probe handles the sealed
 world-folder operations in a bounded in-memory filesystem. It applies lexical
 allowlist rules and resolves only virtual fixture entries; fixture paths and
 links never read, create, follow, rename or delete host files. Session markers,
@@ -17,13 +17,19 @@ componentization. Unknown migration schemas or shapes may return
 `unimplemented`; this does not claim the complete data fixer, arbitrary modern
 or legacy worlds, Windows filesystem semantics, or engine-level parity.
 
-Opt in with `--experimental-world-folder` on Linux, independently of other
+Opt in with `--experimental-world-folder` on Linux or Windows, independently of other
 experimental probes or local game-asset flags. The oracle is omitted from
 the default adapter hello. It does not require a local game asset bundle for
 the Java implementation. A strict reference comparison uses pinned Calcite's
 verified native adapter and recorded Mojang hashes.
 
-All 258 sealed cases match both pinned Calcite and the recorded Mojang hashes.
+The virtual tree always uses slash-separated keys. The Windows profile can replay the 224
+portable cases in the sealed inventory.
+The 34 link cases stay Linux-only; the Windows profile rejects link creation
+and does not model a directory occupying `session.lock`. Enabling the probe is
+not evidence of a native Windows match: use a fresh Windows run to measure it.
+
+On Linux, all 258 sealed cases previously matched both pinned Calcite and the recorded Mojang hashes.
 A fresh independent run of the same official implementation matched 257
 byte-for-byte; in one historical player upgrade, two adjacent NBT compound
 keys appeared in a different order with identical decoded values. The
@@ -49,7 +55,7 @@ The native fixture worlds are disposable. The checker verifies the original adap
 `--filefix-post-layout-slice` compares complete `filefix` v3 output for
 already-moved 4772–4898 worlds containing only typed level metadata and
 optional game rules. It uses the same typed spectator-rule fix, stamps
-the level's version, and produces the virtual Linux hard-link transcript
+the level's version, and produces the virtual hard-link transcript
 and final file tree. The optional old level backup is omitted as in the
 original. Java does not open, write, move, or lock any world files.
 
@@ -58,6 +64,17 @@ python3 tools/parity_inventory.py --upstream "$PINNED_UPSTREAM" \
   --native-adapter "$NATIVE_ADAPTER" --native-receipt "$NATIVE_RECEIPT" \
   --filefix-post-layout-slice --probe filefix --gate observe --report target/filefix-post-layout.json
 ```
+
+All three filefix slices can also be replayed on native Windows. The adapter
+checks for atomic moves and hard links using a disposable directory on the
+Windows temp volume, not any fixture path or saved world. File names that
+alias or use nonportable Windows spellings are outside the virtual profile.
+Interrupted upgrades parse move paths with the host JDK; even drive-relative
+and root-relative Windows paths are refused. Only logged paths and exceptions
+are slash-normalized; file contents and NBT are left alone. To compare all
+175 fixtures, run the inventory command above with all three filefix flags,
+a native reference built for that host, and `--record-replay-inputs`. A Linux
+replay does not verify Windows or the live server migration.
 
 Nine of 175 sealed cases match the complete output from both references:
 all nine replace level metadata and six replace the rules file.

@@ -148,10 +148,10 @@ public final class Main {
         }
         if (structurePath != null && (surfacePath == null || vanillaBundle == null))
             throw new IllegalArgumentException("--structure-assets requires both --surface-assets and --vanilla-bundle");
-        if (worldFolder && !"Linux".equalsIgnoreCase(System.getProperty("os.name")))
-            throw new IllegalArgumentException("--experimental-world-folder is verified only on Linux");
-        if ((postLayoutFileFix || splitLevelFileFix || legacyLevelFileFix) && !"Linux".equalsIgnoreCase(System.getProperty("os.name")))
-            throw new IllegalArgumentException("filefix slices use the verified Linux virtual transcript");
+        if (worldFolder && !"Linux".equalsIgnoreCase(System.getProperty("os.name"))
+                && !System.getProperty("os.name").startsWith("Windows"))
+            throw new IllegalArgumentException("--experimental-world-folder requires Linux or Windows");
+        if (postLayoutFileFix || splitLevelFileFix || legacyLevelFileFix) FileFixPlatform.requireSupported();
         if (blockEntity && vanillaBundle == null)
             throw new IllegalArgumentException("--experimental-block-entity requires --vanilla-bundle");
         if (featureFactsPath != null && (surfacePath == null || carverPath == null))
@@ -418,7 +418,7 @@ public final class Main {
                 case "world_folder" -> {
                     if (!worldFolder) {
                         h.put("status", "unimplemented");
-                        h.put("message", "world_folder requires the explicit Linux-only detached oracle flag");
+                        h.put("message", "world_folder requires the explicit detached oracle flag");
                         yield new Frame(h,List.of());
                     }
                     try {

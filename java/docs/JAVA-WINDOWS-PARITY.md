@@ -60,9 +60,11 @@ Keep failed reports as evidence. The gate does not pass portable pack cases
 automatically.
 
 For a full inventory, replay all probes with the applicable options from
-the [oracle guide](JAVA-ORACLE.md). Linux-only world-folder and filefix options
-must be omitted on Windows. `merge_parity_inventory.py` records those options
-per system and requires all other options and input hashes to agree.
+the [oracle guide](JAVA-ORACLE.md). World-folder and filefix traces have bounded Windows profiles.
+Older Windows reports omitted those flags; they do not prove a missing
+probe. When enabled on Windows, the Java adapter must advertise the matching
+probe version and its options must match Linux for the same probe. Both
+hosts still need their own receipts and outcomes.
 
 ## CI
 

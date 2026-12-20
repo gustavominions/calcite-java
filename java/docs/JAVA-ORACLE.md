@@ -120,7 +120,7 @@ Use `--experimental-command-parse`, `--experimental-block-entity`,
 `--features-stock-slice "$LOCAL_FEATURE_FACTS"` to measure those detached
 probes. The [feature slice](JAVA-PLACED-FEATURES.md) also requires the surface
 and carver exports, the block entity probe requires the official bundle, and
-the world folder option is Linux-only. Unported cases remain in the denominator.
+the world folder option supports non-link traces on Windows; links require Linux. Unported cases remain in the denominator.
 These flags are for the framed oracle, not the server.
 `--filefix-post-layout-slice` opts in to the [virtual metadata-only filefix](JAVA-WORLD-FOLDER-ORACLE.md#virtual-post-layout-filefix).
 `--filefix-split-level-slice` opts in to the earlier [4770–4771 metadata split](JAVA-WORLD-FOLDER-ORACLE.md#virtual-level-metadata-split).

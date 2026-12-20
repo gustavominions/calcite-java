@@ -374,7 +374,7 @@ def main():
     parser.add_argument("--experimental-block-entity", action="store_true",
                         help="Opt in to the detached block_entity save oracle; requires --vanilla-bundle")
     parser.add_argument("--experimental-world-folder", action="store_true",
-                        help="Opt in to the Linux-only detached world_folder save trace oracle")
+                        help="Opt in to the detached world_folder save trace oracle (Linux or Windows; links require Linux)")
     parser.add_argument("--items-stock-slice", action="store_true", help="Opt in to measuring the incomplete items probe")
     parser.add_argument("--text-literal-slice", action="store_true", help="Opt in to detached literal text replay")
     parser.add_argument("--density-direct-slice", action="store_true", help="Opt in to detached gradient, distance, axis and marker replay")
@@ -395,9 +395,9 @@ def main():
     parser.add_argument("--datafix-legacy-worldgen-slice", action="store_true", help="Opt in to detached pre-2550 world preset migration")
     parser.add_argument("--datafix-noise-worldgen-slice", action="store_true", help="Opt in to detached typed stock noise-world settings migration")
     parser.add_argument("--datafix-map-data-slice", action="store_true", help="Opt in to detached map marker migration")
-    parser.add_argument("--filefix-post-layout-slice", action="store_true", help="Opt in to the virtual Linux metadata-only filefix transcript")
-    parser.add_argument("--filefix-split-level-slice", action="store_true", help="Opt in to the virtual Linux 4770–4771 level metadata split")
-    parser.add_argument("--filefix-legacy-level-slice", action="store_true", help="Opt in to virtual Linux stock legacy level metadata packing")
+    parser.add_argument("--filefix-post-layout-slice", action="store_true", help="Opt in to the virtual metadata-only filefix transcript")
+    parser.add_argument("--filefix-split-level-slice", action="store_true", help="Opt in to the virtual 4770–4771 level metadata split")
+    parser.add_argument("--filefix-legacy-level-slice", action="store_true", help="Opt in to virtual stock legacy level metadata packing")
     parser.add_argument("--packs-directory-slice", action="store_true",
                         help="Opt in to virtual directory packs replay; requires --vanilla-bundle")
     parser.add_argument("--registry-snapshot", type=Path, help="Explicit authenticated local production 26.4.1 registry export")
@@ -423,10 +423,11 @@ def main():
     try:
         require(a.cases_per_session is None or 1 <= a.cases_per_session <= MAX_CASES_PER_SESSION,
                 f"cases per session must be between 1 and {MAX_CASES_PER_SESSION}")
-        require(not a.experimental_world_folder or platform.system()=="Linux", "world_folder opt-in is verified only on Linux")
+        require(not a.experimental_world_folder or platform.system() in {"Linux", "Windows"},
+                "world_folder opt-in requires Linux or Windows")
         require(not (a.filefix_post_layout_slice or a.filefix_split_level_slice or a.filefix_legacy_level_slice)
-                or platform.system()=="Linux",
-                "virtual filefix is verified only on Linux")
+                or platform.system() in ("Linux", "Windows"),
+                "virtual filefix supports Linux and Windows only")
         require(not a.packs_directory_slice or a.vanilla_bundle, "directory packs require --vanilla-bundle")
         require(not a.experimental_block_entity or a.vanilla_bundle, "block_entity requires --vanilla-bundle")
         require(not a.carver_assets or a.surface_assets, "carver assets require a local surface export")

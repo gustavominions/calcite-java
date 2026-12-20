@@ -20,7 +20,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 
-/** Virtual Linux hard-link transcript for a metadata-only post-4772 world. */
+/** Virtual hard-link transcript for a metadata-only post-4772 world. */
 final class PostLayoutFileFixOracle {
     private static final String LEVEL = "level.dat";
     private static final String BACKUP = "level.dat_old";
@@ -42,6 +42,19 @@ final class PostLayoutFileFixOracle {
     private PostLayoutFileFixOracle() {}
 
     static Map<String, Object> run(Map<String, Object> input, List<byte[]> blobs, boolean postLayout, boolean splitLevel, boolean legacy) {
+        if (!FileFixPlatform.windows()) return transcript(input, blobs, postLayout, splitLevel, legacy);
+        FileFixPlatform.checkWindowsInputs(input);
+        var output = new LinkedHashMap<>(transcript(input, blobs, postLayout, splitLevel, legacy));
+        FileFixPlatform.checkWindowsTree(output);
+        // rig.filefix.normal changes separators in diagnostics only, never in file bodies or NBT.
+        if (output.get("threw") instanceof String message) output.put("threw", message.replace('\\', '/'));
+        if (output.get("lines") instanceof List<?> lines)
+            output.put("lines", lines.stream().map(line -> ((String)line).replace('\\', '/')).toList());
+        return output;
+    }
+
+    private static Map<String, Object> transcript(Map<String, Object> input, List<byte[]> blobs,
+                                                  boolean postLayout, boolean splitLevel, boolean legacy) {
         if (legacy && InterruptedFileFixOracle.marked(input)) return InterruptedFileFixOracle.run(input, blobs);
         if (legacy && input.get("files") instanceof List<?> files && files.stream().anyMatch(
                 file -> file instanceof Map<?, ?> row && STALE_FILES.contains(String.valueOf(row.get("path")))))

@@ -33,6 +33,27 @@ public final class InterruptedFileFixOracleTest {
                 "e9a34cef722ef78bfdcc7ec3c199f3b79ced15ee21f3b12a302bd611e5f56f9c");
         refuse(List.of(ORIGINAL, STAGED, WEST), "{\"moves\":[" + move("r.0.0.mca", TARGET + "r.2.0.mca") + "]}");
         refuse(List.of(ORIGINAL, STAGED, WEST), "{\"moves\":[");
+        FileFixPlatform.requireSupported();
+        FileFixPlatform.checkWindowsInputs(Map.of("dirs", List.of("DIM1", "DIM1/region")));
+        for (String bad : List.of("dim1/alias", "../escape", "data/con.txt", "data/CON .txt",
+                                 "data/notes:stream", "data/old.", "filefix/NEW_WORLD", "LONGNA~1.DAT")) {
+            try {
+                FileFixPlatform.checkWindowsInputs(Map.of("dirs", List.of("DIM1", bad)));
+                throw new AssertionError("accepted ambiguous Windows fixture path " + bad);
+            } catch (UnsupportedOperationException expected) { }
+        }
+        if (FileFixPlatform.windows()) {
+            // These roots aren't all absolute according to WindowsPath.isAbsolute().
+            for (String bad : List.of("C:other", "C:\\other", "\\other", "\\\\host\\share\\other")) {
+                String manifest = Json.stringify(Map.of("moves", List.of(Map.of("from", bad, "to", "destination"))));
+                var denied = run(List.of(ORIGINAL, STAGED, WEST), manifest);
+                String expected = "java.lang.IllegalStateException: Illegal absolute path: " + bad.replace('\\', '/');
+                if (!expected.equals(denied.get("threw"))) throw new AssertionError(denied.get("threw"));
+            }
+            String both = Json.stringify(Map.of("moves", List.of(Map.of("from", "region\\r.0.0.mca",
+                    "to", TARGET.replace('/', '\\') + "r.0.0.mca"))));
+            nativeDigest(List.of(ORIGINAL, STAGED, WEST), both, "9c100b95cb13877d399a22f1170f462e031f5222b40e322b51198b7423ca620e");
+        }
         System.out.println("Interrupted filefix: three exact native resume trees, preserving staged chunks and old level on abort");
     }
 

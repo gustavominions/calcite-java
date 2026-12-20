@@ -10,6 +10,7 @@ import calcite.world.PostLayoutWorldFileFix;
 
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -18,7 +19,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 
-/** In-memory Linux resume of stock Overworld region links. Never opens a save folder. */
+/** In-memory resume of stock Overworld region links. Never opens a save folder. */
 final class InterruptedFileFixOracle {
     private static final String LEVEL = "level.dat";
     private static final String STAGE = "filefix/new_world/";
@@ -203,20 +204,13 @@ final class InterruptedFileFixOracle {
             problems.add("Not a string: " + Json.stringifyStableComponent(raw));
             return null;
         }
-        if (path.indexOf('\0') >= 0) throw new java.nio.file.InvalidPathException(path, "Nul character not allowed");
-        boolean absolute = path.startsWith("/");
-        var parts = new ArrayList<String>();
-        for (String part : path.split("/")) {
-            if (part.isEmpty() || part.equals(".")) continue;
-            if (!part.equals("..")) parts.add(part);
-            else if (!parts.isEmpty() && !parts.getLast().equals("..")) parts.removeLast();
-            else if (!absolute) parts.add(part);
-        }
-        String normal = String.join("/", parts);
-        if (absolute) problems.add("Illegal absolute path: /" + normal);
-        else if (parts.isEmpty()) problems.add("Path is empty: ");
-        else if (parts.getFirst().equals("..")) problems.add("Illegal path traversal: " + normal);
-        else return normal;
+        // Calx implements Path.of(...).normalize() for each host. A rooted
+        // Windows path (including drive-relative) must not resolve outside the stage.
+        Path normal = Path.of(path).normalize();
+        if (normal.getRoot() != null) problems.add("Illegal absolute path: " + normal);
+        else if (normal.toString().isEmpty()) problems.add("Path is empty: ");
+        else if (normal.startsWith("..")) problems.add("Illegal path traversal: " + normal);
+        else return normal.toString().replace(java.io.File.separatorChar, '/');
         return null;
     }
 

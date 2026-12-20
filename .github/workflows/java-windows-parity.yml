@@ -19,9 +19,16 @@ jobs:
     # Provision this runner with the pinned native adapter, checkout and official bundle.
     runs-on: [self-hosted, Windows, X64, java-parity]
     timeout-minutes: 60
+    env:
+      PARITY_REFERENCE: ${{ inputs.reference }}
+      PARITY_UPSTREAM: ${{ vars.PARITY_UPSTREAM }}
+      PARITY_NATIVE: ${{ vars.PARITY_NATIVE }}
+      PARITY_RECEIPT: ${{ vars.PARITY_RECEIPT }}
+      PARITY_BUNDLE: ${{ vars.PARITY_BUNDLE }}
     steps:
       - uses: actions/checkout@v4
       - name: Compile the checked-out Java revision
+        id: compile
         shell: pwsh
         working-directory: java
         run: |
@@ -29,12 +36,6 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Replay Windows cases
         shell: pwsh
-        env:
-          PARITY_REFERENCE: ${{ inputs.reference }}
-          PARITY_UPSTREAM: ${{ vars.PARITY_UPSTREAM }}
-          PARITY_NATIVE: ${{ vars.PARITY_NATIVE }}
-          PARITY_RECEIPT: ${{ vars.PARITY_RECEIPT }}
-          PARITY_BUNDLE: ${{ vars.PARITY_BUNDLE }}
         run: |
           $ErrorActionPreference = 'Stop'
           foreach ($name in @('PARITY_UPSTREAM', 'PARITY_NATIVE', 'PARITY_RECEIPT', 'PARITY_BUNDLE')) {
@@ -45,10 +46,37 @@ jobs:
             --native-adapter $env:PARITY_NATIVE --native-receipt $env:PARITY_RECEIPT `
             --vanilla-bundle $env:PARITY_BUNDLE --report target/windows-parity.json
           exit $LASTEXITCODE
+      - name: Replay portable storage cases on Windows
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          if (-not $IsWindows) { throw 'Native Windows runner required' }
+          New-Item -ItemType Directory -Force target | Out-Null
+          python java/tools/parity_inventory.py --reference $env:PARITY_REFERENCE `
+            --upstream $env:PARITY_UPSTREAM --classes java/target/classes `
+            --native-adapter $env:PARITY_NATIVE --native-receipt $env:PARITY_RECEIPT `
+            --vanilla-bundle $env:PARITY_BUNDLE --record-replay-inputs `
+            --experimental-world-folder --filefix-post-layout-slice --filefix-split-level-slice `
+            --filefix-legacy-level-slice --probe filefix --probe world_folder --progress `
+            --gate observe --report target/windows-storage.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $r = Get-Content -Raw target/windows-storage.json | ConvertFrom-Json
+          if ($r.replay_inputs.system -ne 'windows' -or -not $r.native_build_receipt_verified -or
+              -not $r.native_receipt_sha256 -or -not $r.gates.'native-slice' -or -not $r.gates.'vanilla-slice') {
+            throw 'Windows storage replay did not pass on both reference axes; see the report'
+          }
+          foreach ($axis in @($r.axes.original_calcite, $r.axes.vanilla_goldens)) {
+            if ($axis.by_probe.filefix.match -ne 175 -or $axis.by_probe.world_folder.match -ne 224 -or
+                $axis.by_probe.world_folder.platform_excluded -ne 34) {
+              throw 'Unexpected Windows storage inventory'
+            }
+          }
       - name: Preserve parity report
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: windows-parity-${{ inputs.reference }}
-          path: target/windows-parity.json
+          path: |
+            target/windows-parity.json
+            target/windows-storage.json
           if-no-files-found: warn

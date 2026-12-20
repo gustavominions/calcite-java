@@ -43,8 +43,8 @@ POST_LAYOUT_FILEFIX = "explicit_post_layout_filefix_slice"
 ADDITIONAL_FLAGS = ("explicit_extended_density_slice", "explicit_noise_density_slice", "explicit_blended_density_slice",
                     "explicit_split_level_filefix_slice", "explicit_legacy_level_filefix_slice",
                     "explicit_directory_packs_slice")
-LINUX_ONLY_FLAGS = {"experimental_world_folder", POST_LAYOUT_FILEFIX,
-                    "explicit_split_level_filefix_slice", "explicit_legacy_level_filefix_slice"}
+WORLD_FOLDER = "experimental_world_folder"
+FILEFIX_FLAGS = {POST_LAYOUT_FILEFIX, "explicit_split_level_filefix_slice", "explicit_legacy_level_filefix_slice"}
 ASSETS = {"registry_snapshot", "vanilla_bundle", "surface_assets", "carver_assets", "structure_assets", "feature_facts"}
 SESSION_BATCH_SIZE = "cases_per_adapter_session"
 TARGET_PERCENT = 99
@@ -93,8 +93,12 @@ def report_profile(report, reference):
     flags[POST_LAYOUT_FILEFIX] = report.get(POST_LAYOUT_FILEFIX, False)
     flags.update((name, report.get(name, False)) for name in ADDITIONAL_FLAGS)
     require(all(type(flag) is bool for flag in flags.values()), "invalid replay flags")
-    require(system == "linux" or not any(flags[name] for name in LINUX_ONLY_FLAGS),
-            "Linux-only replay options cannot be enabled on Windows")
+    if system == "windows":
+        advertised = report["java_adapter"]["probes"]
+        if flags[WORLD_FOLDER]:
+            require(advertised.get("world_folder") == 6, "Windows world_folder opt-in lacks a matching Hello")
+        if any(flags[name] for name in FILEFIX_FLAGS):
+            require(advertised.get("filefix") == 3, "Windows filefix opt-in lacks a matching Hello")
     return system, (inputs["java_tree_sha256"], assets, flags,
                     report["native_local_game_data"])
 
@@ -171,7 +175,7 @@ def merge(reports, reference, expected, scopes):
                 "reports have different Java bytes, assets or options")
         options_by_system[system] = flags
         comparable = (java_tree, assets, {key: value for key, value in flags.items()
-                                         if key not in LINUX_ONLY_FLAGS}, native_data)
+                                         if key != WORLD_FOLDER and key not in FILEFIX_FLAGS}, native_data)
         require(profile is None or profile == comparable, "reports have different Java bytes, assets or options")
         profile = comparable
         seen.add(system)
@@ -200,6 +204,15 @@ def merge(reports, reference, expected, scopes):
         for axis in AXES:
             for key, status in case_results(report, axis, expected, scopes, system):
                 evidence[axis][key, system].add(status)
+
+    if SYSTEMS <= options_by_system.keys():
+        linux, windows = options_by_system["linux"], options_by_system["windows"]
+        for group in ((WORLD_FOLDER,), FILEFIX_FLAGS):
+            # Older Windows runs omitted these probes. An opted-in Windows
+            # profile must match the Linux profile for the whole probe.
+            if any(windows[key] for key in group):
+                require(all(windows[key] == linux[key] for key in group),
+                        "Windows and Linux storage replay options differ")
 
     results = {}
     for axis, cases in evidence.items():

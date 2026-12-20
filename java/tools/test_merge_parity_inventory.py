@@ -9,7 +9,7 @@ from unittest.mock import patch
 sys.dont_write_bytecode = True
 from merge_parity_inventory import (
     ARITHMETIC_DENSITY, ASSETS, AXES, DIRECT_DENSITY, FLAGS, FLAT_WORLDGEN_DATAFIX,
-    LEGACY_PROGRESS_DATAFIX, LEGACY_WORLDGEN_DATAFIX, LINUX_ONLY_FLAGS, LITERAL_TEXT, MAP_DATAFIX, NOISE_WORLDGEN_DATAFIX,
+    LEGACY_PROGRESS_DATAFIX, LEGACY_WORLDGEN_DATAFIX, WORLD_FOLDER, FILEFIX_FLAGS, LITERAL_TEXT, MAP_DATAFIX, NOISE_WORLDGEN_DATAFIX,
     POST_LAYOUT_FILEFIX, POWER_DENSITY, PROGRESS_DATAFIX, ROUNDING_DENSITY, SAVED_DATAFIX, SCOREBOARD_DATAFIX,
     SELECTOR_DENSITY, STRUCTURE_PALETTE_DATAFIX, SYSTEMS, UNARY_DENSITY, main, merge, single_platform_inventory,
     threshold_result,
@@ -167,20 +167,28 @@ class MergeInventoryTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "different Java bytes, assets or options"):
                     self.merged(linux, windows)
 
-    def test_linux_only_options_are_recorded_and_cannot_be_enabled_on_windows(self):
-        for flag in LINUX_ONLY_FLAGS:
+    def test_storage_profiles_require_evidence_and_consistent_options(self):
+        for flag in (WORLD_FOLDER, *sorted(FILEFIX_FLAGS)):
             with self.subTest(flag=flag):
+                name, version = ("world_folder", 6) if flag == WORLD_FOLDER else ("filefix", 3)
                 linux, windows = self.report("linux"), self.report("windows")
                 linux[flag] = True
                 result = merge([linux, windows], {}, self.probes, self.scopes)
-                self.assertTrue(result["axes"]["original_calcite"]["full_match"])
                 self.assertTrue(result["replay_inputs"]["options_by_system"]["linux"][flag])
                 self.assertFalse(result["replay_inputs"]["options_by_system"]["windows"][flag])
-                with self.assertRaisesRegex(ValueError, "different Java bytes, assets or options"):
-                    self.merged(linux, self.report("linux"))
                 windows[flag] = True
-                with self.assertRaisesRegex(ValueError, "Linux-only replay options"):
+                with self.assertRaisesRegex(ValueError, "lacks a matching Hello"):
                     self.merged(linux, windows)
+                windows["java_adapter"]["probes"][name] = version
+                self.assertTrue(self.merged(windows, linux)["original_calcite"]["full_match"])
+                with self.assertRaisesRegex(ValueError, "storage replay options differ"):
+                    self.merged(self.report("linux"), windows)
+                with self.assertRaisesRegex(ValueError, "different Java bytes, assets or options"):
+                    self.merged(windows, self.report("windows"))
+                if flag in FILEFIX_FLAGS:
+                    linux[next(other for other in FILEFIX_FLAGS if other != flag)] = True
+                    with self.assertRaisesRegex(ValueError, "storage replay options differ"):
+                        self.merged(windows, linux)
 
     def test_native_shards_require_same_platform_binary_and_receipt(self):
         linux = self.report("linux")
@@ -192,9 +200,8 @@ class MergeInventoryTest(unittest.TestCase):
         legacy = dict(linux)
         del legacy["native_receipt_sha256"]
         windows = self.report("windows")
-        self.assertTrue(self.merged(legacy, windows)["original_calcite"]["full_match"])
-        for pair in ((legacy, linux), (linux, legacy), (legacy, legacy)):
-            with self.assertRaisesRegex(ValueError, "identical verified"):
+        for pair in ((legacy, windows), (legacy, linux), (linux, legacy), (legacy, legacy)):
+            with self.assertRaisesRegex(ValueError, "verified native build lacks a receipt fingerprint"):
                 self.merged(*pair)
 
     def test_merge_rejects_scope_mutation_after_reference_preflight(self):
