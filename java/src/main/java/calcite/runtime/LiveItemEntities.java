@@ -518,8 +518,9 @@ public final class LiveItemEntities {
             var v=i.velocity;
             var fluid=world.fluid(old);
             if (fluid!=Fluid.NONE) {
-                double lift=v.y()<0.06 ? 0.0005 : 0;
-                v=new Vec3(v.x()*0.99,v.y()+lift,v.z()*0.99);
+                double drag=fluid==Fluid.LAVA?0.95F:0.99F;
+                double lift=v.y()<0.06F?0.0005F:0;
+                v=new Vec3(v.x()*drag,v.y()+lift,v.z()*drag);
             } else if (!i.noGravity) v=new Vec3(v.x(),v.y()-0.04,v.z());
             Move moved=world.move(old,v);
             if (!finite(moved.position()) || !finite(moved.velocity())) throw new IOException("invalid item motion");
@@ -527,9 +528,11 @@ public final class LiveItemEntities {
             if (!world.available(destination)) { moved=new Move(old,new Vec3(0,0,0),i.ground); destination=from; }
             if (!destination.equals(from)) activate(destination);
             i.position=moved.position(); i.ground=moved.onGround();
-            double friction=i.ground ? world.groundFriction(i.position)*0.98 : 0.98;
+            float friction=i.ground?0.98F*(float)world.groundFriction(i.position):0.98F;
             var mv=moved.velocity();
-            i.velocity=new Vec3(mv.x()*friction, mv.y()*0.98*(i.ground?-0.5:1), mv.z()*friction);
+            double vy=mv.y()*0.98F;
+            if(i.ground&&vy<0)vy*=-0.5;
+            i.velocity=new Vec3(mv.x()*friction,vy,mv.z()*friction);
             dirty.add(from); dirty.add(destination);
             if (i.position.y()<world.minY()-64) i.data.discard();
             if (!i.data.removed() && i.data.mergeDue(old,i.position,maximum(i.data.stack()))) merge(i);
