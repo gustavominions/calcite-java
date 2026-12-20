@@ -16,6 +16,7 @@ import static calcite.world.StockStructureTemplates.*;
 final class StructureTemplatePlacement {
     private static final String[] TURNS={"NONE","CLOCKWISE_90","CLOCKWISE_180","COUNTERCLOCKWISE_90"};
     private static final String[] DIR={"north","east","south","west"};
+    private static final int BARRIER=SurfaceAssets.state("minecraft:barrier");
     private final StockStructureTemplates templates;
     private final FeatureFacts facts;
     private final FeatureRegion region;
@@ -207,11 +208,11 @@ final class StructureTemplatePlacement {
         }
     }
 
-    private void element(CompoundTag element,int x,int y,int z,int turn,boolean ignoreWater,WorldgenRandom random) {
+    private boolean element(CompoundTag element,int x,int y,int z,int turn,boolean ignoreWater,WorldgenRandom random) {
         var fields=element.children();
         String kind=string(fields.get("element_type"));
         switch(kind) {
-            case "minecraft:empty_pool_element" -> { return; }
+            case "minecraft:empty_pool_element" -> { return true; }
             case "minecraft:feature_pool_element" -> {
                 Tag feature=fields.get("feature");
                 Object definition=feature instanceof StringTag s?s.value():FeaturePoolData.decode(feature);
@@ -220,12 +221,12 @@ final class StructureTemplatePlacement {
                 var placed=feature instanceof StringTag s
                         ?features.computeIfAbsent(s.value(),key->new PlacedBlockFeature(key,facts,bounds,templates))
                         :new PlacedBlockFeature(definition,facts,bounds,templates);
-                placed.place(region,random,new FeatureRegion.Pos(x,y,z));
-                return;
+                return placed.place(region,random,new FeatureRegion.Pos(x,y,z));
             }
             case "minecraft:list_pool_element" -> {
-                for(Tag child:list(fields.get("elements"))) element(compound(child),x,y,z,turn,ignoreWater,random);
-                return;
+                for(Tag child:list(fields.get("elements")))
+                    if(!element(compound(child),x,y,z,turn,ignoreWater,random))return false;
+                return true;
             }
             case "minecraft:single_pool_element", "minecraft:legacy_single_pool_element" -> { }
             default -> throw new UnsupportedOperationException("unsupported jigsaw element "+kind);
@@ -237,8 +238,9 @@ final class StructureTemplatePlacement {
         var processors=processors(fields.get("processors"));
         var processing=new StockStructureProcessors(facts,region);
         var template=templates.template(string(fields.get("location")));
-        if(template.palettes().isEmpty()) return;
+        if(template.palettes().isEmpty()||template.sizeX()<1||template.sizeY()<1||template.sizeZ()<1)return false;
         int palette=WorldgenRandom.legacy(WorldgenRandom.positionSeed(x,y,z)).nextInt(template.palettes().size());
+        if(template.palettes().get(palette).isEmpty()&&template.entityAnchors().isEmpty())return false;
         var blocks=new ArrayList<BlockAt>();
         var candidates=new ArrayList<StockStructureProcessors.Entry>();
         boolean capped=processors.stream().anyMatch(StockStructureProcessors::capped);
@@ -266,6 +268,12 @@ final class StructureTemplatePlacement {
                 if(placed==null)break;
             }
             if(placed==null)continue;
+            if(!rigid) {
+                int projectedY=region.height(WorldChunk.Heightmap.WORLD_SURFACE_WG,placed.x(),placed.z())-1+block.y();
+                placed=new StockStructureProcessors.Block(placed.x(),projectedY,placed.z(),placed.state(),placed.data());
+            }
+            String result=FeatureFacts.block(placed.state());
+            if(legacy&&(result.equals("minecraft:air")||result.equals("minecraft:structure_block")))continue;
             candidates.add(new StockStructureProcessors.Entry(placed,block.y()));
         }
         processing.finish(processors,candidates,x,y,z,null);
@@ -273,8 +281,6 @@ final class StructureTemplatePlacement {
             var placed=entry.block();
             int bx=placed.x(),by=placed.y(),bz=placed.z(),state=placed.state();
             CompoundTag data=placed.data();
-            if(!rigid) by=region.height(WorldChunk.Heightmap.WORLD_SURFACE_WG,bx,bz)-1+entry.templateY();
-            if(legacy&&(FeatureFacts.block(state).equals("minecraft:air")||FeatureFacts.block(state).equals("minecraft:structure_block"))) continue;
             if(!inside(bx,by,bz)) continue;
             state=rotate(state,turn);
             var pos=new FeatureRegion.Pos(bx,by,bz);
@@ -286,6 +292,7 @@ final class StructureTemplatePlacement {
             int[] at=StructureStarts.transform(entity.x(),entity.z(),turn,0,0);
             if(inside(x+at[0],y+entity.y(),z+at[1]))StockTemplateEntities.place(entity,region,x,y,z,turn);
         }
+        return true;
     }
 
     private void placeBlocks(List<BlockAt> blocks,WorldgenRandom random,int flags,boolean waterlogging) {
@@ -303,6 +310,7 @@ final class StructureTemplatePlacement {
 
     private void placeBlock(BlockAt block,WorldgenRandom random,int flags) {
         if(facts.blockEntity(block.state))StockTemplateBlockEntities.kind(block.state,block.data);
+        if(block.data!=null)region.set(block.pos,BARRIER,820);
         if(!region.set(block.pos,block.state,flags))
             throw new UnsupportedOperationException("structure write outside the feature region");
         if(facts.blockEntity(block.state)) {
