@@ -107,13 +107,24 @@ public final class BlockEntitySaveOracle {
             return Map.of("snbt",saved,"problems",data.problems.stream().map(p -> "|"+p).toList());
         return Map.of("snbt",saved);
     }
-    static void loadTemplateCooker(String kind,HashMap<String,Tag> fields) {
+    static void loadTemplateFields(String kind,HashMap<String,Tag> fields) {
         String type=kind.substring("minecraft:".length());
-        if(!FURNACES.contains(type)&&!type.equals("brewing_stand"))return;
-        Function<String,Set<String>> names=name -> null;
         var saved=new HashMap<String,Tag>();
-        containers(type,saved,new Reader(fields,names),names);
-        fields.keySet().retainAll(Set.of("components"));
+        var data=new Reader(fields);
+        switch(type) {
+            case "vault" -> BlockSavedSpawners.vault(saved,data);
+            case "trial_spawner" -> BlockSavedSpawners.trial(saved,data);
+            case "brewing_stand","decorated_pot","brushable_block" -> containers(type,saved,data,data.names);
+            default -> {
+                if(!CONTAINERS.contains(type)&&!FURNACES.contains(type))return;
+                containers(type,saved,data,data.names);
+            }
+        }
+        if(fields.get("components") instanceof CompoundTag components) {
+            var decoded=BlockSavedItems.components(components,data.names);
+            if(decoded.value() instanceof CompoundTag kept)saved.put("components",kept);
+        }
+        fields.clear();
         fields.putAll(saved);
     }
 

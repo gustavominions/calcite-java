@@ -215,9 +215,10 @@ public final class HistoricalModernData {
         range(from,to);
         var m=new LinkedHashMap<>(HistoricalAttributeFix.upgrade(root,null,from,to).children());
         for(String key:List.of("Inventory","EnderItems"))field(m,key,v->list(v,x->item(x,from,to,0)));
-        for(String key:List.of("ShoulderEntityLeft","ShoulderEntityRight"))field(m,key,v->entity(v,from,to,0));
-        field(m,"ender_pearls",v->list(v,x->entity(x,from,to,0)));
-        field(m,"RootVehicle",v->compound(v,x->{field(x,"Entity",e->entity(e,from,to,0));return x;}));
+        UnaryOperator<Tag> entityTree=v->HistoricalEraPipeline.entityWithItems(v,from,to);
+        for(String key:List.of("ShoulderEntityLeft","ShoulderEntityRight"))field(m,key,entityTree);
+        field(m,"ender_pearls",v->list(v,entityTree));
+        field(m,"RootVehicle",v->compound(v,x->{field(x,"Entity",entityTree);return x;}));
         if(m.get("equipment") instanceof CompoundTag gear) {
             var e=new LinkedHashMap<>(gear.children());
             for(String slot:SLOTS)field(e,slot,v->item(v,from,to,0));
