@@ -68,6 +68,11 @@ final class RescueJournalPlan {
                 || name.startsWith("entities-sections-");
     }
 
+    static boolean entityRecord(String key) {
+        try { return target(key).kind() == Kind.ENTITIES; }
+        catch (IOException invalid) { return false; }
+    }
+
     /** Accepts canonical stock records only; no filesystem reads or replay. */
     static Plan plan(String level, byte[] currentLevel, Map<String, byte[]> journals) throws IOException {
         var logs = new ArrayList<Log>();
