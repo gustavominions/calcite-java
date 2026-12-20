@@ -119,7 +119,10 @@ final class StrongholdPlacement {
         select(0,0,0,8,4,10,true);door(door,1,1,0);p.boxes(AIR,1,1,10,3,3,10);
         for(int z:new int[]{1,3,7,9})select(4,1,z,4,3,z,false);
         int ns=bars("north","south"),nse=bars("north","south","east"),we=bars("west","east");
-        for(int y=1;y<4;y++){p.blocks(ns,4,y,4,4,y,6);p.put(nse,4,y,5);p.blocks(we,5,y,5,6,y,5,7,y,5);}
+        for(int y=1;y<4;y++) {
+            p.put(ns,4,y,4);p.put(nse,4,y,5);p.put(ns,4,y,6);
+            p.blocks(we,5,y,5,6,y,5,7,y,5);
+        }
         p.blocks(ns,4,3,2,4,3,8);
         int bottom=facing(state("iron_door"),"west"),top=prop(bottom,"half","upper");
         p.put(bottom,4,1,2);p.put(top,4,2,2);p.put(bottom,4,1,8);p.put(top,4,2,8);
@@ -163,8 +166,9 @@ final class StrongholdPlacement {
             for(int y=1;y<4;y++)p.blocks(cobble,4,y,4,6,y,4,4,y,6,6,y,6);
             p.put(TORCH,5,3,5);
             for(int z=2;z<9;z++) {
-                p.blocks(planks,2,3,z,3,3,z,7,3,z,8,3,z);
+                p.blocks(planks,2,3,z,3,3,z);
                 if(z<=3||z>=7)p.blocks(planks,4,3,z,5,3,z,6,3,z);
+                p.blocks(planks,7,3,z,8,3,z);
             }
             p.boxes(facing(state("ladder"),"west"),9,1,3,9,3,3);
             chest(3,4,8,"stronghold_crossing");
@@ -212,8 +216,9 @@ final class StrongholdPlacement {
             }
             p.boxes(facing(state("ladder"),"south"),10,1,13,10,7,13);
             int e=joined(fence,"east"),w=joined(fence,"west");
-            p.blocks(e,6,9,7,6,8,7,5,7,7);p.blocks(w,7,9,7,7,8,7,8,7,7);
+            p.put(e,6,9,7);p.put(w,7,9,7);p.put(e,6,8,7);p.put(w,7,8,7);
             p.blocks(joined(fence,"north","east","south","west"),6,7,7,7,7,7);
+            p.put(e,5,7,7);p.put(w,8,7,7);
             p.put(joined(fence,"north","east"),6,7,6);p.put(joined(fence,"east","south"),6,7,8);
             p.put(joined(fence,"north","west"),7,7,6);p.put(joined(fence,"south","west"),7,7,8);
             p.blocks(state("torch"),5,8,7,8,8,7,6,8,6,6,8,8,7,8,6,7,8,8);

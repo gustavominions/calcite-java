@@ -2,6 +2,7 @@ package calcite.world;
 
 import calcite.wire.NbtCodec.*;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -95,6 +96,47 @@ final class StockStructureMobs {
             tags.putIfAbsent("Health",new FloatTag((float)health));
         }
         return new UUID(most,least);
+    }
+
+    static HashMap<String,Tag> freshEntity(String id,double x,double y,double z,float yaw) {
+        var tags=new HashMap<String,Tag>();
+        tags.put("id",new StringTag(id));
+        tags.put("Pos",new ListTag(6,List.of(new DoubleTag(x),new DoubleTag(y),new DoubleTag(z))));
+        tags.put("Motion",new ListTag(6,List.of(new DoubleTag(0),new DoubleTag(0),new DoubleTag(0))));
+        tags.put("Rotation",new ListTag(5,List.of(new FloatTag(yaw),new FloatTag(0))));
+        tags.put("fall_distance",new DoubleTag(0));
+        tags.put("Fire",new ShortTag((short)0));
+        tags.put("Air",new ShortTag((short)300));
+        tags.put("OnGround",flag(false));
+        tags.put("Invulnerable",flag(false));
+        tags.put("PortalCooldown",new IntTag(0));
+        tags.put("UUID",new IntArrayTag(new int[4]));
+        return tags;
+    }
+
+    static void spawnEndCitySentry(FeatureRegion region,FeatureRegion.Pos at) {
+        // End City sentries are constructed, not finalized.
+        var tags=freshEntity("minecraft:shulker",at.x()+.5,at.y(),at.z()+.5,0);
+        long packed=((long)at.x()&0x3ffffffL)<<38|((long)at.z()&0x3ffffffL)<<12|((long)at.y()&0xfffL);
+        int ordinal=region.nextStructureMobOrdinal(packed,117);
+        var rng=WorldgenRandom.legacy(mix(mix(region.seed()^packed)+((long)ordinal<<32|117L)));
+        long high=(rng.nextLong()&~0xf000L)|0x4000L,low=(rng.nextLong()&0x3fffffffffffffffL)|Long.MIN_VALUE;
+        tags.put("UUID",new IntArrayTag(new int[]{(int)(high>>>32),(int)high,(int)(low>>>32),(int)low}));
+        tags.put("Health",new FloatTag(30));
+        tags.put("HurtTime",new ShortTag((short)0));
+        tags.put("DeathTime",new ShortTag((short)0));
+        tags.put("AbsorptionAmount",new FloatTag(0));
+        tags.put("current_impulse_context_reset_grace_time",new IntTag(0));
+        tags.put("attributes",new ListTag(0,List.of()));
+        tags.put("FallFlying",flag(false));
+        tags.put("Brain",new CompoundTag(Map.of("memories",new CompoundTag(Map.of()))));
+        tags.put("CanPickUpLoot",flag(false));
+        tags.put("PersistenceRequired",flag(false));
+        tags.put("LeftHanded",flag(false));
+        tags.put("AttachFace",new ByteTag((byte)0));
+        tags.put("Peek",new ByteTag((byte)0));
+        tags.put("Color",new ByteTag((byte)16));
+        region.addEntity(at,new CompoundTag(tags));
     }
 
     static void spawn(FeatureRegion region,FeatureRegion.Pos at,String id,boolean persistent) {

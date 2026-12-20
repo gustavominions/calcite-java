@@ -107,17 +107,25 @@ public final class BlockEntitySaveOracle {
             return Map.of("snbt",saved,"problems",data.problems.stream().map(p -> "|"+p).toList());
         return Map.of("snbt",saved);
     }
-    static void loadTemplateFields(String kind,HashMap<String,Tag> fields) {
+    static HashMap<String,Tag> loadTemplateFields(String kind,HashMap<String,Tag> fields) {
         String type=kind.substring("minecraft:".length());
         var saved=new HashMap<String,Tag>();
         var data=new Reader(fields);
         switch(type) {
+            case "skull" -> skull(saved,data);
+            case "ender_chest" -> { /* no additional fields */ }
+            case "banner" -> {
+                component(saved,data,"CustomName");
+                // Template loads without item codecs keep the layers as stored.
+                Tag layers=fields.get("patterns");
+                if(layers!=null&&!(layers instanceof ListTag l&&l.elements().isEmpty()))saved.put("patterns",layers);
+            }
             case "vault" -> BlockSavedSpawners.vault(saved,data);
             case "trial_spawner" -> BlockSavedSpawners.trial(saved,data);
             case "end_gateway" -> gateway(saved,data);
             case "brewing_stand","decorated_pot","brushable_block" -> containers(type,saved,data,data.names);
             default -> {
-                if(!CONTAINERS.contains(type)&&!FURNACES.contains(type))return;
+                if(!CONTAINERS.contains(type)&&!FURNACES.contains(type))return fields;
                 containers(type,saved,data,data.names);
             }
         }
@@ -125,8 +133,10 @@ public final class BlockEntitySaveOracle {
             var decoded=BlockSavedItems.components(components,data.names);
             if(decoded.value() instanceof CompoundTag kept)saved.put("components",kept);
         }
+        if(type.equals("skull")||type.equals("ender_chest")||type.equals("banner"))return saved;
         fields.clear();
         fields.putAll(saved);
+        return fields;
     }
 
     private static Tag itemField(Reader data,String key) {

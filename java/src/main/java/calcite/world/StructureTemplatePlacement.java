@@ -153,7 +153,7 @@ final class StructureTemplatePlacement {
         for(int i=0;i<TURNS.length;i++) if(TURNS[i].equals(rotation)) turn=i;
         if(turn<0) throw new IllegalArgumentException("unknown End city rotation "+rotation);
         boolean overwrite=data.get("OW") instanceof ByteTag flag&&flag.value()!=0;
-        var template=templates.template(string(data.get("Template")));
+        var template=templates.template("minecraft:end_city/"+string(data.get("Template")));
         if(template.palettes().isEmpty()) return;
         int palette=WorldgenRandom.legacy(WorldgenRandom.positionSeed(x,y,z)).nextInt(template.palettes().size());
         var blocks=new ArrayList<BlockAt>();
@@ -184,22 +184,22 @@ final class StructureTemplatePlacement {
                 var chest=at.move(0,-1,0);
                 if(inside(chest.x(),chest.y(),chest.z())&&region.blockEntity(chest,"minecraft:chest"))
                     region.lootChest(chest,"minecraft:chests/end_city_treasure",random.nextLong());
-            } else if(name.startsWith("Sentry"))StockStructureMobs.spawn(region,at,"minecraft:shulker",false);
+            } else if(name.startsWith("Sentry"))StockStructureMobs.spawnEndCitySentry(region,at);
             else if(name.startsWith("Elytra")) {
                 int[] directions={3,4,2,5},dx={0,-1,0,1},dz={1,0,-1,0};
                 int facing=directions[turn];
-                var tags=new java.util.LinkedHashMap<String,Tag>();
-                tags.put("id",new StringTag("minecraft:item_frame"));
-                tags.put("Facing",new ByteTag((byte)facing));
-                tags.put("Item",new CompoundTag(Map.of("id",new StringTag("minecraft:elytra"),
-                        "count",new calcite.wire.NbtCodec.IntTag(1))));
+                var tags=StockStructureMobs.freshEntity("minecraft:item_frame",at.x()+.5-.46875*dx[turn],
+                        at.y()+.5,at.z()+.5-.46875*dz[turn],90f*turn);
+                tags.put("block_pos",new calcite.wire.NbtCodec.IntArrayTag(new int[]{at.x(),at.y(),at.z()}));
+                var item=new HashMap<String,Tag>();
+                item.put("id",new StringTag("minecraft:elytra"));
+                item.put("count",new calcite.wire.NbtCodec.IntTag(1));
+                tags.put("Item",new CompoundTag(item));
                 tags.put("ItemRotation",new ByteTag((byte)0));
                 tags.put("ItemDropChance",new calcite.wire.NbtCodec.FloatTag(1));
+                tags.put("Facing",new ByteTag((byte)facing));
                 tags.put("Invisible",new ByteTag((byte)0));tags.put("Fixed",new ByteTag((byte)0));
-                tags.put("block_pos",new calcite.wire.NbtCodec.IntArrayTag(new int[]{at.x(),at.y(),at.z()}));
-                var entity=new StockStructureTemplates.EntityAnchor(0,0,0,.5-.46875*dx[turn],.5,
-                        .5-.46875*dz[turn],new CompoundTag(tags));
-                StockTemplateEntities.place(entity,region,at.x(),at.y(),at.z(),0);
+                region.addEntity(at,new CompoundTag(tags));
             }
         }
         for(var jig:jigs)if(jig.data!=null&&jig.data.children().get("final_state") instanceof StringTag text) {

@@ -480,8 +480,7 @@ final class FeatureRegion {
             default -> false;
         };
         if(randomizable)fields.put("LootTableSeed",new LongTag(random.nextLong()));
-        BlockEntitySaveOracle.loadTemplateFields(kind,fields);
-        setBlockEntity(p,kind,fields);
+        setBlockEntity(p,kind,BlockEntitySaveOracle.loadTemplateFields(kind,fields));
     }
 
     void lootBrushable(Pos p,String table,long seed) {
