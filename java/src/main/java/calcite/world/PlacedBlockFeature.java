@@ -89,8 +89,8 @@ final class PlacedBlockFeature {
                         if(scheduled)w.schedule(false,FeatureFacts.blockId(w.state(p)),p,0);
                         return true;
                     }
-                    int lower=FeatureFacts.property(state,"half","lower"),upper=FeatureFacts.property(state,"half","upper");
-                    if(lower>=0&&upper>=0) {
+                    if(facts.doublePlant(state)) {
+                        int lower=FeatureFacts.property(state,"half","lower"),upper=FeatureFacts.property(state,"half","upper");
                         var above=p.move(0,1,0);
                         int replacement=w.state(above);
                         if(!ChunkProperties.vanilla26_4_1().air(replacement)&&!(w.facts().fluid(state)==w.facts().fluid(replacement)

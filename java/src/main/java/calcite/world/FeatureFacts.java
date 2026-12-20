@@ -75,6 +75,12 @@ final class FeatureFacts {
         return 7;
     }
     String survive(int state) { return SurfaceAssets.text(ClimateRouter.list(tags.get("survive_classes")).get(blockId(state))); }
+    boolean doublePlant(int state) {
+        return switch(survive(state)) {
+            case "DoublePlantBlock","PitcherCropBlock","SmallDripleafBlock","TallSeagrassBlock" -> true;
+            default -> false;
+        };
+    }
     String mayPlaceOn(int state) { return SurfaceAssets.text(ClimateRouter.list(tags.get("place_on_classes")).get(blockId(state))); }
     boolean solidRender(int state) { return (entity[state]&128)!=0; }
     boolean blockEntity(int state) { return (entity[state]&1)!=0; }
