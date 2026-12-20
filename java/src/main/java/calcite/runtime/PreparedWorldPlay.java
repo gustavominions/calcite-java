@@ -1357,10 +1357,10 @@ public final class PreparedWorldPlay implements AutoCloseable {
         return play.preparedPeerInRange(pos.x(),pos.z());
     }
 
-    boolean seesChunk(String dimension,calcite.world.ChunkPos pos) {
+    boolean seesChunk(String dimension,calcite.world.ChunkPos pos,boolean light) {
         bindOwner();
-        return entry != null && currentDimension(entry.join().dimension()).equals(dimension)
-                && play.preparedViewContains(pos);
+        return entry!=null&&currentDimension(entry.join().dimension()).equals(dimension)
+                &&(light?play.preparedLightBorder(pos):play.preparedViewContains(pos));
     }
 
     boolean requestsTickTime(){bindOwner();return entry!=null&&play.requestsTickTime();}

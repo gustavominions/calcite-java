@@ -521,6 +521,11 @@ public final class BoundedPlayTranscript {
         return e!=null&&e.session.view.sent(chunk);
     }
 
+    boolean preparedLightBorder(ChunkPos chunk) {
+        var e=activePreparedPlay();
+        return e!=null&&e.session.view.onTrackedBorder(chunk);
+    }
+
     boolean preparedPeerInRange(double x,double z){
         var e=activePreparedPlay();
         if(e==null)return false;

@@ -61,6 +61,7 @@ public final class LiveSectionPublicationsTest {
         equal(packets.get(4).dimension(),"minecraft:the_nether");
         equal(published.drain().size(),0);
         partialLight(published,sink,other);
+        borderAudience();
 
         var decoded=PlayWorldPackets.readSectionBlocks(nativeBodies.getFirst());
         equal(decoded.position(),first);
@@ -79,7 +80,67 @@ public final class LiveSectionPublicationsTest {
         int id=new PacketReader(wide).varInt();
         rejected(new PacketWriter().varInt(id).i64(0).varInt(4097).toByteArray());
         rejected(new PacketWriter().varInt(id).i64(0).varInt(1).varLong(1L<<44).toByteArray());
-        System.out.println("Section publication: 4 exact native packet bodies, ordered light/cells, deduped wide states and realm isolation");
+        System.out.println("Section publication: 4 exact native packet bodies, ordered light/cells, border-only delta and realm isolation");
+    }
+
+    private static void borderAudience()throws Exception {
+        var target=new ChunkPos(0,0);
+        var pendingNeighbor=new ChunkPos(1,1);
+        var state=new BlockPos(1,64,1);
+        var light=ChunkPacket.Light.fromLayers(List.of(light(4)),Arrays.asList((NibbleLayer)null));
+        var ready=new java.util.HashMap<ChunkPos,ChunkPacket>();
+        ready.put(target,new ChunkPacket(target,List.of(),new byte[]{0},List.of(),light));
+        var interior=new PlayerChunkView(pos->java.util.Optional.ofNullable(ready.get(pos)),
+                PlayerChunkView.Rate.vanilla(),PlayerChunkView.DEFAULT_BYTES_PER_TICK);
+        var edge=new PlayerChunkView(pos->java.util.Optional.ofNullable(ready.get(pos)),
+                PlayerChunkView.Rate.vanilla(),PlayerChunkView.DEFAULT_BYTES_PER_TICK);
+        var inside=new ChunkPos(0,0);var rolled=new ChunkPos(-3,0);
+        interior.track(new PlayerChunkView.View(inside,2),true);
+        edge.track(new PlayerChunkView.View(rolled,2),true);
+        var published=new LiveBlockPublications();
+        var sink=published.sink("minecraft:overworld");
+        var delta=new LiveChunkEditor.LightChange(target,light,Set.of(0),Set.of());
+        var block=new PlayBlockActionPackets.Update(state.pack(),1);
+        sink.accept(new LiveChunkEditor.Edit(block,List.of(),List.of(delta)));
+        var both=published.drain();
+        equal(both.size(),2);
+        equal(packetsTo(both,interior,"minecraft:overworld").size(),0);
+        equal(packetsTo(both,edge,"minecraft:overworld").size(),0);
+
+        equal(interior.next(inside,false).getFirst().chunks(),List.of(target));
+        equal(edge.next(rolled,false).getFirst().chunks(),List.of(target));
+        equal(packetsTo(both,edge,"minecraft:the_end").size(),0);
+        var edgePackets=packetsTo(both,edge,"minecraft:overworld");
+        equal(edgePackets.size(),2);
+        equal(ChunkPacket.LightUpdate.decode(edgePackets.getFirst()).position(),target);
+        equal(PlayBlockActionPackets.readResponse(edgePackets.getLast()),block);
+        var innerPackets=packetsTo(both,interior,"minecraft:overworld");
+        equal(innerPackets.size(),1);
+        equal(PlayBlockActionPackets.readResponse(innerPackets.getFirst()),block);
+
+        ready.put(pendingNeighbor,new ChunkPacket(pendingNeighbor,List.of(),new byte[]{0},List.of(),light));
+        interior.readyAgain(pendingNeighbor);
+        equal(interior.pending(pendingNeighbor),true);
+        var neighborWait=packetsTo(both,interior,"minecraft:overworld");
+        equal(neighborWait.size(),2);
+        exact(neighborWait.getFirst(),edgePackets.getFirst());
+        exact(neighborWait.getLast(),edgePackets.getLast());
+        interior.batchReceived(9);
+        equal(interior.next(inside,false).getFirst().chunks(),List.of(pendingNeighbor));
+        equal(packetsTo(both,interior,"minecraft:overworld").size(),1);
+
+        sink.accept(new LiveChunkEditor.Edit(new PlayBlockActionPackets.Update(new BlockPos(160,64,160).pack(),1),
+                List.of(),List.of(delta)));
+        var lightOnly=published.drain();
+        var edgeLight=packetsTo(lightOnly,edge,"minecraft:overworld");
+        equal(edgeLight.size(),1);
+        exact(edgeLight.getFirst(),edgePackets.getFirst());
+        equal(packetsTo(lightOnly,interior,"minecraft:overworld").size(),0);
+    }
+
+    private static List<byte[]> packetsTo(List<LiveBlockPublications.Packet> changes,PlayerChunkView view,String dimension) {
+        return LiveBlockPublications.packetsFor(changes,(level,column,light)->level.equals(dimension)
+                &&(light?view.onTrackedBorder(column):view.sent(column)));
     }
 
     private static void put(Consumer<LiveChunkEditor.Edit> sink,BlockPos pos,int state){

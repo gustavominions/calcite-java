@@ -22,7 +22,15 @@ import java.util.function.Consumer;
 /** Coalesces persisted block and light changes until the cohort's next publication phase. */
 public final class LiveBlockPublications {
     private record ColumnKey(String dimension, ChunkPos position) {}
-    record Packet(String dimension, ChunkPos column, byte[] body) {}
+    record Packet(String dimension,ChunkPos column,boolean light,byte[] body) {}
+    @FunctionalInterface interface Audience {
+        boolean sees(String dimension,ChunkPos column,boolean light);
+    }
+    static List<byte[]> packetsFor(List<Packet> changes,Audience audience) {
+        var bodies=new ArrayList<byte[]>();
+        for(var change:changes)if(audience.sees(change.dimension(),change.column(),change.light()))bodies.add(change.body());
+        return bodies;
+    }
     private final LinkedHashMap<ColumnKey,Column> columns=new LinkedHashMap<>();
     private Thread owner;
 
@@ -64,7 +72,7 @@ public final class LiveBlockPublications {
             var key=entry.getKey();
             var column=entry.getValue();
             if(column.light!=null)
-                result.add(new Packet(key.dimension(),key.position(),new ChunkPacket.LightUpdate(key.position(),
+                result.add(new Packet(key.dimension(),key.position(),true,new ChunkPacket.LightUpdate(key.position(),
                         column.light.sections(column.skySections,column.blockSections)).encode()));
             for(var section:column.sections.entrySet()){
                 var pos=new SectionPosition(key.position().x(),section.getKey(),key.position().z());
@@ -75,7 +83,7 @@ public final class LiveBlockPublications {
                     wire=PlayBlockActionPackets.writeResponse(new PlayBlockActionPackets.Update(
                             pos.block(block.index()).pack(),block.stateId()));
                 }else wire=PlayWorldPackets.writeSectionBlocks(new SectionUpdate(pos,changes));
-                result.add(new Packet(key.dimension(),key.position(),wire));
+                result.add(new Packet(key.dimension(),key.position(),false,wire));
             }
         }
         columns.clear();

@@ -523,8 +523,7 @@ public final class PreparedCohortService {
                     if(publications!=null){
                         var changes=publications.drain();
                         for(var owner:live){
-                            var publishedPackets=new ArrayList<byte[]>();
-                            for(var change:changes)if(owner.seesChunk(change.dimension(),change.column()))publishedPackets.add(change.body());
+                            var publishedPackets=LiveBlockPublications.packetsFor(changes,owner::seesChunk);
                             if(!publishedPackets.isEmpty())owner.sendPeer(publishedPackets);
                         }
                     }

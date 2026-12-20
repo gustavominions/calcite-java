@@ -92,6 +92,18 @@ public final class PlayerChunkView {
     public float desiredPerTick(){owner();return desired;}
     public int unacknowledged(){owner();return unacknowledged;}
     public boolean sent(ChunkPos c){owner();return seen.contains(c);}
+    /** Light deltas go to the sent edge; a not-yet-ready column inside the near view is tracked. */
+    boolean onTrackedBorder(ChunkPos column){
+        owner();
+        if(view==null||!seen.contains(column))return false;
+        for(int dx=-1;dx<=1;dx++)for(int dz=-1;dz<=1;dz++){
+            if(dx==0&&dz==0)continue;
+            var neighbor=new ChunkPos(column.x()+dx,column.z()+dz);
+            if(!view.sees(neighbor)||(!seen.contains(neighbor)&&source.ready(neighbor).isPresent()))return true;
+        }
+        return false;
+    }
+
     public boolean pending(ChunkPos c){owner();return pending.has(c.pack());}
     public List<ChunkPos> tracked(){owner();return tracked;}
     public Optional<View> layout(){owner();return Optional.ofNullable(view);}
