@@ -1,12 +1,15 @@
 package calcite.runtime;
 
+import calcite.game.Aabb;
 import calcite.game.AuthoritativeMovement;
+import calcite.game.PlayMotionBinding;
 import calcite.game.PlayerInventory;
 import calcite.game.Vec3;
 import calcite.wire.ConfigurationPackets;
 import calcite.wire.LoginConfigurationSession.Result;
 import calcite.wire.LoginPackets;
 import calcite.wire.NbtCodec.*;
+import calcite.wire.PlayJoinBootstrap;
 import calcite.world.SavedWorldStart;
 import calcite.world.SavedWorldStartTest;
 import java.nio.file.Files;
@@ -50,7 +53,7 @@ public final class LiveStockPlayerSaveTest {
                 for (var entry : tree.sorted(Comparator.reverseOrder()).toList()) Files.delete(entry);
             }
         }
-        System.out.println("Live stock player save retains final motion and clears respawn frost");
+        System.out.println("Live stock player close and reconnect: saved motion, initial teleport, and respawn frost");
     }
 
     private static void visit(java.nio.file.Path path, boolean respawn, Vec3 velocity, boolean onGround) throws Exception {
@@ -70,11 +73,50 @@ public final class LiveStockPlayerSaveTest {
             var close = new BoundedPlayTranscript.CloseInfo(BoundedPlayTranscript.CloseReason.OWNER_SHUTDOWN,
                     motion, Optional.empty(), Optional.of(anchor));
             var vitals = new StockPlayVitals(joined.savedData());
-            if (respawn) vitals.revive(false);
+            if (respawn) {
+                checkJoin(joined.savedData());
+                vitals.revive(false);
+            }
             lease.drainedLiveStock(VERIFIED, close, new PlayerInventory<>(), null, 0, vitals);
             storage.submit(() -> { lease.flush(); return null; }).get(5, TimeUnit.SECONDS);
         }
     }
+
+    private static void checkJoin(CompoundTag saved) throws Exception {
+        var feet = new Vec3(8.5,64,8.5);
+        var facing = new AuthoritativeMovement.Angles(90,0);
+        var body = SavedPlayerPosition.stockJoinMotion(COLLISION,feet,facing,saved);
+        equal(new Vec3(0,.125,-.25), body.snapshot().physics().velocity());
+        equal(true, body.snapshot().physics().onGround());
+
+        var warp = body.teleport(feet,facing);
+        var packet = PlayJoinBootstrap.readPosition(PlayMotionBinding.encodeTeleport(warp));
+        equal(0.0, packet.dx()); equal(0.0, packet.dy()); equal(0.0, packet.dz());
+        equal(0, packet.relativeFlags());
+        equal(new Vec3(0,0,0), body.snapshot().physics().velocity());
+        equal(true, body.snapshot().physics().onGround());
+        equal(null, body.snapshot().physics().supportingBlock());
+        equal(false, body.snapshot().loaded());
+        equal(true, body.snapshot().awaitingTeleport());
+
+        var coerced = SavedPlayerPosition.stockJoinMotion(COLLISION,feet,facing,new CompoundTag(Map.of(
+                "OnGround",new FloatTag(-.5F),"Motion",vector(-10,10.0001,Double.NaN)))).snapshot().physics();
+        equal(true, coerced.onGround());
+        equal(new Vec3(-10,0,0), coerced.velocity());
+        var notGrounded = SavedPlayerPosition.stockJoinMotion(COLLISION,feet,facing,new CompoundTag(Map.of(
+                "OnGround",new IntTag(256),"Motion",new IntArrayTag(new int[]{1,2,3})))).snapshot().physics();
+        equal(false, notGrounded.onGround());
+        equal(new Vec3(0,0,0), notGrounded.velocity());
+    }
+
+    private static final AuthoritativeMovement.World COLLISION = new AuthoritativeMovement.World() {
+        public AuthoritativeMovement.Physics simulate(AuthoritativeMovement.Snapshot at,Vec3 delta,boolean ground) {
+            throw new AssertionError("join teleported before authoritative simulation");
+        }
+        public boolean boxFree(AuthoritativeMovement.Snapshot at,Aabb old) { return true; }
+        public boolean collidesWithAnythingNew(AuthoritativeMovement.Snapshot at,Aabb old,Vec3 to) { return false; }
+        public boolean noBlocksAround(AuthoritativeMovement.Snapshot at) { return true; }
+    };
 
     private static ListTag vector(double x, double y, double z) {
         return new ListTag(6, List.of(new DoubleTag(x),new DoubleTag(y),new DoubleTag(z)));

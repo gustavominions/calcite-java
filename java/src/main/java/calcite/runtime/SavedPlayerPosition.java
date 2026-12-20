@@ -1,5 +1,7 @@
 package calcite.runtime;
 
+import calcite.game.AuthoritativeMovement;
+import calcite.game.Vec3;
 import calcite.wire.NbtCodec.*;
 import java.util.*;
 
@@ -33,6 +35,32 @@ public record SavedPlayerPosition(Optional<String> dimension, Optional<Position>
                 angles == null ? Optional.empty() : Optional.of(new Rotation((float)angles[0], (float)angles[1])),
                 errors.isEmpty() ? Optional.empty() : Optional.of(String.join("; ", errors)));
     }
+    /** Stock Entity.load state, before the initial absolute Play teleport. */
+    static AuthoritativeMovement stockJoinMotion(AuthoritativeMovement.World world, Vec3 pos,
+                                               AuthoritativeMovement.Angles facing, CompoundTag saved) {
+        var fields = saved == null ? Map.<String,Tag>of() : saved.children();
+        Vec3 velocity = new Vec3(0,0,0);
+        if (fields.get("Motion") instanceof ListTag list && list.elements().size() == 3) {
+            var axes = list.elements();
+            velocity = new Vec3(motionAxis(axes.get(0)), motionAxis(axes.get(1)), motionAxis(axes.get(2)));
+        }
+        Tag ground = fields.get("OnGround");
+        Number n = number(ground);
+        boolean grounded = n != null && (ground instanceof FloatTag || ground instanceof DoubleTag
+                ? (byte)Math.clamp(Math.floor(n.doubleValue()), -128, 127) : n.byteValue()) != 0;
+        var physics = new AuthoritativeMovement.Physics(pos, velocity, grounded, false, false, false, null, false);
+        return new AuthoritativeMovement(world, physics, facing, AuthoritativeMovement.Profile.SURVIVAL);
+    }
+
+    private static double motionAxis(Tag tag) {
+        // A heterogeneous list arrives as individually wrapped compounds.
+        if (tag instanceof CompoundTag wrap && wrap.children().size() == 1 && wrap.children().containsKey(""))
+            tag = wrap.children().get("");
+        Number n = number(tag);
+        double v = n == null ? 0.0 : n.doubleValue();
+        return !Double.isFinite(v) || v == 0.0 || Math.abs(v) > 10 ? 0.0 : v;
+    }
+
     public Optional<String> logged() {
         return diagnostic.map(problem -> "[net.minecraft.server.network.config.PrepareSpawnTask] Serialization errors:\n: [Warning] Failed to decode from map: " + problem);
     }

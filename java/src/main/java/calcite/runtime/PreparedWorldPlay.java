@@ -288,7 +288,8 @@ public final class PreparedWorldPlay implements AutoCloseable {
         var pos = new Vec3(p.x(), p.y(), p.z());
         var rotation = new AuthoritativeMovement.Angles(joined.rotation().yaw(), joined.rotation().pitch());
         var collision = ticketLevel==null ? prepared.collision(source, joined) : ticketCollision(joined.dimension(),ticketLevel);
-        var motion = new AuthoritativeMovement(collision, pos, rotation);
+        var motion = ticketLevel==null ? new AuthoritativeMovement(collision, pos, rotation)
+                : SavedPlayerPosition.stockJoinMotion(collision,pos,rotation,joined.savedData());
         if(dryWalking) {
             var at=motion.snapshot();
             var standing=at.box().deflate(1.0e-7);
