@@ -716,7 +716,9 @@ public final class ScalarItemStacks {
             }
             case FIREWORK_EXPLOSION -> readExplosion(r, view == View.STOCK_MODELS);
             case FIREWORKS -> {
-                int flight = r.count(255), count = r.count(256);
+                boolean detached = view == View.STOCK_MODELS;
+                int flight = detached ? StockItemWireDiagnostic.count(r,255) : r.count(255);
+                int count = detached ? StockItemWireDiagnostic.count(r,256) : r.count(256);
                 var explosions = new ArrayList<FireworkExplosion>(count);
                 for (int i = 0; i < count; i++) explosions.add(readExplosion(r, view == View.STOCK_MODELS));
                 yield new Fireworks(flight, explosions);
@@ -835,19 +837,21 @@ public final class ScalarItemStacks {
     }
 
     private static FireworkExplosion readExplosion(PacketReader r, boolean detached) throws ProtocolException {
-        int shape = r.varInt();
+        int shape = readStackInt(r, detached);
         if (shape < 0 || shape >= FireworkShape.values().length) {
             if (!detached) throw new ProtocolException("unknown firework shape");
             shape = 0;
         }
-        var colors = readFireworkColors(r);
-        var fade = readFireworkColors(r);
-        return new FireworkExplosion(FireworkShape.values()[shape], colors, fade, r.bool(), r.bool());
+        var colors = readFireworkColors(r, detached);
+        var fade = readFireworkColors(r, detached);
+        boolean trail = detached ? StockItemWireDiagnostic.flag(r) : r.bool();
+        boolean twinkle = detached ? StockItemWireDiagnostic.flag(r) : r.bool();
+        return new FireworkExplosion(FireworkShape.values()[shape], colors, fade, trail, twinkle);
     }
-    private static List<Integer> readFireworkColors(PacketReader r) throws ProtocolException {
-        int count = r.count(256);
+    private static List<Integer> readFireworkColors(PacketReader r, boolean detached) throws ProtocolException {
+        int count = detached ? StockItemWireDiagnostic.count(r,256) : r.count(256);
         var colors = new ArrayList<Integer>(count);
-        for (int i = 0; i < count; i++) colors.add(r.i32());
+        for (int i = 0; i < count; i++) colors.add(detached ? StockItemWireDiagnostic.color(r) : r.i32());
         return colors;
     }
     private static void writeExplosion(PacketWriter w, FireworkExplosion explosion) {

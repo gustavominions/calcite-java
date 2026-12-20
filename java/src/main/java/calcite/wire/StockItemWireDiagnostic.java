@@ -47,9 +47,24 @@ public final class StockItemWireDiagnostic {
     }
 
     static ProtocolException endOfInput(PacketReader reader) {
-        int at = reader.position();
-        return failure("java.lang.IndexOutOfBoundsException: readerIndex(" + at + ") + length(1) exceeds writerIndex("
-                + at + "): UnpooledHeapByteBuf(ridx: " + at + ", widx: " + at + ", cap: " + at + "/" + at + ")");
+        return shortField(reader, 1);
+    }
+
+    static int color(PacketReader reader) throws ProtocolException {
+        if (reader.remaining() < 4) throw shortField(reader, 4);
+        return reader.i32();
+    }
+
+    static int count(PacketReader reader, int max) throws ProtocolException {
+        try { return reader.count(max); }
+        catch (ProtocolException failure) { throw forByteRead(reader, failure); }
+    }
+
+    private static ProtocolException shortField(PacketReader reader, int width) {
+        int at = reader.position(), end = at + reader.remaining();
+        return failure("java.lang.IndexOutOfBoundsException: readerIndex(" + at + ") + length(" + width
+                + ") exceeds writerIndex(" + end + "): UnpooledHeapByteBuf(ridx: " + at + ", widx: " + end
+                + ", cap: " + end + "/" + end + ")");
     }
 
     public static String message(ProtocolException failure) {

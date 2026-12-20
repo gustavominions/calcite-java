@@ -54,6 +54,22 @@ public final class StockDetachedWireRejectionTest {
         check(probe(header(1, 0).varInt(horse).varInt(1000), "nbt").output().equals(Map.of("empty", false)),
                 "ordinary enum confused with an unknown registry entry");
 
+        int explosion = ITEMS.componentId(ScalarItemStacks.Component.FIREWORK_EXPLOSION);
+        var marker = header(1, 0).varInt(explosion).varInt(0).varInt(1);
+        int offset = marker.toByteArray().length;
+        for (int n = 0; n < 4; n++) {
+            var frame = new PacketWriter().raw(marker.toByteArray()).raw(new byte[n]);
+            rejects(frame, "java.lang.IndexOutOfBoundsException: readerIndex(" + offset
+                    + ") + length(4) exceeds writerIndex(" + (offset + n) + ")");
+            try {
+                StockItemData.fromClientboundStack(new PacketReader(frame.toByteArray()));
+                throw new AssertionError("plain codec accepted an incomplete color");
+            } catch (ProtocolException expected) {
+                check(StockItemWireDiagnostic.message(expected) == null, "detached palette error on plain codec");
+            }
+        }
+        var manyColors = header(1, 0).varInt(explosion).varInt(0).varInt(257);
+        check(probe(manyColors, "wire").unsupported() != null, "color list budget was relaxed");
         int custom = ITEMS.componentId(ScalarItemStacks.Component.CUSTOM_DATA);
         for (String text : List.of("x", "second_example")) {
             String quoted = "\"" + text + "\"";
