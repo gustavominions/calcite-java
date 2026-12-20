@@ -170,10 +170,16 @@ public final class StockPlayerCommands {
             return Optional.of(new TimeEdit(add,(int)ticks));
         } catch(NumberFormatException invalid) { return Optional.empty(); }
     }
-    public static List<byte[]> timeChange(TimeEdit edit,Optional<calcite.world.SavedWorldClocks.Clock> clock,
-            Optional<PreparedCohortService.TicketedWorld.ClockChange> change,boolean feedback)throws IOException {
-        if(clock.isEmpty())throw new IllegalArgumentException("clock context required");
-        var result=change.orElseThrow();
+    public static List<byte[]> applyTimeEdit(TimeEdit edit,Optional<calcite.world.SavedWorldClocks.Clock> clock,
+            String dimension,PreparedCohortService.TicketedWorld world,PreparedCohortService.CommandAccess access,
+            boolean feedback)throws IOException {
+        if(clock.isEmpty())return noClock(dimension);
+        var change=world.changeClock(clock.orElseThrow().name(),edit.add(),edit.amount());
+        if(change.changed())access.publishClockChanges();
+        return timeChange(edit,change,feedback);
+    }
+    private static List<byte[]> timeChange(TimeEdit edit,PreparedCohortService.TicketedWorld.ClockChange result,
+            boolean feedback)throws IOException {
         String key=result.changed()?"commands.time.set.absolute":"commands.time.set.already_at_time";
         if(result.changed()&&!feedback)return List.of();
         Tag number=edit.add()?new LongTag(result.value()):new IntTag(edit.amount());

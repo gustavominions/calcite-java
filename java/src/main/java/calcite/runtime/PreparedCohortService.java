@@ -63,6 +63,7 @@ public final class PreparedCohortService {
     /** Short-lived owner-thread access for authorized stock command handlers. */
     @FunctionalInterface public interface CommandAccess {
         boolean give(List<UUID> players,calcite.wire.ScalarItemStacks.Stack item,int count)throws IOException;
+        default void publishClockChanges()throws IOException {throw new IllegalStateException("no clock owner");}
         default void tickingStep(int steps){throw new IllegalStateException("no tick owner");}
         default void tickingState(TickRate.Snapshot state){throw new IllegalStateException("no tick owner");}
         default void sprintFinished(TickRate.Report report)throws IOException {throw new IllegalStateException("no tick owner");}
@@ -397,6 +398,11 @@ public final class PreparedCohortService {
                                             for(var plan:work)plan.commit();
                                             return true;
                                         }
+                                        @Override public void publishClockChanges()throws IOException {
+                                            check();
+                                            var worldOwner=Objects.requireNonNull(ticketed.getNow(null),"world not opened");
+                                            sendClockChanges(worldOwner.drainClockUpdates(registries),owners.values(),afterTick);
+                                        }
                                         @Override public void sprintFinished(TickRate.Report report)throws IOException {
                                             check();
                                             reportSprint(report,ticketed.getNow(null),afterTick,gates);
@@ -513,12 +519,7 @@ public final class PreparedCohortService {
                         }
                     }
                     if(worldFactory!=null) {
-                        var updates=ticketed.getNow(null).drainClockUpdates(registries);
-                        if(!updates.isEmpty())for(var owner:live) {
-                            var state=owner.peerState().orElse(null);
-                            if(state!=null&&updates.containsKey(state.dimension()))
-                                owner.sendPeer(List.of(updates.get(state.dimension())));
-                        }
+                        sendClockChanges(ticketed.getNow(null).drainClockUpdates(registries),live,afterTick);
                         var difficulty=ticketed.getNow(null).drainDifficultyUpdate();
                         if(difficulty.isPresent())for(var owner:live)owner.sendPeer(List.of(difficulty.orElseThrow()));
                     }
@@ -608,6 +609,17 @@ public final class PreparedCohortService {
     }
 
     /** Save each detached player in admission order before the shared world flush (CAL-1416). */
+    private static void sendClockChanges(java.util.Map<String,byte[]> updates,
+            java.util.Collection<PreparedWorldPlay> peers,AfterTick actions) {
+        if(updates.isEmpty())return;
+        for(var peer:peers)if(actions.allowPlayer(peer.peerId())){
+            var state=peer.peerState().orElse(null);
+            if(state==null)continue;
+            var packet=updates.get(state.dimension());
+            if(packet!=null)peer.sendPeer(List.of(packet));
+        }
+    }
+
     private static boolean eligibleTickDebug(Slot slot,AfterTick actions) {
         if(slot.owner==null||slot.finished||slot.closed||!slot.owner.requestsTickTime())return false;
         var id=slot.owner.peerId();

@@ -68,7 +68,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         this(world,spec,new Timeline(world),false);
     }
 
-    private static final class Timeline {
+    static final class Timeline {
         final SavedWorldStart.StockClockStart start;
         volatile long gameTime;
         WorldClockBanks clocks;
@@ -76,8 +76,9 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         calcite.wire.PlayJoinPackets.DifficultyChange difficulty;
         final boolean hardcore;
         boolean difficultyChanged;
-        Timeline(SavedWorldStart world)throws IOException {
-            start=world.stockClockStart();gameTime=start.metadata().time();clocks=start.clocks();
+        Timeline(SavedWorldStart world)throws IOException {this(world.stockClockStart());}
+        Timeline(SavedWorldStart.StockClockStart clocksAtStart){
+            start=Objects.requireNonNull(clocksAtStart);gameTime=start.metadata().time();clocks=start.clocks();
             var saved=start.metadata().difficulty();
             difficulty=new calcite.wire.PlayJoinPackets.DifficultyChange(
                     calcite.wire.PlayJoinPackets.Difficulty.valueOf(saved.name().toUpperCase(java.util.Locale.ROOT)),saved.locked());
@@ -114,16 +115,20 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
                 java.util.Collection<String> dimensions)throws IOException {
             if(changed.isEmpty())return java.util.Map.of();
             var packets=new LinkedHashMap<String,byte[]>();
-            for(String dimension:dimensions)if(!clocks.overrides().containsKey(dimension))
-                packets.put(dimension,calcite.wire.PlayLevelInfoPackets.writeTime(time(registry,dimension)));
+            var named=clocks.global().clocks().stream().filter(c->changed.contains(c.name())).map(this::clockWire).toList();
+            var packet=calcite.wire.PlayLevelInfoPackets.writeTime(PinnedJoinWire.time(registry,gameTime,named));
+            for(String dimension:dimensions)if(!clocks.overrides().containsKey(dimension))packets.put(dimension,packet);
             changed.clear();
             return java.util.Map.copyOf(packets);
         }
         calcite.wire.PlayLevelInfoPackets.Time time(calcite.wire.PinnedVanillaRegistrySnapshot registry,String dimension)
                 throws IOException {
-            var named=clocks.effective(dimension).clocks().stream().map(c->new PinnedJoinWire.NamedClock(
-                    c.name(),c.totalTicks(),c.partialTick(),start.advanceTime()&&!c.paused()?c.rate():0)).toList();
+            var named=clocks.effective(dimension).clocks().stream().map(this::clockWire).toList();
             return PinnedJoinWire.time(registry,gameTime,named);
+        }
+        private PinnedJoinWire.NamedClock clockWire(calcite.world.SavedWorldClocks.Clock clock) {
+            return new PinnedJoinWire.NamedClock(clock.name(),clock.totalTicks(),clock.partialTick(),
+                    start.advanceTime()&&!clock.paused()?clock.rate():0);
         }
     }
 

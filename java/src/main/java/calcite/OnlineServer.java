@@ -263,12 +263,8 @@ final class OnlineServer {
                         }
                         var clock=world.commandClock(player.dimension());
                         var edit=StockPlayerCommands.timeEdit(command,permission);
-                        if(edit.isPresent()) {
-                            if(clock.isEmpty())return Optional.of(StockPlayerCommands.noClock(player.dimension()));
-                            var request=edit.orElseThrow();
-                            var change=world.changeClock(clock.orElseThrow().name(),request.add(),request.amount());
-                            return Optional.of(StockPlayerCommands.timeChange(request,clock,Optional.of(change),commandFeedback.get()));
-                        }
+                        if(edit.isPresent())return Optional.of(StockPlayerCommands.applyTimeEdit(
+                                edit.orElseThrow(),clock,player.dimension(),world,access,commandFeedback.get()));
                         long gameTime=world.time(registry,player.dimension(),null).gameTime();
                         return StockPlayerCommands.execute(command,players,opts.players,commandFeedback.get(),
                                 permission,new StockPlayerCommands.World(java.util.Objects.requireNonNull(commandWorld.get()).seed(),
