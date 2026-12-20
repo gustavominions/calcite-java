@@ -67,13 +67,20 @@ public final class LiveItemEntities {
         double groundFriction(Vec3 position);
         int minY();
     }
-    public record View(int entity, UUID uuid, Vec3 position, Vec3 velocity, float yaw, boolean onGround, Stack stack) {}
+    public record View(int entity, UUID uuid, Vec3 position, Vec3 velocity, float yaw, boolean onGround,
+                       Stack stack, Stack trackedStack, long stackRevision) {
+        public View(int entity, UUID uuid, Vec3 position, Vec3 velocity, float yaw, boolean onGround, Stack stack) {
+            this(entity,uuid,position,velocity,yaw,onGround,stack,stack,0);
+        }
+    }
     record Pickup(long serial,UUID uuid,int entity,int collector,int amount) {}
     private static final class Item {
         final int entity;
         final UUID uuid;
         final CompoundTag original;
         final DroppedItem data;
+        CompoundTag trackedStack;
+        long stackRevision;
         final boolean noGravity;
         Vec3 position, velocity;
         final ResidentRotation rotation;
@@ -82,11 +89,13 @@ public final class LiveItemEntities {
         Item(int entity, UUID uuid, CompoundTag original, DroppedItem data, Vec3 position, Vec3 velocity,
              ResidentRotation rotation, boolean noGravity, boolean ground) {
             this.entity=entity; this.uuid=uuid; this.original=original; this.data=data;
+            this.trackedStack=data.stack();
             this.position=position; this.velocity=velocity; this.rotation=rotation; this.noGravity=noGravity; this.ground=ground;
             portalCooldown=EntityNumbers.intOr(original.children().get("PortalCooldown"),0);
             unhurt=Math.max(0,EntityNumbers.intOr(original.children().get("invulnerable_time"),0));
         }
         ChunkPos column() { return columnOf(position); }
+        void syncStack() { trackedStack=data.stack(); stackRevision++; }
         CompoundTag save() {
             var fields = new LinkedHashMap<String,Tag>(original.children());
             fields.put("id", new StringTag("minecraft:item"));
@@ -505,12 +514,17 @@ public final class LiveItemEntities {
         return result;
     }
     private View view(Item i) {
-        try {
-            var decoded=StockItemData.fromSavedPlay(i.data.stack());
-            if (decoded.status()!=StockItemData.Read.DecodedStatus.OK || decoded.stack()==null)
-                throw new IllegalStateException("invalid resident item stack");
-            return new View(i.entity,i.uuid,i.position,i.velocity,i.rotation.yaw(),i.ground,decoded.stack());
-        } catch (RuntimeException bad) { throw bad; }
+        var actual=i.data.stack();
+        var stack=decodeResidentStack(actual);
+        // a count shrunk by a partial pickup does not replace the tracker's pairing data
+        var tracked=i.trackedStack==actual ? stack : decodeResidentStack(i.trackedStack);
+        return new View(i.entity,i.uuid,i.position,i.velocity,i.rotation.yaw(),i.ground,stack,tracked,i.stackRevision);
+    }
+    private static Stack decodeResidentStack(CompoundTag tag) {
+        var decoded=StockItemData.fromSavedPlay(tag);
+        if (decoded.status()!=StockItemData.Read.DecodedStatus.OK || decoded.stack()==null)
+            throw new IllegalStateException("invalid resident item stack");
+        return decoded.stack();
     }
     /** Tick only the owner's entity-ticking columns. */
     public void tick(Collection<ChunkPos> ticking,long gameTime,int difficulty) throws IOException {
@@ -591,7 +605,10 @@ public final class LiveItemEntities {
                     return x.stack()!=null && y.stack()!=null && sameStackKind(x.stack(),y.stack());
                 }
             });
-            if (result!=DroppedItem.Merge.NONE) { dirty.add(item.column()); dirty.add(other.column()); }
+            if (result!=DroppedItem.Merge.NONE) {
+                (result==DroppedItem.Merge.INTO_THIS ? item : other).syncStack();
+                dirty.add(item.column()); dirty.add(other.column());
+            }
             if (item.data.removed()) return;
         }
     }

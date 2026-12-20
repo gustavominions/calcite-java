@@ -64,18 +64,25 @@ public final class LiveItemPickupPresentationTest {
             var next=world.drop(null,new Stack(apple.item(),2,List.of()),POSITION,ZERO,0).orElseThrow();
             equal(next.entity(),301);
             equal(viewer.refresh(world.views(),world.pickups(),POSITION,p->true).size(),2);
-            var stone=new Stack(StockItemData.id("minecraft:stone"),64,List.of());
-            for(int slot=0;slot<PlayerInventory.SLOTS;slot++)inventory.setSlot(slot,0,stone);
-            inventory.setSlot(0,0,new Stack(apple.item(),63,List.of()));
+            equal(paired.refresh(world.views(),world.pickups(),POSITION,p->true).size(),2);
+            fillWithRoomForOne(inventory,apple.item());
             equal(world.pickup(PLAYER,COLLECTOR,CONTACT,inventory,0),1);
+            equal(inventory.slot(0,0).count(),64);
             equal(world.views().getFirst().stack().count(),1);
             equal(world.pickups().size(),1);
-            equal(viewer.refresh(world.views(),world.pickups(),POSITION,p->true).size(),1);
+            equal(viewer.refresh(world.views(),world.pickups(),POSITION,p->true).size(),0);
+            equal(paired.refresh(world.views(),world.pickups(),POSITION,p->true).size(),0);
+            var late=laterViewer.refresh(world.views(),world.pickups(),POSITION,p->true);
+            equal(late.size(),2);
+            exact(late.getLast(),PlayItemEntityPackets.metadata(next.entity(),next.stack()));
+            equal(laterViewer.refresh(world.views(),world.pickups(),POSITION,p->true).size(),0);
             inventory.setSlot(1,0,null);
             equal(world.pickup(PLAYER,COLLECTOR,CONTACT,inventory,0),1);
-            checkPickup(viewer.refresh(world.views(),world.pickups(),POSITION,p->true),original.get(1),new Take(301,130,1));
+            for(var seen:List.of(viewer,paired,laterViewer))
+                checkPickup(seen.refresh(world.views(),world.pickups(),POSITION,p->true),original.get(1),new Take(301,130,1));
 
             checkInsertionOrder(world,apple.item());
+            checkMergeAfterPartial(world,apple);
 
             exact(LiveOrbTracker.take(701,130),original.get(2));
             for(byte[] fixture:original){
@@ -84,6 +91,34 @@ public final class LiveItemPickupPresentationTest {
             }
         }finally{Files.delete(directory);}
         System.out.println("Item pickup: 3 exact native bodies, paired watchers, partial transfer stays silent and final removal follows");
+    }
+
+    private static void fillWithRoomForOne(PlayerInventory<Stack> inventory,int apple) {
+        var stone=new Stack(StockItemData.id("minecraft:stone"),64,List.of());
+        for(int slot=0;slot<PlayerInventory.SLOTS;slot++)inventory.setSlot(slot,0,stone);
+        inventory.setSlot(0,0,new Stack(apple,63,List.of()));
+    }
+
+    private static void checkMergeAfterPartial(LiveItemEntities world,Stack apple)throws Exception {
+        var viewer=new LiveItemTracker(1,64);
+        var target=world.drop(null,apple,POSITION,ZERO,0).orElseThrow();
+        equal(viewer.refresh(world.views(),POSITION,p->true).size(),2);
+        var inv=new PlayerInventory<Stack>();
+        fillWithRoomForOne(inv,apple.item());
+        equal(world.pickup(PLAYER,CONTACT,inv,0),1);
+        equal(world.views().getFirst().stack().count(),2);
+        equal(viewer.refresh(world.views(),POSITION,p->true).size(),0);
+        var donor=world.drop(null,new Stack(apple.item(),1,List.of()),POSITION,ZERO,10).orElseThrow();
+        equal(viewer.refresh(world.views(),POSITION,p->true).size(),2);
+        for(int tick=1;tick<=40;tick++)world.tick(List.of(new ChunkPos(0,0)),tick,2);
+        equal(world.views().size(),1);
+        equal(world.views().getFirst().entity(),target.entity());
+        equal(world.views().getFirst().stack(),apple);
+        var packets=viewer.refresh(world.views(),POSITION,p->true);
+        var metadata=PlayItemEntityPackets.metadata(target.entity(),apple);
+        equal(packets.stream().filter(b->Arrays.equals(b,metadata)).count(),1L);
+        equal(PlayEntityPackets.read(packets.getLast()),new PlayEntityPackets.Remove(List.of(donor.entity())));
+        equal(viewer.refresh(world.views(),POSITION,p->true).size(),0);
     }
 
     private static void checkInsertionOrder(LiveItemEntities world,int apple)throws Exception {

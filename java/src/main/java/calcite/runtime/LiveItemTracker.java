@@ -52,7 +52,7 @@ public final class LiveItemTracker {
                 byte yaw=angle(item.yaw());
                 out.add(PlayEntityPackets.write(new PlayEntityPackets.Spawn(item.entity(),item.uuid(),type,
                         vec(p),vec(item.velocity()),(byte)0,yaw,yaw,0)));
-                out.add(PlayItemEntityPackets.metadata(item.entity(),item.stack()));
+                out.add(PlayItemEntityPackets.metadata(item.entity(),item.trackedStack()));
             }else{
                 if(!old.position().equals(p)||old.onGround()!=item.onGround()||old.yaw()!=item.yaw())
                     out.add(PlayEntityPackets.write(new PlayEntityPackets.Sync(item.entity(),
@@ -60,7 +60,8 @@ public final class LiveItemTracker {
                             new PlayEntityPackets.Angles(item.yaw(),0,item.yaw()),item.onGround())));
                 if(!old.velocity().equals(item.velocity()))
                     out.add(PlayEntityPackets.write(new PlayEntityPackets.Velocity(item.entity(),false,vec(item.velocity()))));
-                if(!Objects.equals(old.stack(),item.stack()))out.add(PlayItemEntityPackets.metadata(item.entity(),item.stack()));
+                if(old.stackRevision()!=item.stackRevision()||!Objects.equals(old.trackedStack(),item.trackedStack()))
+                    out.add(PlayItemEntityPackets.metadata(item.entity(),item.trackedStack()));
             }
         }
         var removed=new ArrayList<Integer>();
