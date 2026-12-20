@@ -46,10 +46,11 @@ public final class TicketedStockWithdrawalTest {
         withdrawnWorkerFinishesBeforeReplacement();
         replacedHolderRequeuesOnlyCurrentView();
         deathReleasesOnlyThePlayerTickets();
+        acceptedPositionsChangeTheViewBeforeTheNextAction();
         invalidBodyNeverBecomesFull();
         shutdownAbandonsNewWorkButKeepsInstalledBodies();
         shutdownDrainsLaterStoresAfterAnError();
-        System.out.println("Stock withdrawal and shutdown: independent work, ready-again and death views, valid bodies and ordered store drains");
+        System.out.println("Stock withdrawal and shutdown: independent work, ready-again, death and packet-move views, valid bodies and ordered store drains");
     }
 
     private static void withdrawnWorkerFinishesBeforeReplacement()throws Exception {
@@ -316,6 +317,92 @@ public final class TicketedStockWithdrawalTest {
     };
 
     private static Vec3 center(ChunkPos at){return new Vec3(at.x()*16+.5,64,at.z()*16+.5);}
+
+    private static void acceptedPositionsChangeTheViewBeforeTheNextAction()throws Exception {
+        var a=new ChunkPos(0,0);var b=new ChunkPos(1,0);var leaving=new ChunkPos(-3,0);
+        var nearA=new PlayerChunkView.View(a,2);var nearB=new PlayerChunkView.View(b,2);
+        var blocked=new AtomicBoolean();
+        var collision=new AuthoritativeMovement.World() {
+            public AuthoritativeMovement.Physics simulate(AuthoritativeMovement.Snapshot old,Vec3 delta,boolean ground){
+                var at=old.position();
+                return new AuthoritativeMovement.Physics(new Vec3(at.x()+delta.x(),at.y()+delta.y(),at.z()+delta.z()),
+                        new Vec3(0,0,0),ground,false,false,true,null,false);
+            }
+            public boolean boxFree(AuthoritativeMovement.Snapshot state,Aabb box){return true;}
+            public boolean collidesWithAnythingNew(AuthoritativeMovement.Snapshot state,Aabb box,Vec3 at){return blocked.get();}
+            public boolean noBlocksAround(AuthoritativeMovement.Snapshot state){return false;}
+        };
+        var controller=new AuthoritativeMovement(collision,new Vec3(15.75,64,8),new AuthoritativeMovement.Angles(0,0));
+        controller.markLoaded();
+        var motion=new PlayMotionBinding(controller,()->AuthoritativeMovement.Rules.DEFAULT,()->true);
+        var jobs=new QueuedWorkers();
+        var storage=new TicketedStockChunks.Storage() {
+            public Optional<FreshStockLighting.Full> load(ChunkPos pos){return Optional.of(body(pos,(byte)5));}
+            public Optional<FreshStockLighting.Full> publishIfAbsent(ChunkPos pos,FreshStockLighting.Generated data,AtomicBoolean permit){
+                throw new AssertionError("movement must not generate columns");
+            }
+        };
+        try(var level=new TicketedStockLevel(4,2,storage,pos->{throw new AssertionError("unexpected generation");},
+                jobs,true,new SavedChunkTicks(NAMES,NAMES),()->0L)){
+            var source=level.view();
+            var view=new PlayerChunkView(source,PlayerChunkView.Rate.vanilla(),1024);
+            try(var session=new BoundedPlayTranscript.Session(motion,view,source,2,1,motion.snapshot(),(who,step)->{})
+                    .withTicketedPlayer(level,45)){
+                level.settleBetweenTicks();
+                for(var at:List.of(a,leaving)){
+                    assert level.startWork(at,true);
+                    jobs.take().run();
+                    assert !level.startWork(at,false)&&level.available(at);
+                }
+                var held=level.fullDemand();
+                view.track(nearA,true);
+                source.takeStockReady(view);
+                assert view.next(a,false).getFirst().chunks().equals(List.of(a,leaving));
+                assert view.sent(a)&&view.sent(leaving);
+                var action=List.of(new PlayWorldPackets.BiomeData(a,new byte[]{5}),
+                        new PlayWorldPackets.BiomeData(leaving,new byte[]{6}));
+                assert PlayWorldPackets.readBiomes(view.biomeUpdate(action).orElseThrow()).equals(action);
+
+                // Several complete client input frames can arrive in the same server turn.
+                motion.beginOwnerTick();
+                var outward=acceptPosition(session,motion,new PlayMovementPackets.Position(16.25,64,8,1));
+                assert view.layout().orElseThrow().equals(nearB)&&!view.sent(leaving)&&view.sent(a);
+                assert PlayWorldPackets.readChunkCenter(outward.getFirst()).equals(new PlayWorldPackets.ChunkCenter(1,0));
+                var forgotten=new ArrayList<ChunkPos>();
+                for(var raw:outward.subList(1,outward.size()))forgotten.add(PlayWorldPackets.readForgetChunk(raw));
+                assert forgotten.equals(nearA.chunks().stream().filter(at->!nearB.sees(at)).toList());
+                assert level.fullDemand().equals(held); // no distance settlement occurred
+
+                byte[] middle=view.biomeUpdate(action).orElseThrow();
+                assert PlayWorldPackets.readBiomes(middle).equals(List.of(action.getFirst()));
+                assert acceptPosition(session,motion,new PlayMovementPackets.TickEnd()).isEmpty();
+                assert acceptPosition(session,motion,new PlayMovementPackets.Position(16.50,64,8,1)).isEmpty();
+                assert acceptPosition(session,motion,new PlayMovementPackets.TickEnd()).isEmpty();
+                var home=acceptPosition(session,motion,new PlayMovementPackets.PositionRotation(15.75,64,8,0,0,1));
+                var timeline=new ArrayList<>(outward);timeline.add(middle);timeline.addAll(home);
+                assert PlayWorldPackets.readChunkCenter(timeline.get(outward.size()+1)).equals(new PlayWorldPackets.ChunkCenter(0,0));
+                assert view.layout().orElseThrow().equals(nearA)&&view.pending(leaving)&&!view.sent(leaving);
+                assert level.fullDemand().equals(held);
+
+                acceptPosition(session,motion,new PlayMovementPackets.TickEnd());
+                blocked.set(true);
+                var packet=new PlayMovementPackets.Position(16.25,64,8,1);
+                var rejected=motion.receive(packet);
+                assert rejected.result().outcome()==AuthoritativeMovement.Outcome.BLOCKED&&rejected.correctionPacket()!=null;
+                assert session.trackAcceptedStockMovement(packet,rejected).isEmpty()
+                        &&view.layout().orElseThrow().equals(nearA)&&level.fullDemand().equals(held);
+            }
+        }
+    }
+
+    private static List<byte[]> acceptPosition(BoundedPlayTranscript.Session session,PlayMotionBinding motion,
+                                                PlayMovementPackets.Inbound authored)throws IOException {
+        var packet=PlayMovementPackets.read(PlayMovementPackets.write(authored));
+        var reply=motion.receive(packet);
+        assert reply.disconnectKey()==null;
+        if(packet instanceof PlayMovementPackets.Movement)assert reply.result().outcome()==AuthoritativeMovement.Outcome.ACCEPTED;
+        return session.trackAcceptedStockMovement(packet,reply);
+    }
 
     private static void invalidBodyNeverBecomesFull()throws Exception {
         var graph=new ChunkDistanceManager();

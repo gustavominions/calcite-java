@@ -14,6 +14,7 @@ import calcite.wire.PacketRegistry;
 import calcite.wire.PlayBlockUsePackets;
 import calcite.wire.PlayEntityMetadata;
 import calcite.wire.PlayHeldInputPackets;
+import calcite.wire.PlayMovementPackets;
 import calcite.wire.PlayPlayerAbilitiesRequest;
 import calcite.wire.PlayPlayerListPacket;
 import calcite.wire.PlayRespawnPackets;
@@ -168,6 +169,30 @@ public final class BoundedPlayTranscript {
                 if(ticketPlaced)ticketLevel.leave(ticketEntity);
             }
             ticketLevel=target;ticketPlaced=true;preparedDeathTicks=0;
+        }
+
+        List<byte[]> trackAcceptedStockMovement(PlayMovementPackets.Inbound packet,PlayMotionBinding.Reply reply){
+            if(!ticketPlaced||awaitingRealmAck>=0||!(packet instanceof PlayMovementPackets.Position
+                    ||packet instanceof PlayMovementPackets.PositionRotation))return List.of();
+            var result=reply.result();
+            var snapshot=reply.snapshot();
+            if(result==null||result.outcome()!=AuthoritativeMovement.Outcome.ACCEPTED||result.correction()!=null
+                    ||snapshot.awaitingTeleport()||!snapshot.profile().body().alive())return List.of();
+            var old=view.layout().orElse(null);
+            if(old==null)return List.of();
+            saved.takeStockReady(view);
+            if(old.center().equals(chunk(snapshot)))return List.of();
+            // Update demand but leave holder settlement to the world phase.
+            ticketLevel.moved(ticketEntity,snapshot);
+            return trackView(snapshot).packets();
+        }
+
+        private PlayerChunkView.Delta trackView(AuthoritativeMovement.Snapshot snapshot){
+            var center=chunk(snapshot);
+            var alive=snapshot.profile().body().alive();
+            var policy=optionsSetup;
+            return options==null?view.track(new PlayerChunkView.View(center,radius),alive)
+                    :options.trackAtTick(center,alive,policy.serverView(),policy.forcedView()).tracking();
         }
 
         Session withTicketedStock(StockPlayInventoryOwner stock)throws ProtocolException {
@@ -914,7 +939,13 @@ public final class BoundedPlayTranscript {
                                 &&!s.motion.snapshot().profile().body().alive())s.ticketRespawnRequested=true;
                     }else if(s.respawn!=null)respawn(e,packet,outputs);
                 }
-                else if(PlayMotionBinding.supports(id))apply(e,s.motion.receive(packet),outputs);
+                else if(PlayMotionBinding.supports(id)){
+                    var motionPacket=PlayMovementPackets.read(packet);
+                    var reply=s.motion.receive(motionPacket);
+                    apply(e,reply,outputs);
+                    if(s.sharedChunkBarrier()&&e.canTrack())
+                        for(var body:s.trackAcceptedStockMovement(motionPacket,reply))outputs.add(body);
+                }
                 else if(id==PlayPlayerAbilitiesRequest.ID&&s.motion.ownsFlightInput())apply(e,s.motion.receiveFlightRequest(packet),outputs);
                 else if(id==PlayHeldInputPackets.INPUT&&s.motion.ownsOnFootInput())apply(e,s.motion.receiveOnFootInput(packet),outputs);
                 else if(s.gliding!=null&&id==LiveGliding.COMMAND)s.gliding.command(packet,s.motion,s.ticketLevel,outputs::add);
@@ -1146,11 +1177,7 @@ public final class BoundedPlayTranscript {
         var s=e.session;
         if(s.awaitingRealmAck>=0||!s.wantsLiveWorldPackets())return;
         if(s.sharedChunkBarrier()&&e.canTrack())s.saved.takeStockReady(s.view);
-        var policy=s.optionsSetup;
-        var next=s.options==null
-                ?s.view.track(new PlayerChunkView.View(chunk(snapshot),s.radius),snapshot.profile().body().alive())
-                :s.options.trackAtTick(chunk(snapshot),snapshot.profile().body().alive(),policy.serverView(),policy.forcedView()).tracking();
-        for(var packet:next.packets())outputs.add(packet);
+        for(var packet:s.trackView(snapshot).packets())outputs.add(packet);
     }
     private void finish(Exchange e, CloseReason reason){finish(e,reason,null);}
 
