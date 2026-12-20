@@ -6,6 +6,8 @@ import calcite.game.ExperienceOrb;
 import calcite.game.PlayerInventory;
 import calcite.game.Vec3;
 import calcite.wire.PlayEntityPackets;
+import calcite.wire.PlayContainerPackets;
+import calcite.wire.ScalarItemStacks;
 import calcite.wire.PlayItemEntityPackets;
 import calcite.wire.PlayItemEntityPackets.Take;
 import calcite.wire.ProtocolException;
@@ -82,6 +84,7 @@ public final class LiveItemPickupPresentationTest {
                 checkPickup(seen.refresh(world.views(),world.pickups(),POSITION,p->true),original.get(1),new Take(301,130,1));
 
             checkInsertionOrder(world,apple.item());
+            checkCollectorMenu(world,apple.item());
             checkMergeAfterPartial(world,apple);
 
             exact(LiveOrbTracker.take(701,130),original.get(2));
@@ -97,6 +100,46 @@ public final class LiveItemPickupPresentationTest {
         var stone=new Stack(StockItemData.id("minecraft:stone"),64,List.of());
         for(int slot=0;slot<PlayerInventory.SLOTS;slot++)inventory.setSlot(slot,0,stone);
         inventory.setSlot(0,0,new Stack(apple,63,List.of()));
+    }
+
+    private static void checkCollectorMenu(LiveItemEntities world,int apple)throws Exception {
+        var owner=new StockPlayInventoryOwner(null,0,()->true);
+        owner.ingress().attach();
+        var collector=new LiveItemTracker(1,64);
+        var watcher=new LiveItemTracker(1,64);
+        var one=new Stack(apple,1,List.of());
+        var first=world.drop(null,one,POSITION,ZERO,0).orElseThrow();
+        equal(collector.refresh(world.views(),world.pickups(),POSITION,p->true).size(),2);
+        equal(watcher.refresh(world.views(),world.pickups(),POSITION,p->true).size(),2);
+        var unseen=world.drop(null,one,POSITION,ZERO,0).orElseThrow();
+        var changes=PreparedWorldPlay.collectItems(world,PLAYER,COLLECTOR,CONTACT,owner);
+        equal(changes.size(),2);
+        var packets=collector.refresh(world.views(),world.pickups(),POSITION,p->true,changes);
+        equal(packets.size(),4);
+        equal(PlayItemEntityPackets.readTake(packets.get(0)),new Take(first.entity(),COLLECTOR,1));
+        var codec=ScalarItemStacks.builtin().stockMapCodec();
+        equal(PlayContainerPackets.readSlot(packets.get(1),codec),new PlayContainerPackets.SlotUpdate<>(0,2,(short)36,one));
+        equal(PlayEntityPackets.read(packets.get(2)),new PlayEntityPackets.Remove(List.of(first.entity())));
+        equal(PlayContainerPackets.readSlot(packets.get(3),codec),
+                new PlayContainerPackets.SlotUpdate<>(0,3,(short)36,new Stack(apple,2,List.of())));
+        equal(world.pickups().getLast().entity(),unseen.entity());
+        checkPickup(watcher.refresh(world.views(),world.pickups(),POSITION,p->true),packets.getFirst(),
+                new Take(first.entity(),COLLECTOR,1));
+        equal(collector.refresh(world.views(),world.pickups(),POSITION,p->true,changes).size(),0);
+
+        fillWithRoomForOne(owner.inventory(),apple);
+        owner.broadcastCommandInventory(packet->{});
+        world.drop(null,new Stack(apple,2,List.of()),POSITION,ZERO,0).orElseThrow();
+        equal(collector.refresh(world.views(),world.pickups(),POSITION,p->true).size(),2);
+        changes=PreparedWorldPlay.collectItems(world,PLAYER,COLLECTOR,CONTACT,owner);
+        equal(changes.size(),0);
+        equal(collector.refresh(world.views(),world.pickups(),POSITION,p->true,changes).size(),0);
+        equal(owner.inventory().slot(0,0).count(),64);
+        equal(world.views().getFirst().stack().count(),1);
+        owner.inventory().setSlot(1,0,null);
+        changes=PreparedWorldPlay.collectItems(world,PLAYER,COLLECTOR,CONTACT,owner);
+        equal(changes.size(),1);
+        equal(collector.refresh(world.views(),world.pickups(),POSITION,p->true,changes).size(),4);
     }
 
     private static void checkMergeAfterPartial(LiveItemEntities world,Stack apple)throws Exception {

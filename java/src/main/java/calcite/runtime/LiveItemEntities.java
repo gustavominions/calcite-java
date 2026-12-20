@@ -74,6 +74,7 @@ public final class LiveItemEntities {
         }
     }
     record Pickup(long serial,UUID uuid,int entity,int collector,int amount) {}
+    @FunctionalInterface interface PickupDispatch { void complete(Pickup pickup)throws ProtocolException; }
     private static final class Item {
         final int entity;
         final UUID uuid;
@@ -620,7 +621,13 @@ public final class LiveItemEntities {
     List<Pickup> pickups(){check();return List.copyOf(pickups);}
 
     int pickup(UUID player,int collector,Aabb contact,PlayerInventory<Stack> inventory,int selected)throws ProtocolException{
+        return pickup(player,collector,contact,inventory,selected,pickup->{});
+    }
+
+    int pickup(UUID player,int collector,Aabb contact,PlayerInventory<Stack> inventory,int selected,
+            PickupDispatch dispatch)throws ProtocolException {
         check(); Objects.requireNonNull(player); Objects.requireNonNull(contact); Objects.requireNonNull(inventory);
+        Objects.requireNonNull(dispatch);
         int total=0;
         for (var item : List.copyOf(items.values())) {
             if (!item.data.canPlayerPickUp(player) || !contact.intersects(box(item.position))) continue;
@@ -633,8 +640,10 @@ public final class LiveItemEntities {
                 if (item.data.removed()){
                     items.remove(item.uuid);
                     if(collector>=0){
-                        pickups.addLast(new Pickup(++pickupSerial,item.uuid,item.entity,collector,stack.count()));
+                        var pickup=new Pickup(++pickupSerial,item.uuid,item.entity,collector,stack.count());
+                        pickups.addLast(pickup);
                         if(pickups.size()>4096)pickups.removeFirst();
+                        dispatch.complete(pickup);
                     }
                 }
             }

@@ -32,14 +32,27 @@ public final class LiveItemTracker {
 
     List<byte[]> refresh(List<LiveItemEntities.View> items,List<LiveItemEntities.Pickup> pickups,
             Vec3 viewer,Predicate<ChunkPos> sent)throws IOException{
+        return refresh(items,pickups,viewer,sent,Map.of());
+    }
+
+    List<byte[]> refresh(List<LiveItemEntities.View> items,List<LiveItemEntities.Pickup> pickups,
+            Vec3 viewer,Predicate<ChunkPos> sent,Map<Long,List<byte[]>> ownMenuChanges)throws IOException{
         check();
         var out=new ArrayList<byte[]>();
         var visible=new HashMap<UUID,LiveItemEntities.View>();
         for(var pickup:pickups)if(pickup.serial()>lastPickup){
             var old=known.get(pickup.uuid());
-            if(old!=null&&old.entity()==pickup.entity())
-                out.add(PlayItemEntityPackets.writeTake(new PlayItemEntityPackets.Take(
-                        pickup.entity(),pickup.collector(),pickup.amount())));
+            boolean seen=old!=null&&old.entity()==pickup.entity();
+            if(seen)out.add(PlayItemEntityPackets.writeTake(new PlayItemEntityPackets.Take(
+                    pickup.entity(),pickup.collector(),pickup.amount())));
+            var changes=ownMenuChanges.get(pickup.serial());
+            if(changes!=null){
+                out.addAll(changes);
+                if(seen){
+                    out.add(PlayEntityPackets.write(new PlayEntityPackets.Remove(List.of(pickup.entity()))));
+                    known.remove(pickup.uuid());
+                }
+            }
             lastPickup=pickup.serial();
         }
         for(var item:items){

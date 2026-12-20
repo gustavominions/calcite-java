@@ -645,9 +645,11 @@ public final class PreparedWorldPlay implements AutoCloseable {
                             vitals,stockInventory,entry.join().entityId(),canHandleDeath(),this::publishTracked);
                     if(!fireworkHits.isEmpty())play.emitPreparedPeer(fireworkHits);
                     if(experiencePickupDelay>0)experiencePickupDelay--;
+                    java.util.Map<Long,List<byte[]>> itemMenuChanges=java.util.Map.of();
+                    List<byte[]> orbEffects=List.of();
                     if(motion.loaded()&&!motion.awaitingTeleport()&&motion.profile().body().alive()&&vitals.health()>0){
-                        items.pickup(peerId(),entry.join().entityId(),motion.box().inflate(1,.5,1),
-                                stockInventory.inventory(),stockInventory.selected());
+                        itemMenuChanges=collectItems(items,peerId(),entry.join().entityId(),
+                                motion.box().inflate(1,.5,1),stockInventory);
                         var body=motion.profile().body();
                         items.orbViewer(peerId(),new calcite.game.ExperienceOrb.Player(entry.join().entityId(),
                                 entry.join().entityId(),motion.position(),(float)body.pose().eyeHeight(body.scale()),false,false));
@@ -659,15 +661,17 @@ public final class PreparedWorldPlay implements AutoCloseable {
                                 var packets=new ArrayList<byte[]>();
                                 if(left!=orb.value())packets.add(stockInventory.contentPacket());
                                 if(left>0)packets.add(vitals.giveExperience(left));
-                                if(!packets.isEmpty())play.emitPreparedPeer(packets);
+                                orbEffects=packets;
                             }
                         }
                     }
                     ticketWorld.flushItemTransfers(dimension);
                     if(itemTracker!=null){
-                        var packets=itemTracker.refresh(items.views(),items.pickups(),motion.position(),play::preparedViewContains);
+                        var packets=itemTracker.refresh(items.views(),items.pickups(),motion.position(),
+                                play::preparedViewContains,itemMenuChanges);
                         if(!packets.isEmpty())play.emitPreparedPeer(packets);
                     }
+                    if(!orbEffects.isEmpty())play.emitPreparedPeer(orbEffects);
                     if(orbTracker!=null){
                         var packets=orbTracker.refresh(items.orbViews(),items.orbCollections(),motion.position(),play::preparedViewContains);
                         if(!packets.isEmpty())play.emitPreparedPeer(packets);
@@ -688,6 +692,17 @@ public final class PreparedWorldPlay implements AutoCloseable {
             }catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
         }
         if (localPresence != null && play.hasActivePreparedPlay()) localPresence.joined(entry.motion().snapshot());
+    }
+
+    static java.util.Map<Long,List<byte[]>> collectItems(LiveItemEntities items,UUID player,int entity,
+            calcite.game.Aabb contact,StockPlayInventoryOwner inventory)throws ProtocolException {
+        var changes=new java.util.HashMap<Long,List<byte[]>>();
+        items.pickup(player,entity,contact,inventory.inventory(),inventory.selected(),pickup->{
+            var packets=new ArrayList<byte[]>();
+            inventory.broadcastCommandInventory(packets::add);
+            changes.put(pickup.serial(),List.copyOf(packets));
+        });
+        return changes;
     }
 
     public boolean playing() { return play.connected(); }
