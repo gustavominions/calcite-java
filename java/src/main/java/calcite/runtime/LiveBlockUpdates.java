@@ -3,6 +3,7 @@ package calcite.runtime;
 import calcite.game.BlockPos;
 import calcite.game.Aabb;
 import calcite.game.PlayerBlockUse;
+import calcite.game.FlowingFluid;
 import calcite.game.FlowingFluid.Direction;
 import calcite.game.NeighborUpdates;
 import calcite.game.RedstoneOrientation;
@@ -205,12 +206,46 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         try { world.replace(pos,dead,2); }
         catch(IOException failure) { throw new UncheckedIOException(failure); }
     }
-    /** Start the normal fluid scheduler after an accepted bucket placement. */
+    /** Run liquid contact and scheduling after an accepted bucket placement. */
     void fluidPlaced(BlockPos pos,int state) {
+        var current=world.state(pos);
+        if(current.isEmpty()||current.getAsInt()!=state)return;
+        if(fluids.liquidBlock(state)) {
+            liquidChanged(pos,state);
+            return;
+        }
         int fluid=fluids.liquid(state).id();
         if(fluid!=0)fluids.scheduleDefault(pos,fluid);
-        if(bubbleSource(state)&&bubbleMaker(read(Direction.DOWN.move(pos))))
-            world.scheduleBlock(blockKind(state),pos,20,0);
+    }
+    private static final Direction[] LAVA_CONTACT={Direction.UP,Direction.NORTH,Direction.SOUTH,Direction.WEST,Direction.EAST};
+    private static final Direction[] WATER_CONTACT={Direction.SOUTH,Direction.WEST,Direction.NORTH,Direction.EAST};
+    private String liquidContact(BlockPos pos,FlowingFluid.Liquid fluid) {
+        if(fluid.id()==fluids.lavaFluid()) {
+            boolean soulSoil=is(read(Direction.DOWN.move(pos)),"soul_soil");
+            for(var direction:LAVA_CONTACT) {
+                int there=read(direction.move(pos));
+                if(fluids.waterType(fluids.liquid(there).id()))return fluid.source()?"obsidian":"cobblestone";
+                if(soulSoil&&is(there,"blue_ice"))return "basalt";
+            }
+        } else if(fluids.waterType(fluid.id())) {
+            for(var direction:WATER_CONTACT)
+                if(is(read(direction.move(pos)),"blue_ice"))return "brittle_ice";
+        }
+        return null;
+    }
+    private void liquidChanged(BlockPos pos,int s) {
+        var fluid=fluids.liquid(s);
+        String into=liquidContact(pos,fluid);
+        if(into==null)fluids.scheduleDefault(pos,fluid.id());
+        else {
+            int next=registry.blockStates().decode(new StringTag("minecraft:"+into));
+            try {
+                if(world.replace(pos,next,3).isPresent()&&fluid.id()==fluids.lavaFluid())
+                    fluids.event(pos,FlowingFluid.LAVA_FIZZ,0);
+            } catch(IOException failure) { throw new UncheckedIOException(failure); }
+        }
+        if(bubbleSource(s)&&bubbleMaker(read(Direction.DOWN.move(pos))))
+            world.scheduleBlock(blockKind(s),pos,20,0);
     }
     private boolean bubbleSource(int s) {
         return is(s,"water")&&"0".equals(prop(s,"level"));
@@ -318,7 +353,7 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         neighbors.around(attached,kind,pos,null,null);
     }
     @Override public boolean needsNeighbor(int s) {
-        return is(s,"redstone_lamp") || is(s,"redstone_wire") || is(s,"repeater")
+        return fluids.liquidBlock(s) || is(s,"redstone_lamp") || is(s,"redstone_wire") || is(s,"repeater")
                 || is(s,"redstone_torch") || is(s,"redstone_wall_torch")
                 || name(s).endsWith("copper_bulb");
     }
@@ -342,8 +377,9 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
             if(next!=s)set(pos,next);
             return;
         }
-        int fluid = fluids.liquid(s).id();
-        if (fluid != 0) fluids.scheduleDefault(pos, fluid);
+        var liquid=fluids.liquid(s);
+        if(liquid.id()!=0&&(!fluids.liquidBlock(s)||liquid.source()||fluids.liquid(neighbor).source()))
+            fluids.scheduleDefault(pos,liquid.id());
         if(is(s,"bubble_column")) {
             int below=read(Direction.DOWN.move(pos));
             if(direction==Direction.DOWN||direction==Direction.UP&&bubbleSource(neighbor)
@@ -363,6 +399,10 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
     }
     @Override public void neighbor(int s, BlockPos pos, int source, BlockPos origin, boolean moved,
                                    RedstoneOrientation orientation) {
+        if(fluids.liquidBlock(s)) {
+            liquidChanged(pos,s);
+            return;
+        }
         boolean powered = signals.hasNeighbor(pos, true);
         if (is(s, "redstone_lamp")) {
             if (powered && !flag(s,"lit")) set(pos, with(s,"lit","true"));
