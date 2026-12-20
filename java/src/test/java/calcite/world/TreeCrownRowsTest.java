@@ -31,6 +31,11 @@ public final class TreeCrownRowsTest {
                 tree("straight","spruce",12,0,Map.of("trunk_height",2L),Map.of("decorators",List.of(moss),
                         "below_trunk_provider",Map.of("type","minecraft:rule_based","rules",List.of())))),
                 60344,"0f0eb4aa5c0484a0c5e496b97518bffbeb4fe5079065a8af3964d61b51a73541");
+        var partner=Map.of("id","minecraft:oxidized_copper_chest","properties",Map.of("facing","north","type","right"));
+        var log=Map.of("id","minecraft:copper_chest","properties",Map.of("facing","north","type","left","waterlogged","true"));
+        check(surfaces,caves,facts,List.of(beside(partner,1,0),tree("straight","spruce",0,0,
+                Map.of("trunk_height",2L),Map.of("trunk_provider",log))),57588,
+                "b7118eb88392e03ecc124567cd7ef3dd5db37a7da82e1e72fed93972e7369c0b");
     }
 
     private static void check(SurfaceAssets surfaces,CarverAssets caves,FeatureFacts facts,List<? extends Map<?,?>> trees,
@@ -48,7 +53,11 @@ public final class TreeCrownRowsTest {
     }
 
     private static Map<?,?> beside(String state,long x,long z) {
-        return Map.of("feature",Map.of("type","minecraft:simple_block","to_place",Map.of("id","minecraft:"+state)),
+        return beside(Map.of("id","minecraft:"+state),x,z);
+    }
+
+    private static Map<?,?> beside(Map<?,?> state,long x,long z) {
+        return Map.of("feature",Map.of("type","minecraft:simple_block","to_place",state),
                 "placement",List.of(Map.of("type","minecraft:offset","x",x,"y",1L,"z",z)));
     }
 

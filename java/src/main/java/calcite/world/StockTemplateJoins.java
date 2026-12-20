@@ -79,7 +79,7 @@ final class StockTemplateJoins {
 
     private static boolean handled(String shape) {
         return PlantNeighborTopology.handles(shape)||CaveNeighborTopology.handles(shape)||CommonNeighborTopology.handles(shape)||switch(shape) {
-            case "StairBlock","IronBarsBlock","FenceBlock","FenceGateBlock","ChestBlock","WallBlock","DoorBlock","AbstractBedBlock",
+            case "StairBlock","IronBarsBlock","FenceBlock","FenceGateBlock","ChestBlock","CopperChestBlock","WallBlock","DoorBlock","AbstractBedBlock",
                     "BaseTorchBlock","WallTorchBlock","RedstoneWallTorchBlock","TripWireHookBlock","PistonHeadBlock",
                     "WallBannerBlock","LadderBlock","StandingSignBlock","CeilingHangingSignBlock","WallSignBlock",
                     "WallHangingSignBlock","LanternBlock","FlowerPotBlock","BannerBlock","BasePressurePlateBlock",
@@ -116,9 +116,17 @@ final class StockTemplateJoins {
             case "WallBlock" -> wall(pos,state,direction,neighbor);
             case "RedstoneWireBlock","TripWireBlock","ObserverBlock","ComparatorBlock" ->
                     StockTemplateCircuits.update(world,pos,state,direction,neighbor,shape);
-            case "ChestBlock" -> {
+            case "ChestBlock","CopperChestBlock" -> {
                 tickWater(pos,state);
-                yield direction<2?state:chest(state,direction,neighbor);
+                int joined=direction<2?state:chest(state,direction,neighbor);
+                if(shape.equals("CopperChestBlock")&&!is(joined,"type","single")&&chestSide(joined)==direction
+                        &&copper.contains(FeatureFacts.block(neighbor))&&FeatureFacts.property(neighbor,"type","single")>=0) {
+                    int other=SurfaceAssets.state(FeatureFacts.block(neighbor));
+                    other=FeatureFacts.property(other,"type",is(joined,"type","left")?"left":"right");
+                    other=FeatureFacts.property(other,"facing",FeaturePredicates.direction(facing(joined)));
+                    yield bool(other,"waterlogged",is(joined,"waterlogged","true"));
+                }
+                yield joined;
             }
             case "DoorBlock" -> door(pos,state,direction,neighbor);
             case "AbstractBedBlock" -> bed(state,direction,neighbor);
