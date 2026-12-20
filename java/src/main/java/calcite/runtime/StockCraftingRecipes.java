@@ -168,7 +168,11 @@ public final class StockCraftingRecipes {
                     continue;
                 }
                 if (!kind.equals("minecraft:crafting_shaped") && !kind.equals("minecraft:crafting_shapeless")) continue;
-                Stack result = result(fields.get("result"));
+                Stack result;
+                if (kind.equals("minecraft:crafting_shapeless") && document.getKey().startsWith(ROOT + "suspicious_stew_from_")) {
+                    if (!(fields.get("result") instanceof Map<?,?> stew)) throw new Unsupported();
+                    result = playableResult(StockItemData.fromPinnedStewResult(stew));
+                } else result = result(fields.get("result"));
                 Recipe<Stack> recipe;
                 if (kind.equals("minecraft:crafting_shapeless")) {
                     var ingredients = new ArrayList<Ingredient<Stack>>();
@@ -497,7 +501,9 @@ public final class StockCraftingRecipes {
         input.put("id",name);
         if(fields.containsKey("count"))input.put("count",fields.get("count"));
         if(fields.containsKey("components"))input.put("components",fields.get("components"));
-        var decoded=StockItemData.fromDataPack(input);
+        return playableResult(StockItemData.fromDataPack(input));
+    }
+    private static Stack playableResult(StockItemData.Read decoded) throws Unsupported {
         if(decoded.status()!=StockItemData.Read.DecodedStatus.OK||decoded.stack()==null)throw new Unsupported();
         try{StockItemData.toSavedPlay(decoded.stack());}
         catch(ProtocolException invalid){throw new Unsupported();}

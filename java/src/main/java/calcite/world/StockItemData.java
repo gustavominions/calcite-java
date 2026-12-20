@@ -85,6 +85,16 @@ public final class StockItemData {
     /** Read a pinned data-pack stack with the same bounded component projection as saved stock. */
     public static Read fromDataPack(Map<?, ?> input) { return fromFields(input, false, true, new StockTree(false), 0); }
 
+    /** Only the component-bearing stew result from the pinned ordinary recipe bundle. */
+    public static Read fromPinnedStewResult(Map<?, ?> input) {
+        if (!"minecraft:suspicious_stew".equals(input.get("id"))
+                || !input.keySet().stream().allMatch(Set.of("id", "count", "components")::contains)
+                || !(input.get("components") instanceof Map<?,?> patch)
+                || !patch.keySet().equals(Set.of("minecraft:suspicious_stew_effects")))
+            return Read.unsupported("not a pinned stock stew result");
+        return fromFields(input, false, true, new StockTree(false, true), 0);
+    }
+
     static Read fromOracleFields(Map<?, ?> input, boolean nbt) {
         return fromFields(input, nbt, true, new StockTree(true), 0);
     }
@@ -157,10 +167,13 @@ public final class StockItemData {
             }
             Component type = COMPONENTS.get(canonical);
             boolean livePot = tree.savedCosmetics && type == Component.POT_DECORATIONS;
+            boolean liveStew = tree.savedCosmetics && type == Component.SUSPICIOUS_STEW_EFFECTS;
             if (type == null || !detached && detachedOnly(type)
-                    || !tree.extended && oracleOnly(type) && !(livePot || tree.savedCosmetics && type.savedCosmetic()))
+                    || !tree.extended && oracleOnly(type) && !(livePot || liveStew || tree.savedCosmetics && type.savedCosmetic()))
                 return Read.unsupported("stock item component is outside the scalar subset");
             if (!tree.extended && !seen.add(type)) return Read.unsupported("ambiguous duplicate stock component");
+            if (liveStew && (remove || count != 1 || !itemName.equals("minecraft:suspicious_stew")))
+                return Read.unsupported("invalid live stew result patch");
             Value typed = null;
             String why = null;
             if (livePot) {
@@ -510,8 +523,10 @@ public final class StockItemData {
                 else if (scale < 0 || !Float.isFinite(scale)) why = "Value must be non-negative: " + scale;
                 else typed = new DurationScale(scale);
             } else if (type == Component.SUSPICIOUS_STEW_EFFECTS) {
-                typed = parseStew(value, nbt);
-                if (typed == null) return Read.unsupported("only bounded stock stew effects are projected");
+                var stew = parseStew(value, nbt);
+                if (stew == null || liveStew && !stew.pinnedRecipe())
+                    return Read.unsupported("only bounded stock stew effects are projected");
+                typed = stew;
             } else if (type == Component.FOOD) {
                 typed = parseFood(value, nbt);
                 if (typed == null) return Read.unsupported("food requires stock nutrition, saturation and optional always-eat flag");

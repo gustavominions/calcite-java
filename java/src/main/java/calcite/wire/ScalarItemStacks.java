@@ -280,6 +280,19 @@ public final class ScalarItemStacks {
             effects = List.copyOf(effects);
             if (effects.size() > POTION_EFFECTS) throw new IllegalArgumentException("too many stock stew effects");
         }
+        public boolean pinnedRecipe() {
+            if (effects.size() != 1) return false;
+            var effect = effects.getFirst();
+            int duration = switch (effect.kind()) {
+                case FIRE_RESISTANCE -> 60;
+                case SATURATION -> 7;
+                case JUMP_BOOST, NIGHT_VISION -> 100;
+                case NAUSEA, REGENERATION, WEAKNESS, WITHER -> 140;
+                case BLINDNESS, POISON -> 220;
+                default -> -1;
+            };
+            return duration > 0 && effect.duration() == duration;
+        }
     }
     public record DurationScale(float factor) implements Value {
         public DurationScale {
@@ -545,6 +558,9 @@ public final class ScalarItemStacks {
                         throw new ProtocolException("only plain stock sherds belong to a live decorated pot");
                 }
             }
+            if (view == View.STOCK_MAP && c.component() == Component.SUSPICIOUS_STEW_EFFECTS
+                    && (!liveStew(defaults, stack.count()) || !(c.value() instanceof StewEffects stew) || !stew.pinnedRecipe()))
+                throw new ProtocolException("live stew must have one pinned stock recipe effect");
             if (preservePatch && c.component().wireOnly()) throw new ProtocolException("wire-only component in detached template");
             if (view != View.STOCK_MODELS && (c.value() instanceof StockItemLabel || c.value() instanceof StockItemLabel.Lore
                     || c.value() instanceof StockBookCodec.StyledBook || c.value() instanceof StockItemWorldData.Hive))
@@ -623,6 +639,9 @@ public final class ScalarItemStacks {
             if (view == View.STOCK_MAP && type == Component.POT_DECORATIONS
                     && (!defaults.key().equals("minecraft:decorated_pot") || changes.containsKey(type)))
                 throw new ProtocolException("invalid live decorated pot patch");
+            if (view == View.STOCK_MAP && type == Component.SUSPICIOUS_STEW_EFFECTS
+                    && (!liveStew(defaults, count) || changes.containsKey(type)))
+                throw new ProtocolException("invalid live stew result patch");
             Value value;
             if (delimited) {
                 int maximum = switch (type) {
@@ -643,6 +662,8 @@ public final class ScalarItemStacks {
             if (template && type.wireOnly()) throw new ProtocolException("wire-only component in detached template");
             if (view == View.STOCK_MAP && type == Component.POT_DECORATIONS)
                 throw new ProtocolException("cannot remove live decorated pot sherds");
+            if (view == View.STOCK_MAP && type == Component.SUSPICIOUS_STEW_EFFECTS)
+                throw new ProtocolException("cannot remove live stew recipe effect");
             changes.put(type, null);
         }
         if (detached && template && (item == air || count == 0))
@@ -753,10 +774,13 @@ public final class ScalarItemStacks {
                 yield new DurationScale(scale);
             }
             case SUSPICIOUS_STEW_EFFECTS -> {
-                int count = r.count(POTION_EFFECTS);
+                boolean live = view == View.STOCK_MAP;
+                int count = r.count(live ? 1 : POTION_EFFECTS);
                 var effects = new ArrayList<StewEffect>(count);
                 for (int n = 0; n < count; n++) effects.add(new StewEffect(readPotionKind(r), r.varInt()));
-                yield new StewEffects(effects);
+                var stew = new StewEffects(effects);
+                if (live && !stew.pinnedRecipe()) throw new ProtocolException("live stew must have one pinned stock recipe effect");
+                yield stew;
             }
             case FIREWORK_EXPLOSION -> readExplosion(r, view == View.STOCK_MODELS);
             case FIREWORKS -> {
@@ -1355,9 +1379,13 @@ public final class ScalarItemStacks {
         return view == View.STOCK_LABEL || view == View.STOCK_HIVE || view == View.STOCK_BOOK || view == View.STOCK_PRESENTATION || view == View.STOCK_MAP || view == View.STOCK_VARIANTS || view == View.STOCK_MODELS;
     }
 
+    private static boolean liveStew(ItemFacts facts, int count) {
+        return count == 1 && facts.key().equals("minecraft:suspicious_stew");
+    }
+
     private static boolean allowed(Component c, View view) {
         if (c.wireOnly()) return view == View.STOCK_MODELS;
-        if (c == Component.POT_DECORATIONS || c.savedCosmetic()) return view == View.STOCK_MAP || view == View.STOCK_MODELS;
+        if (c == Component.POT_DECORATIONS || c == Component.SUSPICIOUS_STEW_EFFECTS || c.savedCosmetic()) return view == View.STOCK_MAP || view == View.STOCK_MODELS;
         if (c.modelData() || c.inertMetadata() || c.brewData() || c.tuning() || c.utility() || c.ornament() || c.stockContents() || c.attributeData() || c.signText() || c.effectsData() || c.useData() || c.equipmentData() || c.combatData() || c.worldData() || c.blockFilter()) return view == View.STOCK_MODELS;
         if (view == View.STOCK_MODELS) view = View.STOCK_VARIANTS;
         if (c.variant() != null) return view == View.STOCK_VARIANTS;
