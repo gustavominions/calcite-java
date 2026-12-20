@@ -8,11 +8,13 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 
 /** Passive stored item effect descriptors, with no path to apply effects. */
 public final class StockItemEffectsData {
     public static final int LIMIT = 16;
+    private static final int SOUND_ID_LIMIT = 256;
     private StockItemEffectsData() {}
 
     public enum Animation { NONE, EAT, DRINK, BLOCK, BOW, TRIDENT, CROSSBOW, SPYGLASS, TOOT_HORN, BRUSH, BUNDLE, SPEAR }
@@ -70,7 +72,7 @@ public final class StockItemEffectsData {
                     if (t.diameter() != 16F) fields.put("diameter", new FloatTag(t.diameter()));
                     if (!t.directionalParticles()) fields.put("directional_particles", flag(false));
                 }
-                case Sound s -> fields.put("sound", new StringTag(s.id()));
+                case Sound s -> fields.put("sound", savedSound(s.id(), s.inlineSound(), s.fixedRange()));
                 case Clear ignored -> { }
             }
             return new CompoundTag(fields);
@@ -101,17 +103,23 @@ public final class StockItemEffectsData {
         }
         public Type type() { return Type.TELEPORT_RANDOMLY; }
     }
-    public record Sound(String id) implements Effect {
+    public record Sound(String id, boolean inlineSound, Float fixedRange) implements Effect {
+        public Sound(String id) { this(id, false, null); }
         public Sound {
-            if (!ScalarItemStacks.stockModelId(id)) throw new IllegalArgumentException("invalid stock sound ID");
+            if (!ScalarItemStacks.stockModelId(id) || !inlineSound && fixedRange != null)
+                throw new IllegalArgumentException("invalid stock sound ID");
         }
         public Type type() { return Type.PLAY_SOUND; }
     }
 
-    public record Consumable(float seconds, Animation animation, String sound, boolean particles, List<Effect> effects)
-            implements ScalarItemStacks.Value {
+    public record Consumable(float seconds, Animation animation, String sound, boolean particles, List<Effect> effects,
+                             boolean inlineSound, Float fixedRange) implements ScalarItemStacks.Value {
+        public Consumable(float seconds, Animation animation, String sound, boolean particles, List<Effect> effects) {
+            this(seconds, animation, sound, particles, effects, false, null);
+        }
         public Consumable {
-            if (!(seconds >= 0 && Float.isFinite(seconds)) || sound != null && !ScalarItemStacks.stockModelId(sound))
+            if (!(seconds >= 0 && Float.isFinite(seconds)) || sound != null && !ScalarItemStacks.stockModelId(sound)
+                    || sound == null && inlineSound || !inlineSound && fixedRange != null)
                 throw new IllegalArgumentException("invalid stock consumable metadata");
             Objects.requireNonNull(animation);
             effects = bounded(effects);
@@ -120,7 +128,7 @@ public final class StockItemEffectsData {
             var fields = new HashMap<String,Tag>();
             if (seconds != 1.6F) fields.put("consume_seconds", new FloatTag(seconds));
             if (animation != Animation.EAT) fields.put("animation", new StringTag(name(animation)));
-            if (sound != null) fields.put("sound", new StringTag(sound));
+            if (sound != null) fields.put("sound", savedSound(sound, inlineSound, fixedRange));
             if (!particles) fields.put("has_consume_particles", flag(false));
             if (!effects.isEmpty()) fields.put("on_consume_effects", savedEffects(effects));
             return new CompoundTag(fields);
@@ -129,15 +137,16 @@ public final class StockItemEffectsData {
             float seconds = r.f32();
             int id = r.varInt();
             var animation = id < 0 || id >= Animation.values().length ? Animation.NONE : Animation.values()[id];
-            String sound = r.bool() ? readSound(items, r) : null;
+            SoundHolder sound = r.bool() ? readSound(items, r) : null;
             boolean particles = r.bool();
             var effects = readEffects(items, r);
             if (!(seconds >= 0 && Float.isFinite(seconds))) throw new ProtocolException("invalid stock consume time");
-            return new Consumable(seconds, animation, sound, particles, effects);
+            return sound == null ? new Consumable(seconds, animation, null, particles, effects)
+                    : new Consumable(seconds, animation, sound.id(), particles, effects, sound.inline(), sound.range());
         }
         void write(ScalarItemStacks items, PacketWriter w) throws ProtocolException {
             w.f32(seconds).varInt(animation.ordinal()).bool(sound != null);
-            if (sound != null) writeSound(items, w, sound);
+            if (sound != null) writeSound(items, w, sound, inlineSound, fixedRange);
             w.bool(particles);
             writeEffects(items, w, effects);
         }
@@ -167,16 +176,34 @@ public final class StockItemEffectsData {
     }
     private static ByteTag flag(boolean value) { return new ByteTag((byte)(value ? 1 : 0)); }
 
-    private static String readSound(ScalarItemStacks items, PacketReader r) throws ProtocolException {
+    private record SoundHolder(String id, boolean inline, Float range) {}
+    private static Tag savedSound(String id, boolean inline, Float range) {
+        var name = new StringTag(id);
+        if (!inline) return name;
+        if (range == null) return new CompoundTag(Map.of("sound_id", name));
+        return new CompoundTag(Map.of("sound_id", name, "range", new FloatTag(range == 0f ? 0f : range)));
+    }
+    private static SoundHolder readSound(ScalarItemStacks items, PacketReader r) throws ProtocolException {
         int id = r.varInt();
-        if (id <= 0) throw new ProtocolException("only named stock effects sounds are projected");
-        try { return items.stockBreakSoundName(id - 1); }
+        if (id < 0) throw new ProtocolException("negative stock effects sound holder");
+        if (id == 0) {
+            String name = ConfigurationPackets.id(r.string(SOUND_ID_LIMIT));
+            if (!ScalarItemStacks.stockModelId(name)) throw new ProtocolException("invalid stock effects sound identifier");
+            return new SoundHolder(name, true, r.bool() ? r.f32() : null);
+        }
+        try { return new SoundHolder(items.stockBreakSoundName(id - 1), false, null); }
         catch (IndexOutOfBoundsException invalid) { throw new ProtocolException("unknown stock effects sound"); }
     }
-    private static void writeSound(ScalarItemStacks items, PacketWriter w, String name) throws ProtocolException {
-        int id = items.stockSoundId(name);
-        if (id < 0) throw new ProtocolException("unknown stock effects sound");
-        w.varInt(id + 1);
+    private static void writeSound(ScalarItemStacks items, PacketWriter w, String name, boolean inline, Float range)
+            throws ProtocolException {
+        if (inline) {
+            w.varInt(0).string(name, SOUND_ID_LIMIT).bool(range != null);
+            if (range != null) w.f32(range);
+        } else {
+            int id = items.stockSoundId(name);
+            if (id < 0) throw new ProtocolException("unknown stock effects sound");
+            w.varInt(id + 1);
+        }
     }
     private static List<Effect> readEffects(ScalarItemStacks items, PacketReader r) throws ProtocolException {
         int count = r.count(LIMIT);
@@ -198,7 +225,10 @@ public final class StockItemEffectsData {
                 }
                 case CLEAR_ALL_EFFECTS -> Clear.INSTANCE;
                 case TELEPORT_RANDOMLY -> new Teleport(r.f32(), r.bool());
-                case PLAY_SOUND -> new Sound(readSound(items, r));
+                case PLAY_SOUND -> {
+                    var sound = readSound(items, r);
+                    yield new Sound(sound.id(), sound.inline(), sound.range());
+                }
             });
         } catch (IllegalArgumentException invalid) {
             throw new ProtocolException("invalid stock effect descriptor");
@@ -221,7 +251,7 @@ public final class StockItemEffectsData {
                 }
                 case Clear ignored -> { }
                 case Teleport t -> w.f32(t.diameter()).bool(t.directionalParticles());
-                case Sound sound -> writeSound(items, w, sound.id());
+                case Sound sound -> writeSound(items, w, sound.id(), sound.inlineSound(), sound.fixedRange());
             }
         }
     }
