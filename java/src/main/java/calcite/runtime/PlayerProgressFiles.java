@@ -1,22 +1,30 @@
 package calcite.runtime;
 
 import calcite.data.JsonReader;
+import calcite.data.ProgressJson;
+import calcite.wire.MinecraftProtocol;
 import calcite.world.HistoricalPlayerProgress;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 
 import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
+import static java.nio.file.StandardCopyOption.ATOMIC_MOVE;
+import static java.nio.file.StandardCopyOption.REPLACE_EXISTING;
+import static java.nio.file.StandardOpenOption.TRUNCATE_EXISTING;
+import static java.nio.file.StandardOpenOption.WRITE;
 
-/** Read-time upgrades of verified players' progress documents. Does not publish or move a save. */
+/** Read-time upgrades and explicit storage operations for verified players' progress documents. */
 public final class PlayerProgressFiles {
     static final int BYTES_LIMIT = 1 << 20;
 
@@ -40,6 +48,34 @@ public final class PlayerProgressFiles {
         if (!directory(players) || !directory(folder)) return Optional.empty();
         return readJson(folder.resolve(player + ".json"))
                 .map(document -> HistoricalPlayerProgress.load(kind == Kind.STATISTICS, document.value()));
+    }
+
+    /** Publish a complete ordered advancement snapshot. Caller holds the exclusive world save owner. */
+    public synchronized void saveAdvancements(UUID player,Map<String,?> members)throws IOException {
+        var players=world.resolve("players");
+        var folder=players.resolve(Kind.ADVANCEMENTS.folder);
+        var file=folder.resolve(Objects.requireNonNull(player)+".json");
+        byte[] bytes;
+        try { bytes=ProgressJson.advancements(Objects.requireNonNull(members),MinecraftProtocol.DATA_VERSION,BYTES_LIMIT); }
+        catch(IllegalArgumentException bad) { throw new IOException("invalid advancement snapshot",bad); }
+        if (!directory(world)) throw new IOException("world folder does not exist");
+        if (!directory(players)) Files.createDirectory(players);
+        if (!directory(folder)) Files.createDirectory(folder);
+        var before=readJson(file);
+        if(before.isPresent() && !(before.get().value() instanceof Map<?,?>))
+            throw new IOException("existing advancements are not a JSON object; original retained");
+
+        var staged=Files.createTempFile(folder,"advancements-",".pending");
+        try {
+            try(var out=FileChannel.open(staged,WRITE,TRUNCATE_EXISTING,NOFOLLOW_LINKS)) {
+                var body=ByteBuffer.wrap(bytes);
+                while(body.hasRemaining())out.write(body);
+                out.force(true);
+            }
+            Files.move(staged,file,ATOMIC_MOVE,REPLACE_EXISTING);
+        } finally {
+            Files.deleteIfExists(staged);
+        }
     }
 
     public record StatsLocation(Path path, Optional<String> warning) {}

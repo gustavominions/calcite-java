@@ -4,13 +4,12 @@ package calcite.oracle;
 // Copyright (c) 2026 Aaen Studios. See META-INF/LICENSE-CALCITE.txt.
 
 import calcite.data.JsonReader;
+import calcite.data.ProgressJson;
 import java.io.IOException;
 import calcite.world.HistoricalPlayerProgress;
 import java.nio.ByteBuffer;
 import java.nio.CharBuffer;
 import java.nio.charset.StandardCharsets;
-import java.util.List;
-import java.util.Map;
 
 final class WorldFolderProgress {
     private WorldFolderProgress() {}
@@ -56,64 +55,6 @@ final class WorldFolderProgress {
     }
 
     static String encode(Object value,boolean pretty) {
-        var out=new StringBuilder();
-        tree(out,value,pretty,0);
-        return out.toString();
-    }
-
-    private static void tree(StringBuilder out,Object value,boolean pretty,int depth) {
-        if(value==null) out.append("null");
-        else if(value instanceof JsonReader.NumberToken token) out.append(token.text());
-        else if(value instanceof Boolean flag) out.append(flag);
-        else if(value instanceof String text) quote(out,text,pretty);
-        else if(value instanceof Map<?,?> map) {
-            out.append('{');
-            boolean any=false;
-            for(var e:map.entrySet()) {
-                if(pretty && e.getValue()==null) continue;
-                if(any) out.append(',');
-                newline(out,pretty,depth+1);
-                quote(out,(String)e.getKey(),pretty);
-                out.append(pretty?": ":":");
-                tree(out,e.getValue(),pretty,depth+1);
-                any=true;
-            }
-            if(any) newline(out,pretty,depth);
-            out.append('}');
-        } else if(value instanceof List<?> list) {
-            out.append('[');
-            boolean any=false;
-            for(Object item:list) {
-                if(any) out.append(',');
-                newline(out,pretty,depth+1);
-                tree(out,item,pretty,depth+1);
-                any=true;
-            }
-            if(any) newline(out,pretty,depth);
-            out.append(']');
-        } else throw new IllegalArgumentException("unrecognized progress value");
-    }
-
-    private static void newline(StringBuilder out,boolean pretty,int depth) {
-        if(pretty) out.append('\n').append("  ".repeat(depth));
-    }
-    private static void quote(StringBuilder out,String value,boolean pretty) {
-        out.append('"');
-        for(int i=0;i<value.length();i++) {
-            char c=value.charAt(i);
-            switch(c) {
-                case '"' -> out.append("\\\""); case '\\' -> out.append("\\\\");
-                case '\n' -> out.append("\\n"); case '\r' -> out.append("\\r");
-                case '\t' -> out.append("\\t"); case '\b' -> out.append("\\b"); case '\f' -> out.append("\\f");
-                default -> {
-                    if(c<32 || c==0x2028 || c==0x2029 || pretty && "<>&='".indexOf(c)>=0) {
-                        out.append("\\u");
-                        String hex=Integer.toHexString(c);
-                        out.append("0".repeat(4-hex.length())).append(hex);
-                    } else out.append(c);
-                }
-            }
-        }
-        out.append('"');
+        return ProgressJson.encode(value,pretty);
     }
 }
