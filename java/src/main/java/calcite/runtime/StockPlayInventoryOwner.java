@@ -437,7 +437,7 @@ public final class StockPlayInventoryOwner {
         nextContainer = nextContainer % 100 + 1;
         table = new Table(nextContainer, valid);
         send.accept(PlayCraftingTablePackets.open(nextContainer));
-        table.withOutput(send, table.menu::sendAll);
+        table.withOutput(send, table.menu::initialize);
         return true;
     }
     boolean tableOpen() { check(); return table != null; }
@@ -481,6 +481,7 @@ public final class StockPlayInventoryOwner {
         }
         for (int n = 0; n < PlayerInventory.SLOTS; n++) inventory.setSlot(n, selected, copy.slot(n, selected));
         cursor = null;
+        menu.takeCraftingTableView(table.menu);
         table = null;
         return true;
     }

@@ -254,6 +254,16 @@ public final class InventoryMenu<S> {
         synced = true;
     }
 
+    /** Restore the shared storage view when the player's crafting table closes. */
+    public void takeCraftingTableView(InventoryMenu<S> table) {
+        if (container != 0 || table.container == 0)
+            throw new IllegalStateException("crafting table view belongs to the player inventory");
+        for(int slot=9;slot<45;slot++){
+            last.set(slot,table.last.get(slot+1));
+            if(table.synced)remote.set(slot,table.remote.get(slot+1));
+        }
+    }
+
     /** Inventory's broadcastChanges: listener, repair for every changed slot, then cursor repair. */
     public void broadcast() {
         if (!world.ready()) return;
