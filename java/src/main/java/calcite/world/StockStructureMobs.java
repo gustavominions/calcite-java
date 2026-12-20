@@ -160,15 +160,20 @@ final class StockStructureMobs {
     }
 
     static boolean placeSavedStockMob(FeatureRegion region,FeatureRegion.Pos at,String id,Map<String,Tag> source,
-                                      double x,double y,double z,float yaw,float pitch) {
+                                      double x,double y,double z,float yaw,float pitch,boolean bastion) {
         int kind=switch(id) {
             case "minecraft:iron_golem" -> 73;
             case "minecraft:villager" -> 145;
             case "minecraft:cat" -> 21;
             case "minecraft:pig" -> 103;
+            case "minecraft:piglin" -> bastion?104:-1;
+            case "minecraft:piglin_brute" -> bastion?105:-1;
+            case "minecraft:hoglin" -> bastion?66:-1;
             default -> -1;
         };
-        if(kind<0||source.containsKey("Passengers")||source.containsKey("equipment")||source.containsKey("active_effects")
+        boolean piglin=kind==104,brute=kind==105,hoglin=kind==66;
+        if(kind<0||source.containsKey("Passengers")||(!piglin&&!brute&&source.containsKey("equipment"))
+                ||source.containsKey("active_effects")
                 ||source.containsKey("leash")||source.containsKey("CustomName"))return false;
         var instances=new ArrayList<Tag>();
         boolean hasBonus=false;
@@ -190,6 +195,42 @@ final class StockStructureMobs {
             }
         }
         var random=region.regionRandom();
+        var equipment=new HashMap<String,Tag>();
+        var memories=new HashMap<String,Tag>();
+        if((piglin||brute)&&source.get("equipment") instanceof CompoundTag worn) {
+            for(String slot:List.of("mainhand","offhand","feet","legs","chest","head","body","saddle"))
+                if(worn.children().get(slot) instanceof CompoundTag item)equipment.put(slot,item);
+        }
+        if(brute) {
+            var home=new HashMap<String,Tag>();
+            home.put("dimension",new StringTag("minecraft:the_nether"));
+            home.put("pos",new IntArrayTag(new int[]{at.x(),at.y(),at.z()}));
+            memories.put("minecraft:home",new CompoundTag(Map.of("value",new CompoundTag(home))));
+            equipment.put("mainhand",stockEquipment("golden_axe"));
+        }
+        boolean piglinBaby=piglin&&savedFlag(source,"IsBaby").value()!=0;
+        if(piglin) {
+            var hunt=new HashMap<String,Tag>();
+            hunt.put("value",flag(true));
+            hunt.put("ttl",new LongTag(random.nextIntBetween(600,2400)));
+            memories.put("minecraft:hunted_recently",new CompoundTag(hunt));
+            if(!piglinBaby) {
+                for(String slot:List.of("head","chest","legs","feet")) {
+                    if(random.nextFloat()>=.1f)continue;
+                    String armor=switch(slot) {case "head"->"helmet";case "chest"->"chestplate";case "legs"->"leggings";default->"boots";};
+                    equipment.put(slot,stockEquipment("golden_"+armor));
+                }
+            }
+            // A new generation region has no local-difficulty bonus, but still draws per occupied slot.
+            for(String slot:List.of("mainhand","feet","legs","chest","head"))if(equipment.containsKey(slot))random.nextFloat();
+            setSavedBase(instances,"minecraft:movement_speed",(double).35f,
+                    piglinBaby?savedModifier("minecraft:baby",(double).2f,"add_multiplied_base"):null);
+        }
+        int hoglinAge=hoglin?number(source.get("Age"),0).intValue():0;
+        if(hoglin) {
+            if(random.nextFloat()<.2f)hoglinAge=-24000;
+            if(hoglinAge<0)setSavedBase(instances,"minecraft:attack_damage",.5,null);
+        }
         String pigVariant=null,pigSound=null;
         if(kind==103) {
             String biome=region.biome(at);
@@ -211,7 +252,7 @@ final class StockStructureMobs {
                 found=true;
                 break;
             }
-            if(!found)instances.add(savedAttribute("minecraft:follow_range",16,List.of(bonus)));
+            if(!found)instances.add(savedAttribute("minecraft:follow_range",brute?12:16,List.of(bonus)));
         }
         boolean left=random.nextFloat()<.05f;
         var tags=freshEntity(id,x,y,z,yaw);
@@ -235,16 +276,37 @@ final class StockStructureMobs {
             if(savedFlag(source,key).value()!=0)tags.put(key,flag(true));
         }
         for(String key:List.of("Tags","data"))if(source.containsKey(key))tags.put(key,source.get(key));
-        float health=kind==73?100:kind==145?20:10;
+        float health=switch(kind) {case 73->100;case 145->20;case 104->16;case 105->50;case 66->40;default->10;};
         addLiving(tags,Math.clamp(number(source.get("Health"),health).floatValue(),0,health),
-                new ListTag(instances.isEmpty()?0:10,instances),savedFlag(source,"PersistenceRequired").value()!=0,left);
+                new ListTag(instances.isEmpty()?0:10,instances),savedFlag(source,"PersistenceRequired").value()!=0,left,
+                memories,equipment);
         tags.put("HurtTime",new ShortTag(number(source.get("HurtTime"),0).shortValue()));
         tags.put("DeathTime",new ShortTag(number(source.get("DeathTime"),0).shortValue()));
         tags.put("AbsorptionAmount",new FloatTag(number(source.get("AbsorptionAmount"),0).floatValue()));
         tags.put("current_impulse_context_reset_grace_time",new IntTag(number(source.get("current_impulse_context_reset_grace_time"),0).intValue()));
         tags.put("FallFlying",savedFlag(source,"FallFlying"));
         tags.put("CanPickUpLoot",savedFlag(source,"CanPickUpLoot"));
-        if(kind==73) {
+        if(piglin||brute||hoglin) {
+            if(hoglin) {
+                tags.put("Age",new IntTag(hoglinAge));
+                tags.put("ForcedAge",new IntTag(number(source.get("ForcedAge"),0).intValue()));
+                tags.put("AgeLocked",savedFlag(source,"AgeLocked"));
+                tags.put("InLove",new IntTag(number(source.get("InLove"),0).intValue()));
+                if(source.get("LoveCause") instanceof IntArrayTag love&&love.value().length==4)tags.put("LoveCause",love);
+                tags.put("IsImmuneToZombification",savedFlag(source,"IsImmuneToZombification"));
+                tags.put("TimeInOverworld",new IntTag(number(source.get("TimeInOverworld"),0).intValue()));
+                tags.put("CannotBeHunted",savedFlag(source,"CannotBeHunted"));
+            } else {
+                tags.put("CanPickUpLoot",flag(!source.containsKey("CanPickUpLoot")||savedFlag(source,"CanPickUpLoot").value()!=0));
+                tags.put("IsImmuneToZombification",savedFlag(source,"IsImmuneToZombification"));
+                tags.put("TimeInOverworld",new IntTag(number(source.get("TimeInOverworld"),0).intValue()));
+                if(piglin) {
+                    tags.put("IsBaby",flag(piglinBaby));
+                    tags.put("CannotHunt",savedFlag(source,"CannotHunt"));
+                    tags.put("Inventory",source.get("Inventory") instanceof ListTag inv?inv:new ListTag(0,List.of()));
+                }
+            }
+        } else if(kind==73) {
             tags.put("PlayerCreated",savedFlag(source,"PlayerCreated"));
             tags.put("anger_end_time",new LongTag(number(source.get("anger_end_time"),-1).longValue()));
             if(source.get("angry_at") instanceof IntArrayTag angry&&angry.value().length==4)tags.put("angry_at",angry);
@@ -293,6 +355,32 @@ final class StockStructureMobs {
         }
         region.addEntity(at,new CompoundTag(tags));
         return true;
+    }
+
+    private static CompoundTag stockEquipment(String item) {
+        var fields=new HashMap<String,Tag>();
+        fields.put("id",new StringTag("minecraft:"+item));
+        fields.put("count",new IntTag(1));
+        return new CompoundTag(fields);
+    }
+
+    private static void setSavedBase(List<Tag> instances,String id,double fallback,CompoundTag baby) {
+        for(int i=0;i<instances.size();i++) {
+            var value=(CompoundTag)instances.get(i);
+            if(!new StringTag(id).equals(value.children().get("id")))continue;
+            var mods=new ArrayList<Tag>();
+            if(value.children().get("modifiers") instanceof ListTag list) {
+                for(Tag row:list.elements()) {
+                    var modifier=(CompoundTag)row;
+                    if(!new StringTag("minecraft:baby").equals(modifier.children().get("id")))mods.add(row);
+                }
+            }
+            if(baby!=null)mods.add(baby);
+            double base=id.equals("minecraft:movement_speed")?number(value.children().get("base"),fallback).doubleValue():fallback;
+            instances.set(i,savedAttribute(id,base,mods));
+            return;
+        }
+        instances.add(savedAttribute(id,fallback,baby==null?List.of():List.of(baby)));
     }
 
     // Expanded 26.4.1 stock warm/cold farm-animal biome tags.
@@ -355,6 +443,11 @@ final class StockStructureMobs {
     }
 
     private static void addLiving(HashMap<String,Tag> tags,float health,ListTag attributes,boolean persistent,boolean left) {
+        addLiving(tags,health,attributes,persistent,left,Map.of(),Map.of());
+    }
+
+    private static void addLiving(HashMap<String,Tag> tags,float health,ListTag attributes,boolean persistent,boolean left,
+                                  Map<String,Tag> memories,Map<String,Tag> equipment) {
         tags.put("Health",new FloatTag(health));
         tags.put("HurtTime",new ShortTag((short)0));
         tags.put("DeathTime",new ShortTag((short)0));
@@ -362,7 +455,8 @@ final class StockStructureMobs {
         tags.put("current_impulse_context_reset_grace_time",new IntTag(0));
         tags.put("attributes",attributes);
         tags.put("FallFlying",flag(false));
-        tags.put("Brain",new CompoundTag(Map.of("memories",new CompoundTag(Map.of()))));
+        tags.put("Brain",new CompoundTag(Map.of("memories",new CompoundTag(memories))));
+        if(!equipment.isEmpty())tags.put("equipment",new CompoundTag(equipment));
         tags.put("CanPickUpLoot",flag(false));
         tags.put("PersistenceRequired",flag(persistent));
         tags.put("LeftHanded",flag(left));

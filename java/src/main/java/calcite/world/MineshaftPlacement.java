@@ -172,11 +172,7 @@ final class MineshaftPlacement {
         put(FeatureFacts.property(RAIL,"shape",random.nextBoolean()?"north_south":"east_west"),x,y,z);
         var uuid=UUID.nameUUIDFromBytes((region.seed()+":"+p).getBytes(StandardCharsets.UTF_8));
         long hi=uuid.getMostSignificantBits(),lo=uuid.getLeastSignificantBits();
-        var tags=new LinkedHashMap<String,Tag>();
-        tags.put("id",new StringTag("minecraft:chest_minecart"));
-        tags.put("Pos",new ListTag(6,List.of(new DoubleTag(p.x()+.5),new DoubleTag(p.y()+.5),new DoubleTag(p.z()+.5))));
-        tags.put("Motion",new ListTag(6,List.of(new DoubleTag(0),new DoubleTag(0),new DoubleTag(0))));
-        tags.put("Rotation",new ListTag(5,List.of(new FloatTag(0),new FloatTag(0))));
+        var tags=StockStructureMobs.freshEntity("minecraft:chest_minecart",p.x()+.5,p.y()+.5,p.z()+.5,0);
         tags.put("UUID",new IntArrayTag(new int[]{(int)(hi>>>32),(int)hi,(int)(lo>>>32),(int)lo}));
         tags.put("FlippedRotation",new ByteTag((byte)0));tags.put("HasTicked",new ByteTag((byte)1));
         tags.put("LootTable",new StringTag("minecraft:chests/abandoned_mineshaft"));

@@ -149,6 +149,19 @@ public final class BlockEntitySaveOracle {
                 saved.put("components",kept);
             }
         }
+        if(type.equals("dispenser")) {
+            // Template saves use fresh compound maps, unlike the detached SNBT projection.
+            if(saved.get("Items") instanceof ListTag items&&!items.elements().isEmpty()) {
+                var stacks=new ArrayList<Tag>(items.elements().size());
+                for(var tag:items.elements()) {
+                    var stack=new HashMap<String,Tag>();
+                    ((CompoundTag)tag).children().forEach(stack::put);
+                    stacks.add(new CompoundTag(stack));
+                }
+                saved.put("Items",new ListTag(10,stacks));
+            }
+            return saved;
+        }
         if(FURNACES.contains(type)||type.equals("skull")||type.equals("ender_chest")||type.equals("bell")
                 ||type.equals("banner")||type.equals("barrel")
                 ||type.equals("sculk_sensor")||type.equals("calibrated_sculk_sensor")||type.equals("sculk_shrieker"))

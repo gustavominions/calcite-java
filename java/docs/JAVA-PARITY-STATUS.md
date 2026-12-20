@@ -30,6 +30,32 @@ Use the percentage of the published, sealed cases that match the **original Calc
 adapter**, including its platform-specific cases in the total. The optional
 inputs are supplied explicitly and never shipped in the JAR.
 
+### Windows storage verification and case coverage through `1d151b1`
+
+The [native Windows job at `53c399f0`](https://github.com/gustavominions/calcite-java/actions/runs/50679231791)
+matched all 780 selected Windows cases against the verified `faf2c24c`
+Calx adapter and the sealed Vanilla hashes: 381 allow-list, 175 filefix,
+and 224 world-folder. The count below only adds the 399 storage cases
+that the historical Windows report did not implement.
+
+A deduplicated case ledger combines the historical 40-probe Windows
+report, the Linux-exclusive replay, the new Windows storage evidence,
+and focused features and packs replays through `1d151b1`.
+
+| Evidence | Original Calcite | Published Vanilla |
+| --- | ---: | ---: |
+| Matches in the historical Windows report | 85,059 | 85,057 |
+| Linux-exclusive matches not in that report | 420 | 420 |
+| Newly verified Windows storage matches | 399 | 399 |
+| Additional distinct features and packs matches | 65 | 65 |
+| Distinct case IDs with passing evidence | **85,943 / 85,976** | **85,941 / 85,976** |
+
+This is approximately **99.96% case coverage against Calcite** across
+source revisions. It is not a fresh 40-probe run on one integrated build
+or a certificate of full live server parity. Two text inputs deliberately
+differ between the upstream references; a byte match under one decoding
+profile is not evidence of a match under another.
+
 ### Cross-platform coverage checkpoint, `0309a9df9`
 
 For the sealed 26.4.1 strict-math inventory, the Windows report supplied

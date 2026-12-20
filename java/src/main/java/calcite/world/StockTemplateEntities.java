@@ -18,6 +18,11 @@ final class StockTemplateEntities {
 
     static void place(StockStructureTemplates.EntityAnchor entity,FeatureRegion region,int x,int y,int z,int turn,
                       boolean finalize) {
+        place(entity,region,x,y,z,turn,finalize,false);
+    }
+
+    static void place(StockStructureTemplates.EntityAnchor entity,FeatureRegion region,int x,int y,int z,int turn,
+                      boolean finalize,boolean bastion) {
         var source=entity.data().children();
         if(!(source.get("id") instanceof StringTag id))return;
         boolean mob=StockStructureMobs.supports(id.value());
@@ -67,7 +72,7 @@ final class StockTemplateEntities {
         }
         tags.put("Pos",new ListTag(6,List.of(new DoubleTag(rx),new DoubleTag(ry),new DoubleTag(rz))));
         tags.put("Rotation",new ListTag(5,List.of(new FloatTag(yaw),new FloatTag(pitch))));
-        if(finalize&&mob&&StockStructureMobs.placeSavedStockMob(region,at,id.value(),source,rx,ry,rz,yaw,pitch))return;
+        if(finalize&&mob&&StockStructureMobs.placeSavedStockMob(region,at,id.value(),source,rx,ry,rz,yaw,pitch,bastion))return;
         UUID uuid=mob&&finalize?StockStructureMobs.finish(id.value(),tags,region,rx,ry,rz):UUID.randomUUID();
         long hi=uuid.getMostSignificantBits(),lo=uuid.getLeastSignificantBits();
         tags.put("UUID",new IntArrayTag(new int[]{(int)(hi>>>32),(int)hi,(int)(lo>>>32),(int)lo}));

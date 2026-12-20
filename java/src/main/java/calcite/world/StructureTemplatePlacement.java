@@ -237,7 +237,8 @@ final class StructureTemplatePlacement {
                 ? liquid.value().equals("apply_waterlogging") : !ignoreWater;
         var processors=processors(fields.get("processors"));
         var processing=new StockStructureProcessors(facts,region);
-        var template=templates.template(string(fields.get("location")));
+        String templateName=string(fields.get("location"));
+        var template=templates.template(templateName);
         if(template.palettes().isEmpty()||template.sizeX()<1||template.sizeY()<1||template.sizeZ()<1)return false;
         int palette=WorldgenRandom.legacy(WorldgenRandom.positionSeed(x,y,z)).nextInt(template.palettes().size());
         if(template.palettes().get(palette).isEmpty()&&template.entityAnchors().isEmpty())return false;
@@ -290,7 +291,8 @@ final class StructureTemplatePlacement {
         placeBlocks(blocks,random,18,water);
         for(var entity:template.entityAnchors()) {
             int[] at=StructureStarts.transform(entity.x(),entity.z(),turn,0,0);
-            if(inside(x+at[0],y+entity.y(),z+at[1]))StockTemplateEntities.place(entity,region,x,y,z,turn);
+            if(inside(x+at[0],y+entity.y(),z+at[1]))
+                StockTemplateEntities.place(entity,region,x,y,z,turn,true,templateName.startsWith("minecraft:bastion/"));
         }
         return true;
     }
