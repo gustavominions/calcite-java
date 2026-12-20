@@ -16,6 +16,8 @@ import calcite.wire.PlayEntityMetadata;
 import calcite.wire.PlayHeldInputPackets;
 import calcite.wire.PlayPlayerAbilitiesRequest;
 import calcite.wire.PlayPlayerListPacket;
+import calcite.wire.PlayRespawnPackets;
+import calcite.wire.PlayStatsPackets;
 import calcite.wire.ProtocolException;
 import calcite.wire.RegistryReconfiguration;
 import calcite.world.ChunkPos;
@@ -100,6 +102,7 @@ public final class BoundedPlayTranscript {
         private BooleanSupplier preparedRegenerationTracker;
         private PreparedOrdinaryHelp ordinaryHelp;
         private PreparedSavedRecipeBook savedRecipes;
+        private PlayerStatistics statistics;
         private PreparedWorldEdit localEdit;
         private boolean localPeerPlacement;
         private boolean didRespawn,sameRealmRespawnPending,anchorLive,ticketRespawnRequested;
@@ -347,6 +350,15 @@ public final class BoundedPlayTranscript {
                     localEdit!=null||distance!=null||respawn!=null||inventory!=null||held!=null||digging!=null||orb!=null)
                 throw new ProtocolException("saved recipe settings require the fixed prepared pose owner");
             savedRecipes=Objects.requireNonNull(book);
+        }
+
+        void withPreparedStatistics(VerifiedFinish finish, PlayerPlacement.Join joined, PlayerStatistics loaded)
+                throws ProtocolException {
+            if (statistics!=null||realm==null||realm.entity()!=joined.entityId()||
+                    !realm.dimension().equals(joined.dimension())||!joined.player().equals(finish.result().profile().id()))
+                throw new ProtocolException("statistics require the same verified saved placement");
+            statistics=Objects.requireNonNull(loaded);
+            statistics.markAllDirty();
         }
 
         private void reenter(PlayRegistryResume.View next,AuthoritativeMovement.Snapshot snapshot,SavedDistanceOwner.Member arrived){
@@ -817,10 +829,15 @@ public final class BoundedPlayTranscript {
                         outputs.add(body);
                         if(s.optionsMember!=null)s.optionsMember.hat(body);
                     }
-                }else if(id==CLIENT_COMMAND&&s.stockOwner!=null){
-                    if(calcite.wire.PlayRespawnPackets.readClientCommand(packet)==calcite.wire.PlayRespawnPackets.ClientCommand.PERFORM_RESPAWN
-                            &&!s.motion.snapshot().profile().body().alive())s.ticketRespawnRequested=true;
-                }else if(id==CLIENT_COMMAND&&s.respawn!=null)respawn(e,packet,outputs);
+                }else if(id==CLIENT_COMMAND&&(s.statistics!=null||s.stockOwner!=null||s.respawn!=null)){
+                    var action=PlayRespawnPackets.readClientCommand(packet);
+                    if(action==PlayRespawnPackets.ClientCommand.REQUEST_STATS&&s.statistics!=null)
+                        outputs.add(PlayStatsPackets.writeAward(s.statistics.takeAward()));
+                    else if(s.stockOwner!=null){
+                        if(action==PlayRespawnPackets.ClientCommand.PERFORM_RESPAWN
+                                &&!s.motion.snapshot().profile().body().alive())s.ticketRespawnRequested=true;
+                    }else if(s.respawn!=null)respawn(e,packet,outputs);
+                }
                 else if(PlayMotionBinding.supports(id))apply(e,s.motion.receive(packet),outputs);
                 else if(id==PlayPlayerAbilitiesRequest.ID&&s.motion.ownsFlightInput())apply(e,s.motion.receiveFlightRequest(packet),outputs);
                 else if(id==PlayHeldInputPackets.INPUT&&s.motion.ownsOnFootInput())apply(e,s.motion.receiveOnFootInput(packet),outputs);

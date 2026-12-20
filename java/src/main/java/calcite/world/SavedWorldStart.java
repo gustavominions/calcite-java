@@ -16,6 +16,7 @@ import calcite.runtime.PreparedSavedRecipeBook;
 import calcite.runtime.SavedPlayerPosition;
 import calcite.runtime.SavedDistanceOwner;
 import calcite.runtime.StockPlayerSlots;
+import calcite.runtime.PlayerProgressFiles;
 import calcite.wire.ScalarItemStacks.Stack;
 import calcite.wire.*;
 import calcite.wire.LoginConfigurationSession.Result;
@@ -1380,6 +1381,15 @@ public final class SavedWorldStart implements AutoCloseable {
                     if(terrain.counts(section).fluid()!=0)throw new IOException("dry walking cohort contains fluid");
                 }
             }
+        }
+
+        /** Read statistics for this committed player only; never moves or rewrites a file. */
+        public Optional<HistoricalPlayerProgress.Loaded> savedStatistics(Result verified,PlayerPlacement.Join joined)throws IOException {
+            check();
+            if(continuity==null||placement==null||!placement.committed(joined)||!owner.equals(verified.profile())||
+                    !owner.id().equals(joined.player()))
+                throw new ProtocolException("saved statistics require the committed verified player");
+            return new PlayerProgressFiles(root).load(PlayerProgressFiles.Kind.STATISTICS,owner.id());
         }
 
         /** The initialized border for this exact verified admission, not the default spawn realm's. */

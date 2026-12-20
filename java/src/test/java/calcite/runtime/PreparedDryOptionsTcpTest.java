@@ -45,8 +45,15 @@ public final class PreparedDryOptionsTcpTest {
             var saves=new PlayerSaveFiles(root.resolve("players/data"),Clock.systemUTC());
             saves.save(PROFILE.id(),PlayerSaveFiles.withPose(null,"minecraft:overworld",
                     new SavedPlayerPosition.Position(8.5,64,8.5),new SavedPlayerPosition.Rotation(90,0)));
+            var stats=Files.createDirectories(root.resolve("players/stats")).resolve(PROFILE.id()+".json");
+            String original="{\"DataVersion\":2709,\"stats\":{\"minecraft:custom\":{\"play_one_minute\":19}}}";
+            Files.writeString(stats,original);
+            Files.writeString(stats.resolveSibling("other_player.json"),
+                    "{\"DataVersion\":5141,\"stats\":{\"minecraft:custom\":{\"minecraft:jump\":41}}}");
             exercise(root,registry,saves,false);
             exercise(root,registry,saves,true);
+            expect(original,Files.readString(stats));
+            expect(true,Files.isRegularFile(stats.resolveSibling("other_player.json")));
         }finally {
             try(var paths=Files.walk(root)){for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.delete(p);}
         }
@@ -88,6 +95,13 @@ public final class PreparedDryOptionsTcpTest {
                     pos.z(),pos.yaw(),pos.pitch())));
             peer.send(PlayMovementPackets.write(new PlayMovementPackets.PlayerLoaded()));
             peer.until("chunk_batch_finished");
+            var request=PlayRespawnPackets.writeClientCommand(PlayRespawnPackets.ClientCommand.REQUEST_STATS);
+            peer.send(request);
+            var playTime=StatisticRegistry.VANILLA_26_4_1.find("minecraft:custom","minecraft:play_time").orElseThrow();
+            expect(List.of(new PlayStatsPackets.Stat(PlayStatsPackets.Kind.CUSTOM,playTime.value(),19)),
+                    PlayStatsPackets.readAward(peer.until("award_stats")).stats());
+            peer.send(request);
+            expect(List.of(),PlayStatsPackets.readAward(peer.until("award_stats")).stats());
             if(reconnect) {
                 peer.send(ConnectionPackets.latency(SERVERBOUND,Long.MIN_VALUE));
                 expect(Long.MIN_VALUE,ConnectionPackets.readLatency(CLIENTBOUND,peer.until("pong_response")));

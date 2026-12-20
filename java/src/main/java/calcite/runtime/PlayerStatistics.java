@@ -6,6 +6,7 @@ package calcite.runtime;
 import calcite.data.JsonReader;
 import calcite.data.JsonReader.NumberToken;
 import calcite.wire.MinecraftProtocol;
+import calcite.wire.PlayStatsPackets;
 import java.math.BigDecimal;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -89,6 +90,15 @@ public final class PlayerStatistics {
         var output = new ArrayList<Count>();
         sent.visit(true, output::add);
         return List.copyOf(output);
+    }
+
+    PlayStatsPackets.Award takeAward() {
+        var sent = new ArrayList<PlayStatsPackets.Stat>();
+        for (Count c : takeDirty()) {
+            var id = registry.find(c.type(),c.value()).orElseThrow();
+            sent.add(new PlayStatsPackets.Stat(PlayStatsPackets.Kind.values()[id.type()],id.value(),c.count()));
+        }
+        return new PlayStatsPackets.Award(sent);
     }
 
     /** Deterministic Calcite statistics JSON: registry-ordered groups, Java buckets within one group. */

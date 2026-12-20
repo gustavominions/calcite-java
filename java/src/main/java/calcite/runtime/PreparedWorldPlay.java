@@ -473,6 +473,10 @@ public final class PreparedWorldPlay implements AutoCloseable {
                 session.withPreparedLocalEdit(editable, peerPlacement);
             }
             var acknowledged = finalized.get();
+            if (acknowledged != null) {
+                if (acknowledged.result()!=source) throw new ProtocolException("saved statistics lost their verified admission");
+                session.withPreparedStatistics(acknowledged.finish(),joined,readStatistics(source,joined));
+            }
             if (acknowledged != null && acknowledged.input() == VerifiedInput.CLIENT_OPTIONS)
                 session.withPreparedClientOptions(acknowledged.finish(), joined);
             if (entry.ordinaryHelp() != null) session.withPreparedOrdinaryHelp(entry.ordinaryHelp());
@@ -487,6 +491,25 @@ public final class PreparedWorldPlay implements AutoCloseable {
         } catch (IOException | RuntimeException e) {
             if (session == null) chunks.close(); else session.close();
             throw e;
+        }
+    }
+
+    private PlayerStatistics readStatistics(Result source,PlayerPlacement.Join joined)throws ProtocolException {
+        var logger = System.getLogger(PreparedWorldPlay.class.getName());
+        String label = "players/stats/" + joined.player() + ".json";
+        try {
+            var document = prepared.savedStatistics(source,joined).orElse(null);
+            if (document == null) return new PlayerStatistics(false);
+            if (document.fallback()!=calcite.world.HistoricalPlayerProgress.Fallback.NONE)
+                logger.log(System.Logger.Level.WARNING,label + " was read without upgrading: " + document.fallback());
+            var decoded = PlayerStatistics.fromTree(document.data(),label,false);
+            decoded.diagnostics().forEach(message -> logger.log(System.Logger.Level.WARNING,message));
+            return decoded.stats();
+        } catch (ProtocolException notOwner) {
+            throw notOwner;
+        } catch (IOException unreadable) {
+            logger.log(System.Logger.Level.WARNING,"Couldn't read " + label + "; using an empty statistics view");
+            return new PlayerStatistics(false);
         }
     }
 
