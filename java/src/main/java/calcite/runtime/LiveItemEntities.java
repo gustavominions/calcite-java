@@ -580,8 +580,9 @@ public final class LiveItemEntities {
                 public int maximum(CompoundTag stack) { return LiveItemEntities.maximum(stack); }
                 public boolean sameItemAndComponents(CompoundTag a,CompoundTag b) {
                     var x=StockItemData.fromSavedPlay(a); var y=StockItemData.fromSavedPlay(b);
-                    return x.stack()!=null && y.stack()!=null && x.stack().item()==y.stack().item()
-                            && x.stack().patch().equals(y.stack().patch());
+                    if(x.stack()==null||y.stack()==null||x.stack().item()!=y.stack().item())return false;
+                    var left=x.stack().patch();var right=y.stack().patch();
+                    return left.size()==right.size()&&(left.equals(right)||new HashSet<>(left).containsAll(right));
                 }
             });
             if (result!=DroppedItem.Merge.NONE) { dirty.add(item.column()); dirty.add(other.column()); }

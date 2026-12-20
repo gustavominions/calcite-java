@@ -1,0 +1,30 @@
+module resident_item_join_fixture
+
+import nbt.tag.{Tag}
+import world.menu.{same_held_components}
+
+fn stack(name: str, repair: i32, reverse: bool) -> Tag {
+    var patch = JavaHashMap<String, Tag>()
+    if reverse {
+        patch.insert(String("minecraft:repair_cost"), Tag.Int(repair))
+        patch.insert(String("minecraft:max_stack_size"), Tag.Int(32))
+    } else {
+        patch.insert(String("minecraft:max_stack_size"), Tag.Int(32))
+        patch.insert(String("minecraft:repair_cost"), Tag.Int(repair))
+    }
+    var item = JavaHashMap<String, Tag>()
+    item.insert(String("id"), Tag.Str(String(name)))
+    item.insert(String("components"), Tag.Compound(patch))
+    return Tag.Compound(item)
+}
+
+fn emit(matches: bool) {
+    println(if matches { "true" } else { "false" })
+}
+
+pub fn main() {
+    let first = stack("minecraft:apple", 7, false)
+    emit(same_held_components(first, stack("minecraft:apple", 7, true)))
+    emit(same_held_components(first, stack("minecraft:apple", 8, true)))
+    emit(same_held_components(first, stack("minecraft:carrot", 7, true)))
+}
