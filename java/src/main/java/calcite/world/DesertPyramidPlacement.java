@@ -8,6 +8,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.TreeSet;
 
 /** The stock scattered desert pyramid, including its cellar and archaeology placement. */
 final class DesertPyramidPlacement {
@@ -196,17 +197,18 @@ final class DesertPyramidPlacement {
         var roofRandom=new WorldgenRandom.Legacy(seed).forkPositional().at(roofAnchor.x(),roofAnchor.y(),roofAnchor.z());
         int rx=roofRandom.nextIntBetween(14,18),rz=roofRandom.nextIntBetween(11,15);
         suspicious(pos(rx,0,rz));
-        var places=new ArrayList<FeatureRegion.Pos>();
+        var candidates=new TreeSet<>(Comparator.comparingInt(FeatureRegion.Pos::y)
+                .thenComparingInt(FeatureRegion.Pos::z).thenComparingInt(FeatureRegion.Pos::x));
+        for(int y=-3;y<=-1;y++) for(int x=14;x<=18;x++) for(int z=11;z<=15;z++)
+            candidates.add(pos(x,y,z));
         for(int[] p:new int[][]{{19,-3,13},{19,-2,13},{13,-3,13},{13,-2,13},{16,-3,16},{16,-2,16},{16,-3,10},{16,-2,10}})
-            places.add(pos(p[0],p[1],p[2]));
-        places.sort(Comparator.comparingInt(FeatureRegion.Pos::y).thenComparingInt(FeatureRegion.Pos::z).thenComparingInt(FeatureRegion.Pos::x));
-        var order=new ArrayList<Integer>(); for(int i=0;i<places.size();i++) order.add(i);
+            candidates.add(pos(p[0],p[1],p[2]));
+        var places=new ArrayList<>(candidates);
         int x=box.minX()+(box.maxX()-box.minX()+1)/2,y=box.minY()+(box.maxY()-box.minY()+1)/2,z=box.minZ()+(box.maxZ()-box.minZ()+1)/2;
         var random=new WorldgenRandom.Legacy(seed).forkPositional().at(x,y,z);
-        for(int i=order.size();i>1;i--) java.util.Collections.swap(order,i-1,random.nextInt(i));
+        for(int i=places.size();i>1;i--) java.util.Collections.swap(places,i-1,random.nextInt(i));
         int left=Math.min(places.size(),random.nextInt(3)+5);
-        for(int i:order) {
-            var p=places.get(i);
+        for(var p:places) {
             if(left-->0) suspicious(p);
             else if(inside(p)) region.set(p,SAND,2);
         }
