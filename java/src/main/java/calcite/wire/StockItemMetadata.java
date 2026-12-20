@@ -18,11 +18,19 @@ public record StockItemMetadata(CompoundTag saved) implements ScalarItemStacks.V
     }
 
     static StockItemMetadata read(PacketReader r)throws ProtocolException {
+        return read(r,false);
+    }
+
+    static StockItemMetadata read(PacketReader r,boolean detachedCustomData)throws ProtocolException {
+        Tag tag;
         try {
-            if (NbtCodec.readNetwork(r,WIRE) instanceof CompoundTag compound) return new StockItemMetadata(compound);
+            tag=NbtCodec.readNetwork(r,WIRE);
+            if (tag instanceof CompoundTag compound) return new StockItemMetadata(compound);
         } catch (IOException | IllegalArgumentException unsupported) {
             throw new ProtocolException("stock item metadata outside bounds");
         }
+        if (detachedCustomData && bounded(tag,0,new int[1]))
+            throw StockItemWireDiagnostic.rejectedCustomData(tag);
         throw new ProtocolException("stock item metadata must be a compound");
     }
     void write(PacketWriter w)throws ProtocolException {

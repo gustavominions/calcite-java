@@ -13,6 +13,20 @@ public final class StockItemWireDiagnostic {
         return new ProtocolException("invalid detached stock item", new Detail(message));
     }
 
+    private static final class CustomData extends Exception {
+        private static final long serialVersionUID = 1L;
+        final NbtCodec.Tag rejected;
+        CustomData(NbtCodec.Tag rejected) { this.rejected = rejected; }
+    }
+
+    static ProtocolException rejectedCustomData(NbtCodec.Tag tag) {
+        return new ProtocolException("stock item metadata must be a compound", new CustomData(tag));
+    }
+
+    public static NbtCodec.Tag customData(ProtocolException failure) {
+        return failure.getCause() instanceof CustomData detail ? detail.rejected : null;
+    }
+
     static ProtocolException unknownId(int id) {
         return failure("java.lang.IllegalArgumentException: No value with id " + id);
     }

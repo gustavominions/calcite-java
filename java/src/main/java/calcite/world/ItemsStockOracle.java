@@ -85,6 +85,12 @@ public final class ItemsStockOracle {
             return Result.yes(fields, List.of());
         } catch (ProtocolException outsideStock) {
             String diagnostic = StockItemWireDiagnostic.message(outsideStock);
+            var rejected = StockItemWireDiagnostic.customData(outsideStock);
+            if (rejected != null) {
+                String why = StockItemData.customDataDiagnostic(rejected);
+                if (why != null) diagnostic = "io.netty.handler.codec.DecoderException: Failed to decode: "
+                        + why + " " + NbtInspection.print(rejected);
+            }
             if (diagnostic != null) return Result.yes(Map.of("error", diagnostic), List.of());
             return Result.no("stock item codec cannot represent this case");
         } catch (NumberFormatException outsideStock) {

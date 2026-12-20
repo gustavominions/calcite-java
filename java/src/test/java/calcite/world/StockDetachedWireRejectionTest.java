@@ -1,5 +1,6 @@
 package calcite.world;
 
+import calcite.wire.NbtCodec;
 import calcite.wire.PacketReader;
 import calcite.wire.PacketWriter;
 import calcite.wire.ProtocolException;
@@ -43,6 +44,32 @@ public final class StockDetachedWireRejectionTest {
         check(decoded.unsupported() == null && decoded.data().size() == 1
                 && Arrays.equals(named.toByteArray(), decoded.data().getFirst()), "stock tag alias was not canonicalized");
 
+        int custom = ITEMS.componentId(ScalarItemStacks.Component.CUSTOM_DATA);
+        for (String text : List.of("x", "second_example")) {
+            String quoted = "\"" + text + "\"";
+            var field = NbtCodec.writeNetwork(new NbtCodec.StringTag(text));
+            var frame = header(1, 0).varInt(custom).raw(field);
+            var error = "io.netty.handler.codec.DecoderException: Failed to decode: Failed to parse either. "
+                    + "First: Not a compound tag: " + quoted + "; Second: Expected compound tag, got " + quoted + " " + quoted;
+            for (String to : List.of("nbt", "wire", "hash")) {
+                var result = probe(frame, to);
+                check(result.unsupported() == null && result.data().isEmpty() && result.output().equals(Map.of("error", error)),
+                        "custom data " + to + ": " + result.output());
+            }
+            try {
+                StockItemData.fromClientboundStack(new PacketReader(frame.toByteArray()));
+                throw new AssertionError("plain stock codec accepted a string tag");
+            } catch (ProtocolException expected) {
+                check(StockItemWireDiagnostic.customData(expected) == null, "plain codec emitted a detached diagnostic");
+            }
+            int bucket = ITEMS.componentId(ScalarItemStacks.Component.BUCKET_ENTITY_DATA);
+            check(probe(header(1, 0).varInt(bucket).raw(field), "wire").unsupported() != null, "bucket data misclassified");
+        }
+        for (String outside : List.of("{key:1}", "a".repeat(257))) {
+            var frame = header(1, 0).varInt(custom).raw(NbtCodec.writeNetwork(new NbtCodec.StringTag(outside)));
+            check(probe(frame, "nbt").unsupported() != null, "non-error or out-of-budget tag was claimed");
+        }
+        check(probe(header(1, 0).varInt(custom).u8(8).u8(0), "wire").unsupported() != null, "truncated tag claimed");
         var large = new PacketWriter().varInt(100).varInt(STONE).varInt(0).varInt(0);
         check(probe(large, "wire").unsupported() != null, "detached count limit was relaxed");
         var mixed = header(-1, 1).varInt(ITEMS.componentId(ScalarItemStacks.Component.LORE));

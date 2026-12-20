@@ -737,7 +737,8 @@ public final class ScalarItemStacks {
                 yield id;
             }
             case CUSTOM_MODEL_DATA -> StockModelData.read(r);
-            case CUSTOM_DATA, BUCKET_ENTITY_DATA -> StockItemMetadata.read(r);
+            case CUSTOM_DATA -> StockItemMetadata.read(r,view == View.STOCK_MODELS);
+            case BUCKET_ENTITY_DATA -> StockItemMetadata.read(r);
             case BLOCK_STATE -> StockItemMetadata.Properties.read(r);
             case DYE, BASE_COLOR -> DyeColor.fromWire(r.varInt());
             case WOLF_COLLAR, FOX_VARIANT, SALMON_SIZE, PARROT_VARIANT, TROPICAL_FISH_PATTERN,

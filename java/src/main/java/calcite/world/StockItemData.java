@@ -1589,7 +1589,7 @@ public final class StockItemData {
         } catch (IllegalArgumentException outside) { return null; }
     }
 
-    private static String customDataDiagnostic(Tag tag) {
+    static String customDataDiagnostic(Tag tag) {
         if (tag instanceof CompoundTag) return null;
         String second="Not a string";
         if (tag instanceof StringTag text) {
