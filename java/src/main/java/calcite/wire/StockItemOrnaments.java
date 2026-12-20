@@ -71,17 +71,24 @@ public final class StockItemOrnaments {
             return compound("asset_id", new StringTag(asset), "description", description.saved(), "decal", flag(decal));
         }
     }
-    public record Instrument(String sound, float duration, float range, int durabilityDamage, StockItemLabel description) implements Entry {
+    public record Instrument(String sound, float duration, float range, int durabilityDamage, StockItemLabel description,
+                             boolean inlineSound, Float soundRange) implements Entry {
+        public Instrument(String sound,float duration,float range,int durabilityDamage,StockItemLabel description) {
+            this(sound,duration,range,durabilityDamage,description,false,null);
+        }
         public Instrument {
             requireId(sound);
-            if (!(duration >= 0 && Float.isFinite(duration) && range > 0 && Float.isFinite(range) && durabilityDamage >= 0))
+            if (!(duration >= 0 && Float.isFinite(duration) && range > 0 && Float.isFinite(range) && durabilityDamage >= 0)
+                    || !inlineSound && soundRange != null)
                 throw new IllegalArgumentException("stock instrument values outside bounds");
             Objects.requireNonNull(description);
         }
         public Registry registry() { return Registry.INSTRUMENT; }
         public Tag saved() {
             var fields = new HashMap<String,Tag>();
-            fields.put("sound_event", new StringTag(sound));
+            fields.put("sound_event", !inlineSound ? new StringTag(sound)
+                    : soundRange == null ? compound("sound_id",new StringTag(sound))
+                    : compound("sound_id",new StringTag(sound),"range",new FloatTag(soundRange==0f?0f:soundRange)));
             fields.put("use_duration", new FloatTag(duration));
             fields.put("range", new FloatTag(range));
             if (durabilityDamage != 0) fields.put("durability_damage", new IntTag(durabilityDamage));
@@ -197,9 +204,12 @@ public final class StockItemOrnaments {
                 case MATERIAL -> new Material(r.string(ID_LIMIT), StockItemLabel.read(r));
                 case PATTERN -> new Pattern(r.string(ID_LIMIT), StockItemLabel.read(r), r.bool());
                 case INSTRUMENT -> {
-                    int sound = r.varInt();
-                    if (sound <= 0) throw new ProtocolException("only named instrument sounds are projected");
-                    yield new Instrument(items.stockBreakSoundName(sound - 1), r.f32(), r.f32(), r.varInt(), StockItemLabel.read(r));
+                    int index = r.varInt();
+                    if (index < 0) throw new ProtocolException("invalid stock instrument sound holder");
+                    boolean inline = index == 0;
+                    String sound = inline ? ConfigurationPackets.id(r.string(ID_LIMIT)) : items.stockBreakSoundName(index - 1);
+                    Float fixedRange = inline && r.bool() ? r.f32() : null;
+                    yield new Instrument(sound, r.f32(), r.f32(), r.varInt(), StockItemLabel.read(r), inline, fixedRange);
                 }
                 case BANNER -> new BannerPattern(r.string(ID_LIMIT), r.string(ID_LIMIT));
                 case SONG -> throw new ProtocolException("only named stock songs are projected");
@@ -219,9 +229,16 @@ public final class StockItemOrnaments {
             case Material m -> { w.string(m.palette(), ID_LIMIT); m.description().write(w); }
             case Pattern p -> { w.string(p.asset(), ID_LIMIT); p.description().write(w); w.bool(p.decal()); }
             case Instrument i -> {
-                int sound = items.stockSoundId(i.sound());
-                if (sound < 0) throw new ProtocolException("unknown stock instrument sound");
-                w.varInt(sound + 1).f32(i.duration()).f32(i.range()).varInt(i.durabilityDamage());
+                if(i.inlineSound()) {
+                    Float range=i.soundRange();
+                    w.varInt(0).string(i.sound(),ID_LIMIT).bool(range!=null);
+                    if(range!=null)w.f32(range);
+                } else {
+                    int sound=items.stockSoundId(i.sound());
+                    if(sound<0)throw new ProtocolException("unknown stock instrument sound");
+                    w.varInt(sound+1);
+                }
+                w.f32(i.duration()).f32(i.range()).varInt(i.durabilityDamage());
                 i.description().write(w);
             }
             case BannerPattern b -> w.string(b.asset(), ID_LIMIT).string(b.translationKey(), ID_LIMIT);
