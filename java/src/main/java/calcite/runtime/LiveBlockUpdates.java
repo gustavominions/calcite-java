@@ -170,6 +170,40 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
     public void placed(BlockPos pos,int s) {
         if(is(s,"repeater"))checkRepeater(s,pos);
         if(is(s,"redstone_wire"))updateWire(pos,s);
+        String coral=livingCoral(s);
+        if(coral!=null&&!coral.endsWith("_block"))scheduleDryCoral(pos,s);
+    }
+    private String livingCoral(int s) {
+        String key=name(s);
+        return switch(key) {
+            case "minecraft:tube_coral_block","minecraft:brain_coral_block","minecraft:bubble_coral_block",
+                 "minecraft:fire_coral_block","minecraft:horn_coral_block",
+                 "minecraft:tube_coral","minecraft:brain_coral","minecraft:bubble_coral","minecraft:fire_coral","minecraft:horn_coral",
+                 "minecraft:tube_coral_fan","minecraft:brain_coral_fan","minecraft:bubble_coral_fan",
+                 "minecraft:fire_coral_fan","minecraft:horn_coral_fan",
+                 "minecraft:tube_coral_wall_fan","minecraft:brain_coral_wall_fan","minecraft:bubble_coral_wall_fan",
+                 "minecraft:fire_coral_wall_fan","minecraft:horn_coral_wall_fan" -> key.substring(10);
+            default -> null;
+        };
+    }
+    private boolean dryCoral(BlockPos pos,int s) {
+        if(flag(s,"waterlogged"))return false;
+        for(var direction:Direction.values()) {
+            var beside=state(direction.move(pos));
+            if(beside.isEmpty()||fluids.waterType(fluids.liquid(beside.getAsInt()).id()))return false;
+        }
+        return true;
+    }
+    private void scheduleDryCoral(BlockPos pos,int s) {
+        if(dryCoral(pos,s))world.scheduleBlock(blockKind(s),pos,60+fluids.nextInt(40),0);
+    }
+    private void tickCoral(BlockPos pos,int s,String coral) {
+        if(!dryCoral(pos,s))return;
+        int dead=registry.blockStates().decode(new StringTag("minecraft:dead_"+coral));
+        if(!coral.endsWith("_block"))dead=with(dead,"waterlogged","false");
+        if(coral.endsWith("_wall_fan"))dead=with(dead,"facing",Objects.requireNonNullElse(prop(s,"facing"),"north"));
+        try { world.replace(pos,dead,2); }
+        catch(IOException failure) { throw new UncheckedIOException(failure); }
     }
     /** Start the normal fluid scheduler after an accepted bucket placement. */
     void fluidPlaced(BlockPos pos,int state) {
@@ -288,7 +322,9 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
                 || is(s,"redstone_torch") || is(s,"redstone_wall_torch")
                 || name(s).endsWith("copper_bulb");
     }
-    @Override public boolean needsShape(int s) { return fluids.liquid(s).id() != 0 || is(s,"redstone_wire"); }
+    @Override public boolean needsShape(int s) {
+        return fluids.liquid(s).id()!=0||is(s,"redstone_wire")||livingCoral(s)!=null;
+    }
     @Override public boolean experimental() { return false; }
     @Override public RedstoneOrientation initial(Direction front) { return null; }
     @Override public void shape(int s, BlockPos pos, Direction direction, int neighbor, int flags, int limit) {
@@ -306,6 +342,15 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
                 world.scheduleBlock(blockKind(s),pos,5,0);
         } else if(direction==Direction.DOWN&&bubbleSource(s)&&bubbleMaker(neighbor))
             world.scheduleBlock(blockKind(s),pos,20,0);
+
+        String coral=livingCoral(s);
+        if(coral==null)return;
+        if(coral.endsWith("_block"))scheduleDryCoral(pos,s);
+        else {
+            // The support-face update also needs the block's dynamic survival check.
+            Direction support=coral.endsWith("_wall_fan")?facing(s).opposite():Direction.DOWN;
+            if(direction!=support)scheduleDryCoral(pos,s);
+        }
     }
     @Override public void neighbor(int s, BlockPos pos, int source, BlockPos origin, boolean moved,
                                    RedstoneOrientation orientation) {
@@ -333,6 +378,11 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         if (current.isEmpty()) return;
         int s = current.getAsInt();
         if (blockKind(s) != kind) return;
+        String coral=livingCoral(s);
+        if(coral!=null) {
+            tickCoral(pos,s,coral);
+            return;
+        }
         if(is(s,"bubble_column")||bubbleSource(s)) {
             tickBubbleColumn(pos,s);
             return;
