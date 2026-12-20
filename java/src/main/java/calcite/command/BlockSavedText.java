@@ -243,9 +243,33 @@ public final class BlockSavedText {
             result.put("id",id);
         }
         if(f.containsKey("properties")) {
-            if(!(f.get("properties") instanceof ListTag list && list.elements().isEmpty())
-                    && !(f.get("properties") instanceof CompoundTag entries && entries.children().isEmpty()))
-                throw new UnsupportedOperationException("saved profile properties codec");
+            var groups=new java.util.LinkedHashMap<String,List<Tag>>();
+            Tag raw=f.get("properties");
+            if(raw instanceof ListTag list) {
+                if(list.elements().size()>16)return fail("Cannot have more than 16 elements, but got "+list.elements().size());
+                for(Tag entry:list.elements()) {
+                    if(!(unwrap(entry) instanceof CompoundTag prop))throw new UnsupportedOperationException("profile property entry");
+                    var p=prop.children();
+                    if(!(p.get("name") instanceof StringTag key)||!(p.get("value") instanceof StringTag val))
+                        throw new UnsupportedOperationException("profile property fields");
+                    var fields=new HashMap<String,Tag>();
+                    fields.put("name",key); fields.put("value",val);
+                    if(p.containsKey("signature"))fields.put("signature",p.get("signature"));
+                    groups.computeIfAbsent(key.value(),k->new ArrayList<>()).add(new CompoundTag(fields));
+                }
+            } else if(raw instanceof CompoundTag object) {
+                for(var entry:object.children().entrySet()) {
+                    if(!(entry.getValue() instanceof ListTag values))throw new UnsupportedOperationException("profile property values");
+                    for(Tag v:values.elements()) {
+                        if(!(unwrap(v) instanceof StringTag))throw new UnsupportedOperationException("profile property value");
+                        groups.computeIfAbsent(entry.getKey(),k->new ArrayList<>()).add(new CompoundTag(Map.of(
+                                "name",new StringTag(entry.getKey()),"value",unwrap(v))));
+                    }
+                }
+            } else throw new UnsupportedOperationException("profile properties");
+            var entries=new ArrayList<Tag>();
+            groups.values().forEach(entries::addAll);
+            if(!entries.isEmpty()) result.put("properties",list(entries));
         }
         for(String skin:List.of("texture","cape","elytra")) {
             if(f.containsKey(skin)) {
@@ -288,8 +312,7 @@ public final class BlockSavedText {
             else add(problems,"Not a number");
         }
         if(fields.containsKey("click_event")) {
-            if(format!=Format.SAVED)throw new UnsupportedOperationException("click actions are outside detached hover");
-            var event=click(fields.get("click_event"));
+            var event=click(fields.get("click_event"),format);
             add(problems,event.error);
             if(event.tag!=null) saved.put("click_event",event.tag);
         }
@@ -333,20 +356,180 @@ public final class BlockSavedText {
         }
         return new IntTag((channels[3]<<24)|(channels[0]<<16)|(channels[1]<<8)|channels[2]);
     }
-    private static Projection click(Tag tag) {
+    private static Projection click(Tag tag,Format format) {
         if(!(tag instanceof CompoundTag event)) return fail("Not a map: "+show(tag));
         var f=event.children();
-        if(!(f.get("action") instanceof StringTag action)) return fail(stringError(event,"action"));
+        if(!(f.get("action") instanceof StringTag action)) {
+            if(!f.containsKey("action") && format==Format.DETACHED_JSON && f.size()==1) {
+                var e=f.entrySet().iterator().next();
+                if(e.getValue() instanceof StringTag s)
+                    return fail("No key action in MapLike[{"+jsonString(e.getKey())+":"+jsonString(s.value())+"}]");
+            }
+            return fail(stringError(event,"action"));
+        }
         String member=switch(action.value()) {
             case "run_command","suggest_command" -> "command";
             case "copy_to_clipboard" -> "value";
-            default -> throw new UnsupportedOperationException("saved click action kind");
+            case "open_url" -> "url";
+            case "change_page" -> "page";
+            case "custom" -> "id";
+            case "show_dialog" -> "dialog";
+            case "open_file" -> null;
+            default -> null;
         };
-        if(!(f.get(member) instanceof StringTag text)) return fail(stringError(event,member));
-        if(member.equals("command") && text.value().chars().anyMatch(c -> c<32 || c==127 || c==167))
-            throw new UnsupportedOperationException("saved command text diagnostic");
-        // The saved payload is opaque: this code never routes it to an executor, URL or client.
-        return new Projection(new CompoundTag(Map.of("action",action,member,text)),null);
+        if(action.value().equals("open_file")) return fail("Click event type not allowed: OPEN_FILE");
+        if(member==null) return fail("Unknown element name: "+action.value());
+        if(!f.containsKey(member)) return fail(missing(event,member));
+        Tag value=f.get(member);
+        var out=new HashMap<String,Tag>();
+        out.put("action",action);
+        switch(action.value()) {
+            case "change_page" -> {
+                if(!numeric(value)) return fail("Not a number");
+                int page=integer(value);
+                if(page<1) return fail("Value must be positive: "+page);
+                value=new IntTag(page);
+            }
+            case "show_dialog" -> {
+                var dialog=dialog(value,0);
+                if(dialog.error()!=null) return dialog;
+                value=dialog.tag();
+            }
+            default -> {
+                if(!(value instanceof StringTag text)) return fail("Not a string");
+                String s=text.value();
+                if(member.equals("command")) {
+                    for(int i=0;i<s.length();i++) {
+                        char ch=s.charAt(i);
+                        if(ch<32 || ch==127 || ch==167) return fail("Disallowed chat character: '"+ch+"'");
+                    }
+                } else if(member.equals("url")) {
+                    try {
+                        var uri=new java.net.URI(s);
+                        if(uri.getScheme()==null) return fail("Missing protocol in URI: "+s+": "+s);
+                        if(!Set.of("http","https").contains(uri.getScheme().toLowerCase(java.util.Locale.ROOT)))
+                            return fail("Unsupported protocol in URI: "+s+": "+s);
+                    } catch(java.net.URISyntaxException invalid) { return fail(invalid.getMessage()); }
+                } else if(member.equals("id")) {
+                    String problem=identifierProblem(s);
+                    if(problem!=null)return fail(problem);
+                    value=new StringTag(qualified(s));
+                }
+            }
+        }
+        out.put(member,value);
+        if(action.value().equals("custom") && f.containsKey("payload")) out.put("payload",f.get("payload"));
+        return new Projection(new CompoundTag(out),null);
+    }
+
+    private static Projection dialog(Tag raw,int depth) {
+        if(depth>16)throw new UnsupportedOperationException("dialog nesting");
+        if(raw instanceof StringTag id) {
+            String problem=identifierProblem(id.value());
+            if(problem!=null)return fail(problem);
+            String full=qualified(id.value());
+            if(!full.equals("minecraft:server_links"))return fail("Failed to get element "+full+" from registry minecraft:dialog");
+            return new Projection(new StringTag(full),null);
+        }
+        if(!(raw instanceof CompoundTag dialog))return fail("Not a map: "+show(raw));
+        var f=dialog.children();
+        if(!(f.get("type") instanceof StringTag type))return fail(stringError(dialog,"type"));
+        String kind=qualified(type.value());
+        if(!Set.of("minecraft:notice","minecraft:server_links","minecraft:dialog_list","minecraft:multi_action","minecraft:confirmation").contains(kind))
+            return fail("Unknown element id: "+kind);
+        var out=new HashMap<String,Tag>();
+        out.put("type",new StringTag(kind));
+        for(String key:List.of("title","external_title")) {
+            if(!f.containsKey(key)) {
+                if(key.equals("title"))return fail(missing(dialog,key));
+                continue;
+            }
+            var text=read(unwrap(f.get(key)),depth+1,Format.DETACHED_NBT);
+            if(text.error()!=null)return text;
+            out.put(key,text.tag());
+        }
+        for(String key:List.of("can_close_with_escape","pause"))if(f.containsKey(key)) {
+            if(!numeric(f.get(key)))return fail("Not a number");
+            if(!bool(f.get(key)))out.put(key,new ByteTag((byte)0));
+        }
+        if(f.get("after_action") instanceof StringTag action&&!action.value().equals("close")) {
+            if(!Set.of("none","wait_for_response").contains(action.value()))return fail("Unknown element id: "+action.value());
+            if(action.value().equals("none")&&(!f.containsKey("pause")||bool(f.get("pause"))))
+                return fail("Dialogs that pause the game must use after_action values that unpause it after user action!");
+            out.put("after_action",action);
+        }
+        if(f.containsKey("body")) {
+            var body=new ArrayList<Tag>();
+            Tag value=f.get("body");
+            List<Tag> entries=value instanceof ListTag list?list.elements():List.of(value);
+            for(Tag entry:entries) {
+                if(!(unwrap(entry) instanceof CompoundTag part))return fail("Not a map: "+show(entry));
+                var fields=part.children();
+                if(!(fields.get("type") instanceof StringTag t))return fail(stringError(part,"type"));
+                String name=qualified(t.value());
+                var item=new HashMap<String,Tag>();
+                item.put("type",new StringTag(name));
+                if(name.equals("minecraft:plain_message")) {
+                    if(!fields.containsKey("contents"))return fail(missing(part,"contents"));
+                    var text=read(unwrap(fields.get("contents")),depth+1,Format.DETACHED_NBT);
+                    if(text.error()!=null)return text;
+                    item.put("contents",text.tag());
+                    if(fields.containsKey("width")&&integer(fields.get("width"))!=200)item.put("width",new IntTag(integer(fields.get("width"))));
+                } else if(name.equals("minecraft:item")) {
+                    if(!fields.containsKey("item"))return fail(missing(part,"item"));
+                    item.put("item",fields.get("item"));
+                    for(String flag:List.of("show_decorations","show_tooltip"))
+                        if(fields.containsKey(flag)&&!bool(fields.get(flag)))item.put(flag,new ByteTag((byte)0));
+                    for(String size:List.of("width","height"))
+                        if(fields.containsKey(size)&&integer(fields.get(size))!=16)item.put(size,new IntTag(integer(fields.get(size))));
+                } else return fail("Unknown element id: "+name);
+                body.add(new CompoundTag(item));
+            }
+            if(!body.isEmpty())out.put("body",list(body));
+        }
+        if(f.containsKey("inputs")) {
+            var inputs=new ArrayList<Tag>();
+            if(!(f.get("inputs") instanceof ListTag rows))return fail("Not a list");
+            for(Tag row:rows.elements()) {
+                if(!(unwrap(row) instanceof CompoundTag control))return fail("Not a map: "+show(row));
+                var fields=control.children();
+                if(!(fields.get("type") instanceof StringTag t))return fail(stringError(control,"type"));
+                if(!(fields.get("key") instanceof StringTag))return fail(stringError(control,"key"));
+                if(!fields.containsKey("label"))return fail(missing(control,"label"));
+                var label=read(unwrap(fields.get("label")),depth+1,Format.DETACHED_NBT);
+                if(label.error()!=null)return label;
+                var item=new HashMap<String,Tag>();
+                item.put("type",new StringTag(qualified(t.value())));
+                item.put("key",fields.get("key")); item.put("label",label.tag());
+                if(qualified(t.value()).equals("minecraft:single_option")) {
+                    if(!(fields.get("options") instanceof ListTag options))return fail(stringError(control,"options"));
+                    var opts=new ArrayList<Tag>(); int initial=0;
+                    for(Tag option:options.elements()) {
+                        var opt=new HashMap<String,Tag>();
+                        if(unwrap(option) instanceof StringTag id)opt.put("id",id);
+                        else if(unwrap(option) instanceof CompoundTag entry) {
+                            if(!(entry.children().get("id") instanceof StringTag))return fail(stringError(entry,"id"));
+                            opt.put("id",entry.children().get("id"));
+                            if(entry.children().containsKey("display")) {
+                                var display=read(unwrap(entry.children().get("display")),depth+1,Format.DETACHED_NBT);
+                                if(display.error()!=null)return display;
+                                opt.put("display",display.tag());
+                            }
+                            if(bool(entry.children().get("initial"))) {opt.put("initial",new ByteTag((byte)1));initial++;}
+                        } else return fail("Not a map: "+show(option));
+                        opts.add(new CompoundTag(opt));
+                    }
+                    if(initial>1)return fail("Multiple initial values");
+                    if(opts.isEmpty())return fail("List must have contents");
+                    item.put("options",list(opts));
+                    if(fields.containsKey("width")&&integer(fields.get("width"))!=200)item.put("width",fields.get("width"));
+                    if(fields.containsKey("label_visible")&&!bool(fields.get("label_visible")))item.put("label_visible",new ByteTag((byte)0));
+                } else throw new UnsupportedOperationException("dialog input type");
+                inputs.add(new CompoundTag(item));
+            }
+            if(!inputs.isEmpty())out.put("inputs",list(inputs));
+        }
+        return new Projection(new CompoundTag(out),null);
     }
     private static Projection hover(Tag tag,int depth,Format format) {
         if(!(tag instanceof CompoundTag event)) return fail("Not a map: "+show(tag));

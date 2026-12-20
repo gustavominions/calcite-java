@@ -15,7 +15,7 @@ public final class StockItemContents {
 
     public static final int RECIPE_LIMIT = 32;
     private static final Limits RECIPE_WIRE = new Limits(1, RECIPE_LIMIT + 1, 12 << 10, RECIPE_LIMIT);
-    private static final Limits LOOT_WIRE = new Limits(1, 3, 1024, 1);
+    private static final Limits LOOT_WIRE = new Limits(2, 3, 1024, 2);
 
     public record Template(Stack stack) implements ScalarItemStacks.Value {
         public Template { Objects.requireNonNull(stack); }

@@ -262,10 +262,17 @@ public final class StockItemData {
                 typed = new ItemLore(lines);
             } else if (type == Component.LOCK) {
                 var fields = record(value);
-                if(tree.extended && value instanceof CompoundTag raw) {
-                    var parsed=BlockSavedItems.lock(raw,depth,ignored->null);
-                    why=parsed.error();
-                    if(parsed.value() instanceof CompoundTag normalized) fields=normalized.children();
+                if(tree.extended && fields!=null) {
+                    Tag raw=nbt && value instanceof Tag t?t:metadataJson(value,0);
+                    if(raw instanceof CompoundTag compound) {
+                        var parsed=BlockSavedItems.lock(compound,depth,ignored->null);
+                        why=parsed.error();
+                        if(why!=null && !nbt && fields.containsKey("components")) {
+                            int missed=why.lastIndexOf(" missed input: ");
+                            if(missed>=0) why=why.substring(0,missed)+" missed input: "+display(fields.get("components"),false);
+                        }
+                        if(parsed.value() instanceof CompoundTag normalized) fields=normalized.children();
+                    }
                 }
                 var lock = fields == null ? null : StockItemLock.fromFields(fields);
                 if (lock == null) return Read.unsupported("lock predicate outside the detached literal subset");
@@ -1364,6 +1371,7 @@ public final class StockItemData {
     }
 
     private static Read readTemplate(Object raw, boolean nbt, StockTree tree, int depth) {
+        if(nbt && raw instanceof Tag tag) raw=calcite.command.BlockSavedText.unwrap(tag);
         var fields = record(raw);
         String simple = string(raw);
         if (simple != null) return fromFields(Map.of("id", raw), nbt, true, tree, depth + 1);

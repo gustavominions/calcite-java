@@ -31,10 +31,10 @@ final class TextLiteralOracle {
     private static final Set<String> SCORE_KEYS = Set.of("name", "objective");
     private static final List<String> WIRE_FIELDS = List.of("text", "translate", "keybind", "score", "selector", "nbt",
             "interpret", "plain", "separator", "entity", "block", "storage", "atlas", "sprite", "player", "hat", "fallback", "with",
-            "extra", "color", "shadow_color", "bold", "italic", "underlined", "strikethrough", "obfuscated", "hover_event", "insertion", "font");
+            "extra", "color", "shadow_color", "bold", "italic", "underlined", "strikethrough", "obfuscated", "click_event", "hover_event", "insertion", "font");
     private static final Set<String> KEYS = Set.of("type", "object", "text", "translate", "keybind", "with", "atlas", "sprite", "player", "hat",
             "score", "selector", "separator", "nbt", "interpret", "plain", "source", "entity", "block", "storage",
-            "fallback", "extra", "color", "shadow_color", "bold", "italic", "underlined", "strikethrough", "obfuscated", "hover_event", "insertion", "font");
+            "fallback", "extra", "color", "shadow_color", "bold", "italic", "underlined", "strikethrough", "obfuscated", "click_event", "hover_event", "insertion", "font");
     private static final Set<String> HOVER_FIELDS=Set.of("action","id","uuid","name","value","count","components");
     private static final Set<String> PROFILE_KEYS = Set.of("name", "id");
     private static final Set<String> SIMPLE_FIELDS = Set.of("type","text","translate","fallback","with","keybind");
@@ -106,13 +106,21 @@ final class TextLiteralOracle {
         boolean validOnly = check(tag, 0, language != null);
         var saved = BlockSavedText.readDetachedHover(tag,input.containsKey("json"));
         if (saved.error() != null) {
-            if (validOnly) throw outside();
+            if (validOnly && !containsClick(tag)) throw outside();
             return new Result(Map.of("error", saved.error()), List.of());
         }
         StringBuilder plain = new StringBuilder();
         appendPlain(saved.tag(),plain,language,booleanArguments);
         return new Result(Map.of("json", Json.stringifyStableComponent(toJson(saved.tag(),booleanArguments)), "plain", plain.toString()),
                 List.of(NbtCodec.writeNetwork(networkOrder(saved.tag()))));
+    }
+
+    private static boolean containsClick(Tag tag) {
+        if(tag instanceof CompoundTag c) {
+            if(c.children().containsKey("click_event"))return true;
+            return c.children().values().stream().anyMatch(TextLiteralOracle::containsClick);
+        }
+        return tag instanceof ListTag list && list.elements().stream().anyMatch(TextLiteralOracle::containsClick);
     }
 
     private static UnsupportedOperationException outside() {
@@ -484,9 +492,36 @@ final class TextLiteralOracle {
                 }
                 case "shadow_color" -> jsonShadow(item);
                 case "hover_event" -> hoverFromJson(item,depth+1,booleanArguments);
+                case "click_event" -> clickFromJson(item,depth+1,booleanArguments);
                 default -> fromJson(item,depth+1,booleanArguments);
             }));
             return new CompoundTag(fields);
+        }
+        throw outside();
+    }
+
+    private static Tag clickFromJson(Object raw,int depth,Set<Tag> bools) {
+        if(!(raw instanceof Map<?,?> map))throw outside();
+        var out=new HashMap<String,Tag>();
+        map.forEach((key,value)->out.put((String)key,rawJsonTag(value,depth+1,bools)));
+        return new CompoundTag(out);
+    }
+
+    private static Tag rawJsonTag(Object value,int depth,Set<Tag> bools) {
+        if(depth>MAX_DEPTH)throw outside();
+        if(value instanceof String s)return new StringTag(s);
+        if(value instanceof Boolean b) {
+            var tag=new ByteTag((byte)(b?1:0));
+            bools.add(tag);
+            return tag;
+        }
+        if(value instanceof NumberToken n)return narrowNumber(n.text());
+        if(value instanceof List<?> list)
+            return BlockSavedText.list(list.stream().map(v->rawJsonTag(v,depth+1,bools)).toList());
+        if(value instanceof Map<?,?> map) {
+            var out=new HashMap<String,Tag>();
+            map.forEach((k,v)->out.put((String)k,rawJsonTag(v,depth+1,bools)));
+            return new CompoundTag(out);
         }
         throw outside();
     }
@@ -571,7 +606,7 @@ final class TextLiteralOracle {
 
     private static Tag profileFromJson(Object value) {
         if (value instanceof String name) return new StringTag(name);
-        if (!(value instanceof Map<?, ?> map) || !PROFILE_KEYS.containsAll(map.keySet())) throw outside();
+        if (!(value instanceof Map<?, ?> map) || !Set.of("name","id","properties","texture","cape","elytra","model").containsAll(map.keySet())) throw outside();
         var profile = new HashMap<String, Tag>();
         if (map.containsKey("name")) {
             if (!(map.get("name") instanceof String name)) throw outside();
@@ -586,6 +621,8 @@ final class TextLiteralOracle {
             }
             profile.put("id", new IntArrayTag(id));
         }
+        for(String key:List.of("properties","texture","cape","elytra","model"))
+            if(map.containsKey(key))profile.put(key,rawJsonTag(map.get(key),1,Set.of()));
         return new CompoundTag(profile);
     }
 
@@ -646,6 +683,7 @@ final class TextLiteralOracle {
                 }
                 case "atlas" -> { if (!sprite || !scalarString(value)) throw outside(); }
                 case "player" -> checkProfile(value);
+                case "click_event" -> { if(!(value instanceof CompoundTag))throw outside(); }
                 case "hat" -> { if (!player || !flag(value)) throw outside(); }
                 case "fallback" -> {
                     if (translation) {
@@ -698,7 +736,7 @@ final class TextLiteralOracle {
         if (scalarString(tag)) return;
         if (!(tag instanceof CompoundTag profile)) throw outside();
         var fields = profile.children();
-        if (fields.isEmpty() || !PROFILE_KEYS.containsAll(fields.keySet())) throw outside();
+        if (fields.isEmpty() || !Set.of("name","id","properties","texture","cape","elytra","model").containsAll(fields.keySet())) throw outside();
         if (fields.containsKey("name") && !scalarString(fields.get("name"))) throw outside();
         if (fields.containsKey("id") && (!(fields.get("id") instanceof IntArrayTag id) || id.value().length != 4))
             throw outside();
@@ -725,10 +763,29 @@ final class TextLiteralOracle {
                 case "player" -> fields.get(key);
                 case "score" -> scoreNetworkOrder((CompoundTag) fields.get(key));
                 case "hover_event" -> hoverNetworkOrder((CompoundTag)fields.get(key));
+                case "click_event" -> clickNetworkOrder((CompoundTag)fields.get(key));
                 default -> networkOrder(fields.get(key));
             });
         }
         return new CompoundTag(ordered);
+    }
+
+    private static Tag clickNetworkOrder(CompoundTag click) {
+        var out=new HashMap<String,Tag>(16);
+        var fields=click.children();
+        out.put("action",fields.get("action"));
+        for(String key:List.of("url","command","dialog","page","value","id","payload"))
+            if(fields.containsKey(key))out.put(key,key.equals("dialog")?dialogNetworkOrder(fields.get(key)):fields.get(key));
+        return new CompoundTag(out);
+    }
+
+    private static Tag dialogNetworkOrder(Tag value) {
+        if(!(value instanceof CompoundTag dialog))return value;
+        var fields=dialog.children();
+        var out=new HashMap<String,Tag>(16);
+        for(String key:List.of("title","external_title","can_close_with_escape","pause","after_action","body","inputs","action","type"))
+            if(fields.containsKey(key))out.put(key,fields.get(key));
+        return new CompoundTag(out);
     }
 
     private static Tag hoverNetworkOrder(CompoundTag hover){
@@ -757,12 +814,41 @@ final class TextLiteralOracle {
         ((CompoundTag) tag).children().forEach((key, child) -> sorted.put(key,switch(key){
             case "shadow_color" -> ((IntTag)child).value();
             case "hover_event" -> hoverToJson((CompoundTag)child,booleanArguments);
+            case "click_event" -> clickToJson((CompoundTag)child,booleanArguments);
             case "with" -> ((ListTag)child).elements().stream().map(BlockSavedText::unwrap)
                     .map(argument->booleanArguments.contains(argument)?((ByteTag)argument).value()!=0
                             :numeric(argument)?new NumberToken(numberText(argument)):toJson(argument,booleanArguments)).toList();
             default -> toJson(child,booleanArguments);
         }));
         return sorted;
+    }
+
+    private static Object clickToJson(CompoundTag click,Set<Tag> bools) {
+        var out=new TreeMap<String,Object>();
+        click.children().forEach((key,value)->out.put(key,rawTagJson(value,bools,key.equals("dialog"))));
+        return out;
+    }
+
+    private static Object rawTagJson(Tag value,Set<Tag> bools,boolean dialog) {
+        if(value instanceof StringTag text)return text.value();
+        if(value instanceof ByteTag n)return dialog && (n.value()==0||n.value()==1)
+                ? n.value()!=0 : new NumberToken(Byte.toString(n.value()));
+        if(numeric(value))return new NumberToken(numberText(value));
+        if(value instanceof ListTag list)
+            return list.elements().stream().map(BlockSavedText::unwrap).map(v->rawTagJson(v,bools,dialog)).toList();
+        if(value instanceof ByteArrayTag array) {
+            var out=new ArrayList<Number>();
+            for(byte n:array.value())out.add((int)n);
+            return out;
+        }
+        if(value instanceof IntArrayTag array)return Arrays.stream(array.value()).boxed().toList();
+        if(value instanceof LongArrayTag array)return Arrays.stream(array.value()).boxed().toList();
+        if(value instanceof CompoundTag body) {
+            var out=new TreeMap<String,Object>();
+            body.children().forEach((key,v)->out.put(key,rawTagJson(v,bools,dialog)));
+            return out;
+        }
+        throw outside();
     }
 
     private static Object hoverToJson(CompoundTag hover,Set<Tag> bools){

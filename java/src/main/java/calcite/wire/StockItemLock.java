@@ -115,7 +115,7 @@ public final class StockItemLock implements ScalarItemStacks.Value {
             Tag tag=tag(fields);
             if(!(tag instanceof CompoundTag c))return null;
             var f=c.children();
-            var out=new LinkedHashMap<String,Tag>();
+            var out=new java.util.HashMap<String,Tag>();
             for(String key:List.of("items","count","components","predicates"))
                 if(f.containsKey(key))out.put(key,f.get(key));
             if(f.containsKey("components") && !(f.get("components") instanceof CompoundTag)
@@ -143,7 +143,7 @@ public final class StockItemLock implements ScalarItemStacks.Value {
                 }
             }
             for(String key:List.of("components","predicates"))if(out.get(key) instanceof CompoundTag map) {
-                var normalized=new LinkedHashMap<String,Tag>();
+                var normalized=new java.util.HashMap<String,Tag>();
                 for(var entry:map.children().entrySet())normalized.put(identifier(entry.getKey()),entry.getValue());
                 out.put(key,new CompoundTag(normalized));
             }

@@ -33,8 +33,7 @@ final class ProgressDataFixOracle {
         catch (IllegalArgumentException unsupported) { throw outside(); }
         if (!(document instanceof Map<?, ?> root)) throw outside();
         int from = version(input, root);
-        if (from < 1343 || from < 2700 && !legacy || from >= 2700 && !modern
-                || from > MinecraftProtocol.DATA_VERSION) throw outside();
+        if (from < 1343 || from < 2700 && !legacy || from >= 2700 && !modern) throw outside();
 
         var source = copy(root);
         if (!statistics) source.remove("DataVersion");
@@ -43,7 +42,6 @@ final class ProgressDataFixOracle {
         Map<String, Object> changed;
         try { changed = HistoricalPlayerProgress.fix(statistics, source, from); }
         catch (HistoricalPlayerProgress.InvalidProgress rejected) { return Map.of("loads", false); }
-        if (changed.equals(source)) throw outside();
         return encoded(changed);
     }
 

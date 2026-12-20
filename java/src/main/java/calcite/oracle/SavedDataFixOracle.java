@@ -67,12 +67,10 @@ final class SavedDataFixOracle {
             try { upgraded = WorldFolderPlayers.upgrade(state); }
             catch (UnsupportedOperationException outsideFileLayout) {
                 var fixed = HistoricalPlayerMigration.upgrade(decoded.root(),version,MinecraftProtocol.DATA_VERSION);
-                if (fixed.equals(decoded.root())) throw outsideFileLayout;
                 return Map.of("snbt",CommandSnbtPrefix.print(fixed));
             }
             if (upgraded.thrown() != null) return Map.of("loads",false);
-            if (upgraded.data() == null || state.equals(upgraded.data()))
-                throw new UnsupportedOperationException("no logical player migration");
+            if (upgraded.data() == null) throw new UnsupportedOperationException("no logical player migration");
             fields = new java.util.LinkedHashMap<>(upgraded.data().children());
             var stamp = decoded.root().children().get("DataVersion");
             if (stamp == null) fields.remove("DataVersion");
@@ -103,10 +101,7 @@ final class SavedDataFixOracle {
     }
 
     private static CompoundTag bossLabels(Input input) {
-        var fixed = SavedBossEventsMigration.upgrade(input.root(), input.version(), MinecraftProtocol.DATA_VERSION);
-        if (fixed.equals(input.root()))
-            throw new UnsupportedOperationException("no historical boss-event label migration");
-        return fixed;
+        return SavedBossEventsMigration.upgrade(input.root(), input.version(), MinecraftProtocol.DATA_VERSION);
     }
 
     static Input decode(Map<String, Object> input, List<byte[]> blobs) {

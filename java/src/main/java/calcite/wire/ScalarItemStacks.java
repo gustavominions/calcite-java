@@ -53,6 +53,7 @@ public final class ScalarItemStacks {
         ITEM_NAME("item_name", true), ITEM_MODEL("item_model", true), RARITY("rarity", true), BREAK_SOUND("break_sound", true),
         DYE("dye", true), DYED_COLOR("dyed_color", true), BASE_COLOR("base_color", true), MAP_ID("map_id", true),
         MAP_POST_PROCESSING("map_post_processing", true), ADDITIONAL_TRADE_COST("additional_trade_cost", true),
+        CREATIVE_SLOT_LOCK("creative_slot_lock", true),
         FIREWORK_EXPLOSION("firework_explosion", true), FIREWORKS("fireworks", true),
         WOLF_COLLAR("wolf/collar", StockAnimalVariant.DYE),
         FOX_VARIANT("fox/variant", StockAnimalVariant.FOX),
@@ -123,7 +124,7 @@ public final class ScalarItemStacks {
         public String key() { return key; }
         public boolean enchantments() { return this == ENCHANTMENTS || this == STORED_ENCHANTMENTS; }
         private boolean structured() { return this == LOCK || enchantments() || this == BUNDLE_CONTENTS || this == CONTAINER || this == PROFILE || this == CUSTOM_NAME || this == LORE || this == FOOD || this == POTION_CONTENTS || this == BEES || this == WRITABLE_BOOK || this == WRITTEN_BOOK || presentation() || this == MAP_ID || wireOnly() || this == FIREWORK_EXPLOSION || this == FIREWORKS || variant != null || modelData() || inertMetadata() || brewData() || tuning() || utility() || ornament() || stockContents() || attributeData() || signText() || effectsData() || useData() || equipmentData() || combatData() || worldData() || blockFilter(); }
-        public boolean wireOnly() { return this == MAP_POST_PROCESSING || this == ADDITIONAL_TRADE_COST; }
+        public boolean wireOnly() { return this == MAP_POST_PROCESSING || this == ADDITIONAL_TRADE_COST || this == CREATIVE_SLOT_LOCK; }
         public boolean brewData() {
             return this == POTION_DURATION_SCALE || this == SUSPICIOUS_STEW_EFFECTS || this == OMINOUS_BOTTLE_AMPLIFIER;
         }
@@ -243,7 +244,7 @@ public final class ScalarItemStacks {
             this(name,id,fullWireForm,List.of(),null,null,null,null);
         }
         public NbtCodec.CompoundTag saved() {
-            var fields = new LinkedHashMap<String,NbtCodec.Tag>();
+            var fields = new java.util.HashMap<String,NbtCodec.Tag>();
             if (name != null) fields.put("name",new NbtCodec.StringTag(name));
             if (id != null) fields.put("id",new NbtCodec.IntArrayTag(new int[]{
                     (int)(id.getMostSignificantBits() >> 32),(int)id.getMostSignificantBits(),
@@ -251,7 +252,7 @@ public final class ScalarItemStacks {
             if (!properties.isEmpty()) {
                 var rows = new ArrayList<NbtCodec.Tag>();
                 for (var p : properties) {
-                    var row = new LinkedHashMap<String,NbtCodec.Tag>();
+                    var row = new java.util.HashMap<String,NbtCodec.Tag>();
                     row.put("name",new NbtCodec.StringTag(p.name()));
                     row.put("value",new NbtCodec.StringTag(p.value()));
                     if (p.signature()!=null) row.put("signature",new NbtCodec.StringTag(p.signature()));
@@ -657,8 +658,12 @@ public final class ScalarItemStacks {
             // The native stream reports a negative signed sum before reading any entries.
             int total = adding + removing;
             if (total < 0) throw StockItemWireDiagnostic.failure("java.lang.NegativeArraySizeException: " + total);
-            if (adding < 0 || removing < 0 || (long) adding + removing > patchBound)
-                throw new ProtocolException("scalar component patch exceeds bound");
+            // The native patch codec uses signed loop counts after checking the wrapped sum.
+            // Each entry consumes at least one byte, so the packet bounds the work here.
+            adding=Math.max(0,adding);
+            removing=Math.max(0,removing);
+            if((long)adding+removing>r.remaining())
+                throw new ProtocolException("stock component patch exceeds available bytes");
         } else {
             adding = r.count(patchBound);
             removing = r.count(patchBound);
@@ -715,7 +720,7 @@ public final class ScalarItemStacks {
             throws ProtocolException, UnsupportedStack {
         return switch (key) {
             case DAMAGE, REPAIR_COST, MAX_STACK_SIZE, MAX_DAMAGE, MAP_ID, OMINOUS_BOTTLE_AMPLIFIER -> new NumberValue(r.varInt());
-            case UNBREAKABLE, WAXED, GLIDER -> UnitValue.INSTANCE;
+            case UNBREAKABLE, WAXED, GLIDER, CREATIVE_SLOT_LOCK -> UnitValue.INSTANCE;
             case INTANGIBLE_PROJECTILE -> {
                 try {
                     if (!(NbtCodec.readNetwork(r, EMPTY_BEE_DATA) instanceof NbtCodec.CompoundTag tag)
@@ -1315,7 +1320,7 @@ public final class ScalarItemStacks {
             case MAX_STACK_SIZE -> v instanceof NumberValue n && n.value() >= 1 && n.value() <= 99;
             case MAX_DAMAGE -> v instanceof NumberValue n && n.value() >= 1;
             case MAP_ID -> v instanceof NumberValue;
-            case UNBREAKABLE, WAXED, GLIDER, INTANGIBLE_PROJECTILE -> v == UnitValue.INSTANCE;
+            case UNBREAKABLE, WAXED, GLIDER, INTANGIBLE_PROJECTILE, CREATIVE_SLOT_LOCK -> v == UnitValue.INSTANCE;
             case USE_EFFECTS -> v instanceof StockItemTuning.UseEffects;
             case MINIMUM_ATTACK_CHARGE -> v instanceof StockItemTuning.Charge;
             case DAMAGE_TYPE -> v instanceof StockItemTuning.DamageType;
@@ -1533,6 +1538,9 @@ public final class ScalarItemStacks {
             require(byId[82] == null, "unique stock lock component ID");
             byId[82] = Component.LOCK;
             ids.put(Component.LOCK, 82);
+            require(byId[20] == null, "unique creative slot lock component ID");
+            byId[20] = Component.CREATIVE_SLOT_LOCK;
+            ids.put(Component.CREATIVE_SLOT_LOCK, 20);
             boolean[] loreDefaults = readLiteralDefaults(count, typeCount, byId, ids);
             FoodValue[] foodDefaults = readFoodDefaults(count, typeCount, byId, ids);
             boolean[] potionDefaults = readPotionDefaults(count, typeCount, byId, ids);
@@ -1752,7 +1760,7 @@ public final class ScalarItemStacks {
             for (var key : List.of(Component.ITEM_NAME, Component.ITEM_MODEL, Component.RARITY, Component.BREAK_SOUND,
                     Component.DYE, Component.DYED_COLOR, Component.BASE_COLOR, Component.MAP_ID))
                 readComponent(in, key, typeCount, byId, ids);
-            for (var key : Component.values()) if (key.wireOnly() || key.variant() != null || key.modelData() || key.brewData() || key.tuning() || key.utility() || key.ornament() || key.stockContents() || key.attributeData() || key.signText() || key.effectsData() || key.useData() || key.equipmentData() || key.combatData() || key.worldData() || key.blockFilter()) readComponent(in, key, typeCount, byId, ids);
+            for (var key : Component.values()) if (key != Component.CREATIVE_SLOT_LOCK && (key.wireOnly() || key.variant() != null || key.modelData() || key.brewData() || key.tuning() || key.utility() || key.ornament() || key.stockContents() || key.attributeData() || key.signText() || key.effectsData() || key.useData() || key.equipmentData() || key.combatData() || key.worldData() || key.blockFilter())) readComponent(in, key, typeCount, byId, ids);
             var sounds = new ArrayList<String>(soundCount);
             var soundIds = new LinkedHashMap<String,Integer>();
             for (int i = 0; i < soundCount; i++) {

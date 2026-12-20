@@ -31,8 +31,9 @@ final class HistoricalTerrainDataFixOracle {
             int version = !input.containsKey("version") && !decoded.root().children().containsKey("DataVersion")
                     ? -1 : decoded.version();
             int to = MinecraftProtocol.DATA_VERSION;
-            if ((!terrain && version < 1343) || version >= to) throw outside();
             CompoundTag original = decoded.root();
+            if (!terrain && version >= to) return Map.of("snbt",CommandSnbtPrefix.print(original));
+            if ((!terrain && version < 1343) || terrain && version >= to) throw outside();
             if (interactive(original)) throw outside();
             CompoundTag updated;
             if (terrain) {
@@ -48,7 +49,7 @@ final class HistoricalTerrainDataFixOracle {
             } else {
                 updated = HistoricalEraPipeline.entityChunkWithItems(original,version,to).data();
             }
-            if (updated.equals(original)) throw outside();
+            if (terrain && updated.equals(original)) throw outside();
             var fields = new LinkedHashMap<>(updated.children());
             fields.put("DataVersion",new IntTag(to));
             return Map.of("snbt",CommandSnbtPrefix.print(new CompoundTag(fields)));

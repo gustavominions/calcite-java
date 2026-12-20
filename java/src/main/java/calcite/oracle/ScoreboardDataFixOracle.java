@@ -17,7 +17,6 @@ final class ScoreboardDataFixOracle {
         CompoundTag fixed;
         try { fixed = HistoricalScoreboard.upgrade(decoded.root(), decoded.version(), MinecraftProtocol.DATA_VERSION); }
         catch (HistoricalScoreboard.LoadFailure rejected) { return Map.of("loads",false); }
-        if (fixed.equals(decoded.root())) throw new UnsupportedOperationException("no scoreboard migration");
         return Map.of("snbt", CommandSnbtPrefix.print(fixed));
     }
 }

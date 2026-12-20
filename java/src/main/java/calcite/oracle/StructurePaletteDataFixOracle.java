@@ -29,7 +29,7 @@ final class StructurePaletteDataFixOracle {
         if (!"structure".equals(input.get("type"))) throw outside();
         var decoded = SavedDataFixOracle.decode(input, blobs);
         int version = decoded.version();
-        if (version < HistoricalBlockState.FIRST_VERSION || version >= HistoricalBlockState.LOWERCASE_FIELDS) throw outside();
+        if (version < HistoricalBlockState.FIRST_VERSION) throw outside();
 
         var root = decoded.root().children();
         if (!triple(root.get("size"), true) || !(root.get("blocks") instanceof ListTag blocks)
@@ -54,7 +54,6 @@ final class StructurePaletteDataFixOracle {
             if (root.containsKey("palette")) changed.put("palette", palette(root.get("palette"), version, -1));
         } else changed.put("palette", palette(root.get("palette"), version, maxState));
 
-        if (changed.equals(root)) throw outside();
         return Map.of("snbt", CommandSnbtPrefix.print(new CompoundTag(changed)));
     }
 

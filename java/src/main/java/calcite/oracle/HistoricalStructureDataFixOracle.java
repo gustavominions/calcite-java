@@ -41,7 +41,7 @@ final class HistoricalStructureDataFixOracle {
                 if (row.children().containsKey("nbt")) {
                     if (!(row.children().get("nbt") instanceof CompoundTag typed)
                             || !supportedBlock(typed,from)
-                            || HistoricalTerrainDataFixOracle.interactive(typed) && !passiveSignHovers(typed,from)) throw outside();
+                            || HistoricalTerrainDataFixOracle.interactive(typed) && !ownedBlockText(typed,from)) throw outside();
                     nbt = true;
                 }
             }
@@ -72,7 +72,6 @@ final class HistoricalStructureDataFixOracle {
             catch (HistoricalStructureData.UnloadableTemplate | HistoricalAquaticEraFix.UnloadableEntity malformed) {
                 return Map.of("loads",false);
             }
-            if (fixed.equals(root)) throw outside();
             return Map.of("snbt",CommandSnbtPrefix.print(fixed));
         } catch (IllegalArgumentException malformed) {
             throw outside();
@@ -97,7 +96,8 @@ final class HistoricalStructureDataFixOracle {
         if (kind.indexOf(':') >= 0) return false;
         if (kind.equals("beehive") && !ordinaryBees(block,from)) return false;
         if ((kind.equals("chest") || kind.equals("trapped_chest")) && !ordinaryItems(block,from)) return false;
-        if (kind.equals("sign") || kind.equals("hanging_sign")) return simpleSign(block,from) || passiveSignHovers(block,from);
+        if (kind.equals("sign") || kind.equals("hanging_sign"))
+            return simpleSign(block,from) || ownedBlockText(block,from);
         if (kind.equals("banner") && block.children().get("CustomName") instanceof StringTag name && from < 4290)
             return HistoricalItemText.passiveFlattened(name.value());
         return true;
@@ -141,6 +141,33 @@ final class HistoricalStructureDataFixOracle {
         var remainder = new LinkedHashMap<>(fields);
         for (String key : ignored) remainder.remove(key);
         return HistoricalTerrainDataFixOracle.interactive(new CompoundTag(remainder));
+    }
+
+    /** Interactions within typed sign lines and test errors are handled by the text fixes. */
+    private static boolean ownedBlockText(CompoundTag block,int from) {
+        String kind = id(block);
+        if (from >= 3439 && (kind.equals("sign") || kind.equals("hanging_sign"))) {
+            if (interactiveWithout(block.children(),"front_text","back_text")) return false;
+            for (String key : List.of("front_text","back_text")) {
+                Tag raw = block.children().get(key);
+                if (raw == null) continue;
+                if (!(raw instanceof CompoundTag side)
+                        || interactiveWithout(side.children(),"messages","filtered_messages")) return false;
+                for (String lines : List.of("messages","filtered_messages"))
+                    if (side.children().containsKey(lines) && !(side.children().get(lines) instanceof ListTag)) return false;
+            }
+            return true;
+        }
+        if (from >= 4302 && kind.equals("test_instance_block")) {
+            if (interactiveWithout(block.children(),"data","errors")) return false;
+            if (block.children().get("data") instanceof CompoundTag data
+                    && interactiveWithout(data.children(),"error_message")) return false;
+            if (block.children().get("errors") instanceof ListTag errors)
+                for (Tag error : errors.elements())
+                    if (error instanceof CompoundTag c && interactiveWithout(c.children(),"text")) return false;
+            return true;
+        }
+        return false;
     }
 
     private static boolean passiveSignHovers(CompoundTag block,int from) {
