@@ -170,7 +170,7 @@ final class PlacedBlockFeature {
                     var at=p;
                     while(replace.at(w,at)&&r.nextFloat()<chance&&!w.outside(at.y())) {
                         w.placementStep();
-                        w.set(at,provider.get(w,r,at),2);
+                        w.set(at,provider.state(w,r,at),2);
                         at=at.move(0,step,0);
                     }
                     if(cap!=null) cap.place(w,r,at.move(0,-step,0));
@@ -340,9 +340,7 @@ final class PlacedBlockFeature {
                 if(!PROPERTIES.air(w.state(at))) continue;
                 int below=w.state(at.move(0,-1,0));
                 if(FeatureFacts.block(below).equals("minecraft:dirt_path")?r.nextBoolean():w.facts().sturdy(below,1)) {
-                    int state=provider.get(w,r,at);
-                    if(state<0) throw new IllegalStateException("BlockStateProvider produced no state");
-                    w.set(at,state,260);
+                    w.set(at,provider.state(w,r,at),260);
                 }
             }
             return true;
@@ -379,8 +377,7 @@ final class PlacedBlockFeature {
                 break;
             }
             for(int layer=0;layer<height.length;layer++) for(int i=0;i<height[layer];i++) {
-                int next=choices.get(layer).get(w,r,p);
-                if(next<0) throw new IllegalStateException("BlockStateProvider produced no state");
+                int next=choices.get(layer).state(w,r,p);
                 w.set(p,next,2); p=p.move(d[0],d[1],d[2]);
             }
             return true;

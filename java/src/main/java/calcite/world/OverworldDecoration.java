@@ -64,7 +64,7 @@ final class OverworldDecoration {
                     if(dx*dx+dy*dy+dz*dz<1.0) shape[index(x,y,z)]=true;
                 }
             }
-            int fluid=liquid.get(world,random,origin);
+            int fluid=liquid.state(world,random,origin);
             FeatureFacts facts=world.facts();
             for(int x=0;x<16;x++) for(int z=0;z<16;z++) for(int y=0;y<8;y++) if(edge(shape,x,y,z)) {
                 var at=origin.move(x,y,z); int old=world.state(at);
@@ -77,7 +77,7 @@ final class OverworldDecoration {
                     if(y>=4) { world.schedule(false,FeatureFacts.blockId(CAVE_AIR),at,0); markAbove(world,at); }
                 }
             }
-            int stone=barrier.get(world,random,origin);
+            int stone=barrier.state(world,random,origin);
             if(!PROPERTIES.air(stone)) for(int x=0;x<16;x++) for(int z=0;z<16;z++) for(int y=0;y<8;y++)
                 if(edge(shape,x,y,z)&&(y<4||random.nextInt(2)!=0)) {
                     var at=origin.move(x,y,z);

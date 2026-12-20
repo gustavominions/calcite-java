@@ -6,7 +6,13 @@ import java.util.List;
 import java.util.Map;
 
 final class FeatureProviders {
-    @FunctionalInterface interface Provider { int get(FeatureRegion world,WorldgenRandom random,Pos at); }
+    @FunctionalInterface interface Provider {
+        int get(FeatureRegion world,WorldgenRandom random,Pos at);
+        default int state(FeatureRegion world,WorldgenRandom random,Pos at) {
+            int value=get(world,random,at);
+            return value<0?world.state(at):value;
+        }
+    }
     private record Choice(int state,int weight) {}
     private record Rule(FeaturePredicates.Test ifTrue,Provider then) {}
     private static final VanillaWorldRegistries REGISTRY=VanillaWorldRegistries.v26_4_1();
@@ -31,7 +37,7 @@ final class FeatureProviders {
                 int forced=m.containsKey("direction")?FeaturePredicates.direction(SurfaceAssets.text(m.get("direction"))):-1;
                 yield (w,r,p)->{
                     int d=forced<0?r.nextInt(6):forced;
-                    int state=required(child.get(w,r,p));
+                    int state=child.state(w,r,p);
                     state=exact(state,"axis",3,d<2?"y":d<4?"z":"x");
                     state=exact(state,"facing",6,FeaturePredicates.direction(d));
                     return d>=2?exact(state,"facing",4,FeaturePredicates.direction(d)):state;
@@ -42,7 +48,7 @@ final class FeatureProviders {
                 String name=SurfaceAssets.text(m.get("property"));
                 var values=CarverProviders.integer(m.get("values"),Integer.MIN_VALUE,Integer.MAX_VALUE).sample();
                 yield (w,r,p)->{
-                    int base=required(child.get(w,r,p));
+                    int base=child.state(w,r,p);
                     var field=property(base,name);
                     if(field==null||field.firstInteger()==null) return base;
                     int value=values.draw(r);
@@ -69,7 +75,7 @@ final class FeatureProviders {
             }
             case "minecraft:copy_properties" -> {
                 var child=read(m.get("source"),pass+1);
-                yield (w,r,p)->FeatureFacts.copyProperties(required(child.get(w,r,p)),w.state(p));
+                yield (w,r,p)->FeatureFacts.copyProperties(child.state(w,r,p),w.state(p));
             }
             case "minecraft:random_block" -> {
                 int[] states=facts.resolve("block",m.get("blocks")).stream().mapToInt(SurfaceAssets::state).toArray();
@@ -147,10 +153,6 @@ final class FeatureProviders {
     private static float sampleSlow(TerrainNoise noise,float scale,Pos p) { return noise.sample(p.x()*scale,p.y()*scale,p.z()*scale); }
     private static int pick(int count,float noise) { return (int)(Math.clamp((1f+noise)/2f,0f,.9999f)*count); }
     private static int[] states(Object raw) { return ClimateRouter.list(raw).stream().mapToInt(SurfaceAssets::state).toArray(); }
-    private static int required(int value) {
-        if(value<0) throw new IllegalStateException("BlockStateProvider produced no state");
-        return value;
-    }
     private static VanillaWorldRegistries.Property property(int state,String name) {
         for(var prop:REGISTRY.blockAt(state).props()) if(prop.name().equals(name)) return prop;
         return null;
