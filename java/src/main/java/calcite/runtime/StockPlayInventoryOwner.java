@@ -53,6 +53,11 @@ public final class StockPlayInventoryOwner {
         if(statistics!=null)statistics.award("minecraft:picked_up",StockItemData.name(item),count);
     }
 
+    void countMined(String block) {
+        check();
+        if(statistics!=null)statistics.award("minecraft:mined",block,1);
+    }
+
     private void countDrop(Stack dropped) {
         if(statistics==null)return;
         statistics.award("minecraft:dropped",StockItemData.name(dropped.item()),dropped.count());
