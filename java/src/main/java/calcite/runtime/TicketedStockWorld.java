@@ -101,8 +101,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             if(normal)functions.accept(++gameTime);
         }
         PreparedCohortService.TicketedWorld.ClockChange change(String name,boolean add,int amount) {
-            var old=clocks.global().clocks().stream().filter(c->c.name().equals(name)).findFirst()
-                    .orElseThrow(()->new IllegalArgumentException("unknown world clock"));
+            var old=globalClock(name);
             if(!add&&amount<0)throw new IllegalArgumentException("negative clock time");
             if(!add&&old.totalTicks()==amount)
                 return new PreparedCohortService.TicketedWorld.ClockChange(name,amount,false);
@@ -110,6 +109,22 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             clocks=new WorldClockBanks(clocks.global().withTime(name,value,!add),clocks.overrides());
             changed.add(name);
             return new PreparedCohortService.TicketedWorld.ClockChange(name,value,true);
+        }
+        boolean pause(String name,boolean paused) {
+            if(globalClock(name).paused()==paused)return false;
+            clocks=new WorldClockBanks(clocks.global().withPause(name,paused),clocks.overrides());
+            changed.add(name);
+            return true;
+        }
+        boolean rate(String name,float rate) {
+            if(globalClock(name).rate()==rate)return false;
+            clocks=new WorldClockBanks(clocks.global().withRate(name,rate),clocks.overrides());
+            changed.add(name);
+            return true;
+        }
+        private calcite.world.SavedWorldClocks.Clock globalClock(String name) {
+            return clocks.global().clocks().stream().filter(c->c.name().equals(name)).findFirst()
+                    .orElseThrow(()->new IllegalArgumentException("unknown world clock"));
         }
         java.util.Map<String,byte[]> drain(calcite.wire.PinnedVanillaRegistrySnapshot registry,
                 java.util.Collection<String> dimensions)throws IOException {
@@ -201,6 +216,12 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
     }
     @Override public java.util.Optional<byte[]> periodicTime(long serverTick)throws IOException {
         check();return PlayWorldAgeSync.packet(serverTick,timeline.gameTime);
+    }
+    @Override public boolean pauseClock(String name,boolean paused) {
+        check();return timeline.pause(name,paused);
+    }
+    @Override public boolean rateClock(String name,float rate) {
+        check();return timeline.rate(name,rate);
     }
     @Override public Map<String,byte[]> drainClockUpdates(calcite.wire.PinnedVanillaRegistrySnapshot registry)throws IOException {
         check();return timeline.drain(registry,List.of(spec.dimension()));
@@ -353,6 +374,12 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         public java.util.Optional<byte[]> drainDifficultyUpdate(){check();return timeline.drainDifficulty();}
         public PreparedCohortService.TicketedWorld.ClockChange changeClock(String name,boolean add,int amount) {
             check();return timeline.change(name,add,amount);
+        }
+        @Override public boolean pauseClock(String name,boolean paused) {
+            check();return timeline.pause(name,paused);
+        }
+        @Override public boolean rateClock(String name,float rate) {
+            check();return timeline.rate(name,rate);
         }
         @Override public java.util.Optional<byte[]> periodicTime(long serverTick)throws IOException {
             check();return PlayWorldAgeSync.packet(serverTick,timeline.gameTime);

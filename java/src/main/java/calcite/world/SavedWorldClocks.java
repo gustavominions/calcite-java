@@ -58,12 +58,25 @@ public final class SavedWorldClocks {
 
     /** Replace one clock's total, retaining its rate and pause state. */
     public SavedWorldClocks withTime(String name,long total,boolean resetPartial) {
+        return edit(name,clock->new Clock(name,total,resetPartial?0:clock.partialTick(),clock.rate(),clock.paused()));
+    }
+
+    public SavedWorldClocks withPause(String name,boolean paused) {
+        return edit(name,clock->new Clock(name,clock.totalTicks(),clock.partialTick(),clock.rate(),paused));
+    }
+
+    public SavedWorldClocks withRate(String name,float rate) {
+        if(!Float.isFinite(rate)||rate<=0)throw new IllegalArgumentException("invalid clock rate");
+        return edit(name,clock->new Clock(name,clock.totalTicks(),clock.partialTick(),rate,clock.paused()));
+    }
+
+    private SavedWorldClocks edit(String name,java.util.function.UnaryOperator<Clock> apply) {
         var next=new ArrayList<Clock>(clocks.size());boolean found=false;
-        for(var clock:clocks) {
-            if(clock.name().equals(name)) {
+        for(var clock:clocks){
+            if(clock.name().equals(name)){
                 found=true;
-                next.add(new Clock(name,total,resetPartial?0:clock.partialTick(),clock.rate(),clock.paused()));
-            } else next.add(clock);
+                next.add(apply.apply(clock));
+            }else next.add(clock);
         }
         if(!found)throw new IllegalArgumentException("unknown world clock");
         return new SavedWorldClocks(next,true);

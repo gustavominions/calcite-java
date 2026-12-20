@@ -262,6 +262,9 @@ final class OnlineServer {
                             return Optional.of(StockPlayerCommands.difficultyChange(wanted,changed,commandFeedback.get()));
                         }
                         var clock=world.commandClock(player.dimension());
+                        var control=StockPlayerCommands.timeControl(command,permission);
+                        if(control.isPresent())return Optional.of(StockPlayerCommands.applyTimeControl(
+                                control.orElseThrow(),clock,player.dimension(),world,access,commandFeedback.get()));
                         var edit=StockPlayerCommands.timeEdit(command,permission);
                         if(edit.isPresent())return Optional.of(StockPlayerCommands.applyTimeEdit(
                                 edit.orElseThrow(),clock,player.dimension(),world,access,commandFeedback.get()));

@@ -35,12 +35,12 @@ public final class StockPlayerCommands {
             rate.setRate(value);
             bringAutosaveForward.accept(rate.autosaveInterval(false));
             publishState.accept(rate.snapshot());
-            return tickReply(feedback,false,"commands.tick.rate.success",decimal(value));
+            return commandReply(feedback,false,"commands.tick.rate.success",decimal(value));
         }
         if(command.equals("tick sprint stop")){
-            if(!rate.sprintHasWork())return tickReply(true,true,"commands.tick.sprint.stop.fail");
+            if(!rate.sprintHasWork())return commandReply(true,true,"commands.tick.sprint.stop.fail");
             finishSprint(rate,reportSprint,publishState,bringAutosaveForward);
-            return tickReply(feedback,false,"commands.tick.sprint.stop.success");
+            return commandReply(feedback,false,"commands.tick.sprint.stop.success");
         }
         if(command.startsWith("tick sprint ")){
             var parsed=calcite.command.CommandParser.timeTicks(command.substring(12),1);
@@ -62,12 +62,12 @@ public final class StockPlayerCommands {
             }
             rate.setFrozen(freeze);
             publishState.accept(rate.snapshot());
-            return tickReply(feedback,false,freeze?"commands.tick.status.frozen":"commands.tick.status.running");
+            return commandReply(feedback,false,freeze?"commands.tick.status.frozen":"commands.tick.status.running");
         }
         if(command.equals("tick step stop")){
-            if(!rate.stopStepping())return tickReply(true,true,"commands.tick.step.stop.fail");
+            if(!rate.stopStepping())return commandReply(true,true,"commands.tick.step.stop.fail");
             publishStep.accept(0);
-            return tickReply(feedback,false,"commands.tick.step.stop.success");
+            return commandReply(feedback,false,"commands.tick.step.stop.success");
         }
         int ticks;
         if(command.equals("tick step"))ticks=1;
@@ -76,9 +76,9 @@ public final class StockPlayerCommands {
             if(parsed.isEmpty())return Optional.empty();
             ticks=parsed.getAsInt();
         }else return Optional.empty();
-        if(!rate.step(ticks))return tickReply(true,true,"commands.tick.step.fail");
+        if(!rate.step(ticks))return commandReply(true,true,"commands.tick.step.fail");
         publishStep.accept(ticks);
-        return tickReply(feedback,false,"commands.tick.step.success",new TranslatableText.Number(new IntTag(ticks)));
+        return commandReply(feedback,false,"commands.tick.step.success",new TranslatableText.Number(new IntTag(ticks)));
     }
     private static void finishSprint(TickRate rate,SprintReporter reportSprint,
             java.util.function.Consumer<TickRate.Snapshot> publishState,
@@ -122,13 +122,48 @@ public final class StockPlayerCommands {
     private static TranslatableText.Text decimal(float number){
         return new TranslatableText.Text(new StringTag(String.format(java.util.Locale.ROOT,"%.1f",(double)number)));
     }
-    private static Optional<List<byte[]>> tickReply(boolean feedback,boolean failed,String key,
+    private static Optional<List<byte[]>> commandReply(boolean feedback,boolean failed,String key,
             TranslatableText.Argument... args)throws IOException {
         if(!feedback)return Optional.of(List.of());
         Tag message=new TranslatableText(key,Optional.empty(),List.of(args)).toNbt();
         if(failed)message=new CompoundTag(Map.of("text",new StringTag(""),"color",new StringTag("red"),
                 "extra",new ListTag(10,List.of(message))));
         return Optional.of(List.of(new PlayChatPresentation.SystemMessage(message,false).encode()));
+    }
+    public sealed interface TimeControl permits TimePause,TimeRate {}
+    public record TimePause(boolean pause) implements TimeControl {}
+    public record TimeRate(float rate) implements TimeControl {}
+
+    public static Optional<TimeControl> timeControl(String command,int permission) {
+        if(permission<2||permission>4)return Optional.empty();
+        return switch(command){
+            case "time pause" -> Optional.of(new TimePause(true));
+            case "time resume" -> Optional.of(new TimePause(false));
+            default -> command.startsWith("time rate ")
+                    ?calcite.command.CommandParser.floatArgument(command.substring(10),0.00001f,1000f).map(TimeRate::new)
+                    :Optional.empty();
+        };
+    }
+
+    public static List<byte[]> applyTimeControl(TimeControl control,Optional<calcite.world.SavedWorldClocks.Clock> clock,
+            String dimension,PreparedCohortService.TicketedWorld world,PreparedCohortService.CommandAccess access,
+            boolean feedback)throws IOException {
+        if(clock.isEmpty())return noClock(dimension);
+        String name=clock.orElseThrow().name();
+        var named=new TranslatableText.Text(new StringTag(name));
+        if(control instanceof TimePause pause){
+            String action=pause.pause()?"pause":"resume";
+            if(!world.pauseClock(name,pause.pause()))return commandReply(true,true,
+                    "commands.time."+action+(pause.pause()?".already_paused":".already_running"),named).orElseThrow();
+            access.publishClockChanges();
+            return commandReply(feedback,false,"commands.time."+action,named).orElseThrow();
+        }
+        float rate=((TimeRate)control).rate();
+        var number=new TranslatableText.Number(new FloatTag(rate));
+        if(!world.rateClock(name,rate))
+            return commandReply(true,true,"commands.time.rate.already_same",named,number).orElseThrow();
+        access.publishClockChanges();
+        return commandReply(feedback,false,"commands.time.rate",named,number).orElseThrow();
     }
     public record TimeEdit(boolean add,int amount) {}
     public static Optional<calcite.wire.PlayJoinPackets.Difficulty> difficultyEdit(String command,int permission) {

@@ -140,6 +140,12 @@ public final class PreparedCohortService {
         default ClockChange changeClock(String name,boolean add,int amount)throws IOException {
             throw new IOException("world clock writes are unavailable");
         }
+        default boolean pauseClock(String name,boolean paused)throws IOException {
+            throw new IOException("world clock writes are unavailable");
+        }
+        default boolean rateClock(String name,float rate)throws IOException {
+            throw new IOException("world clock writes are unavailable");
+        }
         default void settleBeforeGlobalPhase(){level().settleBetweenTicks();}
         /** Periodic age-only broadcast, captured before this tick's world simulation. */
         default Optional<byte[]> periodicTime(long serverTick)throws IOException { return Optional.empty(); }

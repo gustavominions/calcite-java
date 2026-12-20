@@ -94,8 +94,9 @@ public final class StockCommandTree {
             }
             if(name.equals("time")) {
                 int set=nodes.size(),setArg=set+1,add=set+2,addArg=set+3,query=set+4,time=set+5,game=set+6;
+                int pause=set+7,resume=set+8,rate=set+9,rateArg=set+10;
                 nodes.set(index,new CommandTreePacket.Node(new CommandTreePacket.Literal(name),false,true,
-                        List.of(set,add,query),OptionalInt.empty()));
+                        List.of(set,add,pause,resume,rate,query),OptionalInt.empty()));
                 nodes.add(new CommandTreePacket.Node(new CommandTreePacket.Literal("set"),false,false,
                         List.of(setArg),OptionalInt.empty()));
                 nodes.add(new CommandTreePacket.Node(new CommandTreePacket.Argument("time",58,
@@ -110,6 +111,12 @@ public final class StockCommandTree {
                         List.of(),OptionalInt.empty()));
                 nodes.add(new CommandTreePacket.Node(new CommandTreePacket.Literal("gametime"),true,false,
                         List.of(),OptionalInt.empty()));
+                nodes.add(new CommandTreePacket.Node(new CommandTreePacket.Literal("pause"),true,false,List.of(),OptionalInt.empty()));
+                nodes.add(new CommandTreePacket.Node(new CommandTreePacket.Literal("resume"),true,false,List.of(),OptionalInt.empty()));
+                nodes.add(new CommandTreePacket.Node(new CommandTreePacket.Literal("rate"),false,false,List.of(rateArg),OptionalInt.empty()));
+                nodes.add(new CommandTreePacket.Node(new CommandTreePacket.Argument("rate",15,
+                        new byte[]{3,0x37,0x27,(byte)0xc5,(byte)0xac,0x44,0x7a,0,0},Optional.empty()),
+                        true,false,List.of(),OptionalInt.empty()));
             }
         }
         nodes.set(base.root(),new CommandTreePacket.Node(root.kind(),root.executable(),root.restricted(),
