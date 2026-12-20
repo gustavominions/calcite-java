@@ -427,6 +427,10 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         if (current.isEmpty()) return;
         int s = current.getAsInt();
         if (blockKind(s) != kind) return;
+        if(is(s,"cauldron")||is(s,"water_cauldron")) {
+            tickCauldron(pos,s);
+            return;
+        }
         if(leaves(s)) {
             tickLeaves(pos,s);
             return;
@@ -468,6 +472,60 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
             boolean off = signals.signal(Direction.DOWN.move(pos), Direction.DOWN, true) > 0;
             if (flag(s,"lit") == off) set(pos, with(s,"lit",Boolean.toString(!off)));
         }
+    }
+    private boolean descendingSpeleothem(int s) {
+        return "down".equals(prop(s,"vertical_direction"))
+                &&(is(s,"pointed_dripstone")||is(s,"icicle")||is(s,"sulfur_spike"));
+    }
+    private void tickCauldron(BlockPos pos,int s) {
+        BlockPos tip=null;
+        int tipState=-1;
+        for(int i=1;i<11;i++) {
+            var at=pos.offset(0,i,0);
+            var cell=state(at);
+            if(cell.isEmpty())return;
+            int above=cell.getAsInt();
+            if(descendingSpeleothem(above)&&"tip".equals(prop(above,"thickness"))&&!flag(above,"waterlogged")) {
+                tip=at;
+                tipState=above;
+                break;
+            }
+            // Only clear air columns are owned here; shaped openings need the drip collision context.
+            if(!fluids.air(above))return;
+        }
+        if(tip==null)return;
+        FlowingFluid.Liquid source=null;
+        for(int i=1;i<11;i++) {
+            BlockPos at=tip.offset(0,i,0);
+            var root=state(at);
+            if(root.isEmpty())return;
+            int above=root.getAsInt();
+            if(!name(above).equals(name(tipState))) {
+                var beyond=state(Direction.UP.move(at));
+                if(beyond.isEmpty())return;
+                source=fluids.liquid(beyond.getAsInt());
+                break;
+            }
+            if(!descendingSpeleothem(above))return;
+        }
+        if(source==null||!source.source())return;
+        boolean water=fluids.waterType(source.id());
+        if(!water&&source.id()!=fluids.lavaFluid())return;
+        int next;
+        if(is(s,"cauldron")) {
+            String type=water?"minecraft:water_cauldron":"minecraft:lava_cauldron";
+            next=registry.blockStates().decode(new StringTag(type));
+        } else {
+            int level=Integer.parseInt(Objects.requireNonNullElse(prop(s,"level"),"3"));
+            if(!water||level>=3)return;
+            next=with(s,"level",Integer.toString(level+1));
+        }
+        try {
+            if(world.replace(pos,next,3).isPresent()) {
+                fluids.blockChanged(pos);
+                fluids.event(pos,water?1047:1046,0);
+            }
+        } catch(IOException failure) { throw new UncheckedIOException(failure); }
     }
     private boolean leaves(int s) {
         return switch(name(s)) {
