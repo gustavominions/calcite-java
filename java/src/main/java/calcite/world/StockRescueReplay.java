@@ -85,6 +85,8 @@ final class StockRescueReplay implements AutoCloseable {
         uncertain = true;
         for (var row : files) {
             if (row.changed) {
+                fileParents(world, row.path.getParent(), true);
+                if (attributesIfPresent(row.path) != null) requireRegular(row.path);
                 replace(row.path, row.bytes);
                 fileWrites++;
                 witness.applied(world.relativize(row.path).toString());
@@ -124,8 +126,11 @@ final class StockRescueReplay implements AutoCloseable {
             }
         }
 
-        for (var row : files) if (!Arrays.equals(row.bytes, read(row.path)))
-            throw new IOException("stock rescue file did not read back: " + row.path);
+        for (var row : files) {
+            requireDirectories(world, row.path.getParent());
+            if (!Arrays.equals(row.bytes, read(row.path)))
+                throw new IOException("stock rescue file did not read back: " + row.path);
+        }
         for (var entry : regions.entrySet()) {
             var key = entry.getKey();
             try (var region = AnvilRegionFile.openReadOnly(key.folder, key.x, key.z)) {
@@ -162,9 +167,10 @@ final class StockRescueReplay implements AutoCloseable {
         var plan = RescueJournalPlan.plan(level, read(levelFile), journals);
         var files = new ArrayList<FileTarget>();
         for (var row : plan.files()) {
-            Path path = target(world, row.key());
+            Path path = resolveTarget(world, row.key());
             byte[] bytes = row.payload();
-            files.add(new FileTarget(path, bytes, !Arrays.equals(bytes, readIfPresent(path))));
+            var prior = fileParents(world, path.getParent(), false) ? readIfPresent(path) : null;
+            files.add(new FileTarget(path, bytes, !Arrays.equals(bytes, prior)));
         }
         var regions = new LinkedHashMap<RegionTarget, RegionPlan>();
         for (var batch : plan.regions()) {
@@ -207,10 +213,34 @@ final class StockRescueReplay implements AutoCloseable {
     }
 
     private static Path target(Path world, String key) throws IOException {
-        Path file = world.resolve(key).normalize();
-        if (!file.startsWith(world) || file.equals(world)) throw new IOException("invalid stock rescue target");
+        Path file = resolveTarget(world, key);
         requireDirectories(world, file.getParent());
         return file;
+    }
+
+    private static Path resolveTarget(Path world, String key) throws IOException {
+        Path file = world.resolve(key).normalize();
+        if (!file.startsWith(world) || file.equals(world)) throw new IOException("invalid stock rescue target");
+        return file;
+    }
+
+    // The original publishes a previously unsaved stock file with its parents. Preview stops
+    // at the first missing component; replay creates segments only after whole-plan validation.
+    private static boolean fileParents(Path root, Path parent, boolean create) throws IOException {
+        requireDirectory(root);
+        var current = root;
+        for (var component : root.relativize(parent)) {
+            if (component.toString().isEmpty()) continue;
+            current = current.resolve(component);
+            var attrs = attributesIfPresent(current);
+            if (attrs == null) {
+                if (!create) return false;
+                Files.createDirectory(current);
+            } else if (!attrs.isDirectory()) {
+                throw new IOException("stock rescue expects a real directory: " + current);
+            }
+        }
+        return true;
     }
 
     private static void requireDirectories(Path base, Path end) throws IOException {

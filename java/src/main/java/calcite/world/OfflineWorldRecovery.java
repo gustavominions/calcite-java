@@ -66,7 +66,7 @@ public final class OfflineWorldRecovery {
                 var report = preview(source, journal, level);
                 out.printf("Preview only: %d batches, tick %s, %d torn tail bytes.%n",
                         report.batches(), Long.toUnsignedString(report.tick()), report.tornBytes());
-                out.printf("Would replace %d files and %d chunk records, and create %d regions in a copy.%n",
+                out.printf("Would write %d files and update %d chunk records, and create %d regions in a copy.%n",
                         report.files(), report.records(), report.newRegions());
                 return 0;
             }

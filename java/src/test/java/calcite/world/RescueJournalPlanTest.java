@@ -74,7 +74,7 @@ public final class RescueJournalPlanTest {
         damaged[headerEnd + 16] ^= 1;
         refuses("damaged", () -> RescueJournalPlan.plan("world",originalLevel,Map.of(SAVER,damaged)));
         refuses("invalid journal key", () -> one(originalLevel,header,"../level.dat",fixture.get("level"),1));
-        refuses("unsupported stock", () -> one(originalLevel,header,"players/stats/owner.json",new byte[0],1));
+        refuses("invalid progress JSON", () -> one(originalLevel,header,"players/stats/owner.json",new byte[0],1));
         refuses("non-file record", () -> one(originalLevel,header,PLAYER,fixture.get("player"),5));
         refuses("terrain position", () -> one(originalLevel,header,A,fixture.get("terrain-c"),1));
         var malformed = fixture.get("terrain-a").clone();
@@ -102,13 +102,13 @@ public final class RescueJournalPlanTest {
         RescueJournalPlan.plan("world",base,Map.of(SAVER,withFrame(header,frame(key,payload,kind,1,1))));
     }
 
-    private static byte[] withFrame(byte[] header, byte[] frame) {
+    static byte[] withFrame(byte[] header, byte[] frame) {
         byte[] combined = Arrays.copyOf(header,header.length + frame.length);
         System.arraycopy(frame,0,combined,header.length,frame.length);
         return combined;
     }
 
-    private static byte[] frame(String path, byte[] payload,int kind,long batch,long row) {
+    static byte[] frame(String path, byte[] payload,int kind,long batch,long row) {
         byte[] key = path.getBytes(StandardCharsets.UTF_8);
         var out = ByteBuffer.allocate(8 + 20 + 15 + key.length + payload.length).order(ByteOrder.LITTLE_ENDIAN);
         out.putInt(out.capacity() - 8).putInt(0).putLong(1).putLong(batch).putInt(1);
@@ -119,7 +119,7 @@ public final class RescueJournalPlanTest {
         return out.array();
     }
 
-    private static int frameEnd(byte[] journal,int offset) {
+    static int frameEnd(byte[] journal,int offset) {
         return offset + 8 + ByteBuffer.wrap(journal).order(ByteOrder.LITTLE_ENDIAN).getInt(offset);
     }
 

@@ -98,12 +98,58 @@ public final class StockRescueReplayTest {
             verifyColdRestart(sandbox.resolve("killed-after-player"), fixture, PLAYER, 1, 4);
             verifyColdRestart(sandbox.resolve("killed-after-level"), fixture, "level.dat", 0, 4);
             verifyColdRestart(sandbox.resolve("killed-after-terrain"), fixture, ROOT + "region/r.1.0.mca", 0, 1);
+            verifyMissingFileParents(sandbox, fixture);
             System.out.println("StockRescueReplayTest: locked offline replay, native framed bytes, "
                     + "neighbor preservation and restart after a killed JVM at three write boundaries");
         } finally {
             try (var files = Files.walk(sandbox)) {
                 for (var file : files.sorted(Comparator.reverseOrder()).toList()) Files.delete(file);
             }
+        }
+    }
+
+    private static void verifyMissingFileParents(Path sandbox, Map<String,byte[]> fixture) throws IOException {
+        Path source = Files.createDirectory(sandbox.resolve("missing-file-parents"));
+        Path journalFolder = Files.createDirectory(sandbox.resolve("file-parent-journals"));
+        Files.createFile(source.resolve("session.lock"));
+        Files.write(source.resolve("level.dat"), fixture.get("base"));
+        String stats = "players/stats/0b4f7c5e-2c51-4d6e-9a43-3d2a5f1e6b70.json";
+        String saved = ROOT + "data/minecraft/world_border.dat";
+        byte[] json = """
+                {"stats":{},"DataVersion":%d}
+                """.formatted(MinecraftProtocol.DATA_VERSION).getBytes(StandardCharsets.UTF_8);
+        byte[] nbt = AnvilCompression.GZIP.compress(NbtCodec.writeNamed(new Named("",new CompoundTag(Map.of(
+                "DataVersion",new IntTag(MinecraftProtocol.DATA_VERSION),"data",new CompoundTag(Map.of()))))));
+        byte[] sample = fixture.get(SAVER);
+        byte[] header = Arrays.copyOf(sample,RescueJournalPlanTest.frameEnd(sample,15));
+        var journal = RescueJournalPlanTest.withFrame(header,RescueJournalPlanTest.frame(stats,json,1,1,1));
+        var second = RescueJournalPlanTest.withFrame(header,RescueJournalPlanTest.frame(saved,nbt,1,2,2));
+        Files.write(journalFolder.resolve(SAVER), journal);
+        Files.write(journalFolder.resolve("journal-3.bin"), second);
+
+        // An existing linked ancestor is still refused before any output.
+        Path blocked = source.resolve("dimensions");
+        Path linkTarget = Files.createDirectory(sandbox.resolve("unrelated"));
+        Files.createSymbolicLink(blocked, linkTarget);
+        refuses("real directory", () -> OfflineWorldRecovery.preview(source,journalFolder,"world"));
+        Files.delete(blocked);
+        var preview = OfflineWorldRecovery.preview(source,journalFolder,"world");
+        require(preview.batches()==2 && preview.files()==2 && preview.records()==0 && preview.newRegions()==0, "missing file parents can be previewed");
+        var before = snapshot(source);
+        require(Files.notExists(source.resolve("players")) && Files.notExists(blocked), "preview created a source directory");
+
+        Path copy = sandbox.resolve("copy-with-new-file-parents");
+        var applied = OfflineWorldRecovery.recover(source,journalFolder,copy,"world",1);
+        require(applied.equals(new StockRescueReplay.Applied(2,0)), "both files recovered in the new copy");
+        same(json, Files.readAllBytes(copy.resolve(stats)), "restored statistics byte-for-byte");
+        same(nbt, Files.readAllBytes(copy.resolve(saved)), "restored saved data byte-for-byte");
+        sameTree(before, snapshot(source), "replay leaves source alone");
+        require(Files.notExists(source.resolve("players")) && Files.notExists(blocked), "replay created a source directory");
+        same(journal, Files.readAllBytes(journalFolder.resolve(SAVER)), "replay retains the source journal");
+        same(second, Files.readAllBytes(journalFolder.resolve("journal-3.bin")), "replay retains the second journal");
+        try (var owner = StockRescueReplay.lockPrivateCopy(copy)) {
+            require(owner.apply("world",Map.of(SAVER,journal,"journal-3.bin",second),99).equals(new StockRescueReplay.Applied(0,0)),
+                    "copy reopen does not rewrite restored files");
         }
     }
 
