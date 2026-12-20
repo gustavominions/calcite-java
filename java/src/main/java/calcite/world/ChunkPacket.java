@@ -114,6 +114,32 @@ public final class ChunkPacket {
         public List<byte[]> sky() { return layers(sky); }
         public List<byte[]> block() { return layers(block); }
 
+        /** Filter the owner's full snapshot to the marked sky and block sections independently. */
+        public Light sections(BitSet wantedSky, BitSet wantedBlock) {
+            var s = part(skyMask, emptySkyMask, sky, wantedSky);
+            var b = part(blockMask, emptyBlockMask, block, wantedBlock);
+            return new Light(s.present.toByteArray(), b.present.toByteArray(), s.empty.toByteArray(),
+                    b.empty.toByteArray(), s.data, b.data);
+        }
+
+        private static Packed part(byte[] present, byte[] empty, List<byte[]> layers, BitSet wanted) {
+            var existing = BitSet.valueOf(present);
+            if (existing.cardinality() != layers.size())
+                throw new IllegalArgumentException("cannot filter an inconsistent light snapshot");
+            var selected = new BitSet();
+            var dark = BitSet.valueOf(empty);
+            dark.andNot(existing);
+            dark.and(wanted);
+            var data = new ArrayList<byte[]>();
+            int at = 0;
+            for (int i = existing.nextSetBit(0); i >= 0; i = existing.nextSetBit(i + 1), at++) {
+                if (!wanted.get(i)) continue;
+                selected.set(i);
+                data.add(layers.get(at));
+            }
+            return new Packed(selected, dark, data);
+        }
+
         private static byte[] mask(byte[] value) {
             if (value.length > MAX_LIGHT_SECTIONS / 8) throw new IllegalArgumentException("light mask too wide");
             return value.clone();

@@ -12,6 +12,7 @@ import calcite.world.LiveChunkEditor;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.BitSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Objects;
@@ -27,6 +28,7 @@ public final class LiveBlockPublications {
 
     private static final class Column {
         ChunkPacket.Light light;
+        final BitSet skySections = new BitSet(), blockSections = new BitSet();
         final TreeMap<Integer,Section> sections=new TreeMap<>();
     }
 
@@ -43,9 +45,16 @@ public final class LiveBlockPublications {
         columns.computeIfAbsent(new ColumnKey(dimension,pos.chunk()),ignored->new Column())
                 .sections.computeIfAbsent(pos.y()>>4,ignored->new Section())
                 .put(SectionBlock.index(pos),block.stateId());
-        for(var change:edit.changes())
-            columns.computeIfAbsent(new ColumnKey(dimension,change.position()),ignored->new Column())
-                    .light=change.packet().light();
+        for(var change:edit.changes()) {
+            var column=columns.get(new ColumnKey(dimension,change.position()));
+            if(column!=null&&column.light!=null) column.light=change.packet().light();
+        }
+        for(var change:edit.lights()) {
+            var column=columns.computeIfAbsent(new ColumnKey(dimension,change.position()),ignored->new Column());
+            column.light=change.snapshot();
+            change.sky().forEach(column.skySections::set);
+            change.block().forEach(column.blockSections::set);
+        }
     }
 
     List<Packet> drain() throws IOException {
@@ -55,7 +64,8 @@ public final class LiveBlockPublications {
             var key=entry.getKey();
             var column=entry.getValue();
             if(column.light!=null)
-                result.add(new Packet(key.dimension(),key.position(),new ChunkPacket.LightUpdate(key.position(),column.light).encode()));
+                result.add(new Packet(key.dimension(),key.position(),new ChunkPacket.LightUpdate(key.position(),
+                        column.light.sections(column.skySections,column.blockSections)).encode()));
             for(var section:column.sections.entrySet()){
                 var pos=new SectionPosition(key.position().x(),section.getKey(),key.position().z());
                 var changes=section.getValue().blocks();

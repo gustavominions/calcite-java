@@ -11,6 +11,7 @@ import calcite.world.BlockPos;
 import calcite.world.ChunkPacket;
 import calcite.world.ChunkPos;
 import calcite.world.LiveChunkEditor;
+import calcite.world.NibbleLayer;
 
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
@@ -19,6 +20,7 @@ import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import java.util.function.Consumer;
 
 public final class LiveSectionPublicationsTest {
@@ -38,7 +40,8 @@ public final class LiveSectionPublicationsTest {
         var otherPacket=new ChunkPacket(other.chunk(),List.of(),new byte[]{0},List.of(),light);
         put(sink,upper,14);
         var changed=new LiveChunkEditor.Change(other.chunk(),otherPacket,null);
-        sink.accept(new LiveChunkEditor.Edit(new PlayBlockActionPackets.Update(first.block(271).pack(),29),List.of(changed)));
+        sink.accept(new LiveChunkEditor.Edit(new PlayBlockActionPackets.Update(first.block(271).pack(),29), List.of(changed),
+                List.of(new LiveChunkEditor.LightChange(other.chunk(), light, Set.of(), Set.of(0)))));
         put(sink,first.block(0),1);
         put(sink,other,501);
         put(otherDimension,other,501);
@@ -57,6 +60,7 @@ public final class LiveSectionPublicationsTest {
         exact(packets.get(4).body(),nativeBodies.get(2));
         equal(packets.get(4).dimension(),"minecraft:the_nether");
         equal(published.drain().size(),0);
+        partialLight(published,sink,other);
 
         var decoded=PlayWorldPackets.readSectionBlocks(nativeBodies.getFirst());
         equal(decoded.position(),first);
@@ -81,6 +85,30 @@ public final class LiveSectionPublicationsTest {
     private static void put(Consumer<LiveChunkEditor.Edit> sink,BlockPos pos,int state){
         sink.accept(new LiveChunkEditor.Edit(new PlayBlockActionPackets.Update(pos.pack(),state),List.of()));
     }
+
+    private static void partialLight(LiveBlockPublications published, Consumer<LiveChunkEditor.Edit> sink,
+                                     BlockPos pos) throws Exception {
+        var old = ChunkPacket.Light.fromLayers(Arrays.asList(light(4), null, light(0), light(12)),
+                Arrays.asList(null, light(5), light(0), light(2)));
+        var latest = ChunkPacket.Light.fromLayers(Arrays.asList(light(9), light(10), null, light(14)),
+                Arrays.asList(light(0), light(7), light(8), null));
+        var before = new LiveChunkEditor.LightChange(pos.chunk(), old, Set.of(0, 2, 7), Set.of(1, 3));
+        var after = new LiveChunkEditor.LightChange(pos.chunk(), latest, Set.of(1), Set.of(0, 2));
+        var block = new PlayBlockActionPackets.Update(pos.pack(), 1);
+        sink.accept(new LiveChunkEditor.Edit(block, List.of(), List.of(before)));
+        sink.accept(new LiveChunkEditor.Edit(block, List.of(), List.of(after)));
+        var packets = published.drain();
+        equal(packets.size(), 2);
+        var expected = ChunkPacket.Light.fromLayers(Arrays.asList(light(9), light(10), null, null),
+                Arrays.asList(light(0), light(7), light(8), null));
+        exact(packets.getFirst().body(), new ChunkPacket.LightUpdate(pos.chunk(), expected).encode());
+        exact(packets.getLast().body(), PlayBlockActionPackets.writeResponse(block));
+        var savedOnly = new ChunkPacket(pos.chunk(), List.of(), new byte[]{0}, List.of(), latest);
+        sink.accept(new LiveChunkEditor.Edit(block, List.of(new LiveChunkEditor.Change(pos.chunk(),savedOnly,null))));
+        equal(published.drain().size(), 1);
+    }
+
+    private static NibbleLayer light(int value) { return new NibbleLayer(value); }
     private static void rejected(byte[] bytes)throws Exception{
         try{PlayWorldPackets.readSectionBlocks(bytes);throw new AssertionError("accepted malformed section packet");}
         catch(ProtocolException expected){}

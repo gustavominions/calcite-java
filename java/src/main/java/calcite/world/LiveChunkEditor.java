@@ -7,6 +7,7 @@ import calcite.wire.PlayBlockActionPackets;
 import calcite.world.SavedChunkFeed.LoadedChunk;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -14,14 +15,33 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.TreeSet;
 
 /** Lighting and document projection for one edit in a live, loaded 3x3 neighborhood. */
 public final class LiveChunkEditor {
+    private static final Comparator<ChunkPos> COLUMN_ORDER = Comparator.comparingInt(ChunkPos::x).thenComparingInt(ChunkPos::z);
     private LiveChunkEditor() {}
     public record Change(ChunkPos position, ChunkPacket packet, ChunkNbtDocument document) {}
-    public record Edit(PlayBlockActionPackets.Update block, List<Change> changes) {
-        public Edit { changes = List.copyOf(changes); }
+    public record LightChange(ChunkPos position, ChunkPacket.Light snapshot, Set<Integer> sky, Set<Integer> block) {
+        public LightChange {
+            Objects.requireNonNull(position);
+            Objects.requireNonNull(snapshot);
+            sky = Set.copyOf(sky);
+            block = Set.copyOf(block);
+            if (sky.stream().anyMatch(i -> i < 0 || i > 256) || block.stream().anyMatch(i -> i < 0 || i > 256))
+                throw new IllegalArgumentException("light section mark outside the packet span");
+        }
+    }
+    public record Edit(PlayBlockActionPackets.Update block, List<Change> changes, List<LightChange> lights) {
+        public Edit {
+            changes = List.copyOf(changes);
+            lights = List.copyOf(lights);
+        }
+        public Edit(PlayBlockActionPackets.Update block, List<Change> changes) { this(block, changes, List.of()); }
+    }
+    private record Marks(Set<Integer> sky, Set<Integer> block) {
+        Marks() { this(new TreeSet<>(), new TreeSet<>()); }
     }
 
     /** Whether the ordinary editor can replace this block without a block-entity lifecycle. */
@@ -63,26 +83,14 @@ public final class LiveChunkEditor {
         }
         var light = new WorldLighting(middle.world().minY(), middle.world().sectionCount(), hasSky, states,
                 at -> columns.containsKey(at) ? columns.get(at).world() : null, sources::get);
-        for (var c : columns.values()) {
-            boolean retained = false;
-            for (int i = 0; i < c.block().size(); i++) {
-                var block = c.block().get(i);
-                var sky = hasSky ? c.sky().get(i) : null;
-                if (block == null && sky == null) continue;
-                if (!retained) { light.retainData(c.position(), true); retained = true; }
-                var section = new LightSectionTopology.Section(c.position().x(), (c.world().minY() >> 4) - 1 + i, c.position().z());
-                if (block != null) light.queueSectionData(false, section, block);
-                if (sky != null) light.queueSectionData(true, section, sky);
-            }
-        }
-        for (var at : columns.keySet()) light.initializeChunkSections(at);
-        light.runLightUpdates();
-        for (var at : columns.keySet()) { light.setLightEnabled(at, true); light.retainData(at, false); }
+        var arrivals = columns.values().stream().map(c ->
+                new WorldLighting.Arrival(c.position(), true, c.block(), hasSky ? c.sky() : List.of())).toList();
+        light.initializeArrivals(arrivals, List.copyOf(columns.keySet()));
         light.runLightUpdates();
         if (light.editBlock(pos, state) < 0) return Optional.empty();
         var update = light.runLightUpdates();
         var layers = new HashMap<ChunkPos, Set<Integer>>();
-        var changed = new TreeSet<ChunkPos>(java.util.Comparator.comparingInt(ChunkPos::x).thenComparingInt(ChunkPos::z));
+        var changed = new TreeSet<ChunkPos>(COLUMN_ORDER);
         changed.add(center);
         var sections = new ArrayList<>(update.block().changed());
         update.sky().ifPresent(s -> sections.addAll(s.changed()));
@@ -128,6 +136,24 @@ public final class LiveChunkEditor {
             var packet = ChunkPacket.fromWorld(at, chunk.world(), light.lightData(at), chunk.projected());
             results.add(new Change(at, packet, doc));
         }
-        return Optional.of(new Edit(new PlayBlockActionPackets.Update(pos.pack(), state), results));
+        int firstSection = (middle.world().minY() >> 4) - 1;
+        int highestMark = middle.world().sectionCount() + 2;
+        var marks = new TreeMap<ChunkPos,Marks>(COLUMN_ORDER);
+        markLightUpdates(columns, marks, update.block().notificationTargets(), firstSection, highestMark, false);
+        update.sky().ifPresent(s -> markLightUpdates(columns, marks, s.notificationTargets(), firstSection, highestMark, true));
+        var lights = new ArrayList<LightChange>(marks.size());
+        marks.forEach((column, mark) -> lights.add(new LightChange(column, light.lightData(column), mark.sky(), mark.block())));
+        return Optional.of(new Edit(new PlayBlockActionPackets.Update(pos.pack(), state), results, lights));
+    }
+
+    private static void markLightUpdates(Map<ChunkPos,LoadedChunk> columns, Map<ChunkPos,Marks> marks,
+                                         Set<LightSectionTopology.Section> sections, int first, int last, boolean sky) {
+        for (var section : sections) {
+            int index = section.y() - first;
+            var pos = new ChunkPos(section.x(), section.z());
+            if (index < 0 || index > last || !columns.containsKey(pos)) continue;
+            var mark = marks.computeIfAbsent(pos, ignored -> new Marks());
+            (sky ? mark.sky() : mark.block()).add(index);
+        }
     }
 }
