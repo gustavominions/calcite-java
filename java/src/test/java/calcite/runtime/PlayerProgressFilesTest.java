@@ -58,6 +58,27 @@ public final class PlayerProgressFilesTest {
             Files.writeString(advancements,"{\"DataVersion\":5141,\"minecraft:story/root\":{}}");
             entries = (Map<?,?>)files.load(ADVANCEMENTS,player).orElseThrow().data();
             require(new ArrayList<>(entries.keySet()).equals(List.of("DataVersion","minecraft:story/root")), "current JSON order unchanged");
+
+            Files.delete(stats);
+            Path old = stats.resolveSibling("old_name.json");
+            Files.writeString(old, original);
+            var denied = files.locateStats(player,"../old_name");
+            require(denied.path().equals(stats) && denied.warning().isEmpty() && Files.exists(old), "unreadable username doesn't move");
+            var located = files.locateStats(player,"old_name");
+            require(located.path().equals(stats) && located.warning().isEmpty() && Files.notExists(old)
+                    && Files.readString(stats).equals(original), "legacy stats moved byte for byte");
+            Files.writeString(old,"{}");
+            files.locateStats(player,"old_name");
+            require(Files.readString(old).equals("{}") && Files.readString(stats).equals(original), "existing UUID wins");
+            Files.delete(stats);
+            Files.createSymbolicLink(stats, stats.resolveSibling("missing.json"));
+            located = files.locateStats(player,"old_name");
+            require(located.path().equals(old) && located.warning().isPresent() && Files.isSymbolicLink(stats), "collision leaves legacy and link");
+            Files.delete(stats);
+            Files.delete(old);
+            Files.createSymbolicLink(old, advancements);
+            located = files.locateStats(player,"old_name");
+            require(located.path().equals(stats) && Files.isSymbolicLink(old) && Files.notExists(stats), "legacy symlink isn't moved");
         } finally {
             try (var tree = Files.walk(world)) {
                 for (Path path : tree.sorted(Comparator.reverseOrder()).toList()) Files.delete(path);

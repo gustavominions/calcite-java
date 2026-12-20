@@ -42,6 +42,39 @@ public final class PlayerProgressFiles {
                 .map(document -> HistoricalPlayerProgress.load(kind == Kind.STATISTICS, document.value()));
     }
 
+    public record StatsLocation(Path path, Optional<String> warning) {}
+
+    /** Locate a legacy username save under an exclusive world save owner; do not replace an entry. */
+    public synchronized StatsLocation locateStats(UUID player, String playerName) throws IOException {
+        Path players = world.resolve("players");
+        Path folder = players.resolve(Kind.STATISTICS.folder);
+        Path current = folder.resolve(Objects.requireNonNull(player) + ".json");
+        String fileName = Objects.requireNonNull(playerName) + ".json";
+        if (!directory(world)) throw new IOException("world folder does not exist");
+        if (!directory(players) || !directory(folder)) return new StatsLocation(current, Optional.empty());
+        var presence = attributes(current);
+        if (presence.isPresent() && !presence.get().isSymbolicLink())
+            return new StatsLocation(current, Optional.empty());
+        if (!fileName.matches("[a-z0-9._-]+")) return new StatsLocation(current, Optional.empty());
+        Path legacy = folder.resolve(fileName);
+        if (!attributes(legacy).map(BasicFileAttributes::isRegularFile).orElse(false))
+            return new StatsLocation(current, Optional.empty());
+        try {
+            if (presence.isEmpty()) {
+                Files.move(legacy,current);
+                return new StatsLocation(current, Optional.empty());
+            }
+        } catch (IOException failedMove) {
+            // The original file remains the read source if the owner couldn't move it.
+        }
+        return new StatsLocation(legacy, Optional.of("Failed to copy file " + fileName + " to " + current));
+    }
+
+    private static Optional<BasicFileAttributes> attributes(Path path) throws IOException {
+        try { return Optional.of(Files.readAttributes(path,BasicFileAttributes.class,NOFOLLOW_LINKS)); }
+        catch (NoSuchFileException missing) { return Optional.empty(); }
+    }
+
     static boolean directory(Path path) throws IOException {
         try {
             if (!Files.readAttributes(path, BasicFileAttributes.class, NOFOLLOW_LINKS).isDirectory())
