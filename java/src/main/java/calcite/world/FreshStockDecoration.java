@@ -1,5 +1,6 @@
 package calcite.world;
 
+import calcite.wire.NbtCodec.CompoundTag;
 import calcite.wire.NbtCodec.StringTag;
 
 import java.io.IOException;
@@ -18,6 +19,9 @@ import java.util.Optional;
  * can be advanced one terrain or decoration job at a time. No columns are published to a world.
  */
 public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
+    private static final CompoundTag EMPTY_STRUCTURES=new CompoundTag(Map.of(
+            "starts",new CompoundTag(Map.of()),"References",new CompoundTag(Map.of())));
+
     public record Column(TerrainHandoff.Unlit terrain,SavedChunkTicks.Queues ticks,
                          calcite.wire.NbtCodec.CompoundTag structures,
                          List<calcite.wire.NbtCodec.CompoundTag> blockEntities,
@@ -36,8 +40,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
             this(terrain,ticks,structures,List.of());
         }
         public Column(TerrainHandoff.Unlit terrain,SavedChunkTicks.Queues ticks) {
-            this(terrain,ticks,new calcite.wire.NbtCodec.CompoundTag(Map.of("starts",new calcite.wire.NbtCodec.CompoundTag(Map.of()),
-                    "References",new calcite.wire.NbtCodec.CompoundTag(Map.of()))));
+            this(terrain,ticks,EMPTY_STRUCTURES);
         }
         Column withEntities(List<calcite.wire.NbtCodec.CompoundTag> entities) {
             return new Column(terrain,ticks,structures,blockEntities,entities,pois);
@@ -122,6 +125,10 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
         terrainPlan=List.copyOf(ordered);
     }
 
+    private boolean placesStructures() {
+        return structureCheck!=null&&templates!=null;
+    }
+
     /** Execute one job. A failed job permanently closes this cohort because it may have written blocks. */
     public boolean advance() {
         if(failed||taken) return false;
@@ -130,7 +137,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
                 var pos=terrainPlan.get(terrainNext);
                 if(structureCheck!=null&&templates==null&&structureCheck.hasStructureInfluence(pos))
                     throw new UnsupportedOperationException("structure placement is required at "+pos);
-                var base=templates==null?terrain.chunk(pos.x(),pos.z(),level):structureCheck.generate(pos).terrain();
+                var base=placesStructures()?structureCheck.generate(pos).terrain():terrain.chunk(pos.x(),pos.z(),level);
                 chunks.put(pos,new FeatureRegion.Chunk(base));
                 terrainNext++;
                 return true;
@@ -142,7 +149,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
                 var region=FeatureRegion.withRetainedBiomes(pos.x(),pos.z(),facts,local,seed,this::biome,
                         surfaces,settings.sea(),settings.height(),settings.legacy()).withSkyLight(!settings.name().equals("minecraft:nether")
                                 &&!settings.name().equals("minecraft:end"));
-                var placement=templates==null?null:structureCheck.placement(pos,templates,facts,region);
+                var placement=placesStructures()?structureCheck.placement(pos,templates,facts,region):null;
                 decorator.decorateRetained(region,pos.x(),pos.z(),seed,neighbors.stream().map(this::quart).toList(),
                         step->{ if(placement!=null) placement.step(step); });
                 decorationNext++;
@@ -155,7 +162,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
         }
     }
 
-    /** Obtain the center 3×3 once every dependency has decorated. Entity-bearing columns are declined. */
+    /** Obtain the center 3×3 once every dependency has decorated. */
     public Optional<Map<ChunkPos,Column>> take() {
         if(failed||taken||terrainNext!=terrainPlan.size()||decorationNext!=decorationPlan.size()) return Optional.empty();
         try {
@@ -169,8 +176,8 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
                 for(var near:FeatureDependencyPlan.window(pos,1)) neighbors.put(near,quart(near));
                 var chunk=chunks.get(pos);
                 var body=FeatureRegion.handoffPrepared(pos,chunk,seed,neighbors);
-                var column=templates==null?new Column(body.terrain(),body.ticks())
-                        :new Column(body.terrain(),body.ticks(),structureCheck.savedStructures(pos),FeatureRegion.blockEntityTags(chunk));
+                var saved=placesStructures()?structureCheck.savedStructures(pos):EMPTY_STRUCTURES;
+                var column=new Column(body.terrain(),body.ticks(),saved,FeatureRegion.blockEntityTags(chunk));
                 result.put(pos,column.withEntities(FeatureRegion.entityTags(pos,chunk))
                         .withPois(chunk.savedPois()));
             }
