@@ -89,7 +89,7 @@ final class TreeDecorators {
                 var base=lowest(logs,roots);if(base.isEmpty())return;
                 var provider=providers.read(m.get("provider"));int y=base.getFirst().y();
                 for(Pos p:base)if(p.y()==y) {
-                    for(int x:new int[]{-1,2})for(int z:new int[]{-1,2})
+                    for(int z=-1;z<=2;z+=3)for(int x=-1;x<=2;x+=3)
                         circle(w,r,decorations,provider,p.move(x,0,z));
                     for(int i=0;i<5;i++) {
                         int n=r.nextInt(64),x=n%8,z=n/8;
@@ -167,7 +167,7 @@ final class TreeDecorators {
     }
     private static void hangingMoss(FeatureRegion w,WorldgenRandom r,Set<Pos> dec,Pos p) {
         int moss=state("pale_hanging_moss");
-        while(p.y()>w.level().minY()+1&&air(w,p.move(0,-1,0))&&r.nextFloat()>=.5f) {
+        while(air(w,p.move(0,-1,0))&&r.nextFloat()>=.5f) {
             set(w,dec,p,FeatureFacts.property(moss,"tip","false"));p=p.move(0,-1,0);
         }
         set(w,dec,p,FeatureFacts.property(moss,"tip","true"));

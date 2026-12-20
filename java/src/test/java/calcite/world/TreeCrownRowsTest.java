@@ -23,6 +23,14 @@ public final class TreeCrownRowsTest {
         check(surfaces,caves,facts,List.of(beside("oak_fence",1,0),beside("iron_bars",-1,0),
                 beside("cobblestone_wall",0,-1),tree("straight","spruce",0,0,Map.of("trunk_height",2L))),
                 57292,"db9e979bb7cbd35928338ae0fefc1322d70d4a8de3c68423fe2142aefab6a2dd");
+        var alter=Map.of("type","minecraft:alter_ground","provider",Map.of("type","minecraft:random_block",
+                "blocks",List.of("minecraft:dirt","minecraft:coarse_dirt","minecraft:podzol")));
+        var moss=Map.of("type","minecraft:pale_moss","leaves_probability",1L,"trunk_probability",1L,"ground_probability",0L);
+        check(surfaces,caves,facts,List.of(tree("straight","spruce",0,0,Map.of("trunk_height",2L),
+                        Map.of("decorators",List.of(alter))),
+                tree("straight","spruce",12,0,Map.of("trunk_height",2L),Map.of("decorators",List.of(moss),
+                        "below_trunk_provider",Map.of("type","minecraft:rule_based","rules",List.of())))),
+                60344,"0f0eb4aa5c0484a0c5e496b97518bffbeb4fe5079065a8af3964d61b51a73541");
     }
 
     private static void check(SurfaceAssets surfaces,CarverAssets caves,FeatureFacts facts,List<? extends Map<?,?>> trees,
@@ -45,14 +53,19 @@ public final class TreeCrownRowsTest {
     }
 
     private static Map<?,?> tree(String trunk,String crown,long x,long z,Map<String,Object> options) {
+        return tree(trunk,crown,x,z,options,Map.of());
+    }
+
+    private static Map<?,?> tree(String trunk,String crown,long x,long z,Map<String,Object> options,Map<String,?> fields) {
         var foliage=new HashMap<>(options);
         foliage.put("type","minecraft:"+crown+"_foliage_placer");
         foliage.put("radius",3L);foliage.put("offset",2L);
-        var tree=Map.of("type","minecraft:tree","trunk_placer",Map.of("type","minecraft:"+trunk+"_trunk_placer",
+        var tree=new HashMap<String,Object>(Map.of("type","minecraft:tree","trunk_placer",Map.of("type","minecraft:"+trunk+"_trunk_placer",
                 "base_height",5L,"height_rand_a",0L,"height_rand_b",0L),"trunk_provider",Map.of("id","minecraft:oak_log"),
                 "foliage_placer",foliage,"foliage_provider",Map.of("id","minecraft:oak_leaves"),
                 "below_trunk_provider",Map.of("id","minecraft:dirt"),"minimum_size",Map.of("type","minecraft:two_layers_feature_size"),
-                "decorators",List.of(),"ignore_vines",true);
+                "decorators",List.of(),"ignore_vines",true));
+        tree.putAll(fields);
         return Map.of("feature",tree,"placement",List.of(Map.of("type","minecraft:offset","x",x,"y",1L,"z",z)));
     }
 }
