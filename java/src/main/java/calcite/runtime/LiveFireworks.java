@@ -77,9 +77,14 @@ final class LiveFireworks {
                 ||uuid==null||Math.hypot(Math.hypot(velocity.x(),velocity.z()),velocity.y())>16
                 ||!ChunkPos.containing(pos.x(),pos.z()).equals(column)
                 ||!(f.get("Life") instanceof IntTag life)||!(f.get("LifeTime") instanceof IntTag time))return false;
+        var rotation=ResidentRotation.load(f.get("Rotation"));
+        if(rotation==null)return false;
         int id=ids.getAsInt();
         if(id<0||rockets.containsKey(uuid))throw new IOException("duplicate or invalid firework entity");
-        rockets.put(uuid,new Rocket(id,uuid,tag,stack,pos,velocity,life.value(),time.value()));
+        var rocket=new Rocket(id,uuid,tag,stack,pos,velocity,life.value(),time.value());
+        rocket.yaw=rotation.yaw();
+        rocket.pitch=rotation.pitch();
+        rockets.put(uuid,rocket);
         return true;
     }
     boolean launch(Stack stack,Vec3 pos,RandomGenerator random)throws IOException {

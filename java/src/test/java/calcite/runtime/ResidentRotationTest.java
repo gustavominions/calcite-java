@@ -4,6 +4,7 @@ import calcite.game.Aabb;
 import calcite.game.BodyKinematics;
 import calcite.game.ExperienceOrb;
 import calcite.game.Vec3;
+import calcite.wire.NbtCodec;
 import calcite.wire.NbtCodec.*;
 import calcite.wire.PlayEntityPackets;
 import calcite.wire.ScalarItemStacks.Stack;
@@ -92,12 +93,64 @@ public final class ResidentRotationTest {
             reopened.activate(COLUMN);
             persistedFacts(reopened,expected,motion);
             savedItemPositionArrays(directory.resolve("positions"));
+            savedRocketRotation(directory.resolve("rockets"));
         }finally{
             try(var paths=Files.walk(directory)){
                 for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.delete(p);
             }
         }
-        System.out.println("Resident body: 7 rotation and 6 motion native cases, item/mob/orb/snowball Anvil save and reopen");
+        System.out.println("Resident body: 7 rotation and 6 motion native cases, item/mob/orb/snowball/rocket Anvil save and reopen");
+    }
+
+    private static void savedRocketRotation(Path directory)throws Exception {
+        var store = new ItemEntityAnvil(directory);
+        var id = new UUID(9,1);
+        var invalid = new UUID(9,2);
+        var attached = new UUID(9,3);
+        var fields = new LinkedHashMap<>(row("minecraft:firework_rocket",id,floats(725.25F,-44.5F),
+                vector(new Vec3(0,.05,0))).children());
+        fields.put("Life",new IntTag(7));
+        fields.put("LifeTime",new IntTag(25));
+        fields.put("FireworksItem",StockItemData.toSavedPlay(
+                new Stack(StockItemData.id("minecraft:firework_rocket"),1,List.of())));
+        var bad = new LinkedHashMap<>(fields);
+        bad.put("UUID",LiveItemEntities.uuidTag(invalid));
+        bad.put("Rotation",floats(13,Float.POSITIVE_INFINITY));
+        var mounted = new LinkedHashMap<>(fields);
+        mounted.put("UUID",LiveItemEntities.uuidTag(attached));
+        mounted.put("AttachedToEntity",new IntTag(3));
+        var rejected = new CompoundTag(bad);
+        var notOwned = new CompoundTag(mounted);
+        store.initializeIfAbsent(COLUMN,List.of(new CompoundTag(fields),rejected,notOwned),20,()->{});
+        byte[] original = Files.readAllBytes(directory.resolve("r.0.0.mca"));
+
+        var expected = new ResidentRotation(5.25F,-44.5F);
+        var live = owner(store);
+        live.activate(COLUMN);
+        var rocket = live.fireworkViews().stream().filter(r->r.uuid().equals(id)).findFirst().orElseThrow();
+        equal(new ResidentRotation(rocket.yaw(),rocket.pitch()),expected);
+        equal(live.fireworkViews().size(),1);
+        var frames = new LiveFireworkTracker(1).refresh(live.fireworkViews(),List.of(),POSITION,c->true);
+        var paired = (PlayEntityPackets.Spawn)PlayEntityPackets.read(frames.getFirst());
+        equal(paired.yaw(),(byte)3);
+        equal(paired.pitch(),(byte)-32);
+        if(!Arrays.equals(original,Files.readAllBytes(directory.resolve("r.0.0.mca"))))
+            throw new AssertionError("loading the rocket wrote the MCA");
+
+        live.drop(null,APPLE,POSITION,ZERO,10).orElseThrow();
+        live.flush(21,()->{});
+        var saved = new LinkedHashMap<UUID,CompoundTag>();
+        for(var item:store.read(COLUMN).entities())saved.put(LiveItemEntities.uuid(item.children().get("UUID")),item);
+        equal(saved.get(id).children().get("Rotation"),expected.save());
+        equal(saved.get(id).children().get("Life"),new IntTag(7));
+        equal(ByteBuffer.wrap(NbtCodec.writeNamed(new Named("",saved.get(invalid)))),
+                ByteBuffer.wrap(NbtCodec.writeNamed(new Named("",rejected))));
+        equal(saved.get(attached),notOwned);
+        var reopened = owner(store);
+        reopened.activate(COLUMN);
+        equal(reopened.fireworkViews().size(),1);
+        var full = reopened.fireworkViews().getFirst();
+        equal(new ResidentRotation(full.yaw(),full.pitch()),expected);
     }
 
     private static void savedItemPositionArrays(Path directory)throws Exception {
