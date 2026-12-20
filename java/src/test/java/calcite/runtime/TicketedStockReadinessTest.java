@@ -38,6 +38,7 @@ public final class TicketedStockReadinessTest {
         residentPromotionsUseFullCompletionOrder();
         savedDelaysStartAtBlockBodyPreparation();
         tickingWithdrawalKeepsFullBody();
+        fluidsRecheckAfterBlockCallbacks();
         closedQueuesAttemptIndependentColumns();
         System.out.println("Stock readiness: owner promotion, view-only exclusion, dispatcher release and saved delays");
     }
@@ -110,6 +111,43 @@ public final class TicketedStockReadinessTest {
             assert level.available(CENTER)&&!level.blocksTicking(CENTER)&&!level.blockBodies().containsKey(CENTER);
             level.restoreTickets(List.of(ticking));
             assert level.blocksTicking(CENTER)&&!initial.equals(level.blockBodies().get(CENTER));
+        }
+    }
+
+    private static void fluidsRecheckAfterBlockCallbacks()throws Exception {
+        try(var level=level()) {
+            var full=new ArrayList<TicketSavedData.Restored>();
+            for(var center:List.of(CENTER,VIEW_ONLY))
+                for(int x=-1;x<=1;x++)for(int z=-1;z<=1;z++)
+                    full.add(new TicketSavedData.Restored(new ChunkPos(center.x()+x,center.z()+z),
+                            new Ticket(Type.PREGEN,33)));
+            level.restoreTickets(full);
+            for(var at:full)install(level,at.position());
+            var pearl=new TicketSavedData.Restored(CENTER,new Ticket(Type.ENDER_PEARL,32));
+            var forced=new TicketSavedData.Restored(VIEW_ONLY,new Ticket(Type.FORCED,32));
+            level.restoreTickets(List.of(pearl,forced));
+            for(int i=0;i<Type.ENDER_PEARL.timeout;i++)level.ageTickets(true);
+            assert level.blocksTicking(CENTER)&&level.blocksTicking(VIEW_ONLY);
+            var ran=new ArrayList<BlockPos.ChunkPos>();
+            try(var simulation=new TicketedStockSimulation(level,LevelData.parse(new CompoundTag(Map.of())),
+                    SavedWorldClocks.load(Optional.empty()),new TicketedStockSimulation.Hooks() {
+                public void block(ScheduledBlockTicks.Owned work){level.ageTickets(true);}
+                public void fluid(ScheduledBlockTicks.Owned work){ran.add(work.chunk());}
+                public void save(BlockPos.ChunkPos at,SavedChunkTicks.Queues queues,long time){}
+            })) {
+                var center=new BlockPos(0,64,0);
+                var other=new BlockPos(VIEW_ONLY.x()*16,64,VIEW_ONLY.z()*16);
+                simulation.tickAt(true,1,0);
+                assert simulation.scheduleBlock(new ScheduledBlockTicks.Tick(1,center,2,0,1));
+                assert simulation.scheduleFluid(new ScheduledBlockTicks.Tick(2,center,2,0,2));
+                assert simulation.scheduleFluid(new ScheduledBlockTicks.Tick(2,other,2,0,3));
+                simulation.tickAt(true,2,0);
+                assert level.available(CENTER)&&!level.blocksTicking(CENTER);
+                assert ran.equals(List.of(other.chunk())):ran;
+                level.restoreTickets(List.of(pearl));
+                simulation.tickAt(true,3,0);
+                assert ran.equals(List.of(other.chunk(),center.chunk())):ran;
+            }
         }
     }
 

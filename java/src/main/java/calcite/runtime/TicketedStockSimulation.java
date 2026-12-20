@@ -98,13 +98,16 @@ public final class TicketedStockSimulation implements AutoCloseable {
             public void beforeUnpack(ChunkPos at){hooks.beforeUnpack(at);}
         };
         checks.check(gameTime,work);
+        if(runsNormally){
+            blocks.collect(gameTime,65_536,tickingNow()).forEach(hooks::block);
+            checks.check(gameTime,work);
+            fluids.collect(gameTime,65_536,tickingNow()).forEach(hooks::fluid);
+        }
+    }
+    private Set<ChunkPos> tickingNow(){
         var ticking=new HashSet<ChunkPos>();
         for(var at:prepared.keySet())if(level.blocksTicking(new calcite.world.ChunkPos(at.x(),at.z())))ticking.add(at);
-        if(runsNormally){
-            blocks.collect(gameTime,65_536,ticking).forEach(hooks::block);
-            checks.check(gameTime,work);
-            fluids.collect(gameTime,65_536,ticking).forEach(hooks::fluid);
-        }
+        return ticking;
     }
     private void release(ChunkPos at)throws IOException{
         var b=blocks.save(at,gameTime()).orElseThrow();
